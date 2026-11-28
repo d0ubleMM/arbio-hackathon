@@ -16,6 +16,7 @@ a finished report · **open** = nothing written yet.
 
 Newest first. The main session adds a line whenever it starts, hands over or finishes work, and pushes it.
 
+- 17:55 The server starts for real in demo mode: at start it takes over 12 open cases with their history and detects 7 issues in Arbio's data; guest messages, live updates, staff login and inbox, replayer clock and reset, Codex's voice call routes and the live page under /live/ all answer (HTTP 91 tests). Open: a live session is refused because playbook fact descriptions exceed the live package's 300-character limit (being fixed in liveBrief). Logic wave: all 11 modules built; reviews of HTTP, reconciler and proactive issues still running.
 - 17:40 Goal for the demo, from Max: one website on the phone. The guest chat is the place where everything happens: text, voice message, photo, short video, live video call with the assistant (pointing at the spot), and "talk to a person" with a colleague joining the call. Integration therefore builds one server behind a public HTTPS address (tunnel) so that camera and microphone work on the phone.
 - 17:40 Pilot session request acknowledged: export the incident grouping from `src/core/reconciler/incidents.ts` (clusterToMerge or a public pure grouping call) and push the reconciler with its dependencies once the logic wave is green; the main web client will route /t/:token and /workload to the pilot UI. Both follow in the integration step.
 - 17:30 Ownership confirmed with the pilot session (see docs/PILOT-HANDOFF.md): Codex owns technician narrated repair evidence, unit-scoped lessons, workload and ETA, incident grouping, meeting-notes intake and human/agent handoffs inside `src/server/pilot/` and `web/src/pilot/` (standalone `npm run pilot`). The main session keeps the shared core, the main HTTP server, the main web client and the mounting of `live/`. Both build on the same event and ticket contracts; the main web client mounts the pilot pages under /pilot. Request to the pilot, so nothing is built twice: for incident grouping and handoffs, consume the events the main engine emits (ticket.merged, case.handed_over, case.taken_over, issue.detected) instead of deriving them a second way, and say if an event is missing; changes to `src/core/contracts/` go through the main session (send the change and the reason, it applies and pushes).
@@ -82,16 +83,16 @@ events, new bookings, stay changes and job updates. Modules built before that mu
 | Vonage Video room | `src/adapters/vonage-video/` | done (fake Vonage) | in live/: 56 green | real call needs credentials and a tunnel |
 | Situation fixtures | `tests/situations/` | done, reviewed | 113 green | — |
 | Learning loop (gaps, cases, runner) | `src/evals/`, `data/evals/`, `scripts/evals/` | done, reviewed | 88 + seed set green | first run against the real models after integration |
-| Decision (agent turn) | `src/core/decision/` | building | — | logic wave running |
-| Reactions | `src/core/decision/reactions/` | building | — | logic wave running |
-| Reconciler (tickets) | `src/core/reconciler/` | building | — | logic wave running |
-| Knowledge | `src/core/knowledge/` | building | — | logic wave running |
-| Signals | `src/core/signals/` | building | — | logic wave running |
-| Proactive issues | `src/core/proactive/` | building | — | logic wave running |
-| Audience views | `src/core/visibility/` | building | — | logic wave running |
-| Engine I/O and loop | `src/server/engine/` | building | — | logic wave running |
-| HTTP, config, composition root | `src/server/http/`, `src/server/config.ts`, `src/server/index.ts` | building | — | logic wave running |
-| Replayer endpoints and snapshot import | `src/server/sim/` | building | — | logic wave running |
+| Decision (agent turn) | `src/core/decision/` | done | — | integration next |
+| Reactions | `src/core/decision/reactions/` | done | — | integration next |
+| Reconciler (tickets) | `src/core/reconciler/` | done, in review | — | integration next |
+| Knowledge | `src/core/knowledge/` | done | — | integration next |
+| Signals | `src/core/signals/` | done | — | integration next |
+| Proactive issues | `src/core/proactive/` | done, in review | — | integration next |
+| Audience views | `src/core/visibility/` | done | — | integration next |
+| Engine I/O and loop | `src/server/engine/` | done | — | integration next |
+| HTTP, config, composition root | `src/server/http/`, `src/server/config.ts`, `src/server/index.ts` | done, in review | — | integration next |
+| Replayer endpoints and snapshot import | `src/server/sim/` | done | — | integration next |
 | Web client | `web/` (except `web/src/voice/`, `web/src/pilot/`) | done, reviewed | 41 green | connect to the real server; real-phone capture test |
 
 Built by the other sessions, outside this table: live video inspection (`live/`, 43 tests), day replayer
