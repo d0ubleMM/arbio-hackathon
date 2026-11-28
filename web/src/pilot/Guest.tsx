@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { GuidedInspection } from './GuidedInspection'
 import { GuestAppointment } from './Appointment'
 import { GuestEntryConsent } from './EntryConsent'
-import { GuestVoicePlayback } from '../voice/GuestVoicePlayback'
-import { Chip, Feedback, Loading, Transcript } from './Common'
+import { GuestPlaybackControls } from '../voice/GuestVoicePlayback'
+import { VoiceHandover } from '../voice/VoiceHandover'
+import { GuestChatAttachment } from './GuestChatAttachment'
+import { GuestChatThread } from './GuestChatThread'
+import './guest-chat.css'
+import { Chip, Feedback, Loading } from './Common'
 import {
   displayEta,
   HttpError,
   post,
-  request,
   useAction,
   usePoll,
   type GuestCase,
@@ -32,72 +35,15 @@ function LinkFeedback({ error, t, retry }: { error: unknown; t: Text; retry: () 
   return <Feedback error={error} t={t} retry={retry} />
 }
 
-function GuestMedia({ api, t, refresh, routerPhoto }: { routerPhoto?: boolean; api: string; t: Text; refresh: () => void }) {
-  const fileInput = useRef<HTMLInputElement>(null),
-    [file, setFile] = useState<File>(),
-    [sent, setSent] = useState(false),
-    action = useAction()
-  const upload = async () => {
-    if (!file) return
-    if (file.size > (file.type.startsWith('video/') ? 16 : 8) * 1024 * 1024) throw new HttpError(413)
-    await request(api + '/pilot/media', {
-      method: 'POST',
-      headers: { 'content-type': file.type || 'application/octet-stream', ...(routerPhoto && file.type.startsWith('image/') ? {'x-arbio-read-router':'1'} : {}) },
-      body: file,
-    })
-    setFile(undefined)
-    if (fileInput.current) fileInput.current.value = ''
-    setSent(true)
-    refresh()
-  }
-  return (
-    <section className="pl-panel">
-      <h2>{t('Foto oder Video hinzufügen', 'Add a photo or video')}</h2>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          void action.run(upload)
-        }}
-      >
-        <label>
-          {t('Aufnahme vom Problem', 'Photo or video of the issue')}
-          <input
-            type="file"
-            ref={fileInput}
-            accept="image/jpeg,image/png,image/webp,video/webm,video/mp4"
-            onChange={(e) => {
-              setFile(e.target.files?.[0])
-              setSent(false)
-            }}
-          />
-        </label>
-        <p className="pl-field-hint">
-          {t(
-            'Foto bis 8 MB oder Video bis 30 Sekunden und 16 MB.',
-            'Photo up to 8 MB or video up to 30 seconds and 16 MB.',
-          )}
-        </p>
-        <button disabled={!file || action.busy} className="pl-button">
-          {routerPhoto && file?.type.startsWith('image/') ? t('Routerfoto senden und auswerten', 'Send and analyze router photo') : t('Aufnahme senden', 'Send file')}
-        </button>
-      </form>
-      <Feedback t={t} error={action.error} />
-      {sent && (
-        <p className="pl-success" role="status">
-          {t('Deine Aufnahme ist beim Team eingegangen.', 'The team received your file.')}
-        </p>
-      )}
-    </section>
-  )
-}
-
 function ScopedGuestView({
   token,
   id,
   t,
   language,
   prefer,
+  localeControl,
 }: {
+  localeControl?: ReactNode
   token: string
   id: string
   t: Text
@@ -115,7 +61,21 @@ function ScopedGuestView({
   useEffect(() => {
     if (guestLanguage) prefer(guestLanguage.startsWith('en') ? 'en' : 'de')
   }, [guestLanguage, prefer])
-  const latest = data?.messages.findLast((message) => message.from !== 'guest')
+  const [attachment, setAttachment] = useState<'camera' | 'menu'>()
+  const [phase, setPhase] = useState<'assistant' | 'waiting' | 'staff'>('assistant')
+  const resumeAttempted = useRef(false)
+  const resume = useAction()
+  const refresh = record.refresh
+  const resumeChat = async () => {
+    await post(api + '/pilot/resume', {})
+    await refresh()
+  }
+  useEffect(() => {
+    if (data?.resumeHeatingVideo && !resumeAttempted.current && !data.handedToMain && !data.ownershipUnavailable) {
+      resumeAttempted.current = true
+      void resume.run(resumeChat)
+    }
+  }, [data?.resumeHeatingVideo, data?.handedToMain, data?.ownershipUnavailable])
   const plan = data?.plan,
     version = plan ? plan.id + '/' + plan.version : ''
   const canConfirm =
@@ -130,48 +90,63 @@ function ScopedGuestView({
   useEffect(() => {
     if (!canConfirm) setOutcome(undefined)
   }, [canConfirm])
-  if (data?.ownershipUnavailable && !data.handedToMain) return (
-    <main className="pl-main">
-      <p className="pl-eyebrow">{data.unitLabel}</p>
-      <h1>{data.headline || t('Dein Aufenthalt', 'Your stay')}</h1>
-      <p role="status">{t('Nachrichten sind im Moment nur lesbar. Bitte versuche es später noch einmal.',
-        'Messages are read-only for now. Please try again later.')}</p>
-      <Transcript messages={data.messages} t={t} />
-    </main>
-  )
-  if (data?.handedToMain) return (
-    <main className="pl-main">
-      <h1>{t('Das Serviceteam kümmert sich', 'The service team is handling your case')}</h1>
-      <p>{t('Dein Anliegen wird über die Gästekommunikation deiner Buchung weiterbearbeitet. Dort bekommst du die nächsten Updates.',
-        'Your case is being handled through the guest contact on your booking. You’ll receive updates there.')}</p>
-      <Transcript messages={data.messages} t={t} />
-    </main>
-  )
-  return (
-    <main className="pl-main">
-      <LinkFeedback t={t} error={record.error} retry={record.refresh} />
-      {!data && !record.error && <Loading t={t} />}
-      {data && (
-        <>
-          <header className="pl-hero detail">
-            <div>
-              <p className="pl-eyebrow">{data.unitLabel}</p>
-              <h1>{data.headline || t('Dein Aufenthalt', 'Your stay')}</h1>
-            </div>
-            {data.status && <Chip status={data.status} t={t} />}
-          </header>
-          <div className="pl-split">
-            <div className="pl-column">
-              {latest && (
-                <div aria-live="polite" className="pl-latest">
-                  <b>
-                    {latest.from === 'team'
-                      ? t('Serviceteam', 'Service team')
-                      : t('Gästeservice', 'Guest service')}
-                  </b>
-                  <p>{latest.text}</p>
-                </div>
+  if (!data) return <main className="pl-main">
+    {localeControl}<LinkFeedback t={t} error={record.error} retry={record.refresh} />
+    {!record.error && <Loading t={t} />}
+  </main>
+  const readOnly = data.ownershipUnavailable || data.handedToMain
+  const isTeam = data.handedToMain || data.handledBy === 'team' || phase === 'staff'
+  const owner = phase === 'waiting' ? t('Serviceteam angefragt', 'Waiting for the team')
+    : isTeam ? t('Serviceteam', 'Service team') : t('Digitaler Assistent', 'Digital assistant')
+  return <main className="gc-page"><div className="gc-shell">
+    <header className="gc-header">
+      <span className="gc-avatar" aria-hidden="true"><span className="pl-mark"><i/><i/><i/></span></span>
+      <div className="gc-contact"><h1>{t('Arbio Gästeservice', 'Arbio Guest Service')}</h1><p>{owner}</p></div>
+      <details className="gc-details"><summary aria-label={t('Falldetails und Einstellungen', 'Case details and settings')} title={t('Falldetails', 'Case details')}>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>
+      </summary><div className="gc-info">
+        <h2>{t('Dein Anliegen', 'Your case')}</h2><p>{data.unitLabel}</p>
+        {data.headline && <strong>{data.headline}</strong>}
+        {data.status && <div><Chip status={data.status} t={t}/></div>}
+        {localeControl}
+        {!readOnly && <GuestPlaybackControls caseApiBase={api} caseId={id} token={token} language={language} messages={data.messages} handledBy={isTeam || phase === 'waiting' ? 'team' : 'assistant'} available={data.speechAvailable}/>}
+        {!readOnly && <div className="gc-case-tools">
+              {!!data.tasks.length && (
+                <section className="pl-panel">
+                  <h2>{t('Nächste Schritte', 'Next steps')}</h2>
+                  <ul className="pl-tasklist">
+                    {data.tasks.map((s, i) => (
+                      <li key={i}>
+                        <div>
+                          <strong>{s.label}</strong>
+                          {s.eta && (
+                            <small>
+                              {t('Voraussichtlich vor Ort', 'Expected on site')} · {displayEta(s.eta, t)}
+                            </small>
+                          )}
+                          {s.estimatedCompletion && !['closed','done_unconfirmed'].includes(s.status) && (
+                            <small>{t('Geschätzte Erledigung', 'Estimated completion')} · {displayEta(s.estimatedCompletion, t)}</small>
+                          )}
+                          {s.ticketSource === 'simulated' && (
+                            <small>{t('Simulierte Rückmeldung', 'Simulated update')}</small>
+                          )}
+                        </div>
+                        <Chip status={s.status} t={t} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               )}
+              {data.handledBy !== 'team' && data.status !== 'resolved' && (
+                <GuidedInspection routerPhoto={data.routerPhoto} api={api} t={t} refresh={() => void record.refresh()} />
+              )}
+        </div>}
+      </div></details>
+    </header>
+    <GuestChatThread data={data} api={api} t={t} language={language} recordVideo={!attachment && !readOnly && !isTeam && phase === 'assistant' && data.status !== 'resolved' ? () => setAttachment('camera') : undefined}>
+      <LinkFeedback t={t} error={record.error} retry={refresh}/>
+      <Feedback t={t} error={resume.error} retry={() => void resume.run(resumeChat)} />
+      {!readOnly && <div className="gc-actions">
               {plan && (
                 <section className="pl-panel callout">
                   <h2>{t('Dein Plan', 'Your plan')}</h2>
@@ -238,61 +213,19 @@ function ScopedGuestView({
                   <Feedback error={resolveAction.error} t={t} />
                 </section>
               )}
-              <div className="pl-guest-call">
-                <GuestVoicePlayback
-                  caseApiBase={api}
-                  caseId={id}
-                  token={token}
-                  language={language}
-                  messages={data.messages}
-                  handledBy={data.handledBy}
-                  available={data.speechAvailable}
-                />
-              </div>
-              {!!data.messages.length && (
-                <details className="pl-panel pl-history">
-                  <summary>{t('Gesamter Gesprächsverlauf', 'Full conversation')}</summary>
-                  <Transcript messages={data.messages} t={t} />
-                </details>
-              )}
-            </div>
-            <aside className="pl-column">
-              {!!data.tasks.length && (
-                <section className="pl-panel">
-                  <h2>{t('Nächste Schritte', 'Next steps')}</h2>
-                  <ul className="pl-tasklist">
-                    {data.tasks.map((s, i) => (
-                      <li key={i}>
-                        <div>
-                          <strong>{s.label}</strong>
-                          {s.eta && (
-                            <small>
-                              {t('Voraussichtlich vor Ort', 'Expected on site')} · {displayEta(s.eta, t)}
-                            </small>
-                          )}
-                          {s.estimatedCompletion && !['closed','done_unconfirmed'].includes(s.status) && (
-                            <small>{t('Geschätzte Erledigung', 'Estimated completion')} · {displayEta(s.estimatedCompletion, t)}</small>
-                          )}
-                          {s.ticketSource === 'simulated' && (
-                            <small>{t('Simulierte Rückmeldung', 'Simulated update')}</small>
-                          )}
-                        </div>
-                        <Chip status={s.status} t={t} />
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-              {data.handledBy !== 'team' && data.status !== 'resolved' && (
-                <GuidedInspection routerPhoto={data.routerPhoto} api={api} t={t} refresh={() => void record.refresh()} />
-              )}
-              <GuestMedia routerPhoto={data.routerPhoto} api={api} t={t} refresh={() => void record.refresh()} />
-            </aside>
-          </div>
-        </>
-      )}
-    </main>
-  )
+      </div>}
+    </GuestChatThread>
+    <footer className="gc-footer">
+      {readOnly ? <p role="status">{data.handedToMain
+        ? t('Dein Serviceteam übernimmt. Neue Antworten bekommst du über deine Buchung.', 'Your service team is taking over. You’ll receive updates through your booking.')
+        : t('Der Chat ist gerade nur lesbar. Versuche es später noch einmal.', 'The chat is read-only for now. Please try again later.')}</p> : <>
+        {attachment && <GuestChatAttachment api={api} t={t} routerPhoto={data.routerPhoto} openCamera={attachment === 'camera'}
+          onSent={() => void refresh()} onClose={() => setAttachment(undefined)}/>}
+        <VoiceHandover caseId={id} token={token} language={language} basePath={api + '/call'} onPhaseChange={setPhase}
+          guestChat={{ attach: () => setAttachment('menu'), attachmentOpen: !!attachment, delivered: () => void refresh() }}/>
+      </>}
+    </footer>
+  </div></main>
 }
 
 export function GuestView(props: Parameters<typeof ScopedGuestView>[0]) {

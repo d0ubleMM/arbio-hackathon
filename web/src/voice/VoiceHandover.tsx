@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import './handover.css'
+import { GuestChatComposer } from '../pilot/GuestChatComposer'
 import { LiveDeskCoach, type Coaching } from './LiveDeskCoach'
 import { connectHandoverAudio, type HandoverAudioState } from './handoverAudio'
 import { openCallMicrophone, type CallMicrophone } from './turnCapture'
 
 type Phase = 'assistant' | 'waiting' | 'staff'
 export interface VoiceHandoverProps {
+  guestChat?: { attach: () => void; attachmentOpen: boolean; delivered: () => void }
   compact?: boolean
   caseId: string
   token?: string
@@ -99,11 +101,11 @@ export function VoiceHandover(props: VoiceHandoverProps) {
   const base = props.basePath ?? (role === 'staff'
     ? '/api/staff/cases/' + encodeURIComponent(props.caseId) + '/call'
     : '/api/g/' + encodeURIComponent(props.token!) + '/cases/' + encodeURIComponent(props.caseId) + '/call')
-  return <CallControls key={role + base} base={base} role={role} compact={props.compact} language={props.language} onPhaseChange={props.onPhaseChange} />
+  return <CallControls key={role + base} base={base} role={role} guestChat={props.guestChat} compact={props.compact} language={props.language} onPhaseChange={props.onPhaseChange} />
 }
 
-function CallControls({ base, role, compact, language, onPhaseChange }: {
-  base: string; role: 'guest' | 'staff'; compact?: boolean; language: string; onPhaseChange?: VoiceHandoverProps['onPhaseChange']
+function CallControls({ base, role, compact, language, onPhaseChange, guestChat }: {
+  base: string; role: 'guest' | 'staff'; guestChat?: VoiceHandoverProps['guestChat']; compact?: boolean; language: string; onPhaseChange?: VoiceHandoverProps['onPhaseChange']
 }) {
   const t = language.toLowerCase().startsWith('de') ? strings.de : strings.en
   const [view, setView] = useState<CallView>()
@@ -200,6 +202,7 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
             key: turn.key, text: turn.body, callId: turn.callId, questionId: turn.questionId,
           }) })
           await applyResponse(response)
+          if (active.current) guestChat?.delivered()
         } catch {
           if (active.current) setSendError(true)
           return false
@@ -279,6 +282,10 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
       void stopMic(false)
     }
   }, [base, role])
+
+  useEffect(() => {
+    if (guestChat?.attachmentOpen) void stopMic()
+  }, [guestChat?.attachmentOpen])
 
   useEffect(() => {
     if (role === 'staff' && !maySpeak) {
@@ -365,9 +372,14 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
   const responsible = view?.ownerId ?? (view?.proposal?.status === 'review' ? view.proposal.reviewerId : undefined)
   const staffSession = role === 'staff' && responsible?.startsWith('session-') ? t.staffSession + ' ' + responsible.slice(8, 16) : undefined
   const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && t[view.phase]
-  return <section className="voice-handover" aria-label={title}>
+  const chat = role === 'guest' ? guestChat : undefined
+  return <section className={chat ? 'gc-controls' : 'voice-handover'} aria-label={title}>
+    {chat ? <GuestChatComposer t={(de, en) => t === strings.de ? de : en}
+      message={message} change={setMessage} send={e => sendText(e)} attach={chat.attach}
+      disabled={!view || busy || count >= 6} microphone={!!stream} opening={opening}
+      suspend={chat.attachmentOpen} start={() => void startMic()} stop={() => void stopMic()} /> : <>
     <h2>{title}</h2>
-    {status && <p role="status">{status}{staffSession && <small title={responsible}> · {staffSession}</small>}</p>}
+    {status && <p role="status">{status}{staffSession && <small title={responsible}> · {staffSession}</small>}</p>}</>}
     {statusError && <p role="alert">{t.getFailed} <button type="button" onClick={() => void refresh()}>{t.retry}</button></p>}
     {commandError && <p role="alert">{t.updateFailed}</p>}
     {role === 'staff' && view?.proposal && <section className="call-work-plan" aria-label={t.proposal}>
@@ -399,16 +411,16 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
     {role === 'staff' && !!view?.context?.length && <details open={view.phase === 'waiting'}><summary>{t.review}</summary><ul>{view.context.map((line, i) => <li key={i}>{line}</li>)}</ul></details>}
     {role === 'staff' && callId && view?.mayJoin !== false && !maySpeak && <button type="button" disabled={busy} onClick={() => void command('join')}>{t.join}</button>}
     {maySpeak && view && <>
-      <p>{stream ? t.listening : t.hint}</p>
+      {!chat && <><p>{stream ? t.listening : t.hint}</p>
       {stream || opening
         ? <button type="button" onClick={() => void stopMic()}>{opening ? t.opening + ' · ' + t.stop : t.stop}</button>
-        : <button type="button" disabled={busy || count >= 6} onClick={() => void startMic()}>{t.mic}</button>}
+        : <button type="button" disabled={busy || count >= 6} onClick={() => void startMic()}>{t.mic}</button>}</>}
       {queuePaused && <p role="status">{t.paused}</p>}
       {micError && <p role="alert">{t.micFailed}</p>}
       {peerState === 'connecting' && <span role="status">{t.connecting}</span>}
       {peerState === 'connected' && <span role="status">{t.connected}</span>}
       {peerState && ['closed', 'disconnected', 'failed'].includes(peerState) && <span role="status">{t.offline} {peerState !== 'disconnected' && <button type="button" onClick={() => setPeerAttempt(value => value + 1)}>{t.retryAudio}</button>}</span>}
-      {!(compact && role === 'guest') && <form onSubmit={e => sendText(e)}>
+      {!chat && !(compact && role === 'guest') && <form onSubmit={e => sendText(e)}>
         <label>{t.text}<textarea ref={composer} maxLength={2000} value={message} onChange={e => setMessage(e.target.value)} /></label>
         <button disabled={busy || count >= 6 || !message.trim()}>{t.send}</button>
       </form>}

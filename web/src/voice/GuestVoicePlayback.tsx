@@ -36,13 +36,13 @@ export function GuestVoicePlayback(props: VoiceProps) {
 function GuestCall(props: VoiceProps) {
   const [phase, setPhase] = useState<'assistant' | 'waiting' | 'staff'>('assistant')
   return <>
-    <CaseControls {...props} handledBy={phase === 'assistant' ? props.handledBy : 'team'} />
+    <GuestPlaybackControls {...props} handledBy={phase === 'assistant' ? props.handledBy : 'team'} />
     <VoiceHandover compact={props.compact} caseId={props.caseId} token={props.token} language={props.language}
       basePath={props.caseApiBase ? props.caseApiBase + '/call' : undefined} onPhaseChange={setPhase} />
   </>
 }
 
-function CaseControls({ token, caseId, caseApiBase, language, messages, handledBy = 'assistant', available = true }: VoiceProps) {
+export function GuestPlaybackControls({ token, caseId, caseApiBase, language, messages, handledBy = 'assistant', available = true }: VoiceProps) {
   const t = language.toLowerCase().startsWith('de') ? copy.de : copy.en
   const [automatic, setAutomatic] = useState(false)
   const [status, setStatus] = useState<PlaybackStatus>('idle')

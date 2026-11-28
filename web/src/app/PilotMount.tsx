@@ -117,17 +117,8 @@ function StaffDetailRoute(props: { t: Text; language: Language; choose: (value: 
 
 function GuestRoute({ t, language, choose, prefer }: { t: Text; language: Language; choose: (value: Language) => void; prefer: (value: Language) => void }) {
   const { token = '', id = '' } = useParams()
-  return (
-    <>
-      <header className="pl-top">
-        <div className="pl-top-inner">
-          <Branding guest t={t} />
-          <Locale t={t} choose={choose} language={language} />
-        </div>
-      </header>
-      <GuestView id={id} token={token} t={t} language={language} prefer={prefer} />
-    </>
-  )
+  return <GuestView id={id} token={token} t={t} language={language} prefer={prefer}
+    localeControl={<Locale t={t} choose={choose} language={language}/>} />
 }
 
 function TechnicianRoute({ t, language, choose, prefer }: { t: Text; language: Language; choose: (value: Language) => void; prefer: (value: Language) => void }) {
