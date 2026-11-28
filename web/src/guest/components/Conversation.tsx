@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { GuestMessage } from '@core/contracts'
+import { MessageAttachment } from '../../app/MessageAttachment'
 import { useMediaUrl } from '../../app/context'
 import { formatWhen } from '../../app/format'
 import { useI18n } from '../../app/i18n'
@@ -74,7 +75,7 @@ function MessageItem({ message, now, entering }: { message: GuestMessage; now: D
         <ul className="message__media">
           {message.mediaIds.map((mediaId) => (
             <li key={mediaId}>
-              <img src={mediaUrl(mediaId)} alt={t('guest.attachment')} loading="lazy" decoding="async" />
+              <MessageAttachment src={mediaUrl(mediaId)} kind={message.mediaKinds?.[mediaId]} />
             </li>
           ))}
         </ul>

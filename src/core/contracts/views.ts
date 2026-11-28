@@ -61,6 +61,7 @@ export interface GuestMessage {
   text: string
   at: IsoTime
   mediaIds: MediaId[]
+  mediaKinds?: Partial<Record<MediaId, MediaKind>>
   /** From the conversation before the system took over (shown so the guest does not have to repeat anything). */
   historical?: boolean
 }

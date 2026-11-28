@@ -148,39 +148,46 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext) {
     if (multipart && (videoUploads.size>=3 || videoUploads.has(member.id))) return rateLimited(c,5)
     if (multipart) videoUploads.add(member.id)
     try {
-    const upload=multipart ? await readVideoReport(c) : undefined
-    if (upload instanceof Response) return upload
-    const body=upload ? schema.safeParse(upload.data) : await readJson(c,schema)
-    if ('success' in body ? !body.success : !body.ok) return 'response' in body ? body.response : fail(c,'invalid_request')
-    const data='data' in body ? body.data : undefined
-    if (!data) return fail(c,'invalid_request')
-    const {action,requestId}=data
-    if (upload && action.kind!=='report') return fail(c,'invalid_request')
-    const prefix = ['crew',member.id,id,requestId,''].join(':')
-    const signature = createHash('sha256').update(JSON.stringify(action))
-    if (upload) signature.update(upload.video)
-    const receipt = prefix + signature.digest('hex')
-    const priorReceipt = () => t.caseIds.flatMap(caseId => deps.engine.eventsOfCase(caseId)).find(e =>
-      e.payload.type === 'contractor.message_received' && e.payload.ticketId === id && e.payload.contractorId === member.id &&
-      e.payload.channelMessageId.startsWith(prefix))?.payload
-    const previous = priorReceipt()
-    if (previous?.type === 'contractor.message_received')
-      return previous.channelMessageId === receipt ? c.json({ok:true}) : conflict(c)
-    if (t.contractorId !== member.id) return fail(c,'not_found')
-    if(action.kind==='schedule' && (Date.parse(action.window.from)<+deps.clock.now() || Date.parse(action.window.to)<=Date.parse(action.window.from))) return conflict(c)
-    const crewAction:CrewAction=action.kind==='schedule' ? {kind:'schedule',window:{from:isoTime(new Date(action.window.from)),to:isoTime(new Date(action.window.to))}} : action
-    if (upload && !['accepted','scheduled','awaiting_follow_up'].includes(t.status)) return conflict(c)
-    const video=upload && await saveReportVideo(c,deps,t,upload.video,upload.mime)
-    if (video instanceof Response) return video
-    try {
-    await deps.engine.handleContractorMessages([{...(video ? {crewVideoId:video.id} : {}),contractorId:member.id,ticketId:id,crewAction,fromE164:'',providerMessageId:receipt,
-      at:isoTime(deps.clock.now()),text:action.kind==='report'?action.note:action.kind}])
-    const recorded = priorReceipt()
-    if (recorded?.type !== 'contractor.message_received' || recorded.channelMessageId !== receipt) return conflict(c)
-    return c.json({ok:true})
-    } finally {
-      if (video && !deps.engine.world().tickets[id]?.reports.some(r=>r.details.proofMediaIds?.includes(video.id))) await deps.media.delete(video.id)
-    }
+      const upload=multipart ? await readVideoReport(c) : undefined
+      if (upload instanceof Response) return upload
+      const body=upload ? schema.safeParse(upload.data) : await readJson(c,schema)
+      if ('success' in body ? !body.success : !body.ok) return 'response' in body ? body.response : fail(c,'invalid_request')
+      const data='data' in body ? body.data : undefined
+      if (!data) return fail(c,'invalid_request')
+      const {action,requestId}=data
+      if (upload && action.kind!=='report') return fail(c,'invalid_request')
+      const prefix = ['crew',member.id,id,requestId,''].join(':')
+      const signature = createHash('sha256').update(JSON.stringify(action))
+      if (upload) signature.update(upload.video)
+      const receipt = prefix + signature.digest('hex')
+      const priorReceipt = () => t.caseIds.flatMap(caseId => deps.engine.eventsOfCase(caseId)).find(e =>
+        e.payload.type === 'contractor.message_received' && e.payload.ticketId === id && e.payload.contractorId === member.id &&
+        e.payload.channelMessageId.startsWith(prefix))?.payload
+      const currentSession = () => store().identity(session(c)) === member.id
+      if (!currentSession()) return fail(c,'unauthorized')
+      const previous = priorReceipt()
+      if (previous?.type === 'contractor.message_received')
+        return previous.channelMessageId === receipt ? c.json({ok:true}) : conflict(c)
+      if (t.contractorId !== member.id) return fail(c,'not_found')
+      if(action.kind==='schedule' && (Date.parse(action.window.from)<+deps.clock.now() || Date.parse(action.window.to)<=Date.parse(action.window.from))) return conflict(c)
+      const crewAction:CrewAction=action.kind==='schedule' ? {kind:'schedule',window:{from:isoTime(new Date(action.window.from)),to:isoTime(new Date(action.window.to))}} : action
+      if (upload && !['accepted','scheduled','awaiting_follow_up'].includes(t.status)) return conflict(c)
+      const video=upload && await saveReportVideo(c,deps,t,upload.video,upload.mime)
+      if (video instanceof Response) return video
+      try {
+        await deps.engine.handleContractorMessages([{...(video ? {crewVideoId:video.id} : {}),contractorId:member.id,ticketId:id,crewAction,fromE164:'',providerMessageId:receipt,
+          at:isoTime(deps.clock.now()),text:action.kind==='report'?action.note:action.kind}],world=>{
+          const job = own(world.tickets,id)
+          return currentSession() && job?.contractorId === member.id &&
+            (!video || (job.caseIds.length === 1 && job.caseIds[0] === t.caseIds[0]))
+        })
+        if (!currentSession()) return fail(c,'unauthorized')
+        const recorded = priorReceipt()
+        if (recorded?.type !== 'contractor.message_received' || recorded.channelMessageId !== receipt) return conflict(c)
+        return c.json({ok:true})
+      } finally {
+        if (video && !deps.engine.world().tickets[id]?.reports.some(r=>r.details.proofMediaIds?.includes(video.id))) await deps.media.delete(video.id)
+      }
     } finally {if (multipart) videoUploads.delete(member.id)}
   })
   app.post('/api/crew/push',async c=>{

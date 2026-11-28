@@ -24,6 +24,7 @@ import { createUploadValidator } from '../security/upload-validator'
 import { sanitizePilotMedia } from './media-sanitize'
 import { createMainYield, mainCaseFact, mainCaseFor, pilotTicketActor } from './main-ownership'
 import { createRepairRoutes } from './repair-routes'
+import { repairProof, repairServicePath } from '../crew/repair-bridge'
 import { openPilotStore } from './store'
 
 vi.mock('./media-sanitize', async (load) => ({
@@ -44,6 +45,7 @@ vi.mock('./repair-video', async (load) => {
 })
 
 const origin = 'https://pilot.example'
+const crewKey = 'grouped-maintenance-crew-test-key'
 const contractor = asId<ContractorId>('crew'),
   buildingId = asId<BuildingId>('communal-building')
 const monitor = { kind: 'system', component: 'building-monitor' } as const
@@ -68,6 +70,7 @@ function fixture(refreshOwnership?: (caseId: CaseId) => Promise<void>) {
   const routes = createRepairRoutes({
     store,
     refreshOwnership,
+    crewKey,
     origin,
     media,
     assignee: (t) => t.contractorId ?? contractor,
@@ -190,6 +193,15 @@ it('revokes apartment grants after merge, isolates proof audiences and requests 
     lessons: [],
     reports: [],
   })
+  await f.store.engine.submit([{actor:{kind:'contractor',contractorId:contractor},
+    payload:{type:'ticket.accepted',ticketId:a.ticketId,contractorId:contractor}}])
+  const at = Date.now()
+  const listed = await f.routes.router.request(origin + repairServicePath, {
+    method:'POST', headers:{'content-type':'application/json','x-crew-proof':repairProof(crewKey,contractor,'',at)},
+    body:JSON.stringify({partner:contractor,ticket:'',at}),
+  })
+  expect(listed.status).toBe(200)
+  expect((await listed.json()).jobs).toContainEqual({id:a.ticketId,title:initial.title,unit:''})
   expect(initial).not.toHaveProperty('pending')
   expect(JSON.stringify(initial)).not.toMatch(/Private apartment|r1|r2|r3/)
   expect((await f.get(shared + '/media/' + oldClip)).status).toBe(404)

@@ -755,6 +755,17 @@
   background: var(--surface-3);
 }
 
+.message__media video,
+.message__media audio {
+  width: min(16rem, 100%);
+  max-width: 100%;
+  border-radius: 10px;
+}
+
+.message__media li {
+  max-width: 100%;
+}
+
 /* the voice team's playback and call controls, fitted into this page */
 
 .g-voice {

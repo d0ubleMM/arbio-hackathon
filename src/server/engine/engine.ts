@@ -193,9 +193,11 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
-  async function handleContractorMessages(messages: Parameters<Engine['handleContractorMessages']>[0]): Promise<void> {
+  async function handleContractorMessages(...[messages, when]: Parameters<Engine['handleContractorMessages']>): Promise<void> {
     await serial(async () => {
+      if (when && !when(loop.world())) return
       const events = await guarded(logger, 'contractor intake', () => io.intakeContractorMessages(messages, loop.world()), { messages: messages.length })
+      if (when && !when(loop.world())) return
       await loop.run(events)
     })
   }
