@@ -39,10 +39,11 @@ describe('media retention', () => {
     expect(mediaDueForDeletion(world,NOW,0)).toEqual([])
     const idle={days:30,lastEventAt:(id:string)=>id==='active' ? recent : old}
     expect(mediaDueForDeletion(world,NOW,0,idle)).toEqual(['abandoned'])
-    world.cases[asId('stale')]!.wantsHuman = true
+    const stale = world.cases[asId<CaseState['id']>('stale')]!
+    stale.wantsHuman = true
     expect(mediaDueForDeletion(world, NOW, 0, idle)).toEqual([])
-    world.cases[asId('stale')]!.wantsHuman = false
-    world.cases[asId('stale')]!.compensation = [{status:'offered'} as CaseState['compensation'][number]]
+    stale.wantsHuman = false
+    stale.compensation = [{status:'offered'} as CaseState['compensation'][number]]
     expect(mediaDueForDeletion(world, NOW, 0, idle)).toEqual([])
   })
 
