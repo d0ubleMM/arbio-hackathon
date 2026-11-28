@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -8,19 +8,41 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const env = { ...process.env }
 const data = resolve(env.DATA_DIR || join(root, 'var', 'ticket-desk'))
 mkdirSync(data, { recursive: true, mode: 0o700 })
+// Resolve the operator's data directory once. Child services start in the project root.
+process.chdir(data)
+const directory = statSync('.')
+if ((process.getuid && directory.uid !== process.getuid()) || (directory.mode & 0o022))
+  throw Error('The desk data directory must be owned by the operator and writable only by its owner.')
+const credentialFiles = new Set(['app-key', 'privacy-key', 'staff-passcode', 'whatsapp-webhook-key'])
 function localSecret(file) {
-  const path = join(data, file)
+  if (!credentialFiles.has(file)) throw Error('Unknown desk credential')
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  let fd
   try {
-    writeFileSync(path, randomBytes(32).toString('base64url') + '\n', { mode: 0o600, flag: 'wx' })
+    fd = openSync(file, flags)
   } catch (e) {
-    if (e.code !== 'EEXIST') throw e
+    if (e.code !== 'ENOENT') throw e
+    // Publish the completed file atomically, including when two launchers start together.
+    const staging = mkdtempSync('.desk-key-')
+    const fresh = join(staging, 'key')
+    try {
+      writeFileSync(fresh, randomBytes(32).toString('base64url') + '\n', { mode: 0o600, flag: 'wx' })
+      try { linkSync(fresh, file) } catch (err) { if (err.code !== 'EEXIST') throw err }
+    } finally {
+      try { unlinkSync(fresh) } catch (err) { if (err.code !== 'ENOENT') throw err }
+      rmdirSync(staging)
+    }
+    fd = openSync(file, flags)
   }
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
     const meta = fstatSync(fd)
-    if (!meta.isFile() || meta.nlink !== 1 || meta.mode & 0o077)
-      throw Error('Expected a private credentials file: ' + path)
-    return readFileSync(fd, 'utf8').trim()
+    if (!meta.isFile() || meta.nlink !== 1 || (meta.mode & 0o077) || meta.uid !== directory.uid || meta.size < 1 || meta.size > 512)
+      throw Error('Invalid private desk credential: ' + file)
+    const content = Buffer.alloc(meta.size)
+    if (readSync(fd, content, 0, content.length, 0) !== content.length) throw Error('Incomplete desk credential')
+    const value = content.toString('utf8').trim()
+    if (!value) throw Error('Empty desk credential')
+    return value
   } finally {
     closeSync(fd)
   }

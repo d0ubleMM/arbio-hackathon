@@ -46,6 +46,7 @@ const identifier = z.strictObject({ callId: z.string().min(1).max(150) })
 const audioTurn = turnSchema.omit({ text: true })
 const maxAudio = 2 * 1024 * 1024
 class CallAccessExpired extends Error {}
+class TranscriptionDisabled extends Error {}
 type Auth = { caseId: CaseId; participant: string; staffId?: StaffId; active(): boolean }
 
 export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, options: Options = {}) {
@@ -185,7 +186,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       if (!turn.success) return ctx.body(null, 400)
       await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision,
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined }, () => {
-        if (!auth.active() || options.captureAllowed && !options.captureAllowed(auth.caseId,auth.staffId)) throw new CallAccessExpired()
+        if (!auth.active()) throw new CallAccessExpired()
+        if (options.captureAllowed && !options.captureAllowed(auth.caseId, auth.staffId)) throw new TranscriptionDisabled()
         return true
       })
       return ctx.json(responseView(auth, role))
@@ -257,7 +259,9 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         return ctx.json(responseView(auth, role))
       })
     }
-    sub.onError((err, c) => c.body(null, err instanceof CallAccessExpired ? 401 : err instanceof CallConflict ? 409 : 500))
+    sub.onError((err, c) => err instanceof TranscriptionDisabled
+      ? c.json({error: 'transcription_disabled'}, 403)
+      : c.body(null, err instanceof CallAccessExpired ? 401 : err instanceof CallConflict ? 409 : 500))
     app.route(base, sub)
   }
   return app

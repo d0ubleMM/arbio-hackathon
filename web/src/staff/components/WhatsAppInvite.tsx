@@ -77,7 +77,9 @@ export function WhatsAppInvite() {
             <ul className="desk-delivery-issues">
               {issues.map((item) => (
                 <li key={item.id}>
-                  {item.state === 'uncertain'
+                  {item.reason === 'handset_changed'
+                    ? t('WhatsApp-Nummer gewechselt. Bitte die offene Nachricht im Fall prüfen.', 'WhatsApp number changed. Review the pending message in the case.')
+                    : item.state === 'uncertain'
                     ? t('Bestätigung von Vonage steht aus.', 'Waiting for confirmation from Vonage.')
                     : item.reason === 'window'
                       ? t(

@@ -123,7 +123,8 @@ export function createGuestWhatsApp(
     if (cfg.sandbox && cfg.joinPhrase && original.toLowerCase() === cfg.joinPhrase.toLowerCase()) return
     const start = /^START\s+([A-Za-z0-9_-]{20,90})$/i.exec(original)
     if (start) {
-      const ok = db.bind(start[1], from, acceptedAt, acceptedFor, engine.world().seq)
+      await captureEvents()
+      const ok = db.bind(start[1], from, acceptedAt, acceptedFor, db.cursor())
       reply(
         ok
           ? 'Arbio · Deine Buchung ist verbunden. Was ist passiert? / Your stay is connected. How can we help?'
@@ -136,7 +137,8 @@ export function createGuestWhatsApp(
     if (!p && cfg.sandbox && cfg.testPhone === from && cfg.testStay) {
       const r = directory.getReservation(asId<ReservationId>(cfg.testStay))
       if (r && acceptedFor(r.id, r.guestId)) {
-        db.bind(db.invite(r.id, r.guestId, acceptedAt), from, Math.min(acceptedAt, ts), acceptedFor, engine.world().seq)
+        await captureEvents()
+        db.bind(db.invite(r.id, r.guestId, acceptedAt), from, Math.min(acceptedAt, ts), acceptedFor, db.cursor())
         p = db.peer(from)
       }
     }
@@ -447,6 +449,16 @@ export function createGuestWhatsApp(
       db.enqueue('event:'+e.id,peer.phone,peer.stay,text,cs.id,claim,p.type==='agent.message_sent'?p.arrivalNotice:undefined,key)
     }
   }
+  async function captureEvents() {
+    for (;;) {
+      const rows = await store.readFrom(db.cursor(), 256)
+      if (!rows.length) return
+      for (const event of rows) {
+        capture(event)
+        db.advance(event.seq)
+      }
+    }
+  }
   let pending: Promise<void> | undefined
   async function flush() {
     if (pending) return pending
@@ -465,14 +477,7 @@ export function createGuestWhatsApp(
           }
         }
       }
-      for (;;) {
-        const rows = await store.readFrom(db.cursor(), 256)
-        if (!rows.length) break
-        for (const e of rows) {
-          capture(e)
-          db.advance(e.seq)
-        }
-      }
+      await captureEvents()
       db.reopenWindows(now() - day)
       for (;;) {
         const rows = db.ready(now())
@@ -515,7 +520,7 @@ export function createGuestWhatsApp(
                 db.cancel(r.ref)
                 continue
               }
-              body = prompt(view, cs) ?? body
+              if (view.pendingAsk?.kind === 'plan') body = prompt(view, cs) ?? body
             } else if (/^(?:Öffnen Sie diesen privaten Link für das Audiogespräch|Open this private link for an audio call)/u.test(body)) {
               body = cs.language.startsWith('de')
                 ? 'Sende ANRUF, wenn du jetzt mit dem Serviceteam sprechen möchtest.'

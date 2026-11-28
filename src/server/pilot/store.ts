@@ -213,6 +213,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
   async function openCase(input: OpenCase, beforeCreate?: () => void): Promise<CaseId> {
     const channel = input.channel ?? 'voice'
     const guestId = guestDirectory?.getReservation(input.reservationId)?.guestId
+    if (guestDirectory && !guestId) throw new MainOwnershipError(409)
     const requestId = input.requestId && JSON.stringify(['openCase', input.reservationId, input.requestId])
     const batch = append(() => {
       beforeCreate?.()
@@ -227,7 +228,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
         event.buildingId !== input.buildingId || event.channel !== channel || event.language !== input.language) {
       throw new Error('Case operation ID was already used for another request')
     }
-    if (guestId && !guestCanAccessCase(projection.cases[event.caseId],input.reservationId)) throw new MainOwnershipError(409)
+    if (guestDirectory && !guestCanAccessCase(projection.cases[event.caseId],input.reservationId)) throw new MainOwnershipError(409)
     return event.caseId
   }
 

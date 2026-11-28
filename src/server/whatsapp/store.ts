@@ -65,6 +65,7 @@ export function openWhatsAppStore(path: string) {
     db.exec('ALTER TABLE outbound ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0')
   if (!db.prepare('PRAGMA table_info(outbound)').all().some(c => c.name === 'askKey'))
     db.exec('ALTER TABLE outbound ADD COLUMN askKey TEXT')
+  db.exec("UPDATE outbound SET state='held' WHERE state='cancelled' AND reason='handset_changed'")
   const peer = (phone: string) => db.prepare('SELECT * FROM peers WHERE phone=?').get(phone) as Peer | undefined
   return {
     peer,
@@ -114,7 +115,7 @@ export function openWhatsAppStore(path: string) {
           (!r.used || (peer(phone)?.stay === r.stay && peer(phone)?.guest === r.guest))
         if (ok) {
           db.prepare(
-            `UPDATE outbound SET state='cancelled',reason='handset_changed'
+            `UPDATE outbound SET state='held',reason='handset_changed'
             WHERE (state='queued' OR (state='held' AND reason='window')) AND stay<>'' AND EXISTS (
             SELECT 1 FROM peers p WHERE p.phone=outbound.phone AND p.stay=outbound.stay
             AND (p.phone=? OR p.stay=?) AND NOT (p.phone=? AND p.stay=? AND p.guest=?))`,
@@ -229,7 +230,7 @@ export function openWhatsAppStore(path: string) {
     },
     failedVisits() {
       return db.prepare(`SELECT ref,caseId,arrival FROM outbound WHERE reviewed=0 AND arrival IS NOT NULL
-        AND (state IN ('held','failed','uncertain') OR (state='cancelled' AND reason='handset_changed'))
+        AND state IN ('held','failed','uncertain')
         ORDER BY rowid LIMIT 32`).all() as {ref:string;caseId:CaseId;arrival:string}[]
     },
     reviewed(ref:string) { db.prepare('UPDATE outbound SET reviewed=1 WHERE ref=?').run(ref) },

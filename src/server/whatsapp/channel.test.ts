@@ -280,11 +280,20 @@ it('delivers future replies to the newly paired handset on the same case and nev
   await h.callback('inbound', h.incoming('The light is out.'))
   const id = Object.values(h.engine.world().cases)[0]!.id
   await h.staff(id, 'Only the original handset should see this historical note.')
+  await h.channel.flush()
+  h.clock.set(new Date(+h.clock.now() + 25 * 3_600_000))
+  h.headers.cookie = 'arbio_staff=' + h.http.tokens.issueStaffSession(asId<StaffId>('staff-test')).sessionId
+  await h.staff(id, 'Please confirm the current appointment with guest services.')
   await pair(second)
   expect(h.channel.senderForCase(id)).toBe(second)
   expect(h.sent.filter((s) => s.phone === second).map((s) => s.text)).not.toContain(
     'Only the original handset should see this historical note.',
   )
+  const deskStatus = await h.app.request('/api/staff/whatsapp', {headers: h.headers})
+  expect(await deskStatus.json()).toMatchObject({issues: expect.arrayContaining([
+    expect.objectContaining({caseId: id, state: 'held', reason: 'handset_changed'}),
+  ])})
+  expect(h.sent.some(s => s.text === 'Please confirm the current appointment with guest services.')).toBe(false)
   await h.close()
   const again = await service(h.dir, open)
   await again.callback('inbound', again.incoming('Can the team come today?', randomUUID(), { from: second }))
@@ -386,6 +395,30 @@ it('keeps a withdrawn compensation-only plan out of a WhatsApp confirmation', as
   await h.callback('inbound', h.incoming('Ich möchte keine Erstattung mehr.'))
   await h.callback('inbound', h.incoming('Ja', randomUUID(), {context: {message_uuid: offer.id}}))
   expect(h.engine.eventsOfCase(cs.id).some(e => e.payload.type === 'plan.confirmed')).toBe(false)
+})
+
+it('preserves the full self-help instruction when a guest reopens the WhatsApp window', async () => {
+  const h = await service()
+  const yesterday = new Date(+h.clock.now() - 23.5 * 3_600_000).toISOString()
+  await h.callback('inbound', h.incoming('Die Heizung bleibt kalt.', randomUUID(), {timestamp: yesterday}))
+  h.clock.set(new Date(+h.clock.now() + 3_600_000))
+  const cs = Object.values(h.engine.world().cases)[0]!
+  const actor = {kind: 'system', component: 'fixture'} as const
+  const text = 'Bitte das Thermostat auf Stufe drei stellen. Wird der Heizkörper warm?'
+  await h.engine.submit([
+    {actor, payload: {type: 'self_help.attempted', caseId: cs.id, stepId: 'thermostat', attempt: 1, via: 'chat'}},
+    {actor, payload: {type: 'agent.message_sent', caseId: cs.id, messageId: h.http.ids.next('message'),
+      kind: 'instruction', text, relatesTo: {stepId: 'thermostat'}}},
+  ])
+  await h.channel.flush()
+  expect(h.sent.some(m => m.text === text)).toBe(false)
+  await h.callback('inbound', h.incoming('Ich bin wieder erreichbar.'))
+  const received = h.sent.filter(m => m.text === text)
+  expect(received).toHaveLength(1)
+  await h.callback('inbound', h.incoming('Ja', randomUUID(), {context: {message_uuid: received[0].id}}))
+  expect(h.engine.eventsOfCase(cs.id).map(e => e.payload)).toContainEqual(expect.objectContaining({
+    type: 'self_help.result', stepId: 'thermostat', worked: true,
+  }))
 })
 
 it('files the first attachment even when a readable copy cannot be obtained, and returns the private upload route', async () => {

@@ -42,6 +42,8 @@ class TranscriptionDisabled extends Error {}
 const strings = {
   de: {
     audioOnly: 'Audiogespräch ohne Mitschrift.',
+    capturePaused: 'Die Mitschrift ist unterbrochen.', resumeCapture: 'Mitschrift fortsetzen',
+    discardAndEnd: 'Ungesendete Beiträge verwerfen und auflegen',
     staffSession: 'Teamsitzung', claimReview: 'Prüfung übernehmen', reviewElsewhere: 'Eine andere Teamsitzung prüft diesen Vorschlag.',
     guestTitle: 'Gästeservice', staffTitle: 'Servicegespräch', noCall: 'Derzeit ist kein Teamgespräch aktiv.', postCall: 'Das Gespräch ist beendet.', approveQuestion: 'Soll ich diese Schritte jetzt übernehmen?', assistant: 'Du sprichst mit dem Assistenten.', waiting: 'Das Team wurde angefragt.',
     staff: 'Eine Person aus dem Team hat übernommen.', join: 'Anruf übernehmen', handback: 'Gespräch beenden und Vorschlag prüfen',
@@ -65,6 +67,8 @@ const strings = {
   },
   en: {
     audioOnly: 'Audio only. Transcription is off.',
+    capturePaused: 'Transcription paused.', resumeCapture: 'Resume transcription',
+    discardAndEnd: 'Discard unsent contributions and end call',
     staffSession: 'Staff session', claimReview: 'Take over review', reviewElsewhere: 'Another staff session is reviewing this proposal.',
     guestTitle: 'Guest service', staffTitle: 'Service call', noCall: 'There is no active team call.', postCall: 'The call has ended.', approveQuestion: 'Should I carry out these steps now?', assistant: 'You are speaking with the assistant.', waiting: 'The team has been asked to join.',
     staff: 'A team member has taken over.', join: 'Take this call', handback: 'End call and review follow-up',
@@ -139,6 +143,7 @@ function CallControls({
   const micGeneration = useRef(0)
   const micStopping = useRef<Promise<void> | undefined>(undefined)
   const [stream, setStream] = useState<MediaStream>()
+  const [captureInterrupted, setCaptureInterrupted] = useState(false)
   const [opening, setOpening] = useState(false)
   const [micError, setMicError] = useState(false)
   const audio = useRef<HTMLAudioElement>(null)
@@ -264,7 +269,7 @@ function CallControls({
   }
 
   function enqueue(body: string | Blob, questionId?: string) {
-    if (!active.current || !captureEnabled.current || pending.current.length >= 6) return
+    if (!active.current || !captureEnabled.current || pending.current.length >= 6) return false
     pending.current.push({ body, key: crypto.randomUUID(), callId: latest.current?.callId, questionId })
     setCount(pending.current.length)
     if (pending.current.length === 6) {
@@ -272,6 +277,7 @@ function CallControls({
       void stopMic(false)
     }
     void drain()
+    return true
   }
 
   async function stopMic(flush = true) {
@@ -286,7 +292,12 @@ function CallControls({
     } else await micStopping.current
   }
 
-  async function finishTurns() {
+  async function finishTurns(discardUnsent = false) {
+    if (discardUnsent) {
+      discardTurns()
+      await stopMic(false)
+      return true
+    }
     await stopMic(captureEnabled.current)
     return !captureEnabled.current || drain()
   }
@@ -351,6 +362,14 @@ function CallControls({
   }, [guestChat?.attachmentOpen])
 
   useEffect(() => {
+    const context = stream && mic.current?.context
+    const observe = () => setCaptureInterrupted(!!context && context.state !== 'running')
+    observe()
+    context?.addEventListener('statechange', observe)
+    return () => context?.removeEventListener('statechange', observe)
+  }, [stream])
+
+  useEffect(() => {
     if (role === 'staff' && !maySpeak) {
       void stopMic(false)
     }
@@ -386,11 +405,11 @@ function CallControls({
     }
   }, [base, role, callId, enterRoom, stream, peerAttempt, httpsAudio])
 
-  async function command(which: 'join' | 'return', expected = callId) {
+  async function command(which: 'join' | 'return', expected = callId, discardUnsent = false) {
     if (!expected || busyRef.current) return
     busyRef.current = true; setBusy(true); setCommandError(false)
     try {
-      if (which === 'return' && !await finishTurns()) return
+      if (which === 'return' && !await finishTurns(discardUnsent)) return
       const response = await request('/' + which, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ callId: expected }) })
       await applyResponse(response)
     } catch {
@@ -423,7 +442,7 @@ function CallControls({
     e.preventDefault()
     const value = (questionId ? answers[questionId] ?? '' : message).trim()
     if (!value || busyRef.current || pending.current.length >= 6) return
-    enqueue(value, questionId)
+    if (!enqueue(value, questionId)) return
     if (questionId) setAnswers(old => ({ ...old, [questionId]: '' }))
     else setMessage('')
   }
@@ -434,6 +453,7 @@ function CallControls({
   const staffSession = role === 'staff' && responsible?.startsWith('session-') ? t.staffSession + ' ' + responsible.slice(8, 16) : undefined
   const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && t[view.phase]
   const chat = role === 'guest' ? guestChat : undefined
+  const endingDropsTurns = sendError && count > 0
   return <section className={chat ? 'gc-controls' : 'voice-handover'} aria-label={title}>
     {chat ? <GuestChatComposer humanCall={view?.phase === 'waiting' || view?.phase === 'staff' ? view.phase : undefined} t={(de, en) => t === strings.de ? de : en}
       message={message} change={setMessage} send={e => sendText(e)} attach={chat.attach}
@@ -472,12 +492,15 @@ function CallControls({
     {role === 'staff' && !!view?.context?.length && <details open={view.phase === 'waiting'}><summary>{t.review}</summary><ul>{view.context.map((line, i) => <li key={i}>{line}</li>)}</ul></details>}
     {role === 'staff' && callId && view?.mayJoin !== false && !maySpeak && <button type="button" disabled={busy} onClick={() => void command('join')}>{t.join}</button>}
     {maySpeak && view && <>
-      {!chat && <><p>{transcriptionAllowed ? (stream ? t.listening : t.hint) : t.audioOnly}</p>
+      {!chat && <><p>{transcriptionAllowed ? (stream ? (captureInterrupted ? t.capturePaused : t.listening) : t.hint) : t.audioOnly}</p>
       {stream || opening
         ? <button type="button" onClick={() => void stopMic()}>{opening ? t.opening + ' · ' + t.stop : t.stop}</button>
         : <button type="button" disabled={busy || count >= 6} onClick={() => void startMic()}>{t.mic}</button>}</>}
       {queuePaused && <p role="status">{t.paused}</p>}
       {micError && <p role="alert">{t.micFailed}</p>}
+      {captureInterrupted && transcriptionAllowed && !httpsAudio && <button type="button" onClick={() => {
+        void mic.current?.context.resume().catch(() => setMicError(true))
+      }}>{t.resumeCapture}</button>}
       {peerState === 'connecting' && <span role="status">{t.connecting}</span>}
       {peerState === 'connected' && <span role="status">{t.connected}</span>}
       {peerState && ['closed', 'disconnected', 'failed'].includes(peerState) && <span role="status">{t.offline} {peerState !== 'disconnected' && <button type="button" onClick={() => void retryAudio()}>{t.retryAudio}</button>}</span>}
@@ -492,17 +515,19 @@ function CallControls({
     {role === 'staff' && (!view?.callId || maySpeak) && !!view?.questions?.length && <section><h3>{t.prompts}</h3>
       {view.questions.map(q => <form key={q.id} onSubmit={e => sendText(e, q.id)}>
         <p>{q.question}</p><blockquote>{q.instruction}</blockquote>
-        <label>{t.answer}<input maxLength={2000} value={answers[q.id] ?? ''} onChange={e => setAnswers(old => ({ ...old, [q.id]: e.target.value }))} /></label>
-        <button disabled={busy || count >= 6 || !answers[q.id]?.trim()}>{t.send}</button>
+        <label>{t.answer}<input disabled={!transcriptionAllowed} maxLength={2000} value={answers[q.id] ?? ''} onChange={e => setAnswers(old => ({ ...old, [q.id]: e.target.value }))} /></label>
+        <button disabled={!transcriptionAllowed || busy || count >= 6 || !answers[q.id]?.trim()}>{t.send}</button>
       </form>)}
     </section>}
     {role === 'guest' && onGuestHangup && <button type="button" disabled={busy} onClick={async()=>{
       if (busyRef.current) return
       busyRef.current=true;setBusy(true)
-      try { if (await finishTurns()) await onGuestHangup() }
+      try { if (await finishTurns(endingDropsTurns)) await onGuestHangup() }
       finally { busyRef.current=false; if (active.current) setBusy(false) }
-    }}>{language.startsWith('de')?'Auflegen':'Hang up'}</button>}
-    {role === 'staff' && maySpeak && <button type="button" disabled={busy} onClick={() => void command('return')}>{automaticFollowUp ? (language.startsWith('de')?'Gespräch beenden':'End call') : t.handback}</button>}
+    }}>{endingDropsTurns ? t.discardAndEnd : (language.startsWith('de')?'Auflegen':'Hang up')}</button>}
+    {role === 'staff' && maySpeak && <button type="button" disabled={busy} onClick={() => void command('return', callId, endingDropsTurns)}>
+      {endingDropsTurns ? t.discardAndEnd : automaticFollowUp ? (language.startsWith('de')?'Gespräch beenden':'End call') : t.handback}
+    </button>}
     {count > 0 && (sendError
       ? <p role="alert">{t.sendFailed} <button type="button" onClick={() => void drain()}>{t.retry}</button>
         <button type="button" onClick={() => { if (!inFlight.current) { pending.current = []; setCount(0); setSendError(false) } }}>{t.discard}</button></p>
