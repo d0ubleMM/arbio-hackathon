@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { crc32 } from 'node:zlib'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { asId, type CaseId, type MediaId } from '../../core/contracts/ids'
-import type { MediaStore } from '../../core/contracts/ports'
+import type { MediaStore, StoredMedia } from '../../core/contracts/ports'
 import type { RateLimiter, UploadValidator } from '../../core/contracts/security'
 import type { PilotStore } from './store'
 
@@ -19,11 +19,11 @@ const photos = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const clips = new Set(['video/mp4', 'video/webm'])
 const pixels = (w: number, h: number) => w > 0 && h > 0 && w * h <= 50_000_000
 
-class InvalidMedia extends Error {
+export class InvalidMedia extends Error {
   constructor(readonly status: 400 | 408 | 409 | 413 | 415 | 429 | 503) { super('Media request rejected') }
 }
 
-async function readBody(request: Request, cap: number, signal: AbortSignal) {
+export async function readBody(request: Request, cap: number, signal: AbortSignal) {
   const size = request.headers.get('content-length')
   if (size !== null && (!/^\d+$/.test(size) || Number(size) > cap)) throw new InvalidMedia(413)
   const reader = request.body?.getReader()
@@ -98,7 +98,7 @@ type ProbeResult = {
   packets?: { stream_index: number; pts_time?: string; duration_time?: string }[]
   format?: { duration?: string }
 }
-async function clipDuration(bytes: Buffer, mime: string, signal: AbortSignal) {
+export async function clipDuration(bytes: Buffer, mime: string, signal: AbortSignal) {
   const dir = await mkdtemp(join(tmpdir(), 'arbio-clip-'))
   try {
     const path = join(dir, 'capture')
@@ -131,12 +131,28 @@ async function clipDuration(bytes: Buffer, mime: string, signal: AbortSignal) {
   } finally { await rm(dir, { recursive: true, force: true }) }
 }
 
-function rangeFor(header: string, size: number) {
+export function rangeFor(header: string, size: number) {
   const match = /^bytes=(\d*)-(\d*)$/.exec(header)
   if (!match || (!match[1] && !match[2])) return
   const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))
   const end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1
   if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < size && start <= end) return { start, end }
+}
+
+export async function servePrivateMedia(ctx: Context, media: MediaStore, meta: StoredMedia) {
+  const range = ctx.req.header('range')
+  const part = range ? rangeFor(range, meta.bytes) : undefined
+  ctx.header('Accept-Ranges','bytes')
+  if (range && !part) { ctx.header('Content-Range','bytes */' + meta.bytes); return ctx.body(null,416) }
+  if (part) ctx.header('Content-Range','bytes ' + part.start + '-' + part.end + '/' + meta.bytes)
+  ctx.header('Content-Type',meta.mime)
+  ctx.header('Content-Length',String(part ? part.end - part.start + 1 : meta.bytes))
+  const status = part ? 206 : 200
+  if (ctx.req.raw.method === 'HEAD') return ctx.body(null,status)
+  const content = await media.read(meta.id)
+  if (!content || createHash('sha256').update(content).digest('hex') !== meta.sha256)
+    return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
+  return ctx.body(Uint8Array.from(part ? content.subarray(part.start,part.end+1) : content),status)
 }
 
 export function createPilotMediaRoutes(deps: { store: PilotStore; media: MediaStore; rateLimiter: RateLimiter; validator: UploadValidator; origin: string }) {
@@ -205,19 +221,7 @@ export function createPilotMediaRoutes(deps: { store: PilotStore; media: MediaSt
     const meta = await deps.media.getMeta(id)
     if (!meta || meta.id !== id || meta.caseId !== caseId || meta.kind !== receipt.kind || meta.origin !== 'guest' || meta.sha256 !== receipt.sha256 || meta.mime !== receipt.mime ||
       (!photos.has(meta.mime) && !clips.has(meta.mime))) return ctx.body(null,404)
-    const range = ctx.req.header('range')
-    const part = range ? rangeFor(range, meta.bytes) : undefined
-    ctx.header('Accept-Ranges','bytes')
-    if (range && !part) { ctx.header('Content-Range','bytes */' + meta.bytes); return ctx.body(null,416) }
-    if (part) ctx.header('Content-Range','bytes ' + part.start + '-' + part.end + '/' + meta.bytes)
-    ctx.header('Content-Type',meta.mime)
-    ctx.header('Content-Length',String(part ? part.end - part.start + 1 : meta.bytes))
-    const status = part ? 206 : 200
-    if (ctx.req.raw.method === 'HEAD') return ctx.body(null,status)
-    const content = await deps.media.read(id)
-    if (!content || createHash('sha256').update(content).digest('hex') !== meta.sha256)
-      return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
-    return ctx.body(Uint8Array.from(part ? content.subarray(part.start,part.end+1) : content),status)
+    return servePrivateMedia(ctx, deps.media, meta)
   })
   router.onError((_error, ctx) => ctx.body(null,503))
   return router

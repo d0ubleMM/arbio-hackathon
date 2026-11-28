@@ -2,10 +2,12 @@ import type { CaseId, PlanId, ReservationId } from '../../core/contracts/ids'
 import { isoTime } from '../../core/contracts/ids'
 import type { NewEvent, TicketCreated } from '../../core/contracts/events'
 import type { Directory } from '../../core/contracts/reference'
-import type { CaseState, WorldState } from '../../core/contracts/state'
+import type { CaseState, TicketState, WorldState } from '../../core/contracts/state'
 import type { Redactor } from '../../core/contracts/security'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { latestReview } from '../voice-handover/proposal'
+import { disputedRepairEvents } from './repair-learning'
+import { hotWaterEvidence } from './workload-operations'
 import type { PilotStore } from './store'
 import type { createPilotIntelligence, PilotAssessment } from './intelligence'
 
@@ -156,6 +158,16 @@ export function createPilotCases(
       }, 'pilot.turn/' + p.messageId)
     },
   }
+  // A neighbor can report a failed central repair first. Each household still answers its own
+  // unanswered check, even if the common ticket has already reopened for another guest.
+  function waitingForSharedAnswer(c: CaseState, t: TicketState) {
+    if (t.caseIds.length < 2 || t.scope.level !== 'building' || t.scope.buildingId !== c.buildingId) return false
+    const events = store.engine.eventsOfCase(c.id)
+    const request = events.findLast(e => e.payload.type === 'resolution.check_sent' && e.payload.caseId === c.id &&
+      e.payload.ticketIds.includes(t.id))
+    const answer = events.findLast(e => e.payload.type === 'resolution.reported' && e.payload.caseId === c.id)
+    return Boolean(request && (!answer || request.seq > answer.seq))
+  }
   function canConfirm(c: CaseState, w: WorldState) {
     if (
       c.status === 'resolved' ||
@@ -165,7 +177,7 @@ export function createPilotCases(
       return false
     const jobs = c.ticketIds.map((id) => w.tickets[id]).filter((t) => t && t.status !== 'closed')
     return jobs.length
-      ? jobs.every((t) => t.status === 'done_unconfirmed')
+      ? jobs.every((t) => t.status === 'done_unconfirmed' || waitingForSharedAnswer(c,t))
       : c.plan?.status !== 'proposed' && Boolean(c.selfHelp.length || c.resolution.checkSentAt)
   }
   async function confirmPlan(id: CaseId, reservationId: ReservationId, planId: PlanId, version: number) {
@@ -202,7 +214,8 @@ export function createPilotCases(
           title: step.label,
           guestLabel: step.label,
           priority: 'normal',
-          needsAccess: true,
+          needsAccess: !(team === 'maintenance' && c.category === 'hot_water' &&
+            hotWaterEvidence(c, directory, store.clock.now().getTime())?.central === true),
           dueBy: directory.nextCheckIn(c.unitId, now())?.checkIn,
           dedupeKey: 'pilot-plan/' + planId,
           derivedFrom: { playbookId: 'pilot_guest_plan', playbookVersion: 1, workRuleId: planId },
@@ -268,7 +281,8 @@ export function createPilotCases(
         })
       if (worked) {
         for (const ticketId of c.ticketIds)
-          if (w.tickets[ticketId]?.status === 'done_unconfirmed')
+          if (w.tickets[ticketId]?.status === 'done_unconfirmed' &&
+              w.tickets[ticketId].caseIds.every(linked => linked === id || w.cases[linked]?.status === 'resolved'))
             events.push({
               actor: guest(c),
               payload: { type: 'ticket.closed', ticketId, reason: 'guest_confirmed' },
@@ -290,8 +304,10 @@ export function createPilotCases(
             actor: guest(c),
             payload: { type: 'ticket.reopened', ticketId, reason: 'guest_reported_again' },
           })
+        if (open.length === 1) events.push(...disputedRepairEvents(store, w.tickets[open[0]]))
         const de = c.language.startsWith('de')
-        if (open.length || !['tap', 'wifi', 'hot_water', 'cleanliness'].includes(c.playbookId ?? '')) {
+        const sharedFollowUp = c.ticketIds.some(id => w.tickets[id]?.status !== 'closed' && w.tickets[id] && waitingForSharedAnswer(c,w.tickets[id]))
+        if (open.length || sharedFollowUp || !['tap', 'wifi', 'hot_water', 'cleanliness'].includes(c.playbookId ?? '')) {
           events.push(
             {
               actor: bot,

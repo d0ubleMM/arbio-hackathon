@@ -941,3 +941,151 @@ a.pl-button:hover,
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.13em;
 }
+
+.pl-technician {
+  max-width: 850px;
+}
+.pl-technician .pl-hero.detail h1 {
+  display: block;
+  max-width: none;
+  overflow: visible;
+}
+.pl-repair-capture,
+.pl-repair-review,
+.pl-repair-receipt,
+.pl-staff-repair {
+  display: grid;
+  gap: 15px;
+  justify-items: start;
+}
+.pl-repair-capture h2,
+.pl-repair-review h2,
+.pl-repair-receipt h2 {
+  margin: 0;
+}
+.pl-repair-capture > p,
+.pl-repair-review > p {
+  max-width: 60ch;
+}
+.pl-repair-video {
+  display: block;
+  width: 100%;
+  max-height: 390px;
+  background: #15251d;
+  border-radius: 7px;
+}
+.pl-repair-video[hidden] {
+  display: none;
+}
+.pl-recording-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.pl-recording-clock::before {
+  content: '';
+  background: #ae4234;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.pl-repair-review form,
+.pl-review-clip,
+.pl-repair-reports,
+.pl-repair-lessons {
+  width: 100%;
+}
+.pl-repair-review form select {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  background: #fffefb;
+  border: 1px solid #b9c6ba;
+  border-radius: 6px;
+  padding: 10px;
+  min-height: 43px;
+  color: var(--ink);
+  font: inherit;
+  font-weight: normal;
+}
+.pl-repair-review textarea {
+  resize: vertical;
+  min-height: 46px;
+}
+.pl-staff-repair {
+  margin-top: 12px;
+}
+.pl-repair-lessons ul {
+  padding-inline-start: 1.15rem;
+  margin-top: 6px;
+}
+.pl-repair-lessons ul li + li {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+}
+.pl-repair-context {
+  border-inline-start: 3px solid #839a73;
+}
+.pl-repair-reports h3,
+.pl-repair-lessons h3 {
+  font-size: 16px;
+  line-height: 1.4;
+}
+.pl-repair-history,
+.pl-review-clip {
+  border-block-start: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 8px;
+}
+.pl-repair-history summary,
+.pl-review-clip summary {
+  cursor: pointer;
+  font-weight: 620;
+}
+.pl-repair-history time,
+.pl-review-clip small {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--muted);
+}
+.pl-repair-history time {
+  display: inline-block;
+  margin-inline-start: 3px;
+}
+.pl-repair-history dl {
+  display: grid;
+  gap: 8px;
+}
+.pl-repair-history dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.pl-repair-history dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.pl-review-clip[open] summary {
+  margin-bottom: 12px;
+}
+.pl-resume-review {
+  justify-self: start;
+}
+@media (max-width: 580px) {
+  .pl-repair-capture > .pl-actions,
+  .pl-repair-review form > .pl-actions {
+    width: 100%;
+  }
+  .pl-repair-review form :is(textarea, select) {
+    font-size: 16px;
+  }
+}
+
+.pl-outcome-hint {
+  border-inline-start: 3px solid #ac8562;
+  padding: 8px 12px;
+  background: #f6efe4;
+  color: #604932;
+  font-size: 14px;
+}

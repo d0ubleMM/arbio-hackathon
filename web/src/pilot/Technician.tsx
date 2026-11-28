@@ -1,0 +1,340 @@
+import { useEffect, useRef, useState } from 'react'
+import { Feedback, Loading } from './Common'
+import { RepairLessons, RepairHistory, repairFields, repairResults } from './RepairReport'
+import { RepairVideo } from './RepairVideo'
+import { ScopedVideo } from './ScopedVideo'
+import {
+  HttpError,
+  request,
+  useAction,
+  usePoll,
+  type Language,
+  type RepairDraft,
+  type RepairFields,
+  type RepairResult,
+  type TechnicianJob,
+  type Text,
+} from './api'
+
+function mediaError(error: unknown, t: Text) {
+  if (!(error instanceof HttpError)) return
+  if ([400, 413, 415, 422].includes(error.status))
+    return t(
+      'Das Video konnte nicht verarbeitet werden. Wähle ein MP4- oder WebM-Video bis 30 Sekunden und 16 MB.',
+      'This video could not be processed. Choose an MP4 or WebM clip up to 30 seconds and 16 MB.',
+    )
+  if ([401, 403, 404, 410].includes(error.status))
+    return t(
+      'Dieser Auftragslink ist nicht mehr gültig. Bitte das Serviceteam um einen neuen Link.',
+      'This job link is no longer valid. Ask the service team for a new one.',
+    )
+}
+
+function Review({
+  draft,
+  clip,
+  t,
+  api,
+  saved,
+  replace,
+  fields,
+  setFields,
+}: {
+  fields: RepairFields
+  setFields: (fields: RepairFields) => void
+  draft: RepairDraft
+  clip?: Blob
+  t: Text
+  api: string
+  saved: () => void
+  replace: () => void
+}) {
+  const action = useAction()
+  const [watch, setWatch] = useState(false)
+  const workRequired = fields.result !== 'no_access'
+  const canSave = fields.result !== 'unknown' && (!workRequired || fields.workPerformed.trim().length > 0)
+  const denied = action.error instanceof HttpError && [401, 403, 404, 410].includes(action.error.status)
+  async function submit() {
+    const body = {
+      mediaId: draft.mediaId,
+      ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value.trim()])),
+    }
+    await request(api + '/report', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    saved()
+  }
+  const narration = {
+    extracted: t(
+      'Prüfe die Angaben aus der Aufnahme und ergänze fehlende Details.',
+      'Review the details from the recording and fill in anything missing.',
+    ),
+    no_audio: t(
+      'Das Video hat keine Tonspur. Trage die Angaben von Hand ein.',
+      'The video has no audio track. Enter the repair details manually.',
+    ),
+    unavailable: t(
+      'Die Sprachauswertung ist gerade nicht verfügbar. Trage die Angaben von Hand ein.',
+      'Voice processing is unavailable. Enter the repair details manually.',
+    ),
+    unrecognized: t(
+      'Bitte ergänze die Reparaturdetails von Hand.',
+      'Please enter the repair details manually.',
+    ),
+  }
+  return (
+    <section className="pl-panel pl-repair-review">
+      <h2>{t('Bericht prüfen', 'Review report')}</h2>
+      <p>{narration[draft.narration]}</p>
+      <details className="pl-review-clip" onToggle={(e) => setWatch(e.currentTarget.open)}>
+        <summary>
+          {t('Video ansehen', 'Watch video')} <small>· {Math.ceil(draft.durationSeconds)} s</small>
+        </summary>
+        {watch && (
+          <ScopedVideo
+            blob={clip}
+            url={draft.videoUrl ?? api + '/media/' + encodeURIComponent(draft.mediaId)}
+            t={t}
+          />
+        )}
+      </details>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (canSave) void action.run(submit)
+        }}
+      >
+        {repairFields.map(([key, de, en]) => (
+          <label key={key}>
+            {t(de, en)}
+            {key === 'workPerformed' && workRequired ? ' *' : ''}
+            <textarea
+              required={key === 'workPerformed' && workRequired}
+              rows={key === 'workPerformed' ? 3 : 2}
+              maxLength={1200}
+              value={fields[key]}
+              disabled={action.busy}
+              onChange={(event) => setFields({ ...fields, [key]: event.target.value })}
+            />
+          </label>
+        ))}
+        {draft.outcomeCheck && (
+          <p id="repair-outcome-hint" className="pl-outcome-hint">
+            {t(
+              'Bei einem früheren Einsatz wurde dieses Ergebnis aus der Sprache falsch erkannt. Bitte wähle das Ergebnis selbst.',
+              'On an earlier visit, the voice draft misidentified this outcome. Please select the outcome yourself.',
+            )}
+          </p>
+        )}
+        <label>
+          {t('Reparaturergebnis', 'Repair outcome')} *
+          <select
+            aria-describedby={draft.outcomeCheck ? 'repair-outcome-hint' : undefined}
+            required
+            value={fields.result === 'unknown' ? '' : fields.result}
+            disabled={action.busy}
+            onChange={(e) => setFields({ ...fields, result: e.target.value as RepairResult })}
+          >
+            <option disabled value="">
+              {t('Ergebnis auswählen', 'Select outcome')}
+            </option>
+            {Object.entries(repairResults)
+              .filter(([key]) => key !== 'unknown')
+              .map(([key, label]) => (
+                <option key={key} value={key}>
+                  {t(...label)}
+                </option>
+              ))}
+          </select>
+        </label>
+        {denied ? (
+          <p className="pl-notice" role="alert">
+            {mediaError(action.error, t)}
+          </p>
+        ) : (
+          <Feedback t={t} error={action.error} />
+        )}
+        <div className="pl-actions">
+          <button className="pl-button solid" type="submit" disabled={action.busy || !canSave}>
+            {action.busy ? t('Wird gespeichert …', 'Saving …') : t('Bericht bestätigen', 'Confirm report')}
+          </button>
+          <button className="pl-text-button" type="button" disabled={action.busy} onClick={replace}>
+            {t('Anderes Video wählen', 'Choose another video')}
+          </button>
+        </div>
+      </form>
+    </section>
+  )
+}
+
+export function TechnicianView({
+  token,
+  language,
+  t,
+  prefer,
+}: {
+  token: string
+  language: Language
+  t: Text
+  prefer: (language: Language) => void
+}) {
+  const api = '/api/t/' + encodeURIComponent(token)
+  const job = usePoll<TechnicianJob>(api, 0, 'omit')
+  const upload = useAction()
+  const submission = useRef<{ blob: Blob; key: string } | undefined>(undefined)
+  const [uploaded, setUploaded] = useState<{ draft: RepairDraft; clip: Blob }>()
+  const [replacing, setReplacing] = useState(false)
+  const [finished, setFinished] = useState('')
+  const [edit, setEdit] = useState<{ mediaId: string; fields: RepairFields }>()
+  const data = job.data
+  useEffect(() => {
+    if (data?.language === 'de' || data?.language === 'en') prefer(data.language)
+  }, [data?.language, prefer])
+  const draft = uploaded?.draft ?? data?.pending
+  const unavailable = job.error instanceof HttpError && [401, 403, 404, 410].includes(job.error.status)
+  const failure = mediaError(upload.error, t)
+  async function prepare(blob: Blob) {
+    if (submission.current?.blob !== blob) submission.current = { blob, key: crypto.randomUUID() }
+    const next = await request<RepairDraft>(api + '/video', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: {
+        'content-type': blob.type.split(';')[0],
+        'content-language': language,
+        'idempotency-key': submission.current.key,
+      },
+      body: blob,
+    })
+    if (next.reviewed || data?.reports.some((report) => report.mediaId === next.mediaId)) {
+      setFinished(next.mediaId)
+      setUploaded(undefined)
+      submission.current = undefined
+      void job.refresh()
+      return
+    }
+    setUploaded({ draft: next, clip: blob })
+    setReplacing(false)
+    setFinished('')
+  }
+  return (
+    <main className="pl-main pl-technician">
+      {unavailable && !finished ? (
+        <section className="pl-panel">
+          <h1>{t('Link nicht verfügbar', 'Link unavailable')}</h1>
+          <p>
+            {t(
+              'Bitte das Serviceteam um einen neuen Auftragslink.',
+              'Ask the service team for a new job link.',
+            )}
+          </p>
+        </section>
+      ) : (
+        <>
+          {!unavailable && <Feedback t={t} error={job.error} retry={job.refresh} />}
+          {!data && !job.error && <Loading t={t} />}
+          {data && (
+            <header className="pl-hero detail">
+              <div>
+                <p className="pl-eyebrow">{data.unitLabel}</p>
+                <h1>{data.title}</h1>
+              </div>
+            </header>
+          )}
+          <div className="pl-column">
+            {finished && (
+              <section className="pl-panel callout pl-repair-receipt" role="status">
+                <h2>{t('Bericht gespeichert', 'Report saved')}</h2>
+                <p>
+                  {t(
+                    'Dein bestätigter Bericht und das Video liegen dem Serviceteam vor.',
+                    'The service team has your confirmed report and video.',
+                  )}
+                </p>
+                {data?.canReport && (
+                  <button
+                    className="pl-button"
+                    onClick={() => {
+                      setReplacing(true)
+                      setFinished('')
+                    }}
+                  >
+                    {t('Weiteren Einsatz dokumentieren', 'Document another visit')}
+                  </button>
+                )}
+              </section>
+            )}
+            {data && (
+              <>
+                {!!data.lessons.length && (
+                  <section className="pl-panel pl-repair-context">
+                    <RepairLessons lessons={data.lessons} t={t} />
+                  </section>
+                )}
+                {data.canReport &&
+                  !finished &&
+                  (draft && !replacing ? (
+                    <Review
+                      key={draft.mediaId}
+                      draft={draft}
+                      clip={uploaded?.clip}
+                      api={api}
+                      t={t}
+                      fields={edit?.mediaId === draft.mediaId ? edit.fields : draft.draft}
+                      setFields={(fields) => setEdit({ mediaId: draft.mediaId, fields })}
+                      replace={() => setReplacing(true)}
+                      saved={() => {
+                        setFinished(draft.mediaId)
+                        setUploaded(undefined)
+                        submission.current = undefined
+                        void job.refresh()
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <RepairVideo
+                        t={t}
+                        busy={upload.busy}
+                        upload={(blob) => void upload.run(() => prepare(blob))}
+                      />
+                      {failure ? (
+                        <p className="pl-notice" role="alert">
+                          {failure}
+                        </p>
+                      ) : (
+                        <Feedback t={t} error={upload.error} />
+                      )}
+                      {replacing && draft && (
+                        <button
+                          className="pl-text-button pl-resume-review"
+                          disabled={upload.busy}
+                          onClick={() => setReplacing(false)}
+                        >
+                          {t('Zurück zum Entwurf', 'Return to draft')}
+                        </button>
+                      )}
+                    </>
+                  ))}
+                {!data.canReport && !finished && (
+                  <p className="pl-muted">
+                    {t(
+                      'Für diesen Auftrag können keine weiteren Berichte eingereicht werden.',
+                      'This job is no longer accepting reports.',
+                    )}
+                  </p>
+                )}
+                {!!data.reports.length && (
+                  <section className="pl-panel">
+                    <RepairHistory reports={data.reports} t={t} />
+                  </section>
+                )}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </main>
+  )
+}

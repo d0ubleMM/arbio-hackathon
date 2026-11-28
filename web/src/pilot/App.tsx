@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Login, StaffWorkspace } from './Staff'
 import { GuestView } from './Guest'
+import { TechnicianView } from './Technician'
 import { Feedback, Loading } from './Common'
 import { post, useAction, usePoll, type Language, type Text } from './api'
 import './pilot.css'
@@ -18,7 +19,7 @@ function Locale({ language, choose, t }: { language: Language; choose: (value: L
   )
 }
 
-function Branding({ guest, t }: { guest: boolean; t: Text }) {
+function Branding({ guest, technician, t }: { guest?: boolean; technician?: boolean; t: Text }) {
   return (
     <div className="pl-brand">
       <span className="pl-mark" aria-hidden="true">
@@ -29,7 +30,7 @@ function Branding({ guest, t }: { guest: boolean; t: Text }) {
       <span className="pl-name">arbio</span>
       <span className="pl-brand-divider" />
       <span className="pl-brand-role">
-        {guest ? t('Gästeservice', 'Guest service') : t('Service Desk', 'Service Desk')}
+        {technician ? t('Haustechnik', 'Maintenance') : guest ? t('Gästeservice', 'Guest service') : 'Service Desk'}
       </span>
     </div>
   )
@@ -37,11 +38,13 @@ function Branding({ guest, t }: { guest: boolean; t: Text }) {
 
 function StaffPage({
   id,
+  workload,
   t,
   language,
   choose,
 }: {
   id?: string
+  workload?: boolean
   t: Text
   language: Language
   choose: (value: Language) => void
@@ -80,7 +83,7 @@ function StaffPage({
       ) : !auth.data.authenticated ? (
         <Login t={t} signedIn={() => void auth.refresh()} />
       ) : (
-        <StaffWorkspace id={id} t={t} language={language} login={() => void auth.refresh()} />
+        <StaffWorkspace id={id} workload={workload} t={t} language={language} login={() => void auth.refresh()} />
       )}
     </>
   )
@@ -88,13 +91,17 @@ function StaffPage({
 
 function readRoute():
   | { role: 'desk' }
+  | { role: 'workload' }
   | { role: 'staff'; id: string }
   | { role: 'guest'; id: string; token: string }
+  | { role: 'technician'; token: string }
   | { role: 'missing' } {
   try {
     const parts = location.pathname.split('/').filter(Boolean).map(decodeURIComponent)
     if (!parts.length) return { role: 'desk' }
+    if (parts[0] === 'workload' && parts.length === 1) return { role: 'workload' }
     if (parts[0] === 'staff' && parts.length === 2) return { role: 'staff', id: parts[1]! }
+    if (parts[0] === 't' && parts.length === 2) return { role: 'technician', token: parts[1]! }
     if (parts[0] === 'g' && parts.length === 3) return { role: 'guest', token: parts[1]!, id: parts[2]! }
   } catch {
     /* malformed private link */
@@ -128,19 +135,22 @@ export function App() {
   useEffect(() => {
     document.documentElement.lang = language
     document.title =
-      route.role === 'guest' ? t('Gästeservice · Arbio', 'Guest service · Arbio') : 'Arbio · Service Desk'
+      route.role === 'guest' ? t('Gästeservice · Arbio', 'Guest service · Arbio')
+        : route.role === 'technician' ? t('Reparaturbericht · Arbio', 'Repair report · Arbio') : 'Arbio · Service Desk'
   }, [language, route.role])
   return (
     <div className="pilot-app">
-      {route.role === 'guest' ? (
+      {route.role === 'guest' || route.role === 'technician' ? (
         <>
           <header className="pl-top">
             <div className="pl-top-inner">
-              <Branding guest t={t} />
+              <Branding guest={route.role === 'guest'} technician={route.role === 'technician'} t={t} />
               <Locale t={t} choose={choose} language={language} />
             </div>
           </header>
-          <GuestView id={route.id} token={route.token} t={t} language={language} prefer={setDefault} />
+          {route.role === 'guest'
+            ? <GuestView id={route.id} token={route.token} t={t} language={language} prefer={setDefault} />
+            : <TechnicianView key={route.token} token={route.token} language={language} t={t} prefer={setDefault} />}
         </>
       ) : route.role === 'missing' ? (
         <main className="pl-main">
@@ -155,6 +165,7 @@ export function App() {
       ) : (
         <StaffPage
           id={route.role === 'staff' ? route.id : undefined}
+          workload={route.role === 'workload'}
           t={t}
           language={language}
           choose={choose}

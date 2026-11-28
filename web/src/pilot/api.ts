@@ -23,7 +23,42 @@ export interface EntryConsent {
   window: { from: string; to: string }
   timezone: string
 }
+export type RepairResult = 'fixed' | 'not_fixed' | 'needs_part' | 'no_access' | 'partial' | 'unknown'
+export interface RepairFields {
+  workPerformed: string
+  failureReason: string
+  part: string
+  nextAction: string
+  result: RepairResult
+}
+export interface RepairReport extends RepairFields {
+  at: string
+  mediaId: string
+  videoUrl?: string
+}
+export type RepairLesson = { de: string; en: string }
+export interface TechnicianJob {
+  title: string
+  unitLabel: string
+  language: Language
+  canReport: boolean
+  pending?: RepairDraft
+  reports: RepairReport[]
+  lessons: RepairLesson[]
+}
+export interface RepairDraft {
+  reviewed?: boolean
+  outcomeCheck?: boolean
+  videoUrl?: string
+  mediaId: string
+  durationSeconds: number
+  narration: 'extracted' | 'no_audio' | 'unavailable' | 'unrecognized'
+  draft: RepairFields
+}
 export interface Job {
+  canInviteTechnician?: boolean
+  lessons?: RepairLesson[]
+  reports?: RepairReport[]
   id: string
   title: string
   status: string
@@ -68,7 +103,7 @@ export interface GuestCase {
   status?: string
   canConfirmResolution?: boolean
   plan?: { id: string; version: number; steps: string[] }
-  tasks: { label: string; status: string; eta?: string; ticketSource?: string }[]
+  tasks: { label: string; status: string; eta?: string; estimatedCompletion?: string; ticketSource?: string }[]
 }
 
 export class HttpError extends Error {
@@ -97,7 +132,7 @@ export function post<T>(url: string, data: unknown, staff = false, requestId?: s
   return request<T>(url, { method: 'POST', headers, body: JSON.stringify(data) })
 }
 
-export function usePoll<T>(url: string, interval = 3200) {
+export function usePoll<T>(url: string, interval = 3200, credentials: RequestCredentials = 'same-origin') {
   const [data, setData] = useState<T>()
   const [error, setError] = useState<unknown>()
   const active = useRef<AbortController | undefined>(undefined)
@@ -106,7 +141,7 @@ export function usePoll<T>(url: string, interval = 3200) {
     const controller = new AbortController()
     active.current = controller
     try {
-      const next = await request<T>(url, { signal: controller.signal })
+      const next = await request<T>(url, { signal: controller.signal, credentials })
       if (!controller.signal.aborted) {
         setData(next)
         setError(undefined)
@@ -119,7 +154,7 @@ export function usePoll<T>(url: string, interval = 3200) {
     } finally {
       if (active.current === controller) active.current = undefined
     }
-  }, [url])
+  }, [url, credentials])
   useEffect(() => {
     void refresh()
     const refreshVisible = () => {
@@ -236,6 +271,8 @@ const words: Record<string, readonly [string, string]> = {
   guest_comms: ['Gästeservice', 'Guest service'],
   guest_update: ['Gästeservice', 'Guest service'],
   finance: ['Finanzen', 'Finance'],
+  guest_experience: ['Gästebetreuung', 'Guest experience'],
+  central_ops: ['Zentrale Einsatzleitung', 'Central operations'],
   guest: ['Gast', 'Guest'],
   agent: ['Gästeservice', 'Guest service'],
   contractor: ['Fachkraft', 'Contractor'],
@@ -254,7 +291,7 @@ export function displayEta(value: string, t: Text) {
   )
 }
 
-export function privateLink(raw: string, prefix: '/g/') {
+export function privateLink(raw: string, prefix: '/g/' | '/t/') {
   const link = new URL(raw, location.href)
   if (link.origin !== location.origin || !link.pathname.startsWith(prefix)) throw new Error('Invalid link')
   return link.href

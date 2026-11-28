@@ -34,6 +34,43 @@ An external ticket deployment uses its explicitly configured reservation directo
 
 A partner can send `status: "offered"` to the job receipt endpoint with `externalId`, `receiptId` and `windows` containing two to six explicit UTC `{from,to}` pairs. A guest selection produces an update of the existing external job with `patch.appointment = {offerReceiptId, window}`. Declining the options sends `{offerReceiptId, requestAlternatives:true}`. The connector must validate the referenced offer, save the idempotency key atomically and acknowledge a selection only after booking it. The agent retries unacknowledged work. A newer offer supersedes the previous choice.
 
+## Narrated technician reports
+
+On a dispatched field job, choose **Share technician link** in the service desk. The link opens a mobile job page for 24 hours and stops working after reassignment or closure. The technician can record with camera and microphone or choose an MP4/WebM up to 30 seconds and 16 MiB. Use the configured HTTPS pilot origin for a phone.
+
+The pilot validates the video and runs speech recognition locally using FFmpeg and whisper.cpp. It drafts the work performed, cause, component, next step and outcome. The technician can edit every field before confirming. An unclear or silent recording can still be documented manually. The private clip is available to authorized staff, while the guest receives a status update. Only a guest-confirmed resolution closes the normal work flow.
+
+A reported failed attempt or a guest-disputed fix can inform a subsequent job for the same unit and issue. Only recognized repair actions and bounded instructions are carried over. If a technician corrected a falsely inferred success, a later matching draft requires an explicit outcome selection. These are case-based adjustments; model weights stay fixed.
+
+## Workload, handoffs and meetings
+
+Open **Einsatzplanung / Workload** from the operator inbox. **Fälle & Aufgaben** shows open jobs, communal incidents and meeting follow-ups. **Auslastung** shows team and member queues, arrivals, completed jobs and historical handling times. Estimates use recorded work reports, queue times, shifts, priority and similar cases. Automatic simulator completions are excluded from training history. Forecasted capacity, an assigned individual, an arrival appointment and the estimated completion are separate fields.
+
+**Nächster Schritt** identifies the human team or the agent. Delegate **Prognose aktualisieren** to recalculate open work, apply any material changes and record the hand-back to the responsible team. The timeline records who requested and completed the step. Reassigning work, approving a decision, completing a follow-up or importing meeting actions leaves an audit entry. Source cases remain separate when a building incident groups several reports.
+
+Guest updates arrive in the case conversation. Each affected guest gets the initial estimate and a new message for a cumulative change of at least `PILOT_FORECAST_UPDATE_MINUTES` (default 30). If a part, access or overdue visit prevents a reliable estimate, the message explains the wait. The existing two-hour progress update also runs during periods without changes. Authorized external job adapters receive a `planning` patch with the responsible team, member, estimated completion, confidence and waiting reason. These estimates do not grant entry or authorize purchases.
+
+For a repeatable local walkthrough, run `npm run demo:workload`. Open `http://127.0.0.1:8802/workload` and use the demo password `arbio-workload-demo`. The demo has six fictional completed jobs, three current reports of a building issue and a shift handover. It uses `var/workload-demo`, loopback and the ticket simulator. The normal pilot continues to use its own operator login, data and integrations.
+
+### Importing meeting notes
+
+An operator can import reviewed minutes in the dashboard. For a meeting-agent connector, configure a dedicated `PILOT_MEETING_IMPORT_TOKEN` (at least 24 characters) server-side, then POST to `/api/pilot/integrations/meetings` with that Bearer token. Reusing a meeting ID and identical contents is safe across retries. A changed submission with the same meeting ID returns HTTP 409. The import can turn approved minutes into assigned tasks, link actions to an existing ticket and record an explicit owner change. Only categorical decisions and approved operational details are retained from the import.
+
+```json
+{
+  "kind": "meeting",
+  "requestId": "shift-28-import",
+  "meetingId": "maintenance-shift-28",
+  "startedAt": "2026-11-28T09:00:00Z",
+  "endedAt": "2026-11-28T09:15:00Z",
+  "participants": [{"team": "maintenance"}, {"team": "local_ops"}],
+  "minutes": ["capacity_reviewed"],
+  "actions": [{"taskKind": "contact_building_management", "team": "local_ops"}]
+}
+```
+
+`PILOT_TEAM_CAPACITY` accepts a JSON object such as `{"maintenance":2,"cleaning":3}` representing simultaneous work slots. A named member's working hours and outstanding jobs also affect the forecast. Cases without sufficient history display a rough estimate, the available evidence and its basis.
+
 ## Source data
 
 The bundled sample provides invented apartments, guests, reservations, conversations, work schedules and smart locks. The staff view can show existing work-plan entries for the selected booking. The pack is read-only. Supply a directory in the same pack format through `ARBIO_PACK_DIR` to use your own reference data. [Arbio source repository](https://github.com/arbiogroup/arbio-bbh-2026)

@@ -65,6 +65,14 @@ if (
 )
   throw new Error('Configure TURN URLs with their shared secret')
 
+function parseCapacity(raw: string) {
+  const value: unknown = JSON.parse(raw)
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.entries(value).some(([team,n]) =>
+    !['maintenance','cleaning','local_ops','guest_comms','guest_experience','central_ops','finance'].includes(team)
+    || !Number.isSafeInteger(n) || n < 0 || n > 100))
+    throw Error('Invalid team capacity. Use a JSON object mapping team IDs to 0–100 parallel slots.')
+  return value as Partial<Record<import('../src/core/contracts/common').Team,number>>
+}
 const entry = 'virtual:arbio-pilot'
 const bundles = await build({
   root,
@@ -112,6 +120,9 @@ const pilot = createPilotApp({
   speech: speechKey ? { apiKey: speechKey, voiceId: env.GRADIUM_VOICE_ID || undefined } : undefined,
   external,
   simulatedDelayMs: delaySeconds * 1000,
+  forecastUpdateMinutes: Number(env.PILOT_FORECAST_UPDATE_MINUTES || 30),
+  meetingImportToken: env.PILOT_MEETING_IMPORT_TOKEN?.trim() || undefined,
+  teamCapacity: env.PILOT_TEAM_CAPACITY ? parseCapacity(env.PILOT_TEAM_CAPACITY) : undefined,
   simulatedGuestUpdateMs: env.PILOT_SIMULATED_UPDATE_SECONDS
     ? Number(env.PILOT_SIMULATED_UPDATE_SECONDS) * 1000
     : undefined,
@@ -142,23 +153,28 @@ const html =
   '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arbio · Gästeservice</title>' +
   styles.map((h) => '<link rel="stylesheet" href="' + h + '">').join('') +
   '</head><body><div id="app"></div><script type="module" src="/assets/pilot.js"></script></body></html>'
-for (const path of ['/', '/staff/:id', '/g/:token/:id']) pilot.app.get(path, (c) => c.html(html))
+for (const path of ['/', '/staff/:id', '/g/:token/:id', '/t/:token', '/workload']) pilot.app.get(path, (c) => c.html(html))
 let busy: Promise<void> | undefined
 function sync() {
   if (!busy)
-    busy = pilot.bridge
-      .sync()
-      .catch(() => {
-        console.error('Ticket connector unavailable; will retry')
-      })
+    busy = (async () => {
+      await pilot.workload.scanIncidents().catch(() => console.error('Incident check will retry'))
+      await pilot.workload.refresh().catch(() => console.error('Guest estimate update will retry'))
+      await pilot.bridge.sync().catch(() => console.error('Ticket connector unavailable; will retry'))
+      await pilot.workload.refresh().catch(() => console.error('Guest estimate update will retry'))
+    })()
       .finally(() => {
         busy = undefined
       })
 }
 const server = createAdaptorServer({ fetch: pilot.app.fetch })
 const tick = setInterval(sync, 1000)
+const prune = () => pilot.pruneRepairUploads().catch(() => console.error('Expired technician clips will be removed on retry'))
+const cleanup = setInterval(prune, 60_000)
+void prune()
 server.on('error', () => {
   clearInterval(tick)
+  clearInterval(cleanup)
   store.close()
   console.error('Pilot could not start on the configured address')
   process.exitCode = 1
@@ -175,6 +191,7 @@ server.listen(port, host, () => {
 })
 function shutdown() {
   clearInterval(tick)
+  clearInterval(cleanup)
   server.close(async () => {
     await busy
     store.close()

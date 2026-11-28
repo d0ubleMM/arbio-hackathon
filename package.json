@@ -10,6 +10,7 @@
     "dev": "tsx watch src/server/index.ts",
     "start": "tsx src/server/index.ts",
     "pilot": "node --env-file-if-exists=.env --import tsx scripts/arbio-pilot.ts",
+    "demo:workload": "node --env-file-if-exists=.env --import tsx scripts/arbio-workload-demo.ts",
     "demo:voice": "node --env-file-if-exists=.env --import tsx scripts/voice-handover-demo.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",

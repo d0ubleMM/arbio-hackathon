@@ -8,6 +8,8 @@ import { asId, isoTime, type CaseId, type Clock, type IdGenerator, type IdKinds,
   type ReservationId, type StaffId, } from '../../core/contracts/ids'
 import type { WorldState } from '../../core/contracts/state'
 import { stateApi } from '../../core/state'
+import { createWorkloadJournal } from './workload-operations'
+import { createRepairStorage } from './repair-storage'
 import { decodeRow, encodeBatch, toRows } from '../store/event-codec'
 
 type OpenCase = Pick<CaseOpened, 'reservationId' | 'unitId' | 'buildingId' | 'language'> & {
@@ -67,6 +69,8 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
   const clock: Clock = options.clock ?? { now: () => new Date() }
   const ids: IdGenerator = { next<K extends keyof IdKinds>(kind: K) { return asId<IdKinds[K]>(kind + '_' + randomUUID()) } }
   const db = openDatabase(path)
+  const repairs = createRepairStorage(db, clock)
+  const workloadJournal = createWorkloadJournal(db)
   const rows = db.prepare('SELECT seq,id,at,type,actor,caused_by AS causedBy,payload FROM events WHERE seq > ? AND seq <= ? ORDER BY seq')
   const insert = db.prepare('INSERT INTO events(seq,id,at,type,actor,caused_by,payload) VALUES (?,?,?,?,?,?,?)')
   const receipt = db.prepare('SELECT first_seq,last_seq FROM pilot_commands WHERE key = ?')
@@ -194,7 +198,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     revokeStaffSession: (token: string) => revoke('staff', token),
   }
   try { refresh() } catch (error) { db.close(); throw error }
-  return { engine, ids, clock, tokens, openCase, transact, close() { if (db.isOpen) db.close() } }
+  return { engine, ids, clock, tokens, repairs, workloadJournal, openCase, transact, revision() { refresh(); return projection.seq }, close() { if (db.isOpen) db.close() } }
 }
 
 export type PilotStore = ReturnType<typeof openPilotStore>

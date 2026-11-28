@@ -23,6 +23,10 @@ import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { latestReview } from '../voice-handover/proposal'
 import { createPilotCases, PilotConflict, shortHeadline } from './cases'
 import { createPilotIntelligence } from './intelligence'
+import { createWorkloadService } from './workload-service'
+import { WorkloadOperationError } from './workload-operations'
+import type { Team } from '../../core/contracts/common'
+import { createRepairRoutes } from './repair-routes'
 import { createPilotMediaRoutes } from './media'
 import { createPilotInspectionRoutes } from './live'
 import { createPilotTicketBridge, type PilotTicketConnector } from './ticket-bridge'
@@ -46,6 +50,9 @@ export interface PilotConfig {
   external?: { connector: PilotTicketConnector; webhookToken: string }
   simulatedDelayMs?: number
   simulatedGuestUpdateMs?: number
+  forecastUpdateMinutes?: number
+  teamCapacity?: Partial<Record<Team, number>>
+  meetingImportToken?: string
   verifyProvider?: PilotVerifyProvider
   ice?: { urls: string[]; secret: string }
 }
@@ -79,6 +86,9 @@ export function createPilotApp(config: PilotConfig) {
     simulatedDelayMs: config.simulatedDelayMs,
     simulatedGuestUpdateMs: config.simulatedGuestUpdateMs,
   })
+  if (config.meetingImportToken && (config.meetingImportToken.length < 24 || config.meetingImportToken === config.external?.webhookToken))
+    throw Error('Configure a separate meeting import token of at least 24 characters')
+  const workload = createWorkloadService(store, directory, config.forecastUpdateMinutes, config.teamCapacity)
   const provider = config.verifyProvider
   const entry = createPilotEntryConsent({
     store,
@@ -127,7 +137,7 @@ export function createPilotApp(config: PilotConfig) {
       c.owner.kind === 'staff' ||
       callLifecycle(ledger).phase !== 'assistant' ||
       latestReview(ledger)?.status === 'review'
-    const ownedJobs = c.ticketIds.map((t) => w.tickets[t]).filter(Boolean)
+    const ownedJobs = c.ticketIds.map((t) => w.tickets[t]).filter(t => t && !t.mergedInto)
     return {
       language: c.language,
       handledBy: takingOver ? ('team' as const) : ('assistant' as const),
@@ -154,6 +164,7 @@ export function createPilotApp(config: PilotConfig) {
         label: t.guestLabel,
         status: t.status,
         eta: t.window?.from,
+        estimatedCompletion: ['closed','done_unconfirmed','declined'].includes(t.status) ? undefined : workload.guestEstimate(c,t.id),
         ticketSource: ticketSource(t),
       })),
     }
@@ -169,6 +180,7 @@ export function createPilotApp(config: PilotConfig) {
   type Vars = { Variables: { staffId: StaffId; guestCase: CaseState } }
   const app = new Hono<Vars>()
   app.onError((err, c) => {
+    if (err instanceof WorkloadOperationError) return c.json({error:'operation_rejected'},err.status)
     if (err instanceof EntryConsentError) return c.json({ error: err.code }, err.status)
     if (err instanceof AppointmentConflict || err instanceof PilotConflict)
       return c.json({ error: 'conflict' }, 409)
@@ -201,6 +213,16 @@ export function createPilotApp(config: PilotConfig) {
       : smallBody(c, next),
   )
   app.get('/healthz', (c) => c.json({ ok: true }))
+  app.post('/api/pilot/integrations/meetings', async c => {
+    if (!config.meetingImportToken) return c.body(null,404)
+    if (!same(c.req.header('authorization') ?? '', 'Bearer '+config.meetingImportToken)) return c.body(null,401)
+    if (!rateLimiter.take('meeting-import').ok) return c.body(null,429)
+    const input=await c.req.json().catch(()=>null)
+    if (input?.kind!=='meeting') return c.body(null,400)
+    await workload.ops.apply(asId<StaffId>('integration-meeting-import'), input)
+    await workload.refresh()
+    return c.json({saved:true})
+  })
   app.post('/api/pilot/integrations/jobs', async (c) => {
     if (!config.external) return c.body(null, 404)
     if (!same(c.req.header('authorization') ?? '', 'Bearer ' + config.external.webhookToken))
@@ -254,6 +276,20 @@ export function createPilotApp(config: PilotConfig) {
     c.set('staffId', active.staffId)
     await next()
   })
+  app.get('/api/pilot/workload', c => c.json(workload.view()))
+  for (const path of ['decisions','meetings','handoffs'] as const) {
+    app.post('/api/pilot/workload/'+path, async c=>{
+      if (!rateLimiter.take('workload-command:'+c.get('staffId')).ok) return c.body(null,429)
+      const input=await c.req.json().catch(()=>null)
+      if (path==='handoffs') await workload.delegate(c.get('staffId'),input)
+      else {
+        if (!input || (path==='meetings')!==(input.kind==='meeting')) return c.body(null,400)
+        await workload.ops.apply(c.get('staffId'),input)
+        await workload.refresh()
+      }
+      return c.json({saved:true})
+    })
+  }
   app.post('/api/pilot/logout', (c) => {
     store.tokens.revokeStaffSession(getCookie(c, 'arbio_staff')!)
     deleteCookie(c, 'arbio_staff', { path: '/' })
@@ -320,9 +356,15 @@ export function createPilotApp(config: PilotConfig) {
     const cs = store.engine.world().cases[asId<CaseId>(c.req.param('id'))]
     return cs ? c.json(invite(cs.id, cs.reservationId)) : c.body(null, 404)
   })
-  function staffJob(t: TicketState) {
+  const repair = createRepairRoutes({store, media, origin: url.origin, limiter: rateLimiter,
+    validator: createUploadValidator({maxUploadBytes: 16 * 1024 * 1024}), redactor, assignee: bridge.assignee,
+    unitLabel: cs => directory.getUnit(cs.unitId)?.label ?? '',
+  })
+  app.route('/', repair.router)
+  function staffJob(t: TicketState, cs: CaseState) {
     return {
       id: t.id,
+      ...repair.staffJob(cs, t),
       title: t.title,
       team: t.team,
       status: t.status,
@@ -429,7 +471,7 @@ export function createPilotApp(config: PilotConfig) {
       jobs: cs.ticketIds
         .map((id) => w.tickets[id])
         .filter(Boolean)
-        .map(staffJob),
+        .map(t => staffJob(t, cs)),
       questions: cs.questionIds
         .map((id) => w.questions[id])
         .filter((q) => q?.status === 'open')
@@ -528,5 +570,5 @@ export function createPilotApp(config: PilotConfig) {
       origin: url.origin,
     }),
   )
-  return { app, store, bridge, reference, guestView }
+  return { app, store, bridge, reference, guestView, pruneRepairUploads: repair.prune, workload }
 }

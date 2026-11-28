@@ -3,6 +3,8 @@ import { VoiceHandover } from '../voice/VoiceHandover'
 import { AppointmentStatus } from './Appointment'
 import { StaffEntryStatus } from './EntryConsent'
 import { TechnicianOffer } from './TechnicianOffer'
+import { StaffRepair } from './RepairReport'
+import { Workload } from './Workload'
 import { Chip, Feedback, Loading, Modal, ShareLink, Transcript } from './Common'
 import {
   displayEta,
@@ -148,9 +150,10 @@ function CreateCase({
 }
 
 export function StaffWorkspace({
-  id, t, language, login,
+  id, workload, t, language, login,
 }: {
   id?: string
+  workload?: boolean
   t: Text
   language: Language
   login: () => void
@@ -184,7 +187,9 @@ export function StaffWorkspace({
           </ul>
         )}
       </div>
-      {id ? (
+      {workload ? (
+        <Workload t={t} login={login} />
+      ) : id ? (
         <StaffDetail id={id} language={language} t={t} login={login} />
       ) : (
         <DeskInbox t={t} language={language} desk={desk} />
@@ -223,14 +228,17 @@ function DeskInbox({
           <p className="pl-eyebrow">{t('Teamarbeitsplatz', 'Team workspace')}</p>
           <h1>{t('Posteingang', 'Inbox')}</h1>
         </div>
-        <button
-          className="pl-button solid"
-          disabled={!data?.reservations.length}
-          onClick={() => setCreating(true)}
-        >
-          <span aria-hidden="true">＋</span>
-          {t('Fall eröffnen', 'Open case')}
-        </button>
+        <div className="pl-actions">
+          <a className="pl-button" href="/workload">{t('Einsatzplanung', 'Workload')} ↗</a>
+          <button
+            className="pl-button solid"
+            disabled={!data?.reservations.length}
+            onClick={() => setCreating(true)}
+          >
+            <span aria-hidden="true">＋</span>
+            {t('Fall eröffnen', 'Open case')}
+          </button>
+        </div>
       </header>
       {data?.source && (
         <p className="pl-source">
@@ -335,21 +343,24 @@ export function StaffDetail({
               <p className="pl-eyebrow">{data.unitLabel}</p>
               <h1>{data.headline || t('Gästefall', 'Guest case')}</h1>
             </div>
-            <button
-              className="pl-button"
-              disabled={share.busy}
-              onClick={() =>
-                void share.run(async () => {
-                  if (!link) {
-                    const r = await post<{ guestUrl: string }>(api + '/invite', {}, true)
-                    setLink(privateLink(r.guestUrl, '/g/'))
-                  }
-                  setShowLink(true)
-                })
-              }
-            >
-              {t('Gästelink teilen', 'Share guest link')} ↗
-            </button>
+            <div className="pl-actions">
+              <a className="pl-button" href={'/workload?case=' + encodeURIComponent(id)}>{t('Einsatzplanung', 'Workload')} ↗</a>
+              <button
+                className="pl-button"
+                disabled={share.busy}
+                onClick={() =>
+                  void share.run(async () => {
+                    if (!link) {
+                      const r = await post<{ guestUrl: string }>(api + '/invite', {}, true)
+                      setLink(privateLink(r.guestUrl, '/g/'))
+                    }
+                    setShowLink(true)
+                  })
+                }
+              >
+                {t('Gästelink teilen', 'Share guest link')} ↗
+              </button>
+            </div>
           </header>
           <Feedback error={share.error} t={t} />
           <div className="pl-split">
@@ -389,6 +400,7 @@ export function StaffDetail({
                               : t('Externes Ticketsystem', 'External ticket system')}
                           </span>
                         )}
+                        <StaffRepair job={j} api={api} t={t} />
                         {data.appointments?.filter(item => item.ticketId === j.id).map(item =>
                           <AppointmentStatus key={item.offerId} item={item} t={t} />)}
                         {data.entryConsents?.filter(entry => entry.ticketId === j.id).map(entry =>

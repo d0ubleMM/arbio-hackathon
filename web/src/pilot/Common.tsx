@@ -67,10 +67,10 @@ export function Modal({
   )
 }
 
-export function ShareLink({ link, t }: { link: string; t: Text }) {
+export function ShareLink({ link, technician, t }: { link: string; technician?: boolean; t: Text }) {
   const input = useRef<HTMLInputElement>(null)
   const [copy, setCopy] = useState<'idle' | 'yes' | 'manual'>('idle')
-  const name = t('Persönlicher Gästelink', 'Private guest link')
+  const name = technician ? t('Persönlicher Auftragslink', 'Private job link') : t('Persönlicher Gästelink', 'Private guest link')
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(link)
@@ -87,7 +87,7 @@ export function ShareLink({ link, t }: { link: string; t: Text }) {
         {name}
         <input ref={input} value={link} readOnly onFocus={(e) => e.target.select()} />
       </label>
-      <p>{t('Teile diesen Link direkt mit dem Gast.', 'Share this link directly with the guest.')}</p>
+      <p>{technician ? t('Teile diesen Link mit der zuständigen Fachkraft.', 'Share this link with the technician assigned to this job.') : t('Teile diesen Link direkt mit dem Gast.', 'Share this link directly with the guest.')}</p>
       <div className="pl-actions">
         <button type="button" className="pl-button solid" onClick={() => void copyLink()}>
           {t('Link kopieren', 'Copy link')}

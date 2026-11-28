@@ -253,6 +253,9 @@ export function GuestView({
                               {t('Voraussichtlich vor Ort', 'Expected on site')} · {displayEta(s.eta, t)}
                             </small>
                           )}
+                          {s.estimatedCompletion && !['closed','done_unconfirmed'].includes(s.status) && (
+                            <small>{t('Geschätzte Erledigung', 'Estimated completion')} · {displayEta(s.estimatedCompletion, t)}</small>
+                          )}
                           {s.ticketSource === 'simulated' && (
                             <small>{t('Simulierte Rückmeldung', 'Simulated update')}</small>
                           )}
