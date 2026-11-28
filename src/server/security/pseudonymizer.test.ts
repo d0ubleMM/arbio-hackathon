@@ -1,8 +1,8 @@
-import { createHmac } from 'node:crypto'
+import { randomBytes, createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { createPseudonymizer } from './pseudonymizer'
 
-const SECRET = 'pseudonym-test-secret-0123456789abcdef'
+const SECRET = randomBytes(32).toString('hex')
 
 describe('createPseudonymizer', () => {
   it('is HMAC-SHA-256 over kind and id, as hex, cut to 16 characters', () => {

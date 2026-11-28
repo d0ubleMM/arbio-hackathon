@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -29,7 +30,7 @@ async function serve(t: { after(fn: () => unknown): void }, opts: { maxUnattache
 function rawUpgrade(port: number, target: string): Promise<string> {
   return new Promise((resolve) => {
     const s = connect(port, '127.0.0.1', () => {
-      s.write(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: http://good.test\r\n\r\n`)
+      s.write(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nOrigin: http://good.test\r\n\r\n`)
     })
     let got = ''
     s.on('data', (d) => (got += d.toString()))

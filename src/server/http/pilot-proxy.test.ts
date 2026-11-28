@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { createAdaptorServer } from '@hono/node-server'
 import { Hono } from 'hono'
@@ -209,7 +210,7 @@ describe('pilot proxy', () => {
 
   it('forwards the idempotency, narration language and voice turn headers on the pilot guest and call APIs', async () => {
     const h = harness()
-    const turn = { 'idempotency-key': '0b6c3f0e-8f43-4c1d-9a8e-3d1f5f2b7a10', 'content-language': 'de', 'x-call-id': 'call-1', 'x-turn-id': 'turn-2', 'x-question-id': 'q-3' }
+    const turn = { 'idempotency-key': randomUUID(), 'content-language': 'de', 'x-call-id': 'call-1', 'x-turn-id': 'turn-2', 'x-question-id': 'q-3' }
     for (const path of ['/api/pilot/g/guest-token/cases/c1/messages', '/api/pilot/cases/c1/call/turn', '/api/t/tech-token/report']) {
       const response = await h.app.fetch(request('POST', path, { 'content-type': 'application/json', 'x-requested-with': 'backoffice', ...turn }, '{}'))
       expect(response.status).toBe(200)

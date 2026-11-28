@@ -1,4 +1,4 @@
-import { createHash, createHmac, generateKeyPairSync, verify, type KeyObject } from 'node:crypto'
+import { randomBytes, createHash, createHmac, generateKeyPairSync, verify, type KeyObject } from 'node:crypto'
 import type { AdapterDeps, Logger, VonageConfig } from '@core/contracts'
 
 /**
@@ -9,7 +9,7 @@ import type { AdapterDeps, Logger, VonageConfig } from '@core/contracts'
 export const FIXED_NOW = new Date('2026-11-28T12:00:00.000Z')
 export const fixedNow = (): Date => FIXED_NOW
 
-export const TEST_SIGNATURE_SECRET = 'test-signature-secret-0123456789abcdef'
+export const TEST_SIGNATURE_SECRET = randomBytes(32).toString('hex')
 
 export function testConfig(overrides: Partial<VonageConfig> = {}): VonageConfig {
   return {

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -649,6 +649,18 @@ describe('sqlite event store', () => {
     await expect(store.readFrom(0)).rejects.toThrow()
     await expect(store.lastSeq()).rejects.toThrow()
     await expect(store.clear()).rejects.toThrow()
+  })
+
+  it.each(['', '-wal', '-shm', '-journal'])('refuses a linked database file (%s) and preserves its target permissions', suffix => {
+    const dir = tempDir()
+    const target = join(dir, 'unrelated')
+    const path = join(dir, 'events.sqlite')
+    writeFileSync(target, 'untouched')
+    chmodSync(target, 0o640)
+    symlinkSync(target, path + suffix)
+    expect(() => createSqliteEventStore({ path, ids: sequentialIds() })).toThrow()
+    expect(statSync(target).mode & 0o777).toBe(0o640)
+    expect(readFileSync(target, 'utf8')).toBe('untouched')
   })
 
   it('fails at creation, not at the first append, if the path cannot hold a database', () => {

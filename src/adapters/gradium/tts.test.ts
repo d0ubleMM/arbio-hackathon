@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { encodeWav, parseWav, toBase64 } from './audio'
 import { DEFAULT_VOICES } from './constants'
@@ -6,7 +7,7 @@ import { splitForSpeech } from './text'
 import { createGradiumTextToSpeech } from './tts'
 import { fakeDeps, ndjson, recordingLogger, scriptedFetch, tonePcm } from './testing'
 
-const KEY = 'gsk_tts_key_0123456789'
+const KEY = randomBytes(32).toString('hex')
 
 function pcmResponse(bytes = tonePcm(24000, 0.1)): () => Response {
   return () => new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-type': 'audio/pcm' } })

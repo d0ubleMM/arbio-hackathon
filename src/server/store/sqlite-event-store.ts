@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
+import { closeSync, constants, fchmodSync, fstatSync, mkdirSync, openSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLOutputValue } from 'node:sqlite'
@@ -50,9 +50,22 @@ const SETUP = `
  */
 function prepareFile(path: string): void {
   mkdirSync(dirname(path), { recursive: true, mode: OWNER_ONLY_DIR })
-  closeSync(openSync(path, 'a', OWNER_ONLY_FILE))
-  for (const file of [path, `${path}-wal`, `${path}-shm`]) {
-    if (existsSync(file)) chmodSync(file, OWNER_ONLY_FILE)
+  for (const file of [path, `${path}-wal`, `${path}-shm`, `${path}-journal`]) {
+    const flags = constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    let fd: number
+    try {
+      fd = openSync(file, file === path ? flags | constants.O_CREAT : flags, OWNER_ONLY_FILE)
+    } catch (error) {
+      if (file !== path && (error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw error
+    }
+    try {
+      const stat = fstatSync(fd)
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error('Expected a private regular SQLite file')
+      fchmodSync(fd, OWNER_ONLY_FILE)
+    } finally {
+      closeSync(fd)
+    }
   }
 }
 

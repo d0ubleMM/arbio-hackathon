@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CLOUD_IDLE_HINT, failureMessage, isConnectionFailure } from './client'
+import { CLOUD_IDLE_HINT, failureMessage, isConnectionFailure, qualify } from './client'
 import { networkError, serverError } from './testing'
 
 describe('connection failures', () => {
@@ -26,4 +26,9 @@ describe('connection failures', () => {
     expect(failureMessage('ClickHouse x', serverError('UNKNOWN_TABLE'))).toBe('ClickHouse x failed')
     expect(failureMessage('ClickHouse x', networkError())).not.toContain('127.0.0.1')
   })
+})
+
+it('accepts only known tables and valid database identifiers at runtime', () => {
+  expect(() => qualify('demo', 'other_table' as never)).toThrow(/Unknown ClickHouse table/)
+  expect(() => qualify('name with spaces', 'events')).toThrow(/database name/)
 })

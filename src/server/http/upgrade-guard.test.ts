@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -79,7 +80,7 @@ function upgrade(port: number, target: string, headers: Record<string, string> =
         'Connection: Upgrade',
         'Upgrade: websocket',
         'Sec-WebSocket-Version: 13',
-        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+        `Sec-WebSocket-Key: ${randomBytes(16).toString('base64')}`,
         ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
         '',
         '',

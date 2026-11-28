@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type {
@@ -19,7 +20,7 @@ import { createFakeClickHouse, createRecordingLogger, createSequentialIds, serve
 import type { FakeClickHouse } from './testing'
 
 const CONFIG: ClickHouseConfig = { url: 'http://clickhouse.invalid:8123', username: 'default', password: '', database: 'arbio' }
-const KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+const KEY = randomBytes(32).toString('hex')
 const AT = '2026-11-28T13:05:00.000Z' as IsoTime
 const TABLE = '`arbio`.`events`'
 const GUEST_TEXT = 'Der Wasserhahn im Bad tropft, bitte rufen Sie mich an'
