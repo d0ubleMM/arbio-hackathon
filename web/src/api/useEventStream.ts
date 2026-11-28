@@ -49,7 +49,7 @@ export function useEventStream<T>({ url, event, onView, readView, onFatal }: Eve
     const refreshIfSilent = async () => {
       if (stopped || reading || document.visibilityState === 'hidden' || handlers.current.url !== url) return
       // Only a delivered view establishes freshness. A proxy can pass heartbeats while delaying case changes.
-      if (lastFrame && Date.now() - lastFrame < 5_000) return
+      if (lastFrame && Date.now() - lastFrame < 4_000) return
       const controller = new AbortController()
       reading = controller
       const deadline = setTimeout(() => controller.abort(), 8_000)
@@ -59,6 +59,9 @@ export function useEventStream<T>({ url, event, onView, readView, onFatal }: Eve
         if (result.ok) {
           handlers.current.onView(result.data)
         } else if (isAccessError(result.error)) handlers.current.onFatal?.()
+      } catch {
+        // Navigating away or timing out cancels fetch. The next visible refresh retries network failures.
+        if (!controller.signal.aborted && !stopped && handlers.current.url === url) setStatus('reconnecting')
       } finally {
         clearTimeout(deadline)
         reading = undefined
