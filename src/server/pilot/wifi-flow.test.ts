@@ -86,6 +86,8 @@ it('explains only a supported visible light and withholds an uncertain visual in
   expect(await read(image,'de')).toContain('nicht sicher beurteilen')
   analyzeMedia.mockRejectedValueOnce(Error('Provider unavailable'))
   expect(await read(image,'de')).toContain('Bildauswertung ist gerade nicht erreichbar')
+  analyzeMedia.mockRejectedValueOnce(Error('Provider unavailable'))
+  await expect(read(image, 'de', { retryOnUnavailable: true })).rejects.toThrow('Provider unavailable')
 })
 
 it('recognizes a renewed outage and distinguishes it from restored service', () => {

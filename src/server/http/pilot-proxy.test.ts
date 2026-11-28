@@ -323,14 +323,23 @@ describe('technician recording proxy', () => {
   })
 
   it('streams large camera uploads between real servers and delivers size or grant errors while the caller is sending', async () => {
-    let bytes = 0
+    const received = new Map<string, number>()
+    let excessiveClosed = false
     let upstreamInterrupted = false
     let forwarded: import('node:http').IncomingHttpHeaders = {}
     const upstream = createServer(async (req, res) => {
       if (req.url?.endsWith('?rejected')) { res.writeHead(401).end('expired'); return }
+      if (req.url?.endsWith('?large')) req.once('close', () => { excessiveClosed = true })
       if (req.url?.endsWith('?cancel')) req.once('close', () => { upstreamInterrupted = !req.complete })
       forwarded = req.headers
-      try { for await (const chunk of req) bytes += chunk.length }
+      const target = req.url!
+      let bytes = 0
+      try {
+        for await (const chunk of req) {
+          bytes += chunk.length
+          received.set(target, bytes)
+        }
+      }
       catch { return } // The proxy closes an incomplete upload when the size cap is reached.
       res.writeHead(201).end(String(bytes))
     })
@@ -362,14 +371,13 @@ describe('technician recording proxy', () => {
         return { req, response }
       }
       const upload = open('')
-      await vi.waitFor(() => expect(bytes).toBe(1), { timeout: 4000 })
+      await vi.waitFor(() => expect(received.get(path)).toBe(1), { timeout: 4000 })
       upload.req.end(Buffer.alloc(MAX_PILOT_BODY_BYTES))
       expect(await upload.response).toEqual({ status: 201, body: String(MAX_PILOT_BODY_BYTES + 1) })
       expect(forwarded).toMatchObject({ origin: pilotOrigin, 'content-type': 'video/quicktime' })
       expect(forwarded.cookie).toBeUndefined()
       expect(forwarded.authorization).toBeUndefined()
 
-      bytes = 0
       const excessive = open('?large')
       const block = Buffer.alloc(1024 * 1024)
       for (let offset = 0; offset < repairImportMaxBytes; offset += block.length) excessive.req.write(block)
@@ -377,16 +385,16 @@ describe('technician recording proxy', () => {
       const overLimit = await excessive.response
       expect(overLimit.status).toBe(413)
       expect(JSON.parse(overLimit.body).error.code).toBe('too_large')
-      expect(bytes).toBeLessThanOrEqual(repairImportMaxBytes)
+      await vi.waitFor(() => expect(excessiveClosed).toBe(true), { timeout: 4000 })
+      expect(received.get(path + '?large')).toBeLessThanOrEqual(repairImportMaxBytes)
 
       const rejected = open('?rejected')
       try { expect(await rejected.response).toEqual({ status: 401, body: 'expired' }) }
       finally { rejected.req.destroy() }
 
-      bytes = 0
       const interrupted = open('?cancel')
-      await vi.waitFor(() => expect(bytes).toBe(1), { timeout: 4000 })
       const clientFailure = interrupted.response.catch(error => error)
+      await vi.waitFor(() => expect(received.get(path + '?cancel')).toBe(1), { timeout: 4000 })
       interrupted.req.destroy()
       expect(await clientFailure).toBeInstanceOf(Error)
       await vi.waitFor(() => expect(upstreamInterrupted).toBe(true), { timeout: 4000 })
@@ -396,6 +404,119 @@ describe('technician recording proxy', () => {
         await new Promise<void>(resolve => s.close(() => resolve()))
       }
     }
+  })
+})
+
+describe('pilot assistant camera uploads', () => {
+  const path = '/api/pilot/g/guest/cases/one/pilot/realtime/still'
+  const origin = 'https://main.example'
+  const bytes = 1024 * 1024
+
+  it('limits the decoded frame path to 1 MiB and forwards the call and selection headers', async () => {
+    const upstream = vi.fn<typeof fetch>(async (_url, init) => Response.json({bytes:(init?.body as ArrayBuffer).byteLength}))
+    const app = new Hono<AppEnv>()
+    registerPilotProxy(app,{pilotUrl:'http://127.0.0.1:8801',fetch:upstream})
+    const id = randomUUID()
+    const headers = {'content-type':'image/jpeg','idempotency-key':id,'x-call-id':id,origin}
+    for (const framePath of [path, path.replace('still','%73till'), path + '/']) {
+      const tooBig = await app.request(origin + framePath, {
+        method:'POST',headers,body:new Uint8Array(bytes + 1),
+      })
+      expect(tooBig.status).toBe(413)
+    }
+    expect(upstream).not.toHaveBeenCalled()
+    const ok = await app.request(origin + path, {method:'POST',headers,body:new Uint8Array(bytes)})
+    expect(await ok.json()).toEqual({bytes})
+    const [target, sent] = upstream.mock.calls[0]
+    expect(new URL(String(target)).pathname).toBe(path)
+    expect(new Headers(sent?.headers).get('x-call-id')).toBe(id)
+    expect(new Headers(sent?.headers).get('Idempotency-Key')).toBe(id)
+    expect(new Headers(sent?.headers).get('Content-Type')).toBe('image/jpeg')
+    const ordinary = await app.request(origin + '/api/pilot/g/guest/cases/one/pilot/media',{
+      method:'POST',headers,body:new Uint8Array(bytes + 1),
+    })
+    expect(await ordinary.json()).toEqual({bytes:bytes + 1})
+  })
+
+  it('holds four slots through request buffering and upstream processing, then admits a retry', async () => {
+    let entered!: () => void, release!: () => void
+    const forwarding = new Promise<void>(ok => {entered = ok})
+    const wait = new Promise<void>(ok => {release = ok})
+    const upstream = vi.fn<typeof fetch>(async () => { entered(); await wait; return new Response(null,{status:204}) })
+    const app = new Hono<AppEnv>()
+    registerPilotProxy(app,{pilotUrl:'http://127.0.0.1:8801',fetch:upstream})
+    const pending = Array.from({length:4}, () => {
+      const stop = new AbortController()
+      let enteredBody!: () => void, supply!: () => void
+      const reading = new Promise<void>(ok => {enteredBody = ok})
+      const supplied = new Promise<void>(ok => {supply = ok})
+      const body = new ReadableStream<Uint8Array>({async pull(controller) {
+        enteredBody()
+        await supplied
+        if (stop.signal.aborted) return
+        controller.enqueue(new Uint8Array([1]))
+        controller.close()
+      }},{highWaterMark:0})
+      const req = new Request(origin+path,{method:'POST',body,duplex:'half',signal:stop.signal})
+      return {reading,supply,stop,done:app.fetch(req)}
+    })
+    const extra = () => app.request(origin + path, {method:'POST',body:'frame'})
+    try {
+      await Promise.all(pending.map(p => p.reading))
+      const busy = await extra()
+      expect(busy.status).toBe(429)
+      expect(busy.headers.get('Retry-After')).toBe('2')
+      expect(upstream).not.toHaveBeenCalled()
+      pending[0].stop.abort()
+      expect((await pending[0].done).status).toBe(408)
+      const replacement = extra()
+      await forwarding
+      pending.forEach(p => p.supply())
+      expect((await extra()).status).toBe(429)
+      release()
+      expect((await replacement).status).toBe(204)
+    } finally { pending.forEach(p => p.supply()); release() }
+    expect((await Promise.all(pending.slice(1).map(p => p.done))).every(r => r.status === 204)).toBe(true)
+    expect((await extra()).status).toBe(204)
+  })
+
+  it('gives the Pilot its own processing deadline after the mobile upload finishes', async () => {
+    const uploadDeadline = new AbortController()
+    const processingDeadline = new AbortController()
+    const timer = vi.spyOn(AbortSignal, 'timeout')
+      .mockReturnValueOnce(uploadDeadline.signal)
+      .mockReturnValueOnce(processingDeadline.signal)
+    try {
+      const upstream = vi.fn<typeof fetch>(async (_target, init) => {
+        uploadDeadline.abort()
+        expect(init?.signal?.aborted).toBe(false)
+        processingDeadline.abort()
+        expect(init?.signal?.aborted).toBe(true)
+        return new Response(null,{status:204})
+      })
+      const app = new Hono<AppEnv>()
+      registerPilotProxy(app,{pilotUrl:'http://127.0.0.1:8801',fetch:upstream})
+      expect((await app.request(origin+path,{method:'POST',body:'frame'})).status).toBe(204)
+      expect(upstream).toHaveBeenCalledTimes(1)
+      expect(timer.mock.calls).toEqual([[45_000], [45_000]])
+    } finally { timer.mockRestore() }
+  })
+
+  it('continues to propagate a real guest disconnect during Pilot processing', async () => {
+    const guest = new AbortController()
+    const upstreamAborted: (boolean | undefined)[] = []
+    const upstream = vi.fn<typeof fetch>(async (_target, init) => {
+      upstreamAborted.push(init?.signal?.aborted)
+      guest.abort()
+      upstreamAborted.push(init?.signal?.aborted)
+      throw guest.signal.reason
+    })
+    const app = new Hono<AppEnv>()
+    registerPilotProxy(app, { pilotUrl: 'http://127.0.0.1:8801', fetch: upstream })
+    const result = await app.request(origin + path, { method: 'POST', body: 'frame', signal: guest.signal })
+    expect(result.status).toBe(503)
+    expect(upstreamAborted).toEqual([false, true])
+    expect(upstream).toHaveBeenCalledTimes(1)
   })
 })
 

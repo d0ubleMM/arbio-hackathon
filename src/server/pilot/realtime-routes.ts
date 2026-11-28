@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
@@ -13,6 +13,7 @@ import { classifyGuestTurn } from '../voice-handover/interpret'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { latestReview } from '../voice-handover/proposal'
 import { mainCaseFor, MainOwnershipError } from './main-ownership'
+import { InvalidMedia, readBody } from './media'
 import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
 import { getRealtimeTicketContext } from './realtime-context'
 import type { RealtimeProvider, RealtimeProviderEvent } from './realtime-provider'
@@ -38,7 +39,8 @@ type Session = {
   revision: number; target: string; controller: AbortController; ready: Promise<void>; connection?: RealtimeProvider
   created: number; touched: number; terminal?: Terminal; retire?: ReturnType<typeof setTimeout>
   caption: string; seq: number; packets: Packet[]; chars: number; wait?: () => void
-  polling: boolean; frameBusy: boolean; voiceBusy: boolean; handingOff: boolean; lastFrame?: number; frameHeld?: boolean
+  selections: Map<string, { digest: string; shared: boolean }>
+  inputRevision: number; polling: boolean; frameBusy: boolean; voiceBusy: boolean; handingOff: boolean; lastFrame?: number; frameHeld?: boolean
 }
 
 const marker = z.uuid()
@@ -55,7 +57,7 @@ const sendInput = z.discriminatedUnion('kind', [
 const agent = { kind: 'agent', component: 'perception' } as const
 const lifetime = 8 * 60_000, idleTimeout = 25_000
 class Rejected extends Error {
-  constructor(readonly status: 400 | 401 | 404 | 409 | 410 | 413 | 415 | 429 | 503) { super() }
+  constructor(readonly status: 400 | 401 | 404 | 408 | 409 | 410 | 413 | 415 | 429 | 503) { super() }
 }
 
 export function createRealtimeRoutes(deps: {
@@ -64,6 +66,7 @@ export function createRealtimeRoutes(deps: {
 }) {
   const { store, realtime } = deps
   const sessions = new Map<string, Session>()
+  let pendingStills = 0
   const starts = createRateLimiter({ capacity: 4, refillPerSecond: 1 / 12, clock: store.clock })
   const requests = createRateLimiter({ capacity: 16, refillPerSecond: 8, clock: store.clock })
   const now = () => store.clock.now().getTime()
@@ -95,6 +98,7 @@ export function createRealtimeRoutes(deps: {
     s.packets = [{ type: reason, seq: ++s.seq }]
     s.chars = 0
     s.caption = ''
+    s.selections.clear()
     s.controller.abort()
     try { s.connection?.close() } catch { /* already disconnected */ }
     s.connection = undefined
@@ -194,13 +198,29 @@ export function createRealtimeRoutes(deps: {
         })
     })
   }
+  async function screen(s: Session, raw: Buffer, signal: AbortSignal, selected = false) {
+    const clean = await sanitizePilotMedia(raw, 'image/jpeg', signal, 1_000_000)
+    if (signal.aborted) throw new Rejected(408)
+    // The local Vision helper accepts up to 400,000 bytes and one million pixels.
+    if (clean.length > (selected ? 400_000 : maxFrame * 3)) throw new Rejected(413)
+    let allowed: boolean | undefined
+    try { allowed = await realtime?.screenFrame?.(clean, signal, selected) }
+    catch { /* A failed local screen never grants provider access. */ }
+    await deps.refreshOwnership(s.caseId)
+    active(s)
+    if (signal.aborted) throw new Rejected(408)
+    // A private preview can retry a service failure with the same selection.
+    if (selected && allowed === undefined) throw new Rejected(503)
+    return allowed ? clean : undefined
+  }
   app.use(base+'/*', async (ctx,next) => {
     ctx.header('Cache-Control','private, no-store')
     if (ctx.req.header('origin') !== deps.origin || ctx.req.header('sec-fetch-site') === 'cross-site') return ctx.body(null,403)
     const id = asId<CaseId>(ctx.req.param('caseId')!), token = ctx.req.param('token')!
     const cs = grant(id,token)
     if (!requests.take(cs.reservationId).ok) return ctx.body(null,429)
-    if (ctx.req.header('content-type')?.split(';')[0] !== 'application/json') return ctx.body(null,415)
+    const mime = ctx.req.path.endsWith('/still') ? 'image/jpeg' : 'application/json'
+    if (ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() !== mime) return ctx.body(null,415)
     await next()
   })
   app.use(base+'/send',bodyLimit({maxSize:4*Math.ceil(maxAudio/3)+2048,onError:c=>c.body(null,413)}))
@@ -220,7 +240,7 @@ export function createRealtimeRoutes(deps: {
       s = {id:randomUUID(),key:input.data.key,caseId:id,reservation:cs.reservationId,token,
         revision:stage(id).phaseRevision,language:cs.language.startsWith('de')?'de':'en', target:facts.target,
         controller:new AbortController(),ready:Promise.resolve(),created:now(),touched:now(),caption:'',seq:0,packets:[],
-        chars:0,polling:false,frameBusy:false,voiceBusy:false,handingOff:false}
+        chars:0,selections:new Map(),inputRevision:0,polling:false,frameBusy:false,voiceBusy:false,handingOff:false}
       sessions.set(s.id,s)
       const current=s
       s.retire=setInterval(()=>{ try { active(current) } catch { /* active retires inaccessible calls */ } },1500)
@@ -258,6 +278,43 @@ export function createRealtimeRoutes(deps: {
     if (!s.handingOff) finish(s,'ended')
     return ctx.body(null,204)
   })
+  // The guest can review one frame on the phone while the continuous camera is off.
+  // Bind its consent to this exact call; a later call or staff takeover cannot reuse it.
+  app.post(base+'/still', async ctx => {
+    const call = marker.safeParse(ctx.req.header('x-call-id'))
+    const key = z.uuidv4().safeParse(ctx.req.header('idempotency-key'))
+    if (!call.success || !key.success) return ctx.body(null,400)
+    const s = lookup(call.data, ctx.req.param('caseId')!, ctx.req.param('token')!)
+    active(s)
+    if (!s.connection) return ctx.body(null,409)
+    if (pendingStills >= 4 || s.frameBusy) return ctx.body(null,429)
+    const revision = s.inputRevision
+    s.touched = now()
+    s.frameBusy = true
+    pendingStills++
+    try {
+      const signal = AbortSignal.any([ctx.req.raw.signal,s.controller.signal,AbortSignal.timeout(45_000)])
+      const bytes = await readBody(ctx.req.raw, 1024 * 1024, signal)
+      if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return ctx.body(null,415)
+      await deps.refreshOwnership(s.caseId)
+      active(s)
+      if (signal.aborted) return ctx.body(null,408)
+      const digest = createHash('sha256').update(bytes).digest('hex')
+      const prior = s.selections.get(key.data)
+      if (prior) return prior.digest === digest ? ctx.json({shared:prior.shared}) : ctx.body(null,409)
+      if (s.selections.size >= 32) return ctx.body(null,429)
+      const clean = await screen(s, bytes, signal, true)
+      active(s)
+      if (signal.aborted) return ctx.body(null,408)
+      if (s.inputRevision !== revision || s.voiceBusy) return ctx.json({error:'speech_changed'},409)
+      if (clean) s.connection.selectedFrame(clean)
+      s.selections.set(key.data, {digest, shared:!!clean})
+      return ctx.json({shared:!!clean})
+    } finally {
+      s.frameBusy = false
+      pendingStills--
+    }
+  })
   app.post(base+'/send',async ctx=>{
     const input=sendInput.safeParse(await ctx.req.json().catch(()=>null))
     if (!input.success) return ctx.body(null,400)
@@ -267,6 +324,7 @@ export function createRealtimeRoutes(deps: {
     if (body.kind==='handoff') {
       await handoff(s,'guest_requested')
     } else if (body.kind==='interrupt') {
+      s.inputRevision++
       if (s.connection.interrupt) s.connection.interrupt()
       else inputEvent(s,{type:'interrupted'})
     } else if (body.kind==='frame') {
@@ -278,14 +336,10 @@ export function createRealtimeRoutes(deps: {
       s.lastFrame=now()
       try {
         const signal=AbortSignal.any([s.controller.signal,ctx.req.raw.signal,AbortSignal.timeout(4000)])
-        const clean=await sanitizePilotMedia(raw,'image/jpeg',signal,1_000_000)
-        signal.throwIfAborted()
-        if (clean.length>maxFrame*3) throw new Rejected(413)
-        const allowed=await realtime?.screenFrame?.(clean,signal).catch(()=>false)
-        await deps.refreshOwnership(s.caseId)
+        const clean = await screen(s, raw, signal)
         active(s)
         if (signal.aborted) return ctx.body(null,408)
-        if (allowed) {
+        if (clean) {
           if (s.frameHeld) push(s,{type:'frame_clear'})
           s.frameHeld=false
           s.connection.frame(clean)
@@ -298,6 +352,7 @@ export function createRealtimeRoutes(deps: {
       } finally { s.frameBusy=false }
     } else {
       if (s.voiceBusy) return ctx.body(null,429)
+      const voiceRevision = ++s.inputRevision
       s.voiceBusy=true
       try {
         let value: string
@@ -311,7 +366,10 @@ export function createRealtimeRoutes(deps: {
         await deps.refreshOwnership(s.caseId)
         active(s)
         const text=deps.redactor.forReservation(s.reservation)(value.trim().slice(0,2000))
-        if (!text.trim()) return ctx.body(null,204)
+        if (!text.trim()) {
+          if (s.inputRevision === voiceRevision) s.connection.resumeAfterSilence?.()
+          return ctx.body(null,204)
+        }
         const escalation=classifyGuestTurn(text)
         if (escalation) await handoff(s,escalation==='human_requested'?'guest_requested':'guest_distress',text)
         else {
@@ -326,6 +384,6 @@ export function createRealtimeRoutes(deps: {
     }
     return ctx.body(null,204)
   })
-  app.onError((error,ctx)=>ctx.body(null,error instanceof Rejected || error instanceof MediaPreparationError || error instanceof MainOwnershipError ? error.status : 503))
+  app.onError((error,ctx)=>ctx.body(null,error instanceof Rejected || error instanceof InvalidMedia || error instanceof MediaPreparationError || error instanceof MainOwnershipError ? error.status : 503))
   return app
 }
