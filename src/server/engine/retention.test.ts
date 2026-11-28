@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest'
+import { asId } from '@core/contracts'
+import type { CaseState, MediaId, WorldState } from '@core/contracts'
+import { emptyWorld } from '@core/state/world'
+import { createMemoryMediaStore } from '@server/store/memory-media-store'
+import { capturingLogger, countingIds } from './test-support'
+import { createRetentionSweep, mediaDueForDeletion } from './retention'
+
+const DAY = 24 * 60 * 60_000
+const NOW = Date.parse('2026-12-31T12:00:00.000Z')
+
+function withCase(world: WorldState, id: string, status: CaseState['status'], resolvedAt: string | undefined, media: MediaId[], transcriptMedia: MediaId[] = []): WorldState {
+  const caseState = {
+    id: asId(id),
+    status,
+    media: media.map((mediaId) => ({ mediaId })),
+    transcript: [{ mediaIds: transcriptMedia }],
+    resolution: { reopenCount: 0, ...(resolvedAt === undefined ? {} : { resolvedAt }) },
+  } as unknown as CaseState
+  return { ...world, cases: { ...world.cases, [id]: caseState } }
+}
+
+describe('media retention', () => {
+  it('deletes only the media of cases resolved at least retentionDays ago, including transcript media', () => {
+    let world = emptyWorld()
+    world = withCase(world, 'case_old', 'resolved', new Date(NOW - 31 * DAY).toISOString(), [asId('m_1')], [asId('m_2'), asId('m_1')])
+    world = withCase(world, 'case_recent', 'resolved', new Date(NOW - 5 * DAY).toISOString(), [asId('m_3')])
+    world = withCase(world, 'case_reopened', 'waiting_guest', new Date(NOW - 90 * DAY).toISOString(), [asId('m_4')])
+    world = withCase(world, 'case_open', 'waiting_guest', undefined, [asId('m_5')])
+    expect(mediaDueForDeletion(world, NOW, 30).sort()).toEqual(['m_1', 'm_2'])
+  })
+
+  it('removes the files once and reports how many it deleted', async () => {
+    const clock = { now: () => new Date(NOW) }
+    const media = createMemoryMediaStore({ ids: countingIds('m'), clock })
+    const kept = await media.put({ bytes: new Uint8Array([1]), mime: 'image/jpeg', kind: 'photo', origin: 'guest', capturedLive: true })
+    const gone = await media.put({ bytes: new Uint8Array([2]), mime: 'image/jpeg', kind: 'photo', origin: 'guest', capturedLive: true })
+    let world = emptyWorld()
+    world = withCase(world, 'case_old', 'resolved', new Date(NOW - 40 * DAY).toISOString(), [gone.id])
+    world = withCase(world, 'case_recent', 'resolved', new Date(NOW - 1 * DAY).toISOString(), [kept.id])
+    const sweep = createRetentionSweep({ media, clock, logger: capturingLogger(), retentionDays: 30 })
+    expect(await sweep.run(world)).toBe(1)
+    expect(await media.read(gone.id)).toBeUndefined()
+    expect(await media.read(kept.id)).toBeDefined()
+    expect(await sweep.run(world)).toBe(0)
+  })
+})

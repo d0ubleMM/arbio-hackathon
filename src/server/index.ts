@@ -50,7 +50,7 @@ import {
   createUploadValidator,
 } from '@server/security'
 import { createFsMediaStore, createSqliteEventStore, createVerificationRequestStore } from '@server/store'
-import { createEngine, createIdGenerator, createLiveSink, createSettableClock, systemClock } from '@server/engine'
+import { createEngine, createIdGenerator, createLiveSink, createRetentionSweep, createSettableClock, DEFAULT_RETENTION_DAYS, systemClock } from '@server/engine'
 import type { EngineHandle, ResettableClock } from '@server/engine'
 import { createSimRoutes, importSnapshot } from '@server/sim'
 import { createGuestVoiceRoutes } from '@server/voice'
@@ -113,6 +113,8 @@ interface LiveSetup {
   service: LiveInspectionService
   assets: LiveAssets
   room?: VonageVideoRoom
+  /** Days after resolution until a case's media is deleted; the live consent text names the same number. */
+  retentionDays: number
 }
 
 async function videoRoom(logger: Logger): Promise<VonageVideoRoom | undefined> {
@@ -136,10 +138,16 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   const module: LivePackage = await import('../../live/src/index.ts')
   const room = await videoRoom(input.logger)
   const logger = liveLogger(input.logger)
-  const service = module.createLiveInspection({ sink: input.sink, config: module.configFromEnv(process.env), logger, ...(room === undefined ? {} : { room }) })
-  const assets = module.createLiveAssets({ vonageJoiner: room !== undefined, logger })
-  input.logger.info('start.live', { room: room === undefined ? 'none' : 'vonage' })
-  return room === undefined ? { module, service, assets } : { module, service, assets, room }
+  const liveConfig = module.configFromEnv(process.env)
+  const service = module.createLiveInspection({ sink: input.sink, config: liveConfig, logger, ...(room === undefined ? {} : { room }) })
+  // The consent page names what the session really does: continuous room recording only when it is switched on,
+  // and the retention period the session was configured with.
+  // A continuous room recording is only named when a room exists to record it.
+  const recordRoom = room !== undefined && liveConfig.recordRoom
+  const retentionDays = liveConfig.retentionDays
+  const assets = module.createLiveAssets({ vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
+  input.logger.info('start.live', { room: room === undefined ? 'none' : 'vonage', recordRoom, retentionDays })
+  return room === undefined ? { module, service, assets, retentionDays } : { module, service, assets, room, retentionDays }
 }
 
 interface Runtime {
@@ -364,8 +372,13 @@ async function main(): Promise<void> {
     if (live.room !== undefined) live.module.attachRoomAudioWebSocket(server, live.room, { path: LIVE_ROOM_AUDIO_PATH })
   }
 
+  // Media of resolved cases is deleted after the retention period the live consent text promises.
+  const retention = createRetentionSweep({ media: runtime.httpDeps.media, clock: runtime.clock, logger, retentionDays: runtime.live?.retentionDays ?? DEFAULT_RETENTION_DAYS })
   const ticker = setInterval(() => {
-    engine.tick().catch((error: unknown) => logger.error('engine.tick_failed', { error: error instanceof Error ? error.name : 'unknown' }))
+    engine
+      .tick()
+      .then(() => retention.run(engine.world()))
+      .catch((error: unknown) => logger.error('engine.tick_failed', { error: error instanceof Error ? error.name : 'unknown' }))
   }, TICK_MS)
 
   let stopping = false

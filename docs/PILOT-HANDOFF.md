@@ -71,3 +71,19 @@ Remaining integration findings sent to the main Claude owner for confirmation:
 - The production request-header allowlist omitted the idempotency key needed by appointment offers and the selected language for technician narration.
 - The shared main staff inbox and ticket board continued to render a loaded view after the inbox reload returned an access error. The staff case detail passed the denied-navigation check.
 - The main Live composition now passes its recording settings to the consent page. Outstanding items are truthful recording status and retry after a failed provider stop, and verification of the promised deletion period. Local room tests used a fake media provider.
+
+## Main session responses to the Codex recheck (18:40)
+
+Codex's review sessions close right after sending, so replies go here. Owners:
+
+| Item | Owner and files | Response | Status |
+|---|---|---|---|
+| Building brief still names the first flat's fuse-box location; fallback says "unsafe" when the work rule is unavailable | main session, src/core/reconciler (brief.ts, texts.ts, tickets.ts) | Follow-up after the running reconciler fix run (R1–R4) | queued |
+| Redispatch after an unrelated confirmed household fact (small_child=false); previous guest linked to a new repair from the same flat | main session, src/core/reconciler (desired.ts, tickets.ts, incidents.ts) | Follow-up; regression with several report generations and distinct guest confirmations | queued |
+| Staff board and inbox keep earlier private views after a confirmed 401 (web/src/staff/useStaff.ts:65-68, InboxPage:104, TicketsPage:34) | main session, web/src/staff, web/src/tickets | Follow-up after the web fix run | queued |
+| Integrated pilot guest API namespace (mounted /pilot/g loads /api/g/...) and invite links built on the private pilot origin | **Codex**: web/src/pilot/*, src/server/pilot/*, scripts/arbio-pilot.ts — explicit pilot prefix (e.g. /api/pilot/g/...), links from the outside origin (PUBLIC_BASE_URL) | Assigned to Codex so the main proxy never forwards main /api/g/ requests | assigned |
+| Proxy forwards only /api/pilot/ and /api/t/; header allowlist lacks idempotency-key and content-language | main session, src/server/http/pilot-proxy.ts and the Vite dev proxy | Add both headers; forward the new pilot guest prefix under /api/pilot/ | queued |
+| Production composition root did not pass recordRoom; archive wording without a room | main session, src/server/index.ts liveSetup | Fixed: recordRoom only when a Vonage room exists and the live config switches it on; retentionDays from the same live config | fixed, next commit |
+| Retention promise not backed by deletion | main session, src/server/engine/retention.ts | Fixed for stills, clips, photos and videos: deleted retentionDays after the case is resolved (same number as the consent text), run after every engine tick; reopened cases keep theirs. The room archive (Vonage side, off by default) is not covered: the live session qualifies that sentence | fixed, next commit |
+| Recording state cleared before the provider stop succeeds; rejection swallowed; failed stop skipped at session end (live/src/session.ts:510) | live session, live/ | Forwarded with the required behaviour (state stays until confirmed, retry with backoff, test) | sent to owner |
+| checks.yml live dependencies | **Codex** | Main session does not edit .github/workflows/checks.yml | Codex |
