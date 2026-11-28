@@ -4,7 +4,7 @@ import { interpretContractorText } from './contractor'
 import { interpretExternalText } from './external'
 import { extractFactsFromText } from './extract'
 import { analyzeMockMedia } from './media'
-import { asksForHuman, looksLikeInjection, summaryLines, toneOf } from './signals'
+import { guestSignals, looksLikeInjection, summaryLines } from './signals'
 import { restateAnswer } from './staff-answer'
 
 export const MOCK_PERCEPTION_REF: ModelRef = { provider: 'mock', model: 'keyword-perception-1' }
@@ -29,8 +29,7 @@ export function createMockPerception(): PerceptionModel {
       return {
         facts: extractFactsFromText({ text, language, specs, known }),
         guestSummary: summaryLines(text),
-        wantsHuman: asksForHuman(text),
-        tone: toneOf(text),
+        ...guestSignals(text),
         suspectedInjection,
       }
     },

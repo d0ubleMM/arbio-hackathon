@@ -166,6 +166,38 @@ describe('extractFacts', () => {
   })
 })
 
+describe('deterministic chat handover', () => {
+  it.each([
+    ['I want a human.', true, 'calm'],
+    ['Ich brauche einen Menschen.', true, 'calm'],
+    ['Transfer me to a human, please.', true, 'calm'],
+    ['Verbinden Sie mich bitte mit dem Personal.', true, 'calm'],
+    ['I do not want to speak to a person.', false, 'calm'],
+    ['Ich möchte nicht mit einem Menschen sprechen.', false, 'calm'],
+    ['I don’t want a bot, transfer me to a human.', true, 'calm'],
+    ['Ich möchte keinen Bot, verbinden Sie mich bitte mit dem Personal.', true, 'calm'],
+    ['If it stays cold, I will call back. Right now, transfer me to a human.', true, 'calm'],
+    ['Wenn es kalt bleibt, rufe ich an. Verbinden Sie mich jetzt mit einem Menschen.', true, 'calm'],
+    ['I am absolutely furious!', false, 'distressed'],
+    ['Ich bin stinksauer!', false, 'distressed'],
+    ['I don’t want a bot or a human. I can sort it out.', false, 'calm'],
+    ['Ich möchte keinen Bot oder Menschen sprechen.', false, 'calm'],
+    ['I am absolutely furious! Do not transfer me.', false, 'frustrated'],
+    ['I’m furious. I don’t want to be transferred.', false, 'frustrated'],
+    ['Ich bin stinksauer. Bitte nicht weiterleiten.', false, 'frustrated'],
+    ['Bitte verbinden Sie mich nicht mit dem Personal. Ich bin stinksauer!', false, 'frustrated'],
+    ['I was furious yesterday. I am fine now.', false, 'frustrated'],
+    ['Ich bin nur genervt.', false, 'frustrated'],
+    ['This is annoying.', false, 'frustrated'],
+    ['Please call me back.', true, 'calm'],
+    ['Ich bitte um einen Rückruf.', true, 'calm'],
+    ['Can I talk to a person? Never mind.', false, 'calm'],
+  ] as const)('%s', async (utterance, wantsHuman, tone) => {
+    const result = await perception.extractFacts({ text: text(utterance), specs: [], known: [] })
+    expect({ wantsHuman: result.wantsHuman, tone: result.tone }).toEqual({ wantsHuman, tone })
+  })
+})
+
 describe('analyzeMedia', () => {
   const photo = (label: string, bytes = 1234, mime = 'image/jpeg') => ({ mediaId: asId<MediaId>(`med-${label}`), mime, bytes: new Uint8Array(bytes), label })
 
