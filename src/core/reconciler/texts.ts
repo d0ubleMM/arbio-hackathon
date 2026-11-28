@@ -1,0 +1,288 @@
+import type { LanguageTag, LocalizedText, Team, TicketPriority } from '@core/contracts'
+import { fill, pick } from '@shared/i18n'
+
+/**
+ * Every text this module writes for people, in German and English. Craftsmen read the building's operating
+ * language, guests their own. Back-office questions and the reasons on tickets are written in the
+ * back-office language, German, as the decision module writes its questions, so that the inbox reads as one.
+ */
+
+export const BACK_OFFICE_LANGUAGE: LanguageTag = 'de'
+
+const TEXTS = {
+  // Job card for craftsmen (WhatsApp).
+  jobHeader: { en: 'New job from Arbio ({{priority}})', de: 'Neuer Auftrag von Arbio ({{priority}})' },
+  jobPlace: { en: 'Flat: {{unit}}, {{address}}', de: 'Wohnung: {{unit}}, {{address}}' },
+  jobFloor: { en: 'Floor: {{floor}}', de: 'Etage: {{floor}}' },
+  jobDue: { en: 'Needed by: {{due}}', de: 'Bitte bis: {{due}}' },
+  jobWindow: { en: 'Visit: {{window}}', de: 'Termin: {{window}}' },
+  jobProblem: { en: 'What is wrong:', de: 'Was ist los:' },
+  jobTried: { en: 'Already tried:', de: 'Schon versucht:' },
+  jobEquipment: { en: 'Installed:', de: 'Eingebaut:' },
+  jobMissing: { en: 'Not yet known: {{keys}}', de: 'Noch unbekannt: {{keys}}' },
+  jobPictures: { en: 'Pictures: {{count}} attached', de: 'Bilder: {{count}} anbei' },
+  jobConfirmedSpots: { en: 'Marked and confirmed by the guest: {{spots}}', de: 'Markiert und vom Gast bestätigt: {{spots}}' },
+  jobAccess: { en: 'Access: {{access}}', de: 'Zugang: {{access}}' },
+  jobParts: { en: 'Please bring if possible: {{parts}}', de: 'Wenn möglich mitbringen: {{parts}}' },
+  jobReply: {
+    en: 'Please reply with Accept or Decline. Afterwards you can simply tell us how it went, also as a voice note or a short video.',
+    de: 'Bitte mit Annehmen oder Ablehnen antworten. Danach erzählen Sie uns einfach, wie es gelaufen ist, gern auch als Sprachnachricht oder kurzes Video.',
+  },
+  jobNoPromises: {
+    en: 'Please do not promise the guest any dates or money; our team takes care of that.',
+    de: 'Bitte sagen Sie dem Gast keine Termine und kein Geld zu; das übernimmt unser Team.',
+  },
+  accept: { en: 'Accept', de: 'Annehmen' },
+  decline: { en: 'Decline', de: 'Ablehnen' },
+  accessGuestPresent: { en: 'the guest is at home', de: 'der Gast ist zu Hause' },
+  accessEntryConsented: { en: 'the guest agreed that you may enter', de: 'der Gast ist einverstanden, dass Sie hineingehen' },
+  accessUnknown: { en: 'please arrange it with our team before you go', de: 'bitte vorher mit unserem Team abstimmen' },
+  accessWindow: { en: '{{access}}, {{window}}', de: '{{access}}, {{window}}' },
+  outcomeWorked: { en: 'helped', de: 'hat geholfen' },
+  outcomeDidNotWork: { en: 'did not help', de: 'hat nicht geholfen' },
+  outcomeUnclear: { en: 'unclear', de: 'unklar' },
+  yes: { en: 'yes', de: 'ja' },
+  no: { en: 'no', de: 'nein' },
+  referredTitle: { en: 'Passed on by {{name}}: {{title}}', de: 'Weitergegeben von {{name}}: {{title}}' },
+  /** Appended to the label of a marked spot that the guest confirmed ("Ist es das?" – yes). */
+  confirmedMark: { en: ' (confirmed by the guest)', de: ' (vom Gast bestätigt)' },
+
+  // Reminders and other notes for craftsmen.
+  reminderAccept: {
+    en: 'Reminder: can you take the job "{{title}}" in {{unit}}? Please reply with Accept or Decline.',
+    de: 'Erinnerung: Können Sie den Auftrag „{{title}}“ in {{unit}} übernehmen? Bitte mit Annehmen oder Ablehnen antworten.',
+  },
+  reminderReport: {
+    en: 'How did the visit in {{unit}} go ({{window}})? Please tell us briefly, also as a voice note or a short video.',
+    de: 'Wie ist der Termin in {{unit}} gelaufen ({{window}})? Bitte kurz Bescheid geben, gern als Sprachnachricht oder kurzes Video.',
+  },
+  jobCancelled: {
+    en: 'The job "{{title}}" in {{unit}} is no longer needed. Thank you!',
+    de: 'Der Auftrag „{{title}}“ in {{unit}} wird nicht mehr gebraucht. Vielen Dank!',
+  },
+  jobMerged: {
+    en: 'The job "{{title}}" in {{unit}} is now part of a job for the whole building. We will send you the new job if it is yours.',
+    de: 'Der Auftrag „{{title}}“ in {{unit}} ist jetzt Teil eines Auftrags für das ganze Haus. Falls er bei Ihnen bleibt, schicken wir Ihnen den neuen Auftrag.',
+  },
+  entryWithdrawn: {
+    en: 'Please note for "{{title}}" in {{unit}}: the guest no longer agrees that you go in alone. Please do not enter the flat without the guest; our team will arrange the time with you.',
+    de: 'Bitte beachten zu „{{title}}“ in {{unit}}: Der Gast ist nicht mehr einverstanden, dass Sie allein hineingehen. Bitte betreten Sie die Wohnung nicht ohne den Gast; unser Team stimmt die Zeit mit Ihnen ab.',
+  },
+  costApproved: {
+    en: 'Your estimate for "{{title}}" is approved. Please go ahead.',
+    de: 'Ihr Kostenvoranschlag für „{{title}}“ ist freigegeben. Bitte machen Sie weiter.',
+  },
+  costRejected: {
+    en: 'Please do not continue with "{{title}}" for now; our team will get in touch with you.',
+    de: 'Bitte machen Sie mit „{{title}}“ vorerst nicht weiter; unser Team meldet sich bei Ihnen.',
+  },
+
+  // Guests: building emergencies (HOW_WE_WORK #11: an update at least every 30 minutes).
+  guestStatus: {
+    en: 'An update from us: {{label}}. {{known}} We will write to you again by {{next}} at the latest.',
+    de: 'Ein kurzer Zwischenstand: {{label}}. {{known}} Wir melden uns spätestens um {{next}} wieder bei Ihnen.',
+  },
+  guestKnownWindow: { en: 'A visit is planned for {{window}}.', de: 'Ein Termin ist für {{window}} geplant.' },
+  guestKnownNothingYet: {
+    en: 'There is no confirmed time for the repair yet, and we keep pushing.',
+    de: 'Eine bestätigte Uhrzeit für die Reparatur gibt es noch nicht, wir bleiben dran.',
+  },
+
+  // Why a ticket changed (ticket.updated, ticket.merged, ticket.reopened), for the back office's timeline.
+  reasonPriority: {
+    en: 'priority now {{to}} instead of {{from}}, because the situation changed',
+    de: 'Priorität jetzt {{to}} statt {{from}}, weil sich die Lage geändert hat',
+  },
+  reasonDueSet: { en: 'due by {{due}}', de: 'fällig bis {{due}}' },
+  reasonDueMoved: {
+    en: 'now due by {{due}} instead of {{before}} (bookings or the work changed)',
+    de: 'jetzt fällig bis {{due}} statt {{before}} (Buchungen oder die Arbeit haben sich geändert)',
+  },
+  reasonWork: { en: 'the situation changed and with it the work to do', de: 'die Lage hat sich geändert und damit die Arbeit' },
+  reasonProblem: { en: 'the guest or the craftsman told us more about the problem', de: 'Gast oder Handwerker haben mehr zum Problem gesagt' },
+  reasonTried: { en: 'new results of what the guest already tried', de: 'neue Ergebnisse dazu, was der Gast schon versucht hat' },
+  reasonEquipmentKnown: { en: 'now known what is installed ({{keys}})', de: 'jetzt bekannt, was eingebaut ist ({{keys}})' },
+  reasonEquipmentChanged: { en: 'the equipment on record changed', de: 'die hinterlegte Ausstattung hat sich geändert' },
+  reasonMissingChanged: { en: 'the list of unknown equipment changed', de: 'die Liste der fehlenden Angaben zur Ausstattung hat sich geändert' },
+  reasonEvidence: { en: 'the pictures or video findings for the craftsman changed', de: 'die Bilder oder Videostellen für den Handwerker haben sich geändert' },
+  reasonSpotConfirmed: { en: 'the guest confirmed the marked spot', de: 'Gast hat die markierte Stelle bestätigt' },
+  reasonSpotRejected: {
+    en: 'the guest said the marked spot is not it, so it is no longer on the job',
+    de: 'Gast hat die markierte Stelle verneint, sie ist nicht mehr auf dem Auftrag',
+  },
+  reasonAccess: { en: 'the guest told us how the craftsman gets in', de: 'der Gast hat gesagt, wie der Handwerker hineinkommt' },
+  reasonParts: { en: 'the parts to bring changed', de: 'die mitzubringenden Teile haben sich geändert' },
+  reasonWindowChosen: { en: 'Visit window chosen by the back office.', de: 'Termin vom Backoffice gewählt.' },
+  reasonNoAccess: {
+    en: 'The craftsman could not get in; a new visit window is needed.',
+    de: 'Der Handwerker kam nicht hinein; ein neuer Termin ist nötig.',
+  },
+  reasonExternalRejected: {
+    en: 'The back office did not approve the external firm: {{said}}',
+    de: 'Das Backoffice hat die externe Firma nicht freigegeben: {{said}}',
+  },
+  reasonNoContractorAnswer: { en: 'Back office on the missing contractor: {{said}}', de: 'Backoffice zum fehlenden Handwerker: {{said}}' },
+  reasonBuildingCall: { en: 'Building management called: {{said}}', de: 'Hausverwaltung angerufen: {{said}}' },
+  reasonCallOutNobody: {
+    en: 'Call-out answered, but nobody is available any more: {{said}}',
+    de: 'Anfahrt beantwortet, aber niemand ist mehr verfügbar: {{said}}',
+  },
+  reasonNextSlotChosen: {
+    en: 'The back office chose the next working slot at the normal rate: {{said}}',
+    de: 'Das Backoffice hat den nächsten regulären Termin zum normalen Tarif gewählt: {{said}}',
+  },
+  reasonCallOutRejected: {
+    en: 'The back office did not approve the call-out fee: {{said}}',
+    de: 'Das Backoffice hat die Anfahrtspauschale nicht freigegeben: {{said}}',
+  },
+  reasonEstimateApproved: { en: 'Cost estimate approved: {{said}}', de: 'Kostenvoranschlag freigegeben: {{said}}' },
+  reasonEstimateRejected: { en: 'Cost estimate not approved: {{said}}', de: 'Kostenvoranschlag nicht freigegeben: {{said}}' },
+  reasonEarliestAgreed: { en: 'The back office agreed to the earliest slot.', de: 'Das Backoffice ist mit dem frühesten Termin einverstanden.' },
+  reasonReopened: {
+    en: 'The guest says the problem is still there after the work was reported done.',
+    de: 'Der Gast sagt, das Problem besteht noch, obwohl die Arbeit als erledigt gemeldet wurde.',
+  },
+  reasonMerged: {
+    en: 'The same problem was reported from {{count}} flats of {{building}} ({{flats}}): one incident for the building.',
+    de: 'Dasselbe Problem wurde aus {{count}} Wohnungen in {{building}} gemeldet ({{flats}}): ein Vorfall für das ganze Haus.',
+  },
+
+  // Back-office questions.
+  optApprove: { en: 'Approve', de: 'Freigeben' },
+  optReject: { en: 'Reject', de: 'Ablehnen' },
+  ownerConsent: {
+    en: ' The owner has to agree in writing first (Property Management asks the owner).',
+    de: ' Vorher muss der Eigentümer schriftlich zustimmen (Property Management fragt ihn).',
+  },
+  dueNote: { en: ' It is due by {{due}}.', de: ' Fällig bis {{due}}.' },
+  overLimit: { en: ' (above the approval limit of {{limit}})', de: ' (über der Freigabegrenze von {{limit}})' },
+  qExternalText: {
+    en: 'May we send {{name}} (external firm) to {{place}} for: {{work}}?',
+    de: 'Dürfen wir {{name}} (externe Firma) nach {{place}} schicken für: {{work}}?',
+  },
+  qExternalWhy: { en: 'Engaging an external firm needs the back office’s approval{{rules}}.', de: 'Eine externe Firma braucht die Freigabe des Backoffice{{rules}}.' },
+  qExternalAnswer: { en: 'Yes, send {{name}}{{when}}.', de: 'Ja, {{name}} schicken{{when}}.' },
+  qExternalWhen: { en: ', available {{window}}', de: ', verfügbar {{window}}' },
+  qExternalBasis: {
+    en: '{{name}} serves this building, has the skill and is available in time.',
+    de: '{{name}} betreut dieses Haus, hat die nötige Fachrichtung und ist rechtzeitig verfügbar.',
+  },
+  qAfterHoursTwo: {
+    en: '{{name}} can come now with a call-out fee of {{fee}}, or at the normal rate on {{slot}}, for: {{work}} in {{place}}. Which one?',
+    de: '{{name}} kann jetzt kommen, mit {{fee}} Anfahrtspauschale, oder zum normalen Tarif am {{slot}} – für: {{work}} in {{place}}. Welche Variante?',
+  },
+  qAfterHoursOne: {
+    en: '{{name}} can only come outside working hours, with a call-out fee of {{fee}}, for: {{work}} in {{place}}. Approve the fee?',
+    de: '{{name}} kann nur außerhalb der Arbeitszeit kommen, mit {{fee}} Anfahrtspauschale – für: {{work}} in {{place}}. Pauschale freigeben?',
+  },
+  qAfterHoursWhy: {
+    en: 'It is outside {{name}}’s working hours and the call-out fee needs approval{{rules}}.',
+    de: 'Es ist außerhalb der Arbeitszeit von {{name}}, und die Anfahrtspauschale braucht eine Freigabe{{rules}}.',
+  },
+  qAlsoExternal: { en: ' Approving also engages {{name}} as an external firm.', de: ' Mit der Freigabe wird {{name}} auch als externe Firma beauftragt.' },
+  optNow: { en: 'Now, with {{name}}’s call-out fee of {{fee}}', de: 'Jetzt, mit {{fee}} Anfahrtspauschale von {{name}}' },
+  optNext: { en: '{{slot}}, the next working slot at the normal rate', de: '{{slot}}, nächster regulärer Termin zum normalen Tarif' },
+  basisUrgent: {
+    en: 'Priority {{priority}}: the guest should not wait until the next working slot.',
+    de: 'Priorität {{priority}}: Der Gast soll nicht bis zum nächsten regulären Termin warten.',
+  },
+  basisNotUrgent: {
+    en: 'Priority {{priority}}: the next working slot is still in time and costs no surcharge.',
+    de: 'Priorität {{priority}}: Der nächste reguläre Termin ist noch rechtzeitig und kostet keinen Zuschlag.',
+  },
+  qEstimateText: { en: '{{name}} estimates {{amount}} for: {{work}} in {{place}}. Approve?', de: '{{name}} schätzt {{amount}} für: {{work}} in {{place}}. Freigeben?' },
+  qEstimateWhy: {
+    en: 'The estimate is above what the agent may approve{{rules}}.',
+    de: 'Der Kostenvoranschlag liegt über dem, was der Assistent selbst freigeben darf{{rules}}.',
+  },
+  qEstimateReport: { en: ' Report: {{note}}', de: ' Bericht: {{note}}' },
+  theCraftsman: { en: 'The craftsman', de: 'Der Handwerker' },
+  qNobodyText: {
+    en: 'Nobody on the roster can take "{{work}}" in {{place}}{{due}}. Who should do it?',
+    de: 'Niemand aus dem Team kann „{{work}}“ in {{place}} übernehmen{{due}}. Wer soll es machen?',
+  },
+  qNobodyDue: { en: ' before {{due}}', de: ' (fällig bis {{due}})' },
+  qNobodyAnswer: { en: 'Book the earliest slot: {{window}}.', de: 'Den frühesten Termin buchen: {{window}}.' },
+  qNobodyBasis: { en: 'The earliest working hours of the contractors for this work.', de: 'Die frühesten Arbeitszeiten der Handwerker für diese Arbeit.' },
+  whyNoneForTeam: {
+    en: 'None of the {{team}} with the skill "{{skill}}" serves this building.',
+    de: 'Keiner der {{team}} mit der Fachrichtung „{{skill}}“ betreut dieses Haus.',
+  },
+  whyAllDeclined: { en: 'Everyone who could do it has declined.', de: 'Alle, die es machen könnten, haben abgelehnt.' },
+  whyNoneInTime: { en: 'Nobody works before the due time{{earliest}}.', de: 'Niemand arbeitet vor der Fälligkeit{{earliest}}.' },
+  whyEarliest: { en: '; the earliest is {{window}}', de: '; frühestens {{window}}' },
+  whyPolicyDenied: { en: 'The rules do not allow sending {{name}}{{rules}}.', de: 'Die Regeln erlauben nicht, {{name}} zu schicken{{rules}}.' },
+  whyFeeDenied: { en: 'The call-out fee is not allowed{{rules}}.', de: 'Die Anfahrtspauschale ist nicht erlaubt{{rules}}.' },
+  qSilentText: { en: '{{name}} has not accepted the job in {{place}}. Who should take it?', de: '{{name}} hat den Auftrag in {{place}} nicht angenommen. Wer soll ihn übernehmen?' },
+  qSilentWhy: {
+    en: '{{name}} has not answered the job sent at {{sent}} ({{minutes}} minutes ago, reminder sent). Please call them or give the job to someone else.',
+    de: '{{name}} hat auf den Auftrag von {{sent}} nicht reagiert (vor {{minutes}} Minuten, Erinnerung ist raus). Bitte anrufen oder den Auftrag jemand anderem geben.',
+  },
+  theContractor: { en: 'The contractor', de: 'Der Handwerker' },
+  qReferralText: {
+    en: 'Which team should take the job in {{place}} that {{name}} passed back?',
+    de: 'Welches Team soll den Auftrag in {{place}} übernehmen, den {{name}} zurückgegeben hat?',
+  },
+  qReferralWhy: { en: '{{name}} says this is work for another team but did not say which.', de: '{{name}} sagt, das ist Arbeit für ein anderes Team, aber nicht für welches.' },
+  qKnowledgeText: {
+    en: '{{unit}} is missing a detail the craftsman needs: {{label}} ({{key}}). What should we note down?',
+    de: 'Für {{unit}} fehlt eine Angabe, die der Handwerker braucht: {{label}} ({{key}}). Was sollen wir eintragen?',
+  },
+  qKnowledgeWhy: {
+    en: 'Needed for: {{work}}. The answer is stored for the flat, so nobody has to ask again.',
+    de: 'Gebraucht für: {{work}}. Die Antwort wird für die Wohnung gespeichert, damit niemand noch einmal fragen muss.',
+  },
+  qBuildingText: {
+    en: 'Please call the building management’s emergency line{{who}} about "{{work}}" in {{place}} and note the answer here.',
+    de: 'Bitte rufen Sie den Notdienst der Hausverwaltung{{who}} wegen „{{work}}“ in {{place}} an und notieren Sie die Antwort hier.',
+  },
+  qBuildingWhy: {
+    en: 'Only the building management can repair the building’s own systems and say when they work again; nobody from Arbio touches them (HOW_WE_WORK #11). Call again after 15 minutes without a plan; the guests get an update every 30 minutes.',
+    de: 'Nur die Hausverwaltung kann die Anlagen des Hauses reparieren und sagen, wann sie wieder laufen; niemand von Arbio fasst sie an (HOW_WE_WORK #11). Ohne Plan nach 15 Minuten erneut anrufen; die Gäste bekommen alle 30 Minuten ein Update.',
+  },
+} satisfies Record<string, LocalizedText>
+
+export type TextKey = keyof typeof TEXTS
+
+export function say(key: TextKey, language: LanguageTag, params: Record<string, string | number> = {}): string {
+  return fill(pick(TEXTS[key], language), params)
+}
+
+/** Several reason parts as one sentence: "Priorität jetzt dringend statt hoch; fällig bis ...". */
+export function sentence(parts: readonly string[]): string {
+  const text = parts.join('; ')
+  return text === '' ? '' : `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
+}
+
+const PRIORITY_WORDS: Record<TicketPriority, LocalizedText> = {
+  emergency: { en: 'urgent', de: 'dringend' },
+  high: { en: 'high', de: 'hoch' },
+  normal: { en: 'medium', de: 'mittel' },
+  low: { en: 'low', de: 'niedrig' },
+}
+
+/** Arbio's own words for the priorities (HOW_WE_WORK, "How fast"). */
+export function priorityWord(priority: TicketPriority, language: LanguageTag): string {
+  return pick(PRIORITY_WORDS[priority], language)
+}
+
+/** Who a team's crew is, for sentences such as "none of the technicians". */
+const TEAM_WORDS: Record<Team, LocalizedText> = {
+  maintenance: { en: 'technicians', de: 'Techniker' },
+  cleaning: { en: 'cleaning partners', de: 'Reinigungspartner' },
+  local_ops: { en: 'Property Management staff', de: 'Leute von Property Management' },
+  guest_comms: { en: 'Guest Communication staff', de: 'Leute von Guest Communication' },
+  guest_experience: { en: 'Guest Experience staff', de: 'Leute von Guest Experience' },
+  central_ops: { en: 'Central Ops staff', de: 'Leute von Central Ops' },
+  finance: { en: 'FinOps staff', de: 'Leute von FinOps' },
+}
+
+export function teamWord(team: Team, language: LanguageTag): string {
+  return pick(TEAM_WORDS[team], language)
+}
+
+/** The first part of a long internal title ("No heating – check and repair ..." -> "No heating"). */
+export function shortTitle(title: string): string {
+  const cut = title.split(' – ')[0] ?? title
+  return cut.length > 120 ? `${cut.slice(0, 117)}...` : cut
+}

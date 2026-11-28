@@ -1,0 +1,323 @@
+import { RESERVED_FACTS, isoTime } from '@core/contracts'
+import type {
+  AgentAction,
+  AllowedAction,
+  CaseId,
+  CaseState,
+  CompensationRule,
+  CoreDeps,
+  FactSet,
+  HandoverReason,
+  Playbook,
+  SignalKind,
+  WorldState,
+} from '@core/contracts'
+import type { CaseView } from './case-view'
+import { guestMessageCount, guestUnaware, isAgentsTurn, ticketsOf, unitScope, viewOf } from './case-view'
+import { effectiveFacts, knownValue } from './facts'
+import { planBasis, planIsCurrent } from './plan-basis'
+import { selfHelpAttempts, stepAttributes } from './selfhelp'
+import { describe } from './describe'
+
+/**
+ * THE MENU: every move the agent may make next, deterministic and ordered by preference. Each entry points
+ * at something that exists in the playbook, so whatever a model picks, it cannot invent work or money.
+ */
+export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps): AllowedAction[] {
+  const view = viewOf(world, caseId, deps)
+  if (view === undefined || !isAgentsTurn(view.case)) return []
+  const forced = handoverOnly(view)
+  if (forced !== undefined) return [entry(view, { type: 'handover', reason: forced })]
+  const playbook = view.playbook
+  if (playbook === null) return noPlaybookMenu(view)
+  const facts = effectiveFacts(view)
+  const moves = [
+    ...askForFacts(view, playbook, facts, 'self_help', []),
+    ...mediaMoves(view, playbook, facts),
+    ...selfHelpMoves(view, playbook, facts),
+    ...systemActionMoves(view, playbook, facts),
+  ]
+  moves.push(...askForFacts(view, playbook, facts, 'plan', moves))
+  moves.push(...planMoves(view, playbook, facts))
+  moves.push(...resolutionMoves(view))
+  moves.push(...compensationMoves(view, playbook, facts))
+  moves.push(...humanOfferMoves(view))
+  if (moves.length === 0) moves.push(...waitMoves(view))
+  const menu = quietIfUnaware(view, playbook, facts, moves)
+  return [...menu, ...tail()].map(action => entry(view, action))
+}
+
+function entry(view: CaseView, action: AgentAction): AllowedAction {
+  return {
+    action,
+    description: describe(view, action),
+    acceptsFreeText: action.type === 'ask_backoffice' && action.knowledgeKey === undefined,
+  }
+}
+
+function tail(): AgentAction[] {
+  return [
+    { type: 'ask_backoffice', kind: 'other' },
+    { type: 'handover', reason: 'low_confidence' },
+  ]
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 1. A person takes over
+// ---------------------------------------------------------------------------------------------------
+
+const LEVEL_TWO_REASON: Record<SignalKind, HandoverReason> = {
+  repeat_contact: 'repeat_contact',
+  reopened_after_done: 'repeat_contact',
+  negative_tone: 'guest_distress',
+  window_missed: 'playbook_rule',
+  long_wait: 'playbook_rule',
+}
+
+/** The reason a person has to take over now, if there is one. */
+function handoverOnly(view: CaseView): HandoverReason | undefined {
+  const c = view.case
+  const playbook = view.playbook
+  const emergency = playbook?.safety.emergency === true
+  if (playbook?.safety.alwaysHuman === true) return emergency ? 'safety' : 'always_human'
+  const category = c.category ?? playbook?.category ?? null
+  if (category !== null && view.deps.policyRules.alwaysHumanCategories.some(listed => listed === category)) {
+    return emergency ? 'safety' : 'always_human'
+  }
+  const reason = triggeredHandover(view)
+  // Once handed over and given back by staff, the same trigger does not hand the case over again.
+  return reason !== undefined && c.handover?.reason !== reason ? reason : undefined
+}
+
+function triggeredHandover(view: CaseView): HandoverReason | undefined {
+  const c = view.case
+  if (view.playbook !== null && view.deps.playbook.shouldHandOver(view.playbook, effectiveFacts(view))) return 'playbook_rule'
+  if (c.wantsHuman || c.humanOffer?.accepted === true) return 'guest_requested'
+  const levelTwo = c.signals.find(signal => signal.level === 2)
+  if (levelTwo !== undefined) return LEVEL_TWO_REASON[levelTwo.kind]
+  if (latestAnalysis(c)?.verdict === 'suspicious') return 'media_suspicious'
+  return undefined
+}
+
+function latestAnalysis(c: CaseState): NonNullable<CaseState['media'][number]['analysis']> | undefined {
+  const analysed = c.media.filter(item => item.analysis !== undefined)
+  return analysed[analysed.length - 1]?.analysis
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 2. No playbook
+// ---------------------------------------------------------------------------------------------------
+
+function noPlaybookMenu(view: CaseView): AllowedAction[] {
+  // A proactive issue no playbook covers: a person looks at it; the guest is not asked about something they do not know.
+  if (guestUnaware(view.case)) return [entry(view, { type: 'handover', reason: 'no_playbook' })]
+  if (guestMessageCount(view.case) < 2) {
+    return [{ type: 'ask_guest', factKey: RESERVED_FACTS.problem } as const, ...tail()].map(action => entry(view, action))
+  }
+  return [entry(view, { type: 'handover', reason: 'no_playbook' })]
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 3 and 7. Facts from the guest
+// ---------------------------------------------------------------------------------------------------
+
+/** A question is put at most twice: a guest who could not answer it twice is not asked a third time. */
+const MAX_ASKS_PER_FACT = 2
+
+function timesAsked(c: CaseState, factKey: string): number {
+  return c.transcript.filter(item => item.from === 'agent' && item.historical !== true && item.relatesTo?.factKey === factKey).length
+}
+
+function askForFacts(view: CaseView, playbook: Playbook, facts: FactSet, stage: 'self_help' | 'plan', already: AgentAction[]): AgentAction[] {
+  const listed = new Set(already.flatMap(action => (action.type === 'ask_guest' ? [action.factKey] : [])))
+  return view.deps.playbook
+    .missingFacts(playbook, facts, stage)
+    .filter(spec => spec.askGuest !== undefined && !listed.has(spec.key) && timesAsked(view.case, spec.key) < MAX_ASKS_PER_FACT)
+    .map(spec => ({ type: 'ask_guest', factKey: spec.key }))
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 4. Pictures and live sessions
+// ---------------------------------------------------------------------------------------------------
+
+function mediaRequests(c: CaseState): number {
+  return c.transcript.filter(item => item.from === 'agent' && item.historical !== true && item.relatesTo?.mediaPurpose !== undefined).length
+}
+
+function mediaMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
+  const media = playbook.media
+  if (media === undefined) return []
+  const c = view.case
+  const moves: AgentAction[] = []
+  const hasGuestMedia = c.media.some(item => item.origin === 'guest' || item.origin === 'live_session')
+  const asked = mediaRequests(c)
+  // Unclear means: the guest's description is not enough to coach them yet, or a fact only a picture shows is missing.
+  const api = view.deps.playbook
+  const factsMissing =
+    api.missingFacts(playbook, facts, 'self_help').length > 0 || api.missingFacts(playbook, facts, 'plan').some(spec => spec.source === 'media')
+  if (media.request === 'always' && !hasGuestMedia && asked < 2) moves.push({ type: 'request_media', purpose: media.purpose })
+  // A guest who already sent a picture is not asked for one; an unclear picture leads to the live session instead.
+  if (media.request === 'when_unclear' && factsMissing && asked === 0 && !hasGuestMedia) moves.push({ type: 'request_media', purpose: media.purpose })
+  if (latestAnalysis(c)?.verdict === 'unclear' && media.offerLiveSessionWhenUnclear && c.liveSession === undefined) {
+    moves.push({ type: 'offer_live_session' })
+  }
+  return moves
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 5. Self-help
+// ---------------------------------------------------------------------------------------------------
+
+function knowledgeQuestionPending(view: CaseView, attributeKey: string): boolean {
+  const knowledge = view.deps.knowledge
+  const bundleKey = knowledge.bundleKey({ kind: 'knowledge', knowledgeKey: attributeKey, topic: attributeKey, scope: unitScope(view.case) })
+  if (knowledge.findOpenQuestion(view.world, bundleKey) !== undefined) return true
+  // An answer that left the attribute unknown is not asked again for the same case.
+  return Object.values(view.world.questions).some(
+    question => question.knowledgeKey === attributeKey && question.caseIds.includes(view.case.id) && question.status !== 'open',
+  )
+}
+
+function selfHelpMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
+  if (selfHelpAttempts(view) >= view.deps.policyRules.selfHelp.maxAttemptsPerCase) return []
+  const moves: AgentAction[] = []
+  const asked = new Set<string>()
+  for (const step of view.deps.playbook.applicableSelfHelp(playbook, facts, view.case.selfHelp)) {
+    const { missing } = stepAttributes(view, step)
+    const first = missing[0]
+    if (first === undefined) {
+      moves.push({ type: 'instruct_guest', stepId: step.id })
+    } else if (!asked.has(first) && !knowledgeQuestionPending(view, first)) {
+      asked.add(first)
+      moves.push({ type: 'ask_backoffice', kind: 'knowledge', knowledgeKey: first })
+    }
+  }
+  return moves
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 6. System actions
+// ---------------------------------------------------------------------------------------------------
+
+/** A person said no to this action in this case: it is not offered again. */
+function approvalRejected(view: CaseView, ruleId: string): boolean {
+  return Object.values(view.world.questions).some(
+    question =>
+      question.caseIds.includes(view.case.id) &&
+      question.subject.kind === 'system_action' &&
+      question.subject.ruleId === ruleId &&
+      question.answer?.decision === 'reject',
+  )
+}
+
+function systemActionMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
+  const requested = new Set(view.case.systemActions.map(item => item.ruleId))
+  return view.deps.playbook
+    .applicableSystemActions(playbook, facts, { confirmedOnly: true })
+    .filter(rule => !requested.has(rule.id) && !approvalRejected(view, rule.id))
+    .map(rule => ({ type: 'run_system_action', ruleId: rule.id }))
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 8. The plan
+// ---------------------------------------------------------------------------------------------------
+
+function planMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
+  const basis = planBasis(view, playbook, facts)
+  if (basis.work.length === 0 || planIsCurrent(view, basis, facts)) return []
+  return [{ type: 'propose_plan' }]
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 9. Is it solved?
+// ---------------------------------------------------------------------------------------------------
+
+function resolutionMoves(view: CaseView): AgentAction[] {
+  const c = view.case
+  if (c.resolution.reportedWorked === true) return [{ type: 'resolve' }]
+  const done = ticketsOf(view).filter(ticket => ticket.status === 'done_unconfirmed')
+  const worked = c.selfHelp.filter(attempt => attempt.worked === true)
+  if (done.length === 0 && worked.length === 0) return []
+  const checkSentAt = c.resolution.checkSentAt
+  if (checkSentAt === undefined) return [{ type: 'check_resolution' }]
+  if (c.resolution.reportedWorked === undefined) return []
+  const latest = [...done.map(ticket => ticket.updatedAt), ...worked.map(attempt => attempt.at)].sort().at(-1)
+  return latest !== undefined && latest > checkSentAt ? [{ type: 'check_resolution' }] : []
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 10. Compensation
+// ---------------------------------------------------------------------------------------------------
+
+function compensationWanted(view: CaseView, rule: CompensationRule, facts: FactSet): boolean {
+  if (rule.offer === 'proactive') return view.case.plan?.status === 'confirmed'
+  return knownValue(facts, RESERVED_FACTS.requestsCompensation) === true
+}
+
+function compensationMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
+  const reservation = view.reservation
+  if (reservation === undefined) return []
+  const proposed = new Set(view.case.compensation.map(item => item.ruleId))
+  const { playbook: api, policy } = view.deps
+  return api
+    .applicableCompensation(playbook, facts, { confirmedOnly: true })
+    .filter(rule => !proposed.has(rule.id) && compensationWanted(view, rule, facts))
+    .filter(rule => policy.computeCompensation(rule, reservation, facts, { confirmedOnly: true }).amountMinor > 0)
+    .filter(rule => {
+      const action: AgentAction = { type: 'propose_compensation', ruleId: rule.id }
+      // Fix first, compensate second: the policy's pre-check of the move decides.
+      const verdict = policy.evaluate({
+        subject: { kind: 'agent_action', action },
+        case: view.case,
+        reservation,
+        world: view.world,
+        rules: view.deps.policyRules,
+        now: isoTime(view.deps.clock.now()),
+      })
+      return verdict.outcome === 'allow' || verdict.outcome === 'allow_clipped'
+    })
+    .map(rule => ({ type: 'propose_compensation', ruleId: rule.id }))
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 11 and 12. A person, or waiting
+// ---------------------------------------------------------------------------------------------------
+
+function humanOfferMoves(view: CaseView): AgentAction[] {
+  const c = view.case
+  return c.signals.some(signal => signal.level === 1) && c.humanOffer === undefined ? [{ type: 'offer_human' }] : []
+}
+
+const CONTRACTOR_ON_IT = new Set(['dispatched', 'accepted', 'scheduled', 'awaiting_follow_up'])
+
+function waitMoves(view: CaseView): AgentAction[] {
+  const tickets = ticketsOf(view).filter(ticket => ticket.status !== 'closed')
+  if (tickets.some(ticket => CONTRACTOR_ON_IT.has(ticket.status))) return [{ type: 'wait', on: 'contractor' }]
+  if (view.deps.state.openQuestionsOfCase(view.world, view.case.id).length > 0) return [{ type: 'wait', on: 'staff' }]
+  if (tickets.length > 0) return [{ type: 'wait', on: 'staff' }]
+  if (view.case.plan?.status === 'proposed') return [{ type: 'wait', on: 'guest' }]
+  return []
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Proactive cases
+// ---------------------------------------------------------------------------------------------------
+
+const SILENT_TYPES = new Set<AgentAction['type']>(['wait', 'ask_backoffice', 'handover'])
+/** Moves that tell an unaware guest what we do for them, without asking them about something they never saw. */
+const INFORMING_TYPES = new Set<AgentAction['type']>([...SILENT_TYPES, 'propose_plan', 'run_system_action', 'propose_compensation'])
+
+/**
+ * A guest who does not know about an issue hears nothing until the playbook's next step is one for them:
+ * work for Guest Communication (for a double booking: once a replacement is held) or a system action. Even
+ * then the first word is the plan, not a question about the issue (S02: a guest arriving into a heating outage).
+ */
+function quietIfUnaware(view: CaseView, playbook: Playbook, facts: FactSet, moves: AgentAction[]): AgentAction[] {
+  if (!guestUnaware(view.case)) return moves
+  const api = view.deps.playbook
+  const guestFacing =
+    api.applicableWork(playbook, facts, { confirmedOnly: false }).some(rule => rule.team === 'guest_comms') ||
+    api.applicableSystemActions(playbook, facts, { confirmedOnly: true }).length > 0
+  const kept = moves.filter(action => (guestFacing ? INFORMING_TYPES : SILENT_TYPES).has(action.type))
+  return kept.some(action => !SILENT_TYPES.has(action.type) || action.type === 'wait') ? kept : [{ type: 'wait', on: 'staff' }, ...kept]
+}

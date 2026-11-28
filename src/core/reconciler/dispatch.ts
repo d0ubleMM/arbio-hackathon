@@ -1,0 +1,181 @@
+import { isoTime } from '@core/contracts'
+import type { Contractor, ContractorChoice, CoreDeps, NewEvent, PolicySubject, PolicyVerdict, QuestionState, Team, TicketState, TimeWindow, WorkRule, WorldState } from '@core/contracts'
+import { contractorPool, earliestContractor, nextWorkingSlot, pickContractor, timeZoneOf } from './contractors'
+import { dispatchEvents, primaryCase } from './dispatch-events'
+import { byAge, CREW_TEAMS } from './keys'
+import {
+  afterHoursCostQuestion,
+  answered,
+  callOutQuestions,
+  externalApprovalQuestion,
+  hasOpenQuestion,
+  isBuildingSystemWork,
+  keyWasAnswered,
+  noContractorQuestion,
+  questionsOfTicket,
+  ruleLabels,
+} from './questions'
+import { formatWindow } from './time'
+import { BACK_OFFICE_LANGUAGE, say, teamWord } from './texts'
+
+const L = BACK_OFFICE_LANGUAGE
+
+/**
+ * Sends open and declined tickets to a contractor, through the policy:
+ * - available in time: policy subject dispatch; an external firm needs the back office's approval first;
+ * - only after hours, with a call-out fee: policy subject contractor_cost; above the limit the back office
+ *   chooses between now with the surcharge and the next working slot at the normal rate;
+ * - nobody: one exception question per ticket, with the earliest window as the proposal.
+ * Work on the building's own systems, office work and tickets that wait for equipment are not dispatched.
+ */
+
+export function dispatchPhase(world: WorldState, deps: CoreDeps): NewEvent[] {
+  return Object.values(world.tickets)
+    .filter((t) => t.status === 'open' || t.status === 'declined')
+    .sort(byAge)
+    .flatMap((ticket) => dispatchTicket(world, ticket, deps))
+}
+
+export function ruleOf(ticket: TicketState, deps: CoreDeps): WorkRule | undefined {
+  return deps.playbooks.byId[ticket.derivedFrom.playbookId]?.work.find((rule) => rule.id === ticket.derivedFrom.workRuleId)
+}
+
+function goesToCrew(ticket: TicketState, deps: CoreDeps): boolean {
+  if (isBuildingSystemWork(ticket)) return false
+  if (CREW_TEAMS.has(ticket.team)) return true
+  // Property Management does most of its work itself; a job goes out only if one of its crew has the skill.
+  return ticket.team === 'local_ops' && contractorPool(ticket, deps).length > 0
+}
+
+function waitsForEquipment(world: WorldState, ticket: TicketState, deps: CoreDeps): boolean {
+  const rule = ruleOf(ticket, deps)
+  if (rule?.blockOnMissingEquipment !== true) return false
+  return ticket.brief.missingEquipment.some((key) => !keyWasAnswered(world, ticket, key, deps))
+}
+
+/**
+ * A contractor whose job card for this ticket could not be delivered is skipped like one who declined;
+ * otherwise a failing number would be sent the same job again on every run.
+ */
+export function withoutUnreachable(world: WorldState, ticket: TicketState): TicketState {
+  const failed = Object.values(world.effects)
+    .filter((e) => e.status === 'failed' && e.request.content.kind === 'job_card' && e.request.content.ticketId === ticket.id)
+    .flatMap((e) => (e.request.to.kind === 'contractor' ? [e.request.to.contractorId] : []))
+  return failed.length === 0 ? ticket : { ...ticket, declinedBy: [...new Set([...ticket.declinedBy, ...failed])] }
+}
+
+function dispatchTicket(world: WorldState, ticket: TicketState, deps: CoreDeps): NewEvent[] {
+  if (!goesToCrew(ticket, deps) || waitsForEquipment(world, ticket, deps)) return []
+  if (hasOpenQuestion(world, ticket, ['external_contractor', 'contractor_cost', 'no_contractor'])) return []
+  // The back office said no: the ticket waits for a person instead of being offered around.
+  if (answered(world, ticket, 'external_contractor', 'reject') !== undefined || answered(world, ticket, 'contractor_cost', 'reject') !== undefined) return []
+  const choice = pickContractor(world, withoutUnreachable(world, ticket), deps)
+  if (choice.reason === 'available' && choice.contractor !== undefined) return viaDispatchPolicy(world, ticket, choice.contractor, choice.earliest, deps)
+  if (choice.contractor?.afterHours?.available === true) return afterHours(world, ticket, choice.contractor, deps)
+  return nobody(world, ticket, choice, deps)
+}
+
+export function policyVerdict(world: WorldState, ticket: TicketState, subject: PolicySubject, deps: CoreDeps): PolicyVerdict | undefined {
+  const c = primaryCase(world, ticket)
+  const reservation = c === undefined ? undefined : deps.directory.getReservation(c.reservationId)
+  if (c === undefined || reservation === undefined) return undefined
+  return deps.policy.evaluate({ subject, case: c, reservation, world, rules: deps.policyRules, now: isoTime(deps.clock.now()) })
+}
+
+function dispatchSubject(ticket: TicketState, contractor: Contractor, deps: CoreDeps): PolicySubject {
+  return { kind: 'dispatch', workRuleId: ticket.derivedFrom.workRuleId, actFirst: ruleOf(ticket, deps)?.actFirst ?? false, external: contractor.external }
+}
+
+function viaDispatchPolicy(world: WorldState, ticket: TicketState, contractor: Contractor, window: TimeWindow | undefined, deps: CoreDeps): NewEvent[] {
+  const verdict = policyVerdict(world, ticket, dispatchSubject(ticket, contractor, deps), deps)
+  if (verdict === undefined) return []
+  switch (verdict.outcome) {
+    case 'allow':
+    case 'allow_clipped':
+      return dispatchEvents(world, ticket, contractor, deps)
+    case 'needs_staff_approval':
+      if (approvedFor(world, ticket, 'external_contractor', contractor)) return dispatchEvents(world, ticket, contractor, deps)
+      return [externalApprovalQuestion(world, ticket, contractor, window, verdict, deps)]
+    case 'needs_guest_verification':
+    case 'deny':
+      return onceNoContractor(world, ticket, undefined, say('whyPolicyDenied', L, { name: contractor.name, rules: ruleLabels(verdict, deps) }), deps)
+  }
+}
+
+/** An approval counts for the contractor it named, not for the next one after a decline. */
+function approvedFor(world: WorldState, ticket: TicketState, kind: 'external_contractor' | 'contractor_cost', contractor: Contractor): boolean {
+  const question = answered(world, ticket, kind, 'approve')
+  return question !== undefined && question.text.includes(contractor.name)
+}
+
+function afterHours(world: WorldState, ticket: TicketState, contractor: Contractor, deps: CoreDeps): NewEvent[] {
+  const fee = contractor.afterHours?.callOutFee
+  if (fee === undefined) return viaDispatchPolicy(world, ticket, contractor, undefined, deps)
+  const callOuts = callOutQuestions(world, ticket, deps)
+  const approved = callOuts.some((q) => q.status === 'answered' && q.answer?.decision === 'approve' && q.text.includes(contractor.name))
+  if (approved) return dispatchEvents(world, ticket, contractor, deps)
+  if (callOuts.length > 0) return []
+  const verdict = policyVerdict(world, ticket, { kind: 'contractor_cost', ticketId: ticket.id, amount: fee }, deps)
+  if (verdict === undefined) return []
+  if (verdict.outcome === 'needs_staff_approval') {
+    const slot = nextWorkingSlot(contractor, timeZoneOf(ticket, deps), deps.clock.now().getTime())
+    return [afterHoursCostQuestion(world, ticket, contractor, fee, slot, verdict, deps)]
+  }
+  if (verdict.outcome === 'allow' || verdict.outcome === 'allow_clipped') return viaDispatchPolicy(world, ticket, contractor, undefined, deps)
+  return onceNoContractor(world, ticket, undefined, say('whyFeeDenied', L, { rules: ruleLabels(verdict, deps) }), deps)
+}
+
+function nobody(world: WorldState, ticket: TicketState, choice: ContractorChoice, deps: CoreDeps): NewEvent[] {
+  const timeZone = timeZoneOf(ticket, deps)
+  const earliest = choice.earliest === undefined ? '' : say('whyEarliest', L, { window: formatWindow(choice.earliest, timeZone, L) })
+  const why =
+    choice.reason === 'none_for_team'
+      ? say('whyNoneForTeam', L, { team: teamWord(ticket.team, L), skill: ticket.skill ?? '–' })
+      : choice.reason === 'all_declined'
+        ? say('whyAllDeclined', L)
+        : say('whyNoneInTime', L, { earliest })
+  return onceNoContractor(world, ticket, choice.earliest, why, deps)
+}
+
+function onceNoContractor(world: WorldState, ticket: TicketState, earliest: TimeWindow | undefined, why: string, deps: CoreDeps): NewEvent[] {
+  if (questionsOfTicket(world, ticket, 'no_contractor').length > 0) return []
+  return [noContractorQuestion(world, ticket, earliest, why, deps)]
+}
+
+/**
+ * Dispatch on the back office's say-so (react to an approval of an external firm). Only within working
+ * hours: if the approval comes when the contractor could only come after hours, nothing is sent here and
+ * reconcile asks about the call-out fee, because approving the firm is not approving its surcharge.
+ */
+export function dispatchApproved(world: WorldState, ticket: TicketState, question: QuestionState, deps: CoreDeps): NewEvent[] {
+  if (ticket.status !== 'open' && ticket.status !== 'declined') return []
+  const reachable = withoutUnreachable(world, ticket)
+  const choice = pickContractor(world, reachable, deps)
+  if (choice.reason === 'available' && choice.contractor !== undefined) return dispatchEvents(world, ticket, choice.contractor, deps)
+  if (choice.contractor?.afterHours?.available === true) return []
+  // Nobody before the due time any more: the approved firm still gets its earliest working slot.
+  const first = earliestContractor(reachable, deps)
+  if (first === undefined || !question.text.includes(first.contractor.name)) return []
+  return dispatchEvents(world, ticket, first.contractor, deps, { window: first.window, windowReason: say('reasonEarliestAgreed', L) })
+}
+
+/**
+ * The back office agreed to "book the earliest slot" (no_contractor): the contractor who can come first at the
+ * normal rate gets the job with that window. The dispatch rule still applies; the answer counts as the
+ * approval of an external firm only when it came from the team that approves external firms.
+ */
+export function dispatchEarliest(world: WorldState, ticket: TicketState, answeredBy: Team, reason: string, deps: CoreDeps): NewEvent[] {
+  if (ticket.status !== 'open' && ticket.status !== 'declined') return []
+  const reachable = withoutUnreachable(world, ticket)
+  const choice = pickContractor(world, reachable, deps)
+  const first = choice.reason === 'available' && choice.contractor !== undefined ? undefined : earliestContractor(reachable, deps)
+  const contractor = first?.contractor ?? (choice.reason === 'available' ? choice.contractor : undefined)
+  if (contractor === undefined) return []
+  const verdict = policyVerdict(world, ticket, dispatchSubject(ticket, contractor, deps), deps)
+  const allowed =
+    verdict !== undefined &&
+    (verdict.outcome === 'allow' || verdict.outcome === 'allow_clipped' || (verdict.outcome === 'needs_staff_approval' && (verdict.approverTeam ?? deps.policyRules.contractor.approvalTeam) === answeredBy))
+  if (!allowed) return verdict?.outcome === 'needs_staff_approval' ? [externalApprovalQuestion(world, ticket, contractor, first?.window, verdict, deps)] : []
+  return dispatchEvents(world, ticket, contractor, deps, first === undefined ? {} : { window: first.window, windowReason: reason })
+}
+

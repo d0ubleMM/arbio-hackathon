@@ -1,0 +1,257 @@
+/**
+ * The HTTP layer on Arbio's real situations: the real engine, the real core modules, the seed reference and
+ * playbooks and the mock adapters, driven only through app.fetch.
+ */
+import { describe, expect, it } from 'vitest'
+import { asId } from '@core/contracts'
+import type {
+  CaseId,
+  CoreModules,
+  GuestCaseView,
+  GuestHomeView,
+  GuestMediaResponse,
+  HttpDeps,
+  ReservationId,
+  SimDeps,
+  StaffCaseView,
+  StaffInboxView,
+} from '@core/contracts'
+import { stateApi } from '@core/state'
+import { playbookApi } from '@core/playbook'
+import { policyApi } from '@core/policy'
+import { decisionApi } from '@core/decision'
+import { reconcilerApi } from '@core/reconciler'
+import { visibilityApi } from '@core/visibility'
+import { signalsApi } from '@core/signals'
+import { knowledgeApi } from '@core/knowledge'
+import { proactiveApi } from '@core/proactive'
+import { seedReference } from '@data/seed'
+import { createMemoryAnalytics, createMemorySink, createMockMessaging } from '@adapters/mock'
+import { createEngine } from '@server/engine'
+import { testDeps } from '@server/engine/test-support'
+import { createRateLimiter } from '@server/security'
+import { importSnapshot } from '@server/sim'
+import { loadConfig } from '@server/config'
+import { createApp } from './app'
+
+const S01_RESERVATION = 'rsv-3eeb36b503f1'
+const S03_RESERVATION = 'rsv-02979f46a940'
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, ...new Array<number>(200).fill(7), 0xff, 0xd9])
+const PASSCODE = 'situations-passcode-1234'
+
+const core: CoreModules = {
+  state: stateApi,
+  playbook: playbookApi,
+  policy: policyApi,
+  decision: decisionApi,
+  reconciler: reconcilerApi,
+  visibility: visibilityApi,
+  signals: signalsApi,
+  knowledge: knowledgeApi,
+  proactive: proactiveApi,
+}
+
+async function rig() {
+  const base = testDeps({ core })
+  const messaging = createMockMessaging({ clock: base.clock })
+  const engineDeps = { ...base.deps, channels: { ...base.deps.channels, contractor: messaging } }
+  const engine = createEngine(engineDeps)
+  await engine.start()
+  const simDeps: SimDeps = {
+    engine,
+    directory: engineDeps.directory,
+    clock: base.clock,
+    core,
+    contractorChannel: messaging,
+    outbox: () => [],
+    reset: async () => undefined,
+    logger: base.logger,
+  }
+  const imported = await importSnapshot(simDeps)
+  const config = loadConfig({ DEMO_MODE: '1', STAFF_PASSCODE: PASSCODE, APP_SECRET: 'a'.repeat(40), PSEUDONYM_SECRET: 'p'.repeat(40) })
+  const sink = createMemorySink()
+  const tokens = engineDeps.security.tokens
+  const deps: HttpDeps = {
+    engine,
+    core: { visibility: core.visibility, knowledge: core.knowledge },
+    directory: engineDeps.directory,
+    playbooks: engineDeps.playbooks,
+    policyRules: engineDeps.policyRules,
+    clock: base.clock,
+    ids: engineDeps.ids,
+    media: engineDeps.media,
+    tokens,
+    rateLimiter: createRateLimiter({ capacity: 10_000, refillPerSecond: 0, clock: base.clock }),
+    uploadValidator: engineDeps.security.uploadValidator,
+    contractorChannel: messaging,
+    analytics: createMemoryAnalytics(sink),
+    staff: seedReference.staff,
+    logger: base.logger,
+    config,
+  }
+  const app = createApp(deps, { webDistDir: '/nonexistent-web-dist' })
+  return { app, engine, tokens, imported, staffPasscode: '2468' }
+}
+
+function request(method: string, path: string, init: { body?: unknown; headers?: Record<string, string> } = {}): Request {
+  return new Request(`http://localhost${path}`, {
+    method,
+    headers: { ...(init.body === undefined ? {} : { 'content-type': 'application/json' }), ...init.headers },
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+  })
+}
+
+/** Nothing a guest sees may carry a secret value, a phone number or an e-mail address. */
+function expectNoPersonalLeak(json: string): void {
+  for (const secret of seedReference.secrets) {
+    if (secret.value.length >= 4) expect(json, secret.name).not.toContain(secret.value)
+  }
+  expect(json).not.toMatch(/\+\d{8,}/)
+  for (const guest of seedReference.guests) {
+    if (guest.email !== undefined) expect(json).not.toContain(guest.email)
+    if (guest.phoneE164 !== undefined) expect(json).not.toContain(guest.phoneE164)
+  }
+}
+
+describe('Arbio situations through the HTTP layer', () => {
+  it('S01: the imported heating case is reachable by its guest only, the guest can write, staff can see it', async () => {
+    const { app, engine, tokens, imported, staffPasscode } = await rig()
+    expect(imported.casesOpened).toBeGreaterThanOrEqual(12)
+    const token = tokens.issueGuestToken(asId<ReservationId>(S01_RESERVATION)).token
+
+    const home = await app.fetch(request('GET', `/api/g/${token}`))
+    expect(home.status).toBe(200)
+    const homeText = await home.text()
+    expectNoPersonalLeak(homeText)
+    const homeView = JSON.parse(homeText) as GuestHomeView
+    expect(homeView.cases.length).toBeGreaterThanOrEqual(1)
+    const caseId = homeView.cases[0]?.caseId
+    if (caseId === undefined) throw new Error('S01 has no case')
+
+    const caseResponse = await app.fetch(request('GET', `/api/g/${token}/cases/${caseId}`))
+    expect(caseResponse.status).toBe(200)
+    const caseText = await caseResponse.text()
+    expectNoPersonalLeak(caseText)
+    const view = JSON.parse(caseText) as GuestCaseView
+    expect(view.messages.some((message) => message.historical === true)).toBe(true)
+
+    const before = engine.eventsOfCase(asId<CaseId>(caseId)).length
+    const sent = await app.fetch(request('POST', `/api/g/${token}/cases/${caseId}/messages`, { body: { text: 'Still F.28 and the bedroom is 15 degrees.' } }))
+    expect(sent.status).toBe(200)
+    expectNoPersonalLeak(await sent.text())
+    const after = engine.eventsOfCase(asId<CaseId>(caseId))
+    expect(after.length).toBeGreaterThan(before)
+    expect(after.some((event) => event.payload.type === 'guest.message_received' && event.payload.text.includes('F.28'))).toBe(true)
+
+    // Another reservation's guest gets the same 404 as for an unknown case.
+    const other = seedReference.reservations.find((reservation) => reservation.id !== S01_RESERVATION && reservation.status === 'in_house')
+    if (other === undefined) throw new Error('no other reservation')
+    const foreignToken = tokens.issueGuestToken(other.id).token
+    const foreign = await app.fetch(request('GET', `/api/g/${foreignToken}/cases/${caseId}`))
+    const unknown = await app.fetch(request('GET', `/api/g/${foreignToken}/cases/case_unknown`))
+    expect(foreign.status).toBe(404)
+    expect(await foreign.text()).toBe(await unknown.text())
+
+    const login = await app.fetch(request('POST', '/api/staff/login', { body: { passcode: staffPasscode }, headers: { 'x-requested-with': 'backoffice' } }))
+    expect(login.status).toBe(200)
+    const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? ''
+    const inbox = await app.fetch(request('GET', '/api/staff/inbox', { headers: { cookie } }))
+    expect(inbox.status).toBe(200)
+    expect((await inbox.json() as StaffInboxView).counts.openCases).toBeGreaterThanOrEqual(12)
+    const staffCase = await app.fetch(request('GET', `/api/staff/cases/${caseId}`, { headers: { cookie } }))
+    expect(staffCase.status).toBe(200)
+    expect((await staffCase.json() as StaffCaseView).caseId).toBe(caseId)
+  })
+
+  it('every imported situation renders a guest view without personal data or secrets', async () => {
+    const { app, engine, tokens } = await rig()
+    const reservations = new Set(Object.values(engine.world().cases).map((item) => item.reservationId))
+    let checked = 0
+    for (const reservationId of reservations) {
+      const { token } = tokens.issueGuestToken(reservationId)
+      // Links of stays that ended some time ago are no longer valid; that is the token service's rule.
+      if (tokens.verifyGuestToken(token) === undefined) continue
+      checked += 1
+      const home = await app.fetch(request('GET', `/api/g/${token}`))
+      expect(home.status, reservationId).toBe(200)
+      const view = JSON.parse(await home.text()) as GuestHomeView
+      for (const item of view.cases) {
+        const response = await app.fetch(request('GET', `/api/g/${token}/cases/${item.caseId}`))
+        expect(response.status).toBe(200)
+        expectNoPersonalLeak(await response.text())
+      }
+      expectNoPersonalLeak(JSON.stringify(view))
+    }
+    expect(checked).toBeGreaterThanOrEqual(8)
+  })
+})
+
+describe('the guest stream on the real engine', () => {
+  async function nextEvent(reader: ReadableStreamDefaultReader<Uint8Array>, buffer: { text: string }): Promise<{ event: string; data: string }> {
+    const decoder = new TextDecoder()
+    for (;;) {
+      const end = buffer.text.indexOf('\n\n')
+      if (end >= 0) {
+        const block = buffer.text.slice(0, end)
+        buffer.text = buffer.text.slice(end + 2)
+        return { event: /^event: (.*)$/m.exec(block)?.[1] ?? '', data: /^data: (.*)$/m.exec(block)?.[1] ?? '' }
+      }
+      const { value, done } = await reader.read()
+      if (done) throw new Error('stream ended')
+      buffer.text += decoder.decode(value, { stream: true })
+    }
+  }
+
+  it('S01: pushes the view at once and again after the guest writes', async () => {
+    const { app, tokens } = await rig()
+    const token = tokens.issueGuestToken(asId<ReservationId>(S01_RESERVATION)).token
+    const home = (await (await app.fetch(request('GET', `/api/g/${token}`))).json()) as GuestHomeView
+    const caseId = home.cases[0]?.caseId ?? ''
+    const stream = await app.fetch(request('GET', `/api/g/${token}/cases/${caseId}/stream`))
+    const reader = (stream.body as ReadableStream<Uint8Array>).getReader()
+    const buffer = { text: '' }
+    const first = await nextEvent(reader, buffer)
+    expect(first.event).toBe('view')
+    const before = (JSON.parse(first.data) as GuestCaseView).messages.length
+    await app.fetch(request('POST', `/api/g/${token}/cases/${caseId}/messages`, { body: { text: 'The radiators are cold now.' } }))
+    let next = await nextEvent(reader, buffer)
+    while (next.event !== 'view') next = await nextEvent(reader, buffer)
+    expectNoPersonalLeak(next.data)
+    expect((JSON.parse(next.data) as GuestCaseView).messages.length).toBeGreaterThan(before)
+    await reader.cancel()
+  })
+})
+
+describe('S03 mould through the HTTP layer', () => {
+  it('takes a photo, shows its finding to the guest only and records "Ist es das?"', async () => {
+    const { app, engine, tokens } = await rig()
+    const token = tokens.issueGuestToken(asId<ReservationId>(S03_RESERVATION)).token
+    const home = (await (await app.fetch(request('GET', `/api/g/${token}`))).json()) as GuestHomeView
+    const caseId = home.cases[0]?.caseId
+    if (caseId === undefined) throw new Error('S03 has no case')
+    expect(home.cases[0]?.pendingAsk?.kind).toBe('media')
+
+    const upload = await app.fetch(new Request(`http://localhost/api/g/${token}/cases/${caseId}/media`, {
+      method: 'POST',
+      body: JPEG,
+      headers: { 'content-type': 'image/jpeg', 'x-media-kind': 'photo', 'x-captured-live': '1' },
+    }))
+    const uploaded = (await upload.json()) as GuestMediaResponse
+    expect(uploaded.ok).toBe(true)
+    const mediaId = uploaded.mediaId ?? ''
+    const media = engine.world().cases[asId<CaseId>(caseId)]?.media.find((item) => item.mediaId === mediaId)
+    expect(media?.analysis?.findings.length).toBeGreaterThan(0)
+
+    const own = await app.fetch(request('GET', `/api/g/${token}/media/${mediaId}`))
+    expect(own.status).toBe(200)
+    expect(own.headers.get('content-type')).toBe('image/jpeg')
+    const s01Token = tokens.issueGuestToken(asId<ReservationId>(S01_RESERVATION)).token
+    expect((await app.fetch(request('GET', `/api/g/${s01Token}/media/${mediaId}`))).status).toBe(404)
+
+    const answer = await app.fetch(request('POST', `/api/g/${token}/cases/${caseId}/answer`, { body: { kind: 'finding', mediaId, index: 0, confirmed: true } }))
+    expect(answer.status).toBe(200)
+    expectNoPersonalLeak(await answer.text())
+    const confirmed = engine.world().cases[asId<CaseId>(caseId)]?.media.find((item) => item.mediaId === mediaId)?.analysis?.findings[0]?.confirmedByGuest
+    expect(confirmed).toBe(true)
+  })
+})

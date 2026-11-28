@@ -1,0 +1,321 @@
+import type {
+  CaseId,
+  CaseState,
+  EventEnvelope,
+  FactAssertion,
+  FactsAsserted,
+  GuestMediaReceived,
+  GuestMessageReceived,
+  LanguageTag,
+  MediaAnalysis,
+  MediaAnalyzed,
+  MediaFinding,
+  MediaId,
+  MediaInput,
+  MediaKind,
+  MediaPurpose,
+  MediaVerdict,
+  ModelRef,
+  NewEvent,
+  WorldState,
+} from '@core/contracts'
+import { attempt, newEvent, PERCEPTION_ACTOR, type IoContext } from './context'
+import { flag, type AuthenticityLabel } from './flags'
+import { guestFactSpecs, playbookOf } from './lookup'
+import { checkBox, checkFacts, cleanLines, cleanText, oneOf, onlyNews } from './validate'
+
+const VERDICTS: readonly MediaVerdict[] = ['significant', 'minor', 'normal', 'unclear', 'suspicious']
+const SEVERITIES: readonly MediaFinding['severity'][] = ['hygiene', 'defect', 'minor', 'normal']
+const MAX_REFERENCE = 6
+const MAX_FINDINGS = 12
+/** Marks a result the engine produced itself because the media could not be shown to a model. */
+const PREPARATION_REF: ModelRef = { provider: 'engine', model: 'media-preparation' }
+/** Marks a result the engine produced itself because the model gave no usable analysis. */
+const ANALYSIS_FAILED_REF: ModelRef = { provider: 'engine', model: 'media-analysis-unavailable' }
+
+/** Open points of the results above, for the back office. */
+const NOT_ANALYSED: Record<'photo' | 'video', { unreadable: string; unprepared: string; failed: string }> = {
+  photo: { unreadable: 'The picture could not be opened.', unprepared: 'The picture could not be prepared for analysis.', failed: 'The picture could not be analysed.' },
+  video: { unreadable: 'The video could not be opened.', unprepared: 'The video could not be prepared for analysis.', failed: 'The video could not be analysed.' },
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Narration
+// ---------------------------------------------------------------------------------------------------
+
+/** The sound track of a video or a voice recording as text. undefined if there is none or it cannot be read. */
+export async function transcribeRecording(
+  ctx: IoContext,
+  input: { bytes: Uint8Array; mime: string; kind: 'audio' | 'video'; languageHint?: LanguageTag; maxSeconds?: number },
+  fields: Record<string, string | undefined>,
+): Promise<string | undefined> {
+  const maxSeconds = input.maxSeconds
+  const prepared = await ctx.tools.extractAudio({ bytes: input.bytes, mime: input.mime, ...(maxSeconds === undefined ? {} : { maxSeconds }) })
+  let audio: { bytes: Uint8Array; mime: string } | undefined
+  if (prepared.ok) audio = { bytes: prepared.bytes, mime: prepared.mime }
+  // A voice note is already audio: without ffmpeg it goes to the transcriber as it is. A video does not.
+  else if (input.kind === 'audio') audio = { bytes: input.bytes, mime: input.mime }
+  if (audio === undefined) {
+    ctx.deps.logger.info('engine io: narration skipped', { ...fields, reason: prepared.ok ? 'none' : prepared.reason })
+    return undefined
+  }
+  const languageHint = input.languageHint
+  const transcript = await attempt(
+    ctx,
+    'transcription',
+    fields,
+    () => ctx.deps.models.speechToText.transcribe({ audio: audio.bytes, mime: audio.mime, ...(languageHint === undefined ? {} : { languageHint }) }),
+    undefined,
+  )
+  return cleanText(transcript?.text, 4_000)
+}
+
+function narrationEvent(ctx: IoContext, caseState: CaseState, event: EventEnvelope<GuestMediaReceived>, text: string): NewEvent<GuestMessageReceived> {
+  const payload: GuestMessageReceived = {
+    type: 'guest.message_received',
+    caseId: caseState.id,
+    messageId: ctx.deps.ids.next('message'),
+    text,
+    via: event.payload.kind === 'audio' ? 'voice' : 'video_narration',
+    mediaIds: [event.payload.mediaId],
+  }
+  return newEvent({ kind: 'guest', reservationId: caseState.reservationId }, payload, event)
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Analysis
+// ---------------------------------------------------------------------------------------------------
+
+async function referenceMedia(ctx: IoContext, caseState: CaseState): Promise<MediaInput[]> {
+  const unit = ctx.deps.directory.getUnit(caseState.unitId)
+  const inputs: MediaInput[] = []
+  for (const reference of unit?.referenceMedia ?? []) {
+    if (inputs.length >= MAX_REFERENCE) break
+    const meta = await ctx.deps.media.getMeta(reference.mediaId).catch(() => undefined)
+    const bytes = meta === undefined ? undefined : await ctx.deps.media.read(reference.mediaId).catch(() => undefined)
+    if (meta === undefined || bytes === undefined || meta.kind !== 'photo') continue
+    inputs.push({ mediaId: reference.mediaId, mime: meta.mime, bytes, room: reference.room, label: reference.room })
+  }
+  return inputs
+}
+
+/** Videos lose their sound track and container metadata before a model sees them. */
+async function submittedMedia(ctx: IoContext, payload: GuestMediaReceived, bytes: Uint8Array): Promise<MediaInput | undefined> {
+  const label = payload.label
+  if (payload.kind === 'photo') return { mediaId: payload.mediaId, mime: payload.mime, bytes, ...(label === undefined ? {} : { label }) }
+  const stripped = await ctx.tools.stripVideo({ bytes, mime: payload.mime })
+  if (!stripped.ok) return undefined
+  return { mediaId: payload.mediaId, mime: stripped.mime, bytes: stripped.bytes, ...(label === undefined ? {} : { label }) }
+}
+
+function checkFinding(raw: unknown, mediaId: MediaId): MediaFinding | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const label = cleanText(Reflect.get(raw, 'label'), 160)
+  const severity = oneOf(Reflect.get(raw, 'severity'), SEVERITIES)
+  if (label === undefined || severity === undefined) return undefined
+  const room = cleanText(Reflect.get(raw, 'room'), 60)
+  const atSeconds: unknown = Reflect.get(raw, 'atSeconds')
+  const box = checkBox(Reflect.get(raw, 'box'))
+  const alsoInReference: unknown = Reflect.get(raw, 'alsoInReference')
+  return {
+    label,
+    ...(room === undefined ? {} : { room }),
+    severity,
+    // A finding always points at the media that was analysed, whatever id the model wrote.
+    mediaId,
+    ...(typeof atSeconds === 'number' && Number.isFinite(atSeconds) && atSeconds >= 0 ? { atSeconds } : {}),
+    ...(box === undefined ? {} : { box }),
+    alsoInReference: typeof alsoInReference === 'boolean' ? alsoInReference : null,
+  }
+}
+
+function analyzedEvent(
+  caseId: CaseId,
+  input: { mediaId: MediaId; purpose: MediaPurpose; verdict: MediaVerdict; sameRoom: boolean | null; findings: MediaFinding[]; comparedWith: MediaId[]; openPoints: string[]; model: ModelRef },
+  cause: EventEnvelope,
+): NewEvent<MediaAnalyzed> {
+  return newEvent(PERCEPTION_ACTOR, { type: 'media.analyzed', caseId, ...input }, cause)
+}
+
+/** Runs on the media as the guest sent it: the sanitised copy of a video has no provenance data left. */
+async function authenticityLabel(ctx: IoContext, input: MediaInput): Promise<AuthenticityLabel> {
+  const service = ctx.deps.extensions.authenticity
+  if (service === undefined || !ctx.deps.config.features.mediaAuthenticity) return 'not_checked'
+  const result = await attempt(ctx, 'authenticity check', { mediaId: input.mediaId }, () => service.check({ bytes: input.bytes, mime: input.mime }), undefined)
+  return oneOf(result?.verdict, ['no_signal', 'ai_watermark_found', 'ai_declared', 'provenance_present', 'unavailable'] as const) ?? 'unavailable'
+}
+
+function purposeOf(ctx: IoContext, caseState: CaseState): MediaPurpose {
+  return playbookOf(ctx.deps.playbooks, caseState)?.media?.purpose ?? 'general'
+}
+
+/**
+ * The media could not be looked at. The case must not wait for an analysis that never comes: 'unclear' lets the
+ * decision module offer a live session or a person.
+ */
+function notAnalysed(ctx: IoContext, caseState: CaseState, event: EventEnvelope<GuestMediaReceived>, why: 'unreadable' | 'unprepared' | 'failed'): NewEvent<MediaAnalyzed> {
+  const kind = event.payload.kind === 'video' ? 'video' : 'photo'
+  const model = why === 'failed' ? ANALYSIS_FAILED_REF : PREPARATION_REF
+  const openPoints = [NOT_ANALYSED[kind][why]]
+  return analyzedEvent(caseState.id, { mediaId: event.payload.mediaId, purpose: purposeOf(ctx, caseState), verdict: 'unclear', sameRoom: null, findings: [], comparedWith: [], openPoints, model }, event)
+}
+
+async function analyze(ctx: IoContext, caseState: CaseState, event: EventEnvelope<GuestMediaReceived>, bytes: Uint8Array, narration: string | undefined): Promise<NewEvent[]> {
+  const { deps } = ctx
+  const playbook = playbookOf(deps.playbooks, caseState)
+  const purpose = purposeOf(ctx, caseState)
+  const mediaId = event.payload.mediaId
+  const submitted = await submittedMedia(ctx, event.payload, bytes)
+  if (submitted === undefined) return [notAnalysed(ctx, caseState, event, 'unprepared')]
+  const reference = await referenceMedia(ctx, caseState)
+  const specs = guestFactSpecs(playbook, [])
+  const redactedNarration = narration === undefined ? undefined : deps.security.redactor.forReservation(caseState.reservationId)(narration)
+  const analysis: MediaAnalysis | undefined = await attempt(
+    ctx,
+    'media analysis',
+    { caseId: caseState.id, mediaId },
+    () =>
+      deps.models.perception.analyzeMedia({
+        purpose,
+        submitted: [submitted],
+        reference,
+        ...(redactedNarration === undefined ? {} : { narration: redactedNarration }),
+        specs,
+        language: caseState.language,
+      }),
+    undefined,
+  )
+  if (typeof analysis !== 'object' || analysis === null) return [notAnalysed(ctx, caseState, event, 'failed')]
+  const original: MediaInput = { mediaId, mime: event.payload.mime, bytes }
+  return analysisEvents(ctx, caseState, event, { analysis, purpose, submitted, original, reference, specs })
+}
+
+async function analysisEvents(
+  ctx: IoContext,
+  caseState: CaseState,
+  event: EventEnvelope<GuestMediaReceived>,
+  input: { analysis: MediaAnalysis; purpose: MediaPurpose; submitted: MediaInput; original: MediaInput; reference: MediaInput[]; specs: ReturnType<typeof guestFactSpecs> },
+): Promise<NewEvent[]> {
+  const { analysis, submitted } = input
+  const events: NewEvent[] = []
+  const suspicious = analysis.suspectedManipulation === true || analysis.verdict === 'suspicious'
+  const verdict: MediaVerdict = suspicious ? 'suspicious' : (oneOf(analysis.verdict, VERDICTS) ?? 'unclear')
+  const rawFindings: unknown[] = Array.isArray(analysis.findings) ? analysis.findings : []
+  const findings = rawFindings.map(raw => checkFinding(raw, submitted.mediaId)).filter((finding): finding is MediaFinding => finding !== undefined).slice(0, MAX_FINDINGS)
+  if (findings.length < Math.min(rawFindings.length, MAX_FINDINGS)) events.push(flag('model_output_rejected', 'media_finding_invalid', caseState.id, event))
+  const sameRoom = input.reference.length === 0 ? null : typeof analysis.sameRoom === 'boolean' ? analysis.sameRoom : null
+  const openPoints = cleanLines(analysis.openPoints, 6, 200)
+  events.push(
+    analyzedEvent(
+      caseState.id,
+      { mediaId: submitted.mediaId, purpose: input.purpose, verdict, sameRoom, findings, comparedWith: input.reference.map(media => media.mediaId), openPoints, model: ctx.deps.models.perception.ref },
+      event,
+    ),
+  )
+  if (suspicious) {
+    events.push(flag('media_suspicious', `model_manipulation;authenticity:${await authenticityLabel(ctx, input.original)}`, caseState.id, event))
+    return events
+  }
+  events.push(...mediaFacts(ctx, caseState, event, analysis.facts, input.specs))
+  return events
+}
+
+function mediaFacts(ctx: IoContext, caseState: CaseState, event: EventEnvelope, raw: unknown, specs: ReturnType<typeof guestFactSpecs>): NewEvent[] {
+  const checked = checkFacts(raw, specs, caseState.facts)
+  const events: NewEvent[] = checked.rejected.map(reason => flag('model_output_rejected', reason, caseState.id, event))
+  const at = ctx.now()
+  const assertions: FactAssertion[] = onlyNews(checked.facts, caseState.facts).map(fact => ({
+    key: fact.key,
+    value: fact.value,
+    provenance: 'inferred',
+    confidence: fact.confidence,
+    at,
+    sourceEventId: event.id,
+  }))
+  if (assertions.length === 0) return events
+  const payload: FactsAsserted = { type: 'facts.asserted', caseId: caseState.id, assertions, source: 'media_analysis', model: ctx.deps.models.perception.ref }
+  return [...events, newEvent(PERCEPTION_ACTOR, payload, event)]
+}
+
+export async function perceiveGuestMedia(ctx: IoContext, event: EventEnvelope<GuestMediaReceived>, world: WorldState): Promise<NewEvent[]> {
+  if (event.payload.origin !== 'guest') return []
+  const caseState = world.cases[event.payload.caseId]
+  if (caseState === undefined) return []
+  const fields = { caseId: caseState.id, mediaId: event.payload.mediaId }
+  const bytes = await attempt(ctx, 'media read', fields, () => ctx.deps.media.read(event.payload.mediaId), undefined)
+  if (bytes === undefined) {
+    ctx.deps.logger.warn('engine io: media not found', fields)
+    return event.payload.kind === 'audio' ? [] : [notAnalysed(ctx, caseState, event, 'unreadable')]
+  }
+  const events: NewEvent[] = []
+  let narration: string | undefined
+  if (event.payload.kind === 'video' || event.payload.kind === 'audio') {
+    // A guest recording is heard only as far as the policy lets it be long, whatever length it declared.
+    const maxSeconds = ctx.deps.policyRules.media.maxVideoSeconds
+    narration = await transcribeRecording(ctx, { bytes, mime: event.payload.mime, kind: event.payload.kind, languageHint: caseState.language, maxSeconds }, fields)
+    if (narration !== undefined) events.push(narrationEvent(ctx, caseState, event, narration))
+  }
+  // A voice recording has nothing to look at; what it says is read as a guest message.
+  if (event.payload.kind !== 'audio') events.push(...(await analyze(ctx, caseState, event, bytes, narration)))
+  return events
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Upload
+// ---------------------------------------------------------------------------------------------------
+
+export type StoreGuestMediaResult = { ok: true; mediaId: MediaId; events: NewEvent[] } | { ok: false; reason: string }
+
+export async function storeGuestMedia(
+  ctx: IoContext,
+  input: { caseId: CaseId; bytes: Uint8Array; declaredMime: string; kind: MediaKind; capturedLive: boolean; durationSeconds?: number },
+  world: WorldState,
+): Promise<StoreGuestMediaResult> {
+  const { deps } = ctx
+  const caseState = world.cases[input.caseId]
+  if (caseState === undefined) return { ok: false, reason: 'unknown_case' }
+  if (!(input.bytes instanceof Uint8Array) || input.bytes.length > deps.policyRules.media.maxUploadBytes) {
+    return { ok: false, reason: input.bytes instanceof Uint8Array ? 'too_large' : 'empty' }
+  }
+  const duration = input.durationSeconds
+  if (duration !== undefined && (!Number.isFinite(duration) || duration < 0)) return { ok: false, reason: 'invalid_duration' }
+  if (input.kind !== 'photo' && duration !== undefined && duration > deps.policyRules.media.maxVideoSeconds) return { ok: false, reason: 'too_long' }
+  let verdict: ReturnType<typeof deps.security.uploadValidator.validate>
+  try {
+    verdict = deps.security.uploadValidator.validate({ bytes: input.bytes, declaredMime: input.declaredMime, kind: input.kind })
+  } catch {
+    return { ok: false, reason: 'type_not_allowed' }
+  }
+  if (!verdict.ok) return { ok: false, reason: verdict.reason }
+  const mime = verdict.mime
+  const stored = await attempt(
+    ctx,
+    'media store',
+    { caseId: input.caseId },
+    () =>
+      deps.media.put({
+        bytes: input.bytes,
+        mime,
+        kind: input.kind,
+        origin: 'guest',
+        capturedLive: input.capturedLive === true,
+        caseId: input.caseId,
+        ...(duration === undefined ? {} : { durationSeconds: duration }),
+      }),
+    undefined,
+  )
+  if (stored === undefined) return { ok: false, reason: 'storage_failed' }
+  const payload: GuestMediaReceived = {
+    type: 'guest.media_received',
+    caseId: input.caseId,
+    mediaId: stored.id,
+    kind: input.kind,
+    origin: 'guest',
+    mime,
+    bytes: stored.bytes,
+    sha256: stored.sha256,
+    capturedLive: stored.capturedLive,
+    ...(duration === undefined ? {} : { durationSeconds: duration }),
+  }
+  return { ok: true, mediaId: stored.id, events: [newEvent({ kind: 'guest', reservationId: caseState.reservationId }, payload)] }
+}

@@ -1,0 +1,270 @@
+import type {
+  ContractorId,
+  EventEnvelope,
+  IsoTime,
+  LanguageTag,
+  MediaId,
+  NewEvent,
+  OutboundContent,
+  OutboundRequested,
+  ReservationId,
+  ResolvedOutbound,
+  SecretName,
+  SecretRef,
+  TicketDispatched,
+  TicketDispatchFailed,
+  TicketId,
+  VerificationCompleted,
+  VerificationRequested,
+  WorldState,
+} from '@core/contracts'
+import { attempt, EFFECTS_ACTOR, errorKind, newEvent, type IoContext } from './context'
+import { operatingLanguageOf } from './lookup'
+import { accessCodeText, wifiText } from './texts'
+import { hoursBetween } from './time'
+
+/** A signed media link lives long enough for the messaging provider to fetch the picture. */
+const MEDIA_LINK_TTL_SECONDS = 15 * 60
+const MAX_QUICK_REPLIES = 3
+const BRAND = 'Arbio'
+/** What a guest may receive, by template. A backup code is for the team, never for a guest. */
+const GUEST_SECRETS: Record<'access_code' | 'wifi', readonly SecretName[]> = {
+  access_code: ['door_code', 'building_code', 'lockbox_code'],
+  wifi: ['wifi_password'],
+}
+
+type FailureReason =
+  | 'no_address'
+  | 'no_guest_phone'
+  | 'unknown_ticket'
+  | 'unknown_reservation'
+  | 'send_failed'
+  | 'no_secret'
+  | 'secret_not_for_recipient'
+  | 'stay_not_active'
+  | 'no_channel_for_staff'
+  | 'job_view_failed'
+  | 'content_not_for_recipient'
+
+function delivered(event: EventEnvelope<OutboundRequested>, providerMessageId?: string): NewEvent {
+  const payload = { type: 'outbound.delivered' as const, effectId: event.payload.effectId, ...(providerMessageId === undefined ? {} : { providerMessageId }) }
+  return newEvent(EFFECTS_ACTOR, payload, event)
+}
+
+function failed(event: EventEnvelope<OutboundRequested>, reason: FailureReason, retryable: boolean): NewEvent {
+  return newEvent(EFFECTS_ACTOR, { type: 'outbound.failed', effectId: event.payload.effectId, reason, retryable }, event)
+}
+
+async function send(ctx: IoContext, toE164: string, content: ResolvedOutbound, fields: Record<string, string | undefined>): Promise<string | undefined> {
+  const result = await attempt(ctx, 'message send', fields, () => ctx.deps.channels.contractor.send({ toE164, content }), undefined)
+  return typeof result?.providerMessageId === 'string' && result.providerMessageId.length > 0 ? result.providerMessageId : undefined
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Contractors
+// ---------------------------------------------------------------------------------------------------
+
+export function signedMediaUrl(ctx: IoContext, mediaId: MediaId): string {
+  const base = ctx.deps.config.publicBaseUrl.replace(/\/+$/, '')
+  return `${base}/media/${encodeURIComponent(mediaId)}?${ctx.deps.security.tokens.signMediaAccess(mediaId, 'provider', MEDIA_LINK_TTL_SECONDS)}`
+}
+
+function escape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** A craftsman never gets a guest's phone or e-mail, whatever a view or a template put into the text. */
+export function withoutGuestContacts(text: string, world: WorldState, ticketId: TicketId, ctx: IoContext): string {
+  const { directory } = ctx.deps
+  let result = text
+  const caseIds = world.tickets[ticketId]?.caseIds ?? []
+  for (const caseId of caseIds) {
+    const reservationId = world.cases[caseId]?.reservationId
+    const reservation = reservationId === undefined ? undefined : directory.getReservation(reservationId)
+    const guest = reservation === undefined ? undefined : directory.getGuest(reservation.guestId)
+    for (const contact of [guest?.phoneE164, guest?.phoneE164?.replace(/^\+/, ''), guest?.email]) {
+      if (contact !== undefined && contact.length >= 5) result = result.replace(new RegExp(escape(contact), 'gi'), '[…]')
+    }
+  }
+  return result
+}
+
+async function firstStoredMedia(ctx: IoContext, mediaIds: MediaId[]): Promise<MediaId | undefined> {
+  for (const mediaId of mediaIds) {
+    const meta = await ctx.deps.media.getMeta(mediaId).catch(() => undefined)
+    if (meta !== undefined && meta.kind === 'photo') return mediaId
+  }
+  return undefined
+}
+
+function quickRepliesOf(primary: { id: string; label: string }[], fallback: { id: string; label: string }[]): { id: string; label: string }[] {
+  const chosen = primary.length > 0 ? primary : fallback
+  return chosen.filter(reply => reply.id.length > 0 && reply.label.length > 0).slice(0, MAX_QUICK_REPLIES)
+}
+
+async function renderJobCard(
+  ctx: IoContext,
+  content: Extract<OutboundContent, { kind: 'job_card' }>,
+  world: WorldState,
+): Promise<ResolvedOutbound | 'unknown_ticket' | 'job_view_failed'> {
+  const { deps } = ctx
+  const ticket = world.tickets[content.ticketId]
+  if (ticket === undefined) return 'unknown_ticket'
+  const language: LanguageTag = operatingLanguageOf(deps.directory, ticket.scope.buildingId)
+  let view: ReturnType<typeof deps.core.visibility.contractorJob>
+  try {
+    view = deps.core.visibility.contractorJob(world, content.ticketId, { directory: deps.directory, playbooks: deps.playbooks, policyRules: deps.policyRules, clock: deps.clock }, language)
+  } catch (error) {
+    deps.logger.warn('engine io: job view failed', { ticketId: content.ticketId, error: errorKind(error) })
+    return 'job_view_failed'
+  }
+  const text = withoutGuestContacts(view.messageText.trim().length > 0 ? view.messageText : content.text, world, content.ticketId, ctx)
+  const quickReplies = quickRepliesOf(view.quickReplies, content.quickReplies)
+  const image = await firstStoredMedia(ctx, [...view.mediaIds, ...content.mediaIds])
+  const imageUrl = image === undefined ? undefined : signedMediaUrl(ctx, image)
+  if (quickReplies.length === 0) return imageUrl === undefined ? { kind: 'text', text } : { kind: 'image', imageUrl, caption: text }
+  return { kind: 'interactive', text, quickReplies, ...(imageUrl === undefined ? {} : { imageUrl }) }
+}
+
+function dispatchOutcome(event: EventEnvelope<OutboundRequested>, ticketId: TicketId, contractorId: ContractorId, providerMessageId: string | undefined, reason: FailureReason): NewEvent[] {
+  if (providerMessageId !== undefined) {
+    const dispatched: TicketDispatched = { type: 'ticket.dispatched', ticketId, contractorId, channelMessageId: providerMessageId }
+    return [delivered(event, providerMessageId), newEvent(EFFECTS_ACTOR, dispatched, event)]
+  }
+  const dispatchFailed: TicketDispatchFailed = { type: 'ticket.dispatch_failed', ticketId, contractorId, reason }
+  return [failed(event, reason, reason === 'send_failed'), newEvent(EFFECTS_ACTOR, dispatchFailed, event)]
+}
+
+async function toContractor(ctx: IoContext, event: EventEnvelope<OutboundRequested>, contractorId: ContractorId, world: WorldState): Promise<NewEvent[]> {
+  const { content } = event.payload
+  const address = ctx.deps.directory.getContractor(contractorId)?.contact.addressE164
+  const fields = { effectId: event.payload.effectId, contractorId }
+  if (content.kind === 'job_card') {
+    if (address === undefined || address.length === 0) return dispatchOutcome(event, content.ticketId, contractorId, undefined, 'no_address')
+    const rendered = await renderJobCard(ctx, content, world)
+    if (typeof rendered === 'string') return dispatchOutcome(event, content.ticketId, contractorId, undefined, rendered)
+    return dispatchOutcome(event, content.ticketId, contractorId, await send(ctx, address, rendered, fields), 'send_failed')
+  }
+  if (address === undefined || address.length === 0) return [failed(event, 'no_address', false)]
+  if (content.kind === 'secret') return [failed(event, 'secret_not_for_recipient', false)]
+  const ticketId = content.kind === 'reminder' ? content.ticketId : event.payload.relatesTo.ticketId
+  const text = ticketId === undefined ? content.text : withoutGuestContacts(content.text, world, ticketId, ctx)
+  const providerMessageId = await send(ctx, address, { kind: 'text', text }, fields)
+  return providerMessageId === undefined ? [failed(event, 'send_failed', true)] : [delivered(event, providerMessageId)]
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Guests
+// ---------------------------------------------------------------------------------------------------
+
+function guestOf(
+  ctx: IoContext,
+  reservationId: ReservationId,
+): { phone?: string; language: LanguageTag; unitId?: string; checkIn?: IsoTime; checkOut?: string; cancelled: boolean } | undefined {
+  const reservation = ctx.deps.directory.getReservation(reservationId)
+  if (reservation === undefined) return undefined
+  const guest = ctx.deps.directory.getGuest(reservation.guestId)
+  return {
+    ...(guest?.phoneE164 === undefined ? {} : { phone: guest.phoneE164 }),
+    language: guest?.language ?? 'en',
+    unitId: reservation.unitId,
+    checkIn: reservation.checkIn,
+    checkOut: reservation.checkOut,
+    cancelled: reservation.status === 'cancelled',
+  }
+}
+
+/** Arbio's check-in guide with the codes goes out two days before arrival; a resend never goes out earlier. */
+const CODE_LEAD_HOURS = 48
+
+/**
+ * The instant a code has to work: now during the stay, check-in shortly before it. A guest who asks in the
+ * morning for tonight's code gets the code that opens the door when they arrive, not "no code".
+ */
+export function secretInstant(now: IsoTime, checkIn: IsoTime | undefined): IsoTime {
+  if (checkIn === undefined || checkIn <= now) return now
+  return hoursBetween(now, checkIn) <= CODE_LEAD_HOURS ? checkIn : now
+}
+
+/** The secret value exists only inside this function and the provider call; it is never returned or logged. */
+function secretText(
+  ctx: IoContext,
+  secret: SecretRef,
+  template: 'access_code' | 'wifi',
+  stay: { reservationId: ReservationId; language: LanguageTag; checkIn?: IsoTime },
+): string | undefined {
+  const { secrets } = ctx.deps.security
+  const { reservationId, language } = stay
+  const now = secretInstant(ctx.now(), stay.checkIn)
+  const ref: SecretRef = { ...secret, reservationId }
+  const value = secrets.resolve(ref, now)
+  if (value === undefined || value.length === 0) return undefined
+  if (template === 'wifi') {
+    const ssid = ctx.deps.directory.getUnit(secret.unitId)?.attributes['wifi.ssid']
+    return wifiText(language, value, typeof ssid === 'string' && ssid.length > 0 ? ssid : undefined)
+  }
+  const building = secret.name === 'door_code' ? secrets.resolve({ unitId: secret.unitId, name: 'building_code', reservationId }, now) : undefined
+  return accessCodeText(language, value, building)
+}
+
+async function secretToGuest(ctx: IoContext, event: EventEnvelope<OutboundRequested>, content: Extract<OutboundContent, { kind: 'secret' }>, reservationId: ReservationId): Promise<NewEvent[]> {
+  const guest = guestOf(ctx, reservationId)
+  if (guest === undefined) return [failed(event, 'unknown_reservation', false)]
+  const { secret } = content
+  if (secret.unitId !== guest.unitId || (secret.reservationId !== undefined && secret.reservationId !== reservationId)) return [failed(event, 'secret_not_for_recipient', false)]
+  if (!GUEST_SECRETS[content.template].includes(secret.name)) return [failed(event, 'secret_not_for_recipient', false)]
+  if (guest.cancelled || (guest.checkOut !== undefined && guest.checkOut <= ctx.now())) return [failed(event, 'stay_not_active', false)]
+  if (guest.phone === undefined) return [failed(event, 'no_guest_phone', false)]
+  const text = secretText(ctx, secret, content.template, { reservationId, language: guest.language, ...(guest.checkIn === undefined ? {} : { checkIn: guest.checkIn }) })
+  if (text === undefined) return [failed(event, 'no_secret', false)]
+  const providerMessageId = await send(ctx, guest.phone, { kind: 'text', text }, { effectId: event.payload.effectId, reservationId })
+  return providerMessageId === undefined ? [failed(event, 'send_failed', true)] : [delivered(event, providerMessageId)]
+}
+
+async function textToGuest(ctx: IoContext, event: EventEnvelope<OutboundRequested>, text: string, reservationId: ReservationId): Promise<NewEvent[]> {
+  const phone = guestOf(ctx, reservationId)?.phone
+  if (phone === undefined) return [failed(event, 'no_guest_phone', false)]
+  const providerMessageId = await send(ctx, phone, { kind: 'text', text }, { effectId: event.payload.effectId, reservationId })
+  return providerMessageId === undefined ? [failed(event, 'send_failed', true)] : [delivered(event, providerMessageId)]
+}
+
+// ---------------------------------------------------------------------------------------------------
+
+export async function performOutbound(ctx: IoContext, event: EventEnvelope<OutboundRequested>, world: WorldState): Promise<NewEvent[]> {
+  const effect = world.effects[event.payload.effectId]
+  if (effect !== undefined && effect.status === 'delivered') return []
+  const { to, content, channel } = event.payload
+  if (content.kind === 'secret') {
+    return to.kind === 'guest' ? secretToGuest(ctx, event, content, to.reservationId) : [failed(event, 'secret_not_for_recipient', false)]
+  }
+  // A guest only ever gets plain text: a job card or a reminder is internal and written for a craftsman.
+  if (to.kind === 'guest' && content.kind !== 'text') return [failed(event, 'content_not_for_recipient', false)]
+  // The web client reads the conversation from the event log: the message is there already.
+  if (channel === 'web') return [delivered(event)]
+  if (to.kind === 'contractor') return toContractor(ctx, event, to.contractorId, world)
+  if (to.kind === 'guest') return textToGuest(ctx, event, content.text, to.reservationId)
+  return [failed(event, 'no_channel_for_staff', false)]
+}
+
+// ---------------------------------------------------------------------------------------------------
+// One-time codes
+// ---------------------------------------------------------------------------------------------------
+
+export async function performVerification(ctx: IoContext, event: EventEnvelope<VerificationRequested>, world: WorldState): Promise<NewEvent[]> {
+  const { deps } = ctx
+  const { caseId, purpose, effectId } = event.payload
+  const caseState = world.cases[caseId]
+  const guest = caseState === undefined ? undefined : guestOf(ctx, caseState.reservationId)
+  const fail = (): NewEvent[] => {
+    const payload: VerificationCompleted = { type: 'verification.completed', caseId, purpose, ok: false, attempts: 0 }
+    return [newEvent(EFFECTS_ACTOR, payload, event)]
+  }
+  if (guest?.phone === undefined) return fail()
+  const phone = guest.phone
+  // A code by e-mail would need the guest's address; the port only takes a phone number, so it goes by SMS.
+  const channel = event.payload.channel === 'email' ? 'sms' : event.payload.channel
+  const started = await attempt(ctx, 'verification start', { caseId, purpose }, () => deps.channels.verification.start({ toE164: phone, channel, locale: caseState?.language ?? guest.language, brand: BRAND }), undefined)
+  if (started === undefined || typeof started.requestId !== 'string' || started.requestId.length === 0) return fail()
+  deps.verificationRequests.save({ caseId, purpose, requestId: started.requestId, createdAt: ctx.now() })
+  return [newEvent(EFFECTS_ACTOR, { type: 'outbound.delivered', effectId }, event)]
+}

@@ -1,0 +1,374 @@
+import type {
+  CaseMedia,
+  CaseState,
+  CoreDeps,
+  CraftsmanBrief,
+  FactAssertion,
+  FactSpec,
+  FactValue,
+  LanguageTag,
+  MediaFinding,
+  Playbook,
+  Scope,
+  SelfHelpAttemptState,
+  TimeWindow,
+  UnitId,
+  WorkRule,
+  WorldState,
+} from '@core/contracts'
+import { isConfirmed, isoTime, RESERVED_FACTS } from '@core/contracts'
+import { fill, pick } from '@shared/i18n'
+import { buildingOf, unique, unitOf } from './keys'
+import { say } from './texts'
+import { formatWindow } from './time'
+
+/**
+ * The craftsman's brief: everything needed so that nobody has to explain the problem again. Written in the
+ * building's operating language. Free text in it comes from guests and models, so it is cleaned of contact
+ * data (e-mail addresses, phone numbers, the guest's name) and shortened before it goes onto a ticket.
+ */
+
+export interface BriefInput {
+  cases: readonly CaseState[]
+  playbook: Playbook
+  rule: WorkRule
+  scope: Scope
+}
+
+const MAX_LINE = 200
+
+export function operatingLanguage(scope: Scope, deps: Pick<CoreDeps, 'directory'>): LanguageTag {
+  return deps.directory.getBuilding(buildingOf(scope))?.operatingLanguage ?? 'de'
+}
+
+export function buildBrief(world: WorldState, input: BriefInput, deps: CoreDeps): CraftsmanBrief {
+  const language = operatingLanguage(input.scope, deps)
+  const clean = cleanerFor(input.cases, deps)
+  const unitId = unitOf(input.scope) ?? input.cases[0]?.unitId
+  const { equipment, missingEquipment } = equipmentOf(world, input.rule, unitId, language, deps)
+  return {
+    problem: problemLines(input.cases, input.playbook, language, clean),
+    tried: triedSteps(input.cases, input.playbook, unitId, language, clean, deps),
+    equipment,
+    missingEquipment,
+    evidence: evidenceOf(input.cases, input.playbook, input.rule, language, clean),
+    access: accessOf(input.cases, input.scope),
+    likelyParts: (input.rule.likelyParts ?? []).map((part) => pick(part, language)),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Cleaning untrusted text
+// ---------------------------------------------------------------------------------------------------
+
+type Cleaner = (text: string) => string
+
+const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g
+const PHONE_LIKE = /\+?\d[\d\s()/.-]{6,}\d/g
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Removes contact data and the names of the guests of these cases, collapses whitespace, shortens. */
+export function cleanerFor(cases: readonly CaseState[], deps: Pick<CoreDeps, 'directory'>): Cleaner {
+  const nameParts = unique(
+    cases.flatMap((c) => {
+      const reservation = deps.directory.getReservation(c.reservationId)
+      const guest = reservation === undefined ? undefined : deps.directory.getGuest(reservation.guestId)
+      return (guest?.displayName ?? '').split(/\s+/).filter((part) => part.length >= 3)
+    }),
+  )
+  // \b only knows A to Z, so "Chloé" or "Şahin" would slip through it: letter boundaries in Unicode instead.
+  const names = nameParts.length === 0 ? undefined : new RegExp(`(?<![\\p{L}\\p{N}_])(${nameParts.map(escapeRegExp).join('|')})(?![\\p{L}\\p{N}_])`, 'giu')
+  return (text) => {
+    let result = text.replace(EMAIL, '[…]').replace(PHONE_LIKE, (match) => (digitCount(match) >= 8 && !ISO_DATE.test(match) ? '[…]' : match))
+    if (names !== undefined) result = result.replace(names, '[…]')
+    result = result.replace(/\s+/g, ' ').trim()
+    return result.length > MAX_LINE ? `${result.slice(0, MAX_LINE - 1)}…` : result
+  }
+}
+
+function digitCount(text: string): number {
+  return text.replace(/\D/g, '').length
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Problem
+// ---------------------------------------------------------------------------------------------------
+
+function isKnown(assertion: FactAssertion | undefined): assertion is FactAssertion {
+  if (assertion === undefined || assertion.value === null) return false
+  if (typeof assertion.value === 'string') return assertion.value.trim() !== ''
+  if (Array.isArray(assertion.value)) return assertion.value.length > 0
+  return true
+}
+
+function renderValue(spec: FactSpec, value: FactValue, language: LanguageTag, clean: Cleaner): string {
+  if (typeof value === 'boolean') return say(value ? 'yes' : 'no', language)
+  if (typeof value === 'number') return String(value)
+  if (Array.isArray(value)) return value.map((v) => renderOption(spec, v, language, clean)).join(', ')
+  if (value === null) return ''
+  return renderOption(spec, value, language, clean)
+}
+
+function renderOption(spec: FactSpec, value: string, language: LanguageTag, clean: Cleaner): string {
+  const label = spec.optionLabels?.[value]
+  return label === undefined ? clean(value) : pick(label, language)
+}
+
+function problemLines(cases: readonly CaseState[], playbook: Playbook, language: LanguageTag, clean: Cleaner): string[] {
+  const lines: string[] = []
+  for (const c of cases) {
+    for (const spec of playbook.facts) {
+      const assertion = c.facts[spec.key]
+      if (spec.summary === undefined || !isKnown(assertion)) continue
+      lines.push(clean(fill(pick(spec.summary, language), { value: renderValue(spec, assertion.value, language, clean) })))
+    }
+    const own = c.facts[RESERVED_FACTS.problem]
+    if (isKnown(own) && typeof own.value === 'string' && !playbook.facts.some((s) => s.summary !== undefined && isKnown(c.facts[s.key]))) {
+      lines.push(clean(own.value))
+    }
+  }
+  return unique(lines.filter((line) => line !== ''))
+}
+
+// ---------------------------------------------------------------------------------------------------
+// What was tried
+// ---------------------------------------------------------------------------------------------------
+
+function latestAttempts(attempts: readonly SelfHelpAttemptState[]): SelfHelpAttemptState[] {
+  const byStep = new Map<string, SelfHelpAttemptState>()
+  for (const attempt of attempts) {
+    const current = byStep.get(attempt.stepId)
+    if (current === undefined || attempt.attempt >= current.attempt) byStep.set(attempt.stepId, attempt)
+  }
+  return [...byStep.values()]
+}
+
+function firstSentence(text: string): string {
+  const match = /^(.+?[.!?])(\s|$)/.exec(text.trim())
+  return (match?.[1] ?? text).trim()
+}
+
+function humanize(id: string): string {
+  const words = id.replace(/[._]+/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function stepText(playbook: Playbook, stepId: string, unitId: UnitId | undefined, language: LanguageTag, deps: CoreDeps): string {
+  const step = playbook.selfHelp.find((s) => s.id === stepId)
+  if (step === undefined) return humanize(stepId)
+  const attributes = unitId === undefined ? {} : (deps.directory.getUnit(unitId)?.attributes ?? {})
+  return firstSentence(deps.playbook.renderInstruction(pick(step.instruction, language), attributes).text)
+}
+
+function triedSteps(
+  cases: readonly CaseState[],
+  playbook: Playbook,
+  unitId: UnitId | undefined,
+  language: LanguageTag,
+  clean: Cleaner,
+  deps: CoreDeps,
+): CraftsmanBrief['tried'] {
+  const tried: CraftsmanBrief['tried'] = []
+  const seen = new Set<string>()
+  for (const c of cases) {
+    for (const attempt of latestAttempts(c.selfHelp)) {
+      const base = clean(stepText(playbook, attempt.stepId, unitId, language, deps))
+      const observation = attempt.observation === undefined ? '' : clean(attempt.observation)
+      const step = observation === '' ? base : clean(`${base} (${observation})`)
+      if (seen.has(step)) continue
+      seen.add(step)
+      tried.push({ step, outcome: attempt.worked === true ? 'worked' : attempt.worked === false ? 'did_not_work' : 'unclear' })
+    }
+  }
+  return tried
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Equipment
+// ---------------------------------------------------------------------------------------------------
+
+const KEY_WORDS: Record<string, { en: string; de: string }> = {
+  heating: { en: 'Heating', de: 'Heizung' },
+  boiler: { en: 'Boiler / hot water', de: 'Therme / Warmwasser' },
+  fusebox: { en: 'Fuse box', de: 'Sicherungskasten' },
+  lock: { en: 'Lock', de: 'Schloss' },
+  backup: { en: 'backup key', de: 'Ersatzschlüssel' },
+  key_storage: { en: 'storage', de: 'Aufbewahrung' },
+  router: { en: 'Router', de: 'Router' },
+  laundry: { en: 'Laundry', de: 'Wäsche' },
+  water: { en: 'Water', de: 'Wasser' },
+  main_valve_location: { en: 'main valve', de: 'Haupthahn' },
+  washing_machine: { en: 'Washing machine', de: 'Waschmaschine' },
+  dryer: { en: 'Dryer', de: 'Trockner' },
+  dishwasher: { en: 'Dishwasher', de: 'Geschirrspüler' },
+  bathroom_tap: { en: 'Bathroom tap', de: 'Waschtischarmatur' },
+  kitchen_tap: { en: 'Kitchen tap', de: 'Küchenarmatur' },
+  shower_mixer: { en: 'Shower mixer', de: 'Duscharmatur' },
+  electric_heater: { en: 'Electric heater', de: 'Elektroheizgerät' },
+  smoke_detector: { en: 'Smoke detector', de: 'Rauchmelder' },
+  nearby_laundromat: { en: 'nearest laundromat', de: 'nächster Waschsalon' },
+  description: { en: '', de: '' },
+  location: { en: 'location', de: 'Ort' },
+  brand: { en: 'brand', de: 'Marke' },
+  model: { en: 'model', de: 'Modell' },
+  note: { en: 'note', de: 'Hinweis' },
+  type: { en: 'type', de: 'Art' },
+  subtype: { en: 'model', de: 'Modell' },
+  provider: { en: 'make', de: 'Hersteller' },
+  thermostat: { en: 'thermostat', de: 'Thermostat' },
+}
+
+/** "boiler.description" -> "Therme / Warmwasser"; "equipment.washing_machine.brand" -> "Waschmaschine Marke". */
+export function equipmentLabel(key: string, language: LanguageTag): string {
+  const german = language.startsWith('de')
+  const parts = key.split('.').filter((part) => part !== 'equipment')
+  // "fusebox.location" is simply "Fuse box": the value says where it is.
+  const named = parts.length > 1 && (parts[parts.length - 1] === 'location' || parts[parts.length - 1] === 'description') ? parts.slice(0, -1) : parts
+  const words = named
+    .map((part) => {
+      const known = KEY_WORDS[part]
+      return known === undefined ? part.replace(/_/g, ' ') : german ? known.de : known.en
+    })
+    .filter((word) => word !== '')
+  const label = words.join(' ')
+  return label === '' ? key : label.charAt(0).toUpperCase() + label.slice(1)
+}
+
+function equipmentOf(
+  world: WorldState,
+  rule: WorkRule,
+  unitId: UnitId | undefined,
+  language: LanguageTag,
+  deps: CoreDeps,
+): Pick<CraftsmanBrief, 'equipment' | 'missingEquipment'> {
+  const equipment: CraftsmanBrief['equipment'] = []
+  const missingEquipment: string[] = []
+  for (const key of unique(rule.equipment)) {
+    const found = unitId === undefined ? undefined : deps.knowledge.lookupAttribute(world, unitId, key, deps.directory)
+    if (found === undefined || String(found.value).trim() === '') {
+      missingEquipment.push(key)
+      continue
+    }
+    equipment.push({ key, label: equipmentLabel(key, language), value: String(found.value), source: found.source })
+  }
+  return { equipment, missingEquipment }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Evidence
+// ---------------------------------------------------------------------------------------------------
+
+function normalized(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, '_')
+}
+
+function matchesEvidence(label: string | undefined, ids: readonly string[]): string | undefined {
+  if (label === undefined) return undefined
+  const n = normalized(label)
+  return ids.find((id) => n === id || n.includes(id))
+}
+
+/**
+ * What the craftsman gets to see, in this order:
+ * 1. the spots the guest confirmed ("Ist es das?" – yes), marked as confirmed in the label;
+ * 2. labelled stills, i.e. media whose label names one of the rule's evidence ids (the type plate, the display);
+ * 3. findings of the media analysis that match those ids and that the guest has not answered yet.
+ * If 2 and 3 are empty, the unanswered defects the analysis found stand in, so that the craftsman still sees
+ * what the guest showed. A spot the guest rejected never goes onto a ticket.
+ */
+function evidenceOf(cases: readonly CaseState[], playbook: Playbook, rule: WorkRule, language: LanguageTag, clean: Cleaner): CraftsmanBrief['evidence'] {
+  if (rule.evidence.length === 0) return []
+  const media: CaseMedia[] = cases.flatMap((c) => c.media)
+  const describe = (id: string): string => {
+    const spec = playbook.evidence.find((e) => e.id === id)
+    return spec === undefined ? humanize(id) : pick(spec.description, language)
+  }
+  const findings = media.flatMap((item) => item.analysis?.findings ?? [])
+  const confirmed = findings.filter((f) => f.confirmedByGuest === true).map((f) => findingEntry(f, markConfirmed(clean(f.label), language)))
+  const unanswered = findings.filter((f) => f.confirmedByGuest === undefined)
+  const stills = media.flatMap((item) => {
+    const id = matchesEvidence(item.label, rule.evidence)
+    return id === undefined ? [] : [{ mediaId: item.mediaId, label: describe(id) }]
+  })
+  const byId = unanswered.filter((f) => matchesEvidence(f.label, rule.evidence) !== undefined)
+  const rest = stills.length + byId.length > 0 ? byId : unanswered.filter((f) => f.severity === 'defect' || f.severity === 'hygiene')
+  return dedupeEvidence([...confirmed, ...stills, ...rest.map((f) => findingEntry(f, clean(f.label)))])
+}
+
+function findingEntry(finding: MediaFinding, label: string): CraftsmanBrief['evidence'][number] {
+  const { mediaId, box, atSeconds } = finding
+  return { mediaId, label, ...(box === undefined ? {} : { box }), ...(atSeconds === undefined ? {} : { atSeconds }) }
+}
+
+export function markConfirmed(label: string, language: LanguageTag): string {
+  return `${label}${say('confirmedMark', language)}`
+}
+
+export function isMarkedConfirmed(label: string, language: LanguageTag): boolean {
+  return label.endsWith(say('confirmedMark', language))
+}
+
+/** The same spot before and after the guest's answer: media, position and the label without the mark. */
+export function evidenceIdentity(entry: CraftsmanBrief['evidence'][number], language: LanguageTag): string {
+  const mark = say('confirmedMark', language)
+  const label = entry.label.endsWith(mark) ? entry.label.slice(0, -mark.length) : entry.label
+  return `${entry.mediaId}|${entry.atSeconds ?? ''}|${JSON.stringify(entry.box ?? null)}|${label}`
+}
+
+function dedupeEvidence(items: CraftsmanBrief['evidence']): CraftsmanBrief['evidence'] {
+  const seen = new Set<string>()
+  return items.filter((item) => {
+    const key = `${item.mediaId}|${item.label}|${item.atSeconds ?? ''}|${JSON.stringify(item.box ?? null)}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Access
+// ---------------------------------------------------------------------------------------------------
+
+function textFact(c: CaseState, key: string): string | undefined {
+  const value = c.facts[key]?.value
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined
+}
+
+function windowOf(c: CaseState): TimeWindow | undefined {
+  const from = textFact(c, RESERVED_FACTS.accessFrom)
+  const to = textFact(c, RESERVED_FACTS.accessTo)
+  if (from === undefined || to === undefined) return undefined
+  const fromMs = Date.parse(from)
+  const toMs = Date.parse(to)
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs) || toMs <= fromMs) return undefined
+  return { from: isoTime(new Date(fromMs)), to: isoTime(new Date(toMs)) }
+}
+
+function accessOf(cases: readonly CaseState[], scope: Scope): CraftsmanBrief['access'] {
+  // A building-wide job needs nobody's flat; a flat job takes the access of its own guest.
+  const relevant = scope.level === 'building' ? [] : cases
+  for (const c of relevant) {
+    const mode = textFact(c, RESERVED_FACTS.accessMode)
+    if (mode !== 'guest_present' && mode !== 'entry_consented') continue
+    // Nobody enters a flat on a model's reading of a message: entry counts only as the guest confirmed it.
+    if (mode === 'entry_consented' && !isConfirmed(c.facts[RESERVED_FACTS.accessMode])) continue
+    const window = windowOf(c)
+    return { mode, ...(window === undefined ? {} : { window }) }
+  }
+  return { mode: 'unknown' }
+}
+
+/** The access line of a job card, in the operating language. */
+export function accessLine(access: CraftsmanBrief['access'], timeZone: string, language: LanguageTag): string {
+  const mode =
+    access.mode === 'guest_present'
+      ? say('accessGuestPresent', language)
+      : access.mode === 'entry_consented'
+        ? say('accessEntryConsented', language)
+        : say('accessUnknown', language)
+  return access.window === undefined ? mode : say('accessWindow', language, { access: mode, window: formatWindow(access.window, timeZone, language) })
+}

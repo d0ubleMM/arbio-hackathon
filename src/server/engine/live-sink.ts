@@ -1,0 +1,98 @@
+import type {
+  CaseId,
+  EventEnvelope,
+  LiveInspectionResult,
+  LiveProgressEvent,
+  LiveSessionSink,
+  Logger,
+  MediaId,
+  MediaStore,
+  NewEvent,
+  UploadValidator,
+  WorldState,
+} from '@core/contracts'
+import { describeError } from './util'
+
+/** The part of the engine the live sink talks to (an EngineHandle is one). */
+export interface LiveSinkHost {
+  world(): WorldState
+  submit(events: NewEvent[]): Promise<EventEnvelope[]>
+  completeLiveSession(result: LiveInspectionResult): Promise<void>
+}
+
+export interface LiveSinkOptions {
+  media: MediaStore
+  uploadValidator: UploadValidator
+  logger: Logger
+  /**
+   * The engine, looked up when the sink is used. The live service needs the sink before the engine exists
+   * (it is one of the engine's deps), so the composition root passes () => engine.
+   */
+  host: () => LiveSinkHost | undefined
+}
+
+const LIVE_ACTOR = { kind: 'agent', component: 'live' } as const
+
+function requireHost(options: LiveSinkOptions): LiveSinkHost {
+  const host = options.host()
+  if (host === undefined) throw new Error('the engine is not ready yet')
+  return host
+}
+
+/**
+ * How results of a live session enter the case: stills and clips are validated, stored as media of the case
+ * (origin live_session) and announced with guest.media_received; the finished result becomes events through
+ * the decision module. caseRef in the brief is the case id (the engine sets it so).
+ */
+export function createLiveSink(options: LiveSinkOptions): LiveSessionSink {
+  const { media, logger } = options
+
+  return {
+    async storeMedia(input): Promise<{ mediaRef: string }> {
+      const host = requireHost(options)
+      const caseId = input.caseRef as CaseId
+      const caseState = host.world().cases[caseId]
+      if (caseState === undefined || caseState.liveSession?.status !== 'started') throw new Error('no live session is running for this case')
+      const checked = options.uploadValidator.validate({ bytes: input.bytes, declaredMime: input.mime, kind: input.kind })
+      if (!checked.ok) throw new Error(`live media refused: ${checked.reason}`)
+      const stored = await media.put({ bytes: input.bytes, mime: checked.mime, kind: input.kind, origin: 'live_session', capturedLive: true, caseId })
+      // Not awaited: the session goes on while the engine works through the media in its queue.
+      host
+        .submit([
+          {
+            actor: LIVE_ACTOR,
+            payload: {
+              type: 'guest.media_received',
+              caseId,
+              mediaId: stored.id,
+              kind: stored.kind,
+              origin: 'live_session',
+              mime: stored.mime,
+              bytes: stored.bytes,
+              sha256: stored.sha256,
+              capturedLive: true,
+              ...(stored.durationSeconds === undefined ? {} : { durationSeconds: stored.durationSeconds }),
+            },
+          },
+        ])
+        .catch((error: unknown) => logger.error('live sink: media event not stored', { caseId, error: describeError(error) }))
+      return { mediaRef: stored.id }
+    },
+
+    async loadMedia(mediaRef: string): Promise<{ bytes: Uint8Array; mime: string } | undefined> {
+      const id = mediaRef as MediaId
+      const meta = await media.getMeta(id)
+      if (meta === undefined) return undefined
+      const bytes = await media.read(id)
+      return bytes === undefined ? undefined : { bytes, mime: meta.mime }
+    },
+
+    progress(event: LiveProgressEvent): void {
+      logger.info('live session progress', { type: event.type, sessionId: event.sessionId })
+    },
+
+    async completed(result: LiveInspectionResult): Promise<void> {
+      await requireHost(options).completeLiveSession(result)
+    },
+  }
+}

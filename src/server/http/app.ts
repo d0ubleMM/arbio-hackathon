@@ -1,0 +1,124 @@
+import { Hono } from 'hono'
+import type { Context, MiddlewareHandler } from 'hono'
+import type { HttpApp, HttpDeps } from '@core/contracts'
+import type { AppEnv, AppOptions, RouteContext } from './types'
+import { clientAddress } from './client-address'
+import { registerDevRoutes } from './dev'
+import { COST, limit } from './guards'
+import { registerGuestRoutes } from './guest'
+import { responseHeaders } from './headers'
+import { fail } from './respond'
+import { on } from './route'
+import { registerStaffRoutes } from './staff'
+import { DEFAULT_WEB_DIST, isApiPath, registerWebClient } from './static'
+import { registerWebhookRoutes } from './webhooks'
+
+const DEFAULT_PING_MS = 20_000
+
+/** Sets the headers a response does not carry yet. Responses from mounted apps may have frozen headers. */
+function withHeaders(c: Context<AppEnv>, headers: Record<string, string>): void {
+  const missing = Object.entries(headers).filter(([name]) => !c.res.headers.has(name))
+  if (missing.length === 0) return
+  try {
+    for (const [name, value] of missing) c.res.headers.set(name, value)
+  } catch {
+    const copy = new Response(c.res.body, c.res)
+    for (const [name, value] of missing) copy.headers.set(name, value)
+    c.res = copy
+  }
+}
+
+/** Request log: method, route name, status and duration. Never paths with tokens, bodies or addresses. */
+function requestLog(deps: HttpDeps, headers: Record<string, string>): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const started = performance.now()
+    c.set('route', 'unmatched')
+    c.set('clientAddress', clientAddress(c.env, c.req.raw.headers))
+    await next()
+    withHeaders(c, isApiPath(c.req.path) ? { ...headers, 'Cache-Control': 'no-store' } : headers)
+    deps.logger.info('http.request', {
+      method: c.req.method,
+      route: c.get('route'),
+      status: c.res.status,
+      ms: Math.round(performance.now() - started),
+    })
+  }
+}
+
+/** Per-address budget for every API request, and no state-changing request from another site. */
+function apiGuard(deps: HttpDeps): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (!isApiPath(c.req.path)) return next()
+    const changing = c.req.method !== 'GET' && c.req.method !== 'HEAD'
+    if (changing && c.req.path.startsWith('/api/') && c.req.header('sec-fetch-site') === 'cross-site') return fail(c, 'forbidden')
+    const limited = limit(c, deps, `addr:${c.get('clientAddress')}`, COST.read)
+    if (limited !== undefined) return limited
+    return next()
+  }
+}
+
+/**
+ * Behind a TLS-terminating tunnel a request arrives as http:// (the Node adapter takes the scheme from the
+ * socket). Mounted apps compare the Origin header with the request's own origin, so a request that comes from
+ * the public site is handed on with the public origin. Requests from any other origin stay as they are.
+ */
+export function asPublicRequest(request: Request, publicOrigin: string): Request {
+  if (request.headers.get('origin') !== publicOrigin) return request
+  const url = new URL(request.url)
+  if (url.origin === publicOrigin) return request
+  return new Request(new URL(`${url.pathname}${url.search}`, publicOrigin), request)
+}
+
+function originOf(publicBaseUrl: string): string | undefined {
+  try {
+    return new URL(publicBaseUrl).origin
+  } catch {
+    return undefined
+  }
+}
+
+/** Each mount receives the request for its path and everything below it. Paths may contain :params. */
+function registerMounts(app: Hono<AppEnv>, mounts: NonNullable<HttpDeps['mount']>, publicBaseUrl: string): void {
+  const publicOrigin = originOf(publicBaseUrl)
+  for (const mount of mounts) {
+    const base = mount.path.replace(/\/+$/, '')
+    const forward = (c: Context<AppEnv>) => {
+      c.set('route', 'mount')
+      return mount.app.fetch(publicOrigin === undefined ? c.req.raw : asPublicRequest(c.req.raw, publicOrigin))
+    }
+    if (base === '') {
+      app.all('/*', forward)
+    } else {
+      app.all(base, forward)
+      app.all(`${base}/*`, forward)
+    }
+  }
+}
+
+/**
+ * The HTTP layer: every route of ROUTES (src/core/contracts/http.ts). Routes check access, validate input,
+ * hand events to the engine and answer with the audience view. They never build state themselves.
+ */
+export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & Hono<AppEnv> {
+  const app = new Hono<AppEnv>()
+  const ctx: RouteContext = { deps, options: { pingMs: options.pingMs ?? DEFAULT_PING_MS } }
+  const headers = responseHeaders(deps.config.publicBaseUrl, options.csp)
+
+  app.use('*', requestLog(deps, headers))
+  app.use('*', apiGuard(deps))
+
+  on(app, 'health', (c) => c.json({ ok: true }))
+  registerGuestRoutes(app, ctx)
+  registerStaffRoutes(app, ctx)
+  registerWebhookRoutes(app, ctx)
+  if (deps.config.demoMode && deps.demo !== undefined) registerDevRoutes(app, ctx, deps.demo)
+  registerMounts(app, deps.mount ?? [], deps.config.publicBaseUrl)
+  registerWebClient(app, options.webDistDir ?? DEFAULT_WEB_DIST)
+
+  app.notFound((c) => fail(c, 'not_found'))
+  app.onError((error, c) => {
+    deps.logger.error('http.error', { route: c.get('route'), error: error.name })
+    return fail(c, 'internal')
+  })
+  return app
+}

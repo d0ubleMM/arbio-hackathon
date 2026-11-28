@@ -1,0 +1,289 @@
+import type { Context, Hono } from 'hono'
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
+import { isoTime } from '@core/contracts'
+import type {
+  Analytics,
+  EventPayload,
+  HttpDeps,
+  KnowledgeId,
+  KnowledgeScope,
+  OkResponse,
+  StaffId,
+  StaffMeResponse,
+  TimeWindow,
+  WorldState,
+} from '@core/contracts'
+import type { z } from 'zod'
+import type { AppEnv, RouteContext } from './types'
+import { mediaType, readJson, readLimited } from './body'
+import { COST, limit, STAFF_COOKIE, staffGrant, viewDeps } from './guards'
+import { serveMedia } from './media'
+import { conflict, fail } from './respond'
+import { on, type Handler } from './route'
+import * as schema from './schemas'
+import { viewStream } from './sse'
+
+/** A dictated answer is a few seconds of speech. */
+const MAX_DICTATION_BYTES = 8 * 1024 * 1024
+const DEFAULT_ANALYTICS_DAYS = 30
+const MAX_ANALYTICS_DAYS = 400
+const DAY_MS = 24 * 60 * 60 * 1000
+
+type StaffHandler = (c: Context<AppEnv>, staffId: StaffId) => Response | Promise<Response>
+
+/** A staff route: session first, and the back-office header on everything that is not a GET. */
+function staffOnly(deps: HttpDeps, handler: StaffHandler): Handler {
+  return (c) => {
+    const grant = staffGrant(c, deps, { mutating: c.req.method !== 'GET' })
+    if (!grant.ok) return grant.response
+    c.set('staffId', grant.staffId)
+    return handler(c, grant.staffId)
+  }
+}
+
+async function submitOk(c: Context<AppEnv>, deps: HttpDeps, staffId: StaffId, payload: EventPayload): Promise<Response> {
+  await deps.engine.submit([{ actor: { kind: 'staff', staffId }, payload }])
+  return c.json<OkResponse>({ ok: true })
+}
+
+function scopeFits(deps: HttpDeps, scope: KnowledgeScope | { level: 'case' }): boolean {
+  if (scope.level === 'unit') return deps.directory.getUnit(scope.unitId)?.buildingId === scope.buildingId
+  if (scope.level === 'building') return deps.directory.getBuilding(scope.buildingId) !== undefined
+  return true
+}
+
+function sameScope(a: KnowledgeScope, b: KnowledgeScope): boolean {
+  if (a.level === 'unit') return b.level === 'unit' && a.unitId === b.unitId
+  if (a.level === 'building') return b.level === 'building' && a.buildingId === b.buildingId
+  return b.level === 'global'
+}
+
+/** The live entry this one replaces: same key, same scope, not retired. */
+function superseded(world: WorldState, key: string, scope: KnowledgeScope): KnowledgeId | undefined {
+  return Object.values(world.knowledge).find((entry) => !entry.retired && entry.key === key && sameScope(entry.scope, scope))?.id
+}
+
+function registerSession(app: Hono<AppEnv>, ctx: RouteContext): void {
+  const { deps } = ctx
+  const secure = deps.config.publicBaseUrl.startsWith('https://')
+
+  on(app, 'staffLogin', async (c) => {
+    if (c.req.header('x-requested-with') !== 'backoffice') return fail(c, 'forbidden')
+    const limited = limit(c, deps, `login:${c.get('clientAddress')}`, COST.login) ?? limit(c, deps, 'login:overall', COST.loginOverall)
+    if (limited !== undefined) return limited
+    const body = await readJson(c, schema.staffLogin)
+    if (!body.ok) return body.response
+    const staff = deps.staff[0]
+    if (staff === undefined) return fail(c, 'unavailable')
+    if (!deps.tokens.checkStaffPasscode(body.data.passcode)) return fail(c, 'unauthorized')
+    const session = deps.tokens.issueStaffSession(staff.id)
+    // A browser-session cookie: the token service enforces the expiry, so the cookie does not depend on which
+    // clock (real or the replayer's) the server runs on.
+    setCookie(c, STAFF_COOKIE, session.sessionId, { httpOnly: true, sameSite: 'Strict', secure, path: '/' })
+    deps.logger.info('staff.login', { staff: staff.id })
+    return c.json<OkResponse>({ ok: true })
+  })
+
+  on(app, 'staffLogout', (c) => {
+    if (c.req.header('x-requested-with') !== 'backoffice') return fail(c, 'forbidden')
+    const sessionId = getCookie(c, STAFF_COOKIE)
+    if (sessionId !== undefined) deps.tokens.revokeStaffSession(sessionId)
+    deleteCookie(c, STAFF_COOKIE, { path: '/', secure, httpOnly: true, sameSite: 'Strict' })
+    return c.json<OkResponse>({ ok: true })
+  })
+
+  on(app, 'staffMe', staffOnly(deps, (c, staffId) => {
+    const name = deps.staff.find((member) => member.id === staffId)?.name ?? ''
+    return c.json<StaffMeResponse>({ staffId, name })
+  }))
+}
+
+function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
+  const { deps } = ctx
+
+  on(app, 'staffInbox', staffOnly(deps, (c) => c.json(deps.core.visibility.staffInbox(deps.engine.world(), viewDeps(deps)))))
+
+  on(app, 'staffInboxStream', staffOnly(deps, (c) => viewStream(c, {
+    engine: deps.engine,
+    logger: deps.logger,
+    event: 'inbox',
+    pingMs: ctx.options.pingMs,
+    render: (world) => deps.core.visibility.staffInbox(world, viewDeps(deps)),
+    touches: () => true,
+  })))
+
+  on(app, 'staffCase', staffOnly(deps, (c) => {
+    const caseId = schema.parseId(schema.ids.case, c.req.param('caseId'))
+    const world = deps.engine.world()
+    if (caseId === undefined || world.cases[caseId] === undefined) return fail(c, 'not_found')
+    return c.json(deps.core.visibility.staffCase(world, caseId, deps.engine.eventsOfCase(caseId), viewDeps(deps)))
+  }))
+
+  on(app, 'staffKnowledgeList', staffOnly(deps, (c) => c.json(deps.core.knowledge.list(deps.engine.world(), deps.directory))))
+
+  on(app, 'staffMediaRead', staffOnly(deps, (c) => {
+    const mediaId = schema.parseId(schema.ids.media, c.req.param('mediaId'))
+    return mediaId === undefined ? fail(c, 'not_found') : serveMedia(c, deps.media, mediaId)
+  }))
+
+  on(app, 'staffAnalytics', staffOnly(deps, async (c) => {
+    const report = schema.analyticsReport.safeParse(c.req.param('report'))
+    const query = schema.analyticsQuery.safeParse(c.req.query())
+    if (!report.success || !query.success) return fail(c, 'invalid_request')
+    const range = analyticsRange(deps, query.data)
+    if (range === undefined) return fail(c, 'invalid_request')
+    try {
+      return c.json(await runReport(deps.analytics, report.data, range))
+    } catch {
+      deps.logger.warn('http.analytics_failed', { report: report.data })
+      return fail(c, 'unavailable')
+    }
+  }))
+}
+
+function analyticsRange(deps: HttpDeps, query: z.infer<typeof schema.analyticsQuery>): TimeWindow | undefined {
+  const toMs = query.to === undefined ? deps.clock.now().getTime() : Date.parse(query.to)
+  const fromMs = query.from === undefined ? toMs - DEFAULT_ANALYTICS_DAYS * DAY_MS : Date.parse(query.from)
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= toMs || toMs - fromMs > MAX_ANALYTICS_DAYS * DAY_MS) return undefined
+  return { from: isoTime(new Date(fromMs)), to: isoTime(new Date(toMs)) }
+}
+
+function runReport(analytics: Analytics, report: z.infer<typeof schema.analyticsReport>, range: TimeWindow): Promise<unknown[]> {
+  switch (report) {
+    case 'punctuality':
+      return analytics.contractorPunctuality(range)
+    case 'coverage':
+      return analytics.coverageGaps(range)
+    case 'repeats':
+      return analytics.repeatReports(range)
+    case 'questions':
+      return analytics.questionRate(range)
+    case 'resolution':
+      return analytics.resolutionTimes(range)
+  }
+}
+
+function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
+  const { deps } = ctx
+
+  on(app, 'staffQuestionInterpret', staffOnly(deps, async (c) => {
+    const questionId = schema.parseId(schema.ids.question, c.req.param('questionId'))
+    if (questionId === undefined || deps.engine.world().questions[questionId] === undefined) return fail(c, 'not_found')
+    const contentType = mediaType(c.req.header('content-type'))
+    if (!contentType.startsWith('audio/')) {
+      const body = await readJson(c, schema.staffInterpret)
+      if (!body.ok) return body.response
+      return c.json(await deps.engine.interpretStaffAnswer({ questionId, text: body.data.text }))
+    }
+    const body = await readLimited(c.req.raw, Math.min(MAX_DICTATION_BYTES, deps.policyRules.media.maxUploadBytes))
+    if (!body.ok) return fail(c, body.reason === 'too_large' ? 'too_large' : 'invalid_request')
+    const checked = deps.uploadValidator.validate({ bytes: body.bytes, declaredMime: contentType, kind: 'audio' })
+    if (!checked.ok) return fail(c, checked.reason === 'too_large' ? 'too_large' : 'invalid_request')
+    return c.json(await deps.engine.interpretStaffAnswer({ questionId, audio: { bytes: body.bytes, mime: checked.mime } }))
+  }))
+
+  on(app, 'staffQuestionAnswer', staffOnly(deps, async (c, staffId) => {
+    const questionId = schema.parseId(schema.ids.question, c.req.param('questionId'))
+    const question = questionId === undefined ? undefined : deps.engine.world().questions[questionId]
+    if (questionId === undefined || question === undefined) return fail(c, 'not_found')
+    const body = await readJson(c, schema.staffAnswer)
+    if (!body.ok) return body.response
+    if (question.status !== 'open') return conflict(c)
+    if (!scopeFits(deps, body.data.store.scope)) return fail(c, 'invalid_request')
+    const { value, decision, amount, ...rest } = body.data
+    return submitOk(c, deps, staffId, {
+      type: 'question.answered',
+      questionId,
+      staffId,
+      ...rest,
+      ...(value === undefined ? {} : { value }),
+      ...(decision === undefined ? {} : { decision }),
+      ...(amount === undefined ? {} : { amount }),
+    })
+  }))
+}
+
+function registerCaseActions(app: Hono<AppEnv>, ctx: RouteContext): void {
+  const { deps } = ctx
+  const caseOf = (c: Context<AppEnv>) => {
+    const caseId = schema.parseId(schema.ids.case, c.req.param('caseId'))
+    return caseId !== undefined && deps.engine.world().cases[caseId] !== undefined ? caseId : undefined
+  }
+
+  on(app, 'staffTakeover', staffOnly(deps, async (c, staffId) => {
+    const caseId = caseOf(c)
+    if (caseId === undefined) return fail(c, 'not_found')
+    const body = await readJson(c, schema.empty)
+    if (!body.ok) return body.response
+    return submitOk(c, deps, staffId, { type: 'case.taken_over', caseId, staffId })
+  }))
+
+  on(app, 'staffReturn', staffOnly(deps, async (c, staffId) => {
+    const caseId = caseOf(c)
+    if (caseId === undefined) return fail(c, 'not_found')
+    const body = await readJson(c, schema.staffReturn)
+    if (!body.ok) return body.response
+    const note = body.data.note
+    return submitOk(c, deps, staffId, note === undefined || note === '' ? { type: 'case.returned_to_agent', caseId, staffId } : { type: 'case.returned_to_agent', caseId, staffId, note })
+  }))
+
+  on(app, 'staffMessage', staffOnly(deps, async (c, staffId) => {
+    const caseId = caseOf(c)
+    if (caseId === undefined) return fail(c, 'not_found')
+    const body = await readJson(c, schema.staffMessage)
+    if (!body.ok) return body.response
+    return submitOk(c, deps, staffId, { type: 'staff.message_sent', caseId, staffId, messageId: deps.ids.next('message'), text: body.data.text })
+  }))
+}
+
+function registerKnowledgeAndRules(app: Hono<AppEnv>, ctx: RouteContext): void {
+  const { deps } = ctx
+
+  on(app, 'staffKnowledgeAdd', staffOnly(deps, async (c, staffId) => {
+    const body = await readJson(c, schema.staffKnowledgeAdd)
+    if (!body.ok) return body.response
+    const { key, value, scope, note } = body.data
+    if (!scopeFits(deps, scope)) return fail(c, 'invalid_request')
+    const replaces = superseded(deps.engine.world(), key, scope)
+    return submitOk(c, deps, staffId, {
+      type: 'knowledge.stored',
+      knowledgeId: deps.ids.next('knowledge'),
+      kind: 'fact',
+      key,
+      value,
+      scope,
+      author: { kind: 'staff', staffId },
+      trust: 'confirmed',
+      ...(replaces === undefined ? {} : { supersedes: replaces }),
+      ...(note === undefined || note === '' ? {} : { note }),
+    })
+  }))
+
+  on(app, 'staffKnowledgeRetire', staffOnly(deps, async (c, staffId) => {
+    const knowledgeId = schema.parseId(schema.ids.knowledge, c.req.param('knowledgeId'))
+    const entry = knowledgeId === undefined ? undefined : deps.engine.world().knowledge[knowledgeId]
+    if (knowledgeId === undefined || entry === undefined) return fail(c, 'not_found')
+    const body = await readJson(c, schema.staffKnowledgeRetire)
+    if (!body.ok) return body.response
+    if (entry.retired) return conflict(c)
+    return submitOk(c, deps, staffId, { type: 'knowledge.retired', knowledgeId, staffId, reason: body.data.reason })
+  }))
+
+  on(app, 'staffRuleDecide', staffOnly(deps, async (c, staffId) => {
+    const ruleProposalId = schema.parseId(schema.ids.ruleProposal, c.req.param('ruleProposalId'))
+    const proposal = ruleProposalId === undefined ? undefined : deps.engine.world().ruleProposals[ruleProposalId]
+    if (ruleProposalId === undefined || proposal === undefined) return fail(c, 'not_found')
+    const body = await readJson(c, schema.staffRuleDecide)
+    if (!body.ok) return body.response
+    if (proposal.status !== 'proposed') return conflict(c)
+    return submitOk(c, deps, staffId, { type: 'rule.decided', ruleProposalId, staffId, approved: body.data.approved })
+  }))
+}
+
+export function registerStaffRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
+  registerSession(app, ctx)
+  registerViews(app, ctx)
+  registerQuestions(app, ctx)
+  registerCaseActions(app, ctx)
+  registerKnowledgeAndRules(app, ctx)
+}

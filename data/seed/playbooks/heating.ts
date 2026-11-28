@@ -424,8 +424,8 @@ export const heatingPlaybook: Playbook = {
       skill: 'guest_support',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest arrives while the heating problem of the building is still open – tell them before they travel: what is going on, what we do, what to expect tonight (no end time the building management has not confirmed), how to reach us at night; add the stay to the open building case instead of a new repair job.',
-        de: 'Gast reist an, während das Heizungsproblem des Hauses noch offen ist – vor der Anreise sagen, was los ist, was wir tun, womit heute Nacht zu rechnen ist (keine Uhrzeit, die die Hausverwaltung nicht bestätigt hat) und wie man uns nachts erreicht; den Aufenthalt dem offenen Hausfall zuordnen statt einen neuen Reparaturauftrag anzulegen.',
+        en: 'Guest arrives while a heating problem of the building or the flat is still open – tell them before they travel: what is going on, what we do, what to expect tonight (no end time that the building management or the technician has not confirmed), how to reach us at night; add the stay to the open repair or building case instead of a new repair job.',
+        de: 'Gast reist an, während ein Heizungsproblem des Hauses oder der Wohnung noch offen ist – vor der Anreise sagen, was los ist, was wir tun, womit heute Nacht zu rechnen ist (keine Uhrzeit, die Hausverwaltung oder Techniker nicht bestätigt haben) und wie man uns nachts erreicht; den Aufenthalt dem offenen Reparatur- oder Hausfall zuordnen statt einen neuen Reparaturauftrag anzulegen.',
       },
       guestLabel: {
         en: 'We tell you before you arrive what is going on with the heating',
