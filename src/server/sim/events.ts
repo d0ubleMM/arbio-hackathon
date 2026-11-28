@@ -253,7 +253,7 @@ async function deviceEvent(ctx: SimContext, event: SimWorldEvent): Promise<Outco
     if (buildingId !== undefined) payload.buildingId = buildingId
   }
   const reservationId = event.refs.reservationResourceId
-  if (parsed.kind === 'unlocked' && reservationId !== undefined && ctx.deps.directory.getReservation(asId<ReservationId>(reservationId)) !== undefined) {
+  if (parsed.kind === 'unlocked' && parsed.personalCode && reservationId !== undefined && ctx.deps.directory.getReservation(asId<ReservationId>(reservationId)) !== undefined) {
     payload.reservationId = asId<ReservationId>(reservationId)
   }
   await submit(ctx, [{ actor: { kind: 'device', deviceId }, payload }])

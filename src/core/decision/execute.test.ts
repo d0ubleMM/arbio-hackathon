@@ -366,6 +366,10 @@ describe('back-office questions: team, urgency, holding time', () => {
     const question = only(run(builder, { type: 'ask_backoffice', kind: 'other' }, deps, `a\u0000b ${'x'.repeat(1000)}`), 'question.asked')
     expect(question.text).not.toContain('\u0000')
     expect(question.text.length).toBeLessThan(400)
+    const contact = only(run(builder, { type: 'ask_backoffice', kind: 'other' }, deps,
+      'Visit on 2026-11-28 16:00. Contact maintenance@example.test or +49 30 555 0100 via https://example.test/repairs.'), 'question.asked')
+    expect(contact.text).toContain('2026-11-28 16:00')
+    expect(contact.text).not.toMatch(/example|555/)
   })
 })
 

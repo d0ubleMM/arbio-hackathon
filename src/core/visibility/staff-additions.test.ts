@@ -121,6 +121,8 @@ describe('question cards: the guest picture next to the flat reference picture (
       model: { provider: 'mock', model: 'vision' },
     })
     story.add('2026-11-28T09:03:00.000Z', { type: 'question.asked', questionId: story.ids.next('question'), caseIds: [caseId], kind: 'approval', subject: { kind: 'free' }, team: 'guest_comms', urgency: 'now', text: 'Send the cleaning again?', why: 'Hygiene finding', bundleKey: 'clean', scopeHint: { level: 'global' } }, AGENT)
+    const staff = visibilityApi.staffCase(story.world(), caseId, story.events, viewDeps())
+    expect(staff.media.find(item => item.mediaId === photo)?.capturedLive).toBe(false)
     return { story, caseId, photo }
   }
 
