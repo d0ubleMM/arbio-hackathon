@@ -1,8 +1,8 @@
 // Private recovery metadata only. The provider keeps a stopped archive until the team deletes it.
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync } from 'node:fs'
+import { lstatSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { PrivateSqliteDatabase } from '../../shared/private-sqlite-file.ts'
 
 interface ProviderArchive { id: string; status: string; duration?: number }
 interface ArchiveProvider {
@@ -31,15 +31,11 @@ function checkDirectory(directory: string): void {
   }
 }
 
-function privateFile(path: string, create: boolean): void {
-  const flags = create ? constants.O_RDWR | constants.O_CREAT : constants.O_RDONLY
-  const fd = openSync(path, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600)
-  try {
-    const stat = fstatSync(fd)
-    if (!stat.isFile() || stat.uid !== process.geteuid?.() || stat.nlink !== 1) throw new Error('invalid archive state file')
-    if (create) fchmodSync(fd, 0o600)
-    else if ((stat.mode & 0o077) !== 0) throw new Error('archive state file is not private')
-  } finally { closeSync(fd) }
+function checkPrivateFile(path: string): void {
+  const stat = lstatSync(path)
+  if (!stat.isFile() || stat.uid !== process.geteuid?.() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0) {
+    throw new Error('invalid or non-private archive state file')
+  }
 }
 
 function exists(path: string): boolean {
@@ -47,7 +43,7 @@ function exists(path: string): boolean {
 }
 
 function checkSidecars(path: string): void {
-  for (const suffix of ['-journal', '-wal', '-shm']) if (exists(path + suffix)) privateFile(path + suffix, false)
+  for (const suffix of ['-journal', '-wal', '-shm']) if (exists(path + suffix)) checkPrivateFile(path + suffix)
 }
 
 export function archiveDatabasePath(directory: string, project: string): string {
@@ -58,9 +54,9 @@ export function archiveDatabasePath(directory: string, project: string): string 
 export function archivesForCase(directory: string, project: string, caseRef: string) {
   const path = archiveDatabasePath(directory, project)
   checkDirectory(directory)
-  privateFile(path, false)
+  checkPrivateFile(path)
   checkSidecars(path)
-  const db = new DatabaseSync(path, { readOnly: true })
+  const db = new PrivateSqliteDatabase(path, { readOnly: true })
   try {
     return db.prepare('SELECT case_ref, archive_id, operation AS archive_name, status, duration, updated_at FROM room_archives WHERE case_ref = ? ORDER BY created_at').all(caseRef)
   } finally { db.close() }
@@ -73,16 +69,14 @@ export function openArchiveJournal(opts: {
   if (!opts.enabled && !exists(path)) return undefined
   mkdirSync(opts.directory, { recursive: true, mode: 0o700 })
   checkDirectory(opts.directory)
-  privateFile(path + '.lock', true)
   checkSidecars(path + '.lock')
   // The process holds the SQLite lock for its lifetime. A crashed owner releases it at OS level.
-  const lock = new DatabaseSync(path + '.lock')
-  let opened: DatabaseSync | undefined
+  const lock = new PrivateSqliteDatabase(path + '.lock', {}, true)
+  let opened: PrivateSqliteDatabase | undefined
   try {
     lock.exec('BEGIN EXCLUSIVE')
-    privateFile(path, true)
     checkSidecars(path)
-    opened = new DatabaseSync(path)
+    opened = new PrivateSqliteDatabase(path)
     opened.exec(`PRAGMA synchronous = FULL;
       CREATE TABLE IF NOT EXISTS room_archives (
         operation TEXT PRIMARY KEY, case_ref TEXT NOT NULL, session_id TEXT NOT NULL, room_id TEXT NOT NULL,
@@ -96,21 +90,25 @@ export function openArchiveJournal(opts: {
   const db = opened
   const now = opts.now ?? Date.now
   const active = new Set<string>()
+  const starting = new Set<Promise<unknown>>()
   const stopping = new Map<string, Promise<{durationSeconds?: number}>>()
   let sweep: Promise<void> | undefined
   let closed = false
+  let closing: Promise<void> | undefined
   let released = false
-  function retry(entry: Entry): void {
+  function retry(entry: Entry): boolean {
     const delay = Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(entry.attempts, 6))
-    db.prepare('UPDATE room_archives SET attempts = attempts + 1, retry_at = ?, updated_at = ? WHERE operation = ?').run(now() + delay, now(), entry.operation)
-    opts.warn('archive stop unconfirmed; retained for recovery')
+    const result = db.prepare("UPDATE room_archives SET attempts = attempts + 1, retry_at = ?, updated_at = ? WHERE operation = ? AND status = 'stop_pending'").run(now() + delay, now(), entry.operation)
+    if (result.changes) opts.warn('archive stop unconfirmed; retained for recovery')
+    return !!result.changes
   }
   async function stop(entry: Entry): Promise<{durationSeconds?: number}> {
-    if (terminal.has(entry.status)) return entry.duration ? { durationSeconds: entry.duration } : {}
+    if (entry.status === 'rejected' || terminal.has(entry.status)) return entry.duration ? { durationSeconds: entry.duration } : {}
     active.delete(entry.operation)
     const existing = stopping.get(entry.operation)
     if (existing) return existing
-    db.prepare("UPDATE room_archives SET status = 'stop_pending', updated_at = ? WHERE operation = ?").run(now(), entry.operation)
+    const claimed = db.prepare("UPDATE room_archives SET status = 'stop_pending', updated_at = ? WHERE operation = ? AND status IN ('starting','recording','stop_pending')").run(now(), entry.operation)
+    if (!claimed.changes) return {}
     const run = (async () => {
       try {
         let id = entry.archive_id
@@ -139,11 +137,11 @@ export function openArchiveJournal(opts: {
         }
         if (result.id !== id || !terminal.has(result.status)) throw new Error('provider did not confirm archive stop')
         const duration = Number.isFinite(result.duration) && (result.duration ?? 0) > 0 ? result.duration! : null
-        db.prepare('UPDATE room_archives SET status = ?, duration = ?, updated_at = ?, retry_at = 0 WHERE operation = ?').run(result.status, duration, now(), entry.operation)
+        db.prepare("UPDATE room_archives SET status = ?, duration = ?, updated_at = ?, retry_at = 0 WHERE operation = ? AND status = 'stop_pending'").run(result.status, duration, now(), entry.operation)
         return duration ? { durationSeconds: duration } : {}
       } catch (err) {
-        retry(entry)
-        throw err
+        if (retry(entry)) throw err
+        return {}
       }
     })()
     stopping.set(entry.operation, run)
@@ -163,29 +161,33 @@ export function openArchiveJournal(opts: {
   const timer = opts.background !== false ? setInterval(() => { void recover().catch(() => opts.warn('archive recovery database error')) }, MINUTE) : undefined
   timer?.unref()
   if (opts.background !== false) void recover().catch(() => opts.warn('initial archive recovery database error'))
-  return {
-    async start(roomId: string, sessionId: string, caseRef: string) {
-      if (!opts.enabled || closed) throw new Error('room recording disabled')
-      const operation = `arbio-${randomUUID()}`
-      db.prepare("INSERT INTO room_archives(operation,case_ref,room_id,session_id,status,created_at,updated_at) VALUES(?,?,?,?,'starting',?,?)").run(operation, caseRef, roomId, sessionId, now(), now())
-      active.add(operation)
-      try {
-        const { id } = await opts.provider.start(sessionId, operation)
-        if (!id) throw new Error('provider returned no archive id')
-        if (released) return { recordingId: operation, stopPending: true as const }
-        db.prepare("UPDATE room_archives SET archive_id = ?, status = CASE WHEN status = 'starting' THEN 'recording' ELSE status END, updated_at = ? WHERE operation = ?").run(id, now(), operation)
-        return { recordingId: id }
-      } catch (err) {
-        active.delete(operation)
-        const status = (err as { response?: { status?: number } } | undefined)?.response?.status
-        if (!released && (status === 400 || status === 401 || status === 403)) {
-          db.prepare("UPDATE room_archives SET status = 'rejected', updated_at = ? WHERE operation = ?").run(now(), operation)
-          throw new Error('provider refused archive start')
-        }
-        opts.warn('archive start unconfirmed; retained for recovery')
-        if (!closed) void recover().catch(() => opts.warn('archive recovery database error'))
-        return { recordingId: operation, stopPending: true as const }
+  async function start(roomId: string, sessionId: string, caseRef: string) {
+    if (!opts.enabled || closed) throw new Error('room recording disabled')
+    const operation = `arbio-${randomUUID()}`
+    db.prepare("INSERT INTO room_archives(operation,case_ref,room_id,session_id,status,created_at,updated_at) VALUES(?,?,?,?,'starting',?,?)").run(operation, caseRef, roomId, sessionId, now(), now())
+    active.add(operation)
+    try {
+      const { id } = await opts.provider.start(sessionId, operation)
+      if (!id) throw new Error('provider returned no archive id')
+      db.prepare("UPDATE room_archives SET archive_id = ?, status = CASE WHEN status = 'starting' THEN 'recording' ELSE status END, updated_at = ? WHERE operation = ?").run(id, now(), operation)
+      return { recordingId: id }
+    } catch (err) {
+      active.delete(operation)
+      const status = (err as { response?: { status?: number } } | undefined)?.response?.status
+      if (status === 400 || status === 401 || status === 403 || status === 404 || status === 409) {
+        const rejected = db.prepare("UPDATE room_archives SET status = 'rejected', updated_at = ? WHERE operation = ? AND archive_id IS NULL AND status IN ('starting','stop_pending')").run(now(), operation)
+        if (rejected.changes) throw new Error('provider refused archive start')
       }
+      opts.warn('archive start unconfirmed; retained for recovery')
+      if (!closed) void recover().catch(() => opts.warn('archive recovery database error'))
+      return { recordingId: operation, stopPending: true as const }
+    }
+  }
+  return {
+    start(roomId: string, sessionId: string, caseRef: string) {
+      const operation = start(roomId, sessionId, caseRef)
+      starting.add(operation)
+      return operation.finally(() => starting.delete(operation))
     },
     async stop(id: string): Promise<{ durationSeconds?: number; recordingId?: string }> {
       if (released) throw new Error('archive journal closed')
@@ -204,11 +206,21 @@ export function openArchiveJournal(opts: {
     pendingCount() {
       return Number(db.prepare("SELECT count(*) AS total FROM room_archives WHERE status IN ('starting','recording','stop_pending')").get()?.total)
     },
-    async close() {
-      if (closed) return
+    close() {
+      if (closing) return closing
       closed = true
       clearInterval(timer)
-      try { await sweep; await Promise.allSettled([...stopping.values()]) } finally { released = true; db.close(); lock.close() }
+      closing = (async () => {
+        try {
+          await Promise.allSettled([...starting])
+          await sweep
+          await Promise.allSettled([...stopping.values()])
+        } finally {
+          released = true
+          try { db.close() } finally { lock.close() }
+        }
+      })()
+      return closing
     },
   }
 }

@@ -1,9 +1,10 @@
+import { randomBytes, randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { expect, it } from 'vitest'
 import { createHarness, json } from './test-support'
 
 it('budgets only same-site microphone packets separately from regular case API traffic', async () => {
-  const token = '01234567-1234-4123-8123-0123456789ab.'+'a'.repeat(43)
+  const token = `${randomUUID()}.${randomBytes(32).toString('base64url')}`
   const guest = '/api/phone/web/'+token+'/call/audio', staff = '/api/staff/cases/case_1/phone/browser/call/audio'
   const audio = new Hono().post(guest, c => c.body(null,204)).post(staff,c => c.body(null,204))
   const h = createHarness({rateCapacity:1,mount:[{path:'/api/phone/web/:token',app:audio},{path:'/api/staff/cases/:id/phone/browser',app:audio}]})

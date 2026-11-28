@@ -107,6 +107,23 @@ describe('plan.confirmed', () => {
     expect(ofType(produced, 'human.offered')).toHaveLength(1)
   })
 
+  it('keeps an independent staff appointment when a guest changes a visit plan and withdraws the old entry grant', () => {
+    const h = s01WithPlan()
+    h.submit({ type: 'plan.confirmed', caseId: ANNA, planId: PLAN, version: 1, answers: { ask_window: WINDOW } })
+    expect(h.world.cases[ANNA]?.facts[RESERVED_FACTS.accessTo]?.value).toBe('2026-11-28T17:00:00.000Z')
+    h.given({
+      type: 'facts.asserted', caseId: ANNA, source: 'staff_answer', assertions: [
+        fact(RESERVED_FACTS.accessFrom, '2026-11-28T15:00:00.000Z', 'staff_stated'),
+        fact(RESERVED_FACTS.accessMode, 'entry_consented', 'staff_stated'),
+      ],
+    })
+    h.submit({ type: 'plan.correction_requested', caseId: ANNA, planId: PLAN, version: 1, text: 'New appointment' })
+    const facts = h.world.cases[ANNA]!.facts
+    expect(facts[RESERVED_FACTS.accessFrom]?.value).toBe('2026-11-28T15:00:00.000Z')
+    expect(facts[RESERVED_FACTS.accessTo]).toBeUndefined()
+    expect(facts[RESERVED_FACTS.accessMode]).toBeUndefined()
+  })
+
   it('S01: a stale card (wrong version) changes nothing', () => {
     const h = s01WithPlan()
     expect(h.submit({ type: 'plan.confirmed', caseId: ANNA, planId: PLAN, version: 2, answers: { ask_entry: 'guest_present' } })).toEqual([])

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
+import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
 import { resolve } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Engine } from '../../core/contracts/api'
@@ -52,8 +52,7 @@ const tables = `
 
 function openDatabase(path: string) {
   const file = path === ':memory:' ? path : resolve(path)
-  if (file !== ':memory:') preparePrivateSqliteFile(file)
-  const db = new DatabaseSync(file, { timeout: 5000 })
+  const db = file === ':memory:' ? new DatabaseSync(file, { timeout: 5000 }) : new PrivateSqliteDatabase(file, { timeout: 5000 })
   try {
     db.exec(tables)
     db.exec('BEGIN IMMEDIATE')

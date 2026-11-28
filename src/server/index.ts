@@ -67,6 +67,7 @@ import type { EngineHandle, ResettableClock } from '@server/engine'
 import { createSimRoutes, importSnapshot } from '@server/sim'
 import { createGuestVoiceRoutes } from '@server/voice'
 import { clickHouseStreamKey, createClickHouseEventStore } from '@adapters/clickhouse'
+import { checkpointPathForStream } from '@adapters/clickhouse/checkpoint'
 import type { VonageVideoRoom } from '@adapters/vonage-video'
 import { createApp, guestLinks, LIVE_SOCKET_PATH, reservationsWithOpenCases } from '@server/http'
 import { loadConfigWithReport } from './config'
@@ -112,7 +113,7 @@ function eventStore(config: AppConfig, generatedAppSecret: boolean, ids: IdGener
     const payloadKey = createHmac('sha256', config.secrets.app).update('clickhouse-payload:v1').digest('hex')
     logger.info('start.event_store', { store: 'clickhouse' })
     return createClickHouseEventStore(config.clickhouse, { logger, ids, payloadKey }, {
-      checkpointPath: join(config.dataDir, 'clickhouse-checkpoint.sqlite'),
+      checkpointPath: checkpointPathForStream(config.dataDir, clickHouseStreamKey(config.clickhouse)),
     })
   }
   if (wantsClickHouse) logger.warn('start.event_store_fallback', { reason: config.clickhouse ? 'app_secret_generated' : 'clickhouse_not_configured' })

@@ -46,7 +46,23 @@ async function verifiedPhoto(media: MediaStore, id: MediaId, digest: string) {
   return bytes && createHash('sha256').update(bytes).digest('hex') === digest ? bytes : undefined
 }
 
-let convertingLegacyPhotos = 0
+// Reserve the read before loading any bytes. A cold case gallery can wait for two
+// bounded workers without keeping dozens of full-resolution photos in memory.
+let activePhotoReads = 0
+const waitingPhotoReads: Array<() => void> = []
+async function withLegacyPhotoSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (activePhotoReads < 2) activePhotoReads++
+  else {
+    if (waitingPhotoReads.length >= 16) throw new PhotoPreparationBusy()
+    await new Promise<void>(resolve => waitingPhotoReads.push(resolve))
+  }
+  try { return await work() }
+  finally {
+    const next = waitingPhotoReads.shift()
+    if (next) next()
+    else activePhotoReads--
+  }
+}
 
 export async function serveMedia(
   c: Context<AppEnv>,
@@ -60,17 +76,20 @@ export async function serveMedia(
   let derivative: Awaited<ReturnType<typeof prepareStoredPhoto>>
   if (meta.kind === 'photo' && !isVerifiedPhotoDigest(meta.mime, meta.sha256)) {
     if (meta.bytes > MAX_TRANSCODE_INPUT_BYTES) return fail(c, 'unavailable')
-    if (convertingLegacyPhotos >= 2) return rateLimited(c, 5)
-    convertingLegacyPhotos++
     try {
-      const original = media.readRange ? await media.readRange(mediaId, 0, meta.bytes, meta.sha256) : await verifiedPhoto(media, mediaId, meta.sha256)
-      if (!original) return fail(c, 'not_found')
-      derivative = await prepareStoredPhoto(original, meta.mime)
+      const photo = await withLegacyPhotoSlot(async () => {
+        if (c.req.raw.signal.aborted) return
+        const original = media.readRange ? await media.readRange(mediaId, 0, meta.bytes, meta.sha256) : await verifiedPhoto(media, mediaId, meta.sha256)
+        if (!original) return
+        return { derivative: await prepareStoredPhoto(original, meta.mime) }
+      })
+      if (!photo) return fail(c, 'not_found')
+      derivative = photo.derivative
       if (!derivative) return fail(c, 'unavailable')
     } catch (error) {
       if (error instanceof PhotoPreparationBusy) return rateLimited(c, 5)
       throw error
-    } finally { convertingLegacyPhotos-- }
+    }
   }
   const size = derivative?.bytes.length ?? meta.bytes
   const headers = mediaHeaders(derivative?.mime ?? meta.mime, cache)

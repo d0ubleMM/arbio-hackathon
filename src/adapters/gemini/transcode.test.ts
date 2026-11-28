@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -26,7 +26,7 @@ describe('ffmpeg arguments', () => {
     expect(args).toEqual(expect.arrayContaining(['libx264', 'yuv420p', '+faststart']))
     expect(args.join(' ')).toContain('-map 0:v:0')
     expect(args.join(' ')).toContain('-map_metadata -1 -map_chapters -1')
-    expect(args.slice(-3)).toEqual(['-fs', String(200 * 1024 * 1024), '/tmp/x/output.mp4'])
+    expect(args.slice(-3)).toEqual(['-fs', String(200 * 1024 * 1024 + 1), '/tmp/x/output.mp4'])
   })
 
   it('never keep a sound track: the model gets the pictures only (media-7)', () => {
@@ -58,7 +58,7 @@ describe('ffmpeg arguments', () => {
     expect(args).toEqual(expect.arrayContaining(['mjpeg', '-an']))
     // A tiled phone photo is put together by a filter graph of ffmpeg's own; a second one makes it fail.
     for (const option of ['-map', '-vf', '-filter_complex']) expect(args).not.toContain(option)
-    expect(args.slice(-3)).toEqual(['-fs', String(32 * 1024 * 1024), '/tmp/x/output.jpg'])
+    expect(args.slice(-3)).toEqual(['-fs', String(32 * 1024 * 1024 + 1), '/tmp/x/output.jpg'])
   })
 })
 
@@ -122,6 +122,16 @@ describe('createFfmpegTranscoder with a fake process', () => {
     await expect(failing({ bytes: new Uint8Array(0), mime: 'video/mp4' }, signal())).rejects.toMatchObject({ code: 'transcode_failed' })
     const silent = createFfmpegTranscoder({ run: async () => ({ exitCode: 0 }) })
     await expect(silent({ bytes: new Uint8Array([1]), mime: 'image/heic' }, signal())).rejects.toMatchObject({ code: 'transcode_failed' })
+  })
+
+  it('rejects a successful encoder exit at its output limit before loading the partial file', async () => {
+    const transcode = createFfmpegTranscoder({ run: async (_command, args) => {
+      const path = args.at(-1)!
+      await writeFile(path, '')
+      await truncate(path, Number(args[args.indexOf('-fs') + 1]))
+      return { exitCode: 0 }
+    } })
+    await expect(transcode({ bytes: SAMPLE_HEIC, mime: 'image/heic' }, signal())).rejects.toMatchObject({ code: 'transcode_failed' })
   })
 
   it('reports a missing ffmpeg as a typed error', async () => {

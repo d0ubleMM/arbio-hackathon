@@ -6,7 +6,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { asId, type CaseId, type StaffId, type HttpDeps } from '@core/contracts'
-import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
+import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
 import { phoneDigits } from '../../adapters/vonage/phone'
 import { staffGrant, own } from '../http/guards'
 import type { AppEnv } from '../http/types'
@@ -76,8 +76,9 @@ export function createCasePhoneHandoff({
   let db: DatabaseSync | undefined
   {
     const path = directory === ':memory:' ? directory : join(directory, 'phone-handoffs.sqlite')
-    if (path !== ':memory:') preparePrivateSqliteFile(path)
-    db = new DatabaseSync(path, { timeout: 3000 })
+    db = path === ':memory:'
+      ? new DatabaseSync(path, { timeout: 3000 })
+      : new PrivateSqliteDatabase(path, { timeout: 3000 })
     db.exec(`PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS phone_calls(
       id TEXT PRIMARY KEY,case_id TEXT NOT NULL,sender TEXT NOT NULL,expires INTEGER NOT NULL,state TEXT NOT NULL,staff_id TEXT,
       guest_leg TEXT,desk_leg TEXT,convo TEXT,guest_consent INTEGER,staff_consent INTEGER,desk_verified INTEGER NOT NULL DEFAULT 0,
