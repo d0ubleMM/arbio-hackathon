@@ -299,8 +299,8 @@ export interface LiveMediaRoom {
    */
   onParticipants(roomId: string, handler: (participants: { guests: number; staff: number }) => void): () => void
   /** Only after the guest has consented to recording; the device shows the indicator the whole time. */
-  startRecording(roomId: string): Promise<{ recordingId: string }>
-  stopRecording(recordingId: string): Promise<{ durationSeconds?: number }>
+  startRecording(roomId: string): Promise<{ recordingId: string; stopPending?: true }>
+  stopRecording(recordingId: string): Promise<{ durationSeconds?: number; recordingId?: string }>
   /** Server-side download of a finished recording. undefined while the provider is still processing it. */
   fetchRecording(recordingId: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>
   close(roomId: string): Promise<void>

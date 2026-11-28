@@ -54,3 +54,14 @@ subscribes to the assistant (audio) and to colleagues (audio and video) by the r
 - Not yet against real Vonage (no credentials yet): whether the Audio Connector sends exactly the listed
   streams and nothing of its own output, the header echo on the upgrade, the CSP the SDK needs, publishing
   existing tracks on iOS Safari, and autoplay of the assistant's audio on iOS.
+
+
+## Recovery and local case lookup
+
+Room archives require `LIVE_RECORD_ROOM=1`, guest recording consent and the camera on. Keep a persistent, dedicated directory owned by the service account with mode 0700. Set `LIVE_ARCHIVE_STATE_DIR` to its absolute path in the service and operator environments. The main service defaults to `DATA_DIR/live-archives` (`./var/live-archives` by default). The standalone live server defaults to `live/var/live-archives` when `DATA_DIR` is unset. Use separate directories for independent deployments. One process owns each project journal at a time. The journal contains case and provider references, stop status and timestamps. Its files use mode 0600.
+
+From a trusted terminal as the service account, select the same deployment directory and `VONAGE_APPLICATION_ID`. Run `npm run room:archives -- CASE_ID` from the repository root. This opens the local journal read-only for that case. The team can use the returned archive ID in the project’s Vonage archive management tools for manual deletion. The provider archive follows the separate consent term **until our team deletes it**. The case-media retention period applies to the case photos and clips. The journal does not fetch or remove a completed recording.
+
+A journaled intent precedes each provider start. Recovery checks that exact project, session and generated archive name after an ambiguous start. The configured real room checks pending stops at startup and retries with bounded backoff while running, including when `LIVE_RECORD_ROOM=0`. If Live or its transport is switched off, restore the same journal directory and project credentials (`VONAGE_APPLICATION_ID` and `VONAGE_PRIVATE_KEY_PATH`) and run `npm run room:recover-archives`. This command needs exclusive ownership of that deployment’s journal. It runs one recovery pass, reports the number of unconfirmed stops and exits nonzero while work remains. If the ordinary service already holds the journal, its worker owns the retries.
+
+Provider authorization errors, unknown states and missing start acknowledgements stay pending. For a known archive ID, a provider 404 can settle as absent after a five-minute consistency window when a second successful query of that credentialed session also finds no matching archive. A missing acknowledgement without a match remains unresolved for staff to investigate by the journaled archive name. Preserve the private volume, project access and case-scoped output throughout that investigation.

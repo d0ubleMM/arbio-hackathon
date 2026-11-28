@@ -315,8 +315,8 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     const durationSeconds = typeof recording.durationSeconds === 'number' && Number.isFinite(recording.durationSeconds) ? recording.durationSeconds : undefined
     recordings.push({ caseId, sessionId: result.sessionId, recordingId: recording.recordingId, ...(durationSeconds === undefined ? {} : { durationSeconds }), endedAt: result.endedAt })
     if (recordings.length > MAX_RECORDING_NOTES) recordings = recordings.slice(-MAX_RECORDING_NOTES)
-    // The durable trace until the event contract can carry the id: identifiers only, no content.
-    logger.info('engine: live room recording kept at the provider', { caseId, sessionId: result.sessionId, recordingId: recording.recordingId, durationSeconds })
+    // The provider adapter keeps the durable, case-scoped reference in its private archive journal.
+    logger.info('engine: live room recording kept at the provider', { durationSeconds })
   }
 
   async function replay(): Promise<void> {

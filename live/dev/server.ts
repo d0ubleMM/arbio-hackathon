@@ -83,7 +83,7 @@ const STAFF_FILES: Record<string, string> = { '/dev/staff': 'index.html', '/dev/
 const fakeRoom = process.env.LIVE_ROOM === 'fake' ? new FakeRoom({ connectDelayMs: 300, playSpeed: 1 }) : null
 let vonageRoom: VonageVideoRoom | null = null
 if (process.env.LIVE_ROOM === 'vonage') {
-  const opts = vonageVideoOptionsFromEnv(process.env)
+  const opts = vonageVideoOptionsFromEnv({ ...process.env, DATA_DIR: process.env.DATA_DIR?.trim() || varDir })
   if (!opts) throw new Error('LIVE_ROOM=vonage needs VONAGE_APPLICATION_ID, VONAGE_PRIVATE_KEY_PATH and LIVE_ROOM_AUDIO_URL or PUBLIC_BASE_URL')
   vonageRoom = createVonageVideoRoom({ ...opts, logger: log })
 }

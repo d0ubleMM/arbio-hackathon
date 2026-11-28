@@ -22,6 +22,8 @@
  */
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { openArchiveJournal } from './archive-journal.ts'
 import { Vonage } from '@vonage/server-sdk'
 import type { LiveMediaRoom, LiveRoomAudio } from '../../core/contracts/live.ts'
 
@@ -49,6 +51,7 @@ export interface RoomLogger {
 
 export interface VonageVideoRoomOptions {
   applicationId: string
+  archiveState?: { directory: string; enabled: boolean }
   /** PEM contents of the application's private key. */
   privateKey: string
   /** Public wss:// URL of the audio endpoint (see live/src/room-socket.ts), e.g. wss://host/live/room-audio */
@@ -82,6 +85,8 @@ export interface VonageVideoRoom extends LiveMediaRoom {
   verifyAudioUpgrade(headers: Headers): boolean
   /** Takes over a socket whose upgrade passed verifyAudioUpgrade. */
   acceptAudioSocket(headers: Headers, socket: AudioSocketLike): void
+  /** Drives a due recovery pass, without starting or downloading any recording. */
+  recoverRecordings(): Promise<void>
   /** Ends every room (process shutdown). */
   closeAll(): Promise<void>
 }
@@ -94,7 +99,9 @@ export function vonageVideoOptionsFromEnv(env: Record<string, string | undefined
   if (!applicationId || !keyPath || !base) return undefined
   const audioWsUrl = base.replace(/^http(s?):/, 'ws$1:')
   if (!/^wss:\/\//.test(audioWsUrl) && !/^ws:\/\/(localhost|127\.0\.0\.1)[:/]/.test(audioWsUrl)) throw new Error('LIVE_ROOM_AUDIO_URL must be wss:// (Vonage connects from the internet)')
-  return { applicationId, privateKey: readFileSync(keyPath, 'utf8'), audioWsUrl }
+  return { applicationId, privateKey: readFileSync(keyPath, 'utf8'), audioWsUrl, archiveState: {
+    directory: resolve(env.LIVE_ARCHIVE_STATE_DIR?.trim() || resolve(env.DATA_DIR?.trim() || './var', 'live-archives')), enabled: env.LIVE_RECORD_ROOM?.trim() === '1',
+  } }
 }
 
 interface StreamInfo {
@@ -106,6 +113,7 @@ interface StreamInfo {
 interface RoomState {
   roomId: string
   sessionId: string
+  caseRef: string
   closed: boolean
   streams: StreamInfo[]
   listeners: Set<(p: { guests: number; staff: number }) => void>
@@ -113,6 +121,35 @@ interface RoomState {
   poller: ReturnType<typeof setInterval> | null
   waiting: number
   bridge: Bridge | null
+}
+
+function providerArchives(video: Vonage['video']): Parameters<typeof openArchiveJournal>[0]['provider'] {
+  return {
+    start: (sessionId, name) => video.startArchive(sessionId, { name }),
+    get: (id) => video.getArchive(id),
+    stop: (id) => video.stopArchive(id),
+    async find(sessionId, name) {
+      const count = 100
+      for (let offset = 0; ; offset += count) {
+        const page = await video.searchArchives({ sessionId, offset, count })
+        const match = page.items.find((a) => a.sessionId === sessionId && a.name === name)
+        if (match) return match
+        if (page.items.length < count || offset + count >= page.count) return undefined
+      }
+    },
+  }
+}
+
+/** A single recovery pass when Live or its Vonage transport is switched off. No start or download. */
+export async function recoverVonageArchives(input: { applicationId: string; privateKey: string; directory: string; warn: (msg: string) => void }) {
+  const sdk = new Vonage({ applicationId: input.applicationId, privateKey: input.privateKey })
+  const journal = openArchiveJournal({ directory: input.directory, project: input.applicationId, provider: providerArchives(sdk.video),
+    enabled: false, background: false, warn: input.warn })
+  if (!journal) throw new Error('no archive journal for this project and directory')
+  try {
+    await journal.recover(true)
+    return journal.pendingCount()
+  } finally { await journal.close() }
 }
 
 export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideoRoom {
@@ -125,7 +162,8 @@ export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideo
   const doFetch = opts.fetchImpl ?? fetch
   const rooms = new Map<string, RoomState>()
   const bridgesByNonce = new Map<string, Bridge>()
-  const recordings = new Map<string, { roomId: string; stopped: boolean }>()
+  const archives = opts.archiveState && openArchiveJournal({ ...opts.archiveState, project: opts.applicationId, now,
+    warn: (msg) => log.warn(msg), provider: providerArchives(video) })
   const videoHost = opts.videoHost ?? 'https://video.api.vonage.com'
 
   const must = (roomId: string): RoomState => {
@@ -208,10 +246,10 @@ export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideo
   // ---- the room -------------------------------------------------------------------------------
 
   const room: VonageVideoRoom = {
-    async create() {
+    async create({ caseRef }) {
       const s = await video.createSession({}) // defaults: routed media, manual archiving
       const roomId = `vr_${randomUUID()}`
-      rooms.set(roomId, { roomId, sessionId: s.sessionId, closed: false, streams: [], listeners: new Set(), counts: { guests: 0, staff: 0 }, poller: null, waiting: 0, bridge: null })
+      rooms.set(roomId, { roomId, sessionId: s.sessionId, caseRef, closed: false, streams: [], listeners: new Set(), counts: { guests: 0, staff: 0 }, poller: null, waiting: 0, bridge: null })
       log.info('vonage room created', { roomId })
       return { roomId }
     },
@@ -284,27 +322,13 @@ export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideo
 
     async startRecording(roomId) {
       const r = must(roomId)
-      const a = await video.startArchive(r.sessionId, { name: 'live-inspection' })
-      recordings.set(a.id, { roomId, stopped: false })
-      return { recordingId: a.id }
+      if (!archives) throw new Error('room recording disabled')
+      return archives.start(roomId, r.sessionId, r.caseRef)
     },
 
     async stopRecording(recordingId) {
-      const rec = recordings.get(recordingId)
-      if (!rec) throw new Error('unknown recording')
-      try {
-        const a = await video.stopArchive(recordingId)
-        rec.stopped = true
-        return a.duration > 0 ? { durationSeconds: a.duration } : {}
-      } catch (err) {
-        // A retry after a stop that did go through gets an error (409): the archive's own status decides.
-        const a = await video.getArchive(recordingId).catch(() => null)
-        if (a && !['started', 'paused'].includes(a.status)) {
-          rec.stopped = true
-          return a.duration > 0 ? { durationSeconds: a.duration } : {}
-        }
-        throw err
-      }
+      if (!archives) throw new Error('unknown recording')
+      return archives.stop(recordingId)
     },
 
     async fetchRecording(recordingId) {
@@ -336,10 +360,7 @@ export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideo
       rooms.delete(roomId)
       // Nothing may outlive the call at the provider: a still running archive, or participants (a guest token
       // stays valid until it expires, so the connections are cut).
-      for (const [id, rec] of recordings) {
-        if (rec.roomId !== roomId || rec.stopped) continue
-        await room.stopRecording(id).catch((err: unknown) => log.warn('archive stop at room close failed', { roomId, error: errText(err) }))
-      }
+      await archives?.stopRoom(roomId)
       try {
         const res = (await video.sendGetRequest<{ items?: { connectionId?: string }[] }>(`${videoHost}/v2/project/${opts.applicationId}/session/${r.sessionId}/connection`)) as { data?: { items?: { connectionId?: string }[] } }
         for (const c of res.data?.items ?? [])
@@ -377,8 +398,11 @@ export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideo
       b.attach(socket)
     },
 
+    async recoverRecordings() {
+      await archives?.recover()
+    },
     async closeAll() {
-      await Promise.all([...rooms.keys()].map((id) => room.close(id)))
+      try { await Promise.all([...rooms.keys()].map((id) => room.close(id))) } finally { await archives?.close() }
     },
   }
   return room

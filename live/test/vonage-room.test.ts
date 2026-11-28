@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -19,7 +22,9 @@ async function setup(t: { after(fn: () => unknown): void }, extra: { reconnectGr
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()))
   const a = http.address()
   const port = typeof a === 'object' && a ? a.port : 0
+  const archiveDir = await mkdtemp(join(tmpdir(), 'arbio-room-archive-'))
   const room = createVonageVideoRoom({
+    archiveState: { directory: archiveDir, enabled: true },
     applicationId: vonage.applicationId,
     privateKey: vonage.privateKey,
     audioWsUrl: `ws://127.0.0.1:${port}${PATH}`,
@@ -31,6 +36,7 @@ async function setup(t: { after(fn: () => unknown): void }, extra: { reconnectGr
   attachRoomAudioWebSocket(http, room, { path: PATH })
   t.after(async () => {
     await room.closeAll()
+    await rm(archiveDir, { recursive: true, force: true })
     await vonage.stop()
     http.closeAllConnections()
     await new Promise<void>((r) => http.close(() => r()))
@@ -278,6 +284,18 @@ test('live session: the Vonage connector never comes -> fallback to the device s
 })
 
 export type { LiveRoomAudio }
+
+test('vonage room: a lost archive start response recovers the provider ID and stops the matching session archive', async (t) => {
+  const { vonage, room } = await setup(t)
+  const { roomId } = await room.create({ caseRef: 'synthetic-case' })
+  vonage.loseArchiveStartAck = true
+  const result = await room.startRecording(roomId)
+  assert.equal(result.stopPending, true)
+  const stopped = await room.stopRecording(result.recordingId)
+  assert.equal(stopped.recordingId, 'arch-1')
+  assert.equal(vonage.archives.size, 1)
+  assert.equal(vonage.archives.get('arch-1')?.status, 'stopped')
+})
 
 test('vonage room: close stops a still running archive and cuts every connection', async (t) => {
   const { vonage, room } = await setup(t)
