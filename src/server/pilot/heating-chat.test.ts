@@ -41,8 +41,10 @@ async function fixture(language = 'de') {
 
 it('recognizes cold rooms and inflected heating reports without confusing shower or water heater issues', () => {
   for (const report of [original, 'Die Heizungen werden nicht warm.', 'Heizkörper bleiben kalt.', 'Es ist eiskalt im Schlafzimmer.',
-    'Our apartment is freezing.', "The radiators aren't working.", 'We have no heat.']) expect(reportsHeatingFault(report), report).toBe(true)
-  for (const report of ['The shower is cold.', 'Der Wasserhahn tropft.', 'The water heater is broken.']) expect(reportsHeatingFault(report), report).toBe(false)
+    'Our apartment is freezing.', "The radiators aren't working.", 'My heater isn’t working.', 'We have no heat.']) expect(reportsHeatingFault(report), report).toBe(true)
+  for (const report of ['The shower is cold.', 'Der Wasserhahn tropft.', 'The water heater is broken.',
+    'Die Heizung funktioniert, aber die Mikrowelle ist kaputt.', 'There is no problem with the heating. The window won’t shut.',
+    'Die Heizung ist nicht kaputt.', 'The heater isn’t broken.']) expect(reportsHeatingFault(report), report).toBe(false)
 })
 
 const videoTools = ['ffmpeg', 'ffprobe'].every(bin => spawnSync(bin, ['-version'], {stdio: 'ignore'}).status === 0)

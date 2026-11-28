@@ -9,9 +9,13 @@ const heatingFault = /\b(?:kalt|kalte[nmrs]?|eiskalt|defekt|kaputt|ausgefallen|a
 const heatingDetail = /\b(?:thermostat\w*|display|anzeige|grad|degrees?|temperature|temperatur|blank|leer|dunkel|fehler\w*|error|radiators?|heizkörper\w*|video|film\w*|camera|kamera|heizung\w*|heating|still|weiterhin|immer noch)\b|^\s*(?:ja|nein|yes|no|okay|ok|genau|exactly|alle|beide|both)[.! ]*$/iu
 
 export function reportsHeatingFault(text: string) {
-  const roomText = text.replace(/\b(?:water heaters?|hot[ -]water heating)\b/gi, '')
-  return coldRoom.test(roomText) || (heatingDevice.test(roomText) && heatingFault.test(roomText)) ||
-    /\b(?:no heat|keine heizwärme|heizt nicht|heizen nicht)\b/i.test(roomText)
+  const sentences = text.normalize('NFKC').replace(/[’‘]/g, "'").split(/[,;.!?\n]|\b(?:and|und|but|aber|sondern|however)\b/iu)
+  return sentences.some(sentence => {
+    const roomText = sentence.replace(/\b(?:water heaters?|hot[ -]water heating)\b/gi, '')
+    if (/\b(?:not|isn't|aren't|nicht)\s+(?:broken|kaputt|defekt|kalt|cold|freezing)\b|\b(?:kein(?:e[nms]?)?|no)\s+(?:problem\w*|fehler|defekt|issues?|trouble|faults?)\b/iu.test(roomText)) return false
+    return coldRoom.test(roomText) || (heatingDevice.test(roomText) && heatingFault.test(roomText)) ||
+      /\b(?:no heat|keine heizwärme|heizt nicht|heizen nicht)\b/i.test(roomText)
+  })
 }
 
 export function legacyHeatingComplaint(c: CaseState) {
