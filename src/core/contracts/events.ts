@@ -140,8 +140,13 @@ export type QuestionSubject =
   | { kind: 'unit_attribute'; attributeKey: string; unitId: UnitId }
   | { kind: 'compensation'; ruleId: string }
   | { kind: 'system_action'; ruleId: string }
-  | { kind: 'contractor_cost'; ticketId: TicketId }
-  | { kind: 'external_contractor'; ticketId: TicketId }
+  /**
+   * contractorId: the contractor the question names and an approval authorizes (with the question's amount).
+   * An approval never sends anyone else; if that contractor or amount no longer applies, the back office is asked
+   * again. Missing on questions stored before it existed: such an approval leads to a new question.
+   */
+  | { kind: 'contractor_cost'; ticketId: TicketId; contractorId?: ContractorId }
+  | { kind: 'external_contractor'; ticketId: TicketId; contractorId?: ContractorId }
   | { kind: 'no_contractor'; ticketId: TicketId }
   | { kind: 'free' }
 

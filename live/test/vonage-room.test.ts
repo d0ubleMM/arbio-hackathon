@@ -217,6 +217,7 @@ test('vonage room: recording start, stop, download when available', async (t) =>
   const { recordingId } = await room.startRecording(roomId)
   assert.equal(recordingId, 'arch-1')
   assert.deepEqual(await room.stopRecording(recordingId), { durationSeconds: 12 })
+  assert.deepEqual(await room.stopRecording(recordingId), { durationSeconds: 12 }, 'a repeated stop (409) counts as stopped')
   assert.equal(await room.fetchRecording(recordingId), undefined, 'still processing')
   vonage.archives.get('arch-1')!.status = 'available'
   const file = await room.fetchRecording(recordingId)

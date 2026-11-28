@@ -6,7 +6,8 @@ import type { CaseState, Clock, Logger, MediaId, MediaStore, WorldState } from '
  * The same number is shown to the guest in the live consent text, so the promise and the deletion stay one.
  * Media of a case that is open again (reopened) is kept. Events keep the media ids; the files are gone.
  */
-export const DEFAULT_RETENTION_DAYS = 30
+/** 0 = no automatic deletion (and the consent text names no period). */
+export const DEFAULT_RETENTION_DAYS = 0
 
 const DAY_MS = 24 * 60 * 60_000
 
@@ -36,10 +37,12 @@ export interface RetentionSweep {
 }
 
 export function createRetentionSweep(deps: { media: MediaStore; clock: Clock; logger: Logger; retentionDays: number }): RetentionSweep {
-  const retentionDays = Math.max(1, Math.floor(deps.retentionDays))
+  const retentionDays = Number.isFinite(deps.retentionDays) ? Math.floor(deps.retentionDays) : 0
   const deleted = new Set<MediaId>()
   return {
     async run(world) {
+      // Switched off unless a period is configured: the consent text then promises no deletion either.
+      if (retentionDays <= 0) return 0
       let count = 0
       for (const id of mediaDueForDeletion(world, deps.clock.now().getTime(), retentionDays)) {
         if (deleted.has(id)) continue

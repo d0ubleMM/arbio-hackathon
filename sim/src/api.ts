@@ -19,13 +19,15 @@ export interface SimApi {
 
 export function httpSimApi(base: string, opts: { timeoutMs?: number; headers?: Record<string, string> } = {}): SimApi {
   const root = base.replace(/\/+$/, '')
-  const timeoutMs = opts.timeoutMs ?? 10_000
+  // The real server rebuilds its state on reset (about 35 s) and answers events with model calls.
+  const limit = (route: { path: string }) =>
+    opts.timeoutMs ?? (route.path === ROUTES.reset.path ? 120_000 : route.path === ROUTES.event.path ? 90_000 : route.path === ROUTES.clock.path ? 60_000 : 15_000)
   async function call<T>(route: { method: string; path: string }, body?: unknown): Promise<T> {
     const res = await fetch(root + route.path, {
       method: route.method,
       headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(opts.headers ?? {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(limit(route)),
     })
     const text = await res.text()
     if (!res.ok) throw new Error(`${route.method} ${route.path} -> ${res.status} ${text.slice(0, 200)}`)

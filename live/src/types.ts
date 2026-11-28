@@ -201,8 +201,13 @@ export interface LiveConfig {
    * consent text then says so (createLiveAssets gets the same flag). Stops when the camera goes off.
    */
   recordRoom: boolean
-  /** Days the photos, clips and recordings are kept after the case is closed; shown in the consent text. */
+  /**
+   * Days the photos, clips and recordings are kept after the case is closed; shown in the consent text.
+   * 0 = no period is named (until the case engine deletes media on its own).
+   */
   retentionDays: number
+  /** First wait before retrying a failed stop of a recording (doubles each time, 5 retries). */
+  stopRetryBaseMs: number
   /** Media room only: how long to wait for the room's audio bridge (the guest has to join and publish). */
   roomConnectTimeoutMs: number
   tickMs: number

@@ -16,7 +16,8 @@ export function defaultConfig(overrides: Partial<LiveConfig> = {}): LiveConfig {
     verifyEvidence: false,
     fillerAfterMs: 800,
     recordRoom: false,
-    retentionDays: 30,
+    retentionDays: 0,
+    stopRetryBaseMs: 1000,
     tickMs: 1_000,
     mockMsPerChar: 55,
     limits: {

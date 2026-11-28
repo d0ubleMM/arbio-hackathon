@@ -33,7 +33,7 @@ if (useMock) {
 if (!/^https?:\/\/[^\s]+$/.test(target)) throw new Error('invalid --target')
 
 const timeline = await loadTimeline()
-const engine = new ReplayEngine({ timeline, api: httpSimApi(target), speed: Number(process.env.SIM_SPEED || 1) })
+const engine = new ReplayEngine({ timeline, api: httpSimApi(target, process.env.SIM_TIMEOUT_MS ? { timeoutMs: Number(process.env.SIM_TIMEOUT_MS) } : {}), speed: Number(process.env.SIM_SPEED || 1) })
 await engine.reset().catch((err) => console.error('reset failed:', String(err)))
 
 // ---- SSE ----------------------------------------------------------------------------------------

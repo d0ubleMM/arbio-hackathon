@@ -146,8 +146,10 @@ export class LiveSession {
   private roomAudio: LiveRoomAudio | null = null
   private roomFailed = false
   private roomUnsub: (() => void) | null = null
-  private roomRecording: { recordingId: string; durationSeconds?: number; active: boolean } | null = null
+  /** active = may be recording (until the provider confirmed the stop); stopping = a stop is in progress. */
+  private roomRecording: { recordingId: string; durationSeconds?: number; active: boolean; stopping?: boolean } | null = null
   private roomStopping: Promise<void> | null = null
+  private recordingLabel = ''
   /** A colleague from the team is in the room: the assistant only listens. */
   private listenOnly = false
   /** The opening was held back (room still connecting, or a colleague was already there). */
@@ -503,21 +505,38 @@ export class LiveSession {
     }
   }
 
+  /**
+   * Stops the archive. The indicator stays on ("stopping") until the provider confirms; a failed stop is retried
+   * with backoff. If it never confirms, the recording counts as running (indicator on) and an error is logged.
+   */
   private stopRoomRecording(): Promise<void> {
     const r = this.roomRecording
     const room = this.deps.room
-    if (!room || !r?.active || !r.recordingId) return this.roomStopping ?? Promise.resolve()
-    r.active = false
-    this.setRecording(this.recordingActive())
+    if (this.roomStopping) return this.roomStopping
+    if (!room || !r?.active || !r.recordingId) return Promise.resolve()
+    r.stopping = true
+    this.setRecording(true, this.brief.language.startsWith('en') ? 'Stopping the recording' : 'Aufnahme wird beendet')
+    const base = this.deps.config.stopRetryBaseMs
+    const retries = 5
     this.roomStopping = (async () => {
-      try {
-        const res = await withTimeout(room.stopRecording(r.recordingId), 10_000, 'stopRecording')
-        if (res.durationSeconds !== undefined) r.durationSeconds = res.durationSeconds
-        this.log.info('room recording stopped', { sessionId: this.id })
-      } catch (err) {
-        this.log.warn('stopping the room recording failed', { sessionId: this.id, error: String(err).slice(0, 200) })
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          const res = await withTimeout(room.stopRecording(r.recordingId), 10_000, 'stopRecording')
+          if (res.durationSeconds !== undefined) r.durationSeconds = res.durationSeconds
+          r.active = false
+          r.stopping = false
+          this.log.info('room recording stopped', { sessionId: this.id, attempts: attempt + 1 })
+          if (!this.ended) this.setRecording(this.recordingActive())
+          return
+        } catch (err) {
+          this.log.warn('stopping the room recording failed', { sessionId: this.id, attempt: attempt + 1, error: String(err).slice(0, 200) })
+          if (attempt < retries) await sleep(base * 2 ** attempt)
+        }
       }
-    })()
+      r.stopping = false
+      this.log.error('room recording stop not confirmed: it may still be running', { sessionId: this.id, recordingId: r.recordingId })
+      if (!this.ended) this.setRecording(true, this.brief.language.startsWith('en') ? 'Recording' : 'Aufzeichnung läuft')
+    })().finally(() => (this.roomStopping = null))
     return this.roomStopping
   }
 
@@ -949,11 +968,25 @@ export class LiveSession {
       label: c.label,
       evidenceId: c.evidenceId,
       requestedAt: this.now(),
-      timer: setTimeout(() => this.failCapture(p, 'device did not upload the clip'), this.deps.config.captureTimeoutMs),
+      timer: setTimeout(() => this.retryClipStop(p, 1), this.deps.config.captureTimeoutMs),
     }
     this.pending.set(c.captureId, p)
+    // Camera off on the device ends its recorder, so nothing is left to confirm.
     if (this.socket && this.state.cameraOn) this.send({ type: 'capture', captureId: c.captureId, kind: 'clip_stop', label: c.label })
     else this.failCapture(p, why)
+  }
+
+  /** The device has not confirmed the clip stop (no upload): ask again with backoff, the indicator stays on. */
+  private retryClipStop(p: PendingCapture, attempt: number): void {
+    if (!this.pending.has(p.captureId) || this.ended) return
+    if (!this.socket || !this.state.cameraOn) return this.failCapture(p, 'camera off')
+    if (attempt > 3) {
+      this.log.error('clip stop not confirmed by the device', { sessionId: this.id })
+      return this.failCapture(p, 'device did not upload the clip')
+    }
+    this.log.warn('clip stop not confirmed, asking again', { sessionId: this.id, attempt })
+    this.send({ type: 'capture', captureId: p.captureId, kind: 'clip_stop', label: p.label })
+    p.timer = setTimeout(() => this.retryClipStop(p, attempt + 1), this.deps.config.stopRetryBaseMs * 2 ** (attempt - 1) + this.deps.config.captureTimeoutMs)
   }
 
   private failCapture(p: PendingCapture, reason: string): void {
@@ -966,10 +999,13 @@ export class LiveSession {
   }
 
   private setRecording(active: boolean, label?: string): void {
-    if (this.state.recording === active) return
+    // A new label while recording (for example "stopping") is shown too.
+    if (this.state.recording === active && (!active || !label || label === this.recordingLabel)) return
+    const changed = this.state.recording !== active
     this.state.recording = active
+    this.recordingLabel = active ? (label ?? this.recordingLabel) : ''
     this.send({ type: 'recording', active, ...(label ? { label } : {}) })
-    this.pushState()
+    if (changed) this.pushState()
   }
 
   private async onStill(m: Extract<LiveClientMessage, { type: 'still' }>): Promise<void> {
@@ -1163,15 +1199,9 @@ export class LiveSession {
     this.roomAudio = null
     audio?.close()
     if (this.roomStopping) await this.roomStopping
-    if (this.roomRecording?.active && this.roomRecording.recordingId) {
-      try {
-        const r = await withTimeout(room.stopRecording(this.roomRecording.recordingId), 10_000, 'stopRecording')
-        this.roomRecording = { recordingId: this.roomRecording.recordingId, active: false, ...(r.durationSeconds !== undefined ? { durationSeconds: r.durationSeconds } : {}) }
-      } catch (err) {
-        this.roomRecording.active = false
-        this.log.warn('stopping the room recording failed', { sessionId: this.id, error: String(err).slice(0, 200) })
-      }
-    }
+    // Still running (or a stop was never confirmed): stop it now, with the same retries. Never mark it stopped
+    // without the provider's confirmation; stopRoomRecording logs an error if it does not come.
+    if (this.roomRecording?.active && this.roomRecording.recordingId) await this.stopRoomRecording()
     if (this.roomId) await room.close(this.roomId).catch((err) => this.log.warn('closing the room failed', { error: String(err).slice(0, 200) }))
   }
 

@@ -121,7 +121,7 @@ export function createLiveAssets(opts: LiveAssetsOptions = {}) {
         const page = await fileIn(CLIENT_DIR, 'index.html', ['.html'])
         if (!page) return null
         // What is recorded and how long it is kept, for the consent text (i18n.js reads these).
-        const days = Math.max(1, Math.floor(opts.retentionDays ?? 30))
+        const days = Math.max(0, Math.floor(opts.retentionDays ?? 0)) // 0 = the consent text names no period
         const html = new TextDecoder().decode(page.body).replace('<html lang="de">', `<html lang="de" data-record-room="${opts.recordRoom ? '1' : '0'}" data-retention-days="${days}">`)
         return { body: new TextEncoder().encode(html), type: page.type }
       }

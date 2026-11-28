@@ -290,8 +290,15 @@ export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideo
 
     async stopRecording(recordingId) {
       if (!recordings.has(recordingId)) throw new Error('unknown recording')
-      const a = await video.stopArchive(recordingId)
-      return a.duration > 0 ? { durationSeconds: a.duration } : {}
+      try {
+        const a = await video.stopArchive(recordingId)
+        return a.duration > 0 ? { durationSeconds: a.duration } : {}
+      } catch (err) {
+        // A retry after a stop that did go through gets an error (409): the archive's own status decides.
+        const a = await video.getArchive(recordingId).catch(() => null)
+        if (a && !['started', 'paused'].includes(a.status)) return a.duration > 0 ? { durationSeconds: a.duration } : {}
+        throw err
+      }
     },
 
     async fetchRecording(recordingId) {

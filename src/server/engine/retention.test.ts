@@ -45,3 +45,15 @@ describe('media retention', () => {
     expect(await sweep.run(world)).toBe(0)
   })
 })
+
+describe('media retention switched off', () => {
+  it('deletes nothing when no period is configured (0), like the consent text that then names none', async () => {
+    const clock = { now: () => new Date(NOW) }
+    const media = createMemoryMediaStore({ ids: countingIds('m'), clock })
+    const stored = await media.put({ bytes: new Uint8Array([3]), mime: 'image/jpeg', kind: 'photo', origin: 'guest', capturedLive: true })
+    const world = withCase(emptyWorld(), 'case_old', 'resolved', new Date(NOW - 400 * DAY).toISOString(), [stored.id])
+    const sweep = createRetentionSweep({ media, clock, logger: capturingLogger(), retentionDays: 0 })
+    expect(await sweep.run(world)).toBe(0)
+    expect(await media.read(stored.id)).toBeDefined()
+  })
+})

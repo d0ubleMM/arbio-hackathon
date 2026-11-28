@@ -135,6 +135,7 @@ export class FakeVonage {
     if (req.method === 'POST' && m) {
       const a = this.archives.get(m[1]!)
       if (!a) return json(404, { message: 'no archive' })
+      if (a.status !== 'started') return json(409, { message: 'archive is not started' })
       a.status = 'stopped'
       a.duration = 12
       return json(200, { id: m[1], status: 'stopped', duration: 12, sessionId: a.sessionId })

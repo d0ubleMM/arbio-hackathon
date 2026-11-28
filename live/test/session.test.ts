@@ -330,3 +330,39 @@ test('mock brain responds naturally to hand pointing and circling without breaki
   await manager.end(sessionId, 'guest_ended')
   await sink.done
 })
+
+test('a clip stop the device does not confirm is asked again; the indicator stays on until the clip arrives', async (t) => {
+  const { manager, sink } = makeManager({ config: testConfig({ captureTimeoutMs: 150, stopRetryBaseMs: 20 }) })
+  t.after(() => manager.close())
+  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'))
+  const sock = new FakeSocket()
+  let stops = 0
+  let frames: ReturnType<typeof setInterval> | null = null
+  t.after(() => frames && clearInterval(frames))
+  sock.onServer = (m: LiveServerMessage) => {
+    if (m.type !== 'capture') return
+    if (m.kind === 'still') setTimeout(() => sock.deliver({ type: 'still', captureId: m.captureId, width: 1920, height: 1080, jpegBase64: TINY_JPEG_B64 }), 5)
+    if (m.kind === 'clip_stop' && ++stops === 2)
+      setTimeout(() => sock.deliver({ type: 'clip', captureId: m.captureId, mime: 'video/webm;codecs=vp8', durationMs: 4000, dataBase64: Buffer.from('fake-webm-bytes').toString('base64') }), 5)
+  }
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, true))
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+  sock.deliver({ type: 'text', text: 'Der Wasserhahn im Bad tropft.' })
+  await sock.waitFor('state', (m) => m.state.cameraRequested)
+  sock.deliver({ type: 'camera', on: true })
+  let ts = 1
+  frames = setInterval(() => sock.deliver({ type: 'frame', ts: ts++, width: 640, height: 480, jpegBase64: TINY_JPEG_B64 }), 250)
+  await sock.waitFor('choices')
+  sock.deliver({ type: 'choice', id: 'closed' })
+  await sock.waitFor('capture', (m) => m.kind === 'clip_stop')
+  await sleep(100) // first stop unanswered
+  assert.equal(manager.status(sessionId)?.recording, true)
+  await sock.waitFor('choices', (m) => m.choices.some((c) => c.id === 'yes'), 3000)
+  assert.equal(stops, 2, 'clip_stop sent again')
+  const clipStops = sock.json().filter((m) => m.type === 'capture' && m.kind === 'clip_stop')
+  assert.equal(new Set(clipStops.map((m) => (m as { captureId: string }).captureId)).size, 1, 'same clip')
+  await manager.end(sessionId, 'guest_ended')
+  const r = await sink.done
+  assert.ok(r.clips.some((c) => c.evidenceId === 'drip_clip'))
+})

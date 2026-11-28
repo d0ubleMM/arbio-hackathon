@@ -317,3 +317,62 @@ test('capture: consent withdrawn on reconnect stops the archive', async (t) => {
   assert.ok(room.calls.includes('stopRecording'))
   assert.equal(manager.status(sessionId)?.recording, false)
 })
+
+/** A room whose stopRecording fails the first `fail` times. */
+function flakyStopRoom(fail: number): FakeRoom {
+  const room = new FakeRoom()
+  const real = room.stopRecording.bind(room)
+  let n = 0
+  room.stopRecording = async (id: string) => {
+    room.calls.push('stopAttempt')
+    if (n++ < fail) throw new Error('provider refused the stop')
+    return real(id)
+  }
+  return room
+}
+
+test('capture: a failed archive stop keeps the indicator on, is retried, then the indicator goes off', async (t) => {
+  const room = flakyStopRoom(1)
+  const { manager, sock, sessionId, logger } = await start({ room, recording: true, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true, stopRetryBaseMs: 80 }) })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  await sock.waitFor('recording', (m) => m.active)
+  sock.deliver({ type: 'camera', on: false })
+  await sock.waitFor('recording', (m) => m.active && /beendet/.test(m.label ?? ''))
+  await sleep(40) // first attempt failed, retry pending
+  assert.equal(manager.status(sessionId)?.recording, true, 'still counts as recording until confirmed')
+  assert.ok(!sock.json().some((m) => m.type === 'recording' && !m.active), 'indicator never went off early')
+  await sock.waitFor('recording', (m) => !m.active, 2000)
+  assert.equal(manager.status(sessionId)?.recording, false)
+  assert.equal(room.calls.filter((c) => c === 'stopAttempt').length, 2)
+  assert.ok(logger.lines.some((l) => l.msg === 'stopping the room recording failed'))
+})
+
+test('capture: an archive stop that never confirms keeps recording=true and logs an error', async (t) => {
+  const room = flakyStopRoom(99)
+  const { manager, sock, sessionId, logger } = await start({ room, recording: true, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true, stopRetryBaseMs: 5 }) })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  await sock.waitFor('recording', (m) => m.active)
+  sock.deliver({ type: 'camera', on: false })
+  await sleep(400) // 6 attempts with 5, 10, 20, 40, 80 ms between
+  assert.equal(room.calls.filter((c) => c === 'stopAttempt').length, 6)
+  assert.equal(manager.status(sessionId)?.recording, true)
+  assert.ok(logger.lines.some((l) => l.level === 'error' && /not confirmed/.test(l.msg)))
+  assert.ok(!sock.json().some((m) => m.type === 'recording' && !m.active))
+})
+
+test('capture: a failed stop at the end of the call is retried, not skipped', async (t) => {
+  const room = flakyStopRoom(1)
+  const { manager, sock, sink, sessionId } = await start({ room, recording: true, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true, stopRetryBaseMs: 20 }) })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  await sock.waitFor('recording', (m) => m.active)
+  await manager.end(sessionId, 'complete')
+  const r = await sink.done
+  assert.equal(room.calls.filter((c) => c === 'stopAttempt').length, 2)
+  assert.deepEqual(r.roomRecording, { recordingId: 'rec-room-1', durationSeconds: 42 })
+})
