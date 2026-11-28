@@ -85,6 +85,11 @@ export interface GuestCaseView {
   /** Who is handling the case at this moment. */
   handledBy: 'assistant' | 'team'
   /**
+   * With handledBy 'team': 'waiting' while the case is handed over but nobody has taken it yet, 'with_person'
+   * once a colleague took it over. The guest is only told that a person took over in the second state.
+   */
+  teamState?: 'waiting' | 'with_person'
+  /**
    * Who is physically on it right now, when that is not the assistant or the team: a technician on the way,
    * the cleaning team. One short line in the guest's language, never a name ("Der Techniker ist unterwegs").
    */

@@ -28,6 +28,16 @@ function forwardedAddress(headers: Headers): string | undefined {
   return undefined
 }
 
+/**
+ * True only for a request that reached the server directly on this machine: a loopback socket and none of the
+ * headers a tunnel or proxy adds. Requests through cloudflared carry cf-connecting-ip and x-forwarded-for.
+ */
+export function isDirectLocalRequest(env: unknown, headers: Headers): boolean {
+  const peer = socketAddress(env)
+  if (peer === undefined || !LOOPBACK.test(peer)) return false
+  return ['cf-connecting-ip', 'cf-ray', 'x-forwarded-for', 'x-forwarded-host', 'x-real-ip', 'forwarded'].every((name) => headers.get(name) === null)
+}
+
 export function clientAddress(env: unknown, headers: Headers): string {
   const peer = socketAddress(env)
   if (peer !== undefined && !LOOPBACK.test(peer)) return peer

@@ -304,7 +304,7 @@ function createFakeAnalytics(): Analytics & { ranges: unknown[] } {
 }
 
 export interface Harness {
-  app: ReturnType<typeof createApp>
+  app: { fetch(request: Request, env?: unknown): Response | Promise<Response> }
   deps: HttpDeps
   engine: FakeEngine
   channel: FakeChannel
@@ -315,6 +315,8 @@ export interface Harness {
   guestToken(reservationId: string): string
   staffCookie(): Promise<string>
 }
+
+const LOCAL_ENV = { incoming: { socket: { remoteAddress: '127.0.0.1' } } }
 
 export function createHarness(options: {
   demo?: boolean
@@ -368,7 +370,12 @@ export function createHarness(options: {
       simulateContractorMessage: async (message) => void demoCalls.push(`contractor:${message.fromE164}:${message.text ?? ''}`),
     },
   }
-  const app = createApp(deps, { pingMs: 50, webDistDir: '/nonexistent-web-dist', ...options.app })
+  const inner = createApp(deps, { pingMs: 50, webDistDir: '/nonexistent-web-dist', ...options.app })
+  // Requests in these tests come from this machine (a loopback socket, no proxy headers), like the replayer and
+  // the dev page do; the demo routes are local-only otherwise. A test can pass its own env to simulate a tunnel.
+  const app = {
+    fetch: (request: Request, env?: unknown): Response | Promise<Response> => inner.fetch(request, env ?? LOCAL_ENV),
+  }
 
   return {
     app,

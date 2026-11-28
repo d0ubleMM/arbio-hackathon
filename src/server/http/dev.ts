@@ -15,6 +15,8 @@ import type {
 import type { AppEnv, RouteContext } from './types'
 import { readJson } from './body'
 import { fail } from './respond'
+import { isDirectLocalRequest } from './client-address'
+import { staffGrant } from './guards'
 import { on } from './route'
 import * as schema from './schemas'
 
@@ -74,6 +76,15 @@ function contractorMessage(deps: HttpDeps, body: { contractorId: string; text?: 
 /** The demo helpers. Registered only when config.demoMode is true and deps.demo is present. */
 export function registerDevRoutes(app: Hono<AppEnv>, ctx: RouteContext, demo: NonNullable<HttpDeps['demo']>): void {
   const { deps } = ctx
+
+  // The demo helpers hand out guest links and can reset the system or move the replayer's clock. On this
+  // machine they are open (the replayer and the dev page run here); through a tunnel they need a staff session.
+  app.use('/api/dev/*', async (c, next) => {
+    if (isDirectLocalRequest(c.env, c.req.raw.headers)) return next()
+    const grant = staffGrant(c, deps, { mutating: c.req.method !== 'GET' && c.req.method !== 'HEAD' })
+    if (!grant.ok) return grant.response
+    return next()
+  })
 
   on(app, 'devLinks', (c) =>
     c.json(guestLinks({
