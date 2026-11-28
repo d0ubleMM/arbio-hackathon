@@ -17,6 +17,23 @@ After two hours without a new status, the guest receives one update for the outs
 
 For a short demo, start the simulator with `PILOT_SIMULATED_UPDATE_SECONDS=10 PILOT_SIMULATED_DELAY_SECONDS=25 npm run pilot`. The guest can see an interim message before the simulator reports completion. The normal external connector uses the two-hour interval.
 
+## Book a technician and verify unattended entry
+
+1. Choose a reservation whose stay includes tomorrow afternoon, then open its guest link in a second browser. For the November 28 sample, Lindenhof Garden Flat 02 (`rsv-02979f46a940`) is one such booking.
+2. Request a human in the guest call. After the operator joins, say “Morgen bin ich erst ab 16 Uhr wieder da.” Have the operator say “Bitte die Haustechnik beauftragen”, end the call and approve the work.
+3. In the operator's simulated maintenance job, enter or record “Das Ersatzteil ist da. Ich könnte morgen um 14 Uhr oder um 17 Uhr kommen.” The simulator interprets each spoken start as a 30-minute visit in the apartment's time zone. The guest receives the matching option, can confirm it or ask for alternatives. The existing job and both case views show the confirmed visit after the connector acknowledges it.
+4. On the guest page, select the separate permission for the team to enter while the guest is away. Request the six-digit code, enter it and explicitly grant permission. Open the operator's simulated handset for a local demonstration. Revoking permission preserves the appointment. Changing the appointment requires fresh verification.
+
+### Vonage Verify
+
+The local loopback simulator uses an expiring, random code when partner credentials are absent. This exercises both sides of the flow. A simulated ticket can only receive a demo entry permission. On a public host the service requires a real provider for verification.
+
+For a real test SMS using the bundled fictional pack, put `VONAGE_API_KEY`, `VONAGE_API_SECRET` and `PILOT_VERIFY_TEST_PHONE` (your own number in international format) into the ignored `.env`, then restart the pilot. It prints the fixture reservation ID bound to that handset. Optionally set `PILOT_VERIFY_TEST_RESERVATION` to choose a specific eligible stay. The guest presses the send button to request delivery. JWT authentication uses `VONAGE_APPLICATION_ID` and `VONAGE_PRIVATE_KEY_PATH` instead of the API key pair. The existing Verify v2 adapter requests SMS with a voice fallback, checks the code server-side and uses the language of the guest case. [Official Vonage Verify API](https://developer.vonage.com/en/api/verify.v2)
+
+An external ticket deployment uses its explicitly configured reservation directory and the guest phone on that booking. Test-phone overrides disable external entry authorization. The partner can read `GET /api/pilot/integrations/jobs/{externalId}/entry-consent` using its existing integration webhook bearer. The result includes `consented` and `mayEnterNow`. Check the latter at the time of entry. It is true only during this job's authorized visit. Revocation or rescheduling invalidates the grant. The service does not operate a door lock.
+
+A partner can send `status: "offered"` to the job receipt endpoint with `externalId`, `receiptId` and `windows` containing two to six explicit UTC `{from,to}` pairs. A guest selection produces an update of the existing external job with `patch.appointment = {offerReceiptId, window}`. Declining the options sends `{offerReceiptId, requestAlternatives:true}`. The connector must validate the referenced offer, save the idempotency key atomically and acknowledge a selection only after booking it. The agent retries unacknowledged work. A newer offer supersedes the previous choice.
+
 ## Source data
 
 The bundled sample provides invented apartments, guests, reservations, conversations, work schedules and smart locks. The staff view can show existing work-plan entries for the selected booking. The pack is read-only. Supply a directory in the same pack format through `ARBIO_PACK_DIR` to use your own reference data. [Arbio source repository](https://github.com/arbiogroup/arbio-bbh-2026)

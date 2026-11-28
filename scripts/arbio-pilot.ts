@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { createAdaptorServer } from '@hono/node-server'
 import { build } from 'vite'
 import { createPilotApp } from '../src/server/pilot/app'
+import { createPilotVerifyProvider } from '../src/server/pilot/verify-provider'
 import { openPilotStore } from '../src/server/pilot/store'
 import { createHttpPilotTicketConnector } from '../src/server/pilot/ticket-bridge'
 
@@ -93,12 +94,14 @@ const bundles = await build({
   },
 })
 const store = openPilotStore(join(data, 'cases.sqlite'))
+const verifyProvider = createPilotVerifyProvider({ env, origin: origin.origin, bind: host, external: Boolean(external) })
 const pilot = createPilotApp({
   origin: origin.origin,
   store,
   passcode,
   mediaDir: join(data, 'media'),
   packDir: env.ARBIO_PACK_DIR,
+  verifyProvider,
   gemini: apiKey
     ? {
         apiKey,
@@ -161,6 +164,7 @@ server.on('error', () => {
   process.exitCode = 1
 })
 server.listen(port, host, () => {
+  if (verifyProvider?.testReservationId) console.log('Test handset booking: ' + verifyProvider.testReservationId)
   console.log(
     'Arbio · ' + origin.origin + ' · ' + (external ? 'external job connector' : 'simulated job connector'),
   )

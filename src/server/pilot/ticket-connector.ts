@@ -4,6 +4,7 @@ import type { ExternalTicket, TicketSystem } from '../../core/contracts/ports'
 export const opaqueExternalId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
 export type PilotTicketPatch = Partial<Omit<ExternalTicket, 'dueBy' | 'unitId'>> & {
   dueBy?: ExternalTicket['dueBy'] | null; unitId?: string | null
+  appointment?: { offerReceiptId: string } & ({ window: { from: string; to: string } } | { requestAlternatives: true })
 }
 type CommandKey = { idempotencyKey: string }
 /** Receiver must persist this key atomically with the effect and return the original result on retry. */

@@ -1,5 +1,8 @@
 import { useRef, useState } from 'react'
 import { VoiceHandover } from '../voice/VoiceHandover'
+import { AppointmentStatus } from './Appointment'
+import { StaffEntryStatus } from './EntryConsent'
+import { TechnicianOffer } from './TechnicianOffer'
 import { Chip, Feedback, Loading, Modal, ShareLink, Transcript } from './Common'
 import {
   displayEta,
@@ -184,13 +187,15 @@ export function StaffWorkspace({
       {id ? (
         <StaffDetail id={id} language={language} t={t} login={login} />
       ) : (
-        <DeskView t={t} language={language} desk={desk} />
+        <DeskInbox t={t} language={language} desk={desk} />
       )}
     </>
   )
 }
 
-function DeskView({
+export { StaffWorkspace as DeskView }
+
+function DeskInbox({
   t, language, desk,
 }: {
   t: Text
@@ -384,6 +389,13 @@ export function StaffDetail({
                               : t('Externes Ticketsystem', 'External ticket system')}
                           </span>
                         )}
+                        {data.appointments?.filter(item => item.ticketId === j.id).map(item =>
+                          <AppointmentStatus key={item.offerId} item={item} t={t} />)}
+                        {data.entryConsents?.filter(entry => entry.ticketId === j.id).map(entry =>
+                          <StaffEntryStatus key={entry.visitId} entry={entry} api={api} t={t} />)}
+                        {j.ticketSource === 'simulated' && j.externalId && j.team === 'maintenance' &&
+                          !['closed', 'done_unconfirmed', 'done', 'completed', 'declined'].includes(j.status) &&
+                          <TechnicianOffer url={api + '/jobs/' + encodeURIComponent(j.id) + '/offer'} t={t} refresh={record.refresh} />}
                       </li>
                     ))}
                   </ul>

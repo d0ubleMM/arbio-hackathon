@@ -4,7 +4,14 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { loadPilotReference } from './reference'
-import { asId, type CaseId, type PlanId, type ReservationId, type StaffId } from '../../core/contracts/ids'
+import {
+  asId,
+  type CaseId,
+  type PlanId,
+  type ReservationId,
+  type StaffId,
+  type TicketId,
+} from '../../core/contracts/ids'
 import type { GeminiConfig, GradiumConfig } from '../../core/contracts/config'
 import type { CaseState, TicketState } from '../../core/contracts/state'
 import { createDirectory } from '../directory'
@@ -20,6 +27,12 @@ import { createPilotMediaRoutes } from './media'
 import { createPilotInspectionRoutes } from './live'
 import { createPilotTicketBridge, type PilotTicketConnector } from './ticket-bridge'
 import type { PilotStore } from './store'
+import { AppointmentConflict } from './appointments'
+import { extractVisitOptions } from './appointment-times'
+import { createPilotEntryConsent, EntryConsentError } from './entry-consent'
+import type { PilotVerifyProvider } from './verify-provider'
+import { toPcm24k } from '../../adapters/gradium/guest-audio'
+import { transcribeLocally } from '../../adapters/gradium/local-stt'
 
 export interface PilotConfig {
   origin: string
@@ -33,6 +46,7 @@ export interface PilotConfig {
   external?: { connector: PilotTicketConnector; webhookToken: string }
   simulatedDelayMs?: number
   simulatedGuestUpdateMs?: number
+  verifyProvider?: PilotVerifyProvider
   ice?: { urls: string[]; secret: string }
 }
 const hash = (s: string) => createHash('sha256').update(s).digest()
@@ -65,6 +79,33 @@ export function createPilotApp(config: PilotConfig) {
     simulatedDelayMs: config.simulatedDelayMs,
     simulatedGuestUpdateMs: config.simulatedGuestUpdateMs,
   })
+  const provider = config.verifyProvider
+  const entry = createPilotEntryConsent({
+    store,
+    directory,
+    provider: provider && {
+      mode: provider.mode,
+      verification: provider.verification,
+      recipient: (r) => provider.recipient(r.id),
+      demoCodeFor: provider.demoCodeFor,
+    },
+  })
+  function entryViews(cs: CaseState, tickets: Record<TicketId, TicketState>) {
+    return cs.ticketIds.flatMap((ticketId) => {
+      const view = entry.view(cs.id, ticketId)
+      return view
+        ? [
+            {
+              ...view,
+              ticketId,
+              label: tickets[ticketId].guestLabel,
+              source: ticketSource(tickets[ticketId]),
+              timezone: directory.getBuilding(cs.buildingId)?.timezone ?? 'UTC',
+            },
+          ]
+        : []
+    })
+  }
   function ticketSource(t: TicketState) {
     const creation = store.engine
       .eventsOfCase(t.caseIds[0])
@@ -102,6 +143,8 @@ export function createPilotApp(config: PilotConfig) {
       headline: shortHeadline(c),
       status: c.status,
       speechAvailable: Boolean(config.speech),
+      appointments: bridge.appointments.view(c, w, ledger),
+      entryConsents: entryViews(c, w.tickets),
       plan:
         c.plan?.status === 'proposed' && !takingOver
           ? { id: c.plan.planId, version: c.plan.version, steps: c.plan.steps.map((s) => s.label) }
@@ -125,12 +168,12 @@ export function createPilotApp(config: PilotConfig) {
   }
   type Vars = { Variables: { staffId: StaffId; guestCase: CaseState } }
   const app = new Hono<Vars>()
-  app.onError((err, c) =>
-    c.json(
-      { error: err instanceof PilotConflict ? 'conflict' : 'temporarily_unavailable' },
-      err instanceof PilotConflict ? 409 : 500,
-    ),
-  )
+  app.onError((err, c) => {
+    if (err instanceof EntryConsentError) return c.json({ error: err.code }, err.status)
+    if (err instanceof AppointmentConflict || err instanceof PilotConflict)
+      return c.json({ error: 'conflict' }, 409)
+    return c.json({ error: 'temporarily_unavailable' }, 500)
+  })
   app.use('*', async (c, next) => {
     c.header('cache-control', 'private, no-store')
     c.header('referrer-policy', 'no-referrer')
@@ -150,7 +193,13 @@ export function createPilotApp(config: PilotConfig) {
       return c.body(null, 403)
     await next()
   })
-  app.use('/api/pilot/*', bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.body(null, 413) }))
+  const smallBody = bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.body(null, 413) })
+  const audioBody = bodyLimit({ maxSize: 5 * 1024 * 1024, onError: (c) => c.body(null, 413) })
+  app.use('/api/pilot/*', (c, next) =>
+    /^\/api\/pilot\/cases\/[^/]+\/jobs\/[^/]+\/offer$/.test(c.req.path)
+      ? audioBody(c, next)
+      : smallBody(c, next),
+  )
   app.get('/healthz', (c) => c.json({ ok: true }))
   app.post('/api/pilot/integrations/jobs', async (c) => {
     if (!config.external) return c.body(null, 404)
@@ -158,6 +207,25 @@ export function createPilotApp(config: PilotConfig) {
       return c.body(null, 401)
     const result = await bridge.report(await c.req.json().catch(() => null))
     return c.json({ result }, result === 'unavailable' ? 404 : result === 'invalid' ? 400 : 200)
+  })
+  app.get('/api/pilot/integrations/jobs/:externalId/entry-consent', (c) => {
+    if (!config.external) return c.body(null, 404)
+    if (!same(c.req.header('authorization') ?? '', 'Bearer ' + config.external.webhookToken))
+      return c.body(null, 401)
+    const matches = Object.values(store.engine.world().tickets).filter(
+      (t) => t.externalId === c.req.param('externalId'),
+    )
+    if (matches.length !== 1 || matches[0].caseIds.length !== 1 || ticketSource(matches[0]) !== 'external')
+      return c.body(null, 404)
+    const v = entry.view(matches[0].caseIds[0], matches[0].id)
+    const consented = v?.mode === 'vonage' && v.status === 'granted'
+    const at = clock.now().valueOf()
+    return c.json({
+      consented,
+      mayEnterNow: Boolean(consented && v && Date.parse(v.window.from) <= at && at < Date.parse(v.window.to)),
+      visitId: v?.visitId,
+      window: v?.window,
+    })
   })
   app.post('/api/pilot/login', async (c) => {
     if (c.req.header('x-requested-with') !== 'backoffice') return c.body(null, 403)
@@ -263,12 +331,92 @@ export function createPilotApp(config: PilotConfig) {
       ticketSource: ticketSource(t),
     }
   }
+  app.get('/api/pilot/cases/:id/entry-demo', (c) => {
+    if (provider?.mode !== 'demo' || config.external) return c.body(null, 404)
+    const cs = store.engine.world().cases[asId<CaseId>(c.req.param('id'))]
+    if (!cs) return c.body(null, 404)
+    return c.json({
+      codes: cs.ticketIds.flatMap((ticketId) => {
+        const code = entry.demoCodeForStaff(cs.id, ticketId)
+        return code ? [{ ticketId, code }] : []
+      }),
+    })
+  })
+  let transcribingOffers = 0
+  app.post('/api/pilot/cases/:id/jobs/:ticketId/offer', async (c) => {
+    if (config.external) return c.body(null, 404)
+    const world = store.engine.world(),
+      cs = world.cases[asId<CaseId>(c.req.param('id'))]
+    const job = world.tickets[asId<TicketId>(c.req.param('ticketId'))]
+    if (
+      !cs ||
+      !job ||
+      !cs.ticketIds.includes(job.id) ||
+      job.caseIds.length !== 1 ||
+      job.caseIds[0] !== cs.id ||
+      !job.externalId ||
+      job.team !== 'maintenance' ||
+      ticketSource(job) !== 'simulated'
+    )
+      return c.body(null, 404)
+    if (cs.status === 'resolved' || ['done_unconfirmed', 'closed', 'declined'].includes(job.status))
+      return c.body(null, 409)
+    const requestId = z.uuid().safeParse(c.req.header('idempotency-key'))
+    if (!requestId.success) return c.body(null, 400)
+    if (!rateLimiter.take('visit-offer:' + c.get('staffId')).ok) return c.body(null, 429)
+    let text: string
+    const mime = (c.req.header('content-type') ?? '').split(';')[0].trim()
+    if (mime === 'application/json') {
+      const input = z
+        .strictObject({ text: z.string().trim().min(1).max(1200) })
+        .safeParse(await c.req.json().catch(() => null))
+      if (!input.success) return c.body(null, 400)
+      text = input.data.text
+    } else {
+      if (
+        ![
+          'audio/webm',
+          'audio/ogg',
+          'audio/opus',
+          'audio/wav',
+          'audio/x-wav',
+          'audio/mp4',
+          'audio/mpeg',
+          'audio/x-m4a',
+        ].includes(mime)
+      )
+        return c.body(null, 415)
+      const modelPath = process.env.LOCAL_WHISPER_MODEL
+      if (!modelPath) return c.body(null, 503)
+      if (transcribingOffers >= 2) return c.body(null, 429)
+      transcribingOffers++
+      try {
+        const pcm = await toPcm24k(new Uint8Array(await c.req.arrayBuffer()), mime)
+        if (pcm.byteLength > 24_000 * 2 * 35) return c.body(null, 413)
+        text = await transcribeLocally({ modelPath }, pcm, cs.language)
+      } catch {
+        return c.body(null, 422)
+      } finally {
+        transcribingOffers--
+      }
+    }
+    const windows = extractVisitOptions(
+      text,
+      clock.now(),
+      directory.getBuilding(cs.buildingId)?.timezone ?? 'UTC',
+    )
+    if (!windows.length) return c.json({ error: 'unclear_times' }, 422)
+    const result = await bridge.simulateOffer(job.externalId, requestId.data, windows)
+    return c.json({ result }, result === 'unavailable' ? 409 : result === 'invalid' ? 400 : 200)
+  })
   app.get('/api/pilot/cases/:id', (c) => {
     const w = store.engine.world(),
       cs = w.cases[asId<CaseId>(c.req.param('id'))]
     if (!cs) return c.body(null, 404)
     return c.json({
       ...deskRow(cs),
+      appointments: bridge.appointments.view(cs, w, store.engine.eventsOfCase(cs.id)),
+      entryConsents: entryViews(cs, w.tickets),
       partnerJobs: partnerJobs(cs.reservationId, cs.language.startsWith('de') ? 'de' : 'en'),
       transcript: cs.transcript.map((m) => ({ id: m.id, at: m.at, from: m.from, text: m.text })),
       media: cs.media
@@ -297,6 +445,48 @@ export function createPilotApp(config: PilotConfig) {
     await next()
   })
   app.get('/api/g/:token/cases/:caseId/pilot', (c) => c.json(guestView(c.get('guestCase').id)))
+  const guestBase = '/api/g/:token/cases/:caseId'
+  const idValue = z.string().min(1).max(160)
+  app.post(guestBase + '/appointments/select', bodyLimit({ maxSize: 2048 }), async (c) => {
+    const input = z
+      .strictObject({ ticketId: idValue, offerId: idValue, slotId: idValue.nullable() })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!input.success) return c.body(null, 400)
+    const cs = c.get('guestCase')
+    if (!rateLimiter.take('visit-choice:' + cs.reservationId).ok) return c.body(null, 429)
+    await bridge.appointments.select(
+      cs.id,
+      asId<TicketId>(input.data.ticketId),
+      input.data.offerId,
+      input.data.slotId,
+    )
+    // The periodic runner retries a failed connector write with the same idempotency key.
+    await bridge.sync().catch(() => {})
+    return c.json(guestView(cs.id))
+  })
+  for (const operation of ['start', 'confirm', 'revoke'] as const) {
+    app.post(guestBase + '/entry/' + operation, bodyLimit({ maxSize: 2048 }), async (c) => {
+      const shape = { ticketId: idValue, visitId: idValue }
+      const schema =
+        operation === 'confirm'
+          ? z.strictObject({ ...shape, challengeId: idValue, code: z.string().regex(/^\d{6}$/) })
+          : z.strictObject(shape)
+      const input = schema.safeParse(await c.req.json().catch(() => null))
+      if (!input.success) return c.body(null, 400)
+      const cs = c.get('guestCase')
+      if (!rateLimiter.take('entry:' + cs.reservationId).ok) return c.body(null, 429)
+      const args = {
+        caseId: cs.id,
+        ticketId: asId<TicketId>(input.data.ticketId),
+        visitId: input.data.visitId,
+        token: c.req.param('token')!,
+      }
+      if (operation === 'start') return c.json(await entry.start(args))
+      if (operation === 'revoke') return c.json(await entry.revoke(args))
+      const body = input.data as typeof input.data & { challengeId: string; code: string }
+      return c.json(await entry.confirm({ ...args, challengeId: body.challengeId, code: body.code }))
+    })
+  }
   for (const action of ['resolution', 'plan-confirm'] as const)
     app.post('/api/g/:token/cases/:caseId/' + action, bodyLimit({ maxSize: 2048 }), async (c) => {
       const cs = c.get('guestCase'),

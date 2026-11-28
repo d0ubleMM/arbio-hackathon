@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { EventEnvelope, NewEvent, TicketUpdated } from '../../core/contracts/events'
+import type { TimeWindow } from '../../core/contracts/common'
 import type { ContractorId, EventId, MessageId } from '../../core/contracts/ids'
 import { asId, isoTime } from '../../core/contracts/ids'
 import type { Directory } from '../../core/contracts/reference'
@@ -8,6 +9,8 @@ import type { TicketState, WorldState } from '../../core/contracts/state'
 import { latestReview } from '../voice-handover/proposal'
 import { buildPilotJobCard, routing } from './ticket-card'
 import { createGuestProgress, visitTimeFormat } from './guest-progress'
+import { createPilotAppointments, offeredWindows } from './appointments'
+import { guestAvailability } from './appointment-times'
 import { opaqueExternalId, type PilotTicketConnector, type PilotTicketPatch } from './ticket-connector'
 import type { PilotStore } from './store'
 export { createHttpPilotTicketConnector, type PilotTicketConnector } from './ticket-connector'
@@ -18,6 +21,7 @@ const stamp = z.iso.datetime({ precision: 3 })
 const visit = z.strictObject({ from: stamp, to: stamp }).refine(w => w.from < w.to)
 const identity = { externalId: opaqueExternalId, receiptId: opaqueExternalId, revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }
 const receipt = z.discriminatedUnion('status', [
+  z.strictObject({ ...identity, status: z.literal('offered'), windows: offeredWindows }),
   z.strictObject({ ...identity, status: z.literal('scheduled'), window: visit }),
   z.strictObject({ ...identity, status: z.enum(['accepted', 'done', 'needs_part', 'no_access']) }),
 ])
@@ -59,13 +63,14 @@ function changedCard(changes: TicketUpdated['changes']): PilotTicketPatch {
 }
 
 export function createPilotTicketBridge({ store, directory, mode = 'simulated', connector, simulatedDelayMs = 20 * 60_000, simulatedGuestUpdateMs }: {
-  store: PilotStore; directory: Pick<Directory, 'listContractors'> & Partial<Pick<Directory, 'getBuilding'>>; mode?: Mode; connector?: PilotTicketConnector; simulatedDelayMs?: number; simulatedGuestUpdateMs?: number
+  store: PilotStore; directory: Pick<Directory, 'listContractors'> & Partial<Pick<Directory, 'getBuilding' | 'getReservation'>>; mode?: Mode; connector?: PilotTicketConnector; simulatedDelayMs?: number; simulatedGuestUpdateMs?: number
 }) {
   if (mode === 'external' && !connector) throw new Error('External ticket connector is required')
   if (!Number.isSafeInteger(simulatedDelayMs) || simulatedDelayMs < 0 || simulatedDelayMs > 86_400_000) throw new Error('Invalid simulated delay')
   const system = 'pilot-' + mode
+  const appointments = createPilotAppointments(store,directory,mode,connector)
   const publishDueGuestProgress = createGuestProgress(store, system, mode === 'simulated' ? simulatedGuestUpdateMs : undefined,
-    id => directory.getBuilding?.(id)?.timezone)
+    id => directory.getBuilding?.(id)?.timezone, appointments.waitingFor)
   const actor = { kind: 'system', component: system } as const
   const command = (t: TicketState, op: string) => ({ idempotencyKey: key(system, t.id, op) })
   const synced = (t: TicketState, externalId: string, operation: 'create' | 'update' | 'close', causedBy: EventId): NewEvent =>
@@ -113,6 +118,10 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     if (t.status === 'closed' || t.status === 'done_unconfirmed') return []
     const ticketId = t.id
     const contractorId = assigned(t)
+    if (r.status === 'offered') {
+      const c = world.cases[t.caseIds[0]]
+      return c && t.team === 'maintenance' ? appointments.receive(c,t,r.receiptId,r.windows) : []
+    }
     if (r.status === 'accepted') {
       if (!['open', 'dispatching', 'dispatched'].includes(t.status)) return []
       return [
@@ -253,17 +262,25 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
       const assignedId = externalId
       await store.transact(() => [synced(t, assignedId, op, e.id)], updateKey.idempotencyKey)
     }
-    if (mode !== 'simulated' || t.status === 'closed') return
+    if (t.status === 'closed') return
+    const appointmentLedger = store.engine.eventsOfCase(t.caseIds[0])
+    if (await appointments.sync(t,appointmentLedger) || mode !== 'simulated') return
     const reopen = ledger.findLast(({ payload: p }) => p.type === 'ticket.reopened' && p.ticketId === t.id)
     const cycle = reopen?.id ?? created.id
     const current = store.engine.world().tickets[t.id]
     if (current.status === 'open' || current.status === 'dispatched' || current.status === 'accepted') {
+      // In a human-led maintenance case the simulator operator can speak the technician's concrete times.
+      const cs = world.cases[current.caseIds[0]]
+      if (cs && current.team === 'maintenance' && current.derivedFrom.playbookId === 'staff_voice_follow_up' &&
+          guestAvailability(cs.transcript,directory.getBuilding?.(cs.buildingId)?.timezone ?? 'UTC').size) return
       const from = store.clock.now().valueOf() + simulatedDelayMs
       await applyReport({ externalId, receiptId: 'schedule-' + key(cycle).slice(0, 24), status: 'scheduled',
         window: { from: isoTime(new Date(from)), to: isoTime(new Date(from + 15 * 60_000)) } })
     }
     const scheduled = store.engine.world().tickets[t.id]
-    if (scheduled.status === 'scheduled' && scheduled.window && store.clock.now().valueOf() >= Date.parse(scheduled.window.from)) {
+    const negotiated = appointmentLedger.some(e => e.actor.kind === 'system' && e.actor.component === 'pilot-appointments' &&
+      e.payload.type === 'ticket.scheduled' && e.payload.ticketId === t.id)
+    if (scheduled.status === 'scheduled' && scheduled.window && store.clock.now().valueOf() >= Date.parse(negotiated ? scheduled.window.to : scheduled.window.from)) {
       await applyReport({ externalId, receiptId: 'done-' + key(cycle).slice(0, 24), status: 'done' })
     }
   }
@@ -279,7 +296,12 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     await publishDueGuestProgress(world)
     if (failed.length) throw new Error('External ticket synchronization needs retry')
   }
-  return { source: mode,
+  return { source: mode, appointments,
+    async simulateOffer(externalId: string, receiptId: string, windows: TimeWindow[]): Promise<ReportResult> {
+      if (mode !== 'simulated') return 'unavailable'
+      const parsed = receipt.safeParse({ externalId,receiptId,windows,status:'offered' })
+      return parsed.success ? applyReport(parsed.data) : 'invalid'
+    },
     sync(): Promise<void> {
       if (running) { wakeAgain = true; return running }
       running = (async () => {

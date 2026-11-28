@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { GuidedInspection } from './GuidedInspection'
+import { GuestAppointment } from './Appointment'
+import { GuestEntryConsent } from './EntryConsent'
 import { GuestVoicePlayback } from '../voice/GuestVoicePlayback'
 import { Chip, Feedback, Loading, Transcript } from './Common'
 import {
@@ -183,6 +185,13 @@ export function GuestView({
                   <Feedback error={planAction.error} t={t} />
                 </section>
               )}
+              {data.appointments?.map(item => (
+                <GuestAppointment key={item.ticketId + '/' + item.offerId} item={item} api={api} t={t} refresh={record.refresh} />
+              ))}
+              {data.entryConsents?.map(entry => (
+                <GuestEntryConsent key={entry.ticketId + '/' + entry.visitId} entry={entry} timeZone={entry.timezone}
+                  api={api} t={t} refresh={record.refresh} />
+              ))}
               {canConfirm && (
                 <section className="pl-panel callout">
                   <h2>{t('Ist das Problem gelöst?', 'Is the issue resolved?')}</h2>

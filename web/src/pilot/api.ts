@@ -3,6 +3,26 @@ import type { CaseHandler, VoiceMessage } from '../voice/playback'
 
 export type Language = 'de' | 'en'
 export type Text = (de: string, en: string) => string
+export interface Appointment {
+  ticketId: string
+  label?: string
+  offerId: string
+  status: 'offered' | 'booking' | 'confirmed' | 'alternatives_requested'
+  timezone: string
+  source: 'simulated' | 'external'
+  slots: { id: string; from: string; to: string; recommended: boolean; conflict: boolean }[]
+  selectedSlotId?: string
+}
+export interface EntryConsent {
+  ticketId: string
+  label?: string
+  visitId: string
+  source?: 'simulated' | 'external'
+  mode: 'vonage' | 'demo' | 'disabled'
+  status: 'required' | 'granted' | 'demo_granted' | 'unavailable'
+  window: { from: string; to: string }
+  timezone: string
+}
 export interface Job {
   id: string
   title: string
@@ -25,6 +45,8 @@ export interface Desk {
   }[]
 }
 export interface StaffCase {
+  appointments?: Appointment[]
+  entryConsents?: EntryConsent[]
   headline: string
   language: string
   unitLabel: string
@@ -35,6 +57,8 @@ export interface StaffCase {
   questions: { id: string; text: string }[]
 }
 export interface GuestCase {
+  appointments?: Appointment[]
+  entryConsents?: EntryConsent[]
   language: string
   handledBy: CaseHandler
   messages: (VoiceMessage & { at?: string })[]

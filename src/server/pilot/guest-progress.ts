@@ -32,7 +32,7 @@ function pendingUpdate(store: PilotStore, system: string, world: WorldState, c: 
       (p.type === 'ticket.reopened' && synced.has(p.ticketId))) anchor = event
   }
   const jobs = open.filter(t => synced.has(t.id))
-  if (anchor && jobs.length) return { anchor, jobs, dueAt: Date.parse(anchor.at) + intervalMs }
+  if (anchor && jobs.length) return { anchor, jobs, ledger, dueAt: Date.parse(anchor.at) + intervalMs }
 }
 
 type BuildingTimeZone = (id: BuildingId) => string | undefined
@@ -85,7 +85,8 @@ function waitingReason(t: TicketState, de: boolean, now: number, timeZone?: stri
 
 /** Call after synchronizing ticket receipts. The ledger is authoritative; the cache only avoids
  * reading an unchanged case until its next deadline. Writes recheck the current ledger under lock. */
-export function createGuestProgress(store: PilotStore, system: string, intervalMs = defaultInterval, timeZoneFor?: BuildingTimeZone) {
+export function createGuestProgress(store: PilotStore, system: string, intervalMs = defaultInterval, timeZoneFor?: BuildingTimeZone,
+  appointmentReason?: (ticket: TicketState, ledger: EventEnvelope[], de: boolean) => string | undefined) {
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 1000) throw new RangeError('Invalid guest update interval')
   const cache = new Map<CaseId, { seq: number; dueAt: number }>()
 
@@ -112,7 +113,8 @@ export function createGuestProgress(store: PilotStore, system: string, intervalM
         const opening = system === 'pilot-simulated'
           ? (de ? 'Zwischenstand aus dem simulierten Ticketsystem.' : 'An update from the simulated ticket system.')
           : (de ? 'Ein kurzer Zwischenstand zu Ihrem Anliegen.' : 'A quick update on your request.')
-        const reasons = new Set(latest.jobs.map(t => waitingReason(t, de, sentAt, timeZoneFor?.(t.scope.buildingId))))
+        const reasons = new Set(latest.jobs.map(t => appointmentReason?.(t, latest.ledger, de) ??
+          waitingReason(t, de, sentAt, timeZoneFor?.(t.scope.buildingId))))
         const ending = de ? 'Sobald wir mehr wissen, melden wir uns hier.' : 'We will update you here as soon as we hear more.'
         return [{ actor, causedBy: latest.anchor.id, payload: {
           type: 'agent.message_sent', kind: 'status', caseId: c.id, relatesTo: { ticketId: latest.jobs[0].id },
