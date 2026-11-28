@@ -1,0 +1,122 @@
+import type { CaseState, FactSpec, GuestAsk, LanguageTag, Playbook, PolicyRules, TranscriptEntry } from '@core/contracts'
+import { pick } from '@shared/i18n'
+import { text } from './labels'
+import { factIsKnown, handedToTeam, moneyText } from './shared'
+import { isAfter } from './time'
+
+/**
+ * The one thing the guest is asked for right now. Several things can be open at once; the order below says
+ * which one wins: consent and confirmation first, then offers, then results of what the guest tried, then
+ * plain information.
+ */
+
+type AskFinder = (c: CaseState, context: AskContext) => GuestAsk | undefined
+
+interface AskContext {
+  language: LanguageTag
+  playbook: Playbook | undefined
+  rules: PolicyRules
+}
+
+const verificationAsk: AskFinder = (c, { language }) => {
+  const pending = c.verifications.find((v) => v.status === 'requested')
+  if (pending === undefined) return undefined
+  return { kind: 'verification', purpose: pending.purpose, prompt: text(`ask.verification.${pending.purpose}`, language) }
+}
+
+const planAsk: AskFinder = (c) =>
+  c.plan?.status === 'proposed' ? { kind: 'plan', planId: c.plan.planId, version: c.plan.version } : undefined
+
+const compensationAsk: AskFinder = (c, { language }) => {
+  const offered = c.compensation.findLast((entry) => entry.status === 'offered' && entry.amount !== undefined)
+  if (offered?.amount === undefined) return undefined
+  return {
+    kind: 'compensation',
+    ruleId: offered.ruleId,
+    amount: offered.amount,
+    prompt: text('ask.compensation', language, { amount: moneyText(offered.amount, language) }),
+  }
+}
+
+const humanAsk: AskFinder = (c, { language }) =>
+  c.humanOffer !== undefined && c.humanOffer.accepted === undefined && !handedToTeam(c)
+    ? { kind: 'human_offer', prompt: text('ask.human', language) }
+    : undefined
+
+const liveAsk: AskFinder = (c, { language }) =>
+  c.liveSession?.status === 'offered' ? { kind: 'live_session', prompt: text('ask.live', language), openPoints: [...c.liveSession.openPoints] } : undefined
+
+const selfHelpAsk: AskFinder = (c, { language, playbook }) => {
+  const latest = c.selfHelp.at(-1)
+  if (latest === undefined || latest.worked !== undefined) return undefined
+  const check = playbook?.selfHelp.find((s) => s.id === latest.stepId)?.successCheck
+  const question = check === undefined ? text('ask.selfHelp', language) : text('ask.selfHelpCheck', language, { check: pick(check, language) })
+  return { kind: 'self_help_result', stepId: latest.stepId, question }
+}
+
+const resolutionAsk: AskFinder = (c, { language }) =>
+  c.resolution.checkSentAt !== undefined && c.resolution.reportedWorked === undefined
+    ? { kind: 'resolution', question: text('ask.resolution', language) }
+    : undefined
+
+function lastAgentMessage(c: CaseState): TranscriptEntry | undefined {
+  return c.transcript.findLast((entry) => entry.from === 'agent' && entry.historical !== true)
+}
+
+const mediaAsk: AskFinder = (c, { language, rules }) => {
+  const request = lastAgentMessage(c)
+  const purpose = request?.relatesTo?.mediaPurpose
+  if (request === undefined || purpose === undefined) return undefined
+  const answered = c.media.some((m) => (m.origin === 'guest' || m.origin === 'live_session') && isAfter(m.at, request.at))
+  if (answered) return undefined
+  const prompt = request.text.trim() === '' ? text('ask.media', language) : request.text
+  return { kind: 'media', purpose, prompt, maxVideoSeconds: rules.media.maxVideoSeconds }
+}
+
+function optionsOf(spec: FactSpec | undefined, language: LanguageTag): { id: string; label: string }[] | undefined {
+  if (spec === undefined) return undefined
+  if (spec.type === 'boolean') {
+    return [
+      { id: 'true', label: text('answer.yes', language) },
+      { id: 'false', label: text('answer.no', language) },
+    ]
+  }
+  if (spec.type !== 'enum' || spec.options === undefined) return undefined
+  return spec.options.map((option) => {
+    const label = spec.optionLabels?.[option]
+    return { id: option, label: label === undefined ? option : pick(label, language) }
+  })
+}
+
+const answerAsk: AskFinder = (c, { language, playbook }) => {
+  const question = lastAgentMessage(c)
+  const factKey = question?.relatesTo?.factKey
+  if (question === undefined || question.kind !== 'question' || factKey === undefined) return undefined
+  if (factIsKnown(c.facts, factKey)) return undefined
+  const guestRepliedSince = c.transcript.some((entry) => entry.from === 'guest' && isAfter(entry.at, question.at))
+  if (guestRepliedSince) return undefined
+  const options = optionsOf(playbook?.facts.find((f) => f.key === factKey), language)
+  return { kind: 'answer', factKey, question: question.text, ...(options === undefined ? {} : { options }) }
+}
+
+/** In order of priority. */
+const FINDERS: AskFinder[] = [
+  verificationAsk,
+  planAsk,
+  compensationAsk,
+  humanAsk,
+  liveAsk,
+  selfHelpAsk,
+  resolutionAsk,
+  mediaAsk,
+  answerAsk,
+]
+
+export function pendingAsk(c: CaseState, context: AskContext): GuestAsk | undefined {
+  if (c.status === 'resolved') return undefined
+  for (const find of FINDERS) {
+    const ask = find(c, context)
+    if (ask !== undefined) return ask
+  }
+  return undefined
+}

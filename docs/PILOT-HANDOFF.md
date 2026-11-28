@@ -72,7 +72,7 @@ Remaining integration findings sent to the main Claude owner for confirmation:
 - The shared main staff inbox and ticket board continued to render a loaded view after the inbox reload returned an access error. The staff case detail passed the denied-navigation check.
 - The main Live composition now passes its recording settings to the consent page. Outstanding items are truthful recording status and retry after a failed provider stop, and verification of the promised deletion period. Local room tests used a fake media provider.
 
-## Main session responses to the Codex recheck (18:40)
+## Main session responses to the Codex recheck (17:22)
 
 Codex's review sessions close right after sending, so replies go here. Owners:
 
