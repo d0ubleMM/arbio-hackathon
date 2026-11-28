@@ -1,0 +1,57 @@
+import { Hono } from 'hono'
+import { streamGradiumReply } from '../../adapters/gradium'
+import type { HttpDeps } from '../../core/contracts/modules'
+import { asId, type CaseId } from '../../core/contracts/ids'
+import type { Redactor } from '../../core/contracts/security'
+
+type VoiceDeps = Pick<HttpDeps,
+  'tokens' | 'engine' | 'core' | 'clock' | 'directory' | 'playbooks' | 'policyRules' |
+  'config' | 'logger' | 'rateLimiter'>
+
+/** Only a message already delivered to this guest can be selected for synthesis. */
+export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, request?: typeof fetch) {
+  const app = new Hono()
+  app.get('/api/g/:token/cases/:caseId/messages/:messageId/speech', async c => {
+    c.header('Cache-Control', 'no-store, private')
+    c.header('X-Content-Type-Options', 'nosniff')
+    c.header('Referrer-Policy', 'no-referrer')
+    c.header('Cross-Origin-Resource-Policy', 'same-origin')
+    if (c.req.header('sec-fetch-site') === 'cross-site') return c.body(null, 403)
+    const access = deps.tokens.verifyGuestToken(c.req.param('token'))
+    if (!access) return c.body(null, 401)
+
+    const world = deps.engine.world()
+    const caseId = asId<CaseId>(c.req.param('caseId'))
+    if (world.cases[caseId]?.reservationId !== access.reservationId) return c.body(null, 404)
+    const view = deps.core.visibility.guestCase(world, caseId, deps)
+    const message = view.messages.find(m => m.id === c.req.param('messageId') && m.from === 'assistant')
+    if (!message?.text.trim()) return c.body(null, 404)
+
+    const format = c.req.query('format') ?? 'opus'
+    if (format !== 'opus' && format !== 'wav') return c.body(null, 400)
+    if (!deps.config.gradium) return c.body(null, 503)
+    const audioType = format === 'wav' ? 'audio/wav' : 'audio/ogg; codecs=opus'
+    if (c.req.raw.method === 'HEAD') {
+      c.header('Content-Type', audioType)
+      c.header('Accept-Ranges', 'none')
+      return c.body(null, 200)
+    }
+    const budget = deps.rateLimiter.take('speech:' + access.reservationId)
+    if (!budget.ok) {
+      if (budget.retryAfterSeconds) c.header('Retry-After', String(budget.retryAfterSeconds))
+      return c.body(null, 429)
+    }
+    try {
+      const text = redactor.forReservation(access.reservationId)(message.text)
+      const audio = await streamGradiumReply(deps.config.gradium, { logger: deps.logger, fetch: request }, {
+        text, language: view.language, format, signal: c.req.raw.signal,
+      })
+      c.header('Content-Type', audioType)
+      c.header('Accept-Ranges', 'none')
+      return c.body(audio)
+    } catch {
+      return c.body(null, 502)
+    }
+  })
+  return app
+}
