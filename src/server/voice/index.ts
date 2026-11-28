@@ -10,8 +10,17 @@ type VoiceDeps = Pick<HttpDeps,
   'tokens' | 'engine' | 'core' | 'clock' | 'directory' | 'playbooks' | 'policyRules' |
   'config' | 'logger' | 'rateLimiter' | 'ids'>
 
+type Reply = { id: string; from: string; text: string }
+type ReplyDeps = Pick<HttpDeps, 'logger' | 'rateLimiter'> & {
+  engine: Pick<HttpDeps['engine'], 'world' | 'eventsOfCase'>
+  tokens: Pick<HttpDeps['tokens'], 'verifyGuestToken'>
+  config: Pick<HttpDeps['config'], 'gradium'>
+}
+
 /** Only a message already delivered to this guest can be selected for synthesis. */
-export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, request?: typeof fetch) {
+export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getView: (id: CaseId) => {
+  handledBy: string; language: string; messages: readonly Reply[]
+}, request?: typeof fetch) {
   const app = new Hono()
   app.get('/api/g/:token/cases/:caseId/messages/:messageId/speech', async c => {
     c.header('Cache-Control', 'no-store, private')
@@ -25,7 +34,7 @@ export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, requ
     const world = deps.engine.world()
     const caseId = asId<CaseId>(c.req.param('caseId'))
     if (world.cases[caseId]?.reservationId !== access.reservationId) return c.body(null, 404)
-    const view = deps.core.visibility.guestCase(world, caseId, deps)
+    const view = getView(caseId)
     if (view.handledBy === 'team' || world.cases[caseId]?.status === 'handed_over' ||
         callLifecycle(deps.engine.eventsOfCase(caseId)).phase !== 'assistant') return c.body(null, 409)
     const message = view.messages.find(m => m.id === c.req.param('messageId') && m.from === 'assistant')
@@ -70,6 +79,11 @@ export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, requ
       return c.body(null, 502)
     }
   })
+  return app
+}
+
+export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, request?: typeof fetch) {
+  const app = createGuestReplyRoutes(deps, redactor, id => deps.core.visibility.guestCase(deps.engine.world(), id, deps), request)
   app.route('/', createVoiceCallRoutes(deps, redactor, { speech: deps.config.gradium, logger: deps.logger, fetch: request }))
   return app
 }

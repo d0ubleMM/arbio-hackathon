@@ -12,6 +12,7 @@ export interface VoiceHandoverProps {
   onPhaseChange?: (phase: Phase) => void
 }
 interface CallView {
+  iceServers?: RTCIceServer[]
   phase: Phase
   callId?: string
   context?: string[]
@@ -276,7 +277,7 @@ function CallControls({ base, role, language, onPhaseChange }: {
     setPeerState('connecting'); setAutoplayBlocked(false)
     const endpoint = base + '/signal'
     void connectHandoverAudio({
-      role, endpoint, stream, signal: controller.signal,
+      role, endpoint, stream, signal: controller.signal, iceServers: latest.current?.iceServers,
       fetch: (url, init = {}) => {
         const headers = new Headers(init.headers)
         headers.set('x-call-id', callId)

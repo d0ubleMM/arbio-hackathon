@@ -1,0 +1,339 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { Hono } from 'hono'
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
+import { bodyLimit } from 'hono/body-limit'
+import { z } from 'zod'
+import { loadPilotReference } from './reference'
+import { asId, type CaseId, type PlanId, type ReservationId, type StaffId } from '../../core/contracts/ids'
+import type { GeminiConfig, GradiumConfig } from '../../core/contracts/config'
+import type { CaseState, TicketState } from '../../core/contracts/state'
+import { createDirectory } from '../directory'
+import { createRateLimiter, createRedactor, createSecretResolver, createUploadValidator } from '../security'
+import { createFsMediaStore } from '../store'
+import { createGuestReplyRoutes } from '../voice'
+import { callLifecycle } from '../voice-handover/coordinator'
+import { createVoiceCallRoutes } from '../voice-handover/routes'
+import { latestReview } from '../voice-handover/proposal'
+import { createPilotCases, PilotConflict, shortHeadline } from './cases'
+import { createPilotIntelligence } from './intelligence'
+import { createPilotMediaRoutes } from './media'
+import { createPilotInspectionRoutes } from './live'
+import { createPilotTicketBridge, type PilotTicketConnector } from './ticket-bridge'
+import type { PilotStore } from './store'
+
+export interface PilotConfig {
+  origin: string
+  store: PilotStore
+  mediaDir: string
+  passcode: string
+  packDir?: string
+  staffId?: string
+  gemini?: GeminiConfig
+  speech?: GradiumConfig
+  external?: { connector: PilotTicketConnector; webhookToken: string }
+  simulatedDelayMs?: number
+  ice?: { urls: string[]; secret: string }
+}
+const hash = (s: string) => createHash('sha256').update(s).digest()
+const same = (a: string, b: string) => timingSafeEqual(hash(a), hash(b))
+const logger = { info() {}, warn() {}, error() {} }
+export function createPilotApp(config: PilotConfig) {
+  const store = config.store,
+    clock = store.clock
+  const url = new URL(config.origin)
+  if (config.passcode.length < 12) throw new Error('The operator password must be at least 12 characters')
+  const { reference, partnerJobs, scopeRedactor } = loadPilotReference(config.packDir)
+  const directory = createDirectory(reference)
+  const redactor = scopeRedactor(
+    createRedactor({ directory, secrets: createSecretResolver(reference.secrets) }),
+  )
+  const rateLimiter = createRateLimiter({ capacity: 45, refillPerSecond: 1, clock })
+  const loginLimit = createRateLimiter({ capacity: 10, refillPerSecond: 1 / 15, clock })
+  const media = createFsMediaStore({ dir: config.mediaDir, ids: store.ids, clock })
+  const cases = createPilotCases(
+    store,
+    directory,
+    redactor,
+    createPilotIntelligence({ directory, redactor, logger, config: config.gemini }),
+  )
+  const bridge = createPilotTicketBridge({
+    store,
+    directory,
+    mode: config.external ? 'external' : 'simulated',
+    connector: config.external?.connector,
+    simulatedDelayMs: config.simulatedDelayMs,
+  })
+  function ticketSource(t: TicketState) {
+    const creation = store.engine
+      .eventsOfCase(t.caseIds[0])
+      .find(
+        (e) =>
+          e.payload.type === 'ticket.external_synced' &&
+          e.payload.operation === 'create' &&
+          e.payload.ticketId === t.id,
+      )?.payload
+    if (creation?.type === 'ticket.external_synced')
+      return creation.system === 'pilot-simulated' ? 'simulated' : 'external'
+    return bridge.source
+  }
+  const guestView = (id: CaseId) => {
+    const w = store.engine.world(),
+      c = w.cases[id],
+      ledger = store.engine.eventsOfCase(id)
+    const takingOver =
+      c.owner.kind === 'staff' ||
+      callLifecycle(ledger).phase !== 'assistant' ||
+      latestReview(ledger)?.status === 'review'
+    const ownedJobs = c.ticketIds.map((t) => w.tickets[t]).filter(Boolean)
+    return {
+      language: c.language,
+      handledBy: takingOver ? ('team' as const) : ('assistant' as const),
+      messages: c.transcript
+        .filter((t) => t.from !== 'automation')
+        .map((t) => ({
+          id: t.id,
+          from: t.from === 'agent' ? 'assistant' : t.from === 'guest' ? 'guest' : 'team',
+          text: t.text,
+        })),
+      unitLabel: directory.getUnit(c.unitId)?.label,
+      headline: shortHeadline(c),
+      status: c.status,
+      speechAvailable: Boolean(config.speech),
+      plan:
+        c.plan?.status === 'proposed' && !takingOver
+          ? { id: c.plan.planId, version: c.plan.version, steps: c.plan.steps.map((s) => s.label) }
+          : undefined,
+      canConfirmResolution: cases.canConfirm(c, w),
+      tasks: ownedJobs.map((t) => ({
+        label: t.guestLabel,
+        status: t.status,
+        eta: t.window?.from,
+        ticketSource: ticketSource(t),
+      })),
+    }
+  }
+  const voiceDeps = {
+    ids: store.ids,
+    clock,
+    engine: cases.engine,
+    tokens: store.tokens,
+    rateLimiter,
+    directory,
+  }
+  type Vars = { Variables: { staffId: StaffId; guestCase: CaseState } }
+  const app = new Hono<Vars>()
+  app.onError((err, c) =>
+    c.json(
+      { error: err instanceof PilotConflict ? 'conflict' : 'temporarily_unavailable' },
+      err instanceof PilotConflict ? 409 : 500,
+    ),
+  )
+  app.use('*', async (c, next) => {
+    c.header('cache-control', 'private, no-store')
+    c.header('referrer-policy', 'no-referrer')
+    c.header('x-content-type-options', 'nosniff')
+    c.header('permissions-policy', 'camera=(self), microphone=(self), geolocation=()')
+    c.header(
+      'content-security-policy',
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+    )
+    const host = c.req.header('host'),
+      origin = c.req.header('origin')
+    if (host && host !== url.host) return c.body(null, 403)
+    if (
+      (origin && origin !== url.origin) ||
+      (c.req.method !== 'GET' && c.req.header('sec-fetch-site') === 'cross-site')
+    )
+      return c.body(null, 403)
+    await next()
+  })
+  app.use('/api/pilot/*', bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.body(null, 413) }))
+  app.get('/healthz', (c) => c.json({ ok: true }))
+  app.post('/api/pilot/integrations/jobs', async (c) => {
+    if (!config.external) return c.body(null, 404)
+    if (!same(c.req.header('authorization') ?? '', 'Bearer ' + config.external.webhookToken))
+      return c.body(null, 401)
+    const result = await bridge.report(await c.req.json().catch(() => null))
+    return c.json({ result }, result === 'unavailable' ? 404 : result === 'invalid' ? 400 : 200)
+  })
+  app.post('/api/pilot/login', async (c) => {
+    if (c.req.header('x-requested-with') !== 'backoffice') return c.body(null, 403)
+    if (!loginLimit.take('staff-login').ok) return c.body(null, 429)
+    const data = z
+      .object({ passcode: z.string().min(1).max(512) })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!data.success || !same(data.data.passcode, config.passcode)) return c.body(null, 401)
+    const actor = asId<StaffId>(config.staffId ?? 'pilot-operator')
+    const grant = store.tokens.issueStaffSession(actor)
+    setCookie(c, 'arbio_staff', grant.sessionId, {
+      httpOnly: true,
+      sameSite: 'Strict',
+      secure: url.protocol === 'https:',
+      path: '/',
+      expires: new Date(grant.expiresAt),
+    })
+    return c.json({ authenticated: true })
+  })
+  const session = (value: string | undefined) => store.tokens.verifyStaffSession(value ?? '')
+  app.get('/api/pilot/me', (c) => c.json({ authenticated: Boolean(session(getCookie(c, 'arbio_staff'))) }))
+  app.use('/api/pilot/*', async (c, next) => {
+    const active = session(getCookie(c, 'arbio_staff'))
+    if (!active) return c.body(null, 401)
+    if (c.req.method !== 'GET' && c.req.header('x-requested-with') !== 'backoffice') return c.body(null, 403)
+    c.set('staffId', active.staffId)
+    await next()
+  })
+  app.post('/api/pilot/logout', (c) => {
+    store.tokens.revokeStaffSession(getCookie(c, 'arbio_staff')!)
+    deleteCookie(c, 'arbio_staff', { path: '/' })
+    return c.body(null, 204)
+  })
+  function deskRow(c: CaseState) {
+    return {
+      id: c.id,
+      headline: shortHeadline(c),
+      unitLabel: directory.getUnit(c.unitId)?.label ?? '',
+      language: c.language,
+      phase: callLifecycle(store.engine.eventsOfCase(c.id)).phase,
+      status: c.status,
+    }
+  }
+  app.get('/api/pilot/desk', (c) => {
+    const list = Object.values(store.engine.world().cases).sort((a, b) => b.lastSeq - a.lastSeq)
+    const reservations = directory
+      .listReservations()
+      .filter((r) => r.status !== 'cancelled')
+      .map((r) => {
+        const unit = directory.getUnit(r.unitId)
+        return {
+          id: r.id,
+          unitLabel: unit?.label ?? '',
+          buildingLabel: unit ? (directory.getBuilding(unit.buildingId)?.name ?? '') : '',
+          checkIn: r.checkIn,
+        }
+      })
+    return c.json({
+      source: config.packDir ? 'configured' : 'arbio-pack',
+      reservations,
+      cases: list.map(deskRow),
+    })
+  })
+  function invite(id: CaseId, r: ReservationId) {
+    const grant = store.tokens.issueGuestToken(r)
+    return {
+      caseId: id,
+      guestUrl: url.origin + '/g/' + encodeURIComponent(grant.token) + '/' + encodeURIComponent(id),
+      expiresAt: grant.expiresAt,
+    }
+  }
+  app.post('/api/pilot/cases', async (c) => {
+    const body = z
+      .strictObject({ reservationId: z.string().min(1).max(150), language: z.enum(['de', 'en']) })
+      .safeParse(await c.req.json().catch(() => null))
+    if (!body.success) return c.body(null, 400)
+    const r = directory.getReservation(asId<ReservationId>(body.data.reservationId)),
+      unit = r && directory.getUnit(r.unitId)
+    if (!r || !unit || r.status === 'cancelled') return c.body(null, 404)
+    const requestId = c.req.header('idempotency-key')
+    if (requestId && !z.uuid().safeParse(requestId).success) return c.body(null, 400)
+    const id = await store.openCase({
+      reservationId: r.id,
+      unitId: unit.id,
+      buildingId: unit.buildingId,
+      language: body.data.language,
+      requestId,
+    })
+    return c.json(invite(id, r.id), 201)
+  })
+  app.post('/api/pilot/cases/:id/invite', (c) => {
+    const cs = store.engine.world().cases[asId<CaseId>(c.req.param('id'))]
+    return cs ? c.json(invite(cs.id, cs.reservationId)) : c.body(null, 404)
+  })
+  function staffJob(t: TicketState) {
+    return {
+      id: t.id,
+      title: t.title,
+      team: t.team,
+      status: t.status,
+      externalId: t.externalId,
+      eta: t.window?.from,
+      ticketSource: ticketSource(t),
+    }
+  }
+  app.get('/api/pilot/cases/:id', (c) => {
+    const w = store.engine.world(),
+      cs = w.cases[asId<CaseId>(c.req.param('id'))]
+    if (!cs) return c.body(null, 404)
+    return c.json({
+      ...deskRow(cs),
+      partnerJobs: partnerJobs(cs.reservationId, cs.language.startsWith('de') ? 'de' : 'en'),
+      transcript: cs.transcript.map((m) => ({ id: m.id, from: m.from, text: m.text })),
+      media: cs.media
+        .filter((m) => m.origin === 'guest')
+        .map((m) => ({
+          id: m.mediaId,
+          kind: m.kind,
+          url: '/api/pilot/cases/' + cs.id + '/media/' + m.mediaId,
+        })),
+      jobs: cs.ticketIds
+        .map((id) => w.tickets[id])
+        .filter(Boolean)
+        .map(staffJob),
+      questions: cs.questionIds
+        .map((id) => w.questions[id])
+        .filter((q) => q?.status === 'open')
+        .map((q) => ({ id: q.id, text: q.text })),
+    })
+  })
+  app.use('/api/g/:token/cases/:caseId/*', async (c, next) => {
+    const g = store.tokens.verifyGuestToken(c.req.param('token')!)
+    if (!g) return c.body(null, 401)
+    const cs = store.engine.world().cases[asId<CaseId>(c.req.param('caseId')!)]
+    if (!cs || cs.reservationId !== g.reservationId) return c.body(null, 404)
+    c.set('guestCase', cs)
+    await next()
+  })
+  app.get('/api/g/:token/cases/:caseId/pilot', (c) => c.json(guestView(c.get('guestCase').id)))
+  for (const action of ['resolution', 'plan-confirm'] as const)
+    app.post('/api/g/:token/cases/:caseId/' + action, bodyLimit({ maxSize: 2048 }), async (c) => {
+      const cs = c.get('guestCase'),
+        raw = await c.req.json().catch(() => null)
+      if (action === 'resolution') {
+        const b = z.strictObject({ worked: z.boolean() }).safeParse(raw)
+        if (!b.success) return c.body(null, 400)
+        await cases.resolution(cs.id, cs.reservationId, b.data.worked)
+      } else {
+        const b = z
+          .strictObject({ id: z.string().min(1).max(150), version: z.number().int().positive() })
+          .safeParse(raw)
+        if (!b.success) return c.body(null, 400)
+        await cases.confirmPlan(cs.id, cs.reservationId, asId<PlanId>(b.data.id), b.data.version)
+      }
+      return c.json(guestView(cs.id))
+    })
+  app.route('/', createPilotInspectionRoutes({ store, origin: url.origin, rateLimiter }))
+  app.route(
+    '/',
+    createPilotMediaRoutes({
+      store,
+      media,
+      validator: createUploadValidator({ maxUploadBytes: 16 * 1024 * 1024 }),
+      origin: url.origin,
+      rateLimiter,
+    }),
+  )
+  app.route(
+    '/',
+    createGuestReplyRoutes({ ...voiceDeps, logger, config: { gradium: config.speech } }, redactor, guestView),
+  )
+  app.route(
+    '/',
+    createVoiceCallRoutes(voiceDeps, redactor, {
+      speech: config.speech,
+      logger,
+      ice: config.ice,
+      origin: url.origin,
+    }),
+  )
+  return { app, store, bridge, reference, guestView }
+}

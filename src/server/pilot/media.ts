@@ -1,0 +1,224 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { crc32 } from 'node:zlib'
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { asId, type CaseId, type MediaId } from '../../core/contracts/ids'
+import type { MediaStore } from '../../core/contracts/ports'
+import type { RateLimiter, UploadValidator } from '../../core/contracts/security'
+import type { PilotStore } from './store'
+
+const run = promisify(execFile)
+const photoLimit = 8 * 1024 * 1024
+const clipLimit = 16 * 1024 * 1024
+const photos = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const clips = new Set(['video/mp4', 'video/webm'])
+const pixels = (w: number, h: number) => w > 0 && h > 0 && w * h <= 50_000_000
+
+class InvalidMedia extends Error {
+  constructor(readonly status: 400 | 408 | 409 | 413 | 415 | 429 | 503) { super('Media request rejected') }
+}
+
+async function readBody(request: Request, cap: number, signal: AbortSignal) {
+  const size = request.headers.get('content-length')
+  if (size !== null && (!/^\d+$/.test(size) || Number(size) > cap)) throw new InvalidMedia(413)
+  const reader = request.body?.getReader()
+  if (!reader) throw new InvalidMedia(400)
+  const buffer = Buffer.allocUnsafe(size === null ? cap : Number(size))
+  let length = 0
+  const cancel = () => { void reader.cancel().catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    while (!signal.aborted) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      const end = length + chunk.value.length
+      if (end > cap) { cancel(); throw new InvalidMedia(413) }
+      if (end > buffer.length) { cancel(); throw new InvalidMedia(400) }
+      buffer.set(chunk.value, length)
+      length = end
+    }
+    if (signal.aborted) throw new InvalidMedia(408)
+    if (!length || (size !== null && Number(size) !== length)) throw new InvalidMedia(400)
+    return buffer.subarray(0, length)
+  } finally { signal.removeEventListener('abort', cancel); reader.releaseLock() }
+}
+
+// The shared validator identifies magic bytes. Require an actual image structure before recording evidence.
+function validPhoto(b: Buffer, mime: string) {
+  if (mime === 'image/png') {
+    if (b.length < 45 || b.readUInt32BE(8) !== 13 || b.toString('ascii',12,16) !== 'IHDR' ||
+      !pixels(b.readUInt32BE(16),b.readUInt32BE(20))) return false
+    let data = false
+    for (let pos = 8; pos + 12 <= b.length;) {
+      const length = b.readUInt32BE(pos), end = pos + 8 + length
+      if (end + 4 > b.length || crc32(b.subarray(pos + 4, end)) !== b.readUInt32BE(end)) return false
+      const type = b.toString('ascii',pos+4,pos+8)
+      if (type === 'IDAT' && length) data = true
+      if (type === 'IEND') return data && !length && end + 4 === b.length
+      pos = end + 4
+    }
+  } else if (mime === 'image/jpeg') {
+    if (b.length < 12 || b.readUInt16BE(b.length - 2) !== 0xffd9) return false
+    let frame = false
+    for (let pos = 2; pos + 4 <= b.length;) {
+      if (b[pos++] !== 0xff) return false
+      while (b[pos] === 0xff) pos++
+      const marker = b[pos++]
+      if (pos + 2 > b.length) return false
+      const len = b.readUInt16BE(pos)
+      if (len < 2 || pos + len > b.length) return false
+      if (marker >= 0xc0 && marker <= 0xc3 && len >= 8) frame = pixels(b.readUInt16BE(pos+3), b.readUInt16BE(pos+5))
+      if (marker === 0xda) return frame && pos + len < b.length - 2
+      pos += len
+    }
+  } else if (mime === 'image/webp') {
+    if (b.length < 24 || b.readUInt32LE(4) !== b.length - 8) return false
+    for (let pos = 12; pos + 8 <= b.length;) {
+      const tag = b.toString('ascii',pos,pos+4), n = b.readUInt32LE(pos + 4), start = pos + 8
+      if (start + n > b.length || tag === 'ANIM' || tag === 'ANMF') return false
+      if (tag === 'VP8 ' && n > 10 && b.toString('hex',start+3,start+6) === '9d012a')
+        return pixels(b.readUInt16LE(start+6) & 0x3fff, b.readUInt16LE(start+8) & 0x3fff)
+      if (tag === 'VP8L' && n > 5 && b[start] === 0x2f) {
+        const dims = b.readUInt32LE(start+1)
+        return pixels((dims & 0x3fff)+1, ((dims >>> 14) & 0x3fff)+1)
+      }
+      pos = start + n + (n % 2)
+    }
+  }
+  return false
+}
+
+type ProbeResult = {
+  streams?: { index: number; codec_type: string; codec_name: string; width?: number; height?: number }[]
+  packets?: { stream_index: number; pts_time?: string; duration_time?: string }[]
+  format?: { duration?: string }
+}
+async function clipDuration(bytes: Buffer, mime: string, signal: AbortSignal) {
+  const dir = await mkdtemp(join(tmpdir(), 'arbio-clip-'))
+  try {
+    const path = join(dir, 'capture')
+    await writeFile(path, bytes, { mode: 0o600, signal })
+    const mp4 = mime === 'video/mp4'
+    const { stdout } = await run('ffprobe', ['-v','error','-protocol_whitelist','file','-f',mp4 ? 'mov' : 'matroska',
+      ...(mp4 ? ['-enable_drefs','0','-use_absolute_path','0'] : []), '-show_entries',
+      'stream=index,codec_type,codec_name,width,height:packet=stream_index,pts_time,duration_time:format=duration', '-of','json', '-i',path],
+    { timeout: 5_000, maxBuffer: 2 * 1024 * 1024, killSignal: 'SIGKILL', signal, env: { PATH: process.env.PATH, LC_ALL: 'C' } })
+    const { streams = [], packets = [], format } = JSON.parse(stdout) as ProbeResult
+    const video = streams.filter(s => s.codec_type === 'video')
+    if (video.length !== 1 || !['h264','hevc','vp8','vp9','av1'].includes(video[0].codec_name) ||
+        !pixels(video[0].width ?? 0, video[0].height ?? 0) || streams.some(s => !['video','audio'].includes(s.codec_type)) ||
+        streams.length > 2 || !packets.some(p => p.stream_index === video[0].index)) throw new InvalidMedia(415)
+    let first = Infinity, last = -Infinity
+    for (const p of packets) {
+      const pts = Number(p.pts_time), duration = Number(p.duration_time ?? 0)
+      if (!Number.isFinite(pts) || !Number.isFinite(duration) || duration < 0) throw new InvalidMedia(415)
+      first = Math.min(first, pts)
+      last = Math.max(last, pts + duration)
+    }
+    // MediaRecorder WebM often omits its declared duration. Packet timestamps cover both narration and images.
+    const duration = Math.max(Number(format?.duration ?? 0), last - first)
+    if (!Number.isFinite(duration) || duration <= 0 || duration > 30) throw new InvalidMedia(415)
+    return duration
+  } catch (error) {
+    if (signal.aborted) throw new InvalidMedia(408)
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') throw new InvalidMedia(503)
+    throw new InvalidMedia(415)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+}
+
+function rangeFor(header: string, size: number) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header)
+  if (!match || (!match[1] && !match[2])) return
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))
+  const end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1
+  if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < size && start <= end) return { start, end }
+}
+
+export function createPilotMediaRoutes(deps: { store: PilotStore; media: MediaStore; rateLimiter: RateLimiter; validator: UploadValidator; origin: string }) {
+  const router = new Hono()
+  const origin = new URL(deps.origin)
+  if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname)))
+    throw new Error('Case evidence requires HTTPS or loopback HTTP')
+  const writePath = '/api/g/:token/cases/:caseId/pilot/media'
+  const readPath = '/api/pilot/cases/:caseId/media/:id'
+  let active = 0
+  for (const path of [writePath, readPath]) router.use(path, async (ctx, next) => {
+    ctx.header('Cache-Control','private, no-store')
+    ctx.header('X-Content-Type-Options','nosniff')
+    ctx.header('Referrer-Policy','no-referrer')
+    ctx.header('Cross-Origin-Resource-Policy','same-origin')
+    ctx.header('Content-Security-Policy',"default-src 'none'; sandbox")
+    const incoming = ctx.req.header('origin')
+    if (ctx.req.header('sec-fetch-site') === 'cross-site' || (incoming !== undefined && incoming !== origin.origin) ||
+      (ctx.req.method === 'POST' && incoming !== origin.origin)) return ctx.body(null,403)
+    await next()
+  })
+  router.post(writePath, async ctx => {
+    const access = deps.store.tokens.verifyGuestToken(ctx.req.param('token'))
+    if (!access) return ctx.body(null,401)
+    const caseId = asId<CaseId>(ctx.req.param('caseId'))
+    if (deps.store.engine.world().cases[caseId]?.reservationId !== access.reservationId) return ctx.body(null,404)
+    if (!deps.rateLimiter.take('pilot-upload:' + access.reservationId).ok || active >= 4) return ctx.body(null,429)
+    const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
+    if (!photos.has(mime) && !clips.has(mime)) return ctx.body(null,415)
+    const kind = photos.has(mime) ? 'photo' : 'video'
+    const signal = AbortSignal.any([ctx.req.raw.signal, AbortSignal.timeout(45_000)])
+    let staged: MediaId | undefined
+    active++
+    try {
+      const bytes = await readBody(ctx.req.raw, kind === 'photo' ? photoLimit : clipLimit, signal)
+      const checked = deps.validator.validate({ bytes, declaredMime: mime, kind })
+      if (!checked.ok || checked.mime !== mime) throw new InvalidMedia(!checked.ok && checked.reason === 'too_large' ? 413 : 415)
+      if (kind === 'photo' && !validPhoto(bytes, mime)) throw new InvalidMedia(415)
+      const durationSeconds = kind === 'video' ? await clipDuration(bytes, mime, signal) : undefined
+      if (signal.aborted) throw new InvalidMedia(408)
+      const meta = await deps.media.put({ bytes, caseId, mime, kind, origin: 'guest', capturedLive: false, durationSeconds })
+      staged = meta.id
+      const records = await deps.store.transact(world => {
+        if (signal.aborted) throw new InvalidMedia(408)
+        if (!deps.store.tokens.verifyGuestToken(ctx.req.param('token'))) throw new InvalidMedia(409)
+        const c = world.cases[caseId]
+        if (c?.reservationId !== access.reservationId) throw new InvalidMedia(409)
+        if (c.media.length >= 64) throw new InvalidMedia(429)
+        return [{ actor: { kind: 'guest', reservationId: access.reservationId }, payload: { type: 'guest.media_received',
+          caseId, mediaId: meta.id, kind, origin: 'guest', mime, bytes: meta.bytes, sha256: meta.sha256, capturedLive: false, durationSeconds } }]
+      }, 'pilot-media/' + caseId + '/' + meta.sha256)
+      const receipt = records[0]?.payload
+      if (receipt?.type !== 'guest.media_received' || receipt.caseId !== caseId || receipt.sha256 !== meta.sha256) throw new InvalidMedia(409)
+      if (receipt.mediaId === staged) staged = undefined
+      return ctx.json({ mediaId: receipt.mediaId, kind: receipt.kind, mime: receipt.mime },201)
+    } catch (error) { return ctx.body(null,error instanceof InvalidMedia ? error.status : 503) }
+    finally { try { if (staged) await deps.media.delete(staged) } finally { active-- } }
+  })
+  router.get(readPath, async ctx => {
+    const staff = deps.store.tokens.verifyStaffSession(getCookie(ctx,'arbio_staff') ?? '')
+    if (!staff) return ctx.body(null,401)
+    if (!deps.rateLimiter.take('pilot-media-read:' + staff.staffId).ok) return ctx.body(null,429)
+    const caseId = asId<CaseId>(ctx.req.param('caseId')), id = asId<MediaId>(ctx.req.param('id'))
+    const receipt = deps.store.engine.eventsOfCase(caseId).find(e => e.payload.type === 'guest.media_received' && e.payload.mediaId === id)?.payload
+    if (!receipt || receipt.type !== 'guest.media_received' || receipt.caseId !== caseId || receipt.origin !== 'guest') return ctx.body(null,404)
+    const meta = await deps.media.getMeta(id)
+    if (!meta || meta.id !== id || meta.caseId !== caseId || meta.kind !== receipt.kind || meta.origin !== 'guest' || meta.sha256 !== receipt.sha256 || meta.mime !== receipt.mime ||
+      (!photos.has(meta.mime) && !clips.has(meta.mime))) return ctx.body(null,404)
+    const range = ctx.req.header('range')
+    const part = range ? rangeFor(range, meta.bytes) : undefined
+    ctx.header('Accept-Ranges','bytes')
+    if (range && !part) { ctx.header('Content-Range','bytes */' + meta.bytes); return ctx.body(null,416) }
+    if (part) ctx.header('Content-Range','bytes ' + part.start + '-' + part.end + '/' + meta.bytes)
+    ctx.header('Content-Type',meta.mime)
+    ctx.header('Content-Length',String(part ? part.end - part.start + 1 : meta.bytes))
+    const status = part ? 206 : 200
+    if (ctx.req.raw.method === 'HEAD') return ctx.body(null,status)
+    const content = await deps.media.read(id)
+    if (!content || createHash('sha256').update(content).digest('hex') !== meta.sha256)
+      return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
+    return ctx.body(Uint8Array.from(part ? content.subarray(part.start,part.end+1) : content),status)
+  })
+  router.onError((_error, ctx) => ctx.body(null,503))
+  return router
+}

@@ -1,0 +1,343 @@
+import type { CaseId, PlanId, ReservationId } from '../../core/contracts/ids'
+import { isoTime } from '../../core/contracts/ids'
+import type { NewEvent, TicketCreated } from '../../core/contracts/events'
+import type { Directory } from '../../core/contracts/reference'
+import type { CaseState, WorldState } from '../../core/contracts/state'
+import type { Redactor } from '../../core/contracts/security'
+import { callLifecycle } from '../voice-handover/coordinator'
+import { latestReview } from '../voice-handover/proposal'
+import type { PilotStore } from './store'
+import type { createPilotIntelligence, PilotAssessment } from './intelligence'
+
+const bot = { kind: 'agent', component: 'decision' } as const
+const guest = (c: CaseState) => ({ kind: 'guest', reservationId: c.reservationId }) as const
+export class PilotConflict extends Error {}
+export function shortHeadline(c: CaseState) {
+  return (
+    c.guestSummary.at(-1) ??
+    c.transcript.find((m) => m.from === 'guest')?.text ??
+    (c.language.startsWith('de') ? 'Neue Gastmeldung' : 'New guest case')
+  ).slice(0, 140)
+}
+export function createPilotCases(
+  store: PilotStore,
+  directory: Directory,
+  redactor: Redactor,
+  intelligence: ReturnType<typeof createPilotIntelligence>,
+) {
+  const message = (
+    c: CaseState,
+    text: string,
+    kind: 'info' | 'status' | 'check' | 'instruction' | 'question' | 'holding' = 'info',
+  ): NewEvent => ({
+    actor: bot,
+    payload: { type: 'agent.message_sent', caseId: c.id, messageId: store.ids.next('message'), kind, text },
+  })
+  const now = () => isoTime(store.clock.now())
+  const event = (c: CaseState, a: PilotAssessment): NewEvent[] => {
+    const id = c.id
+    const model = {
+      provider: a.source,
+      model: a.source === 'gemini' ? 'bounded-selection' : 'pilot-playbook',
+    }
+    const result: NewEvent[] = [
+      {
+        actor: bot,
+        payload: {
+          type: 'case.classified',
+          caseId: id,
+          playbookId: a.kind,
+          category: a.kind,
+          confidence: 1,
+          model,
+        },
+      },
+      {
+        actor: bot,
+        payload: {
+          type: 'facts.asserted',
+          caseId: id,
+          source: 'perception',
+          tone: a.tone,
+          assertions: [],
+          model,
+        },
+      },
+      message(
+        c,
+        a.reply,
+        a.action === 'handover'
+          ? 'holding'
+          : a.action === 'instruct_guest'
+            ? 'instruction'
+            : a.action === 'check_resolution'
+              ? 'check'
+              : 'question',
+      ),
+    ]
+    if (a.escalation)
+      result.push({
+        actor: bot,
+        payload: {
+          type: 'case.handed_over',
+          caseId: id,
+          reason: a.escalation,
+          summary: [
+            ...c.transcript
+              .filter((t) => t.from === 'guest')
+              .slice(-2)
+              .map((t) => t.text),
+            a.staffTip,
+          ],
+        },
+      })
+    if (a.stepId && a.action === 'instruct_guest')
+      result.push({
+        actor: bot,
+        payload: {
+          type: 'self_help.attempted',
+          caseId: id,
+          stepId: a.stepId,
+          attempt: c.selfHelp.filter((s) => s.stepId === a.stepId).length + 1,
+          via: 'chat',
+        },
+      })
+    if (a.action === 'check_resolution')
+      result.push({ actor: bot, payload: { type: 'resolution.check_sent', caseId: id, ticketIds: [] } })
+    if (a.action === 'propose_plan' && a.plan && !c.ticketIds.length && c.plan?.status !== 'proposed')
+      result.push({
+        actor: bot,
+        payload: {
+          type: 'plan.proposed',
+          caseId: id,
+          planId: store.ids.next('plan'),
+          version: (c.plan?.version ?? 0) + 1,
+          understanding: [a.reply],
+          steps: [{ id: a.plan.team, label: a.plan.title, kind: 'dispatch', workRuleId: a.plan.team }],
+          asks: [],
+          basedOnFacts: [],
+          findingMediaIds: c.media.map((m) => m.mediaId),
+        },
+      })
+    return result
+  }
+  const engine = {
+    ...store.engine,
+    async submit(events: NewEvent[]) {
+      const first = events.find((e) => e.payload.type === 'guest.message_received')
+      if (
+        first?.payload.type !== 'guest.message_received' ||
+        events.some((e) => e.payload.type === 'case.handed_over')
+      )
+        return store.engine.submit(events)
+      const p = first.payload,
+        c = store.engine.world().cases[p.caseId]
+      if (!c) throw new PilotConflict()
+      const ledger = store.engine.eventsOfCase(c.id)
+      if (
+        c.owner.kind === 'staff' ||
+        callLifecycle(ledger).phase !== 'assistant' ||
+        latestReview(ledger)?.status === 'review' ||
+        c.status === 'resolved'
+      )
+        return store.engine.submit(events)
+      const assessment = await intelligence.assess(c, redactor.forReservation(c.reservationId)(p.text))
+      return store.transact((w) => {
+        const current = w.cases[c.id]
+        if (!current || current.status === 'resolved') throw new PilotConflict()
+        const history = store.engine.eventsOfCase(c.id)
+        if (
+          current.owner.kind === 'staff' ||
+          callLifecycle(history).phase !== 'assistant' ||
+          latestReview(history)?.status === 'review'
+        )
+          return events
+        return [...events, ...event(current, assessment)]
+      }, 'pilot.turn/' + p.messageId)
+    },
+  }
+  function canConfirm(c: CaseState, w: WorldState) {
+    if (
+      c.status === 'resolved' ||
+      c.owner.kind !== 'agent' ||
+      callLifecycle(store.engine.eventsOfCase(c.id)).phase !== 'assistant'
+    )
+      return false
+    const jobs = c.ticketIds.map((id) => w.tickets[id]).filter((t) => t && t.status !== 'closed')
+    return jobs.length
+      ? jobs.every((t) => t.status === 'done_unconfirmed')
+      : c.plan?.status !== 'proposed' && Boolean(c.selfHelp.length || c.resolution.checkSentAt)
+  }
+  async function confirmPlan(id: CaseId, reservationId: ReservationId, planId: PlanId, version: number) {
+    return store.transact(
+      (w) => {
+        const c = w.cases[id],
+          plan = c?.plan
+        if (
+          !c ||
+          c.reservationId !== reservationId ||
+          !plan ||
+          plan.planId !== planId ||
+          plan.version !== version
+        )
+          throw new PilotConflict()
+        if (plan.status === 'confirmed') return []
+        if (
+          plan.status !== 'proposed' ||
+          c.status === 'resolved' ||
+          c.owner.kind !== 'agent' ||
+          callLifecycle(store.engine.eventsOfCase(id)).phase !== 'assistant'
+        )
+          throw new PilotConflict()
+        const step = plan.steps[0],
+          team = step?.workRuleId
+        if (team !== 'maintenance' && team !== 'cleaning') throw new PilotConflict()
+        const entry: TicketCreated = {
+          type: 'ticket.created',
+          caseIds: [id],
+          ticketId: store.ids.next('ticket'),
+          scope: { level: 'unit', unitId: c.unitId, buildingId: c.buildingId },
+          team,
+          category: c.category ?? 'maintenance',
+          title: step.label,
+          guestLabel: step.label,
+          priority: 'normal',
+          needsAccess: true,
+          dueBy: directory.nextCheckIn(c.unitId, now())?.checkIn,
+          dedupeKey: 'pilot-plan/' + planId,
+          derivedFrom: { playbookId: 'pilot_guest_plan', playbookVersion: 1, workRuleId: planId },
+          brief: {
+            problem: [step.label],
+            tried: c.selfHelp.map((s) => ({
+              step: s.stepId,
+              outcome: s.worked === false ? 'did_not_work' : 'unclear',
+            })),
+            equipment: [],
+            missingEquipment: [],
+            evidence: c.media.map((m) => ({ mediaId: m.mediaId, label: m.kind })),
+            access: { mode: 'unknown' },
+            likelyParts: [],
+          },
+        }
+        return [
+          { actor: guest(c), payload: { type: 'plan.confirmed', caseId: id, planId, version, answers: {} } },
+          {
+            actor: guest(c),
+            payload: {
+              type: 'facts.asserted',
+              caseId: id,
+              source: 'plan_confirmation',
+              assertions: [
+                { key: 'pilot.confirmed_work', value: team, provenance: 'guest_confirmed', at: now() },
+              ],
+            },
+          },
+          { actor: { kind: 'agent', component: 'reconciler' }, payload: entry },
+          message(
+            c,
+            c.language.startsWith('de')
+              ? 'Danke, du hast den Auftrag freigegeben. Hier erscheint die Rückmeldung des Teams.'
+              : 'Thank you for confirming. The team’s update will appear here.',
+            'status',
+          ),
+        ]
+      },
+      'pilot.plan/' + id + '/' + planId + '/' + version,
+    )
+  }
+  async function resolution(id: CaseId, reservationId: ReservationId, worked: boolean) {
+    return store.transact((w) => {
+      const c = w.cases[id]
+      if (!c || c.reservationId !== reservationId) throw new PilotConflict()
+      if (worked && c.status === 'resolved') return []
+      if (!canConfirm(c, w)) throw new PilotConflict()
+      const events: NewEvent[] = [
+        { actor: guest(c), payload: { type: 'resolution.reported', caseId: id, worked } },
+      ]
+      const recorded = c.selfHelp.at(-1)
+      if (recorded && recorded.worked === undefined)
+        events.push({
+          actor: guest(c),
+          payload: {
+            type: 'self_help.result',
+            caseId: id,
+            stepId: recorded.stepId,
+            worked,
+            via: 'guest_report',
+          },
+        })
+      if (worked) {
+        for (const ticketId of c.ticketIds)
+          if (w.tickets[ticketId]?.status === 'done_unconfirmed')
+            events.push({
+              actor: guest(c),
+              payload: { type: 'ticket.closed', ticketId, reason: 'guest_confirmed' },
+            })
+        events.push(
+          message(
+            c,
+            c.language.startsWith('de')
+              ? 'Danke für die Bestätigung. Dein Anliegen ist erledigt.'
+              : 'Thank you for confirming the fix. Your case is resolved.',
+            'status',
+          ),
+          { actor: guest(c), payload: { type: 'case.resolved', caseId: id, confirmedBy: 'guest' } },
+        )
+      } else {
+        const open = c.ticketIds.filter((t) => w.tickets[t]?.status === 'done_unconfirmed')
+        for (const ticketId of open)
+          events.push({
+            actor: guest(c),
+            payload: { type: 'ticket.reopened', ticketId, reason: 'guest_reported_again' },
+          })
+        const de = c.language.startsWith('de')
+        if (open.length || !['tap', 'wifi', 'hot_water', 'cleanliness'].includes(c.playbookId ?? '')) {
+          events.push(
+            {
+              actor: bot,
+              payload: {
+                type: 'case.handed_over',
+                caseId: id,
+                reason: 'repeat_contact',
+                summary: [shortHeadline(c)],
+              },
+            },
+            message(
+              c,
+              de
+                ? 'Danke für die Rückmeldung. Ich hole das Team dazu.'
+                : 'Thank you for letting us know. I’ve requested the team’s help.',
+              'holding',
+            ),
+          )
+        } else {
+          const team = c.playbookId === 'cleanliness' ? 'cleaning' : 'maintenance'
+          const title =
+            team === 'cleaning'
+              ? de
+                ? 'Reinigung anfragen'
+                : 'Request cleaning'
+              : de
+                ? 'Haustechnik anfragen'
+                : 'Request maintenance'
+          events.push(
+            ...event(c, {
+              kind: c.playbookId as 'tap' | 'wifi' | 'hot_water' | 'cleanliness',
+              source: 'local',
+              tone: 'calm',
+              action: 'propose_plan',
+              escalation: null,
+              reply: de
+                ? 'Der Versuch hat nicht geholfen. Soll ich das zuständige Team beauftragen?'
+                : 'That did not resolve it. Shall I request help from the team?',
+              staffTip: '',
+              plan: { team, title },
+            }),
+          )
+        }
+      }
+      return events
+    })
+  }
+  return { engine, canConfirm, confirmPlan, resolution }
+}

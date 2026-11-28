@@ -1,0 +1,40 @@
+import { z } from 'zod'
+import type { ExternalTicket, TicketSystem } from '../../core/contracts/ports'
+
+export const opaqueExternalId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
+export type PilotTicketPatch = Partial<Omit<ExternalTicket, 'dueBy' | 'unitId'>> & {
+  dueBy?: ExternalTicket['dueBy'] | null; unitId?: string | null
+}
+type CommandKey = { idempotencyKey: string }
+/** Receiver must persist this key atomically with the effect and return the original result on retry. */
+export interface PilotTicketConnector {
+  name: TicketSystem['name']
+  create(ticket: ExternalTicket, command: CommandKey): ReturnType<TicketSystem['create']>
+  update(id: string, patch: PilotTicketPatch, command: CommandKey): ReturnType<TicketSystem['update']>
+  close(id: string, reason: string, command: CommandKey): ReturnType<TicketSystem['close']>
+}
+
+/** Operator-configured integration endpoint implementing our transport contract. No default Arbio endpoint. */
+export function createHttpPilotTicketConnector({ endpoint, token, fetch: send = fetch }: {
+  endpoint: string; token: string; fetch?: typeof fetch
+}): PilotTicketConnector {
+  const url = new URL(endpoint)
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !token.trim()) {
+    throw new Error('Ticket connector requires an HTTPS endpoint and a separate credential')
+  }
+  async function call(message: object, command: CommandKey, expectsReference = false) {
+    try {
+      const result = await send(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'idempotency-key': command.idempotencyKey },
+        body: JSON.stringify(message) })
+      if (!result.ok) { await result.body?.cancel(); throw new Error() }
+      if (expectsReference) return z.strictObject({ externalId: opaqueExternalId }).parse(await result.json())
+      await result.body?.cancel()
+    } catch { throw new Error('Ticket integration did not acknowledge the command') }
+  }
+  return { name: 'pilot-external',
+    create: async (ticket, key) => (await call({ operation: 'create', ticket }, key, true))!,
+    update: async (externalId, patch, key) => { await call({ operation: 'update', externalId, patch }, key) },
+    close: async (externalId, reason, key) => { await call({ operation: 'close', externalId, reason }, key) },
+  }
+}

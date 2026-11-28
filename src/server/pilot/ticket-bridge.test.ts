@@ -1,0 +1,190 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import type { EventPayload, NewEvent } from '../../core/contracts/events'
+import { asId, isoTime, type ReservationId, type StaffId, type UnitId, type BuildingId } from '../../core/contracts/ids'
+import type { ExternalTicket } from '../../core/contracts/ports'
+import type { PilotStore } from './store'
+import { openPilotStore } from './store'
+import { createHttpPilotTicketConnector, createPilotTicketBridge } from './ticket-bridge'
+import { reviewRecord } from '../voice-handover/proposal'
+
+const directory = { listContractors: () => [] }
+const cleanup: (() => void)[] = []
+afterEach(() => { while (cleanup.length) cleanup.pop()!() })
+function database(file = ':memory:', time = () => new Date('2026-11-28T12:00:00Z')) {
+  const s = openPilotStore(file, { clock: { now: time } })
+  cleanup.push(s.close)
+  return s
+}
+async function add(s: PilotStore, approval: 'guest' | 'staff' | 'none' | 'wrong-team' = 'guest', evidence?: { text: string; unit: string; building: string }) {
+  const reservationId = asId<ReservationId>('stay-private')
+  const staffId = asId<StaffId>('staff-private')
+  const unitId = asId<UnitId>(evidence?.unit ?? 'UNIT-private')
+  const buildingId = asId<BuildingId>(evidence?.building ?? 'BLDG-private')
+  const caseId = await s.openCase({ reservationId, unitId, buildingId, language: 'en' })
+  const planId = s.ids.next('plan'), ticketId = s.ids.next('ticket')
+  const bot = { kind: 'agent', component: 'reconciler' } as const
+  const batch: NewEvent[] = []
+  const event = (p: EventPayload): NewEvent => ({ actor: bot, payload: p })
+  if (evidence) batch.push({ actor: { kind: 'guest', reservationId }, payload: { type: 'guest.message_received',
+    caseId, messageId: s.ids.next('message'), text: evidence.text, via:'chat', mediaIds:[] } })
+  if (approval === 'staff') {
+    const review = { callId: 'call-test', revision: 'revision', status: 'review' as const, staffId, steps: [
+      { utterance: 'staff-message', evidence: 'Send maintenance.', action: { kind: 'task' as const, task: 'maintenance' as const } }] }
+    batch.push(reviewRecord(caseId, review, 'review', isoTime(s.clock.now())), reviewRecord(caseId, review, 'approved', isoTime(s.clock.now())))
+  } else {
+    batch.push(event({ type: 'plan.proposed', caseId, planId, version: 1, understanding: [], steps: [
+      { id: 'step', label: 'inspect', kind: 'dispatch', workRuleId: approval === 'wrong-team' ? 'cleaning' : 'maintenance' }],
+      basedOnFacts: [], asks: [], findingMediaIds: [] }))
+    if (approval !== 'none') batch.push({ actor: { kind: 'guest', reservationId }, payload: { type: 'plan.confirmed', caseId, planId, version: 1, answers: {} } })
+  }
+  batch.push(event({ type: 'ticket.created', ticketId, caseIds: [caseId], scope: { level: 'unit', unitId, buildingId }, category: 'tap',
+    team: 'maintenance', title: 'private Jane', guestLabel: 'private Jane', priority: 'normal', needsAccess: true,
+    brief: { problem: ['private Jane GPS 52.25 13.26'], tried: [], equipment: [], missingEquipment: [],
+      evidence: [], access: { mode: 'entry_consented' }, likelyParts: ['private'] },
+    dedupeKey: 'confirmed-' + planId, derivedFrom: { playbookId: approval === 'staff' ? 'staff_voice_follow_up' : 'pilot_guest_plan',
+      playbookVersion: 1, workRuleId: approval === 'staff' ? 'maintenance/staff-message' : planId } }))
+  await s.engine.submit(batch)
+  return { ticketId, caseId, reservationId }
+}
+
+describe('external ticket bridge', () => {
+  it('simulates a genuine timed receipt, persists across restarts, and waits for explicit guest confirmation', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pilot-ticket-'))
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+    const now = new Date('2026-11-28T12:00:00Z')
+    const db = join(dir, 'pilot.sqlite')
+    let s = database(db, () => now)
+    const { ticketId, caseId, reservationId } = await add(s)
+    const b = createPilotTicketBridge({ store: s, directory })
+    await Promise.all([b.sync(), b.sync()])
+    const scheduled = s.engine.world().tickets[ticketId]
+    expect(scheduled).toMatchObject({ status: 'scheduled', window: { from: '2026-11-28T12:20:00.000Z' } })
+    expect(scheduled.externalId).toMatch(/^SIM-/)
+    expect(s.engine.world().cases[caseId].transcript.at(-1)?.text).toContain('about 20 min')
+    s.close()
+    s = database(db, () => now)
+    const restored = createPilotTicketBridge({ store: s, directory })
+    now.setUTCMinutes(19, 59, 999)
+    await restored.sync()
+    expect(s.engine.world().tickets[ticketId].status).toBe('scheduled')
+    now.setUTCMinutes(20, 0, 0)
+    await restored.sync()
+    const seq = s.engine.world().seq
+    await restored.sync()
+    expect(s.engine.world().seq).toBe(seq)
+    expect(s.engine.world().tickets[ticketId]).toMatchObject({ externalId: scheduled.externalId, status: 'done_unconfirmed' })
+    expect(s.engine.world().cases[caseId].transcript.at(-1)?.text).toContain('resolved for you')
+    await s.engine.submit([{ actor: { kind: 'guest', reservationId }, payload: { type: 'ticket.closed', ticketId, reason: 'guest_confirmed' } }])
+    await restored.sync()
+    expect(s.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'ticket.external_synced').map(e => e.payload.type === 'ticket.external_synced' && e.payload.operation)).toEqual(['create', 'close'])
+  })
+
+  it('retries the same external command after a lost acknowledgement and accepts only real scoped receipts', async () => {
+    const s = database()
+    const { caseId, ticketId } = await add(s)
+    const unapproved = await add(s, 'none')
+    const wrongTeam = await add(s, 'wrong-team')
+    const remote = new Map<string,string>()
+    let lose = true
+    const create = vi.fn(async (_ticket: ExternalTicket, { idempotencyKey }: { idempotencyKey: string }) => {
+      remote.set(idempotencyKey, 'EXT-192')
+      if (lose) { lose = false; throw Error('remote persisted but reply lost') }
+      return { externalId: remote.get(idempotencyKey)! }
+    })
+    const connector = { name: 'test', create, update: vi.fn(async (_id: string, _patch: unknown) => {}), close: vi.fn(async () => {}) }
+    const b = createPilotTicketBridge({ store: s, directory, mode: 'external', connector })
+    await expect(b.sync()).rejects.toThrow('retry')
+    await s.engine.submit([{ actor:{kind:'system',component:'test'}, payload:{type:'ticket.updated',ticketId,changes:{priority:'high',dueBy:null},reason:'changed deadline'} }])
+    await b.sync()
+    await b.sync()
+    expect(remote.size).toBe(1)
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create.mock.calls[0]).toEqual(create.mock.calls[1])
+    expect(connector.update.mock.calls[0].slice(0,2)).toEqual(['EXT-192', {priority:'high',dueBy:null}])
+    const card = create.mock.calls[0][0]
+    expect(JSON.stringify(card)).not.toMatch(/private|GPS|entry_consented/)
+    expect(card.description).toContain('No entry, charges or purchases')
+    expect(s.engine.world().tickets[unapproved.ticketId].externalId).toBeUndefined()
+    expect(s.engine.world().tickets[wrongTeam.ticketId].externalId).toBeUndefined()
+    expect(s.engine.world().tickets[ticketId]).toMatchObject({ status: 'open', externalId: 'EXT-192' })
+    expect(await b.report({ externalId: 'elsewhere', status: 'done', receiptId: 'id0' })).toBe('unavailable')
+    expect(await b.report({ externalId: 'EXT-192', status: 'done', receiptId: 'id0', guest: 'private' })).toBe('invalid')
+    const receipt = { externalId: 'EXT-192', receiptId: 'receipt-one', revision: 2, status: 'scheduled', window: {
+      from:'2026-11-28T12:20:00.000Z', to:'2026-11-28T12:35:00.000Z' } }
+    expect(await b.report(receipt)).toBe('applied')
+    expect(await b.report(receipt)).toBe('duplicate')
+    expect(s.engine.world().tickets[ticketId].status).toBe('scheduled')
+    expect(await b.report({ externalId:'EXT-192', receiptId:'older', revision:1, status:'no_access' })).toBe('duplicate')
+    expect(s.engine.world().tickets[ticketId].status).toBe('scheduled')
+    await b.sync()
+    expect(await b.report({ externalId:'EXT-192', receiptId:'receipt-two', revision:3, status:'done' })).toBe('applied')
+    const evidence = s.engine.eventsOfCase(caseId).find(e => e.payload.type === 'contractor.message_received' && e.payload.channelMessageId === 'receipt-two')
+    const work = s.engine.eventsOfCase(caseId).find(e => e.payload.type === 'ticket.work_reported')
+    expect(evidence?.payload.type === 'contractor.message_received' && evidence.payload.messageId).toBe(work?.payload.type === 'ticket.work_reported' && work.payload.sourceMessageId)
+    expect(await b.report({ externalId:'EXT-192', receiptId:'late', status:'accepted' })).toBe('duplicate')
+    expect(s.engine.world().tickets[ticketId].status).toBe('done_unconfirmed')
+    expect(s.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'resolution.check_sent')).toHaveLength(1)
+  })
+
+  it('sends controlled reported symptoms, previous attempts and genuine routing IDs while withholding all source text', async () => {
+    const s = database()
+    const connector = { name:'test', create:vi.fn(async (_t: ExternalTicket) => ({externalId:'EXT-8'})),
+      update:vi.fn(async () => {}), close:vi.fn(async () => {}) }
+    const evidence = { unit:'unt-0a8bd0760e12', building:'bld-01bd79c2a024', text:
+      'The bathroom tap is dripping. I closed the tap and it still drips. I am Jane Brown, code 991177, GPS 52.2 13.5, jane@example.test.' }
+    await add(s,'staff',evidence)
+    await createPilotTicketBridge({ store:s, directory, mode:'external', connector }).sync()
+    const card = connector.create.mock.calls[0][0]
+    expect(card).toMatchObject({ title:'Inspect dripping bathroom tap', unitId:evidence.unit, buildingId:evidence.building })
+    expect(card.description).toContain('Closing the tap has already been tried without resolving the problem.')
+    expect(JSON.stringify(card)).not.toMatch(/Jane|Brown|991177|GPS|52\.2|13\.5|jane@example|private|I closed/)
+  })
+
+  it('recovers a remote creation with a lost receipt even when staff closes the case before retry', async () => {
+    const s = database()
+    const pending = await add(s)
+    const connector = { name: 'partner', create: vi.fn().mockRejectedValueOnce(Error('lost')).mockResolvedValue({ externalId:'EXT-PENDING' }),
+      update: vi.fn(async () => {}), close: vi.fn(async () => {}) }
+    const b = createPilotTicketBridge({ store:s, directory, mode:'external', connector })
+    await expect(b.sync()).rejects.toThrow('retry')
+    const skipped = await add(s)
+    await s.engine.submit([pending,skipped].map(({ticketId}) => ({ actor:{kind:'system',component:'test'}, payload:{type:'ticket.closed',ticketId,reason:'cancelled'} })))
+    await b.sync()
+    expect(connector.create).toHaveBeenCalledTimes(2)
+    expect(connector.create.mock.calls[0]).toEqual(connector.create.mock.calls[1])
+    expect(connector.close).toHaveBeenCalledOnce()
+    expect(s.engine.world().tickets[pending.ticketId].externalId).toBe('EXT-PENDING')
+    expect(s.engine.world().tickets[skipped.ticketId].externalId).toBeUndefined()
+  })
+
+  it('accepts a staff-approved review and stays disconnected from external systems in simulation mode', async () => {
+    const s = database()
+    const { ticketId } = await add(s, 'staff')
+    const connector = { name: 'unused', create: vi.fn(), update: vi.fn(), close: vi.fn() }
+    const b = createPilotTicketBridge({ store: s, directory, connector })
+    await b.sync()
+    expect(s.engine.world().tickets[ticketId].status).toBe('scheduled')
+    expect(connector.create).not.toHaveBeenCalled()
+    expect(await b.report({ externalId:'SIM-abc', receiptId:'id', status:'done' })).toBe('unavailable')
+    expect(() => createPilotTicketBridge({ store:s, directory, mode:'external' })).toThrow()
+  })
+
+  it('uses only the configured HTTPS integration, supplies an idempotency header, and conceals server errors', async () => {
+    const send = vi.fn<typeof fetch>(async () => Response.json({ externalId:'PARTNER-7' }))
+    const connector = createHttpPilotTicketConnector({ endpoint:'https://partner.example/dispatch', token:'private-token', fetch:send })
+    const s = database()
+    await add(s)
+    await createPilotTicketBridge({ store:s, directory, mode:'external', connector }).sync()
+    const [url, opts] = send.mock.calls[0]
+    expect(String(url)).toBe('https://partner.example/dispatch')
+    expect(opts?.redirect).toBe('error')
+    expect(new Headers(opts?.headers).get('idempotency-key')).toMatch(/^[0-9a-f]{64}$/)
+    expect(opts?.body).not.toContain('private')
+    send.mockImplementation(async () => new Response('DO-NOT-ECHO', { status: 503 }))
+    await expect(connector.close('PARTNER-7','guest_confirmed',{idempotencyKey:'abc'})).rejects.toThrow('did not acknowledge')
+    expect(() => createHttpPilotTicketConnector({ endpoint:'http://partner.example', token:'unused' })).toThrow()
+  })
+})

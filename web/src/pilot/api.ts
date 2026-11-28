@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { CaseHandler, VoiceMessage } from '../voice/playback'
+
+export type Language = 'de' | 'en'
+export type Text = (de: string, en: string) => string
+export interface Job {
+  id: string
+  title: string
+  status: string
+  team: string
+  externalId?: string
+  ticketSource?: 'simulated' | 'external'
+  eta?: string
+}
+export interface Desk {
+  source?: string
+  reservations: { id: string; unitLabel: string; buildingLabel: string }[]
+  cases: {
+    id: string
+    headline: string
+    unitLabel: string
+    language: string
+    phase: string
+    status: string
+  }[]
+}
+export interface StaffCase {
+  headline: string
+  language: string
+  unitLabel: string
+  transcript: { id: string; from: string; text: string }[]
+  media?: { id: string; kind: string; url: string }[]
+  jobs: Job[]
+  partnerJobs?: { title: string; when: string; status: string }[]
+  questions: { id: string; text: string }[]
+}
+export interface GuestCase {
+  language: string
+  handledBy: CaseHandler
+  messages: VoiceMessage[]
+  speechAvailable: boolean
+  unitLabel: string
+  headline: string
+  status?: string
+  canConfirmResolution?: boolean
+  plan?: { id: string; version: number; steps: string[] }
+  tasks: { label: string; status: string; eta?: string; ticketSource?: string }[]
+}
+
+export class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(String(status))
+  }
+}
+
+export async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, {
+    credentials: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+    ...init,
+  })
+  if (!response.ok) throw new HttpError(response.status)
+  if (response.status === 204) return undefined as T
+  const raw = await response.text()
+  return raw ? (JSON.parse(raw) as T) : (undefined as T)
+}
+
+export function post<T>(url: string, data: unknown, staff = false, requestId?: string) {
+  const headers = new Headers({ 'content-type': 'application/json' })
+  if (staff) headers.set('x-requested-with', 'backoffice')
+  if (requestId) headers.set('idempotency-key', requestId)
+  return request<T>(url, { method: 'POST', headers, body: JSON.stringify(data) })
+}
+
+export function usePoll<T>(url: string, interval = 3200) {
+  const [data, setData] = useState<T>()
+  const [error, setError] = useState<unknown>()
+  const active = useRef<AbortController | undefined>(undefined)
+  const refresh = useCallback(async () => {
+    active.current?.abort()
+    const controller = new AbortController()
+    active.current = controller
+    try {
+      const next = await request<T>(url, { signal: controller.signal })
+      if (!controller.signal.aborted) {
+        setData(next)
+        setError(undefined)
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        if (reason instanceof HttpError && [401, 403, 404, 410].includes(reason.status)) setData(undefined)
+        setError(reason)
+      }
+    } finally {
+      if (active.current === controller) active.current = undefined
+    }
+  }, [url])
+  useEffect(() => {
+    void refresh()
+    const refreshVisible = () => {
+      if (!document.hidden && !active.current) void refresh()
+    }
+    document.addEventListener('visibilitychange', refreshVisible)
+    window.addEventListener('focus', refreshVisible)
+    const id = interval > 0 ? window.setInterval(refreshVisible, interval) : undefined
+    return () => {
+      document.removeEventListener('visibilitychange', refreshVisible)
+      window.removeEventListener('focus', refreshVisible)
+      window.clearInterval(id)
+      active.current?.abort()
+    }
+  }, [refresh, interval])
+  return { data, error, refresh }
+}
+
+export function useAction() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>()
+  const lock = useRef(false)
+  const run = async (effect: () => Promise<void>) => {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    setError(undefined)
+    try {
+      await effect()
+    } catch (reason) {
+      setError(reason)
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+  return { busy, error, run }
+}
+
+export function errorMessage(error: unknown, t: Text) {
+  const code = error instanceof HttpError ? error.status : 0
+  if (code === 401)
+    return t(
+      'Die Anmeldung ist abgelaufen oder der Zugangscode stimmt nicht. Melde dich erneut an.',
+      'Your session expired or the passcode was incorrect. Sign in again.',
+    )
+  if (code === 403 || code === 404 || code === 410)
+    return t(
+      'Dieser Zugang ist nicht verfügbar. Bitte das Team um einen neuen Link.',
+      'This link is unavailable. Ask the team for a new one.',
+    )
+  if (code === 409)
+    return t(
+      'Der Stand hat sich geändert. Prüfe den aktuellen Status und versuche es erneut.',
+      'The status has changed. Check the current state and try again.',
+    )
+  if (code === 413)
+    return t(
+      'Die Datei ist zu groß. Wähle ein kleineres Foto.',
+      'The file is too large. Choose a smaller photo.',
+    )
+  if (code === 415 || code === 422 || code === 400)
+    return t(
+      'Die Eingabe konnte nicht übernommen werden. Prüfe deine Angaben.',
+      'We could not accept this input. Check your information.',
+    )
+  if (code === 429)
+    return t(
+      'Zu viele Versuche. Warte kurz und probiere es erneut.',
+      'Too many attempts. Wait a moment and try again.',
+    )
+  return t(
+    'Der Dienst antwortet gerade nicht. Prüfe deine Verbindung und versuche es erneut.',
+    'The service did not respond. Check your connection and try again.',
+  )
+}
+
+const words: Record<string, readonly [string, string]> = {
+  open: ['Offen', 'Open'],
+  configured: ['Konfigurierte Buchungen', 'Configured reservations'],
+  'arbio-pack': ['Arbio-Beispieldaten', 'Arbio sample data'],
+  dispatching: ['Wird übermittelt', 'Dispatching'],
+  scheduled: ['Termin vereinbart', 'Scheduled'],
+  not_started: ['Geplant', 'Planned'],
+  finished: ['Erledigt', 'Completed'],
+  cancelled: ['Storniert', 'Cancelled'],
+  unknown: ['Unbekannt', 'Unknown'],
+  awaiting_follow_up: ['Weitere Arbeit erforderlich', 'Follow-up needed'],
+  done_unconfirmed: ['Erledigung gemeldet', 'Reported complete'],
+  declined: ['Abgelehnt', 'Declined'],
+  assistant: ['Gästeservice', 'Guest service'],
+  team: ['Serviceteam', 'Service team'],
+  staff: ['Team im Gespräch', 'Team on call'],
+  waiting: ['Übergabe angefragt', 'Handover requested'],
+  handed_over: ['Beim Team', 'With the team'],
+  waiting_guest: ['Wartet auf Gast', 'Awaiting guest'],
+  waiting_staff: ['Wartet auf Team', 'Awaiting team'],
+  waiting_contractor: ['Wartet auf Fachkraft', 'Awaiting contractor'],
+  accepted: ['Angenommen', 'Accepted'],
+  done: ['Erledigung gemeldet', 'Reported complete'],
+  completed: ['Erledigt', 'Completed'],
+  closed: ['Abgeschlossen', 'Closed'],
+  resolved: ['Gelöst', 'Resolved'],
+  needs_info: ['Rückfrage', 'Needs information'],
+  blocked: ['Wartet auf Klärung', 'Needs clarification'],
+  in_progress: ['In Arbeit', 'In progress'],
+  queued: ['Vorgemerkt', 'Queued'],
+  assigned: ['Zugewiesen', 'Assigned'],
+  dispatched: ['Übermittelt', 'Dispatched'],
+  maintenance: ['Haustechnik', 'Maintenance'],
+  cleaning: ['Reinigung', 'Cleaning'],
+  local_team: ['Team vor Ort', 'Local team'],
+  local_ops: ['Team vor Ort', 'Local team'],
+  guest_comms: ['Gästeservice', 'Guest service'],
+  guest_update: ['Gästeservice', 'Guest service'],
+  finance: ['Finanzen', 'Finance'],
+  guest: ['Gast', 'Guest'],
+  agent: ['Gästeservice', 'Guest service'],
+  contractor: ['Fachkraft', 'Contractor'],
+  system: ['System', 'System'],
+}
+export function word(key: string, t: Text) {
+  const value = words[key]
+  return value ? t(...value) : key.replaceAll('_', ' ')
+}
+
+export function displayEta(value: string, t: Text) {
+  const instant = Date.parse(value)
+  if (!Number.isFinite(instant)) return value
+  return new Intl.DateTimeFormat(t('de-DE', 'en-GB'), { dateStyle: 'short', timeStyle: 'short' }).format(
+    instant,
+  )
+}
+
+export function privateLink(raw: string, prefix: '/g/') {
+  const link = new URL(raw, location.href)
+  if (link.origin !== location.origin || !link.pathname.startsWith(prefix)) throw new Error('Invalid link')
+  return link.href
+}

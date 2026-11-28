@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
@@ -20,6 +21,8 @@ type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
 }
 interface Options {
   staffCookie?: string
+  origin?: string
+  ice?: {urls: string[]; secret: string}
   speech?: GradiumConfig
   logger?: Logger
   fetch?: typeof fetch
@@ -39,6 +42,12 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
   function responseView(id: CaseId, role: 'guest' | 'staff') {
     const v = calls.view(id, role)
     if ('proposal' in v && v.proposal) return { ...v, proposal: { ...v.proposal, speechAvailable: Boolean(options.speech && options.logger) } }
+    if (options.ice && v.callId && (role === 'guest' || v.phase === 'staff')) {
+      const expiry = Math.floor(deps.clock.now().getTime() / 1000) + 3600
+      const username = expiry + ':' + role + ':' + v.callId
+      const credential = createHmac('sha1', options.ice.secret).update(username).digest('base64')
+      return { ...v, iceServers: [{ urls: options.ice.urls, username, credential }] }
+    }
     return v
   }
   let transcribing = 0
@@ -60,7 +69,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       ctx.header('X-Content-Type-Options', 'nosniff')
       const req = ctx.req
       const origin = req.header('origin')
-      if (req.header('sec-fetch-site') === 'cross-site' || (origin && origin !== new URL(req.url).origin)) return ctx.body(null, 403)
+      if (req.header('sec-fetch-site') === 'cross-site' || (origin && origin !== (options.origin ?? new URL(req.url).origin))) return ctx.body(null, 403)
       const caseId = asId<CaseId>(req.param('caseId')!)
       if (role === 'staff') {
         const session = deps.tokens.verifyStaffSession(getCookie(ctx, options.staffCookie ?? 'arbio_staff') ?? '')

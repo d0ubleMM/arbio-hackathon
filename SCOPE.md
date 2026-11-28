@@ -27,6 +27,10 @@ These checks run without partner credentials. The root package uses a committed 
 
 Use `.env.example` as the configuration reference. Keep local credentials in `.env` and generated case data in `var/`. A checkout contains the files committed to its branch. Consult the current source tree before starting a module from the architecture brief.
 
+## Run the integrated prototype
+
+Run `npm run pilot` from the repository root. The operator can start a new case, share the guest link, take a live call, review the follow-up and track replies from the external ticket adapter. By default the simulator acknowledges the job and returns a 20-minute ETA. [Setup and integration](docs/PILOT.md)
+
 ## Run the voice handover demo
 
 From the repository root, run `npm run demo:voice`. Open the guest and team links printed by that process in two tabs. The starter case is fictional. A guest can report a new detail by microphone or text. The staff member can join the same audio call and sees private coaching with unit and reservation sources.

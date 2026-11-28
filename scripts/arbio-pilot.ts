@@ -1,0 +1,177 @@
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createAdaptorServer } from '@hono/node-server'
+import { build } from 'vite'
+import { createPilotApp } from '../src/server/pilot/app'
+import { openPilotStore } from '../src/server/pilot/store'
+import { createHttpPilotTicketConnector } from '../src/server/pilot/ticket-bridge'
+
+const env = process.env
+const port = Number(env.PILOT_PORT || 8801)
+if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PILOT_PORT')
+const origin = new URL(env.PILOT_PUBLIC_URL || 'http://127.0.0.1:' + port)
+if (
+  origin.pathname !== '/' ||
+  origin.search ||
+  origin.hash ||
+  origin.username ||
+  origin.password ||
+  (origin.protocol !== 'https:' &&
+    !(origin.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname)))
+) {
+  throw new Error('Use a local HTTP origin or a public HTTPS origin for PILOT_PUBLIC_URL')
+}
+const host = env.PILOT_BIND || '127.0.0.1'
+if (!['127.0.0.1', 'localhost', '::1'].includes(host) && origin.protocol !== 'https:')
+  throw new Error('A network bind requires a public HTTPS origin')
+const root = fileURLToPath(new URL('../', import.meta.url))
+const data = resolve(env.PILOT_DATA_DIR || join(root, 'var/pilot'))
+mkdirSync(data, { recursive: true, mode: 0o700 })
+const passfile = join(data, 'staff-passcode')
+function localPasscode() {
+  try {
+    writeFileSync(passfile, randomBytes(24).toString('base64url') + '\n', { flag: 'wx', mode: 0o600 })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+  }
+  return readFileSync(passfile, 'utf8').trim()
+}
+const passcode = env.PILOT_STAFF_PASSCODE?.trim() || localPasscode()
+const apiKey = env.GEMINI_API_KEY?.trim()
+const speechKey = env.GRADIUM_API_KEY?.trim()
+const externalVars = [env.PILOT_TICKET_URL, env.PILOT_TICKET_TOKEN, env.PILOT_TICKET_WEBHOOK_TOKEN]
+if (externalVars.some(Boolean) && !externalVars.every(Boolean))
+  throw new Error('External job connector requires URL, token and independent webhook token')
+if (externalVars[1] && (externalVars[1] === externalVars[2] || externalVars[2]!.length < 24))
+  throw new Error('Use a separate webhook token of at least 24 characters')
+const external = externalVars.every(Boolean)
+  ? {
+      connector: createHttpPilotTicketConnector({ endpoint: externalVars[0]!, token: externalVars[1]! }),
+      webhookToken: externalVars[2]!,
+    }
+  : undefined
+const delaySeconds = Number(env.PILOT_SIMULATED_DELAY_SECONDS || 1200)
+if (!Number.isFinite(delaySeconds) || delaySeconds < 1 || delaySeconds > 86400)
+  throw new Error('Invalid simulated job delay')
+const turns = env.PILOT_TURN_URLS?.split(',')
+  .map((s) => s.trim())
+  .filter(Boolean)
+if (
+  turns?.some((s) => !/^turns?:[^\s@]+$/i.test(s)) ||
+  Boolean(turns?.length) !== Boolean(env.PILOT_TURN_SECRET)
+)
+  throw new Error('Configure TURN URLs with their shared secret')
+
+const entry = 'virtual:arbio-pilot'
+const bundles = await build({
+  root,
+  configFile: false,
+  envFile: false,
+  publicDir: false,
+  logLevel: 'error',
+  oxc: { jsx: { runtime: 'automatic' } },
+  plugins: [
+    {
+      name: 'pilot-entry',
+      resolveId(id) {
+        if (id === entry) return '\0' + entry
+      },
+      load(id) {
+        if (id === '\0' + entry)
+          return `import {createRoot} from 'react-dom/client';import {createElement} from 'react';import App from '/web/src/pilot/App.tsx';createRoot(document.getElementById('app')).render(createElement(App));`
+      },
+    },
+  ],
+  build: {
+    write: false,
+    sourcemap: false,
+    assetsInlineLimit: 0,
+    modulePreload: false,
+    rolldownOptions: { input: entry, output: { entryFileNames: 'assets/pilot.js' } },
+  },
+})
+const store = openPilotStore(join(data, 'cases.sqlite'))
+const pilot = createPilotApp({
+  origin: origin.origin,
+  store,
+  passcode,
+  mediaDir: join(data, 'media'),
+  packDir: env.ARBIO_PACK_DIR,
+  gemini: apiKey
+    ? {
+        apiKey,
+        modelFast: env.GEMINI_MODEL_FAST || 'gemini-3.8-flash',
+        modelStrong: env.GEMINI_MODEL_STRONG || 'gemini-4-hydrogen',
+      }
+    : undefined,
+  speech: speechKey ? { apiKey: speechKey, voiceId: env.GRADIUM_VOICE_ID || undefined } : undefined,
+  external,
+  simulatedDelayMs: delaySeconds * 1000,
+  ice: turns?.length ? { urls: turns, secret: env.PILOT_TURN_SECRET! } : undefined,
+})
+const styles: string[] = []
+for (const bundle of Array.isArray(bundles) ? bundles : [bundles]) {
+  if (!('output' in bundle)) throw new Error('Unexpected watch output')
+  for (const asset of bundle.output) {
+    const path = '/' + asset.fileName,
+      content = asset.type === 'chunk' ? asset.code : asset.source
+    const mime = path.endsWith('.js')
+      ? 'text/javascript'
+      : path.endsWith('.css')
+        ? 'text/css'
+        : 'application/octet-stream'
+    if (mime === 'text/css') styles.push(path)
+    pilot.app.get(
+      path,
+      () =>
+        new Response(typeof content === 'string' ? content : Uint8Array.from(content), {
+          headers: { 'content-type': mime },
+        }),
+    )
+  }
+}
+const html =
+  '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arbio · Gästeservice</title>' +
+  styles.map((h) => '<link rel="stylesheet" href="' + h + '">').join('') +
+  '</head><body><div id="app"></div><script type="module" src="/assets/pilot.js"></script></body></html>'
+for (const path of ['/', '/staff/:id', '/g/:token/:id']) pilot.app.get(path, (c) => c.html(html))
+let busy: Promise<void> | undefined
+function sync() {
+  if (!busy)
+    busy = pilot.bridge
+      .sync()
+      .catch(() => {
+        console.error('Ticket connector unavailable; will retry')
+      })
+      .finally(() => {
+        busy = undefined
+      })
+}
+const server = createAdaptorServer({ fetch: pilot.app.fetch })
+const tick = setInterval(sync, 1000)
+server.on('error', () => {
+  clearInterval(tick)
+  store.close()
+  console.error('Pilot could not start on the configured address')
+  process.exitCode = 1
+})
+server.listen(port, host, () => {
+  console.log(
+    'Arbio · ' + origin.origin + ' · ' + (external ? 'external job connector' : 'simulated job connector'),
+  )
+  console.log(
+    env.PILOT_STAFF_PASSCODE ? 'Staff login uses PILOT_STAFF_PASSCODE.' : 'Local staff password: ' + passfile,
+  )
+  sync()
+})
+function shutdown() {
+  clearInterval(tick)
+  server.close(async () => {
+    await busy
+    store.close()
+  })
+}
+process.once('SIGINT', shutdown)
+process.once('SIGTERM', shutdown)

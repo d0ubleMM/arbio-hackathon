@@ -1,0 +1,40 @@
+name: Pilot checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:pilot
+      - name: Smoke-test the built pilot
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PILOT_DATA_DIR="$RUNNER_TEMP/arbio-pilot"
+          export PILOT_PORT=18801
+          base="http://127.0.0.1:$PILOT_PORT"
+
+          node --import tsx scripts/arbio-pilot.ts &
+          pilot_pid=$!
+          trap 'kill "$pilot_pid" 2>/dev/null || true; wait "$pilot_pid" 2>/dev/null || true' EXIT
+
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 \
+            --max-time 3 --retry-max-time 45 "$base/healthz" -o "$RUNNER_TEMP/pilot-health.json"
+          kill -0 "$pilot_pid"
+          node -e 'const fs = require("node:fs"); const {ok} = JSON.parse(fs.readFileSync(process.argv[1])); require("node:assert/strict").equal(ok, true)' "$RUNNER_TEMP/pilot-health.json"
+
+          curl --fail --silent --show-error --max-time 5 "$base/" -o "$RUNNER_TEMP/pilot.html"
+          grep -Fq '/assets/pilot.js' "$RUNNER_TEMP/pilot.html"
+          curl --fail --silent --show-error --max-time 5 "$base/assets/pilot.js" -o "$RUNNER_TEMP/pilot.js"
+          test -s "$RUNNER_TEMP/pilot.js"
