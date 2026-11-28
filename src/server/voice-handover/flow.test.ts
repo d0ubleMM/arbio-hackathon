@@ -86,8 +86,9 @@ describe('A human-led call and the approved work after it', () => {
     expect(JSON.stringify(live)).not.toContain('demo@example.test')
     expect((await f.post(f.staff, '/turn', message)).status).toBe(200)
     await f.post(f.staff, '/turn', { key: randomUUID(), text: 'Maybe contact the local team.', callId })
-    const publicView = z.record(z.string(), z.string()).parse(await (await f.app.request(f.guest)).json())
-    expect(Object.keys(publicView).sort()).toEqual(['callId', 'phase'])
+    expect(await (await f.app.request(f.guest)).json()).toEqual({
+      phase: 'staff', callId, audio: { transcription: true, transport: null },
+    })
     expect(f.ticketSystem.list()).toHaveLength(0)
     expect(Object.keys(f.engine.world().questions)).toHaveLength(0)
     const end = await staffView(await f.post(f.staff, '/return', { callId }))

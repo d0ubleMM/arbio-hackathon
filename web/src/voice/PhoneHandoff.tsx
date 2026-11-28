@@ -16,6 +16,7 @@ type Info = {
   staffCode?: string
   guestConsent?: boolean | null
   staffConsent?: boolean | null
+  transcriptionAvailable?: boolean
   notes?: boolean
   tickets?: string[]
 }
@@ -33,7 +34,16 @@ const labels: Record<string, [string, string]> = {
   failed: ['Verbindung fehlgeschlagen', 'Connection failed'],
   expired: ['Anrufeinladung abgelaufen', 'Call invitation expired'],
 }
-function Contact({ caseId, token, language = 'en' }: { caseId?: string; token?: string; language?: string }) {
+interface ContactProps {
+  caseId?: string
+  token?: string
+  language?: string
+  onInsert?: (text: string) => void
+  canInsert?: boolean
+  returnFormId?: string
+  onCaseReturn?: () => void
+}
+function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFormId, onCaseReturn }: ContactProps) {
   const base = caseId
     ? '/api/staff/cases/' + encodeURIComponent(caseId) + '/phone'
     : '/api/phone/web/' + encodeURIComponent(token!)
@@ -51,8 +61,10 @@ function Contact({ caseId, token, language = 'en' }: { caseId?: string; token?: 
         cache: 'no-store',
         signal,
       })
-      if (!res.ok) throw Error()
-      const data = (await res.json()) as Info
+      // The main desk call exists even when the optional phone integration is absent.
+      const phoneUnavailable = caseId !== undefined && res.status === 404
+      if (!res.ok && !phoneUnavailable) throw Error()
+      const data: Info = phoneUnavailable ? { configured: false } : await res.json()
       if (!signal?.aborted && active.current) {
         setInfo(data)
         setError(false)
@@ -104,13 +116,17 @@ function Contact({ caseId, token, language = 'en' }: { caseId?: string; token?: 
           : t('Anruf wird geladen …', 'Loading call …')}
       </p>
     )
-  if (caseId && !info.state) return <VoiceHandover caseId={caseId} language={language} />
+  if (caseId && !info.state) return <VoiceHandover caseId={caseId} language={language} onInsert={onInsert} canInsert={canInsert} returnFormId={returnFormId} />
   const state = info.state && labels[info.state]
   const live = info.state === 'waiting' || info.state === 'requested'
   const browser = info.mode === 'browser'
   const ownChoice = token ? info.guestConsent : info.staffConsent
   return (
     <section className="case-phone" aria-live="polite">
+      {caseId && returnFormId && !(browser && live) && <form id={returnFormId} onSubmit={e => {
+        e.preventDefault()
+        onCaseReturn?.()
+      }} />}
       <h3>{browser ? t('Audiogespräch', 'Audio call') : t('Telefonat', 'Phone call')}</h3>
       {state && (
         <p>
@@ -132,20 +148,20 @@ function Contact({ caseId, token, language = 'en' }: { caseId?: string; token?: 
       )}
       {browser && live && (!caseId || info.canClaim !== false) && (
         <>
-          <p>
+          {info.transcriptionAvailable && <p>
             {t(
               'Beide Gesprächspartner entscheiden, ob der Assistent mithört und vereinbarte Aufträge erfasst.',
               'Both participants choose whether the assistant transcribes the call and files agreed work.',
             )}
-          </p>
+          </p>}
           <div className="actions">
-            <button
+            {info.transcriptionAvailable && <button
               type="button"
               disabled={busy || ownChoice === true}
               onClick={() => void submit(caseId ? base + '/browser/consent' : base + '/consent', true)}
             >
               {t('Mit Mitschrift', 'Allow transcription')}
-            </button>
+            </button>}
             <button
               type="button"
               disabled={busy || ownChoice === false}
@@ -160,8 +176,10 @@ function Contact({ caseId, token, language = 'en' }: { caseId?: string; token?: 
               token={token}
               language={info.language ?? language}
               transcriptionAllowed={!!info.notes}
+              onInsert={onInsert}
+              canInsert={canInsert}
+              returnFormId={returnFormId}
               automaticFollowUp
-              httpsAudio
               onGuestHangup={
                 token && info.staffConsent != null ? () => submit(base + '/end', null) : undefined
               }
@@ -199,7 +217,7 @@ function Contact({ caseId, token, language = 'en' }: { caseId?: string; token?: 
     </section>
   )
 }
-export function StaffPhone(props: { caseId: string; language: string }) {
+export function StaffPhone(props: ContactProps & { caseId: string; language: string }) {
   return <Contact {...props} />
 }
 export function GuestPhone() {

@@ -3,10 +3,47 @@ import type { EventEnvelope, EventPayload } from '../../core/contracts/events'
 import { asId, isoTime, type TicketId } from '../../core/contracts/ids'
 import { createVoiceHandoverDemo } from './demo-engine'
 import { buildLiveCopilot } from './copilot'
+import { importSnapshot } from '../sim/import'
+import { createSimTestRig } from '../sim/test-support'
 
 const fixture = (language: 'en' | 'de' = 'en') => createVoiceHandoverDemo({ language, clock: { now: () => new Date('2026-11-28T12:00:00Z') } })
 
 describe('staff live copilot', () => {
+  it('coaches an imported heating case immediately on staff takeover and keeps its subject for a short reply', async () => {
+    const rig = createSimTestRig()
+    await importSnapshot(rig.deps)
+    const imported = Object.values(rig.engine.world().cases).find(c => c.reservationId === 'rsv-3eeb36b503f1')!
+    expect(imported.transcript.every(turn => turn.historical)).toBe(true)
+    const d = fixture()
+    const staffId = d.staffId
+    await rig.engine.submit([{actor:{kind:'staff',staffId:asId('staff-account')},payload:{type:'case.taken_over',caseId:imported.id,staffId}}])
+    const view = () => buildLiveCopilot(rig.engine.world().cases[imported.id], rig.engine.eventsOfCase(imported.id),
+      rig.directory, d.redactor.generic, 'staff')
+    const initial = view()
+    expect(initial.situation.join(' ')).toMatch(/heat|heiz/i)
+    expect(initial.sources.length).toBeGreaterThan(0)
+    expect(initial.heard).toBeUndefined()
+    for (const text of ['Seit gestern.', 'Ja, immer noch.', 'Und jetzt?']) {
+      await rig.engine.submit([{actor:{kind:'guest',reservationId:imported.reservationId},payload:{
+        type:'guest.message_received',caseId:imported.id,messageId:d.ids.next('message'),text,via:'voice',mediaIds:[]}}])
+      expect(view()).toMatchObject({situation:initial.situation, suggestion:initial.suggestion,
+        sources:initial.sources, heard:{speaker:'guest',text}})
+    }
+  })
+
+  it('shows a redacted imported guest request when there is no specific playbook guidance', () => {
+    const d = fixture()
+    const c = d.engine.world().cases[d.caseId]
+    const imported = {...c, source:'import' as const, playbookId:null, category:null, guestSummary:[], selfHelp:[],
+      transcript:[{id:d.ids.next('message'), at:c.openedAt, from:'guest' as const,
+      historical:true, text:'Can we invite friends for dinner? Please reply to guest@example.test.', mediaIds:[]},
+      {id:d.ids.next('message'), at:c.openedAt, from:'guest' as const, historical:true, text:'Yes.', mediaIds:[]}]}
+    const view = buildLiveCopilot(imported, [], d.directory, d.redactor.generic, 'staff')
+    expect(view.situation).toEqual([expect.stringMatching(/Last imported guest message.*friends for dinner.*\[EMAIL\]/)])
+    expect(view.heard).toBeUndefined()
+    expect(JSON.stringify(view)).not.toContain('guest@example.test')
+  })
+
   it('uses the newest guest or staff turn while preserving case history and failed self-help', async () => {
     const d = fixture()
     const guest = { kind: 'guest' as const, reservationId: d.reservationId }
@@ -96,6 +133,20 @@ describe('staff live copilot', () => {
     expect(view.suggestion).toContain('noch kein bestätigter Termin')
     expect(view.sources).toContainEqual({ label: 'Wohnungsakte · Armatur', value: 'Nicht hinterlegt' })
     expect(view.sources).toContainEqual({ label: 'Buchungskalender · Nächster Check-in', value: 'Nicht hinterlegt' })
+  })
+
+  it('addresses the guest as du in the staff draft and keeps the guest’s original wording', () => {
+    const d = fixture('de')
+    const c = d.engine.world().cases[d.caseId]
+    const say = (text: string) => {
+      c.transcript.push({id:d.ids.next('message'), from:'guest', at:c.openedAt, text, mediaIds:[]})
+      return buildLiveCopilot(c, [], d.directory, d.redactor.generic, 'staff')
+    }
+    expect(say('Wissen Sie, wann der Techniker kommt?')).toMatchObject({
+      suggestion:expect.stringContaining('Wann wärst du für einen Besuch erreichbar?'),
+      heard:{text:'Wissen Sie, wann der Techniker kommt?'},
+    })
+    expect(say('Ich bin ausgesperrt.').suggestion).toContain('Vor welcher Tür stehst du gerade?')
   })
 
   it('recommends secure verification and redacts every free-text value exposed to staff', () => {

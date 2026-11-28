@@ -179,7 +179,7 @@ app.get(demoCase + '/messages/:messageId/speech', requireDemoGuest, async ctx =>
     return ctx.body(audio, 200, { 'content-type': mime, 'accept-ranges': 'none' })
   } catch { return ctx.body(null, view.signal.aborted ? 409 : 502) }
 })
-const callOptions = { staffCookie: 'arbio_staff', speech, logger }
+const callOptions = { audioTransport: 'direct' as const, staffCookie: 'arbio_staff', speech, logger }
 app.route('/', createVoiceCallRoutes(fixture, fixture.redactor, callOptions))
 headers.route('/', app)
 const server = createAdaptorServer({ fetch: headers.fetch })

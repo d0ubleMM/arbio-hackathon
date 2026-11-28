@@ -1,5 +1,5 @@
 import { MessageAttachment } from '../app/MessageAttachment'
-import { useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
 import { Link, useParams } from 'react-router'
 import type { AgentAction, FactValue, StaffCaseView } from '@core/contracts'
 import { api, type ApiError } from '../api/client'
@@ -57,6 +57,7 @@ function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; de
     <NowProvider frozen={data.now}>
       <StaffMedia demo={!!data.demo}>
         <CaseScreen
+          key={id}
           view={data.view}
           demo={data.demo}
           busy={busy}
@@ -124,6 +125,16 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
   const { t, lang } = useI18n()
   const now = useNow()
   const mediaUrl = useMediaUrl()
+  const [draft, setDraft] = useState('')
+  const composer = useRef<HTMLInputElement>(null)
+  const callTitle = useRef<HTMLHeadingElement>(null)
+  const returnFormId = useId()
+  const canInsert = !busy && !draft.trim()
+  function insertSuggestion(text: string) {
+    if (!canInsert) return
+    setDraft(text)
+    composer.current?.focus()
+  }
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, demo)
 
   return (
@@ -157,7 +168,8 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
                 {t('case.takeover')}
               </button>
             ) : (
-              <button type="button" className="btn btn--secondary" onClick={onReturn} disabled={busy}>
+              <button type={demo ? 'button' : 'submit'} form={demo ? undefined : returnFormId} className="btn btn--secondary"
+                onClick={demo ? onReturn : () => callTitle.current?.focus()} disabled={busy}>
                 {t('case.return')}
               </button>
             )}
@@ -259,15 +271,17 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
             </ol>
           </section>
 
-          <CaseConversation view={view} lang={lang} busy={busy} onMessage={onMessage} />
+          <CaseConversation view={view} lang={lang} busy={busy} onMessage={onMessage}
+            draft={draft} setDraft={setDraft} composer={composer} />
         </div>
 
         <aside className="case-side">
           <section className="panel panel--call" aria-labelledby="call-title">
-            <h2 id="call-title" className="panel__title">
+            <h2 id="call-title" className="panel__title" ref={callTitle} tabIndex={-1}>
               {t('case.call')}
             </h2>
-            {demo ? <p className="quiet">{t('case.callDemo')}</p> : <StaffPhone key={view.caseId} caseId={view.caseId} language={lang} />}
+            {demo ? <p className="quiet">{t('case.callDemo')}</p> : <StaffPhone caseId={view.caseId} language={lang} onInsert={insertSuggestion} canInsert={canInsert}
+              returnFormId={returnFormId} onCaseReturn={onReturn} />}
           </section>
 
           {view.questions.length > 0 && (
@@ -354,15 +368,18 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
   )
 }
 
-function CaseConversation({ view, lang, busy, onMessage }: { view: StaffCaseView; lang: Lang; busy: boolean; onMessage: (text: string) => Promise<boolean> }) {
+function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, composer }: {
+  view: StaffCaseView; lang: Lang; busy: boolean; onMessage: (text: string) => Promise<boolean>
+  draft: string; setDraft: Dispatch<SetStateAction<string>>; composer: RefObject<HTMLInputElement | null>
+}) {
   const { t } = useI18n()
   const now = useNow()
   const mediaUrl = useMediaUrl()
   const kinds = new Map(view.media.map(item => [item.mediaId, item.kind]))
-  const [text, setText] = useState('')
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (text.trim() && (await onMessage(text.trim()))) setText('')
+    if (busy || !draft.trim()) return
+    if (await onMessage(draft.trim())) setDraft(current => current === draft ? '' : current)
   }
   return (
     <section className="panel" aria-labelledby="conv-title">
@@ -394,8 +411,8 @@ function CaseConversation({ view, lang, busy, onMessage }: { view: StaffCaseView
         <label className="visually-hidden" htmlFor="staff-message">
           {t('case.messagePlaceholder')}
         </label>
-        <input id="staff-message" className="input" value={text} onChange={(event) => setText(event.target.value)} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
-        <button type="submit" className="btn btn--secondary" disabled={busy || !text.trim()}>
+        <input id="staff-message" ref={composer} className="input" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
+        <button type="submit" className="btn btn--secondary" disabled={busy || !draft.trim()}>
           {t('common.send')}
         </button>
       </form>

@@ -16,7 +16,7 @@ type Cue = Topic | 'access' | 'refund' | 'appointment' | 'arrival' | 'departure'
 const topics: readonly [Topic, RegExp][] = [
   ['hotWater', /working shower|shower (?:is (?:ice )?cold|does not work)|hot.?water|warmwasser|warmes wasser|wasser.{0,18}(?:kalt|nicht warm)|kalte dusche|shower.{0,12}cold/i],
   ['tap', /\b(?:tap|faucet|sink|drip\w*|leak\w*)\b|wasserhahn|armatur|tropf|undicht/i],
-  ['heat', /heating|radiator|thermostat|heiz|cold apartment|wohnung.{0,12}kalt/i],
+  ['heat', /heating|\bheaters?\b|radiator|thermostat|heiz|cold apartment|wohnung.{0,12}kalt/i],
   ['wifi', /wi[ -]?fi|wlan|internet|router/i],
   ['clean', /dirty|stain|clean(?:ing|liness|er)|linen|schmutz|dreck|fleck|reinigung|bettwäsche/i],
 ]
@@ -32,6 +32,23 @@ const cues: readonly [Cue, RegExp][] = [
 type PreviousWork = {
   world: WorldState
   eventsOfCase: (id: CaseState['id']) => readonly EventEnvelope[]
+}
+
+/** Elliptical replies like “Seit gestern” refer to the current issue. A new request for
+ * something outside our playbook still needs clarification before we can suggest an answer. */
+function continuesConversation(text: string) {
+  const turn = text.trim().replace(/[.!?…]+$/, '').trim()
+  if (!turn || turn.split(/\s+/).length > 12) return false
+  // Acknowledgement alone, or followed by a contextual fragment (“No, since yesterday”).
+  const rest = turn.replace(/^(?:yes|no|yeah|okay|ok|sure|thanks|ja|nein|genau|stimmt|danke)\b[, ]*/i, '')
+  if (!rest) return true
+  if (/[,;:!?].*\S/.test(rest)) return false
+  // A short location or time is an answer. A fresh clause after it can report a different issue.
+  const detail = /^(?:since|seit|yesterday|gestern|today|heute|only|nur|both|beide|in the|im|in der|at the)\b/i
+  const newClause = /\b(?:is|are|does|has|have|ist|sind|hat|haben|brauche|fehlt|funktioniert)\b/i
+  const reference = /^(?:still|immer noch|noch immer|schon|it['’]s|(?:it|that|this|es|das)\s+(?:is|was|still|has|does|did|ist|war|bleibt|hat|geht|funktioniert))\b/i
+  const followUp = /^(?:what (?:now|next)|and now|how (?:long|soon)|why|und (?:jetzt|dann)|wie (?:lange|geht es (?:jetzt )?weiter)|warum|not yet|noch nicht|nach wie vor|same as before|wie vorher)$/i
+  return (detail.test(rest) && !newClause.test(rest)) || reference.test(rest) || followUp.test(rest)
 }
 
 function guestTopic(c: CaseState): Topic | undefined {
@@ -134,7 +151,8 @@ export function buildLiveCopilot(
   let italian = c.language.toLowerCase().startsWith('it')
   let currentSubject = false
   let staffCommitted = false
-  function readTurn(text: string, speaker: 'guest' | 'staff', historical = false) {
+  let importedReport: string | undefined
+  function readTurn(text: string, speaker: 'guest' | 'staff', source: 'turn' | 'imported' | 'summary' | 'reservation') {
     const full = redact(text)
     // A guest can explicitly withdraw an earlier diagnosis or request in the same turn.
     const withdrawal = /\b(?:i (?:do not|don['’]t) (?:want|need)|it(?: is|['’]s) not|ich (?:will|brauche) kein(?:e|en)?|es ist kein(?:e|en)?)\s+(?:a |an )?(refund|compensation|mould|mold|erstattung|schimmel)\b/i
@@ -159,6 +177,8 @@ export function buildLiveCopilot(
       else if (motive === 'appointment' && !focus) cue = motive
       return
     }
+    if (!full.trim()) return
+    if (source === 'imported' && (!importedReport || !continuesConversation(clean))) importedReport = full.slice(0, 240)
     const dry = /stays? in the (?:basin|sink)|floor is dry|(?:boden bleibt|boden ist) trocken|bleibt im (?:becken|waschbecken)/i.test(clean)
     const wet = /water (?:is |has )?(?:on|reached|reaching) the floor|wasser (?:steht |läuft )?auf (?:dem|den) boden/i.test(clean)
     if (dry || wet) waterOnFloor = wet
@@ -197,16 +217,20 @@ export function buildLiveCopilot(
       previousGuestFocus = focus
     }
     const related = nextFocus || motive || issue || continuation || statusQuery || (topic === 'tap' && (dry || wet))
-    if (!related && !historical) {
+    if (!related && (source === 'turn' || source === 'imported') &&
+        !((currentSubject || importedReport) && continuesConversation(clean))) {
       // A new request outside the vocabulary needs a clarifying question, even when the old
       // problem is still recorded. Its evidence must not become the answer to this turn.
       focus = previousGuestFocus = undefined
       focusText = ''
       topic = cue = undefined
-    } else {
+      currentSubject = false
+      if (source === 'turn') importedReport = undefined
+    } else if (related) {
       cue = motive ?? issue ?? cue
+      if (source !== 'reservation') currentSubject = true
+      if (source === 'turn') importedReport = undefined
     }
-    if (!historical) currentSubject = Boolean(related)
   }
 
   // Fold both sides in call order. A later payment question, for example, changes the cue while
@@ -222,18 +246,21 @@ export function buildLiveCopilot(
     (!ended || recentIds.has(m.id) || (!m.historical && m.at > ended.at)))
   if (!ended && !thread.some(m => m.historical)) {
     for (const prior of directory.conversationHistory?.(c.reservationId) ?? []) {
-      if (prior.at <= c.openedAt && (prior.from === 'guest' || prior.from === 'staff')) readTurn(prior.text, prior.from, true)
+      if (prior.at <= c.openedAt && (prior.from === 'guest' || prior.from === 'staff')) readTurn(prior.text, prior.from, 'reservation')
     }
   }
   if (!ended) {
-    for (const summary of [c.playbookId, c.category, ...c.guestSummary]) if (summary) readTurn(summary, 'guest', true)
+    for (const summary of [c.playbookId, c.category, ...c.guestSummary]) if (summary) readTurn(summary, 'guest', 'summary')
   }
   const inThread = new Set(thread.map(m => m.id))
   const calls = thread.map(m => ({text:m.text, speaker:m.from as 'guest' | 'staff', historical:!!m.historical}))
   for (const m of messages) if (!inThread.has(m.id)) calls.push({...m, historical:false})
-  for (const entry of calls) readTurn(entry.text, entry.speaker, entry.historical)
+  // Imported transcript entries belong to this case. Their historical flag only
+  // distinguishes them from speech heard during this call.
+  for (const entry of calls) readTurn(entry.text, entry.speaker, entry.historical ? 'imported' : 'turn')
   if (!currentSubject) { focus = undefined; topic = undefined; cue = undefined }
   if (topic) situation.push(words[topic])
+  else if (!focus && importedReport) situation.push(t('Letzte importierte Gastmeldung', 'Last imported guest message') + ' · ' + importedReport)
   if (topic === 'tap' && waterOnFloor) situation.push(t('Gast meldet Wasser auf dem Boden.', 'Guest reports water on the floor.'))
   const failed = c.selfHelp.filter(step => currentSubject && step.worked === false && (!ended || step.at > ended.at))
   if (failed.length) {
@@ -281,22 +308,22 @@ export function buildLiveCopilot(
 
   const suggested = {
     access: t('Ich kann den Zugang über die Buchung verifizieren. Darf ich die sichere Bestätigung starten?', 'I can verify access through your reservation. May I start the secure verification?'),
-    refund: t('Ich nehme Ihren Erstattungswunsch auf und lasse den Betrag prüfen. Wie lange sind Sie schon betroffen?', 'I’ll have your refund request reviewed. How long has this affected your stay?'),
+    refund: t('Ich nehme deinen Erstattungswunsch auf und lasse den Betrag prüfen. Seit wann bist du betroffen?', 'I’ll have your refund request reviewed. How long has this affected your stay?'),
     appointment: booked ? t('Für den Besuch ist dieses Zeitfenster bestätigt', 'The confirmed visit window is') + ' · ' + booked :
-      t('Mir liegt noch kein bestätigter Termin vor. Wann wären Sie für einen Besuch erreichbar?', 'I don’t have a confirmed appointment yet. When would you be available for a visit?'),
-    arrival: reservation ? t('Für Ihre Buchung ist dieser Check-in hinterlegt', 'Your reservation shows this check-in') + ' · ' + date(reservation.checkIn) :
-      t('Ich prüfe Ihre Buchungszeiten mit dem Team. Wann wollten Sie anreisen?', 'I’ll check your booking times with the team. When were you planning to arrive?'),
-    departure: reservation ? t('Für Ihre Buchung gilt dieser Check-out', 'Your reservation shows this check-out') + ' · ' + date(reservation.checkOut) :
+      t('Mir liegt noch kein bestätigter Termin vor. Wann wärst du für einen Besuch erreichbar?', 'I don’t have a confirmed appointment yet. When would you be available for a visit?'),
+    arrival: reservation ? t('Für deine Buchung ist dieser Check-in hinterlegt', 'Your reservation shows this check-in') + ' · ' + date(reservation.checkIn) :
+      t('Ich prüfe deine Buchungszeiten mit dem Team. Wann möchtest du anreisen?', 'I’ll check your booking times with the team. When were you planning to arrive?'),
+    departure: reservation ? t('Für deine Buchung gilt dieser Check-out', 'Your reservation shows this check-out') + ' · ' + date(reservation.checkOut) :
       t('Ich kläre die Abreisezeit mit dem Team.', 'I’ll check your departure time with the team.'),
-    nextArrival: t('Ich kläre mit dem Team, wann die Wohnung bereit sein kann. Welche Zeit würde Ihnen helfen?', 'I’ll check when the apartment can be ready. What time would work for you?'),
-    followUp: t('Wann und wie sollen wir Ihnen als Nächstes Bescheid geben?', 'When and how would you like us to update you next?'),
+    nextArrival: t('Ich kläre mit dem Team, wann die Wohnung bereit sein kann. Welche Uhrzeit würde dir helfen?', 'I’ll check when the apartment can be ready. What time would work for you?'),
+    followUp: t('Wann und wie sollen wir dir als Nächstes Bescheid geben?', 'When and how would you like us to update you next?'),
     tap: waterOnFloor === true ? t('Ich kläre das sofort mit dem Team vor Ort. Breitet sich das Wasser gerade weiter aus?', 'I’ll check this with the on-site team now. Is the water still spreading?') :
-      waterOnFloor === false ? t('Danke, das Wasser bleibt im Becken. Wann wäre ein Besuch für Sie möglich?', 'Thank you, the water is staying in the basin. When would a visit work for you?') :
+      waterOnFloor === false ? t('Danke, das Wasser bleibt im Becken. Wann passt dir ein Besuch?', 'Thank you, the water is staying in the basin. When would a visit work for you?') :
       t('Bleibt das Wasser im Becken oder läuft es bereits auf den Boden?', 'Is the water staying in the basin or is it reaching the floor?'),
     hotWater: t('Ist nur die Dusche betroffen oder bleibt auch am Waschbecken das Wasser kalt?', 'Is it just the shower, or is the water cold at the basin too?'),
     heat: t('Welche Räume bleiben kalt? Ich gebe das an die Haustechnik weiter.', 'Which rooms are still cold? I can pass that on to maintenance.'),
-    wifi: t('Sind mehrere Geräte betroffen, und welche Leuchten sehen Sie am Router?', 'Does this affect multiple devices, and which lights are on at the router?'),
-    clean: t('Welcher Bereich ist betroffen? Wenn Sie möchten, können Sie uns ein Foto zeigen.', 'Which area is affected? You can show me a photo if you like.'),
+    wifi: t('Sind mehrere Geräte betroffen? Welche Leuchten siehst du am Router?', 'Does this affect multiple devices, and which lights are on at the router?'),
+    clean: t('Welcher Bereich ist betroffen? Wenn du möchtest, kannst du uns ein Foto zeigen.', 'Which area is affected? You can show me a photo if you like.'),
   }
   const tip = cue === 'access' ? t('Zugangsdaten nur über den verifizierten Zustellweg freigeben.', 'Release access details only through the verified delivery flow.') :
     cue === 'refund' ? t('Betrag und Freigabe über die Erstattungsrichtlinie prüfen.', 'Check eligibility and approval under the compensation policy.') :
@@ -327,7 +354,9 @@ export function buildLiveCopilot(
       suggestion: acknowledge + advice.suggestion, tip: advice.tip, sources: selected === 'refund' && priorPromise
         ? [{ label: t('Frühere Teamzusage', 'Earlier staff commitment'), value: priorPromise.slice(0, 260) }, ...advice.sources] : advice.sources, heard, listening: phase === 'staff'}
   }
-  const reply = cue ? suggested[cue] : t('Was ist gerade das dringendste Problem für Sie?', 'What is the most urgent issue for you right now?')
+  const reply = cue ? suggested[cue] : importedReport
+    ? t('Ich habe deine Nachricht vor mir. Bis wann brauchst du eine bestätigte Antwort vom Team?', 'I have your message here. When do you need a confirmed answer from our team?')
+    : t('Was ist für dich gerade am dringendsten?', 'What is the most urgent issue for you right now?')
   const suggestion = acknowledge + reply
   return { situation, suggestion, tip, sources, heard, listening: phase === 'staff' }
 }

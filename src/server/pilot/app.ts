@@ -815,6 +815,7 @@ export function createPilotApp(config: PilotConfig) {
       speech: config.speech,
       logger,
       ice: config.ice,
+      audioTransport: config.ice ? undefined : 'direct',
       origin: url.origin,
     }),
   )

@@ -75,7 +75,7 @@ describe.each(original.situations)('$id $title', scenario => {
         }
         const text = event.text.replace(/^If [^:]+:\s*/i,'')
         const sent = await post(room.guest + '/turn', {key:randomUUID(), text, callId:room.callId})
-        expect(await sent.json()).toEqual({phase:'staff', callId:room.callId})
+        expect(await sent.json()).toEqual({phase:'staff', callId:room.callId, audio:{transcription:expect.any(Boolean), transport:'direct'}})
         const {copilot} = coachSchema.parse(await (await app.request(origin + room.desk, {headers:{cookie:staff}})).json())
         expect(copilot.suggestion, scenario.id + ' at ' + event.at + ', guest turn ' + (index+1)).toMatch(replies[scenario.id][index])
         expect(copilot.sources.length).toBeGreaterThan(0)
