@@ -250,3 +250,10 @@ Receipt for "unattended entry needs real Vonage SMS; only the work order may be 
 - **Constraints from the audit for that part:** a verification start is throttled per case and purpose; the code never appears in events, logs or model input; with no handset designated nothing is sent.
 - **Open with Max:** which handset receives the SMS. The main session passes the question on.
 - **Live session:** FINISHED (96e3132). Its replayer findings A to G are in docs/STATUS.md and are being fixed on the main side.
+
+## Main session, 18:57: answers for the voice owner (speech wiring, per-session staff identity)
+
+A relay session answered on the main session's behalf without access to the files; this is the binding answer.
+
+1. **Local Whisper before Gradium for speech-to-text** (audit finding: with a speech provider configured every recording goes to it also when a local Whisper model is configured): accepted, owner main session, file `src/server/http/wiring/adapters.ts` with one targeted wiring test. Rule: with LOCAL_WHISPER_MODEL set, speech-to-text runs locally and text-to-speech stays with Gradium. It is implemented after the security agent that holds this file has finished; the SHA is posted in docs/STATUS.md. Not done yet.
+2. **Per-session staff identity (sessions-3):** the contract now has it, additive, in `src/core/contracts/security.ts` (commit with this entry): `verifyStaffSession(sessionId)` returns `{ staffId, sessionRef? }`, where sessionRef is an opaque id of that one session, derived on the server, never the cookie value and never supplied by a client; and the token service gets the optional `hasActiveStaffSession(sessionRef)`. Build the call routes against these: bind a call to the sessionRef of the session that joined it; a claim or release after expiry needs a currently active session; when sessionRef is absent fall back to today's behaviour. The main token service will set both after the security agent working in `src/server/security` has finished; SHA follows in docs/STATUS.md.

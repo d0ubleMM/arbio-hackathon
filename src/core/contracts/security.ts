@@ -105,7 +105,15 @@ export interface TokenService {
   issueGuestToken(reservationId: ReservationId): { token: string; expiresAt: IsoTime }
   verifyGuestToken(token: string): GuestAccess | undefined
   issueStaffSession(staffId: StaffId): { sessionId: string; expiresAt: IsoTime }
-  verifyStaffSession(sessionId: string): { staffId: StaffId } | undefined
+  /**
+   * sessionRef: an opaque id of this one session, derived on the server (never the cookie value, never supplied
+   * by a client) and stable for the session's lifetime. Several people can sign in with the shared passcode and
+   * get the same staffId; what must belong to one of them (a call, a claim) is bound to the sessionRef. Optional
+   * until every token service sets it.
+   */
+  verifyStaffSession(sessionId: string): { staffId: StaffId; sessionRef?: string } | undefined
+  /** Whether the session with this sessionRef is still valid (not expired, not signed out). */
+  hasActiveStaffSession?(sessionRef: string): boolean
   revokeStaffSession(sessionId: string): void
   /** Returns a query string ("exp=...&aud=...&sig=...") that authorises one media item for a limited time. */
   signMediaAccess(mediaId: MediaId, audience: MediaAudience, ttlSeconds: number): string
