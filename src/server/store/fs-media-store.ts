@@ -1,7 +1,7 @@
 import { mediaQuotaFromEnv, withMediaQuota } from './media-quota'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants, mkdirSync } from 'node:fs'
-import { mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { isoTime } from '@core/contracts'
 import type { Clock, IdGenerator, MediaId, MediaStore, StoredMedia } from '@core/contracts'
@@ -83,6 +83,43 @@ function toPlainBytes(buffer: Buffer): Uint8Array {
   return ownsItsMemory ? new Uint8Array(buffer.buffer) : Uint8Array.from(buffer)
 }
 
+const STAGING_NAME = /^\.publish-(\d{1,10})-([a-f\d]{32})-([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.(bin|json)$/
+
+function ownerExited(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false
+  try { process.kill(pid, 0); return false }
+  catch (error) { return errorCode(error) === 'ESRCH' }
+}
+
+async function fileStat(path: string) {
+  try { return await lstat(path) }
+  catch (error) { if (errorCode(error) !== 'ENOENT') throw error }
+}
+
+/** A dead writer's stage is private. A published data link belongs to it only when both inode
+ * and device match and a final metadata receipt was never installed. Older unmarked files stay untouched. */
+async function recoverInterruptedWrites(dir: string) {
+  for (const name of await readdir(dir)) {
+    const match = STAGING_NAME.exec(name)
+    if (!match || !ownerExited(Number(match[1]))) continue
+    const [, , nonce, id, extension] = match
+    const stage = resolve(dir, name)
+    const original = await fileStat(stage)
+    if (!original?.isFile() || (original.mode & 0o077) !== 0 || (process.getuid && original.uid !== process.getuid())) continue
+    const claimed = resolve(dir, `.publish-${process.pid}-${nonce}-${id}.${extension}`)
+    try { await rename(stage, claimed) }
+    catch (error) { if (errorCode(error) === 'ENOENT') continue; throw error }
+    const staging = await fileStat(claimed)
+    if (!staging?.isFile()) continue
+    if (extension === 'bin' && !await fileStat(resolve(dir, id + '.json'))) {
+      const contentPath = resolve(dir, id + '.bin')
+      const content = await fileStat(contentPath)
+      if (content?.isFile() && content.dev === staging.dev && content.ino === staging.ino) await rm(contentPath)
+    }
+    await rm(claimed, { force:true })
+  }
+}
+
 interface ItemPaths {
   content: string
   meta: string
@@ -107,6 +144,9 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
   // Here already, so that an unusable directory stops the start-up and not the first upload.
   mkdirSync(root, { recursive: true, mode: OWNER_ONLY_DIR })
 
+  let recovery: Promise<void> | undefined
+  const recover = () => recovery ??= recoverInterruptedWrites(root).catch(error => { recovery = undefined; throw error })
+
   function pathsOf(id: string): ItemPaths | undefined {
     if (!isUsableMediaId(id)) return undefined
     const content = resolveInside(root, id + CONTENT_SUFFIX)
@@ -115,12 +155,21 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
   }
 
   async function writeItem(paths: ItemPaths, bytes: Uint8Array, meta: StoredMedia): Promise<void> {
-    await writeNewFile(paths.content, bytes)
+    const prefix = resolve(root, `.publish-${process.pid}-${randomUUID().replaceAll('-', '')}-${meta.id}`)
+    const dataStage = prefix + '.bin'
+    const metaStage = prefix + '.json'
+    let linked = false
     try {
-      await writeNewFile(paths.meta, encodeStoredMedia(meta))
+      await writeNewFile(dataStage, bytes)
+      await writeNewFile(metaStage, encodeStoredMedia(meta))
+      await link(dataStage, paths.content)
+      linked = true
+      await link(metaStage, paths.meta)
     } catch (error) {
-      await removeQuietly(paths.content)
+      if (linked) await removeQuietly(paths.content)
       throw error
+    } finally {
+      await Promise.all([removeQuietly(dataStage), removeQuietly(metaStage)])
     }
   }
 
@@ -131,6 +180,7 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
     // The directory may have been removed while the server runs (a reset by hand); uploads go on regardless.
     await mkdir(root, { recursive: true, mode: OWNER_ONLY_DIR })
     try {
+      await recover()
       const write = () => writeItem(paths, input.bytes, meta)
       if (quota) await withMediaQuota(quota, input.bytes.byteLength + Buffer.byteLength(encodeStoredMedia(meta)), write)
       else await write()

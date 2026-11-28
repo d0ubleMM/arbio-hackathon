@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
@@ -585,6 +585,25 @@ describe('file media store', () => {
     }
     expect(await store.getMeta(meta.id)).toStrictEqual(meta)
     expect(await store.read(meta.id)).toStrictEqual(ABC)
+  })
+
+  it('recovers a dead writer’s proven unpublished data while preserving live, unrelated and committed files', async () => {
+    const dir = join(tempDir(), 'media')
+    mkdirSync(dir)
+    const interrupted = (id: string, pid = 2_147_483_647) => join(dir, `.publish-${pid}-${'a'.repeat(32)}-${id}.bin`)
+    for (const id of ['lost','finished','different']) writeFileSync(interrupted(id), ABC, {mode:0o600})
+    linkSync(interrupted('lost'), join(dir, 'lost.bin'))
+    linkSync(interrupted('finished'), join(dir, 'finished.bin'))
+    writeFileSync(join(dir,'finished.json'), '{}')
+    writeFileSync(join(dir,'different.bin'), 'unrelated')
+    writeFileSync(interrupted('live',process.pid), ABC, {mode:0o600})
+    writeFileSync(join(dir,'legacy.bin'), ABC)
+    const store = openFs(dir, sequentialIds())
+    await store.put(photo())
+    expect(existsSync(join(dir,'lost.bin'))).toBe(false)
+    expect(existsSync(interrupted('lost'))).toBe(false)
+    for (const id of ['finished','different','legacy']) expect(existsSync(join(dir,id+'.bin'))).toBe(true)
+    expect(existsSync(interrupted('live',process.pid))).toBe(true)
   })
 
   it('removes the content again when the metadata cannot be written', async () => {
