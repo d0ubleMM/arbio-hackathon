@@ -2,7 +2,7 @@ import { useRef, type FormEvent } from 'react'
 import { IconMic, IconSend } from '../app/icons'
 import type { Text } from './api'
 
-export function GuestChatComposer({ t, message, change, send, attach, disabled, microphone, opening, start, stop, suspend, humanCall }: {
+export function GuestChatComposer({ t, message, change, send, attach, disabled, microphone, opening, start, stop, suspend, humanCall, micAction, micHint }: {
   t: Text
   message: string
   change: (text: string) => void
@@ -10,6 +10,8 @@ export function GuestChatComposer({ t, message, change, send, attach, disabled, 
   attach: () => void
   disabled: boolean
   humanCall?: 'waiting' | 'staff'
+  micAction?: string
+  micHint: string
   microphone: boolean
   opening: boolean
   start: () => void
@@ -22,12 +24,12 @@ export function GuestChatComposer({ t, message, change, send, attach, disabled, 
     {humanCall && !suspend && <div className="gc-team-call">
       <strong role="status">{humanCall === 'waiting' ? t('Das Serviceteam wird gerufen …', 'Ringing the service team …')
         : t('Das Serviceteam hat angenommen.', 'The service team has answered.')}</strong>
-      <p>{microphone || opening ? (opening ? t('Audio wird verbunden …', 'Joining audio …')
-        : t('Dein Mikrofon ist an. Deine Beiträge werden transkribiert.', 'Your microphone is on. Your words are transcribed.'))
-        : t('Wenn du teilnimmst, hört dich dein Gegenüber und deine Beiträge werden transkribiert.', 'When you join, the other person can hear you and your words are transcribed.')}</p>
-      {microphone || opening
-        ? <button type="button" onClick={stop}>{t('Mikrofon ausschalten', 'Turn off microphone')}</button>
-        : <button type="button" className="gc-join-team" onClick={start} disabled={disabled}><IconMic size={18}/>{t('Am Teamgespräch teilnehmen', 'Join the team call')}</button>}
+      {micAction && <>
+        <p>{opening ? t('Mikrofon wird geöffnet …', 'Opening microphone …') : micHint}</p>
+        {microphone || opening
+          ? <button type="button" onClick={stop}>{t('Mikrofon ausschalten', 'Turn off microphone')}</button>
+          : <button type="button" className="gc-join-team" onClick={start} disabled={disabled}><IconMic size={18}/>{micAction}</button>}
+      </>}
     </div>}
     <form className="gc-composer" ref={form} onSubmit={send}>
       <button type="button" className="gc-clip" aria-label={t('Foto oder Video anhängen', 'Attach a photo or video')} title={t('Foto oder Video anhängen', 'Attach a photo or video')} onClick={attach} disabled={disabled || suspend}>

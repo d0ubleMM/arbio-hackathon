@@ -3,10 +3,116 @@ import type { EventEnvelope, EventPayload } from '../../core/contracts/events'
 import { asId, isoTime, type TicketId } from '../../core/contracts/ids'
 import { createVoiceHandoverDemo } from './demo-engine'
 import { buildLiveCopilot } from './copilot'
+import { importSnapshot } from '../sim/import'
+import { createSimTestRig } from '../sim/test-support'
 
 const fixture = (language: 'en' | 'de' = 'en') => createVoiceHandoverDemo({ language, clock: { now: () => new Date('2026-11-28T12:00:00Z') } })
 
 describe('staff live copilot', () => {
+  it('coaches an imported heating case immediately on staff takeover and keeps its subject for a short reply', async () => {
+    const rig = createSimTestRig()
+    await importSnapshot(rig.deps)
+    const imported = Object.values(rig.engine.world().cases).find(c => c.reservationId === 'rsv-3eeb36b503f1')!
+    expect(imported.transcript.every(turn => turn.historical)).toBe(true)
+    const d = fixture()
+    const staffId = d.staffId
+    await rig.engine.submit([{actor:{kind:'staff',staffId:asId('staff-account')},payload:{type:'case.taken_over',caseId:imported.id,staffId}}])
+    const view = () => buildLiveCopilot(rig.engine.world().cases[imported.id], rig.engine.eventsOfCase(imported.id),
+      rig.directory, d.redactor.generic, 'staff')
+    const initial = view()
+    expect(initial.situation.join(' ')).toMatch(/heat|heiz/i)
+    expect(initial.sources.length).toBeGreaterThan(0)
+    expect(initial.heard).toBeUndefined()
+    for (const text of ['Seit gestern.', 'Ja, immer noch.', 'Und jetzt?']) {
+      await rig.engine.submit([{actor:{kind:'guest',reservationId:imported.reservationId},payload:{
+        type:'guest.message_received',caseId:imported.id,messageId:d.ids.next('message'),text,via:'voice',mediaIds:[]}}])
+      expect(view()).toMatchObject({situation:initial.situation, suggestion:initial.suggestion,
+        sources:initial.sources, heard:{speaker:'guest',text}})
+    }
+  })
+
+  it('distinguishes an imported report from the guest’s latest reply and replaces it for a new concern', () => {
+    const d = fixture()
+    const c = d.engine.world().cases[d.caseId]
+    const imported = {...c, source:'import' as const, playbookId:null, category:null, guestSummary:[], selfHelp:[],
+      transcript:[{id:d.ids.next('message'), at:c.openedAt, from:'guest' as const,
+      historical:true, text:'Can we invite friends for dinner? Please reply to guest@example.test.', mediaIds:[]},
+      {id:d.ids.next('message'), at:c.openedAt, from:'guest' as const, historical:true, text:'No.', mediaIds:[]}]}
+    const view = buildLiveCopilot(imported, [], d.directory, d.redactor.generic, 'staff')
+    expect(view.situation).toEqual([expect.stringMatching(/Guest report from imported history.*friends for dinner.*\[EMAIL\]/),
+      'Latest imported guest reply · No.'])
+    expect(view.heard).toBeUndefined()
+    expect(JSON.stringify(view)).not.toContain('guest@example.test')
+    imported.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', historical:true, text:'Can you store my violin?', mediaIds:[]})
+    expect(buildLiveCopilot(imported, [], d.directory, d.redactor.generic, 'staff').situation).toEqual([
+      'Guest report from imported history · Can you store my violin?',
+    ])
+  })
+
+  it.each([
+    ['The shower is cold.', 'Nur die Dusche ist betroffen.'],
+    ['The Wi-Fi stopped working.', 'Both are affected.'],
+    ['Can I get a refund?', 'Seit gestern ist das so.'],
+    ['The radiators are cold.', 'In the living room.'],
+    ['The radiators are cold.', 'Only in the bedroom.'],
+    ['Die Heizung ist ausgefallen.', 'Nur im Schlafzimmer.'],
+    ['The shower is cold.', 'At the basin too.'],
+  ])('keeps the case evidence for a contextual reply to %s', (opening, reply) => {
+    const d = fixture()
+    const c = d.engine.world().cases[d.caseId]
+    const add = (text:string) => c.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', text, mediaIds:[]})
+    const view = () => buildLiveCopilot(c, [], d.directory, d.redactor.generic, 'staff')
+    add(opening)
+    const before = view()
+    expect(before.situation.length).toBeGreaterThan(0)
+    add(reply)
+    expect(view()).toMatchObject({situation:before.situation, sources:before.sources, suggestion:before.suggestion, heard:{text:reply}})
+  })
+
+  it.each(['Im Bad geht das Licht nicht.', 'In the bathroom the light doesn’t work.',
+    'Today we would like two extra pillows.', 'In the bedroom the lamp is broken.'])(
+    'asks for clarification when a time or location introduces a fresh request: %s', text => {
+      const d = fixture()
+      const c = d.engine.world().cases[d.caseId]
+      c.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', text, mediaIds:[]})
+      expect(buildLiveCopilot(c, [], d.directory, d.redactor.generic, 'staff')).toMatchObject({
+        heard:{text}, situation:[], sources:[], suggestion:expect.stringMatching(/most urgent issue/),
+      })
+    })
+
+  it('keeps the latest spoken evidence when a guest follows it with a captionless photo', () => {
+    const d = fixture()
+    const c = d.engine.world().cases[d.caseId]
+    c.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', text:'The towels are dirty.', mediaIds:[]})
+    const view = () => buildLiveCopilot(c, [], d.directory, d.redactor.generic, 'staff')
+    const before = view()
+    expect(before.situation).toContain('Cleanliness concern')
+    c.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', text:'', mediaIds:[asId('photo')]})
+    expect(view()).toEqual(before)
+  })
+
+  it.each(['message', 'receipt'])('directs staff to a captionless guest attachment after their question via %s', async path => {
+    const d = fixture()
+    const caseId = d.caseId
+    const staff = {kind:'staff' as const, staffId:d.staffId}
+    const guest = {kind:'guest' as const, reservationId:d.reservationId}
+    const ask = () => d.engine.submit([{actor:staff,payload:{type:'staff.message_sent',caseId,staffId:d.staffId,
+      messageId:d.ids.next('message'),text:'Can you send me a photo?'}}])
+    const view = () => buildLiveCopilot(d.engine.world().cases[caseId],d.engine.eventsOfCase(caseId),d.directory,d.redactor.generic,'staff')
+    await ask()
+    const before = view()
+    expect(before.tip).toContain('Wait for the guest')
+    const mediaId = d.ids.next('media')
+    await d.engine.submit([{actor:guest,payload:path === 'message' ? {type:'guest.message_received', caseId,
+      messageId:d.ids.next('message'), text:'', via:'chat', mediaIds:[mediaId]} : {type:'guest.media_received', caseId, mediaId,
+      kind:'photo', mime:'image/jpeg', bytes:100, sha256:'a'.repeat(64), capturedLive:true, origin:'guest'}}])
+    expect(view()).toMatchObject({situation:before.situation, sources:before.sources, heard:before.heard,
+      tip:'Review the guest’s attachment in the case record.'})
+    expect(view().suggestion).toBeUndefined()
+    await ask()
+    expect(view().tip).toContain('Wait for the guest')
+  })
+
   it('uses the newest guest or staff turn while preserving case history and failed self-help', async () => {
     const d = fixture()
     const guest = { kind: 'guest' as const, reservationId: d.reservationId }
@@ -96,6 +202,20 @@ describe('staff live copilot', () => {
     expect(view.suggestion).toContain('noch kein bestätigter Termin')
     expect(view.sources).toContainEqual({ label: 'Wohnungsakte · Armatur', value: 'Nicht hinterlegt' })
     expect(view.sources).toContainEqual({ label: 'Buchungskalender · Nächster Check-in', value: 'Nicht hinterlegt' })
+  })
+
+  it('addresses the guest as du in the staff draft and keeps the guest’s original wording', () => {
+    const d = fixture('de')
+    const c = d.engine.world().cases[d.caseId]
+    const say = (text: string) => {
+      c.transcript.push({id:d.ids.next('message'), from:'guest', at:c.openedAt, text, mediaIds:[]})
+      return buildLiveCopilot(c, [], d.directory, d.redactor.generic, 'staff')
+    }
+    expect(say('Wissen Sie, wann der Techniker kommt?')).toMatchObject({
+      suggestion:expect.stringContaining('Wann wärst du für einen Besuch erreichbar?'),
+      heard:{text:'Wissen Sie, wann der Techniker kommt?'},
+    })
+    expect(say('Ich bin ausgesperrt.').suggestion).toContain('Vor welcher Tür stehst du gerade?')
   })
 
   it('recommends secure verification and redacts every free-text value exposed to staff', () => {

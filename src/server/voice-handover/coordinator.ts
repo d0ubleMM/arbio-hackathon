@@ -218,12 +218,12 @@ export function createVoiceHandover(deps: Dependencies) {
       if (s.owner !== staffId) await staffWrite(id, s.ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'case.taken_over', caseId: id, staffId } }],
         s.owner ? {callId:expected, from:s.owner} : undefined)
     }),
-    handback: (id: CaseId, staffId: StaffId, expected: string) => serial(id, async () => {
+    handback: (id: CaseId, staffId: StaffId, expected: string, staffAccount = staffId) => serial(id, async () => {
       const s = current(id)
       const prior = latestReview(s.ledger)
       if (prior?.callId === expected && prior.staffId === staffId && !s.callId) return
       if (s.owner !== staffId || s.callId !== expected) throw new CallConflict()
-      const review = draftCall(s.ledger, expected, staffId, s.redact)
+      const review = draftCall(s.ledger, expected, staffId, s.redact, staffAccount)
       await staffWrite(id, s.ledger, [reviewRecord(id, review, 'review', isoTime(clock.now()))])
     }),
     decide: (id: CaseId, staffId: StaffId, expected: string, revision: string, choice: 'approved' | 'declined') => serial(id, async () => {

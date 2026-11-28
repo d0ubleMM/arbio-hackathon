@@ -26,14 +26,22 @@ export function proposalStep(utterance: string, excerpt: RedactedText, interpret
   return { utterance, evidence: excerpt, action }
 }
 
-export function draftCall(ledger: EventEnvelope[], callId: string, staffId: StaffId, redact: (s: string) => RedactedText): Review {
+export function draftCall(ledger: EventEnvelope[], callId: string, staffId: StaffId, redact: (s: string) => RedactedText, staffAccount = staffId): Review {
   const steps = new Map<string, ProposedStep>()
   const start = ledger.findIndex(e => e.id === callId)
   if (start < 0) throw new Error('Missing handover event')
-  let speaking: StaffId | undefined
+  const speakers = new Set<StaffId>()
   for (const { actor, payload: p } of ledger.slice(start)) {
-    if (p.type === 'case.taken_over' && actor.kind === 'staff' && p.staffId === actor.staffId) speaking = p.staffId
-    if (p.type !== 'staff.message_sent' || actor.kind !== 'staff' || actor.staffId !== speaking || p.staffId !== speaking) continue
+    if (p.type === 'case.taken_over') {
+      speakers.clear()
+      if (actor.kind === 'staff') {
+        // The desk records the staff account on typed replies; the call records the owning session on turns.
+        speakers.add(actor.staffId)
+        speakers.add(p.staffId)
+        if (p.staffId === staffId) speakers.add(staffAccount)
+      }
+    }
+    if (p.type !== 'staff.message_sent' || actor.kind !== 'staff' || p.staffId !== actor.staffId || !speakers.has(p.staffId)) continue
     const text = redact(p.text)
     // A correction may retract an earlier promise. Keep the disputed instruction for the operator.
     if (steps.size && /\b(?:cancel|forget that|instead|never mind|do not send|don't send|stop that|doch nicht|stattdessen|stornier\w*|vergiss das)\b/i.test(text)) {

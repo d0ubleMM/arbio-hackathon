@@ -11,6 +11,7 @@ import { AUDIO_TYPE, createCallAudioRelay, MAX_AUDIO_PACKET } from './audio-rela
 import { own, staffGrant, STAFF_COOKIE } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { callLifecycle, CallConflict } from '../voice-handover/coordinator'
+import { callIce, localCallTranscriber } from '../voice-handover/audio-config'
 import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { fileAgreedTurns, type CallTurn } from './filing'
 
@@ -40,6 +41,7 @@ export function createBrowserCalls({
     staff_id TEXT,guest_ok INTEGER,staff_ok INTEGER,state TEXT NOT NULL DEFAULT 'waiting',call_id TEXT);
     CREATE INDEX IF NOT EXISTS phone_web_case ON phone_web_sessions(case_id,expires);`)
   const relay = createCallAudioRelay()
+  const callTranscriber = transcribe ?? localCallTranscriber(deps.config.localWhisper)
   type Closing = {
     session: string
     call: string
@@ -202,14 +204,9 @@ export function createBrowserCalls({
         captureAllowed: granted,
         turnNamespace: (id) => 'call-web-' + current(id)!.id + '-',
         finishCall: finish,
-        transcribe,
-        ...(process.env.PILOT_TURN_SECRET &&
-          process.env.PILOT_TURN_URLS && {
-            ice: {
-              urls: process.env.PILOT_TURN_URLS.split(',').map((s) => s.trim()),
-              secret: process.env.PILOT_TURN_SECRET,
-            },
-          }),
+        transcribe: callTranscriber ?? null,
+        ice: callIce(process.env),
+        audioTransport: 'https',
       },
     )
   async function invite(id: CaseId, sender: string) {
@@ -274,6 +271,7 @@ export function createBrowserCalls({
       state: r.state,
       guestConsent: r.guest_ok === null ? null : !!r.guest_ok,
       staffConsent: r.staff_ok === null ? null : !!r.staff_ok,
+      transcriptionAvailable: Boolean(callTranscriber),
       notes: r.guest_ok === 1 && r.staff_ok === 1,
       ...(staffView && { tickets: cs?.facts['phone.followup.' + r.id]?.value }),
     }

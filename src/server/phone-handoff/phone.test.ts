@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { asId, type RedactedText, type ReservationId } from '@core/contracts'
-import { createHarness } from '../http/test-support'
+import { createHarness, json } from '../http/test-support'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { createCasePhoneHandoff } from './index'
 import { type PhoneConfig } from './provider'
@@ -92,6 +92,7 @@ async function fixture(pstn = true) {
   }
   return {
     id,
+    mainApp: h.app,
     provider,
     stt,
     staff,
@@ -278,6 +279,35 @@ it('uses a case-scoped audio link with independent opt-in, two authenticated aud
     expect((await f.get(guest + '/call')).status).toBe(401)
     expect(f.stt).toHaveBeenCalledTimes(2)
     expect((await f.get('/api/g/' + token + '/cases/' + f.id + '/call')).status).toBe(404)
+  } finally {
+    await f.close()
+  }
+})
+
+it('files a confirmed typed desk turn once while ordinary case messages stay outside the browser call', async () => {
+  const f = await fixture(false)
+  try {
+    const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
+    const guest = '/api/phone/web/' + token, staff = '/api/staff/cases/' + f.id
+    const phoneCall = staff + '/phone/browser'
+    const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+    await f.parse(f.post(phoneCall + '/consent', {transcription:true}, f.staff))
+    await f.parse(f.post(phoneCall + '/call/join', {callId}, f.staff))
+    const update = {callId, key:randomUUID(), text:'I will send the cleaning team.'}
+    const turn = () => f.post(phoneCall + '/call/turn', update, f.staff)
+    await f.parse(f.post(guest + '/consent', {transcription:false}))
+    expect((await turn()).status).toBe(403)
+    expect((await f.mainApp.fetch(json('POST', staff + '/messages', {text:'I will send maintenance.'}, f.staff))).status).toBe(200)
+    await f.parse(f.post(guest + '/consent', {transcription:true}))
+    // This case message was sent beside the call; only the explicitly routed turn is call evidence.
+    expect((await f.mainApp.fetch(json('POST', staff + '/messages', {text:'I will contact the local team.'}, f.staff))).status).toBe(200)
+    expect((await turn()).status).toBe(200)
+    expect((await turn()).status).toBe(200)
+    const turns = f.deps.engine.eventsOfCase(f.id).filter(e => e.payload.type === 'staff.message_sent')
+    expect(turns.filter(e => e.payload.type === 'staff.message_sent' && e.payload.messageId.startsWith('call-web-'))).toHaveLength(1)
+    await f.parse(f.post(guest + '/call/turn', {callId,key:randomUUID(),text:'Yes, please.'}))
+    await f.parse(f.post(phoneCall + '/call/return', {callId}, f.staff))
+    expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id], team:'cleaning'}])
   } finally {
     await f.close()
   }

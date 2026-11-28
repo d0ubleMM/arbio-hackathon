@@ -1,5 +1,5 @@
 import { MessageAttachment } from '../app/MessageAttachment'
-import { useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
 import { Link, useParams } from 'react-router'
 import type { AgentAction, FactValue, StaffCaseView } from '@core/contracts'
 import { api, type ApiError } from '../api/client'
@@ -8,6 +8,7 @@ import { formatDateTime, formatPercent, formatTime, formatWhen, type Lang } from
 import { errorText, useI18n, type Translate } from '../app/i18n'
 import { IconArrowLeft } from '../app/icons'
 import { StaffPhone } from '../voice/PhoneHandoff'
+import type { CallComposerSend } from '../voice/VoiceHandover'
 import { PolicyChip, ProvenanceChip } from './components/Chips'
 import { TicketItem } from './components/Running'
 import { waitingText } from './components/QuestionQueue'
@@ -57,11 +58,13 @@ function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; de
     <NowProvider frozen={data.now}>
       <StaffMedia demo={!!data.demo}>
         <CaseScreen
+          key={id}
           view={data.view}
           demo={data.demo}
           busy={busy}
           notice={notice}
           error={error}
+          onCallChange={data.reload}
           onTakeover={() => void act(async () => toOk(await api.staffTakeover(id)))}
           onReturn={() => void act(async () => toOk(await api.staffReturn(id, {})))}
           onMessage={(text) => act(async () => toOk(await api.staffMessage(id, { text })))}
@@ -115,15 +118,28 @@ interface ScreenProps {
   busy: boolean
   notice: string | null
   error: ApiError | null
+  onCallChange: () => void
   onTakeover: () => void
   onReturn: () => void
   onMessage: (text: string) => Promise<boolean>
 }
 
-function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onMessage }: ScreenProps) {
+function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover, onReturn, onMessage }: ScreenProps) {
   const { t, lang } = useI18n()
   const now = useNow()
   const mediaUrl = useMediaUrl()
+  const [draft, setDraft] = useState('')
+  const composer = useRef<HTMLInputElement>(null)
+  const composerSend = useRef<CallComposerSend | null>(null)
+  const callTitle = useRef<HTMLHeadingElement>(null)
+  const returnFormId = useId()
+  const [returnForm, setReturnForm] = useState<HTMLFormElement | null>(null)
+  const canInsert = !busy && !draft.trim()
+  function insertSuggestion(text: string) {
+    if (!canInsert) return
+    setDraft(text)
+    composer.current?.focus()
+  }
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, demo)
 
   return (
@@ -156,8 +172,9 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
               <button type="button" className="btn btn--secondary" onClick={onTakeover} disabled={busy}>
                 {t('case.takeover')}
               </button>
-            ) : (
-              <button type="button" className="btn btn--secondary" onClick={onReturn} disabled={busy}>
+            ) : (demo || returnForm) && (
+              <button type={demo ? 'button' : 'submit'} form={demo ? undefined : returnFormId} className="btn btn--secondary"
+                onClick={demo ? onReturn : () => callTitle.current?.focus()} disabled={busy}>
                 {t('case.return')}
               </button>
             )}
@@ -259,15 +276,17 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
             </ol>
           </section>
 
-          <CaseConversation view={view} lang={lang} busy={busy} onMessage={onMessage} />
+          <CaseConversation view={view} lang={lang} busy={busy} onMessage={onMessage}
+            draft={draft} setDraft={setDraft} composer={composer} composerSend={composerSend} />
         </div>
 
         <aside className="case-side">
           <section className="panel panel--call" aria-labelledby="call-title">
-            <h2 id="call-title" className="panel__title">
+            <h2 id="call-title" className="panel__title" ref={callTitle} tabIndex={-1}>
               {t('case.call')}
             </h2>
-            {demo ? <p className="quiet">{t('case.callDemo')}</p> : <StaffPhone key={view.caseId} caseId={view.caseId} language={lang} />}
+            {demo ? <p className="quiet">{t('case.callDemo')}</p> : <StaffPhone caseId={view.caseId} language={lang} onInsert={insertSuggestion} canInsert={canInsert} composerSendRef={composerSend}
+              returnFormId={returnFormId} returnFormRef={setReturnForm} onCallChange={onCallChange} />}
           </section>
 
           {view.questions.length > 0 && (
@@ -354,15 +373,39 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
   )
 }
 
-function CaseConversation({ view, lang, busy, onMessage }: { view: StaffCaseView; lang: Lang; busy: boolean; onMessage: (text: string) => Promise<boolean> }) {
+function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, composer, composerSend }: {
+  view: StaffCaseView; lang: Lang; busy: boolean; onMessage: (text: string) => Promise<boolean>
+  draft: string; setDraft: Dispatch<SetStateAction<string>>; composer: RefObject<HTMLInputElement | null>
+  composerSend: RefObject<CallComposerSend | null>
+}) {
   const { t } = useI18n()
   const now = useNow()
   const mediaUrl = useMediaUrl()
   const kinds = new Map(view.media.map(item => [item.mediaId, item.kind]))
-  const [text, setText] = useState('')
+  const pending = useRef<{ key: string; target: CallComposerSend } | null>(null)
+  const submitting = useRef(false)
+  const [sending, setSending] = useState(false)
+  const [callError, setCallError] = useState(false)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (text.trim() && (await onMessage(text.trim()))) setText('')
+    const text = draft.trim()
+    if (busy || submitting.current || !text) return
+    submitting.current = true
+    setSending(true)
+    try {
+      // A retry after a lost receipt belongs to the original call, even if the desk has since changed modes.
+      if (!pending.current && composerSend.current) pending.current = { key: crypto.randomUUID(), target: composerSend.current }
+      const turn = pending.current
+      const sent = turn ? await turn.target.deliver(text, turn.key) : await onMessage(text)
+      setCallError(!!turn && !sent)
+      if (sent) {
+        pending.current = null
+        setDraft(current => current === draft ? '' : current)
+      }
+    } finally {
+      submitting.current = false
+      setSending(false)
+    }
   }
   return (
     <section className="panel" aria-labelledby="conv-title">
@@ -394,11 +437,23 @@ function CaseConversation({ view, lang, busy, onMessage }: { view: StaffCaseView
         <label className="visually-hidden" htmlFor="staff-message">
           {t('case.messagePlaceholder')}
         </label>
-        <input id="staff-message" className="input" value={text} onChange={(event) => setText(event.target.value)} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
-        <button type="submit" className="btn btn--secondary" disabled={busy || !text.trim()}>
-          {t('common.send')}
+        <input id="staff-message" ref={composer} className="input" value={draft} readOnly={!!pending.current}
+          onChange={(event) => setDraft(event.target.value)} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
+        <button type="submit" className="btn btn--secondary" disabled={busy || sending || !draft.trim()}>
+          {t(callError ? 'common.retry' : 'common.send')}
         </button>
       </form>
+      {callError && <div>
+        <p role="alert">{lang === 'de' ? 'Die Nachricht kann bereits angekommen sein. Prüfe den Verlauf. Du kannst den Versand erneut versuchen oder den lokalen Entwurf verwerfen.' : 'The message may already have arrived. Check the conversation, then retry or discard the local draft.'}</p>
+        <button type="button" className="btn btn--secondary" disabled={sending} onClick={() => {
+          const turn = pending.current
+          if (turn) turn.target.discard(turn.key)
+          pending.current = null
+          setCallError(false)
+          setDraft('')
+          composer.current?.focus()
+        }}>{lang === 'de' ? 'Entwurf verwerfen' : 'Discard draft'}</button>
+      </div>}
     </section>
   )
 }
