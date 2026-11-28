@@ -202,6 +202,13 @@ app.post('/training/staff', (c) => {
   c.header('Set-Cookie', staffCookie() + '; Path=/; HttpOnly; SameSite=Strict')
   return c.redirect('/staff', 303)
 })
+app.get('/api/crew/repairs', async (c) => {
+  // The exercise has a native crew job and an empty pilot list for the same signed-in member.
+  const desk = await native.request('/api/crew/jobs', { headers: c.req.raw.headers })
+  if (!desk.ok) return desk
+  const { crewId } = await desk.json()
+  return c.json({ crewId, available: true, jobs: [] })
+})
 // The exercise uses no external field-service, phone or provider proxy.
 app.all('*', (c) =>
   /^(?:\/crew(?:\/|$)|\/staff(?:\/|$)|\/api\/(?:crew|staff)(?:\/|$)|\/assets\/|\/crew-sw\.js$|\/manifest|\/favicon)/.test(
