@@ -1,0 +1,26 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, it } from 'vitest'
+import { RepairInbox, type RepairListing } from './RepairInbox'
+
+const empty = 'Dir ist aktuell kein Auftrag zugewiesen'
+const job = {id:'test-job', unit:'Wohnung 11', title:'Wasserhahn prüfen'}
+const render = (hasOtherJobs: boolean, listing?: RepairListing) =>
+  renderToStaticMarkup(createElement(RepairInbox, {hasOtherJobs, listing, onOpen:() => {}}))
+
+it('shows an assigned repair when the other ticket system has no jobs', () => {
+  const view = render(false, {available:true, jobs:[job]})
+  expect(view).toContain('Wasserhahn prüfen')
+  expect(view).toContain('Reparaturvideo und Bericht öffnen')
+  expect(view).not.toContain(empty)
+})
+
+it('shows the empty inbox only after both sources have confirmed it', () => {
+  expect(render(false, {available:true, jobs:[]})).toContain(empty)
+  expect(render(true, {available:true, jobs:[]})).not.toContain(empty)
+  expect(render(false)).toContain('geladen')
+  const unavailable = render(false, {available:false, jobs:[job]})
+  expect(unavailable).toContain('erneut')
+  expect(unavailable).not.toContain(job.unit)
+  expect(unavailable).not.toContain(empty)
+})
