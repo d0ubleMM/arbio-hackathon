@@ -1,9 +1,9 @@
 import { Server } from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { Logger, RateLimiter } from '@core/contracts'
-import { clientAddress } from './client-address'
-import { COST } from './guards'
+import type { Logger, RateLimiter } from '../../core/contracts/security.ts'
+import { upgradeClientAddress } from './client-address.ts'
+import { COST } from './costs.ts'
 
 /**
  * The one place where upgrade requests (WebSockets) enter the main server.
@@ -49,22 +49,6 @@ function plainPath(target: string | undefined): string | undefined {
   return query === -1 ? target : target.slice(0, query)
 }
 
-function headersOf(req: IncomingMessage): Headers {
-  const headers = new Headers()
-  for (const name of ['cf-connecting-ip', 'x-forwarded-for', 'x-real-ip']) {
-    const value = req.headers[name]
-    const first = Array.isArray(value) ? value[0] : value
-    if (first !== undefined) {
-      try {
-        headers.set(name, first)
-      } catch {
-        // A value that is not a valid header value names no client.
-      }
-    }
-  }
-  return headers
-}
-
 /**
  * Guards the upgrade requests of `server`. Returns the relay: socket owners register their 'upgrade' listeners
  * on it (it is an http.Server that never listens, so that code written for a server accepts it unchanged).
@@ -89,7 +73,7 @@ export function guardUpgrades(server: Server, options: UpgradeGuardOptions): Ser
         logger.info('http.upgrade_refused', { reason: 'unknown_path' })
         return refuse(socket, 404)
       }
-      const taken = rateLimiter.take(`upgrade:${clientAddress({ incoming: req }, headersOf(req))}`, cost)
+      const taken = rateLimiter.take(`upgrade:${upgradeClientAddress(req)}`, cost)
       if (!taken.ok) {
         logger.warn('http.upgrade_refused', { reason: 'rate_limited' })
         return refuse(socket, 429, taken.retryAfterSeconds === undefined ? [] : [`Retry-After: ${Math.max(1, Math.ceil(taken.retryAfterSeconds))}`])

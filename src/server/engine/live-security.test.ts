@@ -43,7 +43,7 @@ function liveSetup() {
       running.set(sessionId, brief.caseRef as CaseId)
       return { sessionId, sessionToken: `token_${count}`, expiresAt: '2026-11-28T12:10:00.000Z' }
     },
-    attach: () => undefined,
+    attach: () => false,
     async end(sessionId, reason) {
       const caseId = running.get(sessionId)
       if (caseId === undefined) return

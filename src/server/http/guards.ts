@@ -4,21 +4,12 @@ import type { CaseId, CaseState, HttpDeps, ReservationId, StaffId, ViewDeps } fr
 import type { AppEnv } from './types'
 import { fail, rateLimited } from './respond'
 import { ids, parseId } from './schemas'
+import { COST } from './costs'
+
+export { COST } from './costs'
 
 /** Same name as the voice call routes expect (src/server/voice-handover/routes.ts). */
 export const STAFF_COOKIE = 'arbio_staff'
-
-/** Cost of one request against the shared token bucket, by kind of work. */
-export const COST = {
-  read: 1,
-  write: 2,
-  upload: 10,
-  verification: 10,
-  /** One upgrade request (a WebSocket of the live inspection), per client address. */
-  upgrade: 10,
-  /** One start of a phone verification, against the bucket of its case and purpose: three at once, then one in 20 s. */
-  verificationStart: 100,
-} as const
 
 /**
  * Cost of a back-office login against the login's own bucket (RouteContext.loginLimiter, LOGIN_RATE in app.ts).

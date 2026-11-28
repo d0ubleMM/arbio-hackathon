@@ -347,7 +347,7 @@ export interface LiveInspectionService {
     brief: LiveSessionBrief,
     opts?: { redact?: (text: string) => string },
   ): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }>
-  /** Attach one guest connection to a session. Re-attaching with the same token resumes the session. */
-  attach(sessionToken: string, socket: LiveSocket): void
+  /** Returns true only after authenticating the guest connection. Re-attaching with the same token resumes the session. */
+  attach(sessionToken: string, socket: LiveSocket): boolean
   end(sessionId: LiveSessionId, reason: LiveEndReason): Promise<void>
 }

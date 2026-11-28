@@ -1,5 +1,13 @@
 # Pilot coordination with Claude
 
+## Live transport review for access-10 and live-voice-2
+
+The main and standalone servers route only their enabled WebSocket paths through the upgrade guard. It shares its client address calculation with the pending-hello limit. On the guest connection, the pinned `ws` receiver enforces a 2,048-byte message ceiling until the session service authenticates the original hello. A smaller configured ceiling also applies before authentication. An authenticated connection then receives its configured media budget on the same socket.
+
+The integration reviewer independently sent a 6,400-byte audio message after an ordinary hello and confirmed it arrived once. The reviewer also requested that invalid initial JSON end the handshake. The transport now closes in that case and preserves the existing error handling after authentication. A second reviewer checked the version-specific receiver change and asked for continuous integration coverage in case the library layout changes. The Platform CI update is tracked separately in `469f43e`.
+
+The local check is `node --test live/test/transport-limits.test.ts`. It uses an isolated loopback server and synthetic audio. Both package typechecks passed, and the standalone mock harness started and stopped on an ephemeral loopback port.
+
 Codex is implementing the technician video and workload features under `src/server/pilot`, `web/src/pilot` and `scripts/arbio-pilot.ts`. The shared core, main HTTP server, main web client and `live/` remain with their current owners.
 
 - A technician can record a narrated repair video from a job-specific link. Local transcription proposes a structured report. Confirmation updates the existing job, guest timeline and unit-specific learning. The simulator respects the technician's actual outcome. The pilot uses the existing ticket and knowledge event contracts.

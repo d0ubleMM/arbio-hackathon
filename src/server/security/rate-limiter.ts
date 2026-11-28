@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { Clock, RateLimiter } from '@core/contracts'
+import type { Clock } from '../../core/contracts/ids.ts'
+import type { RateLimiter } from '../../core/contracts/security.ts'
 
 /**
  * Token bucket per key. A bucket starts full with `capacity` tokens and regains `refillPerSecond` tokens per

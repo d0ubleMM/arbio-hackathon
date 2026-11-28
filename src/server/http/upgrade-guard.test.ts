@@ -40,7 +40,7 @@ async function rig(options: { capacity?: number; listeners?: 'live' | 'throwing'
   if (listeners !== 'none') relay.on('upgrade', (req) => void relayed.push(req.url ?? ''))
   if (listeners === 'live') {
     // The service is never reached in these tests: no socket gets as far as a hello.
-    const service = { create: async () => Promise.reject(new Error('unused')), attach: () => undefined, end: async () => undefined }
+    const service = { create: async () => Promise.reject(new Error('unused')), attach: () => false, end: async () => undefined }
     const sockets = attachLiveWebSocket(relay, service, { path: '/live/ws', allowedOrigins: [ORIGIN], helloTimeoutMs: 200 })
     const audio = attachRoomAudioWebSocket(relay, { verifyAudioUpgrade: () => false, acceptAudioSocket: () => undefined }, { path: '/live/room-audio' })
     cleanup.push(() => {

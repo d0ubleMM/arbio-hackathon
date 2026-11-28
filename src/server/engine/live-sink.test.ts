@@ -172,7 +172,7 @@ describe('live sessions through the sink', () => {
         briefs.push(brief)
         return { sessionId: 'live-1', sessionToken: 'token-1', expiresAt: '2026-11-28T10:00:00.000Z' }
       },
-      attach: () => undefined,
+      attach: () => false,
       end: async () => undefined,
     }
     const engine = createEngineWithIo({ ...base.deps, extensions: { live } }, fakeIo())

@@ -1,4 +1,4 @@
-import type { BuildingId, IsoTime, ReservationId, UnitId } from './ids'
+import type { BuildingId, IsoTime, ReservationId, UnitId } from './ids.ts'
 
 /** BCP-47 language tag, e.g. "de" or "en". */
 export type LanguageTag = string

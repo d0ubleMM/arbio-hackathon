@@ -149,7 +149,7 @@ export function createMockLiveInspection(sink: LiveSessionSink, options: MockLiv
       if (session === undefined || session.ended || Date.parse(session.expiresAt) <= clock.now().getTime()) {
         socket.send({ type: 'error', code: 'invalid_session', message: 'This session is not available.' })
         socket.close(4401)
-        return
+        return false
       }
       socket.send({ type: 'state', state: initialState(session.brief) })
       socket.onMessage(message => {
@@ -159,6 +159,7 @@ export function createMockLiveInspection(sink: LiveSessionSink, options: MockLiv
           socket.close()
         })
       })
+      return true
     },
 
     async end(sessionId, reason) {

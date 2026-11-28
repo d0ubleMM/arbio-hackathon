@@ -22,6 +22,8 @@ import { createFileSink } from './file-sink.ts'
 import type { LiveSessionSink } from '../src/types.ts'
 import { FakeRoom } from './fake-room.ts'
 import { briefFor } from './sample-brief.ts'
+import { guardUpgrades } from '../../src/server/http/upgrade-guard.ts'
+import { createRateLimiter } from '../../src/server/security/rate-limiter.ts'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = resolve(here, '..')
@@ -194,8 +196,13 @@ const server = createServer((req, res) => {
     send(res, 500, 'error')
   })
 })
-attachLiveWebSocket(server, live, { allowedOrigins, logger: log })
-if (vonageRoom) attachRoomAudioWebSocket(server, vonageRoom, { path: '/live/room-audio' })
+const sockets = guardUpgrades(server, {
+  paths: vonageRoom ? ['/live/ws', '/live/room-audio'] : ['/live/ws'],
+  rateLimiter: createRateLimiter({ capacity: 300, refillPerSecond: 5, clock: { now: () => new Date() } }),
+  logger: log,
+})
+attachLiveWebSocket(sockets, live, { allowedOrigins, logger: log })
+if (vonageRoom) attachRoomAudioWebSocket(sockets, vonageRoom, { path: '/live/room-audio' })
 server.listen(port, '127.0.0.1', () => {
   log.info(`dev harness on http://localhost:${port}`, { brain: config.brain, voice: config.voice, origins: allowedOrigins.join(' ') })
 })
