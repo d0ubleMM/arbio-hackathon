@@ -139,16 +139,16 @@
   </style>
   <main>
     <h1>Heizungsbesuch durchspielen</h1>
-    <p>
-      Du bist der Gast. Öffne das Crew-Portal in einem zweiten Tab, um den Auftrag zu übernehmen und eine Ankunftszeit
-      zu melden.
+    <p id="instructions">
+      Du bist der Gast. Öffne das Techniker-Handy im zweiten Tab und melde dort, wann du ankommst.
     </p>
     <div class="roles">
+      <form target="_blank" action="/handwerker" id="other-handset"><button>Techniker-Handy öffnen ↗</button></form>
       <form method="post" target="_blank" action="/training/crew"><button>Crew-Portal öffnen ↗</button></form>
       <form method="post" target="_blank" action="/training/staff"><button>Ticketdesk öffnen ↗</button></form>
     </div>
     <section>
-      <h2>Testhandy · WhatsApp mit Arbio</h2>
+      <h2 id="handset-name">Gast-Handy · WhatsApp mit Arbio</h2>
       <ol id="chat" aria-label="Nachrichten"></ol>
       <p class="quote" id="quote"></p>
       <form class="compose" id="send">
@@ -170,10 +170,21 @@
         new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }).format(
           new Date(t),
         )
+    const crew = location.pathname === '/handwerker'
+    const chatPath = crew ? '/training/crew-chat' : '/training/chat'
+    if (crew) {
+      document.title = 'Arbio · Techniker-Handy'
+      el('instructions').textContent = 'Die Heizung in der Ferienwohnung ist ausgefallen. Sende ANNEHMEN, um den zugewiesenen Einsatz zu übernehmen.'
+      el('handset-name').textContent = 'Techniker-Handy · WhatsApp mit Arbio'
+      el('other-handset').action = '/'
+      el('other-handset').querySelector('button').textContent = 'Gast-Handy öffnen ↗'
+      el('text').placeholder = 'Als Techniker schreiben …'
+      el('text').setAttribute('aria-label', 'Technikernachricht')
+    }
     let quote = null,
       shown = -1
     async function refresh() {
-      const r = await fetch('/training/chat')
+      const r = await fetch(chatPath)
       if (!r.ok) throw Error()
       const d = await r.json()
       el('now').textContent = 'Fallzeit ' + clock(d.now) + ' Uhr (Berlin)'
@@ -185,8 +196,8 @@
       for (const m of d.messages) {
         const li = document.createElement('li'),
           meta = document.createElement('small')
-        li.className = m.from === 'guest' ? 'own' : ''
-        meta.textContent = (m.from === 'guest' ? 'Du' : 'Arbio') + ' · ' + clock(m.at)
+        li.className = m.from === 'team' ? '' : 'own'
+        meta.textContent = (m.from === 'team' ? 'Arbio' : 'Du') + ' · ' + clock(m.at)
         if (m.from === 'team') {
           const b = document.createElement('button')
           b.textContent = 'Zitieren'
@@ -216,7 +227,7 @@
       const b = e.submitter
       b.disabled = true
       try {
-        await post('/training/chat', { text: el('text').value, quote })
+        await post(chatPath, { text: el('text').value, quote })
         el('text').value = ''
         quote = null
         el('quote').textContent = ''

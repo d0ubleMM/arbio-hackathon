@@ -67,6 +67,8 @@ The assigned crew card offers **Auftrag in WhatsApp öffnen**. Sending the prefi
 
 Run `npm run test:guest-visit` for the signed handset fixtures. They use synthetic numbers, a real Opus encoding and a deterministic transcript. [Vonage Messages Sandbox](https://developer.vonage.com/en/messages/concepts/messages-api-sandbox)
 
+To try the crew conversation yourself, start `npm run demo:guest-visit` and open **Techniker-Handy öffnen** from the guest handset. Type **ANNEHMEN**, then **Ich bin in 30 bis 45 Minuten da**. The other tab shows the guest's arrival update. Reply there with **Ich muss um 15 Uhr los** to send the time conflict to guest communications. The two training handsets use separate conversations on the local server.
+
 ### Guest-requested phone callback
 
 A guest on the paired WhatsApp handset can send **RÜCKRUF** or **CALL ME** in their case. If telephone service is configured, the guest receives a seven-digit case code valid for 30 minutes from the request. Replying **RÜCKRUF 1234567** or **CALLBACK 1234567** with the actual code confirms the request. The guest can send **RÜCKRUF STOPP** or **CANCEL CALLBACK** up to the moment the operator starts dialling. A rejected, delayed or expired code message leaves the call button disabled until the guest confirms a valid code.

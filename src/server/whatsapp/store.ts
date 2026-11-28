@@ -1,3 +1,4 @@
+import type { CallbackNotice } from '../phone-handoff'
 import { createHash, randomBytes } from 'node:crypto'
 import { crewChatState,type CrewScope } from './crew-state'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,11 +16,16 @@ type Row = {
   attempt: number
   claim: string | null
   arrival: string | null
+  confirmationRequest: string | null
   pinRequest: string | null
   askKey: string | null
   reason: string | null
   crewScope: string | null
   crewExpires: number | null
+}
+export function callbackNotice(row: { pinRequest?: unknown; confirmationRequest?: unknown }): CallbackNotice | undefined {
+  if (typeof row.confirmationRequest === 'string') return { kind: 'confirmation', requestId: row.confirmationRequest }
+  if (typeof row.pinRequest === 'string') return { kind: 'invitation', requestId: row.pinRequest }
 }
 export function openWhatsAppStore(path: string) {
   const db = path === ':memory:' ? new DatabaseSync(path) : new PrivateSqliteDatabase(path)
@@ -69,7 +75,7 @@ export function openWhatsAppStore(path: string) {
   if (!db.prepare('PRAGMA table_info(outbound)').all().some(c => c.name === 'askKey'))
     db.exec('ALTER TABLE outbound ADD COLUMN askKey TEXT')
   db.exec("UPDATE outbound SET state='held' WHERE state='cancelled' AND reason='handset_changed'")
-  for(const [column,type] of [['crewScope','TEXT'],['crewExpires','INTEGER'],['pinRequest','TEXT']]) {
+  for(const [column,type] of [['crewScope','TEXT'],['crewExpires','INTEGER'],['pinRequest','TEXT'],['confirmationRequest','TEXT']]) {
     if(!db.prepare('PRAGMA table_info(outbound)').all().some(c=>c.name===column)) db.exec('ALTER TABLE outbound ADD COLUMN '+column+' '+type)
   }
   const peer = (phone: string) => db.prepare('SELECT * FROM peers WHERE phone=?').get(phone) as Peer | undefined
@@ -179,11 +185,17 @@ export function openWhatsAppStore(path: string) {
       return !!db.prepare('SELECT 1 FROM outbound WHERE ref=?').get(fingerprint(key))
     },
     prompt(phone: string, stay: string, at:number, provider?: string) {
-      const base = "SELECT caseId,arrival,askKey,pinRequest,state FROM outbound WHERE phone=? AND stay=? AND state IN ('submitted','delivered','read','sending','uncertain')"
+      const base = "SELECT caseId,arrival,askKey,pinRequest,confirmationRequest,state FROM outbound WHERE phone=? AND stay=? AND state IN ('submitted','delivered','read','sending','uncertain')"
       const row = provider ? db.prepare(base+' AND provider=?').get(phone,stay,provider) :
         db.prepare(base+' AND submittedAt<=? ORDER BY rowid DESC LIMIT 1').get(phone,stay,at)
       if (!row?.caseId) return undefined
-      return {pinRequest:row.pinRequest ? String(row.pinRequest) : undefined,ambiguous:row.state==='sending' || row.state==='uncertain',caseId: String(row.caseId) as CaseId, askKey:row.askKey ? String(row.askKey) : undefined, tag: row.arrival ? JSON.parse(String(row.arrival)) as AgentMessageSent['arrivalNotice'] : undefined}
+      return {
+        callbackNotice: callbackNotice(row),
+        ambiguous: row.state === 'sending' || row.state === 'uncertain',
+        caseId: String(row.caseId) as CaseId,
+        askKey: row.askKey ? String(row.askKey) : undefined,
+        tag: row.arrival ? JSON.parse(String(row.arrival)) as AgentMessageSent['arrivalNotice'] : undefined,
+      }
     },
     enqueue(
       key: string,
@@ -194,9 +206,9 @@ export function openWhatsAppStore(path: string) {
       claim: string | null = null,
       arrival?: AgentMessageSent['arrivalNotice'],
       askKey?:string,
-      pinRequest?:string,
+      notice?: CallbackNotice,
     ) {
-      db.prepare('INSERT OR IGNORE INTO outbound(ref,phone,stay,body,caseId,claim,arrival,askKey,pinRequest) VALUES(?,?,?,?,?,?,?,?,?)').run(
+      db.prepare('INSERT OR IGNORE INTO outbound(ref,phone,stay,body,caseId,claim,arrival,askKey,pinRequest,confirmationRequest) VALUES(?,?,?,?,?,?,?,?,?,?)').run(
         fingerprint(key),
         phone,
         stay,
@@ -205,7 +217,8 @@ export function openWhatsAppStore(path: string) {
         claim,
         arrival ? JSON.stringify(arrival) : null,
         askKey ?? null,
-        pinRequest ?? null,
+        notice?.kind === 'invitation' ? notice.requestId : null,
+        notice?.kind === 'confirmation' ? notice.requestId : null,
       )
     },
     cursor: () => Number(db.prepare('SELECT seq FROM cursor').get()!.seq),

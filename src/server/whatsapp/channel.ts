@@ -1,3 +1,4 @@
+import type { CallbackNotice } from '../phone-handoff'
 import {
   asId,
   type CaseId,
@@ -17,7 +18,7 @@ import { DESK_PLAYBOOK, fieldWorkComplete } from '@core/ticket-desk'
 import { compensationRequestTurn, currentCompensationEntry, requestReference } from '@core/compensation-request'
 import { arrivalReply, currentArrivalNotice, reviewVisitDelivery, looksLikeVisitReply } from '../crew/arrival'
 import { viewDeps } from '../http/guards'
-import { fingerprint, type Peer, type WhatsAppStore } from './store'
+import { callbackNotice, fingerprint, type Peer, type WhatsAppStore } from './store'
 import { SendError, type WhatsAppConfig } from './provider'
 
 import {createCrewChat,type CrewSpeech} from './crew'
@@ -26,7 +27,7 @@ import type {CrewScope} from './crew-state'
 type Hooks = {
   crewSpeech?:CrewSpeech
   phone?: (id: CaseId, sender: string, callback?: {requestId:string}) => Promise<string | undefined>
-  phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentPinNotice'>
+  phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
   attach?: (
     id: CaseId,
     message: Inbound,
@@ -127,8 +128,8 @@ export function createGuestWhatsApp(
     const acceptedFor = (stay: ReservationId, guest: string) => valid(stay, guest, acceptedAt)
     const reception = fingerprint(from + '|' + m.message_uuid)
     const messageId = asId<MessageId>('wa-' + reception.slice(0, 40))
-    const reply = (s: string, p?: Peer, cs?: CaseId, key?:string, pinRequest?:string) =>
-      db.enqueue('reply:' + reception, from, p?.stay ?? '', s, cs ?? null,null,undefined,key,pinRequest)
+    const reply = (s: string, p?: Peer, cs?: CaseId, key?:string, notice?:CallbackNotice) =>
+      db.enqueue('reply:' + reception, from, p?.stay ?? '', s, cs ?? null,null,undefined,key,notice)
     const original = m.message_type === 'text' ? (m.text?.trim() ?? '') : ''
     if (cfg.sandbox && cfg.testPhone && from !== cfg.testPhone) return
     if (cfg.sandbox && cfg.joinPhrase && original.toLowerCase() === cfg.joinPhrase.toLowerCase()) return
@@ -197,13 +198,13 @@ export function createGuestWhatsApp(
     if (confirmCode || /^(?:rückruf stopp|cancel callback)[.! ]*$/iu.test(original)) {
       if (db.hasReply('reply:' + reception)) return
       const quoted = !!m.context?.message_uuid
-      const targetRequest = quoted && active && prompted?.id === active.id ? lastPrompt?.pinRequest : undefined
-      const result = active && (!quoted || targetRequest)
+      const target = quoted && active && prompted?.id === active.id ? lastPrompt?.callbackNotice : undefined
+      const result = active && (!quoted || target)
         ? hooks.phoneControls?.callbackControl(active.id, from, {
             pin: confirmCode?.[1],
             requestId: messageId,
             at: Math.min(ts, acceptedAt),
-            targetRequest,
+            target,
           }) ?? 'unavailable'
         : 'unavailable'
       const answers = {
@@ -220,7 +221,7 @@ export function createGuestWhatsApp(
           ? 'Für diese Antwort gibt es keinen passenden offenen Rückruf. Prüfe den Code oder sende erneut RÜCKRUF.'
           : 'We could not match this reply to an open callback. Check the code or send CALL ME again.',
       }
-      reply(answers[result], peer, active?.id)
+      reply(answers[result], peer, active?.id, undefined, result === 'confirmed' ? {kind:'confirmation',requestId:messageId} : undefined)
       return
     }
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
@@ -417,7 +418,7 @@ export function createGuestWhatsApp(
         peer,
         caseId,
         undefined,
-        callback && msg && /(?:CALLBACK|RÜCKRUF) [0-9]{7}\b/u.test(msg) ? messageId : undefined,
+        callback && msg && /(?:CALLBACK|RÜCKRUF) [0-9]{7}\b/u.test(msg) ? {kind:'invitation',requestId:messageId} : undefined,
       )
     } else if (video) {
       reply(
@@ -585,7 +586,8 @@ export function createGuestWhatsApp(
                 (link, id: string, live: string | undefined) => id === cs.id ? web(cs.reservationId, cs.id, !!live) : link)
             }
           }
-          if (r.pinRequest && (!r.caseId || !hooks.phoneControls?.currentPinNotice(r.caseId,r.phone,r.pinRequest))) {
+          const notice = callbackNotice(r)
+          if (notice && (!r.caseId || !hooks.phoneControls?.currentCallbackNotice(r.caseId, r.phone, notice))) {
             db.cancel(r.ref)
             continue
           }

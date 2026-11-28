@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
-import { asId, type HttpDeps, type StaffId } from '@core/contracts'
+import { asId, type ContractorId, type HttpDeps, type StaffId } from '@core/contracts'
 import { decisionApi } from '@core/decision'
 import { visibilityApi } from '@core/visibility'
 import { createEngine, createIdGenerator } from '../src/server/engine'
@@ -50,8 +50,12 @@ const http: HttpDeps = {
 const stay = deps.directory
   .listReservations()
   .find((r) => r.status === 'in_house' && Date.parse(r.checkOut) > +clock.now())!
-const messages: { from: 'guest' | 'team'; text: string; at: string; id: string }[] = []
+type Handset = 'guest' | 'crew'
+type Message = { from: Handset | 'team'; text: string; at: string; id: string }
+const chats: Record<Handset, Message[]> = { guest: [], crew: [] }
+const crewPhones = new Map<string, ContractorId>()
 const guestNumber = '447700900091',
+  crewNumber = '447700900093',
   businessNumber = '447700900092',
   signatureSecret = randomUUID()
 const channel = openWhatsApp(
@@ -59,6 +63,7 @@ const channel = openWhatsApp(
   store,
   {
     testPhone: guestNumber,
+    crewPhones,
     testStay: stay.id,
     whatsappNumber: businessNumber,
     sandbox: true,
@@ -69,9 +74,10 @@ const channel = openWhatsApp(
     privateKeyPath: '',
   },
   {
-    send: async (_number, text) => {
+    send: async (number, text) => {
+      if (number !== guestNumber && number !== crewNumber) throw Error('Unknown training handset')
       const id = randomUUID()
-      messages.push({ from: 'team', text, at: clock.now().toISOString(), id })
+      chats[number === guestNumber ? 'guest' : 'crew'].push({ from: 'team', text, at: clock.now().toISOString(), id })
       return id
     },
   },
@@ -83,7 +89,7 @@ const since = Date.now(),
   start = +clock.now()
 let fastForward = 0
 const syncClock = () => clock.set(new Date(start + Date.now() - since + fastForward))
-async function guest(text: string, quoted?: string) {
+async function inbound(handset: Handset, text: string, quoted?: string) {
   syncClock()
   const id = randomUUID(),
     at = clock.now().toISOString()
@@ -91,7 +97,7 @@ async function guest(text: string, quoted?: string) {
     '/webhooks/whatsapp/inbound',
     signedWebhookFixture({
       channel: 'whatsapp',
-      from: guestNumber,
+      from: handset === 'guest' ? guestNumber : crewNumber,
       to: businessNumber,
       message_uuid: id,
       message_type: 'text',
@@ -101,13 +107,14 @@ async function guest(text: string, quoted?: string) {
     }, { secret: signatureSecret }),
   )
   if (!r.ok) throw Error('Local handset rejected')
-  messages.push({ from: 'guest', text, at, id })
+  chats[handset].push({ from: handset, text, at, id })
   await channel.flush()
 }
-await guest('Hallo, die Heizung in meiner Ferienwohnung bleibt kalt. Wann kann jemand vorbeikommen?')
+await inbound('guest', 'Hallo, die Heizung in meiner Ferienwohnung bleibt kalt. Wann kann jemand vorbeikommen?')
 const cs = Object.values(engine.world().cases)[0]!,
   ticketId = cs.ticketIds[0]!
 const assigned = deps.directory.listContractors({ team: 'maintenance', buildingId: cs.buildingId })[0]!
+crewPhones.set(crewNumber, assigned.id)
 async function staffPost(path: string, body: unknown) {
   const r = await native.request(path, {
     method: 'POST',
@@ -151,23 +158,26 @@ app.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
   return next()
 })
-app.get('/', (c) => c.html(page))
-app.get('/training/chat', async (c) => {
+app.on('GET', ['/', '/handwerker'], (c) => c.html(page))
+const chatPaths = ['/training/chat', '/training/crew-chat']
+const role = (path: string): Handset => path === '/training/crew-chat' ? 'crew' : 'guest'
+app.on('GET', chatPaths, async (c) => {
   syncClock()
   await channel.flush()
-  return c.json({ messages, now: clock.now().toISOString() })
+  return c.json({ messages: chats[role(c.req.path)], now: clock.now().toISOString() })
 })
-app.post('/training/chat', async (c) => {
+app.on('POST', chatPaths, async (c) => {
+  const handset = role(c.req.path)
   const data = await c.req.json().catch(() => null)
   if (
     !data ||
     typeof data.text !== 'string' ||
     !data.text.trim() ||
     data.text.length > 2000 ||
-    (data.quote && !messages.some((m) => m.from === 'team' && m.id === data.quote))
+    (data.quote && !chats[handset].some((m) => m.from === 'team' && m.id === data.quote))
   )
     return c.body(null, 400)
-  await guest(data.text.trim(), data.quote)
+  await inbound(handset, data.text.trim(), data.quote)
   return c.json({ ok: true })
 })
 app.post('/training/advance', async (c) => {

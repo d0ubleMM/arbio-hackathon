@@ -1012,7 +1012,7 @@ async function callbackFixture(deliver?: Parameters<typeof service>[2]) {
   const h = await service(undefined, { testLanguage: 'de' }, deliver, false, {
     phoneControls: {
       callbackControl: (...args) => voice.callbackControl(...args),
-      currentPinNotice: (...args) => voice.currentPinNotice(...args),
+      currentCallbackNotice: (...args) => voice.currentCallbackNotice(...args),
     },
   })
   const provider = {
@@ -1100,13 +1100,39 @@ it('cancels before dial and suppresses the queued PIN after a WhatsApp delivery 
   expect(h.provider.dialGuest).not.toHaveBeenCalled()
 })
 
+it('suppresses a delayed confirmation acknowledgement after the guest cancels', async () => {
+  const attempted: string[] = []
+  const h = await callbackFixture(async (_phone, body) => {
+    attempted.push(body)
+    if (body.startsWith('Bestätigung angekommen')) throw new SendError('retry')
+    return randomUUID()
+  })
+  const acknowledgements = () => attempted.filter(body => body.startsWith('Bestätigung angekommen'))
+  const code = attempted.find(body => body.includes('antworte mit RÜCKRUF'))!.match(/RÜCKRUF (\d{7})/)![0]
+  const confirm = h.incoming(code)
+  await h.callback('inbound', confirm)
+  expect((await h.state()).canClaim).toBe(true)
+  expect(acknowledgements()).toHaveLength(1)
+  await h.callback('inbound', h.incoming('RÜCKRUF STOPP'))
+  await h.callback('inbound', confirm)
+  h.clock.set(new Date(+h.clock.now() + 6 * 60_000))
+  await h.channel.flush()
+  expect(acknowledgements()).toHaveLength(1)
+  expect((await h.state()).state).toBe('guest_cancelled')
+  expect(h.provider.dialGuest).not.toHaveBeenCalled()
+})
+
 it('keeps a confirmed replacement callback intact when the guest quotes an old PIN or another message', async () => {
   const h = await callbackFixture()
   const notices = () => h.sent.filter((m) => m.text.includes('antworte mit RÜCKRUF'))
   const first = notices()[0]!
   const reply = (body: string, target: string) =>
     h.callback('inbound', h.incoming(body, randomUUID(), { context: { message_uuid: target } }))
-  await reply('RÜCKRUF STOPP', first.id)
+  const confirmations = () => h.sent.filter(m => m.text.startsWith('Bestätigung angekommen'))
+  await reply(first.text.match(/RÜCKRUF (\d{7})/)![0], first.id)
+  expect((await h.state()).canClaim).toBe(true)
+  const firstConfirmation = confirmations()[0]!
+  await reply('RÜCKRUF STOPP', firstConfirmation.id)
   expect((await h.state()).state).toBe('guest_cancelled')
   h.clock.set(new Date(+h.clock.now() + 10_000))
   await h.callback('inbound', h.incoming('RÜCKRUF'))
@@ -1119,9 +1145,12 @@ it('keeps a confirmed replacement callback intact when the guest quotes an old P
   await reply(code, current.id)
   expect((await h.state()).canClaim).toBe(true)
   await reply('RÜCKRUF STOPP', first.id)
+  await reply('RÜCKRUF STOPP', firstConfirmation.id)
   await reply('CANCEL CALLBACK', randomUUID())
   expect((await h.state()).canClaim).toBe(true)
-  await reply('RÜCKRUF STOPP', current.id)
+  const currentConfirmation = confirmations().at(-1)!
+  expect(currentConfirmation.id).not.toBe(firstConfirmation.id)
+  await reply('RÜCKRUF STOPP', currentConfirmation.id)
   expect((await h.state()).state).toBe('guest_cancelled')
   expect(h.provider.dialGuest).not.toHaveBeenCalled()
 })

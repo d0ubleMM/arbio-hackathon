@@ -77,6 +77,7 @@ const safeEqual = (a: string, b: string) =>
   Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 const stop = [talk('This phone session is unavailable. Please return to your WhatsApp conversation.')]
 const cast = (value: unknown) => value as Call | undefined
+export type CallbackNotice = { requestId: string; kind: 'invitation' | 'confirmation' }
 export function createCasePhoneHandoff({
   deps,
   directory,
@@ -279,16 +280,26 @@ export function createCasePhoneHandoff({
           code +
           '. It is valid for 30 minutes. You can choose whether the assistant takes notes.'
   }
-  function currentPinNotice(caseId: CaseId, sender: string, requestId: string) {
+  function noticeCall(caseId: CaseId, number: string, notice: CallbackNotice) {
+    const id = caseId + '/' + number + '/' + notice.requestId
+    const record =
+      notice.kind === 'invitation'
+        ? db!
+            .prepare('SELECT call_id FROM phone_callback_receipts WHERE receipt=?')
+            .get(mac('callback-request', id).toString('hex'))
+        : db!
+            .prepare("SELECT call_id FROM phone_callback_controls WHERE receipt=? AND result='confirmed'")
+            .get(mac('callback-control', id).toString('hex'))
+    return record && row(String(record.call_id))
+  }
+  function currentCallbackNotice(caseId: CaseId, sender: string, notice: CallbackNotice) {
     const number = phoneDigits(sender)
     if (!config || !number || !db) return false
-    const receipt = mac('callback-request', caseId + '/' + number + '/' + requestId).toString('hex')
-    const record = db.prepare('SELECT call_id FROM phone_callback_receipts WHERE receipt=?').get(receipt)
-    const call = record && row(String(record.call_id))
+    const call = noticeCall(caseId, number, notice)
     return (
       !!call &&
       !!call.callback &&
-      !call.callback_confirmed &&
+      !!call.callback_confirmed === (notice.kind === 'confirmation') &&
       call.state === 'requested' &&
       call.expires > now() &&
       !!validCase(call) &&
@@ -299,7 +310,7 @@ export function createCasePhoneHandoff({
   function callbackControl(
     caseId: CaseId,
     sender: string,
-    command: { pin?: string; requestId: string; at: number; targetRequest?: string },
+    command: { pin?: string; requestId: string; at: number; target?: CallbackNotice },
   ) {
     const number = phoneDigits(sender)
     if (!config || !number || !db || number !== boundSender(caseId)) return 'unavailable' as const
@@ -317,17 +328,8 @@ export function createCasePhoneHandoff({
         terminal.has(call.state)
       )
         return 'unavailable' as const
-      if (command.targetRequest) {
-        const referenced = mac(
-          'callback-request',
-          caseId + '/' + number + '/' + command.targetRequest,
-        ).toString('hex')
-        if (
-          db!.prepare('SELECT call_id FROM phone_callback_receipts WHERE receipt=?').get(referenced)
-            ?.call_id !== call.id
-        )
-          return 'unavailable' as const
-      }
+      if (command.target && noticeCall(caseId, number, command.target)?.id !== call.id)
+        return 'unavailable' as const
       if (command.pin !== undefined && !deps.rateLimiter.take('phone-callback-choice/' + call.sender).ok)
         return 'unavailable' as const
       let answer: 'confirmed' | 'cancelled' | 'started' | 'unavailable' = 'unavailable'
@@ -1018,7 +1020,7 @@ export function createCasePhoneHandoff({
     app,
     invite,
     callbackControl,
-    currentPinNotice,
+    currentCallbackNotice,
     sync,
     async close() {
       if (timer) clearInterval(timer)
