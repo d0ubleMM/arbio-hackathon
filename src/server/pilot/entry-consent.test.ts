@@ -186,8 +186,7 @@ describe('case- and visit-bound entry consent', () => {
       expect(live.view(fixture.intent.caseId,fixture.intent.ticketId)?.status)
         .toBe(fixture.provider?.mode === 'vonage' ? 'demo_granted' : 'required')
       const disabled = createPilotEntryConsent({store:fixture.store,directory:fixture.directory})
-      expect(disabled.view(fixture.intent.caseId,fixture.intent.ticketId)?.status)
-        .toBe(fixture.provider?.mode === 'vonage' ? 'demo_granted' : 'unavailable')
+      expect(disabled.view(fixture.intent.caseId,fixture.intent.ticketId)?.status).toBe('unavailable')
     }
   })
 
@@ -200,6 +199,8 @@ describe('case- and visit-bound entry consent', () => {
       payload:{type:'facts.asserted',caseId,source:'guest_answer',
         assertions:[{key,value:[visitId,'demo_granted'],provenance:'system',at:iso(0)}]},
     }])
+    const local = createPilotEntryConsent({store:f.store,directory:f.directory,provider:{...f.provider!,mode:'demo'}})
+    expect(local.view(caseId,ticketId)?.status).toBe('demo_granted')
     const view = f.consent.view(caseId,ticketId)
     expect(view?.status).toBe('required')
     expect(view?.verifiedByVonage).toBeUndefined()

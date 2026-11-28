@@ -198,7 +198,9 @@ export function createPilotEntryConsent({
     if (decision === 'granted' && provider?.mode === 'vonage' && incarnation.external === 'pilot-external')
       status = 'granted'
     const verifiedByVonage = receipt?.[2] === 'vonage'
-    if (decision === 'demo_granted' && (verifiedByVonage || provider?.mode === 'demo')) status = 'demo_granted'
+    if (decision === 'demo_granted' && (provider?.mode === 'demo' || (provider?.mode === 'vonage' && verifiedByVonage))) {
+      status = 'demo_granted'
+    }
     const view: EntryConsentView = {
       mode: provider?.mode ?? 'disabled',
       status,
