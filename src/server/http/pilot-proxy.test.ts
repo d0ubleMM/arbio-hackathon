@@ -6,7 +6,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { verifyLoginAttestation } from '../pilot/login-transport'
 import type { ErrorResponse } from '@core/contracts'
 import * as devRules from '../../../web/src/app/pilotProxyRules'
-import { browserSetCookie, isPilotApiPath, PILOT_BROWSER_COOKIE, PILOT_REQUEST_HEADERS, pilotAuthorizationAllowed, pilotCookieHeader, pilotOriginHeader } from './pilot-proxy'
+import { browserSetCookie, isPilotApiPath, PILOT_BROWSER_COOKIE, PILOT_REQUEST_HEADERS, pilotAuthorizationAllowed, pilotCookieHeader, pilotOriginHeader, registerPilotProxy } from './pilot-proxy'
+import type { AppEnv } from './types'
 import { body, createHarness } from './test-support'
 
 interface Seen {
@@ -277,6 +278,79 @@ describe('pilot proxy', () => {
     const response = await h.app.fetch(request('POST', '/api/pilot/cases', { 'content-type': 'application/json', 'content-length': String(64 * 1024 * 1024) }, 'x'))
     expect(response.status).toBe(413)
     expect(pilot.seen).toEqual([])
+  })
+})
+
+describe('pilot assistant camera uploads', () => {
+  const path = '/api/pilot/g/guest/cases/one/call/assistant/frame'
+  const origin = 'https://main.example'
+  const bytes = 1024 * 1024
+
+  it('limits the decoded frame path to 1 MiB and preserves the query and camera headers', async () => {
+    const upstream = vi.fn<typeof fetch>(async (_url, init) => Response.json({bytes:(init?.body as ArrayBuffer).byteLength}))
+    const app = new Hono<AppEnv>()
+    registerPilotProxy(app,{pilotUrl:'http://127.0.0.1:8801',fetch:upstream})
+    const id = randomUUID()
+    const headers = {'content-type':'image/jpeg','idempotency-key':id,origin}
+    for (const framePath of [path, path.replace('assistant','%61ssistant'), path + '/']) {
+      const tooBig = await app.request(origin + framePath + '?phaseRevision=0', {
+        method:'POST',headers,body:new Uint8Array(bytes + 1),
+      })
+      expect(tooBig.status).toBe(413)
+    }
+    expect(upstream).not.toHaveBeenCalled()
+    const ok = await app.request(origin + path + '?phaseRevision=8', {method:'POST',headers,body:new Uint8Array(bytes)})
+    expect(await ok.json()).toEqual({bytes})
+    const [target, sent] = upstream.mock.calls[0]
+    expect(new URL(String(target)).search).toBe('?phaseRevision=8')
+    expect(new Headers(sent?.headers).get('Idempotency-Key')).toBe(id)
+    expect(new Headers(sent?.headers).get('Content-Type')).toBe('image/jpeg')
+    const ordinary = await app.request(origin + '/api/pilot/g/guest/cases/one/pilot/media',{
+      method:'POST',headers,body:new Uint8Array(bytes + 1),
+    })
+    expect(await ordinary.json()).toEqual({bytes:bytes + 1})
+  })
+
+  it('holds four slots through request buffering and upstream processing, then admits a retry', async () => {
+    let entered!: () => void, release!: () => void
+    const forwarding = new Promise<void>(ok => {entered = ok})
+    const wait = new Promise<void>(ok => {release = ok})
+    const upstream = vi.fn<typeof fetch>(async () => { entered(); await wait; return new Response(null,{status:204}) })
+    const app = new Hono<AppEnv>()
+    registerPilotProxy(app,{pilotUrl:'http://127.0.0.1:8801',fetch:upstream})
+    const pending = Array.from({length:4}, () => {
+      const stop = new AbortController()
+      let enteredBody!: () => void, supply!: () => void
+      const reading = new Promise<void>(ok => {enteredBody = ok})
+      const supplied = new Promise<void>(ok => {supply = ok})
+      const body = new ReadableStream<Uint8Array>({async pull(controller) {
+        enteredBody()
+        await supplied
+        if (stop.signal.aborted) return
+        controller.enqueue(new Uint8Array([1]))
+        controller.close()
+      }},{highWaterMark:0})
+      const req = new Request(origin+path,{method:'POST',body,duplex:'half',signal:stop.signal})
+      return {reading,supply,stop,done:app.fetch(req)}
+    })
+    const extra = () => app.request(origin + path, {method:'POST',body:'frame'})
+    try {
+      await Promise.all(pending.map(p => p.reading))
+      const busy = await extra()
+      expect(busy.status).toBe(429)
+      expect(busy.headers.get('Retry-After')).toBe('2')
+      expect(upstream).not.toHaveBeenCalled()
+      pending[0].stop.abort()
+      expect((await pending[0].done).status).toBe(408)
+      const replacement = extra()
+      await forwarding
+      pending.forEach(p => p.supply())
+      expect((await extra()).status).toBe(429)
+      release()
+      expect((await replacement).status).toBe(204)
+    } finally { pending.forEach(p => p.supply()); release() }
+    expect((await Promise.all(pending.slice(1).map(p => p.done))).every(r => r.status === 204)).toBe(true)
+    expect((await extra()).status).toBe(204)
   })
 })
 

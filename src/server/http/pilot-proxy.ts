@@ -3,7 +3,8 @@ import type { HttpBindings } from '@hono/node-server'
 import { loginKeyForProxy } from '../pilot/login-proxy-key'
 import { PILOT_DIRECT_COOKIE, noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../pilot/login-transport'
 import type { Context, Hono } from 'hono'
-import { fail } from './respond'
+import { getPath } from 'hono/utils/url'
+import { fail, rateLimited } from './respond'
 import type { AppEnv } from './types'
 
 /*
@@ -35,6 +36,8 @@ const PILOT_COOKIE = 'arbio_staff'
 const PILOT_COOKIE_PATH = '/api/pilot'
 /** Above the pilot's own largest upload limit (16 MiB media); the pilot enforces the exact limits. */
 export const MAX_PILOT_BODY_BYTES = 20 * 1024 * 1024
+const CAMERA_FRAME_BYTES = 1024 * 1024
+const CAMERA_FRAME_PATH = /^\/api\/pilot\/g\/[^/]+\/cases\/[^/]+\/call\/assistant\/frame\/?$/
 
 const PREFIXES = ['/api/pilot/', '/api/t/']
 
@@ -153,23 +156,37 @@ function originOf(value: string | undefined): string | undefined {
 
 class TooLarge extends Error {}
 
-async function readBody(request: Request, limit: number): Promise<ArrayBuffer | undefined> {
+async function readBody(request: Request, limit: number, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
   if (request.method === 'GET' || request.method === 'HEAD' || !request.body) return undefined
   const declared = Number(request.headers.get('content-length') ?? '0')
   if (declared > limit) throw new TooLarge()
   const reader = request.body.getReader()
+  const cancel = () => { void reader.cancel().catch(() => {}) }
+  signal?.addEventListener('abort', cancel, {once:true})
+  // A frame may arrive in many small pieces. Its maximum allocation is known before the first read.
+  const frame = signal ? new Uint8Array(limit) : undefined
   const chunks: Uint8Array[] = []
   let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > limit) {
-      await reader.cancel()
-      throw new TooLarge()
+  try {
+    for (;;) {
+      signal?.throwIfAborted()
+      const { done, value } = await reader.read()
+      signal?.throwIfAborted()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        if (signal) cancel()
+        else await reader.cancel()
+        throw new TooLarge()
+      }
+      if (frame) frame.set(value, size - value.byteLength)
+      else chunks.push(value)
     }
-    chunks.push(value)
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+    reader.releaseLock()
   }
+  if (frame) return size === limit ? frame.buffer : frame.buffer.slice(0, size)
   const body = new Uint8Array(size)
   let offset = 0
   for (const chunk of chunks) {
@@ -195,8 +212,9 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
   const publicOrigin = originOf(options.publicBaseUrl)
   const send = options.fetch ?? fetch
   const limit = options.maxBodyBytes ?? MAX_PILOT_BODY_BYTES
+  let pendingFrames = 0
 
-  const forward = async (c: Context<AppEnv>): Promise<Response> => {
+  const forward = async (c: Context<AppEnv>, bodyLimit: number, frameSignal?: AbortSignal): Promise<Response> => {
     c.set('route', 'mount')
     if (pilotOrigin === undefined) return fail(c, 'unavailable')
     const incoming = new URL(c.req.url)
@@ -226,15 +244,16 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
 
     let body: ArrayBuffer | undefined
     try {
-      body = await readBody(c.req.raw, limit)
+      body = await readBody(c.req.raw, bodyLimit, frameSignal)
     } catch (error) {
       if (error instanceof TooLarge) return fail(c, 'too_large')
+      if (frameSignal?.aborted) return fail(c, 'invalid_request', 408)
       return fail(c, 'invalid_request')
     }
 
     let upstream: Response
     try {
-      upstream = await send(target, { method: c.req.method, headers, body, redirect: 'manual', signal: c.req.raw.signal })
+      upstream = await send(target, { method: c.req.method, headers, body, redirect: 'manual', signal: frameSignal ?? c.req.raw.signal })
     } catch {
       return fail(c, 'unavailable')
     }
@@ -258,6 +277,16 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
     return new Response(empty ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out })
   }
 
-  app.all('/api/pilot', forward)
-  for (const prefix of PREFIXES) app.all(`${prefix}*`, forward)
+  const handle = async (c: Context<AppEnv>): Promise<Response> => {
+    // Match the same decoded path as the Pilot router, regardless of how the browser encoded a segment.
+    if (c.req.method !== 'POST' || !CAMERA_FRAME_PATH.test(getPath(c.req.raw))) return forward(c, limit)
+    if (pendingFrames >= 4) return rateLimited(c, 2)
+    pendingFrames++
+    try {
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(45_000)])
+      return await forward(c, Math.min(limit, CAMERA_FRAME_BYTES), signal)
+    } finally { pendingFrames-- }
+  }
+  app.all('/api/pilot', handle)
+  for (const prefix of PREFIXES) app.all(`${prefix}*`, handle)
 }
