@@ -323,14 +323,23 @@ describe('technician recording proxy', () => {
   })
 
   it('streams large camera uploads between real servers and delivers size or grant errors while the caller is sending', async () => {
-    let bytes = 0
+    const received = new Map<string, number>()
+    let excessiveClosed = false
     let upstreamInterrupted = false
     let forwarded: import('node:http').IncomingHttpHeaders = {}
     const upstream = createServer(async (req, res) => {
       if (req.url?.endsWith('?rejected')) { res.writeHead(401).end('expired'); return }
+      if (req.url?.endsWith('?large')) req.once('close', () => { excessiveClosed = true })
       if (req.url?.endsWith('?cancel')) req.once('close', () => { upstreamInterrupted = !req.complete })
       forwarded = req.headers
-      try { for await (const chunk of req) bytes += chunk.length }
+      const target = req.url!
+      let bytes = 0
+      try {
+        for await (const chunk of req) {
+          bytes += chunk.length
+          received.set(target, bytes)
+        }
+      }
       catch { return } // The proxy closes an incomplete upload when the size cap is reached.
       res.writeHead(201).end(String(bytes))
     })
@@ -362,14 +371,13 @@ describe('technician recording proxy', () => {
         return { req, response }
       }
       const upload = open('')
-      await vi.waitFor(() => expect(bytes).toBe(1), { timeout: 4000 })
+      await vi.waitFor(() => expect(received.get(path)).toBe(1), { timeout: 4000 })
       upload.req.end(Buffer.alloc(MAX_PILOT_BODY_BYTES))
       expect(await upload.response).toEqual({ status: 201, body: String(MAX_PILOT_BODY_BYTES + 1) })
       expect(forwarded).toMatchObject({ origin: pilotOrigin, 'content-type': 'video/quicktime' })
       expect(forwarded.cookie).toBeUndefined()
       expect(forwarded.authorization).toBeUndefined()
 
-      bytes = 0
       const excessive = open('?large')
       const block = Buffer.alloc(1024 * 1024)
       for (let offset = 0; offset < repairImportMaxBytes; offset += block.length) excessive.req.write(block)
@@ -377,16 +385,16 @@ describe('technician recording proxy', () => {
       const overLimit = await excessive.response
       expect(overLimit.status).toBe(413)
       expect(JSON.parse(overLimit.body).error.code).toBe('too_large')
-      expect(bytes).toBeLessThanOrEqual(repairImportMaxBytes)
+      await vi.waitFor(() => expect(excessiveClosed).toBe(true), { timeout: 4000 })
+      expect(received.get(path + '?large')).toBeLessThanOrEqual(repairImportMaxBytes)
 
       const rejected = open('?rejected')
       try { expect(await rejected.response).toEqual({ status: 401, body: 'expired' }) }
       finally { rejected.req.destroy() }
 
-      bytes = 0
       const interrupted = open('?cancel')
-      await vi.waitFor(() => expect(bytes).toBe(1), { timeout: 4000 })
       const clientFailure = interrupted.response.catch(error => error)
+      await vi.waitFor(() => expect(received.get(path + '?cancel')).toBe(1), { timeout: 4000 })
       interrupted.req.destroy()
       expect(await clientFailure).toBeInstanceOf(Error)
       await vi.waitFor(() => expect(upstreamInterrupted).toBe(true), { timeout: 4000 })
