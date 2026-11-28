@@ -104,7 +104,15 @@ export interface StaffCase {
   partnerJobs?: { title: string; when: string; status: string }[]
   questions: { id: string; text: string }[]
 }
+export interface GuestAttachment {
+  id: string
+  kind: 'photo' | 'video'
+  at: string
+  seq: number
+  durationSeconds?: number
+}
 export interface GuestCase {
+  attachments?: GuestAttachment[]
   ownershipUnavailable?: boolean
   routerPhoto?: boolean
   handedToMain?: boolean

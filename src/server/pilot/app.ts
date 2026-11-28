@@ -211,6 +211,12 @@ export function createPilotApp(config: PilotConfig) {
     return {
       ...summary,
       speechAvailable: Boolean(config.speech),
+      attachments: ledger.flatMap(({ payload, at, seq }) =>
+        payload.type === 'guest.media_received' && payload.origin === 'guest' &&
+        (payload.kind === 'photo' || payload.kind === 'video') && !store.repairs.isRetired(payload.mediaId)
+          ? [{ id: payload.mediaId, kind: payload.kind, at, seq, durationSeconds: payload.durationSeconds }]
+          : [],
+      ),
       routerPhoto: Boolean(c.playbookId === 'wifi' && readRouterPhoto && !takingOver && c.status !== 'resolved'),
       appointments: bridge.appointments.view(c, w, ledger),
       entryConsents: entryViews(c, w.tickets),

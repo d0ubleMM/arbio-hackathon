@@ -1,3 +1,4 @@
+import { mainCaseFor } from './main-ownership'
 import { discardStagedMedia } from './media-retention'
 import type { ReadRouterPhoto } from './router-photo'
 import { callLifecycle } from '../voice-handover/coordinator'
@@ -187,8 +188,9 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
     throw new Error('Case evidence requires HTTPS or loopback HTTP')
   const writePath = '/api/g/:token/cases/:caseId/pilot/media'
   const readPath = '/api/pilot/cases/:caseId/media/:id'
+  const guestReadPath = `${writePath}/:id` as const
   let active = 0
-  for (const path of [writePath, readPath]) router.use(path, async (ctx, next) => {
+  for (const path of [writePath, readPath, guestReadPath]) router.use(path, async (ctx, next) => {
     ctx.header('Cache-Control','private, no-store')
     ctx.header('X-Content-Type-Options','nosniff')
     ctx.header('Referrer-Policy','no-referrer')
@@ -260,11 +262,7 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
     } catch (error) { return ctx.body(null,error instanceof InvalidMedia || error instanceof MediaPreparationError ? error.status : 503) }
     finally { try { if (staged) await discardStagedMedia(deps.store, deps.media, caseId, staged) } finally { active-- } }
   })
-  router.get(readPath, async ctx => {
-    const staff = deps.store.tokens.verifyStaffSession(pilotStaffToken(ctx) ?? '')
-    if (!staff) return ctx.body(null,401)
-    if (!deps.rateLimiter.take('pilot-media-read:' + staff.staffId).ok) return ctx.body(null,429)
-    const caseId = asId<CaseId>(ctx.req.param('caseId')), id = asId<MediaId>(ctx.req.param('id'))
+  async function readEvidence(ctx: Context, caseId: CaseId, id: MediaId) {
     if (deps.store.repairs.isRetired(id)) return ctx.body(null,404)
     const receipt = deps.store.engine.eventsOfCase(caseId).find(e => e.payload.type === 'guest.media_received' && e.payload.mediaId === id)?.payload
     if (!receipt || receipt.type !== 'guest.media_received' || receipt.caseId !== caseId || receipt.origin !== 'guest') return ctx.body(null,404)
@@ -272,6 +270,34 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
     if (!meta || meta.id !== id || meta.caseId !== caseId || meta.kind !== receipt.kind || meta.origin !== 'guest' || meta.sha256 !== receipt.sha256 || meta.mime !== receipt.mime ||
       (!photos.has(meta.mime) && !clips.has(meta.mime))) return ctx.body(null,404)
     return servePrivateMedia(ctx, deps.media, meta, deps.store.repairs.isPrepared(id))
+  }
+  router.get(readPath, async ctx => {
+    const staff = deps.store.tokens.verifyStaffSession(pilotStaffToken(ctx) ?? '')
+    if (!staff) return ctx.body(null,401)
+    if (!deps.rateLimiter.take('pilot-media-read:' + staff.staffId).ok) return ctx.body(null,429)
+    return readEvidence(ctx, asId<CaseId>(ctx.req.param('caseId')), asId<MediaId>(ctx.req.param('id')))
+  })
+  router.get(guestReadPath, async ctx => {
+    const token = ctx.req.param('token')
+    const guest = deps.store.tokens.verifyGuestToken(token)
+    if (!guest) return ctx.body(null,401)
+    const caseId = asId<CaseId>(ctx.req.param('caseId')), mediaId = asId<MediaId>(ctx.req.param('id'))
+    const ownsCase = () => {
+      const current = deps.store.engine.world().cases[caseId]
+      return current?.reservationId === guest.reservationId && !mainCaseFor(current)
+    }
+    if (!ownsCase()) return ctx.body(null,404)
+    if (!deps.rateLimiter.take('pilot-guest-media-read:' + guest.reservationId).ok) return ctx.body(null,429)
+    const response = await readEvidence(ctx, caseId, mediaId)
+    const denial = deps.store.tokens.verifyGuestToken(token)?.reservationId !== guest.reservationId ? 401
+      : !ownsCase() || deps.store.repairs.isRetired(mediaId) ? 404 : undefined
+    if (denial) {
+      return new Response(null, { status: denial, headers: {
+        'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer',
+        'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff',
+      } })
+    }
+    return response
   })
   router.onError((_error, ctx) => ctx.body(null,503))
   return router
