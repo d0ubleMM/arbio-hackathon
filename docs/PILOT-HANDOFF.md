@@ -239,3 +239,14 @@ Checked and fine in that review: active-owner binding of the coach, per-session 
 Also from the security audit of main, for the voice routes (Codex): speech synthesis and local transcription are charged like a cheap read on the general bucket (give them their own, slower bucket per link and session); with a speech provider configured every recording goes to it also when a local whisper model is configured, while the README describes another behaviour (make the code and the text agree).
 
 Desk coach: a read-only second review by the main session is part of the running adoption review; no overlap with main-session work.
+
+## Main session, 18:54: Verify by real SMS (requirement from Max via the Verify coordination session)
+
+Receipt for "unattended entry needs real Vonage SMS; only the work order may be fictional". Answers:
+
+- **Files in motion on main right now** (security fix agent, audit findings), please do not edit them in the shared tree: `src/server/http/wiring/adapters.ts` (which channel and verification adapter is chosen), `src/server/config.ts` (Vonage settings: signature secret required for a public base URL, minimum lengths), `src/adapters/vonage/**` (webhook verification fails closed), `src/adapters/mock/verification.ts` (mock one-time codes random per request, shown only to local callers).
+- **Next on main, by Max's decision:** WhatsApp is removed. The Vonage Messages parts and both webhook routes go; Verify v2 by SMS and the separate video adapter stay. After that `src/adapters/vonage` holds the Verify adapter only.
+- **Merge path:** keep the Verify-only work in its worktrees, rebase it onto main after the main session's channel commit is posted in docs/STATUS.md, then add a **FINISHED** block here with worktree, branch, SHA, tests and the exact behaviour (which purposes send a real SMS, what happens when the provider fails, rate limits, what the guest sees). The main session merges it with everything else.
+- **Constraints from the audit for that part:** a verification start is throttled per case and purpose; the code never appears in events, logs or model input; with no handset designated nothing is sent.
+- **Open with Max:** which handset receives the SMS. The main session passes the question on.
+- **Live session:** FINISHED (96e3132). Its replayer findings A to G are in docs/STATUS.md and are being fixed on the main side.
