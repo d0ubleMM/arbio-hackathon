@@ -78,7 +78,7 @@ describe('react: the back office answers the after-hours question (S01)', () => 
     expect(card.content.text).toContain('Neuer Auftrag von Arbio (dringend)')
     expect(card.content.text).toContain('Lindenhof Loft 31, Lindenhofer Straße 38, 10437 Berlin')
     expect(card.content.text).toContain('Therme / Warmwasser: Vaillant ecoTEC, installed 2009')
-    expect(card.content.text).toContain('hat nicht geholfen')
+    expect(card.content.text).toContain('Hat nicht geholfen: ')
     expect(card.content.text).toContain('keine Termine und kein Geld')
     expect(card.content.text).not.toMatch(/Zieli|Anna|\+48/)
     expect(card.relatesTo.ticketId).toBe(ticket.id)
@@ -95,7 +95,7 @@ describe('react: the back office answers the after-hours question (S01)', () => 
     expect(update?.reason).toBe('Das Backoffice hat den nächsten regulären Termin zum normalen Tarif gewählt: Monday at the normal rate')
     expect(ofType(events, 'ticket.dispatch_requested')).toHaveLength(1)
     const [card] = ofType(events, 'outbound.requested')
-    expect(card?.content.kind === 'job_card' && card.content.text).toContain('Termin: Mo., 30. Nov., 07:00 – 16:00')
+    expect(card?.content.kind === 'job_card' && card.content.text).toContain('Termin: Mo., 30. Nov., 07:00 bis 16:00')
   })
 
   it('S01: a plain no leaves the ticket open with the reason and is not asked again', () => {
@@ -156,7 +156,7 @@ describe('react: craftsmen’s reports', () => {
     )
     const [question] = ofType(small, 'question.asked')
     expect(question?.kind).toBe('approval')
-    expect(question?.subject).toEqual({ kind: 'contractor_cost', ticketId: ticket.id })
+    expect(question?.subject).toEqual({ kind: 'contractor_cost', ticketId: ticket.id, contractorId: ARBIO.kowalczyk })
     expect(question?.amount).toEqual({ amountMinor: 42_000, currency: 'EUR' })
     expect(question?.team).toBe('local_ops')
     expect(question?.why).toContain('über der Freigabegrenze von 150,00 EUR')

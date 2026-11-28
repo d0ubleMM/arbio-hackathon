@@ -5,7 +5,7 @@ import { placeLabel, reminderEvents } from './dispatch-events'
 import { byAge, isOpenTicket, RECONCILER } from './keys'
 import { noContractorQuestion, questionsOfTicket } from './questions'
 import { operatingLanguage } from './brief'
-import { BACK_OFFICE_LANGUAGE, say, shortTitle } from './texts'
+import { BACK_OFFICE_LANGUAGE, say, shortTitle, undash } from './texts'
 import { formatClock, formatLocal, formatWindow, localTimeOnSameDay, MINUTE_MS, toMs } from './time'
 
 /**
@@ -132,6 +132,6 @@ function statusMessage(c: CaseState, ticket: TicketState, now: number, deps: Cor
 /** The guest-facing step label, in this guest's language where the rule has it. */
 function guestLabelFor(ticket: TicketState, c: CaseState, deps: CoreDeps): string {
   const rule = deps.playbooks.byId[ticket.derivedFrom.playbookId]?.work.find((r) => r.id === ticket.derivedFrom.workRuleId)
-  const label = rule === undefined ? ticket.guestLabel : pick(rule.guestLabel, c.language)
+  const label = undash(rule === undefined ? ticket.guestLabel : pick(rule.guestLabel, c.language))
   return label.charAt(0).toLowerCase() + label.slice(1)
 }

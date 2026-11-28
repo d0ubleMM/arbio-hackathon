@@ -2,6 +2,8 @@ import { asId, isoTime } from '@core/contracts'
 import type {
   Actor,
   CaseId,
+  Contractor,
+  ContractorId,
   CoreDeps,
   EventEnvelope,
   EventId,
@@ -278,4 +280,37 @@ export function s01(options: { confirm?: boolean; facts?: Record<string, FactVal
   assertFacts(log, caseId, facts)
   if (options.confirm !== false) confirmPlan(log, caseId, facts, { presence: 'guest_present' })
   return { deps, log, caseId }
+}
+
+/** The live directory with contractors added or changed after a question was asked (the situation changed). */
+export function changingContractors(deps: TestDeps): { add: (c: Contractor) => void; change: (id: string, change: Partial<Contractor>) => void } {
+  const extra: Contractor[] = []
+  const changed = new Map<string, Partial<Contractor>>()
+  const original = deps.directory
+  const view = (c: Contractor): Contractor => ({ ...c, ...(changed.get(c.id) ?? {}) })
+  deps.directory = new Proxy(original, {
+    get(target, prop, receiver) {
+      if (prop === 'listContractors') {
+        return (filter?: Parameters<typeof original.listContractors>[0]) => {
+          const listed = original.listContractors(filter)
+          return [...listed, ...(listed.some((c) => c.id === ARBIO.kowalczyk) ? extra : [])].map(view)
+        }
+      }
+      if (prop === 'getContractor') {
+        return (id: ContractorId) => {
+          const found = original.getContractor(id) ?? extra.find((c) => c.id === id)
+          return found === undefined ? undefined : view(found)
+        }
+      }
+      const value: unknown = Reflect.get(target, prop, receiver)
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+    },
+  })
+  return { add: (c) => extra.push(c), change: (id, change) => changed.set(id, change) }
+}
+
+export function kowalczyk(deps: TestDeps): Contractor {
+  const found = deps.directory.getContractor(asId<ContractorId>(ARBIO.kowalczyk))
+  if (found === undefined) throw new Error('Kowalczyk is not in the directory')
+  return found
 }

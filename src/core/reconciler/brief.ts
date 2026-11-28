@@ -12,14 +12,14 @@ import type {
   Scope,
   SelfHelpAttemptState,
   TimeWindow,
-  UnitId,
+  UnitAttributeValue,
   WorkRule,
   WorldState,
 } from '@core/contracts'
 import { isConfirmed, isoTime, RESERVED_FACTS } from '@core/contracts'
 import { fill, pick } from '@shared/i18n'
 import { buildingOf, unique, unitOf } from './keys'
-import { say } from './texts'
+import { say, undash } from './texts'
 import { formatWindow } from './time'
 
 /**
@@ -28,10 +28,13 @@ import { formatWindow } from './time'
  * data (e-mail addresses, phone numbers, the guest's name) and shortened before it goes onto a ticket.
  */
 
+/** What the brief needs of the work rule; a building brief whose rule is no longer in the playbook passes its own. */
+export type BriefRule = Pick<WorkRule, 'equipment' | 'evidence' | 'likelyParts'> & { id?: string }
+
 export interface BriefInput {
   cases: readonly CaseState[]
   playbook: Playbook
-  rule: WorkRule
+  rule: BriefRule
   scope: Scope
 }
 
@@ -41,20 +44,66 @@ export function operatingLanguage(scope: Scope, deps: Pick<CoreDeps, 'directory'
   return deps.directory.getBuilding(buildingOf(scope))?.operatingLanguage ?? 'de'
 }
 
+/**
+ * A flat job names the flat's own equipment. A building job names only what holds for the whole building:
+ * a value every flat of the building shares (unit data or knowledge stored for the building). Where the fuse
+ * box is in one flat is no help in another, so such a value stays off the building job.
+ */
 export function buildBrief(world: WorldState, input: BriefInput, deps: CoreDeps): CraftsmanBrief {
   const language = operatingLanguage(input.scope, deps)
   const clean = cleanerFor(input.cases, deps)
-  const unitId = unitOf(input.scope) ?? input.cases[0]?.unitId
-  const { equipment, missingEquipment } = equipmentOf(world, input.rule, unitId, language, deps)
+  const where = placeOf(world, input, deps)
+  const { equipment, missingEquipment } = equipmentOf(input.rule, where, language)
   return {
     problem: problemLines(input.cases, input.playbook, language, clean),
-    tried: triedSteps(input.cases, input.playbook, unitId, language, clean, deps),
+    tried: triedSteps(input.cases, input.playbook, where, language, clean, deps),
     equipment,
     missingEquipment,
     evidence: evidenceOf(input.cases, input.playbook, input.rule, input.scope, language, clean),
     access: accessOf(input.cases, input.scope),
-    likelyParts: (input.rule.likelyParts ?? []).map((part) => pick(part, language)),
+    likelyParts: (input.rule.likelyParts ?? []).map((part) => undash(pick(part, language))),
   }
+}
+
+/** Where the job is, as far as the brief is concerned: the attributes it may name and how to look one up. */
+interface Place {
+  /** Attributes for the self-help step texts. */
+  attributes: Record<string, UnitAttributeValue>
+  /** The value of an equipment key for this job; 'per_flat' where the flats of a building differ. */
+  lookup: (key: string) => { value: UnitAttributeValue; source: 'unit_data' | 'knowledge' } | 'per_flat' | undefined
+}
+
+function isBlank(value: UnitAttributeValue | undefined): boolean {
+  return value === undefined || String(value).trim() === ''
+}
+
+function placeOf(world: WorldState, input: BriefInput, deps: CoreDeps): Place {
+  const unitId = unitOf(input.scope) ?? (input.scope.level === 'building' ? undefined : input.cases[0]?.unitId)
+  if (unitId !== undefined) {
+    return {
+      attributes: deps.directory.getUnit(unitId)?.attributes ?? {},
+      lookup: (key) => {
+        const found = deps.knowledge.lookupAttribute(world, unitId, key, deps.directory)
+        return found === undefined || isBlank(found.value) ? undefined : found
+      },
+    }
+  }
+  if (input.scope.level !== 'building') return { attributes: {}, lookup: () => undefined }
+  const units = deps.directory.listUnitsInBuilding(input.scope.buildingId)
+  const lookup = (key: string): ReturnType<Place['lookup']> => {
+    const found = units.map((u) => deps.knowledge.lookupAttribute(world, u.id, key, deps.directory)).map((f) => (f === undefined || isBlank(f.value) ? undefined : f))
+    const known = found.filter((f): f is NonNullable<typeof f> => f !== undefined)
+    if (known.length === 0) return undefined
+    const first = known[0]
+    if (first === undefined || known.length < units.length || known.some((f) => String(f.value) !== String(first.value))) return 'per_flat'
+    return first
+  }
+  const attributes: Record<string, UnitAttributeValue> = {}
+  for (const key of unique(units.flatMap((u) => Object.keys(u.attributes)))) {
+    const shared = lookup(key)
+    if (shared !== undefined && shared !== 'per_flat') attributes[key] = shared.value
+  }
+  return { attributes, lookup }
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -115,7 +164,7 @@ function renderValue(spec: FactSpec, value: FactValue, language: LanguageTag, cl
 
 function renderOption(spec: FactSpec, value: string, language: LanguageTag, clean: Cleaner): string {
   const label = spec.optionLabels?.[value]
-  return label === undefined ? clean(value) : pick(label, language)
+  return label === undefined ? clean(value) : undash(pick(label, language))
 }
 
 function problemLines(cases: readonly CaseState[], playbook: Playbook, language: LanguageTag, clean: Cleaner): string[] {
@@ -124,7 +173,7 @@ function problemLines(cases: readonly CaseState[], playbook: Playbook, language:
     for (const spec of playbook.facts) {
       const assertion = c.facts[spec.key]
       if (spec.summary === undefined || !isKnown(assertion)) continue
-      lines.push(clean(fill(pick(spec.summary, language), { value: renderValue(spec, assertion.value, language, clean) })))
+      lines.push(clean(fill(undash(pick(spec.summary, language)), { value: renderValue(spec, assertion.value, language, clean) })))
     }
     const own = c.facts[RESERVED_FACTS.problem]
     if (isKnown(own) && typeof own.value === 'string' && !playbook.facts.some((s) => s.summary !== undefined && isKnown(c.facts[s.key]))) {
@@ -157,17 +206,28 @@ function humanize(id: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-function stepText(playbook: Playbook, stepId: string, unitId: UnitId | undefined, language: LanguageTag, deps: CoreDeps): string {
+function sentences(text: string): string[] {
+  return (text.trim().match(/[^.!?]+[.!?]+(?=\s|$)|[^.!?]+$/g) ?? []).map((s) => s.trim()).filter((s) => s !== '')
+}
+
+/**
+ * The step as the guest was told it, shortened to its first sentence that names nothing unknown here: on a
+ * building job, "The fuse box is here: {{unit.fusebox.location}}" of one flat is skipped for the next sentence.
+ */
+function stepText(playbook: Playbook, stepId: string, place: Place, language: LanguageTag, deps: CoreDeps): string {
   const step = playbook.selfHelp.find((s) => s.id === stepId)
   if (step === undefined) return humanize(stepId)
-  const attributes = unitId === undefined ? {} : (deps.directory.getUnit(unitId)?.attributes ?? {})
-  return firstSentence(deps.playbook.renderInstruction(pick(step.instruction, language), attributes).text)
+  const template = pick(step.instruction, language)
+  const rendered = deps.playbook.renderInstruction(template, place.attributes)
+  if (rendered.missing.length === 0) return undash(firstSentence(rendered.text))
+  const usable = sentences(template).find((sentence) => deps.playbook.renderInstruction(sentence, place.attributes).missing.length === 0)
+  return usable === undefined ? humanize(stepId) : undash(firstSentence(deps.playbook.renderInstruction(usable, place.attributes).text))
 }
 
 function triedSteps(
   cases: readonly CaseState[],
   playbook: Playbook,
-  unitId: UnitId | undefined,
+  place: Place,
   language: LanguageTag,
   clean: Cleaner,
   deps: CoreDeps,
@@ -176,7 +236,7 @@ function triedSteps(
   const seen = new Set<string>()
   for (const c of cases) {
     for (const attempt of latestAttempts(c.selfHelp)) {
-      const base = clean(stepText(playbook, attempt.stepId, unitId, language, deps))
+      const base = clean(stepText(playbook, attempt.stepId, place, language, deps))
       const observation = attempt.observation === undefined ? '' : clean(attempt.observation)
       const step = observation === '' ? base : clean(`${base} (${observation})`)
       if (seen.has(step)) continue
@@ -238,22 +298,21 @@ export function equipmentLabel(key: string, language: LanguageTag): string {
   return label === '' ? key : label.charAt(0).toUpperCase() + label.slice(1)
 }
 
-function equipmentOf(
-  world: WorldState,
-  rule: WorkRule,
-  unitId: UnitId | undefined,
-  language: LanguageTag,
-  deps: CoreDeps,
-): Pick<CraftsmanBrief, 'equipment' | 'missingEquipment'> {
+/**
+ * The rule's equipment as far as it is known for this job. Unknown everywhere: missing (asked for a flat job).
+ * Different from flat to flat on a building job: neither named nor missing, it belongs to a flat job only.
+ */
+function equipmentOf(rule: BriefRule, place: Place, language: LanguageTag): Pick<CraftsmanBrief, 'equipment' | 'missingEquipment'> {
   const equipment: CraftsmanBrief['equipment'] = []
   const missingEquipment: string[] = []
   for (const key of unique(rule.equipment)) {
-    const found = unitId === undefined ? undefined : deps.knowledge.lookupAttribute(world, unitId, key, deps.directory)
-    if (found === undefined || String(found.value).trim() === '') {
+    const found = place.lookup(key)
+    if (found === 'per_flat') continue
+    if (found === undefined) {
       missingEquipment.push(key)
       continue
     }
-    equipment.push({ key, label: equipmentLabel(key, language), value: String(found.value), source: found.source })
+    equipment.push({ key, label: equipmentLabel(key, language), value: undash(String(found.value)), source: found.source })
   }
   return { equipment, missingEquipment }
 }
@@ -274,7 +333,7 @@ function matchesEvidence(label: string | undefined, ids: readonly string[]): str
 
 /**
  * What the craftsman gets to see, in this order:
- * 1. the spots the guest confirmed ("Ist es das?" – yes), marked as confirmed in the label;
+ * 1. the spots the guest confirmed ("Ist es das?", yes), marked as confirmed in the label;
  * 2. labelled stills, i.e. media whose label names one of the rule's evidence ids (the type plate, the display);
  * 3. findings of the media analysis that match those ids and that the guest has not answered yet.
  * If 2 and 3 are empty, the unanswered defects the analysis found stand in, so that the craftsman still sees
@@ -284,7 +343,7 @@ function matchesEvidence(label: string | undefined, ids: readonly string[]): str
 function evidenceOf(
   cases: readonly CaseState[],
   playbook: Playbook,
-  rule: WorkRule,
+  rule: BriefRule,
   scope: Scope,
   language: LanguageTag,
   clean: Cleaner,
@@ -294,7 +353,7 @@ function evidenceOf(
   const media: CaseMedia[] = cases.flatMap((c) => c.media)
   const describe = (id: string): string => {
     const spec = playbook.evidence.find((e) => e.id === id)
-    return spec === undefined ? humanize(id) : pick(spec.description, language)
+    return spec === undefined ? humanize(id) : undash(pick(spec.description, language))
   }
   const findings = media.flatMap((item) => item.analysis?.findings ?? [])
   const confirmed = findings.filter((f) => f.confirmedByGuest === true).map((f) => findingEntry(f, markConfirmed(clean(f.label), language)))

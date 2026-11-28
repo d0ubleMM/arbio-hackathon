@@ -1,5 +1,5 @@
 import type { BuildingId, CaseState, CoreDeps, NewEvent, Playbook, Scope, TicketState, WorldState } from '@core/contracts'
-import { buildBrief } from './brief'
+import { buildBrief, type BriefRule } from './brief'
 import { playbookOf, withLookups } from './desired'
 import { cancelJob, entryWithdrawnNote, placeLabel } from './dispatch-events'
 import { byAge, isOpenTicket, RECONCILER, unique, unitOf } from './keys'
@@ -46,18 +46,27 @@ function mergesFor(world: WorldState, playbook: Playbook, open: readonly TicketS
   return events
 }
 
-/** ticket.updated with the brief of the building job: no flat's access, no flat's pictures (see buildBrief). */
+/**
+ * ticket.updated with the brief of the building job: no flat's access, pictures or equipment (see buildBrief).
+ * Also when the survivor's rule is no longer in its playbook (a referral, a newer playbook version): the brief
+ * is then rebuilt from what the survivor's own brief asked for (its equipment keys and parts), never kept as
+ * the first flat wrote it.
+ */
 function buildingBrief(world: WorldState, survivor: TicketState, merged: readonly TicketState[], playbook: Playbook, scope: Scope, deps: CoreDeps): NewEvent[] {
   const own = deps.playbooks.byId[survivor.derivedFrom.playbookId] ?? playbook
-  const rule = own.work.find((r) => r.id === survivor.derivedFrom.workRuleId)
-  if (rule === undefined) return []
+  const rule: BriefRule = own.work.find((r) => r.id === survivor.derivedFrom.workRuleId) ?? {
+    equipment: unique([...survivor.brief.equipment.map((e) => e.key), ...survivor.brief.missingEquipment]),
+    evidence: [],
+  }
   // The same cases in the same order as the survivor will have after the merge (ticket.merged: union).
   const caseIds = unique([...survivor.caseIds, ...merged.flatMap((t) => t.caseIds)])
   const cases = caseIds
     .map((id) => world.cases[id])
     .filter((c): c is CaseState => c !== undefined)
     .map((c) => withLookups(world, c, playbookOf(c, deps) ?? own, deps))
-  const brief = buildBrief(world, { cases, playbook: own, rule, scope }, deps)
+  const built = buildBrief(world, { cases, playbook: own, rule, scope }, deps)
+  // Parts to bring hold for the work, not for a flat: without the rule, the survivor's own list stays.
+  const brief = rule.likelyParts === undefined && built.likelyParts.length === 0 ? { ...built, likelyParts: survivor.brief.likelyParts } : built
   if (JSON.stringify(brief) === JSON.stringify(survivor.brief)) return []
   return [
     { actor: RECONCILER, payload: { type: 'ticket.updated', ticketId: survivor.id, changes: { brief }, reason: say('reasonBuildingBrief', BACK_OFFICE_LANGUAGE) } },

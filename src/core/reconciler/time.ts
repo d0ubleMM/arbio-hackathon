@@ -159,8 +159,10 @@ export function formatClock(time: IsoTime | number, timeZone: string): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ms))
 }
 
+/** "Mon 30 Nov, 07:00 to 09:00" / "Mo., 30. Nov., 07:00 bis 09:00": written out, without a dash. */
 export function formatWindow(window: TimeWindow, timeZone: string, language: LanguageTag): string {
-  return `${formatLocal(window.from, timeZone, language)} – ${formatClock(window.to, timeZone)}`
+  const until = language.startsWith('de') ? 'bis' : 'to'
+  return `${formatLocal(window.from, timeZone, language)} ${until} ${formatClock(window.to, timeZone)}`
 }
 
 export function formatMoney(money: Money, language: LanguageTag): string {

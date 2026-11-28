@@ -15,7 +15,7 @@ import type {
 import { accessLine, isMarkedConfirmed, operatingLanguage } from './brief'
 import { timeZoneOf } from './contractors'
 import { RECONCILER, unique, unitOf } from './keys'
-import { BACK_OFFICE_LANGUAGE, priorityWord, say, shortTitle } from './texts'
+import { BACK_OFFICE_LANGUAGE, priorityWord, say, shortTitle, undash } from './texts'
 import { formatLocal, formatMoney, formatWindow } from './time'
 
 /**
@@ -52,6 +52,10 @@ function confirmedSpotsLine(brief: TicketState['brief'], language: LanguageTag):
   return spots.length === 0 ? [] : [say('jobConfirmedSpots', language, { spots: unique(spots).join('; ') })]
 }
 
+function capitalized(text: string): string {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+}
+
 /** callOutFee: the after-hours call-out fee the back office approved for this visit. */
 export function jobCardText(world: WorldState, ticket: TicketState, deps: CoreDeps, window?: TimeWindow, callOutFee?: Money): string {
   const language = operatingLanguage(ticket.scope, deps)
@@ -66,13 +70,13 @@ export function jobCardText(world: WorldState, ticket: TicketState, deps: CoreDe
   const visit = window ?? ticket.window
   const lines = [
     say('jobHeader', language, { priority: priorityWord(ticket.priority, language) }),
-    ticket.title,
+    undash(ticket.title),
     say('jobPlace', language, { unit: placeLabel(world, ticket, deps), address }),
     ...(unit?.floor === undefined || ticket.scope.level === 'building' ? [] : [say('jobFloor', language, { floor: unit.floor })]),
     ...(ticket.dueBy === undefined ? [] : [say('jobDue', language, { due: formatLocal(ticket.dueBy, timeZone, language) })]),
     ...(visit === undefined ? [] : [say('jobWindow', language, { window: formatWindow(visit, timeZone, language) })]),
     ...(brief.problem.length === 0 ? [] : [say('jobProblem', language), ...bullet(brief.problem)]),
-    ...(brief.tried.length === 0 ? [] : [say('jobTried', language), ...bullet(brief.tried.map((t) => `${t.step} – ${outcome(t.outcome)}`))]),
+    ...(brief.tried.length === 0 ? [] : [say('jobTried', language), ...bullet(brief.tried.map((t) => `${capitalized(outcome(t.outcome))}: ${t.step}`))]),
     ...(brief.equipment.length === 0 ? [] : [say('jobEquipment', language), ...bullet(brief.equipment.map((e) => `${e.label}: ${e.value}`))]),
     ...(brief.missingEquipment.length === 0 ? [] : [say('jobMissing', language, { keys: brief.missingEquipment.join(', ') })]),
     ...(brief.evidence.length === 0 ? [] : [say('jobPictures', language, { count: unique(brief.evidence.map((e) => e.mediaId)).length })]),

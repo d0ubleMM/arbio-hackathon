@@ -13,7 +13,7 @@ import { namedContractor, nextWorkingSlot, pickContractor, timeZoneOf, windowInT
 import { contractorNote, dispatchEvents, placeLabel } from './dispatch-events'
 import { approvalLapsed, callOutHolds, dispatchApproved, dispatchEarliest, policyVerdict, withoutUnreachable } from './dispatch'
 import { referralKey, RECONCILER, REFERRAL_RULE_ID } from './keys'
-import { costEstimateQuestion, isBuildingSystemWork, isCallOutQuestion, noContractorQuestion, pinnedContractorId, questionsOfTicket } from './questions'
+import { chosenOption, costEstimateQuestion, isBuildingSystemWork, isCallOutQuestion, noContractorQuestion, pinnedContractorId, questionsOfTicket } from './questions'
 import { BACK_OFFICE_LANGUAGE, say, shortTitle } from './texts'
 import { formatMoney } from './time'
 
@@ -148,21 +148,23 @@ function onCostAnswer(
   // Either about an after-hours call-out (only while nobody holds the job) or about a craftsman's estimate.
   if (!isCallOutQuestion(question, ticket, deps) || (ticket.status !== 'open' && ticket.status !== 'declined')) return estimateAnswered(world, ticket, payload, said, deps)
   const reachable = withoutUnreachable(world, ticket)
+  // The answer authorizes the option it chose and nothing else: "now" the call-out fee, "next" the regular slot.
   const option = chosenOption(question, payload)
-  const now = option === 'now' ? payload.decision !== 'reject' : option === undefined && payload.decision === 'approve'
   // Exactly the contractor the question named, revalidated now: nobody else is sent on this answer.
   const contractor = namedContractor(reachable, pinnedContractorId(question), deps)
   if (contractor === undefined) {
     if (pickContractor(world, reachable, deps).contractor === undefined) return [updated(ticket, {}, say('reasonCallOutNobody', L, { said }))]
-    return option === 'next' || now ? [approvalLapsed(ticket, question, say('lapsedUnavailable', L), deps)] : [updated(ticket, {}, say('reasonCallOutRejected', L, { said }))]
+    return option === undefined ? [updated(ticket, {}, say('reasonCallOutRejected', L, { said }))] : [approvalLapsed(ticket, question, say('lapsedUnavailable', L), deps)]
   }
   if (option === 'next') {
     const slot = nextWorkingSlot(contractor, timeZoneOf(ticket, deps), deps.clock.now().getTime())
     if (slot !== undefined) {
       return dispatchEvents(world, ticket, contractor, deps, { window: slot, windowReason: say('reasonNextSlotChosen', L, { said }) })
     }
+    // The regular slot is gone: choosing it never approves the call-out fee. Nobody is sent; reconcile asks again.
+    return [updated(ticket, {}, say('reasonNextSlotGone', L, { name: contractor.name, said }))]
   }
-  if (!now) return [updated(ticket, {}, say('reasonCallOutRejected', L, { said }))]
+  if (option === undefined) return [updated(ticket, {}, say('reasonCallOutRejected', L, { said }))]
   // Within his hours by now: he comes at the normal rate. Otherwise only at the fee the question named.
   if (windowInTime(contractor, reachable, deps) !== undefined) return dispatchEvents(world, ticket, contractor, deps)
   const fee = contractor.afterHours?.available === true ? contractor.afterHours.callOutFee : undefined
@@ -171,26 +173,6 @@ function onCostAnswer(
     return [approvalLapsed(ticket, question, why, deps)]
   }
   return dispatchEvents(world, ticket, contractor, deps, { callOutFee: fee })
-}
-
-const NEXT_SLOT_WORDS = ['next working slot', 'normal rate', 'regular rate', 'next slot', 'monday', 'montag', 'regulär', 'normalen tarif', 'nächsten werktag', 'nächster regulärer termin']
-const NOW_WORDS = /\b(now|right away|immediately|today|tonight|surcharge|call-out fee)\b|sofort|jetzt|heute|zuschlag|anfahrtspauschale/
-
-/**
- * Which option of the after-hours question the answer picked. The option the staff member tapped (value) or
- * restated word for word counts first. Free words count only for an approval, and only when they name the
- * next slot without also naming "now": "now, do not wait until Monday" is the surcharge, not Monday, and a
- * rejection that mentions Monday books nobody.
- */
-function chosenOption(question: QuestionState, payload: PayloadOf<'question.answered'>): 'now' | 'next' | undefined {
-  const [nowLabel, nextLabel] = (question.options ?? []).map((o) => o.trim().toLowerCase())
-  const said = [payload.value, payload.understoodAs, payload.answerText].filter((s): s is string => typeof s === 'string').map((s) => s.trim().toLowerCase())
-  const hasNext = question.options !== undefined && question.options.length === 2 && nextLabel !== undefined && !nextLabel.startsWith('reject') && nextLabel !== 'ablehnen'
-  if (hasNext && said.includes(nextLabel)) return 'next'
-  if (nowLabel !== undefined && said.includes(nowLabel)) return 'now'
-  if (payload.decision !== 'approve' || !hasNext) return undefined
-  const text = said.join(' ')
-  return NEXT_SLOT_WORDS.some((word) => text.includes(word)) && !NOW_WORDS.test(text) ? 'next' : undefined
 }
 
 function estimateAnswered(world: WorldState, ticket: TicketState, payload: PayloadOf<'question.answered'>, said: string, deps: CoreDeps): NewEvent[] {

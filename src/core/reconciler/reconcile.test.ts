@@ -161,7 +161,7 @@ describe('reconcile: S01 Lindenhof Loft 31, F.28 on the Vaillant boiler', () => 
     expect(question).toBeDefined()
     if (question === undefined) return
     expect(question.kind).toBe('approval')
-    expect(question.subject).toEqual({ kind: 'contractor_cost', ticketId: repair.id })
+    expect(question.subject).toEqual({ kind: 'contractor_cost', ticketId: repair.id, contractorId: ARBIO.kowalczyk })
     expect(question.ticketId).toBe(repair.id)
     expect(question.amount).toEqual({ amountMinor: 18_000, currency: 'EUR' })
     expect(question.team).toBe('local_ops')
@@ -314,7 +314,7 @@ describe('reconcile: due before the next check-in', () => {
     expect(question?.urgency).toBe('next_shift')
     expect(question?.text).toContain('Haustechnik Kowalczyk')
     expect(question?.text).toBe('Dürfen wir Haustechnik Kowalczyk (externe Firma) nach Lindenhof Loft 31 schicken für: Einzelner Heizkörper bleibt kalt, lässt sich nicht regeln oder macht Geräusche?')
-    expect(question?.proposal?.answer).toBe('Ja, Haustechnik Kowalczyk schicken, verfügbar Mo., 30. Nov., 07:00 – 16:00.')
+    expect(question?.proposal?.answer).toBe('Ja, Haustechnik Kowalczyk schicken, verfügbar Mo., 30. Nov., 07:00 bis 16:00.')
     expect(question?.options).toEqual(['Freigeben', 'Ablehnen'])
   })
 })

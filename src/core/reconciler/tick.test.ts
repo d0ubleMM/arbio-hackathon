@@ -100,7 +100,7 @@ describe('tick: a visit window that passed without a report', () => {
     expect(ofType(events, 'ticket.reminder_sent')).toHaveLength(1)
     const [message] = ofType(events, 'outbound.requested')
     expect(message?.content.kind === 'reminder' && message.content.text).toBe(
-      'Wie ist der Termin in Kanalblick Loft gelaufen (Sa., 28. Nov., 11:00 – 12:00)? Bitte kurz Bescheid geben, gern als Sprachnachricht oder kurzes Video.',
+      'Wie ist der Termin in Kanalblick Loft gelaufen (Sa., 28. Nov., 11:00 bis 12:00)? Bitte kurz Bescheid geben, gern als Sprachnachricht oder kurzes Video.',
     )
   })
 })

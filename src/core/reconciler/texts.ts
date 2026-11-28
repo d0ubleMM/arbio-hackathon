@@ -45,7 +45,7 @@ const TEXTS = {
   yes: { en: 'yes', de: 'ja' },
   no: { en: 'no', de: 'nein' },
   referredTitle: { en: 'Passed on by {{name}}: {{title}}', de: 'Weitergegeben von {{name}}: {{title}}' },
-  /** Appended to the label of a marked spot that the guest confirmed ("Ist es das?" – yes). */
+  /** Appended to the label of a marked spot that the guest confirmed ("Ist es das?", yes). */
   confirmedMark: { en: ' (confirmed by the guest)', de: ' (vom Gast bestätigt)' },
 
   // Reminders and other notes for craftsmen.
@@ -81,7 +81,7 @@ const TEXTS = {
   // Guests: building emergencies (HOW_WE_WORK #11: an update at least every 30 minutes).
   guestStatus: {
     en: 'An update from us: {{label}}. {{known}} We will write to you again by {{next}} at the latest.',
-    de: 'Ein kurzer Zwischenstand: {{label}}. {{known}} Wir melden uns spätestens um {{next}} wieder bei Ihnen.',
+    de: 'Ein kurzer Zwischenstand: {{label}}. {{known}} Wir melden uns spätestens um {{next}} wieder bei dir.',
   },
   guestKnownWindow: { en: 'A visit is planned for {{window}}.', de: 'Ein Termin ist für {{window}} geplant.' },
   guestKnownNothingYet: {
@@ -132,6 +132,10 @@ const TEXTS = {
     en: 'The back office chose the next working slot at the normal rate: {{said}}',
     de: 'Das Backoffice hat den nächsten regulären Termin zum normalen Tarif gewählt: {{said}}',
   },
+  reasonNextSlotGone: {
+    en: 'The back office chose the next working slot at the normal rate, but {{name}} has no regular slot any more. Nobody is sent with the call-out fee on this answer; the back office is asked again: {{said}}',
+    de: 'Das Backoffice hat den nächsten regulären Termin zum normalen Tarif gewählt, aber {{name}} hat keinen regulären Termin mehr. Auf diese Antwort wird niemand mit Anfahrtspauschale geschickt; das Backoffice wird neu gefragt: {{said}}',
+  },
   reasonCallOutRejected: {
     en: 'The back office did not approve the call-out fee: {{said}}',
     de: 'Das Backoffice hat die Anfahrtspauschale nicht freigegeben: {{said}}',
@@ -156,8 +160,8 @@ const TEXTS = {
     de: 'Nach der Erledigt-Meldung erneut gemeldet und bestätigt: die erledigte Arbeit wird nicht wiederverwendet, neuer Auftrag {{ticket}}.',
   },
   reasonBuildingBrief: {
-    en: 'The job now covers the whole building: no flat’s access arrangement and no pictures from a single flat are on it any more.',
-    de: 'Der Auftrag gilt jetzt für das ganze Haus: Zugang und Bilder einzelner Wohnungen sind nicht mehr darauf.',
+    en: 'The job now covers the whole building: the access, the pictures and the equipment of single flats are no longer on it.',
+    de: 'Der Auftrag gilt jetzt für das ganze Haus: Zugang, Bilder und Ausstattung einzelner Wohnungen sind nicht mehr darauf.',
   },
   reasonMerged: {
     en: 'The same problem was reported from {{count}} flats of {{building}} ({{flats}}): one incident for the building.',
@@ -186,11 +190,11 @@ const TEXTS = {
   },
   qAfterHoursTwo: {
     en: '{{name}} can come now with a call-out fee of {{fee}}, or at the normal rate on {{slot}}, for: {{work}} in {{place}}. Which one?',
-    de: '{{name}} kann jetzt kommen, mit {{fee}} Anfahrtspauschale, oder zum normalen Tarif am {{slot}} – für: {{work}} in {{place}}. Welche Variante?',
+    de: 'Für „{{work}}“ in {{place}} kann {{name}} jetzt kommen, mit {{fee}} Anfahrtspauschale, oder zum normalen Tarif am {{slot}}. Welche Variante?',
   },
   qAfterHoursOne: {
     en: '{{name}} can only come outside working hours, with a call-out fee of {{fee}}, for: {{work}} in {{place}}. Approve the fee?',
-    de: '{{name}} kann nur außerhalb der Arbeitszeit kommen, mit {{fee}} Anfahrtspauschale – für: {{work}} in {{place}}. Pauschale freigeben?',
+    de: 'Für „{{work}}“ in {{place}} kann {{name}} nur außerhalb der Arbeitszeit kommen, mit {{fee}} Anfahrtspauschale. Pauschale freigeben?',
   },
   qAfterHoursWhy: {
     en: 'It is outside {{name}}’s working hours and the call-out fee needs approval{{rules}}.',
@@ -225,6 +229,7 @@ const TEXTS = {
     en: 'None of the {{team}} with the skill "{{skill}}" serves this building.',
     de: 'Keiner der {{team}} mit der Fachrichtung „{{skill}}“ betreut dieses Haus.',
   },
+  whyNoneForTeamAnySkill: { en: 'None of the {{team}} serves this building.', de: 'Keiner der {{team}} betreut dieses Haus.' },
   whyAllDeclined: { en: 'Everyone who could do it has declined.', de: 'Alle, die es machen könnten, haben abgelehnt.' },
   whyNoneInTime: { en: 'Nobody works before the due time{{earliest}}.', de: 'Niemand arbeitet vor der Fälligkeit{{earliest}}.' },
   whyEarliest: { en: '; the earliest is {{window}}', de: '; frühestens {{window}}' },
@@ -298,8 +303,32 @@ export function teamWord(team: Team, language: LanguageTag): string {
   return pick(TEAM_WORDS[team], language)
 }
 
-/** The first part of a long internal title ("No heating – check and repair ..." -> "No heating"). */
+/** A dash between words (spaced hyphen, en or em dash), or an en or em dash on its own. */
+const DASH = /\s+[-\u2013\u2014]\s+|\s*[\u2013\u2014]\s*/
+
+/**
+ * The text without dashes used as punctuation: people read texts without them. Titles and labels of the
+ * playbooks join the problem and the work with a dash ("No heating – check and repair"); the first one becomes
+ * a colon, any further one (or the first, where a colon came before) a semicolon. A dash between digits
+ * (a range such as "10–12") becomes a plain hyphen.
+ */
+export function undash(text: string): string {
+  const ranged = text.replace(/(\d)\s*[\u2013\u2014]\s*(\d)/g, '$1-$2')
+  const parts = ranged.split(DASH)
+  if (parts.length === 1) return ranged
+  let result = parts[0] ?? ''
+  for (const part of parts.slice(1)) {
+    result += `${result.includes(':') ? ';' : ':'} ${part}`
+  }
+  return result
+}
+
+/**
+ * The first part of a long internal title, without dashes: "No heating – check and repair ..." and
+ * "No heating: check and repair ..." both become "No heating" (the seed playbooks write the detail after a colon).
+ */
 export function shortTitle(title: string): string {
-  const cut = title.split(' – ')[0] ?? title
+  const head = (title.split(DASH)[0] ?? title).split(/:\s/)[0] ?? title
+  const cut = undash(head)
   return cut.length > 120 ? `${cut.slice(0, 117)}...` : cut
 }

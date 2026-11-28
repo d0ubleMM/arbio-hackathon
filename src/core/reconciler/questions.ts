@@ -1,4 +1,3 @@
-import { asId } from '@core/contracts'
 import type {
   CaseId,
   Contractor,
@@ -7,6 +6,7 @@ import type {
   Money,
   NewEvent,
   PolicyVerdict,
+  QuestionAnswered,
   QuestionAsked,
   QuestionState,
   QuestionSubject,
@@ -65,19 +65,19 @@ function bundle(deps: CoreDeps, ticket: TicketState, kind: QuestionAsked['kind']
 }
 
 /**
- * An approval question names its contractor in the bundle key ("…|contractor:<id>"), so that the answer
- * approves exactly that contractor (and, for a call-out, the amount of the question) and nobody else.
+ * Questions stored before QuestionSubject.contractorId existed named their contractor in the bundle key
+ * ("…|contractor:<id>"). That suffix is only still recognised to tell a call-out question from an estimate;
+ * it never pins anyone: such a question counts as unpinned, and its approval leads to a new question.
  */
-const CONTRACTOR_PIN = '|contractor:'
+const LEGACY_CONTRACTOR_SUFFIX = '|contractor:'
 
-function pinned(bundleKey: string, contractor: Contractor): string {
-  return `${bundleKey}${CONTRACTOR_PIN}${contractor.id}`
-}
-
-/** The contractor an approval question was asked about; undefined for questions that name none. */
+/**
+ * The contractor an approval question names (QuestionSubject.contractorId), and the only one its approval
+ * authorizes; undefined for questions that name none, including those stored before the field existed.
+ */
 export function pinnedContractorId(question: QuestionState): ContractorId | undefined {
-  const at = question.bundleKey.lastIndexOf(CONTRACTOR_PIN)
-  return at === -1 ? undefined : asId<ContractorId>(question.bundleKey.slice(at + CONTRACTOR_PIN.length))
+  const subject = question.subject
+  return subject.kind === 'contractor_cost' || subject.kind === 'external_contractor' ? subject.contractorId : undefined
 }
 
 /**
@@ -92,7 +92,47 @@ export function callOutQuestions(world: WorldState, ticket: TicketState, deps: C
 /** Whether a contractor_cost question asked about an after-hours call-out (and not about a craftsman's estimate). */
 export function isCallOutQuestion(question: QuestionState, ticket: TicketState, deps: CoreDeps): boolean {
   const base = bundle(deps, ticket, 'approval', 'contractor_cost_after_hours')
-  return question.bundleKey === base || question.bundleKey.startsWith(`${base}${CONTRACTOR_PIN}`)
+  return question.bundleKey === base || question.bundleKey.startsWith(`${base}${LEGACY_CONTRACTOR_SUFFIX}`)
+}
+
+/** What a staff member answered: the fields of question.answered that say which option was meant. */
+export type AnswerWords = Pick<QuestionAnswered, 'value' | 'understoodAs' | 'answerText' | 'decision'>
+
+const NEXT_SLOT_WORDS = ['next working slot', 'normal rate', 'regular rate', 'next slot', 'monday', 'montag', 'regulär', 'normalen tarif', 'nächsten werktag', 'nächster regulärer termin']
+const NOW_WORDS = /\b(now|right away|immediately|today|tonight|surcharge|call-out fee)\b|sofort|jetzt|heute|zuschlag|anfahrtspauschale/
+
+/**
+ * Which option of the after-hours question an answer picked: 'now' (the call-out with its fee) or 'next' (the
+ * next working slot at the normal rate). The option the staff member tapped (value) or restated word for word
+ * counts first. Free words count only for an approval: they pick the next slot only when they name it without
+ * also naming "now" ("now, do not wait until Monday" is the surcharge). A plain approval ("ja") accepts the
+ * question's own proposal. Otherwise a rejection picks nothing. Read from the stored answer as well, so that a rebuilt
+ * world authorizes exactly what the answer authorized.
+ */
+export function chosenOption(question: QuestionState, answer: AnswerWords): 'now' | 'next' | undefined {
+  const [nowLabel, nextLabel] = (question.options ?? []).map((o) => o.trim().toLowerCase())
+  const said = [answer.value, answer.understoodAs, answer.answerText].filter((s): s is string => typeof s === 'string').map((s) => s.trim().toLowerCase())
+  const hasNext = question.options !== undefined && question.options.length === 2 && nextLabel !== undefined && !nextLabel.startsWith('reject') && nextLabel !== 'ablehnen'
+  // Naming the next slot word for word picks it, also as "no" to the fee ("reject the fee, Monday is fine").
+  if (hasNext && said.includes(nextLabel)) return 'next'
+  if (answer.decision === 'reject') return undefined
+  if (nowLabel !== undefined && said.includes(nowLabel)) return 'now'
+  if (answer.decision !== 'approve') return undefined
+  if (!hasNext) return 'now'
+  const text = said.join(' ')
+  if (NOW_WORDS.test(text)) return 'now'
+  if (NEXT_SLOT_WORDS.some((word) => text.includes(word))) return 'next'
+  return question.proposal?.answer.trim().toLowerCase() === nextLabel ? 'next' : 'now'
+}
+
+/** Only the answer that chose "now" authorizes the call-out fee; "next" authorizes the regular slot and nothing else. */
+export function authorizesCallOut(question: QuestionState): boolean {
+  return question.status === 'answered' && question.answer !== undefined && chosenOption(question, question.answer) === 'now'
+}
+
+/** The back office chose the next working slot at the normal rate. */
+export function choseNextSlot(question: QuestionState): boolean {
+  return question.status === 'answered' && question.answer !== undefined && chosenOption(question, question.answer) === 'next'
 }
 
 /** The work in the back office's language: the rule's own title where the ticket comes from a rule. */
@@ -124,14 +164,14 @@ export function externalApprovalQuestion(world: WorldState, ticket: TicketState,
   const when = window === undefined ? '' : say('qExternalWhen', L, { window: formatWindow(window, timeZone, L) })
   return ask(ticket, deps, {
     kind: 'approval',
-    subject: { kind: 'external_contractor', ticketId: ticket.id },
+    subject: { kind: 'external_contractor', ticketId: ticket.id, contractorId: contractor.id },
     team: verdict.approverTeam ?? deps.policyRules.contractor.approvalTeam,
     urgency: urgencyFor(ticket.priority),
     text: say('qExternalText', L, { name: contractor.name, place: placeLabel(world, ticket, deps), work: work(ticket, deps) }),
     why: say('qExternalWhy', L, { rules: '' }),
     proposal: { answer: say('qExternalAnswer', L, { name: contractor.name, when }), basis: say('qExternalBasis', L, { name: contractor.name }) },
     options: [say('optApprove', L), say('optReject', L)],
-    bundleKey: pinned(bundle(deps, ticket, 'approval', 'external_contractor'), contractor),
+    bundleKey: bundle(deps, ticket, 'approval', 'external_contractor'),
   })
 }
 
@@ -161,7 +201,7 @@ export function afterHoursCostQuestion(
   const external = contractor.external ? say('qAlsoExternal', L, { name: contractor.name }) : ''
   return ask(ticket, deps, {
     kind: 'approval',
-    subject: { kind: 'contractor_cost', ticketId: ticket.id },
+    subject: { kind: 'contractor_cost', ticketId: ticket.id, contractorId: contractor.id },
     team: verdict.approverTeam ?? deps.policyRules.contractor.approvalTeam,
     urgency: urgencyFor(ticket.priority),
     text,
@@ -172,7 +212,7 @@ export function afterHoursCostQuestion(
     },
     options: options.next === undefined ? [options.now, say('optReject', L)] : [options.now, options.next],
     amount: fee,
-    bundleKey: pinned(bundle(deps, ticket, 'approval', 'contractor_cost_after_hours'), contractor),
+    bundleKey: bundle(deps, ticket, 'approval', 'contractor_cost_after_hours'),
   })
 }
 
@@ -181,7 +221,7 @@ export function costEstimateQuestion(world: WorldState, ticket: TicketState, con
   const report = note === '' ? '' : say('qEstimateReport', L, { note })
   return ask(ticket, deps, {
     kind: 'approval',
-    subject: { kind: 'contractor_cost', ticketId: ticket.id },
+    subject: { kind: 'contractor_cost', ticketId: ticket.id, ...(contractor === undefined ? {} : { contractorId: contractor.id }) },
     team: verdict.approverTeam ?? deps.policyRules.contractor.approvalTeam,
     urgency: urgencyFor(ticket.priority),
     text: say('qEstimateText', L, { name, amount: formatMoney(amount, L), work: work(ticket, deps), place: placeLabel(world, ticket, deps) }),

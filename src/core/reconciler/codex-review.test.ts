@@ -3,7 +3,7 @@ import { asId } from '@core/contracts'
 import type { Contractor, ContractorId, EventEnvelope, MessageId, NewEvent, PayloadOf, QuestionAnswered, QuestionState, ReservationId, StaffId, TicketState, WeeklyHours } from '@core/contracts'
 import { reconcilerApi } from './index'
 import { firstWorkingWindow, localToUtc, workingIntervals } from './time'
-import { ARBIO, Log, S01_FACTS, confirmPlan, mediaId, openCase, s01, testDeps, type TestDeps } from './test-support'
+import { ARBIO, Log, S01_FACTS, changingContractors, confirmPlan, kowalczyk, mediaId, openCase, s01, testDeps, type TestDeps } from './test-support'
 
 /** Regression tests for the defects of the Codex review of the reconciler (R1 to R4). */
 
@@ -173,39 +173,6 @@ describe('R2: work reported done is not reused for a new occurrence', () => {
     expect(ofType(events, 'ticket.created')).toEqual([])
   })
 })
-
-/** The live directory with contractors added or changed after a question was asked (the situation changed). */
-function changingContractors(deps: TestDeps): { add: (c: Contractor) => void; change: (id: string, change: Partial<Contractor>) => void } {
-  const extra: Contractor[] = []
-  const changed = new Map<string, Partial<Contractor>>()
-  const original = deps.directory
-  const view = (c: Contractor): Contractor => ({ ...c, ...(changed.get(c.id) ?? {}) })
-  deps.directory = new Proxy(original, {
-    get(target, prop, receiver) {
-      if (prop === 'listContractors') {
-        return (filter?: Parameters<typeof original.listContractors>[0]) => {
-          const listed = original.listContractors(filter)
-          return [...listed, ...(listed.some((c) => c.id === ARBIO.kowalczyk) ? extra : [])].map(view)
-        }
-      }
-      if (prop === 'getContractor') {
-        return (id: ContractorId) => {
-          const found = original.getContractor(id) ?? extra.find((c) => c.id === id)
-          return found === undefined ? undefined : view(found)
-        }
-      }
-      const value: unknown = Reflect.get(target, prop, receiver)
-      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
-    },
-  })
-  return { add: (c) => extra.push(c), change: (id, change) => changed.set(id, change) }
-}
-
-function kowalczyk(deps: TestDeps): Contractor {
-  const found = deps.directory.getContractor(KOWALCZYK)
-  if (found === undefined) throw new Error('Kowalczyk is not in the directory')
-  return found
-}
 
 describe('R3: an approval dispatches exactly the contractor and the amount it named', () => {
   it('S01 Saturday: approving Kowalczyk’s weekend call-out sends Kowalczyk, with the approved 180 EUR fee on the job card', () => {

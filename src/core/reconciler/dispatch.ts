@@ -20,7 +20,9 @@ import { byAge, CREW_TEAMS, RECONCILER } from './keys'
 import {
   afterHoursCostQuestion,
   answered,
+  authorizesCallOut,
   callOutQuestions,
+  choseNextSlot,
   externalApprovalQuestion,
   hasOpenQuestion,
   isBuildingSystemWork,
@@ -83,7 +85,9 @@ function dispatchTicket(world: WorldState, ticket: TicketState, deps: CoreDeps):
   if (!goesToCrew(ticket, deps) || waitsForEquipment(world, ticket, deps)) return []
   if (hasOpenQuestion(world, ticket, ['external_contractor', 'contractor_cost', 'no_contractor'])) return []
   // The back office said no: the ticket waits for a person instead of being offered around.
-  if (answered(world, ticket, 'external_contractor', 'reject') !== undefined || answered(world, ticket, 'contractor_cost', 'reject') !== undefined) return []
+  // Choosing the next working slot is a "no" to the fee only: if that slot is gone, the back office is asked again.
+  const costRejected = questionsOfTicket(world, ticket, 'contractor_cost').some((q) => q.status === 'answered' && q.answer?.decision === 'reject' && !choseNextSlot(q))
+  if (answered(world, ticket, 'external_contractor', 'reject') !== undefined || costRejected) return []
   const choice = pickContractor(world, withoutUnreachable(world, ticket), deps)
   if (choice.reason === 'available' && choice.contractor !== undefined) return viaDispatchPolicy(world, ticket, choice.contractor, choice.earliest, deps)
   if (choice.contractor?.afterHours?.available === true) return afterHours(world, ticket, choice.contractor, deps)
@@ -132,8 +136,14 @@ export function callOutHolds(question: QuestionState, contractor: Contractor, fe
   return pinnedContractorId(question) === contractor.id && sameMoney(question.amount, fee)
 }
 
-function isApproval(question: QuestionState): boolean {
-  return question.status === 'answered' && question.answer?.decision === 'approve'
+/**
+ * An answered call-out question that no longer applies, so the back office is asked again: it approved the fee
+ * of another contractor or another amount, or it chose the next working slot and that slot was not booked (the
+ * contractor has no regular hours left, or the booking did not go out). Choosing the slot never approves the fee.
+ */
+function callOutAnswerLapsed(question: QuestionState, contractor: Contractor, fee: Money): boolean {
+  if (question.status !== 'answered') return false
+  return choseNextSlot(question) || (authorizesCallOut(question) && !callOutHolds(question, contractor, fee))
 }
 
 /**
@@ -151,9 +161,9 @@ function afterHours(world: WorldState, ticket: TicketState, contractor: Contract
   const fee = contractor.afterHours?.callOutFee
   if (fee === undefined) return viaDispatchPolicy(world, ticket, contractor, undefined, deps)
   const callOuts = callOutQuestions(world, ticket, deps)
-  if (callOuts.some((q) => isApproval(q) && callOutHolds(q, contractor, fee))) return dispatchEvents(world, ticket, contractor, deps, { callOutFee: fee })
-  // Asked once per visit; only an approval of another contractor or another amount is asked again.
-  if (callOuts.some((q) => !(isApproval(q) && !callOutHolds(q, contractor, fee)))) return []
+  if (callOuts.some((q) => authorizesCallOut(q) && callOutHolds(q, contractor, fee))) return dispatchEvents(world, ticket, contractor, deps, { callOutFee: fee })
+  // Asked once per visit; asked again only when every earlier answer no longer applies.
+  if (callOuts.some((q) => !callOutAnswerLapsed(q, contractor, fee))) return []
   const verdict = policyVerdict(world, ticket, { kind: 'contractor_cost', ticketId: ticket.id, amount: fee }, deps)
   if (verdict === undefined) return []
   if (verdict.outcome === 'needs_staff_approval') {
@@ -169,7 +179,9 @@ function nobody(world: WorldState, ticket: TicketState, choice: ContractorChoice
   const earliest = choice.earliest === undefined ? '' : say('whyEarliest', L, { window: formatWindow(choice.earliest, timeZone, L) })
   const why =
     choice.reason === 'none_for_team'
-      ? say('whyNoneForTeam', L, { team: teamWord(ticket.team, L), skill: ticket.skill ?? '–' })
+      ? ticket.skill === undefined
+        ? say('whyNoneForTeamAnySkill', L, { team: teamWord(ticket.team, L) })
+        : say('whyNoneForTeam', L, { team: teamWord(ticket.team, L), skill: ticket.skill })
       : choice.reason === 'all_declined'
         ? say('whyAllDeclined', L)
         : say('whyNoneInTime', L, { earliest })
