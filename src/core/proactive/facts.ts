@@ -76,6 +76,9 @@ function cleaningFacts(ctx: ScanContext, issue: IssueDetected, reservation: Rese
  * ticket of the flat). Only for a building-level problem and a flat whose heating the building runs.
  */
 function arrivalFacts(issue: IssueDetected, unit: Unit): IssueFact[] {
+  if (issue.category === 'hot_water' && issue.evidence.some(entry => entry.startsWith('building:')) && unit.attributes['hot_water.scope'] === 'building') {
+    return [['hot_water.scope', 'building'], ['hot_water.status', 'none'], ['hot_water.where', 'everywhere'], ['hot_water.restored', false]]
+  }
   if (issue.category !== 'heating') return []
   const facts: IssueFact[] = [...attribute(unit, 'heating.scope'), ['heating.building_outage_at_arrival', true]]
   const buildingProblem = issue.evidence.some((entry) => entry.startsWith('building:'))

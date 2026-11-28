@@ -136,7 +136,7 @@ export function createTokenService(options: { appSecret: string; staffPasscode: 
       return { sessionId, expiresAt: toIso(expiresAtMs) }
     },
 
-    verifyStaffSession(sessionId: string): { staffId: StaffId } | undefined {
+    verifyStaffSession(sessionId: string): { staffId: StaffId; sessionRef: string } | undefined {
       if (typeof sessionId !== 'string' || !TOKEN_SHAPE.test(sessionId)) return undefined
       const hash = sha256(sessionId)
       const record = staffByHash.get(hash)
@@ -145,7 +145,16 @@ export function createTokenService(options: { appSecret: string; staffPasscode: 
         staffByHash.delete(hash)
         return undefined
       }
-      return { staffId: record.staffId }
+      // The 64-character reference is outside the shape accepted as a session cookie.
+      return { staffId: record.staffId, sessionRef: hash }
+    },
+
+    hasActiveStaffSession(ref: string): boolean {
+      const record = staffByHash.get(ref)
+      if (!record) return false
+      if (record.expiresAtMs > nowMs()) return true
+      staffByHash.delete(ref)
+      return false
     },
 
     revokeStaffSession(sessionId: string): void {

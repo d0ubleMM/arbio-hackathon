@@ -1,3 +1,4 @@
+import { trustedClientIp } from './client-address'
 import type { HttpBindings } from '@hono/node-server'
 import { loginKeyForProxy } from '../pilot/login-proxy-key'
 import { noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../pilot/login-transport'
@@ -210,7 +211,7 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
     const authorization = c.req.raw.headers.get('authorization')
     if (authorization !== null && pilotAuthorizationAllowed(c.req.method, incoming.pathname)) headers.set('authorization', authorization)
     if (c.req.method === 'POST' && incoming.pathname === '/api/pilot/login') {
-      const attestation = pilotLoginAttestation(loginKeyForProxy(pilotOrigin), socket?.remoteAddress, publicHttps)
+      const attestation = pilotLoginAttestation(loginKeyForProxy(pilotOrigin), trustedClientIp(socket?.remoteAddress, c.req.raw.headers), publicHttps)
       headers.set('x-arbio-login-peer', attestation ?? 'unavailable')
     }
     const staffPath = pilotStaffCookieAllowed(incoming.pathname)

@@ -16,6 +16,13 @@ export interface Address {
   country: string
 }
 
+export interface HeatingNotice {
+  id: string
+  received: IsoTime
+  start: IsoTime
+  end: IsoTime
+}
+
 export interface Building {
   id: BuildingId
   name: string
@@ -25,6 +32,7 @@ export interface Building {
   /** Language in which tickets and job messages for this building are written, e.g. "de". */
   operatingLanguage: LanguageTag
   /** The property (estate) the building belongs to, e.g. "Lindenhof". Owners and building management sit there. */
+  heatingNotices?: HeatingNotice[]
   propertyId?: string
   propertyName?: string
   city?: string
@@ -100,7 +108,7 @@ export interface Contractor {
   team: Team
   skills: string[]
   serviceBuildingIds: BuildingId[] | 'all'
-  contact: { channel: 'whatsapp'; addressE164: string; verified: boolean }
+  contact: { channel: 'web' | 'whatsapp'; addressE164: string; verified: boolean }
   workingHours: WeeklyHours
   /**
    * True for a firm outside the regular roster that is only engaged with back-office approval. Arbio's regular

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
-import type { CaseState, MediaId, WorldState } from '@core/contracts'
+import type { CaseState, MediaId, TicketId, TicketState, WorldState } from '@core/contracts'
 import { emptyWorld } from '@core/state/world'
 import { createMemoryMediaStore } from '@server/store/memory-media-store'
 import { capturingLogger, countingIds } from './test-support'
@@ -28,6 +28,28 @@ describe('media retention', () => {
     world = withCase(world, 'case_reopened', 'waiting_guest', new Date(NOW - 90 * DAY).toISOString(), [asId('m_4')])
     world = withCase(world, 'case_open', 'waiting_guest', undefined, [asId('m_5')])
     expect(mediaDueForDeletion(world, NOW, 30).sort()).toEqual(['m_1', 'm_2'])
+  })
+
+  it('keeps shared photos and job proof until every associated case is past retention', () => {
+    const old = new Date(NOW - 31 * DAY).toISOString()
+    let world = withCase(emptyWorld(), 'old', 'resolved', old, [asId('shared_photo')])
+    world = withCase(world, 'second', 'waiting_guest', undefined, [], [asId('shared_photo')])
+    const proofTicket = (caseIds: string[], ...ids: string[]): TicketState =>
+      ({ caseIds, reports: [{ details: { proofMediaIds: ids } }] } as unknown as TicketState)
+    world.tickets = {
+      [asId<TicketId>('private')]: proofTicket(['old'], 'old_proof', 'reused_proof'),
+      [asId<TicketId>('shared')]: proofTicket(['old', 'second'], 'shared_proof', 'reused_proof'),
+      [asId<TicketId>('premerge')]: { ...proofTicket(['old'], 'merged_proof'), mergedInto: asId('shared') },
+      [asId<TicketId>('missingmerge')]: { ...proofTicket(['old'], 'unattributed_merge'), mergedInto: asId('gone') },
+      [asId<TicketId>('cycle')]: { ...proofTicket(['old'], 'invalid_merge'), mergedInto: asId('cycle') },
+      [asId<TicketId>('unknown')]: proofTicket(['old', 'missing'], 'unattributed'),
+      [asId<TicketId>('unlinked')]: proofTicket([], 'orphan'),
+    }
+    expect(mediaDueForDeletion(world, NOW, 30)).toEqual(['old_proof'])
+    world = withCase(world, 'second', 'resolved', 'invalid', [], [asId('shared_photo')])
+    expect(mediaDueForDeletion(world, NOW, 30)).toEqual(['old_proof'])
+    world = withCase(world, 'second', 'resolved', old, [], [asId('shared_photo')])
+    expect(mediaDueForDeletion(world, NOW, 30).sort()).toEqual(['merged_proof', 'old_proof', 'reused_proof', 'shared_photo', 'shared_proof'])
   })
 
   it('removes the files once and reports how many it deleted', async () => {

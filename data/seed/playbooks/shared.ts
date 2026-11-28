@@ -380,6 +380,11 @@ export function boilerPressureWork(input: { id: string; when: Condition }): Work
 // Work shared by several playbooks.
 // ---------------------------------------------------------------------------------------------------
 
+export const heatingNoticeFacts: FactSpec[] = [
+  { key: 'building.heating_notice', type: 'text', source: 'reservation', description: 'Reference of a verified central heating and hot-water maintenance notice for this building.', requiredFor: [] },
+  { key: 'building.heating_notice_overrun', type: 'boolean', source: 'reservation', description: 'A guest reported a continued interruption after the notified completion time.', requiredFor: [] },
+]
+
 /**
  * HOW_WE_WORK #11: for the building's systems Guest Communication calls the building management's
  * emergency line, logs every call and updates the guests at least every 30 minutes. Nobody from Arbio

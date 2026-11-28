@@ -1,4 +1,4 @@
-import type { CaseId, IsoTime, MediaId, UnitId } from './ids'
+import type { CaseId, ContractorId, IsoTime, MediaId, TicketId, UnitId } from './ids'
 import type { CaseCategory, LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
 import type { DecisionContext, ModelDecision, QuestionKind } from './actions'
 import type { FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
@@ -212,7 +212,18 @@ export interface ChannelMediaRef {
   mime?: string
 }
 
+export type CrewAction =
+  | { kind: 'accept' | 'decline' }
+  | { kind: 'schedule'; window: TimeWindow }
+  | { kind: 'report'; outcome: ContractorOutcome; note: string }
+
 export interface InboundChannelMessage {
+  /** Set by the authenticated crew page, never taken from a submitted identity. */
+  contractorId?: ContractorId
+  ticketId?: TicketId
+  crewAction?: CrewAction
+  /** Only the authenticated report handler can supply a freshly stored video. */
+  crewVideoId?: MediaId
   providerMessageId: string
   fromE164: string
   at: IsoTime
@@ -239,7 +250,7 @@ export type ResolvedOutbound =
   | { kind: 'interactive'; text: string; imageUrl?: string; quickReplies: { id: string; label: string }[] }
 
 export interface MessagingChannel {
-  readonly channel: 'whatsapp' | 'sms'
+  readonly channel: 'web' | 'whatsapp' | 'sms'
   /** clientRef: up to 100 characters of [A-Za-z0-9_.:-], never personal data; echoed in status callbacks. */
   send(input: { toE164: string; content: ResolvedOutbound; clientRef?: string }): Promise<{ providerMessageId: string; acceptedMessages?: number }>
   /** Authenticity check of an incoming webhook. A request that fails is dropped and flagged. */

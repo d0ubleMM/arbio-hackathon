@@ -28,6 +28,7 @@ export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, 
     { to: '/staff', label: t('staff.nav.inbox'), count: counts?.questionsOpen, end: true },
     { to: '/staff/tickets', label: t('staff.nav.tickets'), count: counts?.openTickets },
     { to: '/staff/knowledge', label: t('staff.nav.knowledge') },
+    { to: '/staff/crew', label: 'Partnerzugang' },
     { to: '/staff/analytics', label: t('staff.nav.analytics') },
   ]
   return (

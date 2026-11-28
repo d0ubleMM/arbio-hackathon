@@ -12,7 +12,7 @@ describe('adapter selection for a reachable demo', () => {
     const demo = selectAdapters(loadConfig({ DEMO_MODE: '1' }), { logger: recordingLogger() })
     expect(demo.contractor.verifyWebhook(unsigned)).toBe(false)
     const sandbox = selectAdapters(loadConfig({ DEMO_MODE: '1', VONAGE_APPLICATION_ID: 'app', VONAGE_PRIVATE_KEY_PATH: '/nonexistent.key' }), { logger: recordingLogger() })
-    expect(sandbox.report.find((choice) => choice.port === 'messaging')).toEqual({ port: 'messaging', adapter: 'vonage whatsapp (sandbox)', real: true })
+    expect(sandbox.report.find((choice) => choice.port === 'messaging')).toEqual({ port: 'messaging', adapter: 'crew page', real: true })
     expect(sandbox.contractor.verifyWebhook(unsigned)).toBe(false)
     expect(sandbox.replayChannel.verifyWebhook(unsigned)).toBe(false)
   })
@@ -39,4 +39,10 @@ describe('adapter selection for a reachable demo', () => {
     expect(JSON.stringify(logger.calls)).not.toContain(codes[0])
     expect(shown.join('')).not.toContain('+491555550151')
   })
+})
+
+it('uses local speech recognition and Gradium playback when both are configured', () => {
+  const config = loadConfig({ DEMO_MODE: '1', LOCAL_WHISPER_MODEL: '/fixture/model.bin', GRADIUM_API_KEY: 'test-key' })
+  const { report } = selectAdapters(config, { logger: recordingLogger() })
+  expect(report.find(x => x.port === 'speech')).toEqual({ port: 'speech', adapter: 'local whisper.cpp + gradium', real: true })
 })

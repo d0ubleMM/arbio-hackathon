@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { App } from './app/App'
+import { CrewInstall } from './crew/CrewInstall'
 import { I18nProvider } from './app/i18n'
 import './styles/tokens.css'
 import './styles/base.css'
@@ -16,6 +17,7 @@ createRoot(root).render(
   <StrictMode>
     <BrowserRouter>
       <I18nProvider>
+        <CrewInstall />
         <App />
       </I18nProvider>
     </BrowserRouter>

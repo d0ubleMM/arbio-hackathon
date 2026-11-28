@@ -76,7 +76,7 @@ interface Sample {
 interface Work {
   id: string; ids: string[]; caseIds: CaseId[]; team: Team; category: string; complexity: string; kind: ForecastJob['kind']
   member?: string; fieldContractor?: string; coordination?: ForecastJob['coordination']; building?: BuildingId; priority: TicketPriority; created: number; status: string
-  activeFrom?: number; scheduled?: number; hold: ForecastJob['blocked']; estimate?: number
+  activeFrom?: number; scheduled?: number; scheduledEnd?: number; hold: ForecastJob['blocked']; estimate?: number
 }
 const simulated = (e: EventEnvelope) => e.actor.kind === 'system' && /simulat|demo/i.test(e.actor.component)
 const noncompletion = new Set(['merged', 'superseded', 'cancelled', 'no_longer_needed'])
@@ -143,6 +143,21 @@ interface Resource extends ForecastMember { lanes: Lane[]; source: ForecastLoad[
 function resource(member: ForecastMember, capacity: number, source: Resource['source']): Resource {
   return { ...member, lanes: Array.from({ length: boundedCapacity(capacity) }, () => []), source }
 }
+function mergeWindows(spans: readonly Span[]): Span[] {
+  const merged: Span[] = []
+  for (const span of [...spans].sort((a,b) => a.from - b.from)) {
+    const last = merged.at(-1)
+    if (last && last.to >= span.from) last.to = Math.max(last.to,span.to)
+    else merged.push({...span})
+  }
+  return merged
+}
+
+function withAppointment(spans: Span[], job: Work) {
+  return job.scheduled !== undefined && job.scheduledEnd !== undefined && job.scheduledEnd > job.scheduled
+    ? mergeWindows([...spans,{from:job.scheduled,to:job.scheduledEnd}]) : spans
+}
+
 function mark(lane: Lane, spans: Span[]) { lane.push(...spans); lane.sort((a, b) => a.from - b.from) }
 function overlap(a: Span, b: Span) { return Math.max(0, Math.min(a.to, b.to) - Math.max(a.from, b.from)) }
 
@@ -234,6 +249,7 @@ function jobWork(t: TicketState, team: Team, category: string, complexity: strin
   return { id: t.id, ids: [t.id], caseIds: [...t.caseIds], kind: 'ticket', team, category, complexity, member, fieldContractor: t.contractorId,
     building: t.scope.buildingId, priority: t.priority, created: timestamp(t.createdAt), status: t.status, hold,
     scheduled: Number.isFinite(scheduled) ? scheduled : undefined,
+    scheduledEnd: Number.isFinite(scheduled) && t.window ? timestamp(t.window.to) : undefined,
     activeFrom: Number.isFinite(scheduled) ? scheduled : Number.isFinite(accepted) ? accepted : undefined }
 }
 
@@ -283,13 +299,7 @@ export function forecastWorkload(options: ForecastOptions) {
     calendars.set(key,calendar)
   }
   for (const {team,memberId,spans} of calendars.values()) {
-    // A person or a single team delegate cannot attend the same minutes twice.
-    const merged: Span[] = []
-    for (const span of spans.sort((a,b) => a.from - b.from)) {
-      const previous = merged.at(-1)
-      if (previous && previous.to >= span.from) previous.to = Math.max(previous.to,span.to)
-      else merged.push(span)
-    }
+    const merged = mergeWindows(spans)
     const member = memberId && members.get(memberId)
     for (const span of merged) {
       if (member && member.team === team) for (const lane of member.lanes) mark(lane,[span])
@@ -401,8 +411,8 @@ export function forecastWorkload(options: ForecastOptions) {
     let elapsed = active(w) ? minutes(anchor - w.activeFrom!) : 0
     if (elapsed && assigned?.workingHours) {
       const tz = assigned.timezone ?? (w.building ? options.timezoneFor?.(w.building) : undefined) ?? 'UTC'
-      const intervals = workingIntervals(assigned.workingHours, tz, Math.max(w.activeFrom!, anchor - 14 * day), anchor)
-      elapsed = minutes(intervals.reduce((n,s) => n + Math.max(0, Math.min(anchor, s.to) - s.from), 0))
+      const intervals = withAppointment(workingIntervals(assigned.workingHours, tz, Math.max(w.activeFrom!, anchor - 14 * day), anchor), w)
+      elapsed = minutes(intervals.reduce((n,s) => n + overlap(s,{from:w.activeFrom!,to:anchor}), 0))
     }
     const remaining = w.hold === 'guest_confirmation' ? 0 : Math.max(Math.min(15, plan.serviceMinutes), plan.serviceMinutes - elapsed)
     const row: ForecastJob = { ticketId: w.id, aliases: w.ids, caseIds: w.caseIds, kind: w.kind, team: w.team,
@@ -431,7 +441,7 @@ export function forecastWorkload(options: ForecastOptions) {
     let best: { spans: Span[]; teamLane: Lane; memberLane?: Lane; person?: Resource } | undefined
     let waitingOnUpdate = false
     for (const person of available) {
-      const windows = shifts(person, w.building, ready)
+      const windows = withAppointment(shifts(person, w.building, ready), w)
       for (const teamLane of team.lanes) for (const memberLane of person?.lanes ?? [undefined]) {
         if (heldLanes.has(teamLane) || (memberLane && heldLanes.has(memberLane))) { waitingOnUpdate = true; continue }
         const spans = placement(windows, [...teamLane, ...(memberLane ?? [])], ready, remaining * minute)

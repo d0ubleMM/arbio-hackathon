@@ -58,7 +58,11 @@ export function desiredForCase(world: WorldState, stored: CaseState, deps: CoreD
   if (playbook === undefined) return []
   const c = withLookups(world, stored, playbook, deps)
   const planConfirmed = c.plan?.status === 'confirmed'
-  const actFirst = deps.playbook.applicableWork(playbook, c.facts, { confirmedOnly: false }).filter((rule) => rule.actFirst)
+  // An official communal outage and its escalation are office work that never requires a guest to approve entry.
+  const notice = c.facts['building.heating_notice']
+  const communalNotice = notice?.provenance === 'system' && typeof notice.value === 'string'
+  const actFirst = deps.playbook.applicableWork(playbook, c.facts, { confirmedOnly: false }).filter(rule =>
+    rule.actFirst || (communalNotice && rule.scopeLevel === 'building' && (rule.skill === 'building_management' || rule.skill === 'on_call_lead')))
   const confirmed = deps.playbook.applicableWork(playbook, c.facts, { confirmedOnly: true })
   const rules = new Map<string, { rule: WorkRule; create: boolean }>()
   for (const rule of actFirst) rules.set(rule.id, { rule, create: true })

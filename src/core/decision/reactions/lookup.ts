@@ -18,6 +18,7 @@ import type {
   WorldState,
 } from '@core/contracts'
 import { caseOf, emit, factsAsserted, nowIso, nowOf, playbookOf, timeZoneOf, type ReactionInput } from './context'
+import { noticeFacts } from './heating-notice'
 import { hasValue } from './facts'
 
 /**
@@ -120,6 +121,8 @@ export const RESERVATION_FACTS: Readonly<Record<string, ReservationSource>> = {
   'cleanliness.cleaning_before_checkout': { assertedBy: PROACTIVE },
   'cleanliness.cleaning_after_arrival': { assertedBy: PROACTIVE },
   'late_checkout.cleaning_too_early': { assertedBy: PROACTIVE },
+  'building.heating_notice': { assertedBy: 'the scheduled interruption supplied by building management' },
+  'building.heating_notice_overrun': { assertedBy: 'a subsequent report after the scheduled interruption' },
   'heating.building_outage_at_arrival': { assertedBy: PROACTIVE },
   'double_booking.both_paid': { assertedBy: PROACTIVE },
   'double_booking.found_ahead': { assertedBy: PROACTIVE },
@@ -231,7 +234,7 @@ function assertFor(input: ReactionInput, cases: CaseState[], mode: Mode): NewEve
   return emit(
     input,
     cases.flatMap((c) => {
-      const assertions = lookupAssertions(input, c, mode)
+      const assertions = [...lookupAssertions(input, c, mode), ...noticeFacts(c, input.deps, nowIso(input.deps), input.event.id)]
       return assertions.length === 0 ? [] : [factsAsserted(c.id, 'lookup', assertions)]
     }),
   )

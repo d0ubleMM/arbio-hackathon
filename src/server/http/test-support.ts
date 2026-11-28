@@ -60,7 +60,8 @@ export function createFakeEngine(deps: { directory: LiveDirectory; ids: IdGenera
   const calls: FakeEngine['calls'] = []
   const listeners = new Set<(batch: EventEnvelope[], world: WorldState) => void>()
 
-  async function submit(batch: NewEvent[]): Promise<EventEnvelope[]> {
+  async function submit(batch: NewEvent[], when?: (state: WorldState) => boolean): Promise<EventEnvelope[]> {
+    if (when && !when(world)) return []
     const stored = batch.map((event, index): EventEnvelope => ({
       id: asId<EventId>(`ev_${events.length + index + 1}`),
       seq: events.length + index + 1,

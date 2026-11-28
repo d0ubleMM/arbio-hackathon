@@ -3,7 +3,7 @@
  * playbooks and the mock adapters, driven only through app.fetch.
  */
 import { describe, expect, it } from 'vitest'
-import { asId } from '@core/contracts'
+import { asId, SIM_ROUTES } from '@core/contracts'
 import type {
   CaseId,
   CoreModules,
@@ -30,7 +30,8 @@ import { createMemoryAnalytics, createMemorySink, createMockMessaging } from '@a
 import { createEngine } from '@server/engine'
 import { testDeps } from '@server/engine/test-support'
 import { createRateLimiter } from '@server/security'
-import { importSnapshot } from '@server/sim'
+import { createSimRoutes, importSnapshot } from '@server/sim'
+import { packEvent } from '@server/sim/test-support'
 import { loadConfig } from '@server/config'
 import { createApp } from './app'
 
@@ -90,7 +91,7 @@ async function rig() {
     config,
   }
   const app = createApp(deps, { webDistDir: '/nonexistent-web-dist' })
-  return { app, engine, tokens, imported, staffPasscode: '2468' }
+  return { app, engine, simDeps, tokens, imported, staffPasscode: '2468' }
 }
 
 function request(method: string, path: string, init: { body?: unknown; headers?: Record<string, string> } = {}): Request {
@@ -183,6 +184,41 @@ describe('Arbio situations through the HTTP layer', () => {
       expectNoPersonalLeak(JSON.stringify(view))
     }
     expect(checked).toBeGreaterThanOrEqual(8)
+  })
+})
+
+describe('S04 central heating maintenance across stays', () => {
+  it('uses the dated notice, escalates after the estimate and informs both stays through one building ticket', async () => {
+    const { engine, simDeps } = await rig()
+    const sim = createSimRoutes(simDeps)
+    async function deliver(index: number) {
+      const event = packEvent('S04#' + index)
+      expect((await sim.fetch(request('POST', SIM_ROUTES.clock.path, { body: { now: event.at } }))).status).toBe(200)
+      const response = await sim.fetch(request('POST', SIM_ROUTES.event.path, { body: event }))
+      expect(await response.json()).toMatchObject({ ok: true })
+    }
+    const centralTickets = () => Object.values(engine.world().tickets).filter(t => t.derivedFrom.workRuleId === 'call_building_management_hot_water')
+    await deliver(0)
+    expect(centralTickets()).toHaveLength(1)
+    const ticket = centralTickets()[0]
+    expect(ticket.scope).toEqual({ level: 'building', buildingId: 'bld-c4dd6b9eba2c' })
+    const guests = ticket.caseIds.map(id => engine.world().cases[id])
+    expect(guests.map(c => c.reservationId).sort()).toEqual(['rsv-03585cf0370c', 'rsv-198d6c3f0eda'])
+    const sarah = guests.find(c => c.reservationId === 'rsv-03585cf0370c')!
+    const morning = sarah.transcript.filter(m => m.from === 'agent').at(-1)?.text
+    expect(morning).toMatch(/central heating.+16:00.+11:10/)
+    expect(morning).not.toMatch(/shower mixer|thermostat/i)
+    await deliver(2)
+    expect(Object.values(engine.world().tickets).filter(t => t.derivedFrom.workRuleId === 'escalate_building_hot_water')).toHaveLength(1)
+    await deliver(3)
+    const leadQuestions = Object.values(engine.world().questions).filter(q => q.team === 'local_ops' && q.text.includes('Heizungsfirma aus der Ansage'))
+    expect(leadQuestions).toHaveLength(1)
+    for (const id of ticket.caseIds) {
+      expect(engine.world().cases[id].transcript.filter(m => m.from === 'agent').at(-1)?.text).toMatch(/recording.+no confirmed time/)
+    }
+    await deliver(4)
+    expect(centralTickets().map(t => t.caseIds)).toEqual([ticket.caseIds])
+    expect(Object.values(engine.world().tickets).filter(t => t.derivedFrom.workRuleId === 'repair_shower_mixer')).toHaveLength(0)
   })
 })
 

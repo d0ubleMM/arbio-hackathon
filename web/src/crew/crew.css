@@ -1,0 +1,15 @@
+.crew{max-width:54rem;margin:auto;padding:clamp(1.25rem,6vw,4rem);font-family:inherit;color:var(--ink,#20302a)}
+.crew header,.crew-meta,.crew-actions{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.crew header{margin-bottom:clamp(2rem,7vh,5rem)}
+.crew h1{font-size:clamp(2rem,5vw,3.5rem);line-height:1.04;letter-spacing:-.045em;margin:.4em 0 .7em}
+.crew h2{font-size:1.5rem;line-height:1.15;margin:.65em 0 .15em}
+.crew h3{font-size:1.03rem;line-height:1.5;margin:1.2em 0 .4em}
+.crew p,.crew li{line-height:1.55}.crew button,.crew input,.crew textarea,.crew select{font:inherit}
+.crew button{padding:.72rem 1rem;background:#234c3f;color:white;border:1px solid transparent;border-radius:.45rem;cursor:pointer}
+.crew button:disabled{opacity:.55}.crew .crew-link,.crew-actions button+button{background:transparent;border-color:#b6c6bc;color:#284b40}
+.crew-choices{border-top:1px solid #bcc8c0}.crew-choices a{display:grid;grid-template-columns:1fr auto;gap:.25rem 1rem;padding:1.4rem .3rem;border-bottom:1px solid #bcc8c0;color:inherit;text-decoration:none}
+.crew-choices strong{font-size:1.45rem}.crew-choices span{grid-column:1;color:#536359}.crew-choices b{grid-column:2;grid-row:1/3;align-self:center;font-size:1.45rem}
+.crew footer{margin-top:2rem}.crew footer a,.crew header a{color:inherit}.crew-form{max-width:33rem;display:grid;gap:.85rem;margin:1.2rem 0}
+.crew-form label{display:grid;gap:.4rem;font-weight:600}.crew-form input,.crew-form select,.crew-form textarea{width:100%;min-width:0;padding:.7rem;background:white;color:#172c23;border:1px solid #97a79d;border-radius:.4rem}
+.crew-form textarea{min-height:5rem}.crew-form button{justify-self:start}.crew-form p{margin:0}.crew-job,.crew-empty{margin:1.25rem 0;padding:1.1rem 0;border-top:1px solid #bdc9c1}
+.crew-meta{color:#40564a;font-size:.94rem}.crew-actions{justify-content:flex-start}.crew [role=alert]{color:#91321b}.crew code{overflow-wrap:anywhere}.crew nav a:focus-visible,.crew :is(button,input,select,textarea):focus-visible{outline:3px solid #5479b0;outline-offset:2px}

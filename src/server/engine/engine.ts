@@ -59,6 +59,8 @@ const RECORDING_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const DEFAULT_LANGUAGE: LanguageTag = 'en'
 const LIVE_ACTOR: Actor = { kind: 'agent', component: 'live' }
 
+import { withinGuestMediaBudget } from './media-budget'
+
 export function coreDepsOf(deps: EngineDeps): CoreDeps {
   return {
     directory: deps.directory,
@@ -66,6 +68,7 @@ export function coreDepsOf(deps: EngineDeps): CoreDeps {
     policyRules: deps.policyRules,
     clock: deps.clock,
     ids: deps.ids,
+    ...(deps.config.guestHelpPhone ? {guestHelpPhone:deps.config.guestHelpPhone} : {}),
     state: deps.core.state,
     playbook: deps.core.playbook,
     policy: deps.core.policy,
@@ -135,11 +138,14 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     // The re-encode of a video and the extraction of its sound take seconds. They run here, before the
     // queue, so that every other case is served meanwhile; the perception step inside the queue finds the
     // results ready. A stopped engine and an unknown case prepare nothing.
+    const fits = () => withinGuestMediaBudget(loop.eventsOfCase(input.caseId), input.bytes.byteLength, deps.policyRules.media.maxUploadBytes)
+    if (!fits()) return {ok:false,reason:'too_many'}
     if (!stopped && io.prepareGuestMedia !== undefined && caseOf(input.caseId) !== undefined) {
       await guarded(logger, 'media preparation', async () => (await io.prepareGuestMedia?.(input), []), { caseId: input.caseId })
     }
     return serial(async () => {
       if (caseOf(input.caseId) === undefined) return { ok: false, reason: 'unknown_case' }
+      if (!fits()) return {ok:false,reason:'too_many'}
       try {
         const stored = await io.storeGuestMedia(input, loop.world())
         if (!stored.ok) return { ok: false, reason: stored.reason }
@@ -338,7 +344,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     start: () => serial(replay),
     stop,
     reset: () => serial(replay),
-    submit: (events: NewEvent[]): Promise<EventEnvelope[]> => serial(() => loop.run(events)),
+    submit: (events, when): Promise<EventEnvelope[]> => serial(async () => when && !when(loop.world()) ? [] : loop.run(events)),
     world: () => loop.world(),
     eventsOfCase: (caseId) => loop.eventsOfCase(caseId),
     subscribe: (listener) => loop.subscribe(listener),

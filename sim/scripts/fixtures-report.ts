@@ -68,4 +68,4 @@ for (const sid of ids) {
 }
 writeFileSync(out, lines.join('\n'))
 console.log(`wrote ${out}; asked: ${asked.join(', ') || 'none'}; error: ${snap.error ?? 'none'}`)
-process.exit(0)
+process.exitCode = snap.error ? 1 : 0

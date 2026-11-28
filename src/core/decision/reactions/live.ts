@@ -1,4 +1,4 @@
-import { RESERVED_FACTS } from '@core/contracts'
+import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
 import type {
   CaseId,
   CaseMedia,
@@ -21,6 +21,7 @@ import type {
   UnitAttributeValue,
   WorldState,
 } from '@core/contracts'
+import { sameValue } from '../../playbook/conditions'
 import { caseOf, LIVE_ACTOR, nowIso, playbookOf } from './context'
 import { clampConfidence, hasValue, LIVE_RESERVED_SPECS, looksPersonal, validValue } from './facts'
 import { BRIEF_LIMITS, REDACTION_HEADROOM, briefLanguage, briefValue, clampInt, clip, isBriefId } from './live-limits'
@@ -220,19 +221,26 @@ function completed(c: CaseState, result: LiveInspectionResult, mediaIds: { still
   }
 }
 
-/** Only keys the playbook declares (or reserved non-access keys), only values that fit their spec. */
-function liveAssertions(result: LiveInspectionResult, playbook: Playbook | undefined, at: FactAssertion['at']): FactAssertion[] {
-  const specs = new Map([...LIVE_RESERVED_SPECS, ...(playbook?.facts ?? [])].map((s) => [s.key, s]))
+/** A live observation can fill an unknown guest or media fact, never replace a confirmed value. */
+function liveAssertions(c: CaseState, result: LiveInspectionResult, playbook: Playbook | undefined, at: FactAssertion['at']) {
+  const observable = (playbook?.facts ?? []).filter((spec) => spec.source === 'guest' || spec.source === 'media')
+  const specs = new Map([...LIVE_RESERVED_SPECS, ...observable].map((spec) => [spec.key, spec]))
+  let contradicted = false
   const latest = new Map<string, FactAssertion>()
   for (const reported of Array.isArray(result.facts) ? result.facts : []) {
     const spec = typeof reported.key === 'string' ? specs.get(reported.key) : undefined
     if (playbook?.id === 'wifi' && spec?.key === 'wifi.restored') continue
     const value = spec === undefined ? undefined : validValue(spec, reported.value)
     if (spec === undefined || value === undefined) continue
+    const previous = c.facts[spec.key]
+    if (hasValue(previous) && isConfirmed(previous)) {
+      if (value !== null && !sameValue(previous.value, value)) contradicted = true
+      continue
+    }
     const confidence = clampConfidence(reported.confidence)
     latest.set(spec.key, { key: spec.key, value, provenance: 'inferred', at, ...(confidence === undefined ? {} : { confidence }) })
   }
-  return [...latest.values()]
+  return { assertions: [...latest.values()], contradicted }
 }
 
 function selfHelpEvents(c: CaseState, result: LiveInspectionResult, playbook: Playbook | undefined): EventPayload[] {
@@ -284,10 +292,11 @@ export function absorbLiveResult(
   // A result for another case is never absorbed into this one.
   if (c === undefined || result.caseRef !== caseId) return []
   const playbook = playbookOf(c, deps)
-  const assertions = liveAssertions(result, playbook, nowIso(deps))
+  const { assertions, contradicted } = liveAssertions(c, result, playbook, nowIso(deps))
   const guestText = condensedGuestLines(result)
   const payloads: EventPayload[] = [
     completed(c, result, mediaIds, playbook),
+    ...(contradicted ? [{ type: 'security.flagged' as const, caseId, kind: 'model_output_rejected' as const, detail: 'fact_already_confirmed' }] : []),
     ...(assertions.length === 0 ? [] : [{ type: 'facts.asserted' as const, caseId: c.id, assertions, source: 'live_session' as const }]),
     ...selfHelpEvents(c, result, playbook),
     ...(guestText === ''

@@ -77,6 +77,7 @@ export interface FeatureFlags {
 }
 
 export interface AppConfig {
+  guestHelpPhone?: string
   port: number
   /** Public HTTPS base URL of this server (tunnel). Used for webhooks and signed media links. */
   publicBaseUrl: string

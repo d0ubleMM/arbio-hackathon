@@ -78,6 +78,7 @@ export type GuestAsk =
   | { kind: 'verification'; purpose: VerificationPurpose; prompt: string }
 
 export interface GuestCaseView {
+  releases?: {id:string; name:import('./security').SecretName}[]
   caseId: CaseId
   language: LanguageTag
   /** One sentence: what is happening right now. */

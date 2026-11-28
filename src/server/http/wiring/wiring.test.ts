@@ -20,19 +20,19 @@ describe('adapter selection', () => {
       ['perception', false],
       ['decision', false],
       ['speech', false],
-      ['messaging', false],
+      ['messaging', true],
       ['verification', false],
       ['analytics', false],
       ['tickets', false],
     ])
-    expect(adapters.contractor).toBe(adapters.replayChannel)
+    expect(adapters.contractor.channel).toBe('web')
     expect(adapters.lookup).toBeUndefined()
     expect(adapters.authenticity).toBeUndefined()
   })
 
   it('refuses mocks outside demo mode and names what is missing', () => {
     expect(() => selectAdapters(loadConfig(SECRETS), { logger: recordingLogger() })).toThrow(MockRefusedError)
-    expect(() => selectAdapters(loadConfig({ ...SECRETS, GEMINI_API_KEY: 'k', GRADIUM_API_KEY: 'g' }), { logger: recordingLogger() })).toThrow(/messaging, analytics/)
+    expect(() => selectAdapters(loadConfig({ ...SECRETS, GEMINI_API_KEY: 'k', GRADIUM_API_KEY: 'g' }), { logger: recordingLogger() })).toThrow(/analytics/)
   })
 
   it('uses the real adapter where the configuration exists', () => {

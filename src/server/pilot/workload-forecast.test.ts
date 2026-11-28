@@ -262,3 +262,12 @@ it('counts arrivals and completed work on the building calendar day for teams an
   expect(history.byMemberDay.find(d=>d.id===alice && d.completed===1)?.date).toBe('2026-12-01')
   expect(history.byTeamDay.find(d=>d.completed===1)?.date).toBe('2026-12-01')
 })
+
+it('uses the contractor-confirmed evening visit outside ordinary working hours', async () => {
+  const f=fixture(), ticket=await f.ticket(0)
+  const person={...people[0], timezone:'UTC',workingHours:{1:[{from:'09:00',to:'17:00'}]}}
+  await f.add(5,{type:'ticket.accepted',ticketId:ticket.ticketId,contractorId:alice})
+  await f.add(6,{type:'ticket.scheduled',ticketId:ticket.ticketId,source:'contractor',window:{from:when(720),to:when(840)}})
+  const row=f.forecast(20,{members:[person],ownerOverrides:{[ticket.ticketId]:alice}}).jobs.find(j=>j.ticketId===ticket.ticketId)
+  expect(row?.earliestStart).toBe(when(720))
+})

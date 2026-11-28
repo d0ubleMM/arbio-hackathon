@@ -5,7 +5,9 @@ import { createRateLimiter } from '@server/security'
 import type { AppEnv, AppOptions, RouteContext } from './types'
 import { clientAddress } from './client-address'
 import { registerDevRoutes } from './dev'
-import { COST, limit } from './guards'
+import { practiceRoutes } from '../practice/routes'
+import { COST, limit, staffGrant } from './guards'
+import { registerCrewRoutes } from '../crew/routes'
 import { registerGuestRoutes } from './guest'
 import { responseHeaders } from './headers'
 import { fail } from './respond'
@@ -13,7 +15,6 @@ import { registerPilotProxy } from './pilot-proxy'
 import { on } from './route'
 import { registerStaffRoutes } from './staff'
 import { DEFAULT_WEB_DIST, isApiPath, registerWebClient } from './static'
-import { registerWebhookRoutes } from './webhooks'
 
 const DEFAULT_PING_MS = 20_000
 /**
@@ -126,7 +127,12 @@ export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & H
   registerPilotProxy(app, { publicBaseUrl: deps.config.publicBaseUrl })
   registerGuestRoutes(app, ctx)
   registerStaffRoutes(app, ctx)
-  registerWebhookRoutes(app, ctx)
+  app.use('/api/staff/practice/*',async(c,next) => {
+    const grant = staffGrant(c,deps,{mutating:true})
+    return grant.ok ? next() : grant.response
+  })
+  app.route('/api/staff/practice',practiceRoutes(() => true))
+  registerCrewRoutes(app, ctx)
   if (deps.config.demoMode && deps.demo !== undefined) registerDevRoutes(app, ctx, deps.demo)
   registerMounts(app, deps.mount ?? [], deps.config.publicBaseUrl)
   registerWebClient(app, options.webDistDir ?? DEFAULT_WEB_DIST)

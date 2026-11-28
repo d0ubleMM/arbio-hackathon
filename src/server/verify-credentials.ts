@@ -7,8 +7,8 @@ export function verifyCredentials(env: Record<string, string | undefined>): Vona
   const apiSecret = env.VONAGE_API_SECRET?.trim()
   if (!(applicationId && privateKeyPath) && !(apiKey && apiSecret)) return
   return {
-    applicationId,
-    privateKeyPath: applicationId ? privateKeyPath : '',
+    applicationId: apiKey && apiSecret ? '' : applicationId,
+    privateKeyPath: apiKey && apiSecret ? '' : privateKeyPath,
     apiKey,
     apiSecret,
     whatsappNumber: '',

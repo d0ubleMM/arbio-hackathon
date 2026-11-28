@@ -167,10 +167,12 @@ export interface EngineDeps {
     authenticity?: MediaAuthenticity
   }
   logger: Logger
-  config: Pick<AppConfig, 'publicBaseUrl' | 'features' | 'demoMode'>
+  config: Pick<AppConfig, 'publicBaseUrl' | 'features' | 'demoMode' | 'guestHelpPhone'>
 }
 
 export interface HttpDeps {
+  redactor?: Redactor
+  secrets?: SecretResolver
   engine: Engine
   core: Pick<CoreModules, 'visibility' | 'knowledge'>
   directory: Directory
@@ -268,7 +270,6 @@ export interface ModuleManifest {
     createLocalSpeechToText(config: LocalWhisperConfig, deps: AdapterDeps): SpeechToText
   }
   '@adapters/vonage': {
-    createVonageMessaging(config: VonageConfig, deps: AdapterDeps): MessagingChannel
     createVonageVerification(config: VonageConfig, deps: AdapterDeps): VerificationService
   }
   '@adapters/clickhouse': {

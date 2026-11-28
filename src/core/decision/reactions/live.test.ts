@@ -191,6 +191,29 @@ describe('absorbLiveResult', () => {
     expect(c?.selfHelp).toMatchObject([{ stepId: 'close_fully', worked: false, via: 'live_session' }])
   })
 
+  it('keeps confirmed facts and restricts live observations to what the guest can show', () => {
+    const h = new Harness().given(...openCase({ caseId: ANNA, ...S01, language: 'en', playbookId: 'heating' }, [
+      fact('heating.error_code', 'F.28', 'staff_stated'),
+      fact('heating.reset_tried_today', true, 'guest_confirmed'),
+    ]))
+    const inspection = result({ caseRef: ANNA, selfHelp: [], transcript: [], facts: [
+      { key: 'heating.error_code', confidence: 0.8, value: 'F.01' },
+      { key: 'heating.reset_tried_today', confidence: 0.8, value: true },
+      { key: 'heating.scope', confidence: 0.8, value: 'building' },
+      { key: 'heating.part_on_order', confidence: 0.8, value: true },
+      { key: 'heating.building_outage_at_arrival', confidence: 0.8, value: true },
+      { key: 'heating.room_temperature_c', confidence: 0.8, value: 16 },
+    ] })
+    const events = absorbLiveResult(h.world, ANNA, inspection, { stills: [], clips: [] }, h.deps).map((e) => e.payload)
+    expect(ofType(events, 'facts.asserted')[0]?.assertions.map((a) => a.key)).toEqual(['heating.room_temperature_c'])
+    expect(ofType(events, 'security.flagged')).toEqual([
+      { type: 'security.flagged', caseId: ANNA, kind: 'model_output_rejected', detail: 'fact_already_confirmed' },
+    ])
+    h.given(...events)
+    expect(h.world.cases[ANNA]?.facts['heating.error_code']).toMatchObject({ value: 'F.28', provenance: 'staff_stated' })
+    expect(h.world.cases[ANNA]?.facts['heating.reset_tried_today']?.provenance).toBe('guest_confirmed')
+  })
+
   it('tap: a result for another case, or one with nothing usable, adds no facts, steps or message', () => {
     const h = tapCase('bathroom_sink')
     expect(absorbLiveResult(h.world, TAP, result({ caseRef: 'case_other' }), { stills: [], clips: [] }, h.deps)).toEqual([])

@@ -19,6 +19,8 @@ export const TECHNICAL_FACTS = {
   'guest.wants_to_move': { type: 'boolean', meaning: 'The guest asks to move or will not stay another night in this apartment.' },
   'guest.booked_own_accommodation': { type: 'boolean', meaning: 'The guest booked a hotel themselves or asks us to book and pay for one.' },
   'guest.works_from_flat': { type: 'boolean', meaning: 'The guest works from the apartment (calls, remote work, business trip).' },
+  'building.heating_notice': { type: 'text', meaning: 'Reference of the verified central heating and hot-water maintenance notice for this building.' },
+  'building.heating_notice_overrun': { type: 'boolean', meaning: 'A continued outage was reported after the stated completion time.' },
   'building.others_affected': { type: 'boolean', meaning: 'Neighbours, the staircase or the flat above have the same problem, or a notice announces works.' },
   'repair.expected_fix': { type: 'enum', meaning: 'When the technician, building management or provider expects the fix: within_3_hours, later_today, not_today.' },
   'water.on_floor': { type: 'boolean', meaning: 'Water from the problem reaches the floor or comes from the ceiling.' },

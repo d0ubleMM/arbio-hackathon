@@ -256,7 +256,7 @@ function ResolutionAsk({ question, busy, onAnswer }: { question: string; busy: b
   )
 }
 
-function VerificationAsk({
+export function VerificationAsk({
   purpose,
   prompt,
   busy,

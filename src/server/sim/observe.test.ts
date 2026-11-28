@@ -366,6 +366,8 @@ describe('ticketKind', () => {
     expect(ticketKind({ ...base, team: 'cleaning', category: 'cleanliness' })).toBe('cleaning')
     expect(ticketKind({ ...base, team: 'central_ops', category: 'double_booking' })).toBe('relocation')
     expect(ticketKind({ ...base, team: 'local_ops', category: 'heating', skill: 'relocation' })).toBe('relocation')
+    expect(ticketKind({ ...base, team: 'local_ops', category: 'hot_water', skill: 'on_call_lead' })).toBe('information')
+    expect(ticketKind({ ...base, team: 'guest_comms', category: 'hot_water', skill: 'building_management' })).toBe('information')
     expect(ticketKind({ ...base, category: 'pests' })).toBe('pest_control')
     expect(ticketKind({ ...base, team: 'local_ops', category: 'access', skill: 'smart_lock' })).toBe('access')
     expect(ticketKind({ ...base, team: 'local_ops', category: 'item_request', skill: 'supplies' })).toBe('item_delivery')

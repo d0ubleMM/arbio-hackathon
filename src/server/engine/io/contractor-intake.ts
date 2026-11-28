@@ -112,6 +112,9 @@ function quotedTicket(world: WorldState, own: TicketState[], quoted: string): Ti
 export function mapToTicket(world: WorldState, contractor: Contractor, message: InboundChannelMessage): { ticket: TicketState | undefined; viaButton: boolean } {
   const button = quickReply(message)
   const own = openTicketsOf(world, contractor)
+  if (message.contractorId !== undefined) {
+    return { ticket: own.find(candidate => candidate.id === message.ticketId), viaButton: false }
+  }
   if (button !== undefined) {
     const ticket = own.find(candidate => candidate.id === button.ticketId)
     // A button names its ticket. If that ticket is not (or no longer) this craftsman's, the tap must not
@@ -399,7 +402,7 @@ function ticketEvents(ctx: IoContext, intake: Intake, ticket: TicketState, resul
     case 'report': {
       const outcome = oneOf(result.outcome, OUTCOMES)
       if (outcome === undefined) return [questionForPerson(ctx, intake)]
-      const report = { type: 'ticket.work_reported' as const, ticketId, contractorId, outcome, details, sourceMessageId: intake.messageId, confidence, model: ctx.deps.models.perception.ref }
+      const report = { type: 'ticket.work_reported' as const, ticketId, contractorId, outcome, details, sourceMessageId: intake.messageId, confidence, ...(intake.message.crewAction ? {} : { model: ctx.deps.models.perception.ref }) }
       return [newEvent(actor, report)]
     }
     case 'question':
@@ -412,9 +415,18 @@ function ticketEvents(ctx: IoContext, intake: Intake, ticket: TicketState, resul
 
 async function intakeOne(ctx: IoContext, message: InboundChannelMessage, world: WorldState, strangers: StrangerThrottle): Promise<NewEvent[]> {
   const { deps } = ctx
-  const contractor = deps.directory.findContractorByAddress(message.fromE164)
+  const contractor = message.contractorId ? deps.directory.getContractor(message.contractorId) : deps.directory.findContractorByAddress(message.fromE164)
   if (contractor === undefined) return strangers.mayFlag(message.fromE164) ? [flag('unknown_sender', 'contractor_channel', undefined)] : []
   const { ticket, viaButton } = mapToTicket(world, contractor, message)
+  const action = message.crewAction
+  if (message.contractorId && (!ticket || !action || message.media || message.quickReplyId)) return []
+  if (action && ticket) {
+    const offered = ['dispatched','dispatching'].includes(ticket.status)
+    const accepted = ['accepted','scheduled','awaiting_follow_up'].includes(ticket.status)
+    if (!((offered && (action.kind === 'accept' || action.kind === 'decline')) ||
+          (accepted && (action.kind === 'schedule' || action.kind === 'report')))) return []
+  }
+  if (message.crewVideoId && (!message.contractorId || action?.kind !== 'report' || ticket?.caseIds.length !== 1)) return []
   const media = await downloadMedia(ctx, message, ticket)
   const language = operatingLanguageOf(deps.directory, ticket?.scope.buildingId)
   const transcript =
@@ -426,7 +438,7 @@ async function intakeOne(ctx: IoContext, message: InboundChannelMessage, world: 
         )
       : undefined
   const text = [message.text?.trim(), transcript].filter((part): part is string => part !== undefined && part.length > 0).join('\n')
-  const intake: Intake = { message, contractor, messageId: deps.ids.next('message'), ticket, text, mediaIds: media === undefined ? [] : [media.mediaId] }
+  const intake: Intake = { message, contractor, messageId: deps.ids.next('message'), ticket, text, mediaIds: message.crewVideoId ? [message.crewVideoId] : media === undefined ? [] : [media.mediaId] }
   const received: ContractorMessageReceived = {
     type: 'contractor.message_received',
     contractorId: contractor.id,
@@ -461,6 +473,15 @@ function buttonEvents(ctx: IoContext, intake: Intake, ticket: TicketState, verb:
 async function meaning(ctx: IoContext, intake: Intake, viaButton: boolean, world: WorldState): Promise<NewEvent[]> {
   const { ticket, contractor } = intake
   if (ticket === undefined) return [questionForPerson(ctx, intake)]
+  const action = intake.message.contractorId && intake.message.crewAction
+  if (action) {
+    return ticketEvents(ctx, intake, ticket, {
+      intent: action.kind, confidence: 1, suspectedInjection: false,
+      ...(action.kind === 'schedule' ? { window: action.window } : {}),
+      ...(action.kind === 'report' ? { outcome: action.outcome } : {}),
+      details: action.kind === 'report' ? { note: action.note } : {},
+    }, world)
+  }
   const button = viaButton ? quickReply(intake.message) : undefined
   if (button !== undefined) return buttonEvents(ctx, intake, ticket, button.verb, world)
   if (intake.text.length === 0) return intake.mediaIds.length === 0 ? [] : [questionForPerson(ctx, intake)]
@@ -526,6 +547,7 @@ function createStrangerThrottle(ctx: IoContext): StrangerThrottle {
  */
 function createSeenMessages(ctx: IoContext, onNewLog: () => void) {
   const fromLog = new Set<string>()
+  const crewRequests = new Set<string>()
   /** Taken in by this process, with an event that the log has to confirm. */
   const awaitingLog = new Set<string>()
   /** Taken in by this process without an event. */
@@ -535,6 +557,7 @@ function createSeenMessages(ctx: IoContext, onNewLog: () => void) {
 
   function forget(): void {
     fromLog.clear()
+    crewRequests.clear()
     awaitingLog.clear()
     withoutEvent.clear()
     lastSeq = 0
@@ -552,7 +575,11 @@ function createSeenMessages(ctx: IoContext, onNewLog: () => void) {
       const page = await store.readFrom(lastSeq, READ_PAGE)
       if (page.length === 0) break
       for (const event of page) {
-        if (event.payload.type === 'contractor.message_received') fromLog.add(event.payload.channelMessageId)
+        if (event.payload.type === 'contractor.message_received') {
+          const id = event.payload.channelMessageId
+          fromLog.add(id)
+          if (id.startsWith('crew:')) crewRequests.add(id.slice(0,id.lastIndexOf(':') + 1))
+        }
         lastSeq = Math.max(lastSeq, event.seq)
       }
     }
@@ -565,6 +592,7 @@ function createSeenMessages(ctx: IoContext, onNewLog: () => void) {
     async sync(): Promise<void> {
       await attempt(ctx, 'contractor message log read', {}, sync, undefined)
     },
+    processedRequest: (prefix:string) => crewRequests.has(prefix),
     has: (providerMessageId: string): boolean => fromLog.has(providerMessageId) || awaitingLog.has(providerMessageId) || withoutEvent.has(providerMessageId),
     remember(providerMessageId: string, leftAnEvent: boolean): void {
       const memory = leftAnEvent ? awaitingLog : withoutEvent
@@ -582,7 +610,8 @@ export function createContractorIntake(ctx: IoContext): (messages: InboundChanne
     const events: NewEvent[] = []
     await seen.sync()
     for (const message of messages) {
-      if (seen.has(message.providerMessageId)) continue
+      const receiptPrefix = message.crewAction && message.contractorId ? message.providerMessageId.slice(0, message.providerMessageId.lastIndexOf(':') + 1) : ''
+      if (seen.has(message.providerMessageId) || (receiptPrefix && seen.processedRequest(receiptPrefix))) continue
       // Remembered before the work starts, so that the same id later in this batch is skipped whatever happens.
       seen.remember(message.providerMessageId, false)
       try {

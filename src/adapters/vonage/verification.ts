@@ -223,8 +223,7 @@ function recipientOf(channel: VerifyChannel, to: string, operation: string): str
 function workflowFor(channel: VerifyChannel, to: string, config: VonageConfig, operation: string): WorkflowStep[] {
   switch (channel) {
     case 'sms':
-      // A code that does not arrive by SMS is read out in a call.
-      return [{ channel: 'sms', to }, { channel: 'voice', to }]
+      return [{ channel: 'sms', to }]
     case 'voice':
     case 'email':
       return [{ channel, to }]

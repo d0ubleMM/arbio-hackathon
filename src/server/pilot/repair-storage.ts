@@ -163,13 +163,13 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
     isRetired(id: MediaId) { return Boolean(retired.get(id)) },
     unlinkedPending() { return unlinkQueue.all().map(row => row.mediaId as MediaId) },
     markUnlinked(id: MediaId) { finish.run(id) },
-    issue(s: RepairScope) {
+    issue(s: RepairScope, channel: 'invitation' | 'crew' = 'invitation') {
       const token = randomBytes(32).toString('base64url'),
-        expires = now() + day
+        expires = now() + (channel === 'crew' ? 15 * 60_000 : day)
       db.exec('SAVEPOINT rotate_repair_grant')
       try {
         pruneGrants.run(now())
-        revokeTicketGrants.run(s.ticketId)
+        if (channel === 'invitation') revokeTicketGrants.run(s.ticketId)
         insertGrant.run(digest(token), ...args(s), expires)
         db.exec('RELEASE rotate_repair_grant')
       } catch (error) {

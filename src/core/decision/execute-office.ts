@@ -116,7 +116,7 @@ function askForKnowledge(view: CaseView, attributeKey: string): NewEvent[] {
 
 function askFreely(view: CaseView, kind: QuestionKind, freeText: string | undefined): NewEvent[] {
   const topic = cleanFreeText(freeText) ?? say(OFFICE_TEXT.otherDefaultTopic, BACK_OFFICE_LANGUAGE)
-  const category = view.case.category ?? view.playbook?.category ?? 'other'
+  const category = view.playbook ? pick(view.playbook.title, BACK_OFFICE_LANGUAGE) : say(OFFICE_TEXT.caseSubject, BACK_OFFICE_LANGUAGE)
   const urgency = questionUrgency(view, false)
   const question = askQuestion(view, {
     // An approval needs a subject the answer can be routed by; a free question never has one.
@@ -138,6 +138,19 @@ function askFreely(view: CaseView, kind: QuestionKind, freeText: string | undefi
 export function askBackoffice(view: CaseView, kind: QuestionKind, knowledgeKey: string | undefined, freeText: string | undefined): NewEvent[] {
   if (kind === 'knowledge' && knowledgeKey !== undefined) return askForKnowledge(view, knowledgeKey)
   return askFreely(view, kind, freeText)
+}
+
+export function keyBoxUnavailable(view: CaseView): NewEvent[] {
+  const topic = 'confirmed-keybox/' + view.case.id
+  const bundle = view.deps.knowledge.bundleKey({kind:'exception', topic, scope:unitScope(view.case)})
+  if (Object.values(view.world.questions).some(q => q.caseIds.includes(view.case.id) && q.bundleKey === bundle)) return []
+  const question = askQuestion(view, {kind:'exception', subject:{kind:'free'}, team:'local_ops', urgency:'now', topic,
+    text:'Gast an der Schlüsselbox in '+unitLabel(view)+'. Bitte jetzt zurückrufen, die richtige Box prüfen und bei Bedarf den Ersatzschlüssel bringen.',
+    why:'Für diese Schlüsselbox liegt kein zur Weitergabe bestätigter Code vor.'})
+  if (view.case.status === 'handed_over' || view.case.owner.kind === 'staff') return [question]
+  return [question, guestMessage(view,'status',view.case.language.startsWith('de')
+    ? 'Für diese Box habe ich keinen bestätigten Gästecode. Ich habe den Bereitschaftsdienst gebeten, dich zu kontaktieren und den Ersatzschlüssel zu organisieren.'
+    : 'I don’t have a confirmed guest code for this box. I’ve asked the on-call team to contact you and arrange the spare key.')]
 }
 
 function approvalOptions(): string[] {

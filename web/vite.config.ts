@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import { trustedClientIp } from '../src/server/http/client-address.ts'
 import { loginKeyForProxy } from '../src/server/pilot/login-proxy-key.ts'
 import { noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../src/server/pilot/login-transport.ts'
 import { defineConfig, type ProxyOptions } from 'vite'
@@ -51,7 +52,12 @@ function pilotProxy(): ProxyOptions {
         for (const name of proxyReq.getHeaderNames()) if (!allowed.has(name.toLowerCase())) proxyReq.removeHeader(name)
         if (req.method === 'POST' && pathOf(req.url) === '/api/pilot/login') {
           const publicHttps = pilotPublicHttps(process.env.PUBLIC_BASE_URL, req.socket)
-          const attestation = pilotLoginAttestation(loginKeyForProxy(pilotOrigin), req.socket.remoteAddress, publicHttps)
+          const forwarded = new Headers()
+          for (const name of ['cf-connecting-ip', 'x-forwarded-for', 'x-real-ip']) {
+            const value = req.headers[name]
+            if (typeof value === 'string') forwarded.set(name, value)
+          }
+          const attestation = pilotLoginAttestation(loginKeyForProxy(pilotOrigin), trustedClientIp(req.socket.remoteAddress, forwarded), publicHttps)
           proxyReq.setHeader('x-arbio-login-peer', attestation ?? 'unavailable')
         }
         const pilotSession = (req.headers.cookie ?? '')

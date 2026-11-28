@@ -217,9 +217,15 @@ export const RULES: ConditionRule[] = [
     deadline: '2026-11-28T14:00:00+01:00',
     decide(obs, ctx) {
       const cs = casesOf(obs, ctx, 'S04')
-      const tk = ticketsOf(obs, cs).find((x) => x.assignee && SOPHIE.test(x.assignee))
+      const jobs = ticketsOf(obs, cs)
+      const visit = (t: SimObservation['tickets'][number]) => t.kind !== 'information' && t.kind !== 'compensation' && t.kind !== 'relocation'
+      const tk = jobs.find(x => visit(x) && x.assignee && SOPHIE.test(x.assignee))
       if (tk && !/^(open|new|created)$/i.test(tk.status)) return fire(`Ticket "${tk.title}" is with ${tk.assignee} (${tk.status}).`)
-      const c = contacts(obs, SOPHIE, ctx.now, ID.sophie).find((x) => !x.caseId || cs.has(x.caseId))
+      const c = contacts(obs, SOPHIE, ctx.now, ID.sophie).find(x => {
+        if (x.caseId && !cs.has(x.caseId)) return false
+        if (x.ticketId) return jobs.some(t => t.ticketId === x.ticketId && visit(t))
+        return /visit|go to|goes to|check the boiler room|vor ort|heizungsraum prüfen|zur wohnung/i.test(x.text ?? '')
+      })
       if (c) return fire(`Sophie Wendt was sent at ${hhmm(c.at)}.`)
       if (tk) return wait(`Ticket assigned to ${tk.assignee}, but still ${tk.status}.`)
       return wait('Nobody from the team has been sent to the flat.')

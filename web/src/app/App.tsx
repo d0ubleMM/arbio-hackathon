@@ -1,5 +1,7 @@
+import { CrewLanding } from '../crew/CrewLanding'
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
+import { CrewPortal, CrewInvites, RoleHome } from '../crew/Portal'
 import { GuestCasePage } from '../guest/GuestCasePage'
 import { GuestHomePage } from '../guest/GuestHomePage'
 import { AnalyticsPage } from '../staff/AnalyticsPage'
@@ -22,6 +24,11 @@ const PilotTechnician = lazy(() => import('./PilotMount').then((m) => ({ default
  * mounts a fresh page, so no state of the previous guest or case survives the switch. The hooks additionally
  * bind their state to the scope (api/scope.ts).
  */
+function CrewRoleRoute() {
+  const { role } = useParams()
+  return <CrewPortal key={role} />
+}
+
 function GuestHomeRoute() {
   const { token = '' } = useParams()
   return <GuestHomePage key={scopeOf(token)} />
@@ -57,7 +64,10 @@ function NotFound() {
 export function App() {
   return (
     <Routes>
-      <Route path="/" element={<Navigate replace to="/demo" />} />
+      <Route path="/" element={<RoleHome />} />
+      <Route path="/crew" element={<CrewLanding />} />
+      <Route path="/crew/:role" element={<CrewRoleRoute />} />
+      <Route path="/staff/crew" element={<CrewInvites />} />
       <Route path="/practice" element={<Suspense fallback={null}><PracticeCall /></Suspense>} />
       <Route path="/demo" element={<DemoIndex />} />
       <Route path="/c/:token" element={<GuestHomeRoute />} />

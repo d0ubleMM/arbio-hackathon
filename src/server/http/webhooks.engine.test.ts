@@ -43,7 +43,7 @@ describe('a forged craftsman message through the tunnel, real engine', () => {
     const response = await app.fetch(new Request('http://localhost/webhooks/vonage/inbound', { method: 'POST', headers: TUNNEL, body: JSON.stringify(forged) }), LOCAL_ENV)
     await settle()
 
-    expect(response.status).toBe(401)
+    expect(response.status).toBe(404)
     expect(engine.world().tickets[TICKET]?.status).toBe('accepted')
     const types = (await io.deps.store.readFrom(0)).map((event) => event.payload.type)
     expect(types).not.toContain('contractor.message_received')

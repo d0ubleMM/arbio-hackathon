@@ -20,6 +20,7 @@ import {
   type UnitId,
   type WeeklyHours,
 } from '@core/contracts'
+import { heatingNotices } from './heating-notices'
 import { parseAvailability, type ParsedAvailability } from './availability'
 import { accessCodesOfReservation, allReservations, teamOf, type ResolvedReservation } from './indexes'
 import type { ArbioPack } from './load'
@@ -135,6 +136,8 @@ export function toBuilding(pack: ArbioPack, building: RawBuilding, scrub: (text:
     propertyName: property.profile.name,
     city: city.city,
   }
+  const notices = heatingNotices(pack, property, address.street, mapped.name, buildingsOfProperty(pack, property.resourceId).length > 1, timezone)
+  if (notices.length) mapped.heatingNotices = notices
   // Internal notes of the building and of its property. They name owners and building managers.
   if (notes.length > 0) mapped.notes = scrub(notes.join('\n'))
   return mapped
@@ -562,7 +565,7 @@ export function contractorProfiles(pack: ArbioPack, options: SeedReferenceOption
       team: TEAM_OF_KIND[kind],
       skills,
       serviceBuildingIds: serviceBuildings(pack, person.attributes.city),
-      contact: { channel: 'whatsapp', addressE164: phones.map(toE164).find((phone) => phone !== undefined) ?? '', verified },
+      contact: { channel: 'web', addressE164: phones.map(toE164).find((phone) => phone !== undefined) ?? '', verified },
       workingHours: availability.hours,
       external: kind === 'technician',
       kind,

@@ -183,6 +183,8 @@ export const api = {
     send<OkResponse, 'guestVerificationStart'>('guestVerificationStart', { token, caseId }, { json: body }),
   guestVerificationCheck: (token: string, caseId: string, body: GuestVerificationCheckRequest) =>
     send<OkResponse, 'guestVerificationCheck'>('guestVerificationCheck', { token, caseId }, { json: body }),
+  guestReveal: (token:string, caseId:string, effectId:string) =>
+    send<{value:string;ssid?:string}, 'guestReveal'>('guestReveal', {token,caseId,effectId}, {json:{},headers:{'x-requested-with':'guest'}}),
   guestLiveStart: (token: string, caseId: string) =>
     send<GuestLiveStartResponse, 'guestLiveStart'>('guestLiveStart', { token, caseId }, { json: {} }),
 

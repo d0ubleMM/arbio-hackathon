@@ -30,7 +30,7 @@ describe('the catalogue', () => {
 
   it('every holding text says until when', () => {
     for (const key of ['holdingSoon', 'holdingNextShift', 'handoverSoon', 'handoverNextShift'] as const) {
-      for (const text of [GUEST_TEXT[key].en, GUEST_TEXT[key].de]) expect(text).toMatch(/\{\{minutes\}\}|\{\{time\}\}/)
+      for (const text of [GUEST_TEXT[key].en, GUEST_TEXT[key].de]) expect(text).toMatch(/\{\{by\}\}|\{\{time\}\}/)
     }
   })
 

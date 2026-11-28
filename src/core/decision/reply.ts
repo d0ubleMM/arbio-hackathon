@@ -1,9 +1,10 @@
 import type { NewEvent, TicketPriority, TicketState } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import type { CaseView } from './case-view'
-import { agentHasWritten, guestUnaware, isUrgentPriority, ticketsOf } from './case-view'
+import { guestUnaware, isUrgentPriority, ticketsOf } from './case-view'
 import { GUEST_TEXT, say } from './messages'
 import { casePriority, holdingMessage, questionUrgency } from './office'
+import { heatingNotice, noticeReply } from './reactions/heating-notice'
 import { guestMessage } from './say'
 import { asLead } from './reactions/messages'
 import { describeDeadline, describeWindow, isValidWindow, replyBy } from './reactions/time'
@@ -68,6 +69,11 @@ function ticketStatus(view: CaseView, ticket: TicketState): string {
 /** The state of the plan or of the work under way, if there is one to tell. */
 function knownStatus(view: CaseView): NewEvent[] | undefined {
   const language = view.case.language
+  const notice = heatingNotice(view.case, view.deps)
+  if (notice) {
+    const ticket = ticketsOf(view).find(t => t.status !== 'closed' && t.scope.level === 'building' && t.skill === 'building_management')
+    return [guestMessage(view, 'status', noticeReply(view.case, view.deps, notice), ticket && { ticketId: ticket.id })]
+  }
   if (view.case.plan?.status === 'proposed') return [guestMessage(view, 'status', say(GUEST_TEXT.statusPlanWaiting, language))]
   const running = ticketsOf(view).filter(ticket => ON_IT.has(ticket.status))
   const first = running[0]
@@ -75,10 +81,6 @@ function knownStatus(view: CaseView): NewEvent[] | undefined {
     return [guestMessage(view, 'status', ticketStatus(view, first), { ticketId: first.id })]
   }
   return undefined
-}
-
-function contractorWorkRunning(view: CaseView): boolean {
-  return ticketsOf(view).some(ticket => ON_IT.has(ticket.status) && !OFFICE_TEAMS.has(ticket.team))
 }
 
 /** What happens next for this case, in one or two sentences, and until when. */
@@ -104,10 +106,7 @@ function onlyOffers(events: NewEvent[]): boolean {
 export function withReply(view: CaseView, events: NewEvent[]): NewEvent[] {
   if (!guestWaitingForReply(view)) return events
   if (onlyOffers(events)) {
-    // The plan that waits for the guest, or the technician's visit. Office work (the building management's
-    // repair) reaches the guest through its own regular updates and is not repeated here.
-    const known = agentHasWritten(view.case) && (view.case.plan?.status === 'proposed' || contractorWorkRunning(view)) ? knownStatus(view) : undefined
-    if (known === undefined) return events
+    const known = knownStatus(view) ?? [guestMessage(view, 'status', say(GUEST_TEXT.noConfirmedUpdate, view.case.language))]
     const offered = events.findIndex(event => event.payload.type === 'agent.message_sent')
     return [...events.slice(0, offered), ...known, ...events.slice(offered)]
   }

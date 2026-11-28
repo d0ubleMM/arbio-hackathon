@@ -125,6 +125,68 @@ describe('external.message_interpreted', () => {
     expect(base('system', 'Fiber outage in 12047.').submit(interpreted('ext', { intent: 'status_update' }))).toEqual([])
   })
 
+  it('keeps an outage within its reported service even when another playbook declares the same fact', () => {
+    const h = new Harness().given(
+      ...openCase({ caseId: OLIVER, ...S09, language: 'en', playbookId: 'heating' }),
+      ...openCase({ caseId: LOFT, ...S05, language: 'de', playbookId: 'electricity' }),
+      received('heat', 'system', 'Building service', 'Heating outage in the building.', { buildingId: S09.buildingId }),
+    )
+    const events = h.submit(interpreted('heat', { intent: 'status_update', category: 'heating' }))
+    expect(ofType(events, 'facts.asserted').map((entry) => entry.caseId)).toEqual([OLIVER])
+    expect(h.world.cases[LOFT]?.facts['building.others_affected']).toBeUndefined()
+  })
+
+  it('keeps an unverified sender informational and distinguishes a building report from a provider report', () => {
+    const h = new Harness().given(
+      ...openCase({ caseId: OLIVER, ...S09, language: 'en', playbookId: 'wifi' }),
+      ...(['other', 'building_management', 'system'] as const).map((role) =>
+        received(role, role, 'Status desk', 'Fiber outage in the building.', { buildingId: S09.buildingId })),
+    )
+    const update = (message: string) => h.submit(interpreted(message, { intent: 'status_update', category: 'wifi' }))
+    expect(update('other')).toEqual([])
+    update('building_management')
+    expect(h.world.cases[OLIVER]?.facts['wifi.area_outage']).toMatchObject({ value: true, provenance: 'inferred' })
+    update('system')
+    expect(h.world.cases[OLIVER]?.facts['wifi.area_outage']).toMatchObject({ value: true, provenance: 'system' })
+  })
+
+  it('uses the attributed source wording and receipt time when the interpreter disagrees or adds an estimate', () => {
+    const h = new Harness().at('2026-11-28T09:50:00.000Z').given(
+      ...openCase({ caseId: OLIVER, ...S09, language: 'en', playbookId: 'wifi' }),
+      received('old', 'system', 'Provider', 'Fiber outage. Expected fix tomorrow by 13:00.', { buildingId: S09.buildingId }),
+      received('plain', 'system', 'Provider', 'See our customer service hours.', { buildingId: S09.buildingId }),
+      received('down', 'system', 'Provider', 'Fiber outage in the building.', { buildingId: S09.buildingId }),
+    )
+    const update = (id: string, summary: string) => h.submit(interpreted(id, { intent: 'status_update', category: 'wifi', summary,
+      options: [{ window: win('2026-11-28T12:00:00.000Z', '2026-11-28T12:00:00.000Z') }] }))
+    expect(update('plain', 'There is a fiber outage.')).toEqual([])
+    update('down', 'Service is restored.')
+    expect(h.world.cases[OLIVER]?.facts['wifi.area_outage']?.value).toBe(true)
+    expect(h.world.cases[OLIVER]?.facts['repair.expected_fix']).toBeUndefined()
+    update('old', 'Expected fix today.')
+    expect(h.world.cases[OLIVER]?.facts['repair.expected_fix']?.value).toBe('not_today')
+    h.at('2026-11-28T10:50:00.000Z').given(received('new', 'system', 'Provider', 'Service restored.', { buildingId: S09.buildingId }))
+    update('new', 'The outage is ongoing.')
+    expect(h.world.cases[OLIVER]?.facts['wifi.area_outage']?.value).toBe(false)
+    expect(update('old', 'There is a fiber outage.')).toEqual([])
+  })
+
+  it('asks operations once when outside updates disagree with the confirmed status or repair time', () => {
+    const h = new Harness().at('2026-11-28T09:50:00.000Z').given(
+      ...openCase({ caseId: OLIVER, ...S09, language: 'en', playbookId: 'wifi' }, [fact('wifi.area_outage', false, 'staff_stated')]),
+      ...openCase({ caseId: LOFT, ...S05, language: 'de', playbookId: 'wifi' }, [fact('repair.expected_fix', 'not_today', 'contractor_reported')]),
+      ...['first', 'repeat'].map((id) => received(id, 'system', 'Provider', 'Fiber outage in the building, expected fix 13:00.', { buildingId: S09.buildingId })),
+    )
+    const update = (message: string) => h.submit(interpreted(message, { intent: 'status_update', category: 'wifi',
+      options: [{ window: win('2026-11-28T12:00:00.000Z', '2026-11-28T12:00:00.000Z') }] }))
+    const events = update('first')
+    expect(ofType(events, 'question.asked')).toMatchObject([{ caseIds: [OLIVER, LOFT], team: 'local_ops' }])
+    expect(h.world.cases[OLIVER]?.facts['wifi.area_outage']).toMatchObject({ value: false, provenance: 'staff_stated' })
+    expect(h.world.cases[OLIVER]?.facts['repair.expected_fix']).toBeUndefined()
+    expect(h.world.cases[LOFT]?.facts['repair.expected_fix']).toMatchObject({ value: 'not_today', provenance: 'contractor_reported' })
+    expect(update('repeat')).toEqual([])
+  })
+
   it('S09: a second identical notice changes nothing', () => {
     const h = new Harness().given(
       ...openCase({ caseId: OLIVER, ...S09, language: 'en', playbookId: 'wifi' }),

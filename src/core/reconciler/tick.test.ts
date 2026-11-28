@@ -54,7 +54,7 @@ describe('tick: a contractor who does not answer', () => {
     const reminder = tickOnce(log, deps)
     expect(ofType(reminder, 'ticket.reminder_sent')).toEqual([{ type: 'ticket.reminder_sent', ticketId: TICKET, contractorId: CLEANCREW, attempt: 1, effectId: expect.any(String) }])
     const [message] = ofType(reminder, 'outbound.requested')
-    expect(message?.content).toEqual({ kind: 'reminder', ticketId: TICKET, text: 'Erinnerung: Können Sie den Auftrag „Nachreinigung Bad“ in Kanalblick Loft übernehmen? Bitte mit Annehmen oder Ablehnen antworten.' })
+    expect(message?.content).toEqual({ kind: 'reminder', ticketId: TICKET, text: 'Erinnerung: Können Sie den Auftrag „Nachreinigung Bad“ in Kanalblick Loft übernehmen? Bitte auf der Auftragsseite annehmen oder ablehnen.' })
     expect(message?.to).toEqual({ kind: 'contractor', contractorId: CLEANCREW })
     expect(ofType(reminder, 'ticket.reminder_sent')[0]?.effectId).toBe(message?.effectId)
     log.advance(24)
@@ -100,7 +100,7 @@ describe('tick: a visit window that passed without a report', () => {
     expect(ofType(events, 'ticket.reminder_sent')).toHaveLength(1)
     const [message] = ofType(events, 'outbound.requested')
     expect(message?.content.kind === 'reminder' && message.content.text).toBe(
-      'Wie ist der Termin in Kanalblick Loft gelaufen (Sa., 28. Nov., 11:00 bis 12:00)? Bitte kurz Bescheid geben, gern als Sprachnachricht oder kurzes Video.',
+      'Wie ist der Termin in Kanalblick Loft gelaufen (Sa., 28. Nov., 11:00 bis 12:00)? Bitte trage einen Bericht auf der Auftragsseite ein.',
     )
   })
 })

@@ -23,9 +23,12 @@ function settle(log: Log, deps: TestDeps): NewEvent[] {
 }
 
 describe('reconcile: S01 Lindenhof Loft 31, F.28 on the Vaillant boiler', () => {
-  it('S01: creates no ticket from facts the guest has not confirmed', () => {
+  it('S01: starts the urgent repair before plan confirmation, keeping entry and cost approval separate', () => {
     const { deps, log } = s01({ confirm: false })
-    expect(reconcilerApi.reconcile(log.world, deps)).toEqual([])
+    const events = reconcilerApi.reconcile(log.world, deps)
+    expect(ofType(events, 'ticket.created').map(t => t.derivedFrom.workRuleId)).toEqual(['repair_boiler_urgent'])
+    expect(ofType(events, 'ticket.created')[0]?.brief.access.mode).not.toBe('entry_consented')
+    expect(ofType(events, 'ticket.dispatched')).toEqual([])
   })
 
   it('S01: after the plan is confirmed, the urgent boiler repair has the boiler model, the tried reset and the photo', () => {

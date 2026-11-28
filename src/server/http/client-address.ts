@@ -96,9 +96,15 @@ export function isDirectLocalRequest(env: unknown, headers: Headers): boolean {
   return origin === null || isLocalOrigin(origin.trim())
 }
 
+export function trustedClientIp(peer: string | undefined, headers: Headers): string | undefined {
+  if (!peer || !LOOPBACK.test(peer)) return peer
+  const forwarded = forwardedAddress(headers)
+  return forwarded && isIP(forwarded) ? forwarded : peer
+}
+
 export function clientAddress(env: unknown, headers: Headers): string {
   const peer = socketAddress(env)
-  if (peer !== undefined && !LOOPBACK.test(peer)) return addressKey(peer)
-  const address = forwardedAddress(headers) ?? peer
+  // An in-process caller may carry an explicit forwarding identity for rate-limit testing.
+  const address = peer ? trustedClientIp(peer, headers) : forwardedAddress(headers)
   return address === undefined ? 'unknown' : addressKey(address)
 }

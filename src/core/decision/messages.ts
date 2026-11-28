@@ -71,16 +71,24 @@ export const GUEST_TEXT = {
     de: 'Möchtest du mit einer Person aus unserem Team sprechen? Sag einfach Ja, dann gebe ich dich weiter.',
   },
   holdingSoon: {
-    en: 'I am checking this with my colleagues and will get back to you within about {{minutes}} minutes.',
-    de: 'Ich kläre das mit meinen Kolleginnen und Kollegen und melde mich in etwa {{minutes}} Minuten wieder bei dir.',
+    en: 'I am checking this with my colleagues and will get back to you {{by}}.',
+    de: 'Ich kläre das mit meinen Kolleginnen und Kollegen und melde mich {{by}} wieder bei dir.',
+  },
+  holdingUrgent: {
+    en: 'I am asking the team for urgent help now. I will update you here as soon as I hear back.',
+    de: 'Ich bitte das Team jetzt dringend um Hilfe und melde mich hier, sobald ich eine Rückmeldung habe.',
+  },
+  handoverUrgent: {
+    en: 'A colleague from our guest team is taking over your urgent request now. We will update you here.',
+    de: 'Jemand aus unserem Gästeteam übernimmt dein dringendes Anliegen jetzt und meldet sich hier.',
   },
   holdingNextShift: {
     en: 'I am checking this with my colleagues. They are back {{day}} from {{time}}, and I will get back to you then.',
     de: 'Ich kläre das mit meinen Kolleginnen und Kollegen. Sie sind {{day}} ab {{time}} Uhr wieder da, dann melde ich mich bei dir.',
   },
   handoverSoon: {
-    en: 'A colleague from our guest team is taking over now and will get back to you within about {{minutes}} minutes.',
-    de: 'Jemand aus unserem Gästeteam übernimmt jetzt und meldet sich in etwa {{minutes}} Minuten bei dir.',
+    en: 'A colleague from our guest team is taking over now and will get back to you {{by}}.',
+    de: 'Jemand aus unserem Gästeteam übernimmt jetzt und meldet sich {{by}} bei dir.',
   },
   handoverNextShift: {
     en: 'A colleague from our guest team will take over. Our team is back {{day}} from {{time}} and will get back to you then.',
@@ -88,6 +96,10 @@ export const GUEST_TEXT = {
   },
   dayToday: { en: 'today', de: 'heute' },
   dayTomorrow: { en: 'tomorrow', de: 'morgen' },
+  noConfirmedUpdate: {
+    en: 'There is no confirmed update on your request yet.',
+    de: 'Zu deinem Anliegen gibt es noch keine bestätigte Rückmeldung.',
+  },
   statusPlanWaiting: {
     en: 'Thank you for your message. The plan is just above: as soon as you confirm it, we get started.',
     de: 'Danke für deine Nachricht. Den Plan findest du direkt darüber: Sobald du ihn bestätigst, geht es los.',
@@ -190,8 +202,8 @@ export const OFFICE_TEXT = {
   precedentBasis: { en: 'Stored earlier for a similar case', de: 'Früher für einen ähnlichen Fall gespeichert' },
   otherQuestion: { en: '{{subject}} in {{unit}}: {{topic}}', de: '{{subject}} in {{unit}}: {{topic}}' },
   otherDefaultTopic: {
-    en: 'I am stuck here. What is the next step?',
-    de: 'Ich komme hier nicht weiter. Was ist der nächste Schritt?',
+    en: 'Who can take responsibility for this case, what can we confirm to the guest now, and when is the next update due?',
+    de: 'Wer übernimmt den Fall, was können wir dem Gast jetzt bestätigen und wann erhält er das nächste Update?',
   },
   otherWhy: {
     en: 'The playbook does not cover this situation; I ask instead of guessing.',

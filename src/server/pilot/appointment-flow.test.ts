@@ -140,7 +140,7 @@ it.each([
     const before = await json(post(guest+'/entry/start',intent))
     const {challengeId} = z.object({challengeId:z.string(),expiresAt:z.string()}).parse(before)
     expect(providerHttp.calls[0]).toMatchObject({method:'POST',url:VERIFY_ENDPOINT,
-      body:{brand:'Arbio',locale:'de-de',workflow:[{channel:'sms',to:samplePhone.slice(1)},{channel:'voice',to:samplePhone.slice(1)}]}})
+      body:{brand:'Arbio',locale:'de-de',workflow:[{channel:'sms',to:samplePhone.slice(1)}]}})
     expect((await post(guest+'/entry/confirm',{...intent,challengeId,code:'111111'})).status).toBe(403)
     expect(await json(get(query,partner))).toMatchObject({consented:false,mayEnterNow:false})
     await json(post(guest+'/entry/confirm',{...intent,challengeId,code:pin}))

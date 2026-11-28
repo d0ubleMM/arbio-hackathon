@@ -226,7 +226,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     store,
     media,
     verificationRequests,
-    verificationRecipient: (id: ReservationId) => handset?.recipient(id),
+    ...(liveVerify ? { verificationRecipient: (id: ReservationId) => handset?.recipient(id) } : {}),
     directory,
     playbooks,
     policyRules,
@@ -245,12 +245,13 @@ async function build(): Promise<Runtime & { generated: string[] }> {
       ...(adapters.authenticity === undefined ? {} : { authenticity: adapters.authenticity }),
     },
     logger,
-    config: { publicBaseUrl: config.publicBaseUrl, features: config.features, demoMode: config.demoMode },
+    config: { publicBaseUrl: config.publicBaseUrl, features: config.features, demoMode: config.demoMode, ...(config.guestHelpPhone ? {guestHelpPhone:config.guestHelpPhone} : {}) },
   }
   const created = createEngine(engineDeps)
   engine = created
 
   const httpDeps: Omit<HttpDeps, 'mount'> = {
+    redactor, secrets,
     engine: created,
     core: { visibility: core.visibility, knowledge: core.knowledge },
     directory,

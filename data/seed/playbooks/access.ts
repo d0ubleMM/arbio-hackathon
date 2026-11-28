@@ -243,8 +243,8 @@ export const accessPlaybook: Playbook = {
       // The lock does not react: retyping cannot help, the backup key can.
       when: needsBackupKey,
       instruction: {
-        en: 'There is a backup key for your apartment. Where to find it: {{unit.lock.backup.location}} Tell me when you are standing at the key box and I will send you its code in a separate secure message.',
-        de: 'Für deine Wohnung gibt es einen Ersatzschlüssel. So findest du ihn: {{unit.lock.backup.location}} Sag mir Bescheid, wenn du an der Schlüsselbox stehst, dann schicke ich dir den Code in einer separaten, sicheren Nachricht.',
+        en: 'There is a backup key for your apartment. Where to find it: {{unit.lock.backup.location}} Tell me when you are standing at the key box so I can check the next step.',
+        de: 'Für deine Wohnung gibt es einen Ersatzschlüssel. So findest du ihn: {{unit.lock.backup.location}} Sag mir Bescheid, wenn du an der Schlüsselbox stehst, dann prüfe ich den nächsten Schritt.',
       },
       requiresAttributes: ['lock.backup.location'],
       successCheck: { en: 'The guest stands at the key box.', de: 'Der Gast steht an der Schlüsselbox.' },
@@ -527,8 +527,8 @@ export const accessPlaybook: Playbook = {
       when: allOf(needsBackupKey, not(is(AT_BACKUP, true))),
       action: 'send_unit_info',
       confirmation: {
-        en: 'There is a backup key for your apartment. I have sent you your arrival guide again: the step “Backup key” says where its key box is. Tell me when you are standing at it and I will send you its code in a separate secure message.',
-        de: 'Für deine Wohnung gibt es einen Ersatzschlüssel. Ich habe dir deine Anreise-Infos noch einmal geschickt: Der Schritt „Ersatzschlüssel“ sagt, wo seine Schlüsselbox ist. Sag mir Bescheid, wenn du davor stehst, dann schicke ich dir den Code in einer separaten, sicheren Nachricht.',
+        en: 'There is a backup key for your apartment. Open “Backup key” in your arrival guide to find the box. Tell me when you are standing at it so I can check the next step.',
+        de: 'Für deine Wohnung gibt es einen Ersatzschlüssel. Öffne den Schritt „Ersatzschlüssel“ in deinen Anreise-Infos. Dort steht, wo die Box ist. Sag mir Bescheid, wenn du davor stehst, dann prüfe ich den nächsten Schritt.',
       },
     },
     {
