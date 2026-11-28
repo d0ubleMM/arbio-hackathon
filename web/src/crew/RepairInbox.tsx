@@ -4,6 +4,7 @@ export const crewJobStates: Record<string,string> = {
 }
 
 export interface RepairListing {
+  crewId: string
   available: boolean
   jobs: { id: string; title: string; unit: string; status?: string; priority?: string }[]
 }

@@ -24,7 +24,7 @@ async function request<T,>(owner: PracticeAccess['owner'], path: string, body: B
   const response = await fetch(practicePaths[owner] + path, { method: 'POST', signal, body, headers: {
     'content-type': typeof body === 'string' ? 'application/json' : 'audio/wav', 'x-requested-with': 'backoffice',
   } })
-  if (response.status === 401) throw new PracticeSignInRequired('Your desk session has expired.')
+  if (response.status === 401) throw new PracticeSignInRequired('Your desk session changed. Retry to reconnect.')
   if (!response.ok) throw Error(
     response.status === 429 ? 'The desk is busy. Try again in a moment.' :
     path === 'speech' ? 'Couldn’t hear a clear reply. Try the mic again or type your answer.' : 'Couldn’t reach the practice desk. Try again.')
@@ -67,7 +67,7 @@ export function PracticeDesk({ owner, onSignedOut }: PracticeAccess) {
 function Call({owner,onSignedOut,scenario,choose,again}:PracticeAccess & {scenario:Scenario;choose:(s:Scenario)=>void;again:()=>void}) {
   const person = profiles[scenario], first = person.name.split(' ')[0]
   const [phase,setPhase]=useState<Phase>('ringing'), [view,setView]=useState<View>(), [draft,setDraft]=useState('')
-  const [error,setError]=useState(''), [busy,setBusy]=useState(false), [mic,setMic]=useState<'off'|'starting'|'on'>('off')
+  const [error,setError]=useState<string | PracticeSignInRequired>(''), [busy,setBusy]=useState(false), [mic,setMic]=useState<'off'|'starting'|'on'>('off')
   const [speaking,setSpeaking]=useState(false), [sound,setSound]=useState(true), [seconds,setSeconds]=useState(0)
   const [loadAttempt,reload]=useState(0), [editing,setEditing]=useState(false)
   const answers=useRef<string[]>([]), started=useRef(0), controller=useRef(new AbortController())
@@ -80,8 +80,9 @@ function Call({owner,onSignedOut,scenario,choose,again}:PracticeAccess & {scenar
   useEffect(()=>{
     const session=new AbortController()
     controller.current=session; closed.current=false
-    void request<View>(owner,'turn',JSON.stringify({scenario,answers:[]}),session.signal)
-      .then(result=>{if (!session.signal.aborted) setView(result)})
+    const confirmedAnswers = answers.current
+    void request<View>(owner,'turn',JSON.stringify({scenario,answers:confirmedAnswers}),session.signal)
+      .then(result=>{if (!session.signal.aborted && confirmedAnswers === answers.current) setView(result)})
       .catch(e=>{if (!session.signal.aborted) failure(e)})
     return ()=>{closed.current=true; recording.current++;session.abort();void device.current?.stop(false);device.current=null}
   },[owner,scenario,loadAttempt,onSignedOut])
@@ -138,8 +139,10 @@ function Call({owner,onSignedOut,scenario,choose,again}:PracticeAccess & {scenar
   }
   function failure(e:unknown) {
     if (closed.current) return
-    if (e instanceof PracticeSignInRequired && onSignedOut) onSignedOut()
-    else setError(e instanceof Error ? e.message : 'Please try again.')
+    if (e instanceof PracticeSignInRequired) {
+      setError(e)
+      onSignedOut?.()
+    } else setError(e instanceof Error ? e.message : 'Please try again.')
   }
   async function send() {
     if (job.current || mic!=='off' || !draft.trim()) return
@@ -206,7 +209,9 @@ function Call({owner,onSignedOut,scenario,choose,again}:PracticeAccess & {scenar
               <button className="pc-end" onClick={end}><Icon name="hang"/>End call</button></>}
           </div>
         </div>
-        {error && <div role="alert" className="pc-error">{error} {!view && <button onClick={()=>{setError('');reload(n=>n+1)}}>Retry</button>}</div>}
+        {error && <div role="alert" className="pc-error">{typeof error === 'string' ? error : error.message}{' '}
+          {(!view || error instanceof PracticeSignInRequired) && <button disabled={busy} onClick={()=>{setError('');reload(n=>n+1)}}>Retry</button>}
+        </div>}
         {phase!=='ringing' && view && <section className="pc-transcript"><header><h3><Icon name="transcript"/>Call transcript</h3>
           {phase==='live' && <button disabled={mic!=='off'||busy} onClick={()=>{enabled.current=true;setSound(true);play(view)}}>Replay guest</button>}</header>
           <div className="pc-scroll" role="log" aria-label="Conversation" ref={history}>{view.turns.map((turn,i)=><div key={i} className={'pc-msg '+turn.speaker}>
