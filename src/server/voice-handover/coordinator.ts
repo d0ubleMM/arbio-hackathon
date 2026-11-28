@@ -96,7 +96,7 @@ export function createVoiceHandover(deps: Dependencies) {
     const last = ledger.at(-1)?.seq ?? 0
     if (deps.submitStaffCall) return deps.submitStaffCall(id, last, events, claiming)
     const saved = await engine.submit(events, () => (engine.eventsOfCase(id).at(-1)?.seq ?? 0) === last &&
-      events.every(e => e.actor.kind !== 'staff' || deps.hasActiveStaffSession?.(e.actor.staffId) !== false))
+      events.every(e => e.actor.kind !== 'staff' || deps.hasActiveStaffSession?.(e.actor.staffId) !== false), {atomic:true})
     if (!saved.length) throw new CallConflict()
     return saved
   }
@@ -275,7 +275,7 @@ export function createVoiceHandover(deps: Dependencies) {
             reason: reason === 'severe_upset' ? 'guest_distress' : 'guest_requested', summary: context(c, redact, text) } })
         }
         const saved = await engine.submit(events, () => (!authorized || authorized()) &&
-          callLifecycle(engine.eventsOfCase(id)).phaseRevision === phaseRevision)
+          callLifecycle(engine.eventsOfCase(id)).phaseRevision === phaseRevision, {atomic:true})
         if (!saved.length) throw new CallConflict()
       }
     }),

@@ -193,7 +193,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
       if (caseOf(input.caseId) === undefined) return { ok: false, reason: 'unknown_case' }
       try {
         const result = await io.checkVerification(input, loop.world())
-        await loop.run(asEvents(result.events))
+        await loop.run(asEvents(result.events), {atomic:true})
         return result.reason === undefined ? { ok: result.ok } : { ok: result.ok, reason: result.reason }
       } catch (error) {
         logger.error('engine: verification check failed', { caseId: input.caseId, error: describeError(error) })

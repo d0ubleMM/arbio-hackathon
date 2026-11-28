@@ -37,6 +37,24 @@ function setup() {
   return { ...f, post, app, call, guest, staff, staffHeaders, transcribe }
 }
 describe('A human-led call and the approved work after it', () => {
+  it('submits a guest handover and a staff-approved plan as atomic commands', async () => {
+    const f = setup(), writes = vi.spyOn(f.engine,'submit')
+    const callId = await f.call()
+    expect(writes.mock.calls.find(([events]) => events.some(e => e.payload.type === 'case.handed_over'))?.[2]).toEqual({atomic:true})
+    await f.post(f.staff,'/turn',{key:randomUUID(),callId,text:'Send maintenance.'})
+    const {proposal} = await staffView(await f.post(f.staff,'/return',{callId}))
+    const savedSeq = f.engine.world().seq
+    writes.mockImplementationOnce(async (_events,_guard,options) => {
+      expect(options).toEqual({atomic:true})
+      throw Error('fixture transaction rejected')
+    })
+    const decision = {callId,revision:proposal!.revision}
+    expect((await f.post(f.staff,'/approve',decision)).status).toBe(500)
+    expect(f.engine.world().seq).toBe(savedSeq)
+    expect(f.ticketSystem.list()).toHaveLength(0)
+    expect((await f.post(f.staff,'/approve',decision)).status).toBe(200)
+    expect(f.ticketSystem.list()).toHaveLength(1)
+  })
   it('coaches live from real unit data, freezes the plan, asks for a decision, then executes once and resumes from a targeted answer', async () => {
     const f = setup(), callId = await f.call()
     const guestTurn = { key: randomUUID(), text: 'The bathroom tap is dripping again. My email is demo@example.test.', callId }
