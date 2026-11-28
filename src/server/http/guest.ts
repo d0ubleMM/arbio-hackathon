@@ -148,6 +148,7 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     const grant = guestCaseGrant(c, deps, COST.read)
     if (!grant.ok) return grant.response
     const { caseId, reservationId } = grant
+    const token = c.req.param('token') ?? ''
     let seenSeq = -1
     return viewStream(c, {
       engine: deps.engine,
@@ -164,6 +165,8 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
         seenSeq = lastSeq
         return touched
       },
+      // A link that stops being valid (stay over, link revoked) ends an open stream too.
+      stillAllowed: () => deps.tokens.verifyGuestToken(token)?.reservationId === reservationId,
     })
   })
 

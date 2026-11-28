@@ -103,14 +103,20 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
 
   on(app, 'staffInbox', staffOnly(deps, (c) => c.json(deps.core.visibility.staffInbox(deps.engine.world(), viewDeps(deps)))))
 
-  on(app, 'staffInboxStream', staffOnly(deps, (c) => viewStream(c, {
-    engine: deps.engine,
-    logger: deps.logger,
-    event: 'inbox',
-    pingMs: ctx.options.pingMs,
-    render: (world) => deps.core.visibility.staffInbox(world, viewDeps(deps)),
-    touches: () => true,
-  })))
+  on(app, 'staffInboxStream', staffOnly(deps, (c) => {
+    // The session this stream was opened with: a logout in another tab or the session's expiry ends the stream
+    // before the next batch or ping, not only at the client's next reconnect.
+    const sessionId = getCookie(c, STAFF_COOKIE) ?? ''
+    return viewStream(c, {
+      engine: deps.engine,
+      logger: deps.logger,
+      event: 'inbox',
+      pingMs: ctx.options.pingMs,
+      render: (world) => deps.core.visibility.staffInbox(world, viewDeps(deps)),
+      touches: () => true,
+      stillAllowed: () => deps.tokens.verifyStaffSession(sessionId) !== undefined,
+    })
+  }))
 
   on(app, 'staffCase', staffOnly(deps, (c) => {
     const caseId = schema.parseId(schema.ids.case, c.req.param('caseId'))

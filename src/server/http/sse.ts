@@ -12,6 +12,12 @@ export interface ViewStreamOptions {
   render(world: WorldState): unknown
   /** Whether a batch can have changed what this stream shows. */
   touches(batch: EventEnvelope[], world: WorldState): boolean
+  /**
+   * Whether the access the stream was opened with is still valid (staff session not logged out or expired,
+   * guest link still valid). Checked before every view and on every ping; once false the stream ends without
+   * sending anything more, and the client's reconnect gets the 401.
+   */
+  stillAllowed?: () => boolean
 }
 
 /**
@@ -40,7 +46,13 @@ export function viewStream(c: Context<AppEnv>, options: ViewStreamOptions): Resp
     const enqueue = (event: string, data: string): void => {
       writing = writing.then(() => (stream.closed || stream.aborted ? undefined : stream.writeSSE({ event, data })))
     }
+    const allowed = (): boolean => {
+      if (options.stillAllowed === undefined || options.stillAllowed()) return true
+      finish()
+      return false
+    }
     const push = (world: WorldState): void => {
+      if (!allowed()) return
       let data: string
       try {
         data = JSON.stringify(options.render(world))
@@ -59,7 +71,9 @@ export function viewStream(c: Context<AppEnv>, options: ViewStreamOptions): Resp
     const unsubscribe = options.engine.subscribe((batch, world) => {
       if (options.touches(batch, world)) push(world)
     })
-    const ping = setInterval(() => enqueue('ping', '{}'), options.pingMs)
+    const ping = setInterval(() => {
+      if (allowed()) enqueue('ping', '{}')
+    }, options.pingMs)
     try {
       await finished
     } finally {
