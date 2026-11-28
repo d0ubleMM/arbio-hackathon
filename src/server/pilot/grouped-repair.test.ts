@@ -201,7 +201,7 @@ it('revokes apartment grants after merge, isolates proof audiences and requests 
     body:JSON.stringify({partner:contractor,ticket:'',at}),
   })
   expect(listed.status).toBe(200)
-  expect((await listed.json()).jobs).toContainEqual({id:a.ticketId,title:initial.title,unit:''})
+  expect(await listed.json()).toMatchObject({ jobs: expect.arrayContaining([{ id: a.ticketId, title: 'Shared building hot-water repair', unit: '' }]) })
   expect(initial).not.toHaveProperty('pending')
   expect(JSON.stringify(initial)).not.toMatch(/Private apartment|r1|r2|r3/)
   expect((await f.get(shared + '/media/' + oldClip)).status).toBe(404)
