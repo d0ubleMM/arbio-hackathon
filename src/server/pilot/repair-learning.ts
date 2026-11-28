@@ -14,7 +14,7 @@ const outcome = { fixed: 'done', not_fixed: 'not_done', partial: 'partial', need
 const results = { done: 'fixed', not_done: 'not_fixed', partial: 'partial', needs_part: 'needs_part', no_access: 'no_access', wrong_team: 'unknown' } as const
 const guestUpdate = {
   fixed: {
-    de: 'Das Team meldet die Reparatur als erledigt. Ist das Problem für Sie gelöst?',
+    de: 'Das Team meldet die Reparatur als erledigt. Ist das Problem für dich gelöst?',
     en: 'The team reports that the repair is complete. Is the issue resolved for you?',
   },
   not_fixed: {

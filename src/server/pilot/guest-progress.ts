@@ -113,7 +113,7 @@ export function createGuestProgress(store: PilotStore, system: string, intervalM
         const de = current.cases[c.id].language.toLowerCase().startsWith('de')
         const opening = system === 'pilot-simulated'
           ? (de ? 'Zwischenstand aus dem simulierten Ticketsystem.' : 'An update from the simulated ticket system.')
-          : (de ? 'Ein kurzer Zwischenstand zu Ihrem Anliegen.' : 'A quick update on your request.')
+          : (de ? 'Ein kurzer Zwischenstand zu deinem Anliegen.' : 'A quick update on your request.')
         const reasons = new Set(latest.jobs.map(t => appointmentReason?.(t, latest.ledger, de) ??
           waitingReason(t, de, sentAt, timeZoneFor?.(t.scope.buildingId))))
         const ending = de ? 'Sobald wir mehr wissen, melden wir uns hier.' : 'We will update you here as soon as we hear more.'

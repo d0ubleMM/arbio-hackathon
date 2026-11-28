@@ -15,10 +15,10 @@ export function routerPhotoReader(model: Pick<PerceptionModel, 'analyzeMedia'>):
         if (text) return text
       }
     } catch {
-      return language.startsWith('de') ? 'Die Bildauswertung ist gerade nicht erreichbar. Sie können ohne weiteres Foto fortfahren.'
+      return language.startsWith('de') ? 'Die Bildauswertung ist gerade nicht erreichbar. Du kannst ohne ein weiteres Foto fortfahren.'
         : 'Photo analysis is temporarily unavailable. You can continue without another photo.'
     }
-    return language.startsWith('de') ? 'Ich kann die Routerleuchten auf diesem Foto nicht sicher beurteilen. Sie können ohne weiteres Foto fortfahren.' :
+    return language.startsWith('de') ? 'Ich kann die Routerleuchten auf diesem Foto nicht sicher beurteilen. Du kannst ohne ein weiteres Foto fortfahren.' :
       'I can’t reliably read the router lights in this photo. You can continue without another photo.'
   }
 }

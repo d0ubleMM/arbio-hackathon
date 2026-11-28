@@ -96,17 +96,17 @@ export function createPilotIntelligence(options: {
       ({ ...base, action: 'handover', escalation: why, reply, staffTip })
 
     if (evidence.has('water_on_floor') || hazard) return transfer('safety',
-      t('Bitte halten Sie Abstand von der betroffenen Stelle. Ich hole sofort unser Team dazu.', 'Please keep clear of the affected area. I’ll bring in our team now.'),
+      t('Bitte halte Abstand von der betroffenen Stelle. Ich hole sofort unser Team dazu.', 'Please keep clear of the affected area. I’ll bring in our team now.'),
       t('Gefahr klären und das zuständige Team nach dem Sicherheitsablauf einschalten.', 'Confirm the hazard and involve the responsible team through the safety procedure.'))
     if (reason) return transfer(reason === 'human_requested' ? 'guest_requested' : 'guest_distress',
-      t('Ich hole jemanden aus unserem Team dazu und gebe Ihren bisherigen Gesprächsverlauf weiter.', 'I’ll bring someone from our team into the conversation and pass on what you’ve already told us.'),
+      t('Ich hole jemanden aus unserem Team dazu und gebe deinen bisherigen Gesprächsverlauf weiter.', 'I’ll bring someone from our team into the conversation and pass on what you’ve already told us.'),
       t('Bisherige Versuche prüfen und persönlich übernehmen.', 'Review previous attempts and take over personally.'))
     if (credentials.test(text)) return transfer('policy_block',
-      t('Unser Team kann die Zugangsdaten über Ihre Buchung sicher bereitstellen.', 'Our team can provide the credentials securely through your reservation.'),
+      t('Unser Team kann die Zugangsdaten über deine Buchung sicher bereitstellen.', 'Our team can provide the credentials securely through your reservation.'),
       t('Angefragte Zugangsdaten nur über den verifizierten Zustellweg freigeben.', 'Release the requested credentials through the verified delivery flow.'))
     if (kind === 'access' || compensationRequest(text) === true) return transfer('policy_block',
-      kind === 'access' ? t('Unser Team kann den Zugang über Ihre Buchung verifizieren. Ich verbinde Sie.', 'Our team can verify access through your reservation. I’ll connect you.') :
-        t('Ich gebe Ihren Erstattungswunsch zur Prüfung an unser Team.', 'I’ll pass your refund request to our team for review.'),
+      kind === 'access' ? t('Unser Team kann den Zugang über deine Buchung verifizieren. Ich verbinde dich.', 'Our team can verify access through your reservation. I’ll connect you.') :
+        t('Ich gebe deinen Erstattungswunsch zur Prüfung an unser Team.', 'I’ll pass your refund request to our team for review.'),
       kind === 'access' ? t('Buchung verifizieren und den sicheren Zustellweg verwenden.', 'Verify the booking and use the secure delivery flow.') :
         t('Richtlinie prüfen und den Betrag durch eine berechtigte Person freigeben lassen.', 'Check the policy and have an authorized person approve the amount.'))
     const wifiFollowUp = prior === 'wifi' && c.selfHelp.some(step => step.stepId.startsWith('wifi_'))
@@ -120,11 +120,11 @@ export function createPilotIntelligence(options: {
       reply:t('Schön, dass die Verbindung wieder funktioniert.', 'Glad your connection is working again.'), staffTip:'' }
     if ((kind === 'wifi' && reportsFailedWifiStep(text)) || (wifiFollowUp && (candidates.length === 0 || candidates.length === 1 && candidates[0] === 'wifi') && (stillBroken.test(text) || (previous === 'wifi_reconnect' && no) || secondAlsoFailed))) {
       return { ...base, kind:'wifi', action:'diagnose_wifi', staffTip:'',
-        reply:t('Ich habe ein Ticket zur Fernprüfung angelegt. Wir prüfen die Verbindung und frühere Störungsmeldungen. Sie müssen nichts weiter tun.',
+        reply:t('Ich habe ein Ticket zur Fernprüfung angelegt. Wir prüfen die Verbindung und frühere Störungsmeldungen. Du musst nichts weiter tun.',
           'I’ve opened a remote diagnostics ticket. We’ll check the connection and previous outage reports. You don’t need to do anything else.') }
     }
     if (confirmedFixed.test(text) && prior && prior !== 'unsupported') return { ...base, action: 'check_resolution',
-      reply: t('Ist das Problem für Sie vollständig gelöst?', 'Is the issue fully resolved for you?'),
+      reply: t('Ist das Problem für dich vollständig gelöst?', 'Is the issue fully resolved for you?'),
       staffTip: t('Bestätigung des Gastes zum Abschluss einholen.', 'Obtain the guest’s confirmation before closing.') }
 
     if (kind === 'heating') return { ...base, ...heatingReply(c, text), staffTip: t('Anzeige und Meldung des Gastes für die Haustechnik festhalten.', 'Record the guest’s observations for maintenance.') }
@@ -132,7 +132,7 @@ export function createPilotIntelligence(options: {
     const normalizedNetwork = text.replace(/\b[wv][ -]*l[ -]*a[ -]*n\b/gi, 'WLAN')
     if ((candidates.length === 1 && kind === 'wifi' && reportsWifiFault(normalizedNetwork)) || (wifiFollowUp && previous === 'wifi_devices' && no)) {
       return { ...base, kind:'wifi', action:'instruct_guest', stepId:'wifi_reconnect',
-        reply:t('Schalten Sie das WLAN auf Ihrem Gerät einmal aus und wieder ein. Öffnen Sie eine Webseite. Funktioniert die Verbindung jetzt? Wenn Sie möchten, können Sie die Leuchten vorne am Router mit der Kamera zeigen.',
+        reply:t('Schalte das WLAN auf deinem Gerät einmal aus und wieder ein. Öffne eine Webseite. Funktioniert die Verbindung jetzt? Wenn du möchtest, kannst du die Leuchten vorne am Router mit der Kamera zeigen.',
           'Turn Wi-Fi off and back on on your device, then open a web page. Does the connection work now? If you like, you can show the lights on the front of the router with the camera.'),
         staffTip:t('Nach erfolglosem Versuch eröffnet der Assistent ein Ticket zur Fernprüfung.', 'After a failed attempt the assistant opens a remote diagnostics ticket.') }
     }
@@ -143,14 +143,14 @@ export function createPilotIntelligence(options: {
       const title = cleaning ? t('Reinigung organisieren', 'Arrange cleaning') :
         t('Technik um Prüfung bitten', 'Request a maintenance inspection')
       return { ...base, action: 'propose_plan', plan: { team: cleaning ? 'cleaning' : 'maintenance', title },
-        reply: cleaning ? t('Soll ich die Reinigung für Sie anfragen?', 'Would you like me to request cleaning?') :
-          t('Soll ich die Haustechnik für Sie um eine Prüfung bitten?', 'Would you like me to ask maintenance to inspect this?'),
+        reply: cleaning ? t('Soll ich die Reinigung für dich anfragen?', 'Would you like me to request cleaning?') :
+          t('Soll ich die Haustechnik für dich um eine Prüfung bitten?', 'Would you like me to ask maintenance to inspect this?'),
         staffTip: t('Zustimmung zum Auftrag einholen und die Zutrittsregelung separat klären.', 'Get agreement to the task and confirm access arrangements separately.') }
     }
 
     const openQuestion = t(legacyClarification.de, legacyClarification.en)
     if (!candidates.length && c.transcript.findLast(m => m.from === 'agent')?.text === openQuestion) {
-      return transfer('no_playbook', t('Ich hole unser Team dazu, damit jemand Ihr Anliegen persönlich klären kann.', 'I’ll bring in the team so someone can look into your request personally.'),
+      return transfer('no_playbook', t('Ich hole unser Team dazu, damit jemand dein Anliegen persönlich klären kann.', 'I’ll bring in the team so someone can look into your request personally.'),
         t('Unbekanntes Anliegen persönlich klären.', 'Clarify this unfamiliar request with the guest.'))
     }
     const menu: PilotCue[] = []
@@ -175,14 +175,14 @@ export function createPilotIntelligence(options: {
     const cue = picked ?? menu[0]
     kind = cueKind[cue]
     const replies: Record<PilotCue, string> = {
-      wifi_reconnect: t('Schalten Sie das WLAN auf Ihrem Gerät einmal aus und wieder ein. Haben Sie jetzt eine Verbindung?', 'Turn Wi-Fi off and on once on your device. Can you connect now?'),
-      tap_close_once: t('Schließen Sie die Armatur einmal ohne Kraft und beobachten Sie den Auslauf. Tropft er nach zehn Sekunden noch?', 'Close the tap once without forcing it and watch the spout. Is it still dripping after ten seconds?'),
-      wifi_lights: t('Schauen Sie bitte kurz auf den Router. Welche Leuchten sind an oder blinken?', 'Please take a look at the router. Which lights are on or blinking?'),
-      wifi_devices: t('Können Sie kurz prüfen, ob das WLAN auch auf einem zweiten Gerät ausfällt?', 'Could you check whether a second device also loses the Wi-Fi connection?'),
+      wifi_reconnect: t('Schalte das WLAN auf deinem Gerät einmal aus und wieder ein. Hast du jetzt eine Verbindung?', 'Turn Wi-Fi off and on once on your device. Can you connect now?'),
+      tap_close_once: t('Schließ die Armatur einmal ohne Kraft und beobachte den Auslauf. Tropft er nach zehn Sekunden noch?', 'Close the tap once without forcing it and watch the spout. Is it still dripping after ten seconds?'),
+      wifi_lights: t('Schau bitte kurz auf den Router. Welche Leuchten sind an oder blinken?', 'Please take a look at the router. Which lights are on or blinking?'),
+      wifi_devices: t('Kannst du kurz prüfen, ob das WLAN auch auf einem zweiten Gerät ausfällt?', 'Could you check whether a second device also loses the Wi-Fi connection?'),
       tap_extent: t('Bleibt das Wasser im Becken oder läuft es auf den Boden?', 'Is the water staying in the basin, or is it reaching the floor?'),
       tap_room: t('An welcher Armatur tritt das Wasser aus?', 'Which fixture is leaking?'),
       hot_water_scope: t('Bleibt das Wasser auch an einem zweiten Hahn kalt?', 'Is the water cold at a second tap as well?'),
-      clean_area: t('Welcher Bereich muss gereinigt werden? Wenn Sie möchten, können Sie ein Foto ergänzen.', 'Which area needs cleaning? You can add a photo if you’d like.'),
+      clean_area: t('Welcher Bereich muss gereinigt werden? Wenn du möchtest, kannst du ein Foto ergänzen.', 'Which area needs cleaning? You can add a photo if you’d like.'),
       clarify: openQuestion,
     }
     const staffTips: Record<Exclude<PilotKind, 'heating'>, string> = {
@@ -194,7 +194,7 @@ export function createPilotIntelligence(options: {
       unsupported: t('Eine konkrete Beobachtung erfragen und den Fall bei Bedarf persönlich übernehmen.', 'Ask for a concrete observation and take over personally if needed.'),
     }
     if (kind === 'wifi') {
-      replies[cue] += t(' Wenn Sie möchten, zeigen Sie uns die Leuchten an der Vorderseite des Routers mit der Kamera.', ' If you like, you can show us the lights on the front of the router with the camera.')
+      replies[cue] += t(' Wenn du möchtest, zeig uns die Leuchten an der Vorderseite des Routers mit der Kamera.', ' If you like, you can show us the lights on the front of the router with the camera.')
     }
     const instruction = cue === 'wifi_devices' || cue === 'wifi_lights' || cue === 'wifi_reconnect' || cue === 'tap_close_once'
     return { ...base, kind, source: picked ? 'gemini' : 'local', action: instruction ? 'instruct_guest' : 'ask_guest',
