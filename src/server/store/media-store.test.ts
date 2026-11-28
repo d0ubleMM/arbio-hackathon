@@ -1,3 +1,4 @@
+import { withMediaWriterLock } from './media-quota'
 import { createHash } from 'node:crypto'
 import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
@@ -386,14 +387,14 @@ describe('file media store', () => {
     expect(await store.readRange!(meta.id,0,0)).toBeUndefined()
   })
 
-  it('writes two files per item, named after the generated id and nothing else', async () => {
+  it('writes two files per item alongside the private writer lock', async () => {
     const dir = join(tempDir(), 'media')
     const store = openFs(dir, sequentialIds())
     const meta = await store.put(
       photo({ label: '../../etc/passwd', mime: 'image/../../evil', caseId: asId<CaseId>('../case') }),
     )
 
-    expect(readdirSync(dir).sort()).toEqual(['media_1.bin', 'media_1.json'])
+    expect(readdirSync(dir).sort()).toEqual(['.attachment-writer.sqlite', 'media_1.bin', 'media_1.json'])
     expect(readFileSync(join(dir, 'media_1.bin'))).toStrictEqual(Buffer.from('abc'))
     expect(JSON.parse(readFileSync(join(dir, 'media_1.json'), 'utf8'))).toStrictEqual(meta)
   })
@@ -442,7 +443,7 @@ describe('file media store', () => {
 
     expect(await restarted.getMeta(first.id)).toStrictEqual(first)
     expect(await restarted.read(first.id)).toStrictEqual(ABC)
-    expect(readdirSync(dir).sort()).toEqual(['m1.bin', 'm1.json'])
+    expect(readdirSync(dir).sort()).toEqual(['.attachment-writer.sqlite', 'm1.bin', 'm1.json'])
   })
 
   it('keeps reference media under its predetermined id across a restart and refuses to seed it twice', async () => {
@@ -456,7 +457,7 @@ describe('file media store', () => {
       'media ref_boiler is already stored',
     )
     expect(await restarted.read(first.id)).toStrictEqual(ABC)
-    expect(readdirSync(dir).sort()).toEqual(['ref_boiler.bin', 'ref_boiler.json'])
+    expect(readdirSync(dir).sort()).toEqual(['.attachment-writer.sqlite', 'ref_boiler.bin', 'ref_boiler.json'])
   })
 
   describe('resolveInside', () => {
@@ -536,7 +537,7 @@ describe('file media store', () => {
 
     await store.delete(mediaId('linked'))
     await store.delete(mediaId('linkedmeta'))
-    expect(readdirSync(dir).sort()).toEqual(['media_1.bin', 'media_1.json'])
+    expect(readdirSync(dir).sort()).toEqual(['.attachment-writer.sqlite', 'media_1.bin', 'media_1.json'])
     expect(readFileSync(join(base, 'secret.txt'), 'utf8')).toBe('secret')
     expect(existsSync(join(base, 'foreign.json'))).toBe(true)
   })
@@ -570,7 +571,7 @@ describe('file media store', () => {
     expect(await store.getMeta(meta.id)).toStrictEqual(meta)
     expect(await store.read(meta.id)).toBeUndefined()
     await store.delete(meta.id)
-    expect(readdirSync(dir)).toEqual([])
+    expect(readdirSync(dir)).toEqual(['.attachment-writer.sqlite'])
   })
 
   it('matches ids exactly, also on a volume that ignores case', async () => {
@@ -585,6 +586,24 @@ describe('file media store', () => {
     }
     expect(await store.getMeta(meta.id)).toStrictEqual(meta)
     expect(await store.read(meta.id)).toStrictEqual(ABC)
+  })
+
+  it('holds publication and deletion behind the same directory lock as recovery', async () => {
+    const dir = join(tempDir(), 'media')
+    const store = openFs(dir, sequentialIds())
+    const original = await store.put(photo())
+    let deletion: Promise<void> | undefined
+    let publication: ReturnType<MediaStore['put']> | undefined
+    await withMediaWriterLock(join(dir, '.attachment-writer.sqlite'), async () => {
+      deletion = store.delete(original.id)
+      publication = store.put(photo())
+      await new Promise(resolve => setTimeout(resolve, 40))
+      expect(await store.read(original.id)).toStrictEqual(ABC)
+      expect(existsSync(join(dir, 'media_2.json'))).toBe(false)
+    })
+    await Promise.all([deletion, publication])
+    expect(await store.read(original.id)).toBeUndefined()
+    expect(existsSync(join(dir, 'media_2.json'))).toBe(true)
   })
 
   it('recovers a dead writer’s proven unpublished data while preserving live, unrelated and committed files', async () => {
@@ -613,7 +632,7 @@ describe('file media store', () => {
 
     await expect(store.put(photo())).rejects.toThrow()
 
-    expect(readdirSync(dir)).toEqual(['m1.json'])
+    expect(readdirSync(dir).sort()).toEqual(['.attachment-writer.sqlite', 'm1.json'])
     expect(await store.getMeta(mediaId('m1'))).toBeUndefined()
     expect((await store.put(photo())).id).toBe('m2')
   })
@@ -629,7 +648,7 @@ describe('file media store', () => {
 
     await store.clear()
 
-    expect(readdirSync(dir).sort()).toEqual(['.keep', 'archive', 'notes.txt'])
+    expect(readdirSync(dir).sort()).toEqual(['.attachment-writer.sqlite', '.keep', 'archive', 'notes.txt'])
   })
 
   it('keeps working when its directory is removed while it runs', async () => {

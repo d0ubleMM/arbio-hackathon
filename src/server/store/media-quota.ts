@@ -38,21 +38,40 @@ async function usedBytes(dir: string, remaining: number) {
   return total
 }
 
-/** Every configured writer holds a process-safe lock across count + write. A crash releases the SQLite lock;
- * actual byte sizes (including incomplete attachment files) remain the authority after restart. */
-export async function withMediaQuota<T>(quota: Quota, incomingBytes: number, write: () => Promise<T>): Promise<T> {
-  const path = join(quota.roots[0]!, '.attachment-quota.sqlite')
-  preparePrivateSqliteFile(path)
-  const db = new DatabaseSync(path,{timeout:0})
+// Opening and closing a second descriptor for a locked SQLite file in the same process can
+// release a POSIX lock. Serialize same-process entry before checking the file or opening SQLite.
+const localWriters = new Set<string>()
+
+export async function withMediaWriterLock<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const deadline = Date.now() + 10_000
+  while (localWriters.has(path)) {
+    if (Date.now() >= deadline) throw Error('Media writer is busy')
+    await delay(25)
+  }
+  localWriters.add(path)
+  let db: DatabaseSync | undefined
   try {
-    const deadline = Date.now() + 10_000
+    preparePrivateSqliteFile(path)
+    db = new DatabaseSync(path, { timeout: 0 })
     for (;;) {
-      try { db.exec('BEGIN IMMEDIATE'); break }
-      catch (error) {
-        if ((error as {errcode?:number}).errcode !== 5 || Date.now() >= deadline) throw error
+      try {
+        db.exec('BEGIN IMMEDIATE')
+        break
+      } catch (error) {
+        if ((error as { errcode?: number }).errcode !== 5 || Date.now() >= deadline) throw error
         await delay(25)
       }
     }
+    return await work()
+  } finally {
+    try { db?.close() } finally { localWriters.delete(path) }
+  }
+}
+
+/** Count and publication share a lock across every writer that uses these quota roots. */
+export async function withMediaQuota<T>(quota: Quota, incomingBytes: number, write: () => Promise<T>): Promise<T> {
+  const path = join(quota.roots[0]!, '.attachment-quota.sqlite')
+  return withMediaWriterLock(path, async () => {
     let remaining = quota.limit - incomingBytes
     for (const root of quota.roots) {
       if (remaining < 0) break
@@ -60,5 +79,5 @@ export async function withMediaQuota<T>(quota: Quota, incomingBytes: number, wri
     }
     if (remaining < 0) throw Error('Media storage limit reached')
     return await write()
-  } finally { db.close() }
+  })
 }

@@ -1,4 +1,4 @@
-import { mediaQuotaFromEnv, withMediaQuota } from './media-quota'
+import { mediaQuotaFromEnv, withMediaQuota, withMediaWriterLock } from './media-quota'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, mkdirSync } from 'node:fs'
 import { link, lstat, mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises'
@@ -144,6 +144,7 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
   // Here already, so that an unusable directory stops the start-up and not the first upload.
   mkdirSync(root, { recursive: true, mode: OWNER_ONLY_DIR })
 
+  const writerLock = resolve(root, '.attachment-writer.sqlite')
   let recovery: Promise<void> | undefined
   const recover = () => recovery ??= recoverInterruptedWrites(root).catch(error => { recovery = undefined; throw error })
 
@@ -180,10 +181,12 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
     // The directory may have been removed while the server runs (a reset by hand); uploads go on regardless.
     await mkdir(root, { recursive: true, mode: OWNER_ONLY_DIR })
     try {
-      await recover()
-      const write = () => writeItem(paths, input.bytes, meta)
-      if (quota) await withMediaQuota(quota, input.bytes.byteLength + Buffer.byteLength(encodeStoredMedia(meta)), write)
-      else await write()
+      await withMediaWriterLock(writerLock, async () => {
+        await recover()
+        const write = () => writeItem(paths, input.bytes, meta)
+        if (quota) await withMediaQuota(quota, input.bytes.byteLength + Buffer.byteLength(encodeStoredMedia(meta)), write)
+        else await write()
+      })
     } catch (error) {
       throw errorCode(error) === 'EEXIST' ? mediaAlreadyStored(meta.id, error) : error
     }
@@ -252,5 +255,9 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
     }
   }
 
-  return { put, getMeta, read, readRange, delete: remove, clear }
+  return {
+    put, getMeta, read, readRange,
+    delete: id => withMediaWriterLock(writerLock, () => remove(id)),
+    clear: () => withMediaWriterLock(writerLock, clear),
+  }
 }
