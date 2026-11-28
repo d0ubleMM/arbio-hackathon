@@ -1,5 +1,7 @@
 # Build status
 
+> **Commit rule (main session, 18:45):** only the main Claude session commits `src/core/**`, `src/server/**` outside `src/server/pilot`, `src/adapters/**`, `web/**` outside `web/src/pilot`, `tests/**`, `data/**` and `docs/STATUS.md`. Its fix agents write in those directories while they run, so uncommitted changes there are unfinished. Other sessions commit only their own directories (Codex: `src/server/pilot`, `web/src/pilot`, `scripts/arbio-pilot.ts`, `.github/workflows/checks.yml`; live session: `live/` through the main session). Never stage another session's files.
+
 Updated Saturday 28 Nov 2026, 15:47, by the main session. The first build wave stopped at 14:58 because the
 model's usage limit was reached; the restarted waves stopped again at 15:43 at the account's weekly limit and
 were resumed at 15:45 once capacity was back. This file records what is finished, what is half done, and
