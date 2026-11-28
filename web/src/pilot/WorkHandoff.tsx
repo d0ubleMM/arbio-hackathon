@@ -6,6 +6,7 @@ import type { ForecastJob } from './WorkloadForecast'
 
 export interface WorkHandoff {
   scope: 'task' | 'conversation'
+  transition?: 'requested' | 'accepted' | 'returned'
   ticketId: string
   caseId: string
   at: string
@@ -204,7 +205,15 @@ export function ConversationHandoffs({ data, caseIds, t }: { data: WorkData; cas
                   : h.actor === 'agent'
                     ? t('Agent', 'AI agent')
                     : t('System', 'System'))}{' '}
-              → {nextLabel(h, t)} · {data.cases.find((c) => c.id === h.caseId)?.unitLabel}
+              ·{' '}
+              {h.transition === 'requested'
+                ? t('Person angefragt', 'Human assistance requested')
+                : h.transition === 'accepted'
+                  ? t('Gespräch übernommen', 'Took the conversation')
+                  : h.transition === 'returned'
+                    ? t('An den Agenten zurückgegeben', 'Returned to the agent')
+                    : nextLabel(h, t)}{' '}
+              · {data.cases.find((c) => c.id === h.caseId)?.unitLabel}
             </span>{' '}
             <time dateTime={h.at}>
               {new Intl.DateTimeFormat(t('de-DE', 'en-GB'), {

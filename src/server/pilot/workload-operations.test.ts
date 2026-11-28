@@ -7,6 +7,7 @@ import {
   isoTime,
   type BuildingId,
   type CaseId,
+  type ContractorId,
   type StaffId,
   type TicketId,
   type UnitId,
@@ -394,4 +395,100 @@ test('a balanced history produces no preference between teams', async () => {
   }
   await report(store, 3, { ticket: true })
   expect(ops.view().ownerSuggestions).toEqual([])
+})
+
+test('orders overlapping incident and ticket owners by the last applied change, including repeated writes to either target', async () => {
+  const { store, ops } = fixture()
+  const a = await report(store, 1, { ticket: true, access: true })
+  const b = await report(store, 2, { ticket: true, access: true })
+  await report(store, 3, { ticket: true, access: true })
+  const [incident] = (await ops.syncIncidents()).incidents
+  const assign = (itemId: string, team: string, requestId: string) => ops.apply(manager, { kind: 'assign', itemId, team, requestId })
+  await assign(incident.id, 'central_ops', 'first')
+  await assign(a.ticketId, 'cleaning', 'second')
+  const third = await assign(incident.id, 'finance', 'third')
+  expect(third.assignments.map((a) => a.itemId)).toEqual([a.ticketId, incident.id])
+  expect(third.ticketAssignments.map((a) => a.team)).toEqual(['finance', 'finance', 'finance'])
+  const fourth = await assign(a.ticketId, 'guest_comms', 'fourth')
+  expect(fourth.assignments.map((a) => a.itemId)).toEqual([incident.id, a.ticketId])
+  expect(fourth.ticketAssignments.find((x) => x.itemId === a.ticketId)?.team).toBe('guest_comms')
+  expect(fourth.ticketAssignments.find((x) => x.itemId === b.ticketId)?.team).toBe('finance')
+  expect(fourth.audit[0]).toMatchObject({ itemId: a.ticketId, fromTeam: 'finance', team: 'guest_comms' })
+})
+
+test('respects confirmed workers, records the actual previous owner, and rejects external execution routing for an entire incident atomically', async () => {
+  const { store } = fixture()
+  const worker = asId<ContractorId>('external-on-call'), other = asId<ContractorId>('second-external')
+  const members = [...options.members, ...[worker, other].map(id => ({id, team: 'maintenance' as const}))]
+  const ops = createWorkloadOperations(store, {
+    members,
+    directory: {
+      getUnit: () => undefined,
+      getJob: () => undefined,
+      getContractor: (id) => [worker, other].includes(id) ? {
+        id, name: 'On-call provider', team: 'maintenance', skills: [], serviceBuildingIds: 'all', external: true,
+        contact: {channel: 'whatsapp', addressE164: '', verified: false}, workingHours: {},
+      } : undefined,
+    },
+  })
+  const a = await report(store, 1, { ticket: true, access: true })
+  const b = await report(store, 2, { ticket: true, access: true })
+  await report(store, 3, { ticket: true, access: true })
+  const [incident] = (await ops.syncIncidents()).incidents
+  const assign = (itemId: string, team: string, requestId: string, memberId?: string) =>
+    ops.apply(manager, { kind: 'assign', itemId, team, memberId, requestId })
+  await expect(assign(a.ticketId, 'maintenance', 'unapproved-external', worker)).rejects.toMatchObject({status:409})
+  await assign(a.ticketId, 'local_ops', 'organizational')
+  await store.engine.submit([{actor: {kind: 'contractor', contractorId: worker}, payload: {type: 'ticket.accepted', ticketId: a.ticketId, contractorId: worker}}])
+  expect(ops.view().ticketAssignments.find(x => x.itemId === a.ticketId)).toMatchObject({ team: 'maintenance', memberId: worker })
+  const rev = store.workloadJournal.revision()
+  await expect(assign(a.ticketId, 'maintenance', 'clear-worker')).rejects.toMatchObject({status:409})
+  await expect(assign(a.ticketId, 'local_ops', 'transfer-worker', 'member_1')).rejects.toMatchObject({status:409})
+  await expect(assign(a.ticketId, 'maintenance', 'replace-worker', other)).rejects.toMatchObject({status:409})
+  await expect(assign(incident.id, 'maintenance', 'group-unapproved', worker)).rejects.toMatchObject({status:409})
+  await expect(assign(incident.id, 'local_ops', 'group-wrong-team')).rejects.toMatchObject({status:409})
+  expect(store.workloadJournal.revision()).toBe(rev)
+  const captured = await assign(a.ticketId, 'maintenance', 'capture', worker)
+  expect(captured.audit[0]).toMatchObject({action:'assign', by:manager, itemId:a.ticketId, fromTeam:'maintenance', fromMemberId:worker, memberId:worker})
+  const tasks = await ops.apply(manager, {kind:'task',requestId:'follow-up',ticketId:b.ticketId,taskKind:'follow_up',team:'local_ops',memberId:'member_1'})
+  const routed = await assign(tasks.tasks[0].id, 'central_ops', 'organizational-task', 'member_2')
+  expect(routed.tasks[0]).toMatchObject({team:'central_ops',memberId:'member_2'})
+  expect(store.engine.world().tickets[a.ticketId].contractorId).toBe(worker)
+  expect(Object.values(store.engine.world().effects)).toHaveLength(0)
+})
+
+test('captures the existing central worker on the first incident assignment when constituent jobs were merged', async () => {
+  const {store} = fixture()
+  const worker = asId<ContractorId>('field-worker')
+  const ops = createWorkloadOperations(store, {members: [{id:worker, team:'maintenance',external:true}]})
+  const a = await report(store,1,{ticket:true}), b = await report(store,2,{ticket:true})
+  await store.engine.submit([
+    {actor:staff,payload:{type:'ticket.merged',survivorTicketId:a.ticketId,mergedTicketIds:[b.ticketId],scope:{level:'building',buildingId:building},reason:'Confirmed building system'}},
+    {actor:staff,payload:{type:'ticket.dispatched',ticketId:a.ticketId,contractorId:worker,channelMessageId:'dispatch'}},
+  ])
+  const [incident] = ops.view().incidents
+  expect(incident.memberId).toBe(worker)
+  const v = await ops.apply(reviewer,{kind:'assign',requestId:'confirmed-central',itemId:incident.id,team:'maintenance',memberId:worker})
+  expect(v.audit[0]).toMatchObject({itemId:incident.id,by:reviewer,fromTeam:'maintenance',fromMemberId:worker,memberId:worker})
+})
+
+test('attributes imported minutes and action creation to a machine and keeps staff decisions under the staff credential', async () => {
+  const { store, ops } = fixture()
+  const {id,ticketId} = await report(store,1,{ticket:true})
+  const question = asId<import('../../core/contracts/ids').QuestionId>('office-q')
+  await store.engine.submit([{actor:staff,payload:questionAsked(question,[id],{kind:'other',subject:{kind:'free'}})}])
+  const body = {kind:'meeting',meetingId:'minutes',requestId:'imported',startedAt:store.clock.now().toISOString(),participants:[{team:'maintenance'}],
+    actions:[{taskKind:'follow_up',team:'local_ops',ticketId}],minutes:['capacity_reviewed']}
+  const imported = await ops.importMeeting(body)
+  expect(imported.audit.filter(a => a.action === 'meeting' || a.action === 'task').map(a => a.by))
+    .toEqual(['integration:meeting-notes','integration:meeting-notes'])
+  const revision = store.workloadJournal.revision()
+  const changes = [{kind:'decide',itemId:question,decision:'approve'}]
+  await expect(ops.importMeeting({...body,meetingId:'changed',requestId:'changes',changes})).rejects.toMatchObject({status:400})
+  await expect(ops.importMeeting({...changes[0],requestId:'direct'})).rejects.toMatchObject({status:400})
+  expect(store.workloadJournal.revision()).toBe(revision)
+  expect(store.engine.world().questions[question].status).toBe('open')
+  await ops.apply(manager,{...body,requestId:'staff',meetingId:'staff-reviewed',changes})
+  const answer = store.engine.eventsOfCase(id).findLast(e => e.payload.type === 'question.answered')
+  expect(answer?.actor).toEqual(staff)
 })

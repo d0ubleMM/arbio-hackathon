@@ -35,6 +35,7 @@ type HandoffRow = {
   actor: 'staff' | 'agent' | 'system'
   actorId?: string
   scope: 'task' | 'conversation'
+  transition?: 'requested' | 'accepted' | 'returned'
 }
 const estimateKey = (id: string) => 'pilot.workload.estimate.' + id
 const announcedKey = (id: string) => 'pilot.workload.announced.' + id
@@ -92,6 +93,7 @@ function timeline(c: CaseState, ledger: EventEnvelope[]): HandoffRow[] {
         target: returned ? 'agent' : 'human',
         step: 'review',
         scope: 'conversation',
+        transition: returned ? 'returned' : p.type === 'case.taken_over' ? 'accepted' : 'requested',
       })
     }
   }
@@ -107,7 +109,7 @@ function guestText(
   const lead = sim ? 'Simulation · ' : ''
   if (!j.eta) {
     const reason =
-      j.blocked === 'overdue'
+      j.blocked === 'external_approval' ? (de ? 'Das Team klärt, wer den Einsatz übernehmen kann.' : 'The team is confirming who can take the job.') : j.blocked === 'waiting_on_prior_job' ? (de ? 'Ein vorheriger Einsatz dauert länger. Das Team prüft die weitere Planung.' : 'An earlier job is taking longer. The team is checking the schedule.') : j.blocked === 'overdue'
         ? de
           ? 'Die bisherige Schätzung ist überschritten.'
           : 'The previous estimate has passed.'
@@ -176,13 +178,9 @@ export function createWorkloadService(
     const operations = ops.view(),
       ownerOverrides: Record<string, string> = {},
       teamOverrides: Record<string, Team> = {}
-    for (const a of operations.assignments) {
-      const incident = operations.incidents.find((i) => i.id === a.itemId)
-      for (const id of incident?.ticketIds ?? [a.itemId]) {
-        teamOverrides[id] = a.team
-        // An explicit team-only assignment releases the previous individual.
-        ownerOverrides[id] = a.memberId ?? ''
-      }
+    for (const a of [...operations.assignments.filter(x=>!world.tickets[asId<TicketId>(x.itemId)]),...operations.ticketAssignments]) {
+      teamOverrides[a.itemId]=a.team
+      ownerOverrides[a.itemId]=a.memberId??''
     }
     const events = new Map<CaseId, EventEnvelope[]>()
     function ledger(id: CaseId) {
@@ -192,6 +190,13 @@ export function createWorkloadService(
         events.set(id, entries)
       }
       return entries
+    }
+    const planningChangedAt: Partial<Record<Team,string>> = {}
+    for (const change of operations.audit) {
+      if (!['assign','task','complete','incident'].includes(change.action)) continue
+      for (const team of [change.team,change.fromTeam]) {
+        if (team && (!planningChangedAt[team] || change.at > planningChangedAt[team]!)) planningChangedAt[team]=change.at
+      }
     }
     const forecast = forecastWorkload({
       world,
@@ -213,12 +218,7 @@ export function createWorkloadService(
             }))
           : [],
       ),
-      planningChangedAt: Object.fromEntries(
-        [...operations.audit]
-          .reverse()
-          .filter((e) => ['assign', 'task', 'complete', 'incident'].includes(e.action))
-          .map((e) => [e.team, e.at]),
-      ),
+      planningChangedAt,
       incidentGroups: operations.incidents,
       actionItems: operations.tasks
         .filter((t) => t.status === 'open')
@@ -274,10 +274,11 @@ export function createWorkloadService(
           const c = world.cases[caseId]
           if (!c || c.status === 'resolved') continue
           handToHuman(events, c, job)
-          if (handledCases.has(caseId)) continue
-          handledCases.add(caseId)
+          const announced=c.facts[announcedKey(job.id)]?.value
+          const previous=typeof announced==='string'?announced:undefined
+          const pendingEstimate=row.blocked==='waiting_on_prior_job' && previous && Date.parse(previous)>store.clock.now().getTime() ? previous : undefined
           const current = JSON.stringify({
-            eta: row.eta,
+            eta: pendingEstimate ?? row.eta,
             blocked: row.blocked,
             confidence: row.confidence,
             team: row.team,
@@ -285,9 +286,8 @@ export function createWorkloadService(
           })
           if (c.facts[estimateKey(job.id)]?.value !== current)
             events.push(assertion(store, c.id, agent, estimateKey(job.id), current))
-          if (row.blocked === 'guest_confirmation') continue
-          const old = c.facts[announcedKey(job.id)]?.value,
-            previous = typeof old === 'string' ? old : undefined
+          if (row.blocked === 'guest_confirmation' || pendingEstimate || handledCases.has(caseId)) continue
+          handledCases.add(caseId)
           const next = row.eta ?? 'blocked/' + (row.blocked ?? 'follow_up')
           if (
             next === previous ||
@@ -396,7 +396,7 @@ export function createWorkloadService(
       if (typeof value !== 'string') return
       try {
         const { eta, blocked } = JSON.parse(value)
-        return !blocked && typeof eta === 'string' && Number.isFinite(Date.parse(eta)) ? eta : undefined
+        return (!blocked || (blocked==='waiting_on_prior_job' && Date.parse(eta)>store.clock.now().getTime())) && typeof eta === 'string' && Number.isFinite(Date.parse(eta)) ? eta : undefined
       } catch {
         return
       }

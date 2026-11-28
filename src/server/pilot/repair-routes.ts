@@ -23,7 +23,7 @@ import {
   repairWorkLabels,
   type RepairVideoDraft,
 } from './repair-video'
-import { repairGroupKey, type RepairScope, type RepairUpload } from './repair-storage'
+import { RecordingAlreadyUsed, repairGroupKey, type RepairScope, type RepairUpload } from './repair-storage'
 import { approvedShared } from './ticket-bridge'
 import { buildPilotJobCard } from './ticket-card'
 
@@ -68,6 +68,8 @@ export function createRepairRoutes(deps: {
       return
     const shared = job.caseIds.length > 1
     if (shared && !approvedShared(job, w, store)) return
+    if (!shared && (job.scope.level === 'building' || job.scope.unitId !== cs.unitId ||
+        (job.scope.level === 'reservation' && job.scope.reservationId !== cs.reservationId))) return
     if (!job.caseIds.some((id) => w.cases[id] && w.cases[id].status !== 'resolved')) return
     return {
       caseId: job.caseIds[0],
@@ -100,8 +102,8 @@ export function createRepairRoutes(deps: {
   ) {
     const stored = repairs.reviewedScope(job.id, contractorId, id)
     if (!stored || !job.caseIds.includes(cs.id) || !cs.ticketIds.includes(job.id)) return
-    if (job.caseIds.length === 1) return !stored.groupKey && stored.caseId === cs.id ? stored : undefined
-    if (!stored.groupKey || !approvedShared(job, w, store)) return
+    if (!stored.groupKey) return stored.caseId === cs.id ? stored : undefined
+    if (!approvedShared(job, w, store)) return
     // Extending a building incident cannot disclose proof recorded before a new case joined it.
     const original = z.array(z.string()).safeParse(JSON.parse(stored.groupKey))
     return original.success && original.data.includes(cs.id) ? stored : undefined
@@ -324,7 +326,7 @@ export function createRepairRoutes(deps: {
     }
     const batch = await store.transact(
       (world) => {
-        if (!access(token, world) || !repairs.confirm(mediaId)) throw new RepairReportConflict()
+        if (!access(token, world) || !repairs.confirm(scope, mediaId)) throw new RepairReportConflict()
         return reviewedRepairEvents(store, world, { ...scope, mediaId, draft })
       },
       'reviewed-repair/' + job.id + '/' + mediaId,
@@ -337,6 +339,7 @@ export function createRepairRoutes(deps: {
     return c.json({ saved: true })
   })
   router.onError((error, c) => {
+    if (error instanceof RecordingAlreadyUsed) return c.json({ error: 'recording_already_used' }, 409)
     if (error instanceof RepairVideoError || error instanceof InvalidMedia) return c.body(null, error.status)
     return c.body(null, error instanceof RepairReportConflict ? 409 : 503)
   })

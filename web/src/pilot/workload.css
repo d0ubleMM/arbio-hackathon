@@ -185,6 +185,10 @@
 .pl-work-estimate {
   min-width: 0;
 }
+.pl-work-order {
+  display: grid;
+  gap: 12px;
+}
 .pl-work-facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

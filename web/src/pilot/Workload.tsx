@@ -15,6 +15,7 @@ import {
   operationsUrl,
   ownerLabel,
   taskTitle,
+  workOrderLabel,
   type Meeting,
   type Owner,
   type WorkData,
@@ -32,6 +33,10 @@ interface WorkItem {
   owner?: Owner
   task?: WorkTask
   incident?: WorkIncident
+}
+function nextActorForItem(item: WorkItem, data: WorkData, t: Text) {
+  const actors = new Set(item.jobs.filter((job) => job.kind === 'ticket').map((job) => nextLabel(nextHandoff(data, job), t)))
+  return actors.size > 1 ? t('Je nach Auftrag', 'Varies by work order') : actors.values().next().value
 }
 function itemsFor(data: WorkData, t: Text) {
   const items: WorkItem[] = []
@@ -73,7 +78,10 @@ function itemsFor(data: WorkData, t: Text) {
       location: location(job.caseIds),
       caseIds: job.caseIds,
       jobs: [job],
-      owner: explicit(job.ticketId) ?? { team: job.team, memberId: job.memberId ?? undefined },
+      owner: explicit(job.ticketId) ?? {
+        team: job.coordination?.team ?? job.team,
+        memberId: (job.coordination ? job.coordination.memberId : job.memberId) ?? undefined,
+      },
       task,
     })
   }
@@ -311,7 +319,7 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
                       {row.jobs[0]?.kind === 'ticket' && (
                         <span className="pl-work-next">
                           {t('Nächster Schritt', 'Next step')} ·{' '}
-                          {nextLabel(nextHandoff(data, row.jobs[0]), t)}
+                          {nextActorForItem(row, data, t)}
                         </span>
                       )}
                     </button>
@@ -391,10 +399,13 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
                       </button>
                     </div>
                   )}
-                  <WorkHandoffPanel data={data} jobs={item.jobs} t={t} refresh={state.refresh} />
                   <ConversationHandoffs data={data} caseIds={item.caseIds} t={t} />
                   {item.jobs.map((job) => (
-                    <JobEstimate key={job.ticketId} job={job} forecast={data} t={t} />
+                    <section className="pl-work-order" key={job.ticketId}>
+                      {item.jobs.length > 1 && <h3>{workOrderLabel(job, data, t)}</h3>}
+                      <WorkHandoffPanel data={data} jobs={[job]} t={t} refresh={state.refresh} />
+                      <JobEstimate job={job} forecast={data} t={t} />
+                    </section>
                   ))}
                   {!item.jobs.length && (
                     <p className="pl-muted">
@@ -492,7 +503,7 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
               data={data}
               itemId={recommendation?.itemId ?? formItem?.id}
               owner={recommendation ? { team: recommendation.team } : formItem?.owner}
-              ticketId={formItem?.jobs.find((j) => j.kind === 'ticket')?.ticketId}
+              jobs={formItem?.jobs}
               caseId={formItem?.caseIds.length === 1 ? formItem.caseIds[0] : undefined}
               close={() => setForm(undefined)}
               done={() => {

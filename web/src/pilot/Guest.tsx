@@ -91,7 +91,7 @@ function GuestMedia({ api, t, refresh }: { api: string; t: Text; refresh: () => 
   )
 }
 
-export function GuestView({
+function ScopedGuestView({
   token,
   id,
   t,
@@ -276,4 +276,8 @@ export function GuestView({
       )}
     </main>
   )
+}
+
+export function GuestView(props: Parameters<typeof ScopedGuestView>[0]) {
+  return <ScopedGuestView key={props.token + '/' + props.id} {...props} />
 }

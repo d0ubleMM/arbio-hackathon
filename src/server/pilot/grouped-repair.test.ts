@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { createRepairStorage, repairGroupKey } from './repair-storage'
+import { createRepairStorage, RecordingAlreadyUsed, repairGroupKey } from './repair-storage'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -72,7 +72,7 @@ function fixture() {
       headers: { origin, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
-  const get = (url: string) => routes.router.request(origin + url)
+  const get = (url: string, headers?: Record<string, string>) => routes.router.request(origin + url, { headers })
   async function job(n: number) {
     const reservationId = asId<ReservationId>('r' + n),
       unitId = asId<UnitId>('u' + n)
@@ -116,16 +116,19 @@ function fixture() {
     expect(r.status).toBe(201)
     return '/api' + new URL(((await r.json()) as { technicianUrl: string }).technicianUrl).pathname
   }
-  const upload = async (tech: string, byte = 0) => {
+  const uploadResponse = (tech: string, byte = 0) => {
     const bytes = Buffer.concat([
       Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex'),
       Buffer.from([byte]),
     ])
-    const r = await routes.router.request(origin + tech + '/video', {
+    return routes.router.request(origin + tech + '/video', {
       method: 'POST',
       headers: { origin, 'content-type': 'video/mp4' },
       body: Uint8Array.from(bytes),
     })
+  }
+  const upload = async (tech: string, byte = 0) => {
+    const r = await uploadResponse(tech, byte)
     expect(r.status).toBe(201)
     return ((await r.json()) as { mediaId: MediaId }).mediaId
   }
@@ -155,7 +158,7 @@ function fixture() {
         },
       },
     ])
-  return { store, routes, post, get, job, base, grant, upload, merge, mirror }
+  return { store, routes, post, get, job, base, grant, uploadResponse, upload, merge, mirror }
 }
 
 it('revokes apartment grants after merge, isolates proof audiences and requests each open guest’s confirmation without copying private data', async () => {
@@ -236,6 +239,41 @@ it('revokes apartment grants after merge, isolates proof audiences and requests 
   expect((await f.get(f.base(b.caseId, a.ticketId) + '/proof/' + clip)).status).toBe(200)
   const current = f.store.engine.world()
   expect(f.routes.staffJob(current.cases[other.caseId], current.tickets[a.ticketId]).reports).toEqual([])
+
+  const repeated = await f.uploadResponse(extended)
+  expect(repeated.status).toBe(409)
+  expect(await repeated.json()).toEqual({ error: 'recording_already_used' })
+  expect(f.store.engine.world().seq).toBe(current.seq)
+  const refreshed = await f.upload(extended, 3)
+  expect((await f.post(extended + '/report', { ...details, mediaId: refreshed })).status).toBe(200)
+  expect(f.store.engine.world().tickets[a.ticketId].reports).toHaveLength(3)
+})
+
+it('keeps reviewed apartment evidence available to its original staff before and after a merge', async () => {
+  const f = fixture(), a = await f.job(1), b = await f.job(2), c = await f.job(3)
+  await f.mirror(a.ticketId)
+  const unit = await f.grant(a.caseId, a.ticketId), clip = await f.upload(unit, 7)
+  const report = { mediaId: clip, result: 'not_fixed', workPerformed: 'Checked the private sink.', failureReason: '', part: '', nextAction: '' }
+  expect((await f.post(unit + '/report', report)).status).toBe(200)
+  const proof = (id: CaseId) => f.base(id, a.ticketId) + '/proof/' + clip
+  const original = await f.get(proof(a.caseId), { range: 'bytes=0-3' })
+  expect(original.status).toBe(206)
+  const bytes = new Uint8Array(await original.arrayBuffer())
+  await f.merge(a.ticketId, [b.ticketId, c.ticketId])
+  const retained = await f.get(proof(a.caseId), { range: 'bytes=0-3' })
+  expect(retained.status).toBe(206)
+  expect(retained.headers.get('content-range')).toBe(original.headers.get('content-range'))
+  expect(new Uint8Array(await retained.arrayBuffer())).toEqual(bytes)
+  const w = f.store.engine.world(), job = w.tickets[a.ticketId]
+  expect(f.routes.staffJob(w.cases[a.caseId], job).reports).toMatchObject([{ mediaId: clip, workPerformed: report.workPerformed }])
+  for (const other of [b, c]) {
+    expect((await f.get(proof(other.caseId), { range: 'bytes=0-3' })).status).toBe(404)
+    expect(f.routes.staffJob(w.cases[other.caseId], job).reports).toEqual([])
+  }
+  const shared = await f.grant(c.caseId, a.ticketId)
+  expect((await f.get(shared + '/media/' + clip)).status).toBe(404)
+  expect(await (await f.get(shared)).json()).toMatchObject({ reports: [] })
+  expect((await f.uploadResponse(shared, 7)).status).toBe(409)
 })
 
 it('denies invented case links and merged inputs without independent work approval', async () => {
@@ -253,6 +291,17 @@ it('denies invented case links and merged inputs without independent work approv
   expect((await f.post(f.base(c.caseId, a.ticketId) + '/technician-link', {})).status).toBe(404)
 })
 
+it('revokes apartment access when a ticket is relabeled as building-wide without verified communal work', async () => {
+  const f = fixture(), a = await f.job(1)
+  await f.mirror(a.ticketId)
+  const old = await f.grant(a.caseId, a.ticketId)
+  await f.store.engine.submit([{ actor: service, payload: {
+    type: 'ticket.updated', ticketId: a.ticketId, changes: { scope: { level: 'building', buildingId } }, reason: 'Scope correction',
+  } }])
+  expect((await f.get(old)).status).toBe(401)
+  expect((await f.post(f.base(a.caseId, a.ticketId) + '/technician-link', {})).status).toBe(404)
+})
+
 it('migrates legacy grants and stored evidence as apartment-only, including on repeated opens', () => {
   const db = new DatabaseSync(':memory:')
   try {
@@ -267,7 +316,7 @@ it('migrates legacy grants and stored evidence as apartment-only, including on r
       durationSeconds: 1,
       narration: 'no_audio',
       draft: { workPerformed: '', failureReason: '', part: '', nextAction: '', result: 'unknown' },
-    }
+    } as const
     const expiry = Date.now() + 3600_000
     db.prepare('INSERT INTO pilot_repair_grants VALUES(?,?,?,?,?)').run(
       createHash('sha256').update(token).digest(),
@@ -292,7 +341,15 @@ it('migrates legacy grants and stored evidence as apartment-only, including on r
       expect(storage.get(scope, mediaId)).toMatchObject({ ...analysis, reviewed: true })
       const shared = { ...scope, groupKey: repairGroupKey([caseId, asId<CaseId>('second')]) }
       expect(storage.get(shared, mediaId)).toBeUndefined()
-      expect(storage.byHash(shared, 'hash')).toBeUndefined()
+      expect(() => storage.byHash(shared, 'hash')).toThrow(RecordingAlreadyUsed)
+      const pendingId = asId<MediaId>('pending-' + pass), sameInGroup = asId<MediaId>('group-' + pass)
+      const digest = 'hash-' + pass
+      storage.stage(scope, digest, pendingId, analysis)
+      storage.stage(shared, digest, sameInGroup, analysis)
+      expect(storage.confirm(shared, pendingId)).toBe(false)
+      expect(storage.confirm(scope, pendingId)).toBe(true)
+      expect(storage.confirm(shared, sameInGroup)).toBe(false)
+      expect(storage.get(shared, sameInGroup)?.reviewed).toBe(false)
     }
   } finally {
     db.close()

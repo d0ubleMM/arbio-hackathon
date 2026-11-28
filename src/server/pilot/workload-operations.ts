@@ -140,6 +140,8 @@ type Audit = Owner & {
   decision?: z.infer<typeof decision>
 }
 type Entry = { seq: number; at: string; by: string; record: Recorded }
+const meetingIntegration = 'integration:meeting-notes' as const
+const auditActor = (by: string) => by === 'integration-meeting-import' ? meetingIntegration : by
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 /** Local, append-only operations. Neither minutes nor task assignments enter the guest knowledge/model context.
@@ -187,7 +189,8 @@ function projection(entries: Entry[]) {
   const assignments = new Map<string, Assignment>(),
     decisions = new Map<string, Decision>(),
     audit: Audit[] = []
-  for (const { seq, at, by, record } of entries) {
+  for (const { seq, at, by: savedActor, record } of entries) {
+    const by = auditActor(savedActor)
     let itemId: string, responsible: Owner
     switch (record.kind) {
       case 'task':
@@ -209,6 +212,8 @@ function projection(entries: Entry[]) {
         const a = record.assignment
         itemId = a.itemId
         responsible = a
+        // Map.set preserves the first insertion position. A new write must follow other targets.
+        assignments.delete(itemId)
         assignments.set(itemId, a)
         const task = tasks.get(itemId)
         if (task) tasks.set(itemId, { ...task, team: a.team, memberId: a.memberId })
@@ -217,7 +222,7 @@ function projection(entries: Entry[]) {
       case 'decide':
         itemId = record.decision.itemId
         responsible = record.decision
-        decisions.set(itemId, record.decision)
+        decisions.set(itemId, { ...record.decision, by })
         break
       case 'complete': {
         itemId = record.itemId
@@ -296,7 +301,7 @@ function localActions(text: string): Action[] {
 
 type Options = {
   directory?: Pick<Directory, 'getUnit' | 'getContractor' | 'getJob'>
-  members?: readonly { id: string; team: Team }[]
+  members?: readonly { id: string; team: Team; external?: boolean }[]
 }
 const hours = 3_600_000
 const negatedLoss =
@@ -341,6 +346,28 @@ export function hotWaterEvidence(c: CaseState, directory: Pick<Directory, 'getUn
 }
 const closedTicket = (t: TicketState) =>
   t.status === 'closed' || t.status === 'declined' || t.status === 'done_unconfirmed' || Boolean(t.mergedInto)
+function concreteWorker(ticket: TicketState) {
+  const id = ticket.contractorId
+  if (id !== 'pilot-external-queue-' + ticket.team && id !== 'pilot-simulated-queue-' + ticket.team) return id
+}
+function rosterMember(options: Options, id: string) {
+  return options.directory?.getContractor(asId(id)) ?? options.members?.find((m) => m.id === id)
+}
+function ticketBoardAssignments(view: View) {
+  const result = new Map<string, Assignment>()
+  const incidents = new Map(view.incidents.map((i) => [i.id, i.ticketIds]))
+  for (const a of view.assignments) {
+    for (const id of incidents.get(a.itemId) ?? [a.itemId]) result.set(id, a)
+  }
+  return result
+}
+function ticketOwner(ticket: TicketState, assignment: Assignment | undefined, options: Options): Owner {
+  const worker = concreteWorker(ticket)
+  if (worker) return { team: ticket.team, memberId: worker }
+  if (assignment && (!ticket.contractorId || assignment.team === ticket.team) &&
+      !(assignment.memberId && rosterMember(options, assignment.memberId)?.external)) return assignment
+  return { team: ticket.team }
+}
 /** The shared engine's merged tickets and linked issues are authoritative even on a replay without pilot records. */
 function withDomainIncidents(view: View, world: WorldState): View {
   const tickets = Object.values(world.tickets),
@@ -358,8 +385,8 @@ function withDomainIncidents(view: View, world: WorldState): View {
     const merged = {
       ...item,
       id,
-      team: assignment?.team ?? item.team,
-      memberId: assignment?.memberId,
+      team: item.memberId ? item.team : (assignment?.team ?? item.team),
+      memberId: item.memberId ?? (assignment ? assignment.memberId : old?.memberId),
       ticketIds: [...new Set([...(old?.ticketIds ?? []), ...item.ticketIds])].sort(),
       caseIds: [...new Set([...(old?.caseIds ?? []), ...item.caseIds])].sort(),
     }
@@ -400,6 +427,7 @@ function withDomainIncidents(view: View, world: WorldState): View {
       kind: t.category,
       buildingId: t.scope.buildingId,
       team: t.team,
+      memberId: concreteWorker(t),
       caseIds: t.caseIds,
       ticketIds: [t.id, ...combined.map((x) => x.id)],
       createdAt: t.createdAt,
@@ -410,13 +438,13 @@ function withDomainIncidents(view: View, world: WorldState): View {
   }
   return { ...view, incidents }
 }
-function resource(view: View, world: WorldState, itemId: string, dir?: Options['directory']): Owner {
+function resource(view: View, world: WorldState, itemId: string, options: Options): Owner {
   const task = view.tasks.find((t) => t.id === itemId),
     incident = view.incidents.find((i) => i.id === itemId)
   const ticket = world.tickets[asId<TicketId>(itemId)],
     cs = world.cases[asId<CaseId>(itemId)],
     q = world.questions[asId<QuestionId>(itemId)]
-  const job = dir?.getJob(itemId)
+  const job = options.directory?.getJob(itemId)
   if (
     task?.status === 'completed' ||
     incident?.status === 'completed' ||
@@ -437,6 +465,8 @@ function resource(view: View, world: WorldState, itemId: string, dir?: Options['
         ? { team: job.department === 'maintenance' ? ('maintenance' as const) : ('cleaning' as const) }
         : undefined)
   if (!found) throw new WorkloadOperationError(404)
+  if (ticket) return ticketOwner(ticket, ticketBoardAssignments(view).get(ticket.id), options)
+  if (incident) return incident
   return (
     view.assignments.find((a) => a.itemId === itemId) ?? {
       team: found.team,
@@ -446,8 +476,7 @@ function resource(view: View, world: WorldState, itemId: string, dir?: Options['
 }
 
 /** Use only resolved, earlier human-owned work at this building. A tie leaves the next manager to decide. */
-function ownerSuggestions(world: WorldState, v: View): OwnerSuggestion[] {
-  const assignments = new Map(v.assignments.map((a) => [a.itemId, a]))
+function ownerSuggestions(world: WorldState, assignments: Map<string, Assignment>, options: Options): OwnerSuggestion[] {
   const knownCategories = new Set<string>(CASE_CATEGORIES.filter((c) => c !== 'other'))
   const history = new Map<string, { at: string; ticketId: TicketId; team: Team }[]>()
   const key = (t: TicketState) =>
@@ -464,8 +493,10 @@ function ownerSuggestions(world: WorldState, v: View): OwnerSuggestion[] {
       (t.closedReason && !['guest_confirmed', 'staff_closed'].includes(t.closedReason))
     )
       continue
-    const assigned = assignments.get(t.id) ?? (t.caseIds.length === 1 ? assignments.get(t.caseIds[0]) : undefined)
+    const assignment = assignments.get(t.id)
+    const assigned = assignment ?? (t.caseIds.length === 1 ? assignments.get(t.caseIds[0]) : undefined)
     if (!assigned) continue
+    if ((assignment || t.contractorId) && ticketOwner(t, assignment, options).team !== assigned.team) continue
     const cases = t.caseIds.map((id) => world.cases[id])
     const completed =
       t.status === 'closed' && t.closedAt && ['guest_confirmed', 'staff_closed'].includes(t.closedReason ?? '')
@@ -555,7 +586,7 @@ function humanActivity(store: PilotStore, world: WorldState) {
         at: e.at,
         by:
           e.actor.kind === 'staff'
-            ? e.actor.staffId
+            ? auditActor(e.actor.staffId)
             : e.actor.kind === 'contractor'
               ? e.actor.contractorId
               : e.payload.type === 'case.handed_over'
@@ -571,25 +602,44 @@ function humanActivity(store: PilotStore, world: WorldState) {
 
 export function createWorkloadOperations(store: PilotStore, options: Options = {}) {
   const journal = store.workloadJournal
-  function view(): View & { ownerSuggestions: OwnerSuggestion[] } {
+  function view(): View & { ownerSuggestions: OwnerSuggestion[]; ticketAssignments: Assignment[] } {
     const world = store.engine.world(),
       v = withDomainIncidents(projection(journal.entries()), world)
+    const assignments = ticketBoardAssignments(v)
     return {
       ...v,
-      ownerSuggestions: ownerSuggestions(world, v),
+      ticketAssignments: Object.values(world.tickets).map((t) => {
+        const owner = ticketOwner(t, assignments.get(t.id), options)
+        return { itemId: t.id, team: owner.team, memberId: owner.memberId }
+      }),
+      ownerSuggestions: ownerSuggestions(world, assignments, options),
       audit: [...v.audit, ...humanActivity(store, world)].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 500),
     }
   }
   function validOwner(o: Owner) {
     if (!o.memberId) return
     if (/^(?:ai|agent|assistant|system|bot)$/i.test(o.memberId)) throw new WorkloadOperationError(400)
-    const known =
-      options.members?.find((m) => m.id === o.memberId) ?? options.directory?.getContractor(asId(o.memberId))
+    const known = rosterMember(options, o.memberId)
     if (known) {
       if (known.team !== o.team) throw new WorkloadOperationError(400)
       return
     }
     throw new WorkloadOperationError(400)
+  }
+  function validateRouting(change: Extract<Change, {kind: 'assign'}>, current: View, world: WorldState) {
+    const direct = world.tickets[asId<TicketId>(change.itemId)]
+    const incident = current.incidents.find((i) => i.id === change.itemId)
+    if (!direct && !incident) return
+    const tickets = direct ? [direct] : incident!.ticketIds.map((id) => world.tickets[id]).filter((t) => t && !closedTicket(t))
+    const external = change.memberId && rosterMember(options, change.memberId)?.external
+    if (external && !tickets.length) throw new WorkloadOperationError(409)
+    for (const ticket of tickets) {
+      const worker = concreteWorker(ticket)
+      if ((ticket.contractorId && change.team !== ticket.team) ||
+          (worker && change.memberId !== worker) || (external && worker !== change.memberId)) {
+        throw new WorkloadOperationError(409)
+      }
+    }
   }
   function linked(action: Action, world: WorldState): Action {
     validOwner(action)
@@ -599,10 +649,11 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
     if (cs && t && !t.caseIds.includes(cs.id)) throw new WorkloadOperationError(409)
     return { ...action, ...(!action.caseId && t && t.caseIds.length === 1 ? { caseId: t.caseIds[0] } : {}) }
   }
-  async function apply(by: StaffId, input: unknown) {
+  async function execute(by: StaffId | typeof meetingIntegration, input: unknown) {
     const parsed = commandSchema.safeParse(input)
     if (!parsed.success) throw new WorkloadOperationError(400)
     const cmd = parsed.data
+    if (by === meetingIntegration && (cmd.kind !== 'meeting' || cmd.changes.length)) throw new WorkloadOperationError(400)
     const at = store.clock.now().toISOString()
     await store.transact((world) => {
       const history = journal.entries(),
@@ -635,11 +686,13 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
         return []
       }
       function applyChange(change: Change, meetingId?: string) {
+        if (by === meetingIntegration) throw new WorkloadOperationError(400)
         const pending = records.map((r, i) => ({ seq: history.length + i + 1, by, at, record: r }))
         const current = withDomainIncidents(projection([...history, ...pending]), world)
-        const old = resource(current, world, change.itemId, options.directory)
+        const old = resource(current, world, change.itemId, options)
         if (change.kind === 'assign') {
           validOwner(change)
+          validateRouting(change, current, world)
           records.push({
             kind: 'assign',
             meetingId,
@@ -856,5 +909,10 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
     })
     return view()
   }
-  return { view, apply, syncIncidents }
+  return {
+    view,
+    apply: (staffId: StaffId, input: unknown) => execute(staffId, input),
+    importMeeting: (input: unknown) => execute(meetingIntegration, input),
+    syncIncidents,
+  }
 }

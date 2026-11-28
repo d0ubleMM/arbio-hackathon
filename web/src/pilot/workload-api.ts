@@ -137,3 +137,7 @@ export function jobTitle(job: ForecastJob, data: WorkData, t: Text) {
   if (cs?.headline) return cs.headline
   return categoryNames[job.category] ? t(...categoryNames[job.category]) : word(job.category, t)
 }
+export function workOrderLabel(job: ForecastJob, data: WorkData, t: Text) {
+  const units = data.cases.filter((cs) => job.caseIds.includes(cs.id)).map((cs) => cs.unitLabel)
+  return jobTitle(job, data, t) + ' · ' + (units.join(' · ') || job.ticketId)
+}

@@ -18,6 +18,57 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const source = { kind: 'system', component: 'ticket-connector' } as const
+async function queuedJob(s: ReturnType<typeof openPilotStore>, team: Team, priority: TicketPriority) {
+  const unitId = asId<UnitId>('test-unit'),
+    buildingId = asId<BuildingId>('test-building')
+  const caseId = await s.openCase({
+    reservationId: asId<ReservationId>(randomUUID()),
+    unitId,
+    buildingId,
+    language: 'de',
+  })
+  const ticketId = s.ids.next('ticket')
+  await s.engine.submit([
+    {
+      actor: source,
+      payload: {
+        type: 'ticket.created',
+        caseIds: [caseId],
+        ticketId,
+        scope: { level: 'unit', unitId, buildingId },
+        team,
+        title: 'Service',
+        guestLabel: 'Dienst',
+        category: 'tap',
+        priority,
+        needsAccess: false,
+        dedupeKey: ticketId,
+        derivedFrom: { playbookId: 'fixture', playbookVersion: 1, workRuleId: 'test' },
+        brief: {
+          problem: [],
+          tried: [],
+          equipment: [],
+          missingEquipment: [],
+          evidence: [],
+          access: { mode: 'unknown' },
+          likelyParts: [],
+        },
+      },
+    },
+    {
+      actor: source,
+      payload: {
+        type: 'ticket.external_synced',
+        operation: 'create',
+        ticketId,
+        externalId: 'EXT-' + ticketId,
+        system: 'pilot-external',
+      },
+    },
+  ])
+  return { caseId, ticketId }
+}
+
 it('announces cumulative ETA movements per guest, executes delegated forecast work and retries without repeats', async () => {
   const clock = { now: () => new Date('2026-11-28T09:00:00Z') },
     s = openPilotStore(':memory:', { clock })
@@ -28,57 +79,7 @@ it('announces cumulative ETA movements per guest, executes delegated forecast wo
       listParties: () => [],
     }
     const service = createWorkloadService(s, directory, 25, { maintenance: 1 })
-    async function job(team: Team, priority: TicketPriority) {
-      const unitId = asId<UnitId>('test-unit'),
-        buildingId = asId<BuildingId>('test-building')
-      const caseId = await s.openCase({
-        reservationId: asId<ReservationId>(randomUUID()),
-        unitId,
-        buildingId,
-        language: 'de',
-      })
-      const ticketId = s.ids.next('ticket')
-      await s.engine.submit([
-        {
-          actor: source,
-          payload: {
-            type: 'ticket.created',
-            caseIds: [caseId],
-            ticketId,
-            scope: { level: 'unit', unitId, buildingId },
-            team,
-            title: 'Service',
-            guestLabel: 'Dienst',
-            category: 'tap',
-            priority,
-            needsAccess: false,
-            dedupeKey: ticketId,
-            derivedFrom: { playbookId: 'fixture', playbookVersion: 1, workRuleId: 'test' },
-            brief: {
-              problem: [],
-              tried: [],
-              equipment: [],
-              missingEquipment: [],
-              evidence: [],
-              access: { mode: 'unknown' },
-              likelyParts: [],
-            },
-          },
-        },
-        {
-          actor: source,
-          payload: {
-            type: 'ticket.external_synced',
-            operation: 'create',
-            ticketId,
-            externalId: 'EXT-' + ticketId,
-            system: 'pilot-external',
-          },
-        },
-      ])
-      return { caseId, ticketId }
-    }
-    const a = await job('maintenance', 'low')
+    const a = await queuedJob(s, 'maintenance', 'low')
     const messages = () =>
       s.engine.eventsOfCase(a.caseId).filter((e) => e.payload.type === 'agent.message_sent')
     await service.refresh()
@@ -87,7 +88,7 @@ it('announces cumulative ETA movements per guest, executes delegated forecast wo
     expect(first).toBeTruthy()
     await service.refresh()
     expect(messages()).toHaveLength(1)
-    await job('maintenance', 'emergency')
+    await queuedJob(s, 'maintenance', 'emergency')
     await service.refresh()
     const next = service.guestEstimate(s.engine.world().cases[a.caseId], a.ticketId)
     expect(Date.parse(next!) - Date.parse(first!)).toBeGreaterThanOrEqual(25 * 60_000)
@@ -117,6 +118,43 @@ it('announces cumulative ETA movements per guest, executes delegated forecast wo
     expect(messages()).toHaveLength(2)
   } finally {
     s.close()
+  }
+})
+
+it('keeps a queued guest’s future estimate when an earlier repair overruns, then updates once when their own estimate passes', async () => {
+  const start = Date.parse('2026-11-28T09:00:00Z')
+  let now = start
+  const store = openPilotStore(':memory:', { clock: { now: () => new Date(now) } })
+  try {
+    const directory = { ...createDirectory(loadPilotReference().reference), listContractors: () => [], listParties: () => [] }
+    const first = await queuedJob(store, 'maintenance', 'emergency')
+    const queued = await queuedJob(store, 'maintenance', 'low')
+    const service = createWorkloadService(store, directory, 25, { maintenance: 1 })
+    const notices = (job: typeof first) => store.engine.eventsOfCase(job.caseId).flatMap(({ payload }) =>
+      payload.type === 'agent.message_sent' && payload.relatesTo?.ticketId === job.ticketId ? [payload.text] : [])
+    const estimate = (job: typeof first) => service.guestEstimate(store.engine.world().cases[job.caseId], job.ticketId)
+    await service.refresh()
+    const firstEstimate = Date.parse(estimate(first)!)
+    const laterEstimate = estimate(queued)!
+    expect(Date.parse(laterEstimate)).toBeGreaterThan(firstEstimate)
+    expect(notices(queued)).toHaveLength(1)
+
+    now = firstEstimate + 60_000
+    await service.refresh()
+    expect(service.view().jobs.find(j => j.ticketId === first.ticketId)?.blocked).toBe('overdue')
+    expect(service.view().jobs.find(j => j.ticketId === queued.ticketId)?.blocked).toBe('waiting_on_prior_job')
+    expect(notices(first).at(-1)).toContain('Schätzung ist überschritten')
+    expect(estimate(queued)).toBe(laterEstimate)
+    expect(notices(queued)).toHaveLength(1)
+
+    now = Date.parse(laterEstimate) + 60_000
+    await service.refresh()
+    await service.refresh()
+    expect(estimate(queued)).toBeUndefined()
+    expect(notices(queued)).toHaveLength(2)
+    expect(notices(queued).at(-1)).toMatch(/vorheriger Einsatz dauert länger/i)
+  } finally {
+    store.close()
   }
 })
 
@@ -157,6 +195,15 @@ it('limits planning commands to staff and scopes the meeting-agent credential to
       (await send(path, { kind: 'complete', itemId: 'abc', requestId: randomUUID() }, bearer)).status,
     ).toBe(400)
     expect((await send('/api/pilot/workload/decisions', body, bearer)).status).toBe(401)
+    const task = s.workloadJournal.entries().map(e => e.record).find(r => r.kind === 'task')
+    if (!task || task.kind !== 'task') throw new Error('Expected the imported action item')
+    const revision = s.workloadJournal.revision()
+    expect((await send(path, {
+      ...body, meetingId: 'additional-minutes', requestId: randomUUID(),
+      changes: [{ kind: 'decide', itemId: task.task.id, decision: 'approve' }],
+    }, bearer)).status).toBe(400)
+    expect(s.workloadJournal.revision()).toBe(revision)
+    expect(s.workloadJournal.entries().some(e => e.record.kind === 'decide')).toBe(false)
     const login = await send(
       '/api/pilot/login',
       { passcode: 'operator-test-code' },

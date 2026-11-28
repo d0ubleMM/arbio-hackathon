@@ -107,7 +107,7 @@ export interface GuestCase {
 }
 
 export class HttpError extends Error {
-  constructor(readonly status: number) {
+  constructor(readonly status: number, readonly code?: string) {
     super(String(status))
   }
 }
@@ -119,7 +119,12 @@ export async function request<T>(url: string, init: RequestInit = {}): Promise<T
     cache: 'no-store',
     ...init,
   })
-  if (!response.ok) throw new HttpError(response.status)
+  if (!response.ok) {
+    const body = response.headers.get('content-type')?.includes('application/json')
+      ? await response.json().catch(() => null)
+      : null
+    throw new HttpError(response.status, typeof body?.error === 'string' ? body.error : undefined)
+  }
   if (response.status === 204) return undefined as T
   const raw = await response.text()
   return raw ? (JSON.parse(raw) as T) : (undefined as T)
@@ -133,8 +138,8 @@ export function post<T>(url: string, data: unknown, staff = false, requestId?: s
 }
 
 export function usePoll<T>(url: string, interval = 3200, credentials: RequestCredentials = 'same-origin') {
-  const [data, setData] = useState<T>()
-  const [error, setError] = useState<unknown>()
+  const [result, setResult] = useState<{url: string; credentials: RequestCredentials; data?: T; error?: unknown}>()
+  const matching = result?.url === url && result.credentials === credentials ? result : undefined
   const active = useRef<AbortController | undefined>(undefined)
   const refresh = useCallback(async () => {
     active.current?.abort()
@@ -143,13 +148,14 @@ export function usePoll<T>(url: string, interval = 3200, credentials: RequestCre
     try {
       const next = await request<T>(url, { signal: controller.signal, credentials })
       if (!controller.signal.aborted) {
-        setData(next)
-        setError(undefined)
+        setResult({url,credentials,data:next})
       }
     } catch (reason) {
       if (!controller.signal.aborted) {
-        if (reason instanceof HttpError && [401, 403, 404, 410].includes(reason.status)) setData(undefined)
-        setError(reason)
+        const denied = reason instanceof HttpError && [401, 403, 404, 410].includes(reason.status)
+        setResult(previous => ({url, credentials, error:reason,
+          data: !denied && previous?.url === url && previous.credentials === credentials ? previous.data : undefined}))
+
       }
     } finally {
       if (active.current === controller) active.current = undefined
@@ -170,7 +176,7 @@ export function usePoll<T>(url: string, interval = 3200, credentials: RequestCre
       active.current?.abort()
     }
   }, [refresh, interval])
-  return { data, error, refresh }
+  return { data: matching?.data, error: matching?.error, refresh }
 }
 
 export function useAction() {

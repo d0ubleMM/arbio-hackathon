@@ -171,7 +171,7 @@ describe('reviewed repair evidence', () => {
     store.repairs.stage(scope, 'video-hash', mediaId, { durationSeconds: 5, narration: 'extracted', draft: predicted })
     expect(needsOutcomeReview(store, store.engine.world().tickets[concurrent.ticketId], predicted)).toBe(false)
     await store.transact(world => {
-      expect(store.repairs.confirm(mediaId)).toBe(true)
+      expect(store.repairs.confirm(scope, mediaId)).toBe(true)
       return reviewedRepairEvents(store, world, { ...scope, mediaId, draft: defaultDraft })
     })
     const next = await job(store)

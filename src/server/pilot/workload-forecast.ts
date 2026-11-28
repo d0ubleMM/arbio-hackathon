@@ -1,6 +1,6 @@
 import { CASE_CATEGORIES, type Team, type TicketPriority } from '../../core/contracts/common'
 import type { EventEnvelope } from '../../core/contracts/events'
-import type { BuildingId, CaseId } from '../../core/contracts/ids'
+import type { BuildingId, CaseId, TicketId } from '../../core/contracts/ids'
 import type { Contractor, WeeklyHours } from '../../core/contracts/reference'
 import type { TicketState, WorldState } from '../../core/contracts/state'
 import { priorityRank } from '../../core/reconciler/keys'
@@ -30,6 +30,7 @@ export interface ForecastOptions {
   ownerOverrides?: Readonly<Record<string, string>>
   teamOverrides?: Readonly<Record<string, Team>>
   reservations?: readonly { memberId?: string; team: Team; from: string; to: string }[]
+  /** Reporting groups are displayed on the board. Only a persisted ticket merge combines execution. */
   incidentGroups?: readonly { id: string; ticketIds: readonly string[] }[]
   actionItems?: readonly ForecastAction[]
 }
@@ -39,12 +40,14 @@ export interface ComparableCase {
 }
 export interface ForecastJob {
   ticketId: string; aliases: string[]; caseIds: CaseId[]; kind: 'ticket' | 'action'; team: Team
+  /** Board responsibility may differ from the crew already dispatched. */
+  coordination?: { team: Team; memberId: string | null }
   memberId: string | null; projectedMemberId: string | null; category: string; priority: TicketPriority; status: string
   eta: string | null; earliestStart: string | null; serviceMinutes: number; remainingMinutes: number; queueMinutes: number
   sampleCount: number; memberSampleCount: number; basis: 'similar' | 'category' | 'team' | 'default' | 'provided' | 'cycle'; confidence: 'low' | 'medium' | 'high'
   /** Identifiers for the authenticated staff view; never copy this array into guest or connector DTOs. */
   similarCases?: ComparableCase[]
-  blocked: 'part' | 'access' | 'follow_up' | 'guest_confirmation' | 'capacity' | 'overdue' | null
+  blocked: 'part' | 'access' | 'follow_up' | 'guest_confirmation' | 'capacity' | 'overdue' | 'waiting_on_prior_job' | 'external_approval' | null
 }
 export interface ForecastLoad {
   id: string; label: string; team: Team; open: number; active: number; queued: number; blocked: number
@@ -72,7 +75,7 @@ interface Sample {
 }
 interface Work {
   id: string; ids: string[]; caseIds: CaseId[]; team: Team; category: string; complexity: string; kind: ForecastJob['kind']
-  member?: string; building?: BuildingId; priority: TicketPriority; created: number; status: string
+  member?: string; fieldContractor?: string; coordination?: ForecastJob['coordination']; building?: BuildingId; priority: TicketPriority; created: number; status: string
   activeFrom?: number; scheduled?: number; hold: ForecastJob['blocked']; estimate?: number
 }
 const simulated = (e: EventEnvelope) => e.actor.kind === 'system' && /simulat|demo/i.test(e.actor.component)
@@ -224,7 +227,7 @@ function jobWork(t: TicketState, team: Team, category: string, complexity: strin
   if (t.status === 'done_unconfirmed') hold = 'guest_confirmation'
   else if (t.status === 'awaiting_follow_up') hold = last?.outcome === 'needs_part' ? 'part' : last?.outcome === 'no_access' ? 'access' : 'follow_up'
   else if (t.status === 'declined' || (t.status === 'open' && last?.outcome === 'not_done')) hold = 'follow_up'
-  return { id: t.id, ids: [t.id], caseIds: [...t.caseIds], kind: 'ticket', team, category, complexity, member,
+  return { id: t.id, ids: [t.id], caseIds: [...t.caseIds], kind: 'ticket', team, category, complexity, member, fieldContractor: t.contractorId,
     building: t.scope.buildingId, priority: t.priority, created: timestamp(t.createdAt), status: t.status, hold,
     scheduled: Number.isFinite(scheduled) ? scheduled : undefined,
     activeFrom: Number.isFinite(scheduled) ? scheduled : Number.isFinite(accepted) ? accepted : undefined }
@@ -245,20 +248,22 @@ export function forecastWorkload(options: ForecastOptions) {
       buildingIds: c.serviceBuildingIds === 'all' ? undefined : c.serviceBuildingIds },
     options.memberCapacity?.[c.id] ?? 1, options.memberCapacity?.[c.id] === undefined ? 'roster' : 'configured'), external: c.external })
   }
-  for (const m of options.members ?? []) members.set(m.id, resource(m, options.memberCapacity?.[m.id] ?? m.capacity ?? 1, 'configured'))
-  const engaged = new Set(Object.values(world.tickets).filter(t => t.status !== 'closed').map(t => options.ownerOverrides?.[t.id] ?? t.contractorId))
-  for (const action of options.actionItems ?? []) engaged.add(options.ownerOverrides?.[action.id] ?? action.memberId)
+  for (const m of options.members ?? []) {
+    // A display roster can also contain a contractor. Preserve their external status and service area.
+    const previous = members.get(m.id)
+    const capacity = options.memberCapacity?.[m.id] ?? m.capacity ?? previous?.lanes.length ?? 1
+    members.set(m.id, { ...resource({ ...previous, ...m }, capacity, 'configured'), external: previous?.external })
+  }
+  const engaged = new Set<string>(Object.values(world.tickets).filter(t => t.status !== 'closed').flatMap(t => t.contractorId ?? []))
   const teamResource = (team: Team) => {
     const saved = teams.get(team)
     if (saved) return saved
     const roster = [...members.values()].filter(m => m.team === team)
     const configured = options.teamCapacity?.[team]
-    const internal = roster.filter(m => !m.external)
     const counted = roster.filter(m => !m.external || engaged.has(m.id))
-    // A queue served only by external providers has a team estimate without naming a provider.
     const countedCapacity = counted.reduce((n, m) => n + m.lanes.length, 0)
-    const cap = configured ?? (internal.length ? countedCapacity : Math.max(1, countedCapacity))
-    const created = resource({ id: team, label: team, team }, cap, configured !== undefined ? 'configured' : internal.length ? 'roster' : 'assumed')
+    const cap = configured ?? (roster.length ? countedCapacity : 1)
+    const created = resource({ id: team, label: team, team }, cap, configured !== undefined ? 'configured' : roster.length ? 'roster' : 'assumed')
     teams.set(team, created)
     return created
   }
@@ -279,50 +284,61 @@ export function forecastWorkload(options: ForecastOptions) {
     if (!cache.has(id)) cache.set(id, options.eventsOfCase(id))
     return cache.get(id)!
   }
-  const incident = new Map<string, string>()
-  for (const group of options.incidentGroups ?? []) for (const id of group.ticketIds) incident.set(id, group.id)
-  const pending = new Map<string, Work>(), history = new Map<string, Sample>(), simulations = new Set<string>()
+  // A board incident can contain several independently authorized visits. Only the reducer's
+  // actual ticket lineage shares one execution calendar, ETA and completed duration.
+  const mergedAliases = new Map<TicketId, TicketId[]>()
+  for (const t of Object.values(world.tickets)) {
+    if (!t.mergedInto) continue
+    const seen = new Set<TicketId>([t.id])
+    let survivor = world.tickets[t.mergedInto]
+    while (survivor?.mergedInto && !seen.has(survivor.id)) {
+      seen.add(survivor.id)
+      survivor = world.tickets[survivor.mergedInto]
+    }
+    if (survivor && !survivor.mergedInto) {
+      const aliases = mergedAliases.get(survivor.id) ?? []
+      aliases.push(t.id)
+      mergedAliases.set(survivor.id, aliases)
+    }
+  }
+  const pending = new Map<string, Work>(), samples: Sample[] = []
+  let simulatedExcluded = 0
   const arrivals = new Map<string, { team: Team; at: number; member?: string; assignedAt?: number }>()
   const progress = new Set(['ticket.created', 'ticket.updated', 'ticket.accepted', 'ticket.dispatched', 'ticket.scheduled',
     'ticket.reopened', 'ticket.closed', 'ticket.work_reported', 'ticket.declined', 'ticket.dispatch_failed'])
   const chronological = Object.values(world.tickets).sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
   for (const t of chronological) {
     const events = t.caseIds[0] ? ledger(t.caseIds[0]) : []
-    const team = options.teamOverrides?.[t.id] ?? t.team
+    const boardTeam = options.teamOverrides?.[t.id] ?? t.team
+    const boardMember = options.ownerOverrides?.[t.id] || undefined
+    const team = t.contractorId ? t.team : boardTeam
     const { category, complexity } = classification(t, events)
-    const group = incident.get(t.id)
-    const key = group ? JSON.stringify(['incident', group, team, t.scope.buildingId]) : t.id
     observe(team, timestamp(t.createdAt))
     const own = events.filter(e => 'ticketId' in e.payload && e.payload.ticketId === t.id && timestamp(e.at) <= now)
     for (const event of own) if (progress.has(event.payload.type)) observe(team, timestamp(event.at))
     for (const event of events) if (event.payload.type === 'ticket.merged' && event.payload.survivorTicketId === t.id) observe(team, timestamp(event.at))
     if (t.mergedInto || t.closedReason === 'merged') continue
-    if (!arrivals.has(key) && timestamp(t.createdAt) <= now) {
+    if (timestamp(t.createdAt) <= now) {
       const assignment = own.find(e => (e.payload.type === 'ticket.accepted' || e.payload.type === 'ticket.dispatched') &&
         members.get(e.payload.contractorId)?.team === team)
       const member = assignment && 'contractorId' in assignment.payload ? assignment.payload.contractorId : undefined
-      arrivals.set(key, { team, at: timestamp(t.createdAt), member, assignedAt: assignment ? timestamp(assignment.at) : undefined })
+      arrivals.set(t.id, { team, at: timestamp(t.createdAt), member, assignedAt: assignment ? timestamp(assignment.at) : undefined })
     }
     const sample = timestamp(t.closedAt) > now ? undefined : historical(t, own, team, category, complexity)
-    if (sample === 'simulation') simulations.add(key)
-    else if (sample && sample.completedAt <= now && (!history.has(key) || sample.completedAt > history.get(key)!.completedAt)) {
+    if (sample === 'simulation') simulatedExcluded++
+    else if (sample && sample.completedAt <= now) {
       sample.caseId = t.caseIds.find(id => world.cases[id]?.status === 'resolved')
-      history.set(key, sample)
+      samples.push(sample)
     }
     if (t.status === 'closed' || timestamp(t.createdAt) > now) continue
-    const previous = pending.get(key)
-    const work = jobWork(t, team, category, complexity, options.ownerOverrides?.[t.id] ?? t.contractorId)
-    if (!previous) pending.set(key, work)
-    else {
-      previous.ids.push(t.id)
-      previous.caseIds = [...new Set([...previous.caseIds, ...t.caseIds])]
-      if (priorityRank(work.priority) > priorityRank(previous.priority)) previous.priority = work.priority
-      previous.member ??= work.member
-      if (previous.hold && !work.hold) { previous.hold = null; previous.status = work.status; previous.activeFrom = work.activeFrom; previous.scheduled = work.scheduled }
+    const work = jobWork(t, team, category, complexity, t.contractorId ?? boardMember)
+    if (t.contractorId && (options.teamOverrides?.[t.id] !== undefined || options.ownerOverrides?.[t.id] !== undefined)
+      && (boardTeam !== t.team || boardMember !== t.contractorId)) {
+      work.coordination = { team: boardTeam, memberId: boardMember ?? null }
     }
+    work.ids.push(...(mergedAliases.get(t.id) ?? []))
+    pending.set(t.id, work)
   }
-  for (const key of pending.keys()) { history.delete(key); simulations.delete(key) }
-  for (const key of history.keys()) simulations.delete(key)
   for (const item of options.actionItems ?? []) {
     const created = timestamp(item.createdAt)
     if (!item.id || !Number.isFinite(created) || created > now || pending.has(item.id)) continue
@@ -334,7 +350,6 @@ export function forecastWorkload(options: ForecastOptions) {
       created, priority: item.priority ?? 'normal', hold: null, status: 'open', estimate: item.estimatedMinutes })
   }
 
-  const samples = [...history.values()]
   for (const sample of samples) teamResource(sample.team)
   const jobs: ForecastJob[] = []
   const shiftCache = new Map<string, Span[]>()
@@ -356,7 +371,9 @@ export function forecastWorkload(options: ForecastOptions) {
     // A clock tick cannot push a promise forward. Replan only from a recorded change to this team's work.
     const anchor = teamClock.get(w.team) ?? now
     const team = teamResource(w.team)
-    const assigned = w.member && members.get(w.member)?.team === w.team ? members.get(w.member) : undefined
+    const providerQueue = w.fieldContractor === 'pilot-external-queue-' + w.team || w.fieldContractor === 'pilot-simulated-queue-' + w.team
+    const named = w.member ? members.get(w.member) : undefined
+    const assigned = named?.team === w.team && (!named.external || w.fieldContractor === named.id) ? named : undefined
     const plan = estimate(w, samples)
     let elapsed = active(w) ? minutes(anchor - w.activeFrom!) : 0
     if (elapsed && assigned?.workingHours) {
@@ -366,7 +383,8 @@ export function forecastWorkload(options: ForecastOptions) {
     }
     const remaining = w.hold === 'guest_confirmation' ? 0 : Math.max(Math.min(15, plan.serviceMinutes), plan.serviceMinutes - elapsed)
     const row: ForecastJob = { ticketId: w.id, aliases: w.ids, caseIds: w.caseIds, kind: w.kind, team: w.team,
-      memberId: assigned?.id ?? null, projectedMemberId: null, category: w.category, priority: w.priority, status: w.status,
+      ...(w.coordination ? {coordination:w.coordination} : {}),
+      memberId: w.fieldContractor && !providerQueue ? w.fieldContractor : assigned?.id ?? null, projectedMemberId: null, category: w.category, priority: w.priority, status: w.status,
       eta: null, earliestStart: null, blocked: w.hold, remainingMinutes: remaining, serviceMinutes: plan.serviceMinutes, queueMinutes: 0,
       ...(plan.similarCases.length ? { similarCases: plan.similarCases } : {}),
       sampleCount: plan.sampleCount, memberSampleCount: plan.memberSampleCount, basis: plan.basis, confidence: plan.confidence }
@@ -374,8 +392,18 @@ export function forecastWorkload(options: ForecastOptions) {
     if (row.blocked) continue
     const roster = [...members.values()].filter(m => m.team === w.team)
     const internal = roster.filter(m => !m.external)
-    const available: (Resource | undefined)[] = assigned ? [assigned] : internal.length
-      ? internal.filter(m => !w.building || !m.buildingIds || m.buildingIds.includes(w.building)) : [undefined]
+    const generic = options.teamCapacity?.[w.team] !== undefined
+    const awaitingProvider = !w.fieldContractor && (named?.external || (roster.length > 0 && internal.length === 0))
+    if (awaitingProvider && !generic) {
+      row.blocked = 'external_approval'
+      continue
+    }
+    let available: (Resource | undefined)[]
+    if (assigned) available = [assigned]
+    // A provider queue does not borrow a named external contractor's shift. It needs team capacity.
+    else if (w.fieldContractor && (!providerQueue || (!generic && roster.length && !internal.length))) available = []
+    else if (providerQueue || awaitingProvider || !internal.length) available = [undefined]
+    else available = internal.filter(m => !w.building || !m.buildingIds || m.buildingIds.includes(w.building))
     const ready = Math.max(anchor, w.scheduled ?? (active(w) ? anchor : w.created + plan.typicalWait * minute))
     let best: { spans: Span[]; teamLane: Lane; memberLane?: Lane; person?: Resource } | undefined
     let waitingOnUpdate = false
@@ -387,7 +415,7 @@ export function forecastWorkload(options: ForecastOptions) {
         if (spans && (!best || spans.at(-1)!.to < best.spans.at(-1)!.to)) best = { spans, teamLane, memberLane, person }
       }
     }
-    if (!best) { row.blocked = waitingOnUpdate ? 'overdue' : 'capacity'; continue }
+    if (!best) { row.blocked = waitingOnUpdate ? 'waiting_on_prior_job' : 'capacity'; continue }
     mark(best.teamLane, best.spans)
     if (best.memberLane) mark(best.memberLane, best.spans)
     row.projectedMemberId = best.person?.id ?? null
@@ -415,7 +443,11 @@ export function forecastWorkload(options: ForecastOptions) {
       (j.status === 'accepted' || j.status === 'scheduled')).length
     const teamResourceLanes = teamResource(r.team).lanes
     const roster = [...members.values()].filter(m => m.team === r.team)
-    const candidates: (Resource | undefined)[] = member ? [r] : roster.some(m => !m.external) ? roster.filter(m => !m.external || engaged.has(m.id)) : [undefined]
+    const internal = roster.filter(m => !m.external)
+    let candidates: (Resource | undefined)[]
+    if (member) candidates = r.external && !engaged.has(r.id) ? [] : [r]
+    else if (internal.length) candidates = internal
+    else candidates = !roster.length || options.teamCapacity?.[r.team] !== undefined ? [undefined] : []
     const frees: number[] = []
     for (const person of candidates) {
       const homeBuilding = person?.buildingIds?.[0] as BuildingId | undefined
@@ -465,5 +497,5 @@ export function forecastWorkload(options: ForecastOptions) {
     total.arrived += row.arrived; total.completed += row.completed; days.set(total.date,total)
   }
   return { asOf: iso(now), jobs, teams: [...teams.values()].map(r => load(r,false)), members: [...members.values()].map(r => load(r,true)),
-    history: { completed: samples.length, simulatedExcluded: simulations.size, byTeam, byMember, byTeamDay, byMemberDay, byDay: [...days.values()] } }
+    history: { completed: samples.length, simulatedExcluded, byTeam, byMember, byTeamDay, byMemberDay, byDay: [...days.values()] } }
 }

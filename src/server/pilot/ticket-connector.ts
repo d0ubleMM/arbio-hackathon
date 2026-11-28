@@ -5,6 +5,7 @@ export const opaqueExternalId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,
 export type PilotTicketPatch = Partial<Omit<ExternalTicket, 'dueBy' | 'unitId'>> & {
   dueBy?: ExternalTicket['dueBy'] | null; unitId?: string | null
   planning?: {
+    revision: number
     estimatedCompletionAt: string | null
     confidence: 'low' | 'medium' | 'high'
     waitingFor: string | null
@@ -22,6 +23,10 @@ export interface PilotTicketConnector {
   close(id: string, reason: string, command: CommandKey): ReturnType<TicketSystem['close']>
 }
 
+export class PilotConnectorResponseError extends Error {
+  constructor(readonly status: number) { super('Ticket integration did not acknowledge the command') }
+}
+
 /** Operator-configured integration endpoint implementing our transport contract. No default Arbio endpoint. */
 export function createHttpPilotTicketConnector({ endpoint, token, fetch: send = fetch }: {
   endpoint: string; token: string; fetch?: typeof fetch
@@ -35,10 +40,10 @@ export function createHttpPilotTicketConnector({ endpoint, token, fetch: send = 
       const result = await send(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'idempotency-key': command.idempotencyKey },
         body: JSON.stringify(message) })
-      if (!result.ok) { await result.body?.cancel(); throw new Error() }
+      if (!result.ok) { await result.body?.cancel(); throw new PilotConnectorResponseError(result.status) }
       if (expectsReference) return z.strictObject({ externalId: opaqueExternalId }).parse(await result.json())
       await result.body?.cancel()
-    } catch { throw new Error('Ticket integration did not acknowledge the command') }
+    } catch (error) { if (error instanceof PilotConnectorResponseError) throw error; throw new Error('Ticket integration did not acknowledge the command') }
   }
   return { name: 'pilot-external',
     create: async (ticket, key) => (await call({ operation: 'create', ticket }, key, true))!,

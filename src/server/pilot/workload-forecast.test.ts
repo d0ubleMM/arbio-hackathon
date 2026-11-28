@@ -21,9 +21,9 @@ function fixture() {
     clock = instant(at)
     await store.engine.submit([{ actor, payload }])
   }
-  async function ticket(at: number, category = 'tap', priority: TicketPriority = 'normal', team: Team = 'maintenance') {
+  async function ticket(at: number, category = 'tap', priority: TicketPriority = 'normal', team: Team = 'maintenance', unit = 'unit') {
     clock = instant(at)
-    const buildingId = asId<BuildingId>('building'), unitId = asId<UnitId>('unit')
+    const buildingId = asId<BuildingId>('building'), unitId = asId<UnitId>(unit)
     const ticketId = store.ids.next('ticket'), reservationId = asId<ReservationId>('reservation-' + ticketId)
     const caseId = await store.openCase({ reservationId, unitId, buildingId, language: 'en' })
     await add(at, { type: 'ticket.created', ticketId, caseIds: [caseId], scope: { level: 'unit', buildingId, unitId },
@@ -91,22 +91,24 @@ it('schedules parallel workers around meetings and honors real assignments, prio
   expect(data.members.find(m=>m.id===alice)).toMatchObject({open:2,projectedMinutes:120})
 })
 
-it('retains blockers and guest verification, joins incident demand once and keeps separate teams distinct',async()=>{
+it('shares only a merged ticket across cases and independently schedules the other jobs on its incident board',async()=>{
   const f=fixture(), a=await f.ticket(0,'hot_water'), b=await f.ticket(0,'hot_water','high'), c=await f.ticket(0,'hot_water','normal','local_ops')
   const waiting=await f.ticket(0),done=await f.ticket(0),merged=await f.ticket(0,'hot_water')
   await f.add(1,{type:'ticket.merged',survivorTicketId:a.ticketId,mergedTicketIds:[merged.ticketId],scope:{level:'building',buildingId:asId('building')},reason:'same incident'})
   for (const [job,outcome] of [[waiting,'needs_part'],[done,'done']] as const) {
     await f.add(2,{type:'ticket.work_reported',ticketId:job.ticketId,contractorId:alice,sourceMessageId:f.store.ids.next('message'),confidence:1,details:{},outcome})
   }
-  const data=f.forecast(3,{incidentGroups:[{id:'hot-water',ticketIds:[a.ticketId,b.ticketId,c.ticketId]}]})
+  await f.add(2,{type:'ticket.scheduled',ticketId:b.ticketId,source:'staff',window:{from:when(180),to:when(240)}})
+  const data=f.forecast(3,{teamCapacity:{maintenance:1},incidentGroups:[{id:'hot-water',ticketIds:[a.ticketId,b.ticketId,c.ticketId]}]})
   const aggregated=data.jobs.find(j=>j.aliases.includes(a.ticketId))!
-  expect(aggregated.aliases).toEqual(expect.arrayContaining([a.ticketId,b.ticketId]))
-  expect(aggregated.caseIds).toEqual(expect.arrayContaining([a.caseId,b.caseId,merged.caseId]))
-  expect(aggregated.priority).toBe('high')
-  expect(data.jobs).toHaveLength(4)
+  expect(aggregated.aliases).toEqual([a.ticketId,merged.ticketId])
+  expect(aggregated.caseIds).toEqual([a.caseId,merged.caseId])
+  expect(aggregated).toMatchObject({priority:'normal',eta:when(62)})
+  expect(data.jobs.find(j=>j.ticketId===b.ticketId)).toMatchObject({caseIds:[b.caseId],aliases:[b.ticketId],priority:'high',eta:when(240)})
+  expect(data.jobs).toHaveLength(5)
   expect(data.jobs.find(j=>j.ticketId===waiting.ticketId)).toMatchObject({blocked:'part',eta:null})
   expect(data.jobs.find(j=>j.ticketId===done.ticketId)).toMatchObject({blocked:'guest_confirmation',remainingMinutes:0,eta:null})
-  expect(data.teams.find(t=>t.id==='maintenance')).toMatchObject({open:3,blocked:2})
+  expect(data.teams.find(t=>t.id==='maintenance')).toMatchObject({open:4,blocked:2})
 })
 
 it('uses local shifts, zero capacity, explicit action estimates and a stable default when evidence is sparse',async()=>{
@@ -138,7 +140,8 @@ it('keeps the same ETA on unchanged state, then withholds expired promises and d
     expect(estimate(at).find(j=>j.ticketId===first.ticketId)?.eta).toBe(when(60))
     expect(estimate(at).find(j=>j.ticketId===next.ticketId)?.eta).toBe(when(120))
   }
-  expect(estimate(61).filter(j=>j.team==='maintenance').every(j=>j.blocked==='overdue'&&j.eta===null)).toBe(true)
+  expect(estimate(61).find(j=>j.ticketId===first.ticketId)).toMatchObject({blocked:'overdue',eta:null})
+  expect(estimate(61).find(j=>j.ticketId===next.ticketId)).toMatchObject({blocked:'waiting_on_prior_job',eta:null})
   await f.add(65, {type:'ticket.work_reported',ticketId:first.ticketId,outcome:'done',contractorId:alice,sourceMessageId:f.store.ids.next('message'),details:{},confidence:1})
   expect(estimate(66).find(j=>j.ticketId===next.ticketId)?.eta).toBe(when(125))
   expect(estimate(66).find(j=>j.ticketId===remote.ticketId)?.eta).toBeNull()
@@ -148,6 +151,10 @@ it('forecasts an unassigned external-only team without inventing a named assignm
   const f=fixture(), job=await f.ticket(0)
   const professional:Contractor={id:alice,name:'External partner',team:'maintenance',skills:[],serviceBuildingIds:'all',
     workingHours:{1:[{from:'09:00',to:'17:00'}]},external:true,contact:{channel:'whatsapp',addressE164:'',verified:false}}
+  const noBooking=f.forecast(0,{contractors:[professional],members:[people[0]],ownerOverrides:{[job.ticketId]:alice}})
+  expect(noBooking.jobs[0]).toMatchObject({blocked:'external_approval',eta:null,memberId:null,projectedMemberId:null})
+  expect(noBooking.members[0].nextAvailable).toBeNull()
+  expect(noBooking.teams[0]).toMatchObject({capacity:0,nextAvailable:null})
   const row=f.forecast(0,{contractors:[professional],teamCapacity:{maintenance:2}}).jobs[0]
   expect(row).toMatchObject({ticketId:job.ticketId,memberId:null,projectedMemberId:null,eta:when(60),blocked:null})
   expect(f.forecast(0,{contractors:[professional],teamCapacity:{maintenance:0}}).jobs[0].blocked).toBe('capacity')
@@ -165,4 +172,54 @@ it('lists at most three comparable resolved cases from the actual sample and omi
   expect(expected.similarCases?.map(e=>e.durationMinutes)).toEqual([25,22,20])
   expect(data.jobs.find(j=>j.ticketId===unrelated.ticketId)).toMatchObject({basis:'team',sampleCount:5})
   expect(data.jobs.find(j=>j.ticketId===unrelated.ticketId)?.similarCases).toBeUndefined()
+})
+
+it('keeps independently completed historic visits that share a board incident',async()=>{
+  const f=fixture()
+  const first=await f.completed(-2880,20), second=await f.completed(-1440,50), next=await f.ticket(0)
+  const data=f.forecast(0,{incidentGroups:[{id:'reported-together',ticketIds:[first.ticketId,second.ticketId,next.ticketId]}]})
+  expect(data.history.byTeam[0]).toMatchObject({count:2,medianServiceMinutes:35})
+  expect(data.history.byDay.reduce((n,d)=>n+d.arrived,0)).toBe(3)
+  expect(data.jobs[0]).toMatchObject({ticketId:next.ticketId,aliases:[next.ticketId],sampleCount:2,serviceMinutes:35})
+})
+
+it('retains the executing contractor and their calendar after assigning a different board coordinator',async()=>{
+  const f=fixture(), dispatched=await f.ticket(0), inQueue=await f.ticket(0), unassigned=await f.ticket(0), routed=await f.ticket(0)
+  const target={id:ben,team:'central_ops' as const,label:'Ben'}
+  const provider:Contractor={id:alice,name:'Alice',team:'maintenance',skills:[],serviceBuildingIds:'all',
+    workingHours:{1:[{from:'09:00',to:'17:00'}]},external:true,contact:{channel:'whatsapp',addressE164:'',verified:false}}
+  const queue=asId<ContractorId>('pilot-external-queue-maintenance')
+  await f.add(0,{type:'ticket.dispatched',ticketId:dispatched.ticketId,contractorId:alice,channelMessageId:'accepted-provider'})
+  await f.add(0,{type:'ticket.accepted',ticketId:inQueue.ticketId,contractorId:queue})
+  const opts={members:[target],contractors:[provider],teamCapacity:{maintenance:2},
+    ownerOverrides:{[dispatched.ticketId]:ben,[inQueue.ticketId]:ben,[routed.ticketId]:ben},
+    teamOverrides:{[dispatched.ticketId]:target.team,[inQueue.ticketId]:target.team,[routed.ticketId]:target.team}}
+  const data=f.forecast(0,opts), find=(id:string)=>data.jobs.find(job=>job.ticketId===id)
+  expect(find(dispatched.ticketId)).toMatchObject({team:'maintenance',memberId:alice,projectedMemberId:alice,earliestStart:when(60),eta:when(120),
+    coordination:{team:'central_ops',memberId:ben}})
+  expect(find(inQueue.ticketId)).toMatchObject({team:'maintenance',memberId:null,projectedMemberId:null,eta:when(60),
+    coordination:{team:'central_ops',memberId:ben}})
+  expect(find(routed.ticketId)).toMatchObject({team:'central_ops',memberId:ben,eta:when(30)})
+  expect(find(routed.ticketId)?.coordination).toBeUndefined()
+  expect(data.members.find(m=>m.id===ben)?.open).toBe(1)
+  expect(data.members.find(m=>m.id===alice)?.open).toBe(1)
+  const unconfigured=f.forecast(0,{...opts,teamCapacity:undefined})
+  expect(unconfigured.jobs.find(job=>job.ticketId===unassigned.ticketId)).toMatchObject({blocked:'external_approval',eta:null})
+  expect(unconfigured.jobs.find(job=>job.ticketId===inQueue.ticketId)).toMatchObject({blocked:'capacity',eta:null})
+  const missingCalendar=f.forecast(0,{...opts,contractors:[]})
+  expect(missingCalendar.jobs.find(job=>job.ticketId===dispatched.ticketId)).toMatchObject({team:'maintenance',memberId:alice,
+    coordination:{team:'central_ops',memberId:ben},blocked:'capacity',eta:null})
+})
+
+it('keeps separate crew appointments and case promises for independently dispatched units on one board incident',async()=>{
+  const f=fixture(), first=await f.ticket(0,'hot_water','normal','maintenance','flat-a'), second=await f.ticket(0,'hot_water','normal','maintenance','flat-b')
+  for (const [job,person,start] of [[first,alice,30],[second,ben,150]] as const) {
+    await f.add(1,{type:'ticket.dispatched',ticketId:job.ticketId,contractorId:person,channelMessageId:'dispatch-'+job.ticketId})
+    await f.add(2,{type:'ticket.scheduled',ticketId:job.ticketId,source:'contractor',window:{from:when(start),to:when(start+60)}})
+  }
+  const data=f.forecast(3,{members:people,incidentGroups:[{id:'site-outage',ticketIds:[first.ticketId,second.ticketId]}]})
+  expect(data.jobs).toHaveLength(2)
+  expect(data.jobs.find(j=>j.ticketId===first.ticketId)).toMatchObject({caseIds:[first.caseId],memberId:alice,eta:when(90)})
+  expect(data.jobs.find(j=>j.ticketId===second.ticketId)).toMatchObject({caseIds:[second.caseId],memberId:ben,eta:when(210)})
+  expect(data.teams[0]).toMatchObject({open:2,remainingMinutes:120})
 })

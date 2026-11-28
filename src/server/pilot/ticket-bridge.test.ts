@@ -208,6 +208,89 @@ describe('external ticket bridge', () => {
     expect(() => createPilotTicketBridge({ store:s, directory, mode:'external' })).toThrow()
   })
 
+  it.each([422, 503])('keeps lifecycle commands live after a %i optional planning response and syncs only the latest revision', async (failureStatus) => {
+    let now = Date.parse('2026-11-28T12:00:00Z'), planningStatus = failureStatus
+    const s = database(':memory:', () => new Date(now))
+    const { caseId, ticketId } = await add(s), externalId = 'PARTNER-PLANNING'
+    const planning: { revision: number; key: string | null }[] = []
+    const lifecycle: string[] = []
+    const send: typeof fetch = async (_url, init) => {
+      const request = JSON.parse(String(init?.body))
+      if (request.patch?.planning) {
+        planning.push({ revision: request.patch.planning.revision, key: new Headers(init?.headers).get('idempotency-key') })
+        return new Response(null, { status: planningStatus })
+      }
+      lifecycle.push(request.operation)
+      return request.operation === 'create' ? Response.json({externalId}) : new Response(null, {status:204})
+    }
+    const connector = createHttpPilotTicketConnector({endpoint:'https://partner.example/jobs', token:'test', fetch:send})
+    const worker = () => createPilotTicketBridge({store:s,directory,mode:'external',connector})
+    let bridge = worker()
+    await bridge.sync()
+    async function estimate(minutes: number) {
+      const actor = {kind:'agent', component:'proactive'} as const
+      const [event] = await s.engine.submit([{actor,payload:{type:'facts.asserted',caseId,source:'lookup',assertions:[{
+        key:'pilot.workload.estimate.' + ticketId, provenance:'system', at:isoTime(new Date(now)),
+        value: JSON.stringify({eta:new Date(now + minutes * 60_000).toISOString(),blocked:null,confidence:'low',team:'maintenance',memberId:null}),
+      }]}}])
+      return event
+    }
+    const rejected = (id: string) => s.engine.eventsOfCase(caseId).flatMap(e =>
+      e.causedBy === id && e.payload.type === 'facts.asserted' ? e.payload.assertions.filter(f => f.key === 'pilot.workload.planning-rejected.' + ticketId) : [])
+    const updates = (id: string) => s.engine.eventsOfCase(caseId).filter(e =>
+      e.causedBy === id && e.payload.type === 'ticket.external_synced' && e.payload.operation === 'update')
+
+    await estimate(55)
+    const pending = await estimate(75)
+    await bridge.sync()
+    expect(planning).toEqual([{ revision: pending.seq, key: expect.stringMatching(/^[a-f0-9]{64}$/) }])
+    expect(updates(pending.id)).toHaveLength(0)
+    expect(rejected(pending.id).map(f => f.value)).toEqual(failureStatus === 422 ? [422] : [])
+    const [priority] = await s.engine.submit([{actor:{kind:'system',component:'test'},payload:{
+      type:'ticket.updated', ticketId, changes:{priority:'high'}, reason:'Urgency changed',
+    }}])
+    await bridge.sync()
+    expect(updates(priority.id)).toHaveLength(1)
+    expect(planning).toHaveLength(1)
+    expect(lifecycle).toEqual(['create','update'])
+
+    now += 31_000
+    if (failureStatus === 422) {
+      bridge = worker()
+      await bridge.sync()
+      expect(planning).toHaveLength(1)
+      expect(rejected(pending.id)).toHaveLength(1)
+    } else {
+      await bridge.sync()
+      expect(planning).toHaveLength(2)
+      expect(planning[1]).toEqual(planning[0])
+    }
+    await estimate(35)
+    const latest = await estimate(44)
+    planningStatus = 204
+    await bridge.sync()
+    expect(planning.at(-1)).toEqual({revision:latest.seq, key:expect.stringMatching(/^[a-f0-9]{64}$/)})
+    expect(planning.at(-1)?.key).not.toBe(planning[0].key)
+    expect(planning.map(p => p.revision)).toEqual(failureStatus === 422 ? [pending.seq,latest.seq] : [pending.seq,pending.seq,latest.seq])
+    expect(updates(latest.id)).toHaveLength(1)
+    const acknowledged = [...planning]
+    bridge = worker()
+    await bridge.sync()
+    expect(planning).toEqual(acknowledged)
+
+    planningStatus = failureStatus
+    const failing = await estimate(30)
+    await bridge.sync()
+    expect(planning.at(-1)?.revision).toBe(failing.seq)
+    const attempts = planning.length
+    await s.engine.submit([{actor:{kind:'system',component:'test'},payload:{type:'ticket.closed', ticketId, reason:'cancelled'}}])
+    await bridge.sync()
+    await bridge.sync()
+    expect(lifecycle).toEqual(['create','update','close'])
+    expect(planning).toHaveLength(attempts)
+    expect(s.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'ticket.external_synced' && e.payload.operation === 'close')).toHaveLength(1)
+  })
+
   it('uses only the configured HTTPS integration, supplies an idempotency header, and conceals server errors', async () => {
     const send = vi.fn<typeof fetch>(async () => Response.json({ externalId:'PARTNER-7' }))
     const connector = createHttpPilotTicketConnector({ endpoint:'https://partner.example/dispatch', token:'private-token', fetch:send })

@@ -152,6 +152,11 @@ if (!existsSync(marker)) {
     for (const [i, duration] of [36, 49, 40, 52, 42, 39].entries()) {
       at = start - (7 - i) * 86400_000
       const j = await job(i % 3, i < 4 ? 'tap' : 'hot_water', 'normal')
+      at += 12 * minute
+      const actor = { kind: 'contractor', contractorId: tech.id } as const
+      await store.engine.submit([
+        { actor, payload: { type: 'ticket.accepted', ticketId: j.ticketId, contractorId: tech.id } },
+      ])
       await ops.apply(staffId, {
         kind: 'assign',
         itemId: j.ticketId,
@@ -159,11 +164,6 @@ if (!existsSync(marker)) {
         memberId: tech.id,
         requestId: crypto.randomUUID(),
       })
-      at += 12 * minute
-      const actor = { kind: 'contractor', contractorId: tech.id } as const
-      await store.engine.submit([
-        { actor, payload: { type: 'ticket.accepted', ticketId: j.ticketId, contractorId: tech.id } },
-      ])
       at += duration * minute
       await store.engine.submit([
         {
@@ -193,6 +193,7 @@ if (!existsSync(marker)) {
     }
     at = start
     await ops.syncIncidents()
+    await store.engine.submit([{actor:{kind:'contractor',contractorId:tech.id},payload:{type:'ticket.accepted',ticketId:open.ticketId,contractorId:tech.id}}])
     await ops.apply(staffId, {
       kind: 'assign',
       requestId: crypto.randomUUID(),

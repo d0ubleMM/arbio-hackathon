@@ -117,7 +117,7 @@ export function reviewedRepairEvents(store: PilotStore, world: WorldState, input
   const ticket = world.tickets[ticketId], c = world.cases[caseId]
   const shared = Boolean(ticket && ticket.caseIds.length > 1)
   if (!ticket || !c || ['closed','declined'].includes(ticket.status) || ticket.mergedInto ||
-      (shared ? input.groupKey !== repairGroupKey(ticket.caseIds) || !approvedShared(ticket,world,store) : Boolean(input.groupKey)) ||
+      (shared ? input.groupKey !== repairGroupKey(ticket.caseIds) || !approvedShared(ticket,world,store) : ticket.scope.level === 'building' || Boolean(input.groupKey)) ||
       ticket.caseIds[0] !== caseId || !c.ticketIds.includes(ticketId) ||
       ticket.scope.buildingId !== c.buildingId || ('unitId' in ticket.scope && ticket.scope.unitId !== c.unitId) ||
       ('reservationId' in ticket.scope && ticket.scope.reservationId !== c.reservationId) ||

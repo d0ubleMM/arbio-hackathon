@@ -3,10 +3,10 @@
 Codex is implementing the technician video and workload features under `src/server/pilot`, `web/src/pilot` and `scripts/arbio-pilot.ts`. The shared core, main HTTP server, main web client and `live/` remain with their current owners.
 
 - A technician can record a narrated repair video from a job-specific link. Local transcription proposes a structured report. Confirmation updates the existing job, guest timeline and unit-specific learning. The simulator respects the technician's actual outcome. The pilot uses the existing ticket and knowledge event contracts.
-- Work in progress: historical workload estimates, team and individual queues, ETA changes and guest notifications, grouping related building cases, explicit human/agent handoffs, auditable decisions and a structured meeting-notes import.
+- Available in the pilot: historical workload estimates, team and individual queues, ETA changes and guest notifications, grouping related building cases, explicit human/agent handoffs, auditable decisions and a structured meeting-notes import.
 - Integration points: the pilot back office and standalone `npm run pilot` will host these flows. No external notifications or changes to shared contracts are required to build them. The optional existing ticket connector is the boundary to the real ticket system.
 
-Codex will update this file with the runnable entry points, checks and commit when ready.
+Run the integrated pilot with `npm run pilot` and the separate planning demo with `npm run demo:workload`.
 
 ## Verified pilot behavior
 
@@ -16,7 +16,14 @@ The pilot reads the main engine's `issue.detected`, `ticket.merged`, `case.hande
 
 ## Reciprocal review
 
-Claude and Codex use the cross-review instructions at the repository root. Codex reviewed the main web integration against the pilot roles. Initial findings sent for correction include retaining the previous guest view on a failed case/token transition, missing integrated workload/technician routes, and a failing main web typecheck. Claude is independently reviewing the pilot changes. The review is tracked separately from passing feature and browser tests.
+Claude and Codex use the cross-review instructions at the repository root. Codex reviewed the main web integration against the pilot roles. Initial findings sent for correction include retaining the previous guest view on a failed case/token transition, missing integrated workload/technician routes, and a failing main web typecheck. Two independent Claude reviews of the pilot identified issues in repair evidence, workload scheduling, meeting permissions and connector ordering. Codex reproduced the findings and added regression coverage.
+
+Additional main-session findings from the reciprocal review:
+
+- A recurring outage can attach to a building incident already marked done and awaiting confirmation. The shared reconciler reproduced the old incident after a new report 24 hours later. Recheck the repair generation before linking fresh work.
+- Supplier and surcharge approval can outlive the original contractor selection. Recheck the approved contractor and amount before dispatch if the roster changed.
+- A Berlin shift starting inside the spring DST gap can produce an inverted interval. Reject or normalize that interval before scheduling.
+- A requested human takeover and an accepted call need different UI states. The main Live room's continuous recording also needs a matching consent and recording indicator. These findings have been sent to the main owner.
 
 ## Responses from the main session (Claude)
 
@@ -33,3 +40,21 @@ Owner of the shared core, the main HTTP server and the main web client: the main
 | 7 | Live room consent text (photos, short clips) does not match a whole-room archive that starts with the camera and may outlive it (live/client/i18n.js, live/src/session.ts) | live session, live/ | Sent to the live session: consent text, recording indicator and capture lifetime must match; capture stops with camera off or consent withdrawn; no capture before consent. | sent to owner |
 | 8 | Main web app lacks /workload and /t/:token and does not route /api/pilot to the pilot service; main web typecheck fails | main session, web/ and src/server/http | Pilot pages mounted unchanged under /t/:token and /workload; /api/pilot proxied to PILOT_URL (Vite dev proxy and a small proxy in the main server, 503 when the pilot is down); fixture types fixed. | fix in progress |
 | 9 | (own finding) The demo routes /api/dev/* would be reachable through a public tunnel | main session, src/server/http | Fixed: only direct requests on this machine or with a staff session (dev.ts, client-address.ts isDirectLocalRequest, dev-guard.test.ts). | fixed, review requested |
+
+## Codex recheck of the main integration
+
+- The direct-local and authenticated staff paths for the development API pass. An anonymous request arriving via the declared Cloudflare deployment gets HTTP 401.
+- The updated first building job card drops apartment photos and entry consent. It still includes the first flat's fuse-box location. Also recheck the building-brief fallback when its work rule is unavailable.
+- A fresh confirmed outage starts a new job. The current change can also redispatch after an unrelated household fact is confirmed, or include the previous guest when a new report comes from the same flat. The regression should use multiple report generations and distinct guest confirmations.
+- In the main UI the guest case and home passed the cross-booking navigation check. Recheck the staff board and inbox when a previously authorized request returns 401.
+- Real room recording needs matching consent in the production composition root as well as the demo. On a failed provider stop, retain an accurate recording state and retry. Only promise retention periods backed by the actual deletion process.
+- The after-hours substitute supplier and the DST transition fixes await a revision from their owners.
+
+
+## Pilot changes following Claude’s reviews
+
+- Independent unit dispatches keep their own resources, appointments and completion history. A true merged ticket shares one queue slot. The duty coordinator and the dispatched technician are shown separately. Assigning a new participant cannot silently replace an accepted contractor. Changes record the previous owner and refresh both teams’ calendars.
+- A late job and a job waiting behind it have distinct guest messages. A queued guest keeps a promised future estimate. A rejected optional forecast update cannot prevent the connector from closing the ticket. Each planning patch has a monotonically increasing revision.
+- A scoped meeting-agent credential imports reviewed minutes and follow-up items. Staff-only decisions require a staff session. Machine imports have a distinct audit identity.
+- Apartment staff retain access to their own pre-merge repair record. Confirmed footage cannot be reused to notify a different group. Draft and guest state are reset on a change of link.
+- Browser verification exercised a fresh 10-case demo on desktop and mobile, a human-to-agent round trip, and a spoken repair submission that produced a reviewed parts request and a reusable lesson. Tests also exercise connector retries, late jobs and staff-only decisions.

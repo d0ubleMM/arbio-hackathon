@@ -13,7 +13,7 @@ import { buildPilotJobCard, routing } from './ticket-card'
 import { createGuestProgress, visitTimeFormat } from './guest-progress'
 import { createPilotAppointments, offeredWindows } from './appointments'
 import { guestAvailability } from './appointment-times'
-import { opaqueExternalId, type PilotTicketConnector, type PilotTicketPatch } from './ticket-connector'
+import { PilotConnectorResponseError, opaqueExternalId, type PilotTicketConnector, type PilotTicketPatch } from './ticket-connector'
 import type { PilotStore } from './store'
 export { createHttpPilotTicketConnector, type PilotTicketConnector } from './ticket-connector'
 
@@ -103,7 +103,7 @@ function changedCard(changes: TicketUpdated['changes']): PilotTicketPatch {
 
 // Only vocabulary and roster identifiers produced by the planning worker may cross the connector.
 const planFields = z.strictObject({
-  eta:z.iso.datetime().nullable(),blocked:z.enum(['part','access','follow_up','guest_confirmation','capacity','overdue']).nullable(),
+  eta:z.iso.datetime().nullable(),blocked:z.enum(['part','access','follow_up','guest_confirmation','capacity','overdue','waiting_on_prior_job','external_approval']).nullable(),
   confidence:z.enum(['low','medium','high']),team:z.enum(['maintenance','cleaning','local_ops','guest_comms','guest_experience','central_ops','finance']),
   memberId:z.string().regex(/^[A-Za-z0-9_.:-]{1,150}$/).nullable(),
 })
@@ -114,7 +114,7 @@ function planningPatch(e: EventEnvelope,t: TicketState): PilotTicketPatch['plann
   if(typeof field?.value!=='string') return
   try {
     const v=planFields.parse(JSON.parse(field.value))
-    return {estimatedCompletionAt:v.eta,confidence:v.confidence,waitingFor:v.blocked,responsibleTeam:v.team,responsibleMember:v.memberId}
+    return {revision:e.seq,estimatedCompletionAt:v.eta,confidence:v.confidence,waitingFor:v.blocked,responsibleTeam:v.team,responsibleMember:v.memberId}
   } catch { return }
 }
 
@@ -328,15 +328,13 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
       const p = e.payload
       const merged = p.type === 'ticket.merged' && p.mergedTicketIds.includes(t.id)
       const expanded = shared && p.type === 'ticket.merged' && p.survivorTicketId === t.id
-      const planning = planningPatch(e,t)
       const reviewed = isReviewedRepair(e) && e.payload.ticketId === t.id
-      if (!merged && !expanded && !reviewed && !planning && (!('ticketId' in p) || p.ticketId !== t.id || !['ticket.updated', 'ticket.closed', 'ticket.reopened'].includes(p.type))) continue
+      if (!merged && !expanded && !reviewed && (!('ticketId' in p) || p.ticketId !== t.id || !['ticket.updated', 'ticket.closed', 'ticket.reopened'].includes(p.type))) continue
       if (ledger.some(receipt => receipt.causedBy === e.id && receipt.payload.type === 'ticket.external_synced' && receipt.payload.system === system)) continue
       const op = p.type === 'ticket.closed' || merged ? 'close' : 'update'
       const updateKey = command(t, e.id)
       if (mode === 'external') {
-        if (planning) await connector!.update(externalId,{planning},updateKey)
-        else if (expanded) await connector!.update(externalId, { ...buildingCard(t), unitId:null }, updateKey)
+        if (expanded) await connector!.update(externalId, { ...buildingCard(t), unitId:null }, updateKey)
         else if (merged) await connector!.close(externalId, 'merged', updateKey)
         else if (p.type === 'ticket.closed') await connector!.close(externalId, p.reason, updateKey)
         else if (p.type === 'ticket.work_reported') await connector!.update(externalId, { status: TICKET_STATUS_AFTER_REPORT[p.outcome] }, updateKey)
@@ -380,6 +378,35 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     }
   }
 
+  // A receiver may not implement optional planning metadata. Deliver lifecycle commands independently
+  // and coalesce forecasts to the newest snapshot so an obsolete estimate never delays a job closure.
+  const planningRetry = new Map<TicketId,{eventId:EventId;after:number}>()
+  async function syncPlanning(t:TicketState) {
+    if (mode!=='external' || !t.externalId || t.mergedInto || t.status==='closed') { planningRetry.delete(t.id); return }
+    const ledger=store.engine.eventsOfCase(t.caseIds[0])
+    const estimate=ledger.findLast(e=>planningPatch(e,t)!==undefined)
+    if (!estimate || !ledger.some(e=>e.payload.type==='ticket.external_synced' && e.payload.operation==='create' && e.payload.ticketId===t.id && e.payload.system===system)) return
+    const rejectedKey='pilot.workload.planning-rejected.'+t.id
+    const refused=ledger.some(e=>e.actor.kind==='system' && e.actor.component===system && e.causedBy===estimate.id && e.payload.type==='facts.asserted' && e.payload.assertions.some(f=>f.key===rejectedKey))
+    if (refused || ledger.some(e=>e.causedBy===estimate.id && e.payload.type==='ticket.external_synced' && e.payload.system===system)) return
+    const retry=planningRetry.get(t.id), now=store.clock.now()
+    if(retry?.eventId===estimate.id && retry.after>now.getTime()) return
+    const patch=planningPatch(estimate,t)!, ext=t.externalId, cmd=command(t,estimate.id)
+    try {
+      await connector!.update(ext,{planning:patch},cmd)
+      await store.transact(()=>[synced(t,ext,'update',estimate.id)],cmd.idempotencyKey)
+      planningRetry.delete(t.id)
+    } catch(error) {
+      if(error instanceof PilotConnectorResponseError && [400,405,415,422].includes(error.status)){
+        await store.transact(()=>[{actor,causedBy:estimate.id,payload:{type:'facts.asserted',caseId:t.caseIds[0],source:'lookup',
+          assertions:[{key:rejectedKey,value:error.status,at:isoTime(now),provenance:'system'}]}}],cmd.idempotencyKey+'/rejected')
+        planningRetry.delete(t.id)
+      } else {
+        planningRetry.set(t.id,{eventId:estimate.id,after:now.getTime()+30_000})
+      }
+    }
+  }
+
   let running: Promise<void> | undefined
   let wakeAgain = false
   async function tick() {
@@ -388,6 +415,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     for (const t of Object.values(world.tickets)) {
       try { await syncTicket(t, world) } catch { failed.push(t.id) }
     }
+    if (mode==='external') for (const t of Object.values(store.engine.world().tickets)) await syncPlanning(t)
     await publishDueGuestProgress(world)
     if (failed.length) throw new Error('External ticket synchronization needs retry')
   }

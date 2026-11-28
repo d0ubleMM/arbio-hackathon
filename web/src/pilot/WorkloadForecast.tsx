@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { categoryNames, labelText, type WorkData } from './workload-api'
+import { categoryNames, labelText, ownerLabel, type WorkData } from './workload-api'
 import { displayEta, word, type Text } from './api'
 
 export interface ForecastJob {
@@ -10,6 +10,7 @@ export interface ForecastJob {
   caseIds: string[]
   team: string
   memberId: string | null
+  coordination?: { team: string; memberId: string | null }
   category: string
   priority: string
   status: string
@@ -30,7 +31,16 @@ export interface ForecastJob {
   sampleCount: number
   basis: 'similar' | 'category' | 'team' | 'default' | 'provided' | 'cycle'
   confidence: 'low' | 'medium' | 'high'
-  blocked: 'part' | 'access' | 'follow_up' | 'guest_confirmation' | 'capacity' | 'overdue' | null
+  blocked:
+    | 'part'
+    | 'access'
+    | 'follow_up'
+    | 'guest_confirmation'
+    | 'capacity'
+    | 'overdue'
+    | 'waiting_on_prior_job'
+    | 'external_approval'
+    | null
 }
 export interface Resource {
   id: string
@@ -100,8 +110,15 @@ export function etaLabel(job: ForecastJob, t: Text) {
       return t('Bestätigung ausstehend', 'Awaiting confirmation')
     case 'overdue':
       return t('Rückmeldung überfällig', 'Update overdue')
+    case 'waiting_on_prior_job':
+      return t(
+        'Der vorherige Einsatz dauert länger. Das Team schätzt den Abschluss neu.',
+        'The previous visit is running late. The team is updating the estimated finish.',
+      )
     case 'capacity':
       return t('Keine freie Kapazität', 'No available capacity')
+    case 'external_approval':
+      return t('Externe Beauftragung ausstehend', 'Awaiting external assignment')
     default:
       return t('Zeit noch offen', 'Time unknown')
   }
@@ -129,11 +146,18 @@ export function JobEstimate({ job, forecast, t }: { job: ForecastJob; forecast: 
     <div className="pl-work-estimate">
       <div className="pl-item-head">
         <strong>
+          {job.coordination && t('Einsatzteam · ', 'Field crew · ')}
           {word(job.team, t)}
           {member ? ' · ' + member.label : ''}
         </strong>
         <span className="pl-source">{word(job.status, t)}</span>
       </div>
+      {job.coordination && (
+        <p className="pl-source">
+          {t('Koordination', 'Coordinator')} ·{' '}
+          {ownerLabel({ team: job.coordination.team, memberId: job.coordination.memberId ?? undefined }, forecast, t)}
+        </p>
+      )}
       <dl className="pl-work-facts">
         <div>
           <dt>{t('Geschätzter Abschluss', 'Estimated finish')}</dt>

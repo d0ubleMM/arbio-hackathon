@@ -6,12 +6,14 @@ import {
   minuteNames,
   operationsUrl,
   taskNames,
+  workOrderLabel,
   type Decision,
   type Minute,
   type Owner,
   type TaskKind,
   type WorkData,
 } from './workload-api'
+import type { ForecastJob } from './WorkloadForecast'
 
 type Mode = 'assign' | 'decide' | 'task' | 'meeting'
 interface Props {
@@ -22,7 +24,7 @@ interface Props {
   done: () => void
   itemId?: string
   caseId?: string
-  ticketId?: string
+  jobs?: ForecastJob[]
   owner?: Owner
 }
 const teamKeys = [
@@ -95,9 +97,12 @@ function taskSelect(value: TaskKind, onChange: (kind: TaskKind) => void, t: Text
     </label>
   )
 }
-export function WorkloadAction({ mode, data, t, close, done, itemId, caseId, ticketId, owner }: Props) {
+export function WorkloadAction({ mode, data, t, close, done, itemId, caseId, jobs = [], owner }: Props) {
   const baseOwner: Owner = { team: owner?.team ?? 'local_ops', memberId: owner?.memberId }
   const [target, setTarget] = useState<Owner>(baseOwner)
+  const tickets = jobs.filter((job) => job.kind === 'ticket')
+  const [choice, setChoice] = useState('')
+  const ticketId = tickets.length === 1 ? tickets[0].ticketId : choice || undefined
   const [decision, setDecision] = useState<Decision>('approve')
   const [task, setTask] = useState<TaskKind>('follow_up')
   const [due, setDue] = useState('')
@@ -175,6 +180,25 @@ export function WorkloadAction({ mode, data, t, close, done, itemId, caseId, tic
           </label>
         )}
         {mode === 'task' && taskSelect(task, setTask, t)}
+        {mode === 'task' && tickets.length > 1 && (
+          <label>
+            {t('Zugehöriger Auftrag', 'Related work order')}
+            <select required value={choice} onChange={(event) => setChoice(event.target.value)}>
+              <option value="">{t('Auftrag auswählen', 'Choose a work order')}</option>
+              {tickets.map((job) => (
+                <option key={job.ticketId} value={job.ticketId}>{workOrderLabel(job, data, t)}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {mode === 'assign' && tickets.length > 0 && (
+          <p className="pl-muted">
+            {t(
+              'Hier änderst du die Zuständigkeit im Team. Für den Wechsel einer bereits eingeteilten Fachkraft ist die Disposition zuständig.',
+              'This changes who coordinates the work. Contact dispatch to change a technician already assigned to a visit.',
+            )}
+          </p>
+        )}
         {(mode === 'assign' || mode === 'task') && (
           <OwnerFields
             data={data}

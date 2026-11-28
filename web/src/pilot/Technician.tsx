@@ -18,6 +18,11 @@ import {
 
 function mediaError(error: unknown, t: Text) {
   if (!(error instanceof HttpError)) return
+  if (error.status === 409 && error.code === 'recording_already_used')
+    return t(
+      'Dieses Video wurde bereits für einen Bericht bestätigt. Nimm für diesen Auftrag ein neues Video auf oder wähle eine andere Aufnahme.',
+      'This video was already used in a confirmed report. Record a new video for this job or choose a different clip.',
+    )
   if ([400, 413, 415, 422].includes(error.status))
     return t(
       'Das Video konnte nicht verarbeitet werden. Wähle ein MP4- oder WebM-Video bis 30 Sekunden und 16 MB.',
@@ -170,7 +175,7 @@ function Review({
   )
 }
 
-export function TechnicianView({
+function ScopedTechnicianView({
   token,
   language,
   t,
@@ -337,4 +342,8 @@ export function TechnicianView({
       )}
     </main>
   )
+}
+
+export function TechnicianView(props: Parameters<typeof ScopedTechnicianView>[0]) {
+  return <ScopedTechnicianView key={props.token} {...props} />
 }
