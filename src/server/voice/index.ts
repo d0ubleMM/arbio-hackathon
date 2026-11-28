@@ -22,7 +22,7 @@ type ReplyDeps = Pick<HttpDeps, 'logger' | 'rateLimiter'> & {
 
 /** Only a message already delivered to this guest can be selected for synthesis. */
 export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getView: (id: CaseId) => {
-  handledBy: string; language: string; messages: readonly Reply[]
+  handledBy: string; handedToMain?: boolean; language: string; messages: readonly Reply[]
 }, request?: typeof fetch) {
   const app = new Hono()
   const cache = createReplyCache()
@@ -42,7 +42,7 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
       if (cs?.reservationId !== reservationId) return 404
       const view = getView(caseId)
       const call = callLifecycle(deps.engine.eventsOfCase(caseId))
-      if (view.handledBy === 'team' || cs.status === 'handed_over' || call.phase !== 'assistant') return 409
+      if (view.handedToMain || view.handledBy === 'team' || cs.status === 'handed_over' || call.phase !== 'assistant') return 409
       const message = view.messages.find(m => m.id === c.req.param('messageId') && m.from === 'assistant')
       return message?.text.trim() ? {id:message.id, text:message.text, language:view.language, phaseRevision:call.phaseRevision} : 404
     }

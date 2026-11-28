@@ -245,7 +245,13 @@ test.each([false,true])('stored views survive an ownership outage and sensitive 
     const c='/api/pilot/cases/'+invitation.caseId
     const guest='/api/pilot/g/'+new URL(invitation.guestUrl).pathname.split('/').at(-2)+'/cases/'+invitation.caseId
     expect((await post(guest+'/call/turn',{key:randomUUID(),text:'The sheets and bed linen are dirty.'})).status).toBe(200)
-    const before=await (await app.request(origin+guest+'/pilot')).json() as {messages:unknown[];plan?:unknown}
+    const mediaId = store.ids.next('media')
+    const caseId = asId<CaseId>(invitation.caseId)
+    await store.transact(world => [{actor:{kind:'guest',reservationId:world.cases[caseId].reservationId},
+      payload:{type:'guest.media_received',caseId,mediaId,kind:'photo',origin:'guest',mime:'image/jpeg',
+        bytes:100,sha256:'0'.repeat(64),capturedLive:false}}])
+    const before=await (await app.request(origin+guest+'/pilot')).json() as {messages:unknown[];plan?:unknown;attachments:{id:string}[]}
+    expect(before.attachments.map(a=>a.id)).toEqual([mediaId])
     expect(before.plan).toBeTruthy()
     const beforeSeq=store.engine.world().seq
     online=false
@@ -254,7 +260,7 @@ test.each([false,true])('stored views survive an ownership outage and sensitive 
     expect(await deskOffline.json()).toMatchObject({ownershipUnavailable:true,cases:[{id:invitation.caseId}]})
     expect(await detail.json()).toMatchObject({ownershipUnavailable:true,jobs:[],transcript:expect.any(Array)})
     const dto=await status.json() as {plan?:unknown}
-    expect(dto).toMatchObject({ownershipUnavailable:true,tasks:[],speechAvailable:false,entryConsents:[],appointments:[],canConfirmResolution:false,messages:before.messages})
+    expect(dto).toMatchObject({ownershipUnavailable:true,tasks:[],attachments:[],speechAvailable:false,entryConsents:[],appointments:[],canConfirmResolution:false,messages:before.messages})
     expect(dto.plan).toBeUndefined()
     expect(await work.json()).toMatchObject({ownershipUnavailable:true})
     expect((await post(guest+'/call/turn',{key:randomUUID(),text:'New message'})).status).toBe(503)
@@ -268,6 +274,7 @@ test.each([false,true])('stored views survive an ownership outage and sensitive 
     expect((await (await app.request(origin+guest+'/pilot')).json() as {plan?:unknown}).plan).toBeTruthy()
     owner=main
     const archived=await (await getStaff(c)).json() as {mainCaseId:string;mainCaseUrl?:string}
+    expect(await (await app.request(origin+guest+'/pilot')).json()).toMatchObject({handedToMain:true,attachments:[],tasks:[],speechAvailable:false})
     expect(archived.mainCaseId).toBe(main)
     expect(archived.mainCaseUrl).toBe(integrated ? mainOrigin+'/staff/case/main%2Ffollow-up' : undefined)
   }finally{store.close();rmSync(dir,{recursive:true,force:true})}
@@ -285,4 +292,37 @@ test('global SQLite outages use one failed probe across bookings until the short
     clock.mockReturnValue(now+1100)
     expect(get(r)).toBe(false)
   }finally{clock.mockRestore();main?.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+
+test.each(['ownership lookup', 'case operation'] as const)('withholds the guest case view when access ends during the %s', async stage => {
+  const dir = mkdtempSync(join(tmpdir(), 'pilot-guest-view-')), store = openPilotStore(':memory:')
+  const origin = 'http://127.0.0.1:8801'
+  try {
+    const { app, mainYield } = createPilotApp({store, origin, mediaDir:dir, passcode:randomUUID()})
+    const reservationId = asId<ReservationId>('local-stay')
+    const caseId = await store.openCase({reservationId, unitId:asId('unit'), buildingId:asId('building'), language:'en'})
+    const {token} = store.tokens.issueGuestToken(reservationId)
+    const base = origin + '/api/pilot/g/' + token + '/cases/' + caseId + '/pilot'
+    let response: Response
+    if (stage === 'ownership lookup') {
+      const refresh = mainYield.refresh.bind(mainYield)
+      vi.spyOn(mainYield, 'refresh').mockImplementationOnce(async (...args) => {
+        await refresh(...args)
+        store.tokens.revokeGuestToken(token)
+      })
+      response = await app.request(base)
+    } else {
+      const transact = store.transact.bind(store)
+      vi.spyOn(store, 'transact').mockImplementationOnce(async (...args) => {
+        const result = await transact(...args)
+        store.tokens.revokeGuestToken(token)
+        return result
+      })
+      response = await app.request(base + '/resume', {method:'POST', headers:{origin}})
+    }
+    expect(response.status).toBe(401)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    expect(await response.text()).toBe('')
+  } finally { store.close(); rmSync(dir, {recursive:true, force:true}) }
 })

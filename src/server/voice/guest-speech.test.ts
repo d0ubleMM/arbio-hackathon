@@ -235,13 +235,14 @@ test('a guest grant revoked during local transcription cannot add a call turn', 
   expect(f.engine.world().seq).toBe(seq)
 })
 
-test.each(['expired','handover','changed reply'] as const)('a pending synthesized reply respects %s before returning audio', async change => {
+test.each(['expired','handover','main transfer','changed reply'] as const)('a pending synthesized reply respects %s before returning audio', async change => {
   const f = fixture(), started = deferred(), rendered = deferred<Response>()
   f.upstream.mockImplementationOnce(async () => { started.resolve(); return rendered.promise })
   const pending = f.app.request(path)
   await started.promise
   if (change === 'expired') f.verify.mockReturnValue(false)
   else if (change === 'handover') f.getView.mockReturnValue({language:'de',handledBy:'team',messages:[f.reply]})
+  else if (change === 'main transfer') f.getView.mockImplementation(() => ({language:'de',handledBy:'assistant',handedToMain:true,messages:[f.reply]}))
   else f.reply.text = 'Neue Auskunft.'
   rendered.resolve(new Response(Uint8Array.of(7),{headers:{'content-type':'audio/ogg'}}))
   const result = await pending
