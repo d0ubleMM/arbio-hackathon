@@ -5,6 +5,7 @@ import { openCallMicrophone, type CallMicrophone } from './turnCapture'
 
 type Phase = 'assistant' | 'waiting' | 'staff'
 export interface VoiceHandoverProps {
+  compact?: boolean
   caseId: string
   token?: string
   language: string
@@ -97,11 +98,11 @@ export function VoiceHandover(props: VoiceHandoverProps) {
   const base = props.basePath ?? (role === 'staff'
     ? '/api/staff/cases/' + encodeURIComponent(props.caseId) + '/call'
     : '/api/g/' + encodeURIComponent(props.token!) + '/cases/' + encodeURIComponent(props.caseId) + '/call')
-  return <CallControls key={role + base} base={base} role={role} language={props.language} onPhaseChange={props.onPhaseChange} />
+  return <CallControls key={role + base} base={base} role={role} compact={props.compact} language={props.language} onPhaseChange={props.onPhaseChange} />
 }
 
-function CallControls({ base, role, language, onPhaseChange }: {
-  base: string; role: 'guest' | 'staff'; language: string; onPhaseChange?: VoiceHandoverProps['onPhaseChange']
+function CallControls({ base, role, compact, language, onPhaseChange }: {
+  base: string; role: 'guest' | 'staff'; compact?: boolean; language: string; onPhaseChange?: VoiceHandoverProps['onPhaseChange']
 }) {
   const t = language.toLowerCase().startsWith('de') ? strings.de : strings.en
   const [view, setView] = useState<CallView>()
@@ -400,10 +401,10 @@ function CallControls({ base, role, language, onPhaseChange }: {
       {peerState === 'connecting' && <span role="status">{t.connecting}</span>}
       {peerState === 'connected' && <span role="status">{t.connected}</span>}
       {peerState && ['closed', 'disconnected', 'failed'].includes(peerState) && <span role="status">{t.offline} {peerState !== 'disconnected' && <button type="button" onClick={() => setPeerAttempt(value => value + 1)}>{t.retryAudio}</button>}</span>}
-      <form onSubmit={e => sendText(e)}>
+      {!(compact && role === 'guest') && <form onSubmit={e => sendText(e)}>
         <label>{t.text}<textarea maxLength={2000} value={message} onChange={e => setMessage(e.target.value)} /></label>
         <button disabled={busy || count >= 6 || !message.trim()}>{t.send}</button>
-      </form>
+      </form>}
     </>}
     {role === 'staff' && !!view?.tasks?.length && <section><h3>{t.tasks}</h3><ul>
       {view.tasks.map(task => <li key={task.taskId}>{task.title} · {label(task.owner)} · {label(task.status)}</li>)}

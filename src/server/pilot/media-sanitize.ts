@@ -14,6 +14,67 @@ export class MediaPreparationError extends Error {
   constructor(readonly status: 408 | 413 | 415 | 503) { super('Media preparation failed') }
 }
 
+// EXIF orientation is a single inline SHORT in the primary TIFF directory.
+// Offsets are relative to this metadata block, never to the surrounding photo.
+function tiffOrientation(block: Buffer): number | undefined {
+  if (block.subarray(0, 6).equals(Buffer.from('Exif\0\0'))) block = block.subarray(6)
+  if (block.length < 8) return
+  const magic = block.readUInt32BE(0)
+  if (magic !== 0x49492a00 && magic !== 0x4d4d002a) return
+  const little = magic === 0x49492a00
+  const short = (at: number) => little ? block.readUInt16LE(at) : block.readUInt16BE(at)
+  const long = (at: number) => little ? block.readUInt32LE(at) : block.readUInt32BE(at)
+  const ifd = long(4)
+  if (ifd < 8 || ifd + 2 > block.length) return
+  const end = ifd + 2 + short(ifd) * 12
+  if (end > block.length) return
+  for (let at = ifd + 2; at < end; at += 12) {
+    if (short(at) === 0x0112 && short(at + 2) === 3 && long(at + 4) === 1) {
+      const value = short(at + 8)
+      if (value >= 1 && value <= 8) return value
+    }
+  }
+}
+
+function photoOrientation(bytes: Buffer, mime: string): number | undefined {
+  if (mime === 'image/jpeg') {
+    if (bytes.length < 2 || bytes.readUInt16BE(0) !== 0xffd8) return
+    let at = 2
+    while (at < bytes.length && bytes[at] === 0xff) {
+      while (at < bytes.length && bytes[at] === 0xff) at++
+      const marker = bytes[at++]
+      if (marker === 0xda || marker === 0xd9 || at + 2 > bytes.length) return
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
+      const length = bytes.readUInt16BE(at)
+      if (length < 2 || at + length > bytes.length) return
+      if (marker === 0xe1 && bytes.toString('latin1', at + 2, at + 8) === 'Exif\0\0' && length >= 8) {
+        const value = tiffOrientation(bytes.subarray(at + 8, at + length))
+        if (value) return value
+      }
+      at += length
+    }
+    return
+  }
+  const png = mime === 'image/png'
+  if (!png && (mime !== 'image/webp' || bytes.length < 12 || bytes.toString('ascii', 8, 12) !== 'WEBP')) return
+  const limit = png ? bytes.length : Math.min(bytes.length, bytes.readUInt32LE(4) + 8)
+  for (let at = png ? 8 : 12; at + 8 <= limit;) {
+    const length = png ? bytes.readUInt32BE(at) : bytes.readUInt32LE(at + 4)
+    const end = at + 8 + length
+    const next = end + (png ? 4 : length % 2) // PNG CRC or RIFF padding
+    if (next > limit) return
+    const tag = png ? at + 4 : at
+    if (bytes.toString('latin1', tag, tag + 4) === (png ? 'eXIf' : 'EXIF')) {
+      const value = tiffOrientation(bytes.subarray(at + 8, end))
+      if (value) return value
+    }
+    at = next
+  }
+}
+
+const orientationFilters = ['', '', 'hflip', 'hflip,vflip', 'vflip', 'transpose=cclock_flip',
+  'transpose=clock', 'transpose=clock_flip', 'transpose=cclock']
+
 /** Rebuild from decoded picture/sound only. Copying compressed packets could carry EXIF or camera side data. */
 export async function sanitizePilotMedia(bytes: Buffer, mime: string, signal: AbortSignal): Promise<Buffer> {
   if (!Object.hasOwn(formats, mime)) throw new MediaPreparationError(415)
@@ -21,13 +82,16 @@ export async function sanitizePilotMedia(bytes: Buffer, mime: string, signal: Ab
   const [demuxer, encoder] = formats[mime as keyof typeof formats]
   const mp4 = mime === 'video/mp4', video = mime.startsWith('video/')
   const seek = mp4 && mp4IndexAtEnd(bytes)
+  // Still-image autorotation depends on the FFmpeg version and demuxer. Apply the tag exactly once.
+  const orientation = video ? '' : orientationFilters[photoOrientation(bytes, mime) ?? 1]
+  const filters = (scale?: string) => [orientation, scale, 'sidedata=mode=delete'].filter(Boolean).join(',')
   const args = [
     '-nostdin', '-loglevel', 'error', '-xerror', '-protocol_whitelist', seek ? 'cache,pipe' : 'pipe',
     '-f', demuxer, '-max_pixels', '50000000', '-threads', '2', ...(mp4 ? ['-enable_drefs', '0', '-use_absolute_path', '0'] : []),
-    ...(seek ? ['-read_ahead_limit', String(bytes.length)] : []), '-i', seek ? 'cache:pipe:0' : 'pipe:0',
+    ...(seek ? ['-read_ahead_limit', String(bytes.length)] : []), ...(video ? [] : ['-noautorotate']), '-i', seek ? 'cache:pipe:0' : 'pipe:0',
     '-map', '0:v:0', ...(video ? ['-map', '0:a:0?'] : []),
     '-map_metadata', '-1', '-map_metadata:s', '-1', '-map_chapters', '-1', '-sn', '-dn',
-    '-vf', 'sidedata=mode=delete', '-c:v', encoder, '-threads:v', '2', '-fflags', '+bitexact',
+    '-vf', filters(), '-c:v', encoder, '-threads:v', '2', '-fflags', '+bitexact',
   ]
   if (video) {
     args.push('-af', 'asidedata=mode=delete', '-ac', '2', '-b:a', '96k')
@@ -52,8 +116,8 @@ export async function sanitizePilotMedia(bytes: Buffer, mime: string, signal: Ab
     if (!result.overflow || signal.aborted) return result
     // A phone's original codec can compress better than the sanitized format. Only oversized output is resized.
     const smaller = [...options]
-    smaller[smaller.indexOf('-vf') + 1] = "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease" +
-      (video ? ':force_divisible_by=2' : '') + ',sidedata=mode=delete'
+    smaller[smaller.indexOf('-vf') + 1] = filters("scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease" +
+      (video ? ':force_divisible_by=2' : ''))
     if (video) {
       if (!mp4) smaller[smaller.indexOf('-b:v') + 1] = '2200k'
       smaller.push('-maxrate:v','2800k','-bufsize:v','1000k')

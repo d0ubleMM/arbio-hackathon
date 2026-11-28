@@ -3,6 +3,7 @@ import { VoiceHandover } from './VoiceHandover'
 import { CasePlayback, type CaseHandler, type PlaybackStatus, type VoiceMessage } from './playback'
 
 interface VoiceProps {
+  compact?: boolean
   token: string
   caseId: string
   caseApiBase?: string
@@ -36,7 +37,7 @@ function GuestCall(props: VoiceProps) {
   const [phase, setPhase] = useState<'assistant' | 'waiting' | 'staff'>('assistant')
   return <>
     <CaseControls {...props} handledBy={phase === 'assistant' ? props.handledBy : 'team'} />
-    <VoiceHandover caseId={props.caseId} token={props.token} language={props.language}
+    <VoiceHandover compact={props.compact} caseId={props.caseId} token={props.token} language={props.language}
       basePath={props.caseApiBase ? props.caseApiBase + '/call' : undefined} onPhaseChange={setPhase} />
   </>
 }

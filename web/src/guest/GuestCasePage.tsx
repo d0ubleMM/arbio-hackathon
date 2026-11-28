@@ -202,7 +202,7 @@ function VoiceSlot({ token, view, demo }: { token: string; view: GuestCaseView; 
   }
   return (
     <div className="g-voice">
-      <GuestVoicePlayback token={token} caseId={view.caseId} language={view.language} messages={messages} handledBy={view.handledBy} />
+      <GuestVoicePlayback compact token={token} caseId={view.caseId} language={view.language} messages={messages} handledBy={view.handledBy} />
     </div>
   )
 }

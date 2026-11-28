@@ -1,6 +1,6 @@
 import type { HttpBindings } from '@hono/node-server'
 import { loginKeyForProxy } from '../pilot/login-proxy-key'
-import { noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps } from '../pilot/login-transport'
+import { noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../pilot/login-transport'
 import type { Context, Hono } from 'hono'
 import { fail } from './respond'
 import type { AppEnv } from './types'
@@ -213,7 +213,8 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
       const attestation = pilotLoginAttestation(loginKeyForProxy(pilotOrigin), socket?.remoteAddress, publicHttps)
       headers.set('x-arbio-login-peer', attestation ?? 'unavailable')
     }
-    const cookie = pilotCookieHeader(c.req.raw.headers.get('cookie'))
+    const staffPath = pilotStaffCookieAllowed(incoming.pathname)
+    const cookie = staffPath ? pilotCookieHeader(c.req.raw.headers.get('cookie')) : undefined
     if (cookie) headers.set('cookie', cookie)
     const ownOrigins = [incoming.origin, ...(publicOrigin ? [publicOrigin] : [])]
     const origin = pilotOriginHeader(c.req.raw.headers.get('origin'), ownOrigins, pilotOrigin)
@@ -243,7 +244,7 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
       out.delete('content-encoding')
       out.delete('content-length')
     }
-    for (const value of upstream.headers.getSetCookie()) {
+    for (const value of staffPath ? upstream.headers.getSetCookie() : []) {
       const rewritten = browserSetCookie(value, publicHttps)
       if (rewritten) out.append('set-cookie', rewritten)
     }

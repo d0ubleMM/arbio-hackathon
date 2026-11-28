@@ -52,6 +52,9 @@ function fakePilot() {
       c.header('set-cookie', 'other=1; Path=/', { append: true })
       return c.json({ authenticated: true })
     }
+    if (url.pathname === '/api/t/cookie-fixture' || url.pathname === '/api/pilot/g/cookie-fixture/cases/one') {
+      c.header('set-cookie','arbio_staff=untrusted; Path=/; HttpOnly')
+    }
     if (url.pathname === '/api/pilot/away') return c.redirect(`${origin}/api/pilot/desk?x=1`, 302)
     return c.json({ pilot: true, path: url.pathname }, 200, { 'x-pilot': 'yes' })
   })
@@ -152,6 +155,19 @@ describe('pilot proxy', () => {
     const response = await h.app.fetch(request('GET', '/api/t/tech-token-1'))
     expect(response.status).toBe(200)
     expect(pilot.seen[0]).toMatchObject({ method: 'GET', path: '/api/t/tech-token-1', cookie: undefined })
+  })
+
+  it('isolates guest and technician bearer routes from browser staff cookies in both directions', async () => {
+    const h = harness()
+    const cookie = 'arbio_staff=main; '+PILOT_BROWSER_COOKIE+'=pilot-session'
+    for (const path of ['/api/pilot/g/cookie-fixture/cases/one','/api/t/cookie-fixture','/api/pilot/%67/another/cases/one']) {
+      const response = await h.app.fetch(request('GET',path,{cookie}))
+      expect(response.status).toBe(200)
+      expect(response.headers.getSetCookie()).toEqual([])
+      expect(pilot.seen.at(-1)?.cookie).toBeUndefined()
+    }
+    await h.app.fetch(request('GET','/api/pilot/cases/one/call',{cookie}))
+    expect(pilot.seen.at(-1)?.cookie).toBe('arbio_staff=pilot-session')
   })
 
   it('never sends the main staff cookie to the pilot, only the pilot session under the name the pilot reads', async () => {

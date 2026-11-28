@@ -2,13 +2,14 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { crc32 } from 'node:zlib'
+import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import { asId, type BuildingId, type ReservationId, type UnitId } from '../../core/contracts/ids'
 import { createFsMediaStore } from '../store/fs-media-store'
 import { createUploadValidator } from '../security/upload-validator'
 import { createPilotMediaRoutes } from './media'
+import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
 import { openPilotStore } from './store'
 
 const origin = 'https://pilot.example'
@@ -140,6 +141,46 @@ test.skipIf(!videoTools)('locally validates MP4 and narrated WebM, rejects audio
   expect((await f.upload(long,'video/mp4')).status).toBe(415)
 })
 
+function pngChunk(tag: string, payload: Buffer) {
+  const data = Buffer.concat([Buffer.from(tag), payload]), chunk = Buffer.alloc(data.length + 8)
+  chunk.writeUInt32BE(data.length-4); data.copy(chunk,4); chunk.writeUInt32BE(crc32(data),chunk.length-4)
+  return chunk
+}
+
+test.skipIf(!videoTools)('applies every EXIF orientation exactly once to asymmetric pixels and bounds TIFF offsets', async () => {
+  // Two grayscale rows (ABC, DEF). Exact pixel order distinguishes mirrored rotations from ordinary rotations.
+  const header = Buffer.from('00000003000000020800000000','hex')
+  const pixels = deflateSync(Buffer.from([0,65,66,67,0,68,69,70]))
+  async function decoded(tiff: Buffer) {
+    const png = Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'), pngChunk('IHDR',header),
+      pngChunk('eXIf',tiff), pngChunk('IDAT',pixels), pngChunk('IEND',Buffer.alloc(0))])
+    const clean = await sanitizePilotMedia(png,'image/png',new AbortController().signal)
+    expect(clean.includes(Buffer.from('eXIf'))).toBe(false)
+    const result = spawnSync('ffmpeg',['-v','error','-noautorotate','-i','pipe:0','-f','rawvideo','-pix_fmt','gray','pipe:1'],{input:clean})
+    expect(result.status).toBe(0)
+    return result.stdout.toString('ascii')
+  }
+  const little = Buffer.from('49492a0008000000010012010300010000000000000000000000','hex')
+  const big = Buffer.from('4d4d002a00000008000101120003000000010000000000000000','hex')
+  const expected = ['ABCDEF','CBAFED','FEDCBA','DEFABC','ADBECF','DAEBFC','FCEBDA','CFBEAD']
+  for (const [index, order] of expected.entries()) {
+    const tiff = Buffer.from(index % 2 ? big : little)
+    if (index % 2) tiff.writeUInt16BE(index + 1,18)
+    else tiff.writeUInt16LE(index + 1,18)
+    expect(await decoded(tiff)).toBe(order)
+  }
+  for (const [at,value] of [[4,0xff],[8,0xff],[12,4],[14,2],[18,9]]) {
+    const tiff = Buffer.from(little)
+    tiff.writeUInt16LE(6,18)
+    tiff[at] = value
+    // Some decoders reject a corrupt EXIF directory. A decoder that accepts it must leave the pixels upright.
+    try { expect(await decoded(tiff)).toBe('ABCDEF') }
+    catch (error) {
+      if (!(error instanceof MediaPreparationError) || error.status !== 415) throw error
+    }
+  }
+})
+
 test.skipIf(!videoTools)('strips camera and location fields from JPEG, PNG and WebP and physically rotates an EXIF-oriented picture', async () => {
   const f = await fixture(), device = Buffer.from('Private device 01; GPS=52.297,8.055\0')
   const jpeg = spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=blue:s=16x8','-frames:v','1','-f','image2pipe','-c:v','mjpeg','pipe:1']).stdout
@@ -151,11 +192,6 @@ test.skipIf(!videoTools)('strips camera and location fields from JPEG, PNG and W
   header.writeUInt16BE(exif.length + 2,2)
   const photo = Buffer.concat([jpeg.subarray(0,2), header, exif, jpeg.subarray(2)])
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAFklEQVR4nGNkYPjPQApgIUn1qAYiAQCcCgEdQ89xQwAAAABJRU5ErkJggg==','base64')
-  function pngChunk(tag: string, payload: Buffer) {
-    const data = Buffer.concat([Buffer.from(tag), payload]), chunk = Buffer.alloc(data.length + 8)
-    chunk.writeUInt32BE(data.length-4); data.copy(chunk,4); chunk.writeUInt32BE(crc32(data),chunk.length-4)
-    return chunk
-  }
   const webp = Buffer.from('UklGRhwAAABXRUJQVlA4TA8AAAAvD8ABAAcQ0f/+ByKi/wEA','base64')
   const vp8x = Buffer.from('565038580a0000000c0000000f0000070000','hex')
   const webpExif = Buffer.alloc(8 + tiff.length + tiff.length % 2)
@@ -210,14 +246,16 @@ test('accepts evidence during a safety handover and reuses it only within the cu
   expect(await (await f.upload(bytes)).json()).toEqual(next)
 })
 
-test.skipIf(!videoTools)('keeps an in-limit high-resolution image uploadable when its first sanitized encoding exceeds the disk limit', async () => {
+test.skipIf(!videoTools)('retains orientation when an in-limit high-resolution image must be resized to meet the disk limit', async () => {
   const f = await fixture()
   const rendered = spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=gray:s=5200x3900:r=1,noise=alls=100:allf=u:all_seed=17',
     '-frames:v','1','-q:v','12','-c:v','mjpeg','-f','image2pipe','pipe:1'], { maxBuffer:8*1024*1024 })
   expect(rendered.status).toBe(0)
-  const res = await f.upload(rendered.stdout,'image/jpeg')
+  const orientation = Buffer.from('ffe1002245786966000049492a0008000000010012010300010000000600000000000000','hex')
+  const photo = Buffer.concat([rendered.stdout.subarray(0,2), orientation, rendered.stdout.subarray(2)])
+  const res = await f.upload(photo,'image/jpeg')
   expect(res.status).toBe(201)
   const receipt = evidenceReceipt.parse(await res.json()), content = await f.media.read(asId(receipt.mediaId))
   const dimensions = spawnSync('ffprobe',['-v','error','-show_entries','stream=width,height','-of','csv=p=0','pipe:0'],{input:content})
-  expect(String(dimensions.stdout).trim()).toBe('1280,960')
+  expect(String(dimensions.stdout).trim()).toBe('960,1280')
 }, 20_000)

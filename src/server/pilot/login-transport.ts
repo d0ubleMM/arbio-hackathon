@@ -4,6 +4,11 @@ import { TLSSocket } from 'node:tls'
 
 const mac = (key: string, value: string) => createHmac('sha256', key).update(value).digest('base64url')
 
+/** Only staff routes can consume or replace the browser's back-office session. */
+export function pilotStaffCookieAllowed(path: string | undefined) {
+  return typeof path === 'string' && /^\/api\/pilot\/(?:me|login|logout|desk|cases|workload)(?:\/|$)/.test(path)
+}
+
 export function noncanonicalPilotLogin(path: string) {
   if (!path.includes('%')) return false
   try { return decodeURI(path) === '/api/pilot/login' } catch { return false }

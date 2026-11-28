@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { loginKeyForProxy } from '../src/server/pilot/login-proxy-key.ts'
-import { noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps } from '../src/server/pilot/login-transport.ts'
+import { noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../src/server/pilot/login-transport.ts'
 import { defineConfig, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import { isPilotApiPath, PILOT_PROXY_PATHS, pilotForwardedHeaderNames } from './src/app/pilotProxyRules'
@@ -59,13 +59,13 @@ function pilotProxy(): ProxyOptions {
           .map((part) => part.trim())
           .find((part) => part.startsWith(`${PILOT_BROWSER_COOKIE}=`))
         proxyReq.removeHeader('cookie')
-        if (pilotSession) proxyReq.setHeader('cookie', `${PILOT_COOKIE}=${pilotSession.slice(PILOT_BROWSER_COOKIE.length + 1)}`)
+        if (pilotSession && pilotStaffCookieAllowed(pathOf(req.url))) proxyReq.setHeader('cookie', `${PILOT_COOKIE}=${pilotSession.slice(PILOT_BROWSER_COOKIE.length + 1)}`)
         const origin = req.headers.origin
         const host = req.headers.host
         if (origin && host && (origin === `http://${host}` || origin === `https://${host}`)) proxyReq.setHeader('origin', pilotOrigin)
       })
       proxy.on('proxyRes', (proxyRes, req) => {
-        const cookies = proxyRes.headers['set-cookie'] ?? []
+        const cookies = pilotStaffCookieAllowed(pathOf(req.url)) ? proxyRes.headers['set-cookie'] ?? [] : []
         const kept = cookies.flatMap((cookie) => {
           const [pair = '', ...attributes] = cookie.split(';')
           if (!pair.trim().startsWith(`${PILOT_COOKIE}=`)) return []
