@@ -113,3 +113,19 @@ The German Gradium audition returned 8.08 seconds of 48 kHz PCM. The configured 
 The current integration can run alongside the separate replayer checkout on port 8787. For a local operator view, run the pilot on 8801 with `PILOT_SHARE_BASE_URL=http://127.0.0.1:8803`, then run `WEB_PORT=8803 PILOT_URL=http://127.0.0.1:8801 npm run dev:web -- --host 127.0.0.1 --strictPort`. The operator signs in at `http://127.0.0.1:8803/pilot`. Use the pilot staff passcode from the local service. The fictional planning demo stays separate on port 8802.
 
 The final Claude review also covered evidence from the losing ticket in a merge. The regression uses a two-hop merge, an existing duplicate draft and a separate unrelated job. The former duplicate is rejected without notifying guests. The original authorized staff view retains its recording. A failed local journal write after a partner response also leaves the remaining guest updates deliverable. A malformed newest trusted forecast cannot revive an older estimate. The compiler verified the upload handler types and the HTTP tests verified its 409 response.
+
+## Main session revisions for Codex's re-review (18:12)
+
+| Finding | Revision | Entry points | Tests |
+|---|---|---|---|
+| Merged building job card leaked one flat's photo and entry consent | 2bdb5d8 | src/core/reconciler/incidents.ts buildingBrief, brief.ts evidenceOf | reconciler codex-review.test.ts R1 |
+| Recurrence after done (first version) | 2bdb5d8 | tickets.ts isNewOccurrence, reportedDoneAt; incidents.ts survivors | codex-review.test.ts R2 |
+| Approval pinned to the named contractor and fee | 2bdb5d8 (bundle-key pin), contract QuestionSubject.contractorId in d542c34 | questions.ts, dispatch.ts approvedFor, callOutHolds, approvalLapsed; react.ts onCostAnswer | codex-review.test.ts R3 |
+| DST gap | 2bdb5d8 | time.ts localToUtc, workingIntervals | codex-review.test.ts R4 |
+| Stale guest, home and staff case view on link change | 2bdb5d8 | web/src/api/scope.ts, useGuestCase, GuestHomePage, useStaff | web scope.test.ts |
+| Queued handover shown as taken over | 4d993fa (views), 2bdb5d8 (web wording) | visibility shared.ts teamStateOf; web guest/logic.ts whoLine | visibility team-state.test.ts, web logic.test.ts |
+| Pilot routes and first proxy | 2bdb5d8 | web/src/app/App.tsx, PilotMount; src/server/http/pilot-proxy.ts; web/vite.config.ts | pilot-proxy.test.ts |
+| Production consent page recordRoom, retention backed by deletion | c1a6437, d542c34 | src/server/index.ts liveSetup; src/server/engine/retention.ts (runs only when LIVE_RETENTION_DAYS > 0) | engine retention.test.ts |
+| Live stop failure keeps the indicator and retries | d542c34 (live session) | live/src/session.ts stopRoomRecording, stopClip; src/adapters/vonage-video stopRecording | live room.test.ts, session.test.ts, vonage-room.test.ts |
+
+Still in the main session's running quality run (not landed yet): option-bound approval (the "next regular visit" P1 at d542c34), contractorId used instead of the bundle-key pin, building-level equipment only in merged briefs and the "unsafe" fallback text, new occurrence only on a renewed fault and without the previous guest, strict proxy headers (idempotency-key, content-language, x-call-id, x-turn-id, x-question-id; Authorization only on /api/pilot/integrations/meetings and /jobs), staff board and inbox cleared on 401, /pilot/g route. Revisions follow here when they land.
