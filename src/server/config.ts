@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto'
+import { verifyCredentials } from './verify-credentials'
 import type {
   AppConfig,
   ClickHouseConfig,
@@ -144,6 +145,7 @@ function gradium(env: Env): GradiumConfig | undefined {
 const VONAGE_SANDBOX_NUMBER = '14157386102'
 
 function vonage(env: Env, demoMode: boolean): VonageConfig | undefined {
+  if (flag(env, 'VONAGE_VERIFY_ONLY')) return undefined
   const applicationId = read(env, 'VONAGE_APPLICATION_ID')
   const privateKeyPath = read(env, 'VONAGE_PRIVATE_KEY_PATH')
   const sandbox = flag(env, 'VONAGE_SANDBOX', true)
@@ -263,6 +265,11 @@ export function loadConfigWithReport(env: Env): ConfigReport {
   if (blocks.gemini) config.gemini = blocks.gemini
   if (blocks.gradium) config.gradium = blocks.gradium
   if (blocks.vonage) config.vonage = blocks.vonage
+  const verify = verifyCredentials(env)
+  if (verify) config.vonageVerify = verify
+  else if (flag(env, 'VONAGE_VERIFY_ONLY') || read(env, 'PILOT_VERIFY_TEST_PHONE') || read(env, 'PILOT_VERIFY_TEST_RESERVATION')) {
+    throw new ConfigError('Vonage Verify requires its API key and secret or its application ID and private key file.')
+  }
   if (blocks.clickhouse) config.clickhouse = blocks.clickhouse
   if (blocks.tavily) config.tavily = blocks.tavily
   if (blocks.localModel) config.localModel = blocks.localModel

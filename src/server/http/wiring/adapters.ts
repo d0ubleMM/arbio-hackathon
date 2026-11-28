@@ -106,11 +106,13 @@ function speech(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]): 
 function channels(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]) {
   const replayChannel = createMockMessaging(deps.clock === undefined ? {} : { clock: deps.clock })
   const vonage = config.vonage
+  const verify = config.vonageVerify ?? vonage
   report.push({ port: 'messaging', adapter: vonage ? `vonage whatsapp${vonage.sandbox ? ' (sandbox)' : ''}` : 'mock', real: vonage !== undefined })
+  report.push({ port: 'verification', adapter: verify ? 'vonage verify v2' : 'mock', real: !!verify })
   return {
     replayChannel,
     contractor: vonage ? createVonageMessaging(vonage, deps) : replayChannel,
-    verification: vonage ? createVonageVerification(vonage, deps) : createMockVerification(deps.clock === undefined ? {} : { clock: deps.clock }),
+    verification: verify ? createVonageVerification(verify, deps) : createMockVerification(deps.clock === undefined ? {} : { clock: deps.clock }),
   }
 }
 

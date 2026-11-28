@@ -1,9 +1,9 @@
 import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { DEFAULT_PACK_DIR } from '../../../data/arbio/load'
-import { instantToLocal, localToInstant } from '../../../data/arbio/time'
+import { fixtureVerifyHandset } from '../directory/verify-handset'
+import { verifyCredentials } from '../verify-credentials'
 import { createVonageVerification } from '../../adapters/vonage/verification'
-import type { VonageConfig } from '../../core/contracts/config'
 import type { ReservationId } from '../../core/contracts/ids'
 import type { VerificationService } from '../../core/contracts/ports'
 import { createDirectory, normalizeE164 } from '../directory'
@@ -81,22 +81,6 @@ function localHandset(recipient: PilotVerifyProvider['recipient'], now: () => Da
   }
 }
 
-function credentials(env: Options['env']): VonageConfig | undefined {
-  const applicationId = env.VONAGE_APPLICATION_ID?.trim() ?? ''
-  const privateKeyPath = env.VONAGE_PRIVATE_KEY_PATH?.trim() ?? ''
-  const apiKey = env.VONAGE_API_KEY?.trim()
-  const apiSecret = env.VONAGE_API_SECRET?.trim()
-  if (!(applicationId && privateKeyPath) && !(apiKey && apiSecret)) return
-  return {
-    applicationId,
-    privateKeyPath: applicationId ? privateKeyPath : '',
-    apiKey,
-    apiSecret,
-    whatsappNumber: '',
-    sandbox: false,
-  }
-}
-
 /** SMS recipients are chosen by the host from its own booking directory. No delivery to sample numbers. */
 export function createPilotVerifyProvider({
   env,
@@ -112,7 +96,7 @@ export function createPilotVerifyProvider({
   const configuredBooking = env.PILOT_VERIFY_TEST_RESERVATION?.trim()
   // A test handset can verify a demonstration, never authorize entry on an external work order.
   if (external && (testPhone || configuredBooking)) return
-  const auth = credentials(env)
+  const auth = verifyCredentials(env)
   const intendedLive = Boolean(
     testPhone ||
     configuredBooking ||
@@ -126,7 +110,8 @@ export function createPilotVerifyProvider({
 
   if (!auth && (!allowDemo || intendedLive)) return
   const bundled = !pack || realpathSync(pack) === realpathSync(DEFAULT_PACK_DIR)
-  const directory = createDirectory(loadPilotReference(pack).reference)
+  const { reference } = loadPilotReference(pack)
+  const directory = createDirectory(reference)
   const stay = (id: ReservationId) => {
     const booking = directory.getReservation(id)
     return booking && booking.status !== 'cancelled' && booking.status !== 'checked_out' ? booking : undefined
@@ -134,30 +119,11 @@ export function createPilotVerifyProvider({
   let recipient: PilotVerifyProvider['recipient']
   let testReservationId: ReservationId | undefined
   if (testPhone || configuredBooking) {
-    const phone = testPhone && normalizeE164(testPhone)
-    if (!auth || !phone || !bundled) return
-    const time = now()
-    const chosen = directory
-      .listReservations()
-      .filter((booking) => {
-        if (configuredBooking && booking.id !== configuredBooking) return false
-        if (
-          booking.status !== 'in_house' ||
-          Date.parse(booking.checkIn) > +time ||
-          Date.parse(booking.checkOut) <= +time
-        )
-          return false
-        const unit = directory.getUnit(booking.unitId)
-        const zone = unit && directory.getBuilding(unit.buildingId)?.timezone
-        if (!zone) return false
-        const today = instantToLocal(time, zone).date
-        const tomorrow = new Date(Date.parse(today + 'T12:00Z') + 86_400_000).toISOString().slice(0, 10)
-        return Date.parse(booking.checkOut) >= +localToInstant(tomorrow, '17:30', zone)
-      })
-      .sort((a, b) => a.id.localeCompare(b.id))[0]
-    if (!chosen) return
-    testReservationId = chosen.id
-    recipient = (id) => (id === chosen.id && +now() < Date.parse(chosen.checkOut) ? phone : undefined)
+    if (!auth || !bundled) return
+    const binding = fixtureVerifyHandset(directory, testPhone, configuredBooking, now, reference.guests)
+    if (!binding) return
+    testReservationId = binding.reservationId
+    recipient = binding.recipient
   } else if (auth && external && !bundled) {
     // Copying Arbio's sample into a configured directory must not make its fixture numbers deliverable.
     const sampleNumbers = new Set(

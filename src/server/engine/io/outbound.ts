@@ -259,12 +259,14 @@ export async function performVerification(ctx: IoContext, event: EventEnvelope<V
     const payload: VerificationCompleted = { type: 'verification.completed', caseId, purpose, ok: false, attempts: 0 }
     return [newEvent(EFFECTS_ACTOR, payload, event)]
   }
-  if (guest?.phone === undefined) return fail()
-  const phone = guest.phone
+  const phone = caseState && deps.verificationRecipient
+    ? deps.verificationRecipient(caseState.reservationId)
+    : guest?.phone
+  if (!phone || !guest) return fail()
   // A code by e-mail would need the guest's address; the port only takes a phone number, so it goes by SMS.
   const channel = event.payload.channel === 'email' ? 'sms' : event.payload.channel
   const started = await attempt(ctx, 'verification start', { caseId, purpose }, () => deps.channels.verification.start({ toE164: phone, channel, locale: caseState?.language ?? guest.language, brand: BRAND }), undefined)
   if (started === undefined || typeof started.requestId !== 'string' || started.requestId.length === 0) return fail()
-  deps.verificationRequests.save({ caseId, purpose, requestId: started.requestId, createdAt: ctx.now() })
+  if (!deps.verificationRequests.save({ caseId, purpose, requestId: started.requestId, createdAt: ctx.now(), recipient: phone })) return fail()
   return [newEvent(EFFECTS_ACTOR, { type: 'outbound.delivered', effectId }, event)]
 }
