@@ -6,11 +6,12 @@ import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, expect, test, vi } from 'vitest'
 import { z } from 'zod'
-import { asId, type BuildingId, type ReservationId, type UnitId } from '../../core/contracts/ids'
+import { asId, isoTime, type BuildingId, type ReservationId, type UnitId } from '../../core/contracts/ids'
 import { createFsMediaStore } from '../store/fs-media-store'
 import { createUploadValidator } from '../security/upload-validator'
 import { createPilotMediaRoutes } from './media'
 import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
+import { mainCaseFact } from './main-ownership'
 import type { ReadRouterPhoto } from './router-photo'
 import { openPilotStore } from './store'
 
@@ -121,11 +122,18 @@ test('concurrent retries resume one failed router analysis on the original guest
   }])
   const photo = Buffer.from(photos['image/png'], 'base64')
   const headers = { 'Idempotency-Key': randomUUID(), 'x-arbio-read-router': '1' }
-  expect((await f.upload(photo, 'image/png', headers)).status).toBe(503)
+  const saved = await f.upload(photo, 'image/png', headers)
+  expect(saved.status).toBe(202)
+  expect(await saved.json()).toMatchObject({kind:'photo', analysis:'pending'})
   const attachments = f.store.engine.world().cases[f.caseId].media
   expect(attachments).toHaveLength(1)
   const {mediaId} = attachments[0]
-  expect(reader).toHaveBeenCalledTimes(1)
+  expect(reader).toHaveBeenCalledWith(expect.objectContaining({mediaId}), 'en', {retryOnUnavailable:true})
+  // A persistent outage still acknowledges the saved attachment, so the guest can leave the editor.
+  reader.mockRejectedValueOnce(new Error('Still unavailable'))
+  const pendingAgain = await f.upload(photo, 'image/png', headers)
+  expect(pendingAgain.status).toBe(202)
+  expect(await pendingAgain.json()).toMatchObject({mediaId, analysis:'pending'})
   f.store.close()
 
   const restarted = openMediaService(f.dir, f.database, reader)
@@ -143,17 +151,17 @@ test('concurrent retries resume one failed router analysis on the original guest
   try {
     await vi.waitFor(() => {
       expect(lookup).toHaveBeenCalledTimes(2)
-      expect(reader).toHaveBeenCalledTimes(2)
+      expect(reader).toHaveBeenCalledTimes(3)
     })
     expect(responsesReceived).toBe(0)
-    expect(reader.mock.calls.map(([input]) => input.mediaId)).toEqual([mediaId, mediaId])
+    expect(reader.mock.calls.map(([input]) => input.mediaId)).toEqual([mediaId, mediaId, mediaId])
   } finally { finishAnalysis(reply) }
   for (const response of await retries) {
     expect(response.status).toBe(201)
     expect(evidenceReceipt.parse(await response.json())).toEqual({ mediaId, kind: 'photo', mime: 'image/png' })
   }
   expect((await retry()).status).toBe(201)
-  expect(reader).toHaveBeenCalledTimes(2)
+  expect(reader).toHaveBeenCalledTimes(3)
   const history = restarted.store.engine.eventsOfCase(f.caseId).map(event => event.payload)
   expect(history.filter(event => event.type === 'guest.media_received')).toHaveLength(1)
   expect(history.filter(event => event.type === 'facts.asserted' &&
@@ -410,3 +418,27 @@ test.skipIf(!videoTools)('retains orientation when an in-limit high-resolution i
   const dimensions = spawnSync('ffprobe',['-v','error','-show_entries','stream=width,height','-of','csv=p=0','pipe:0'],{input:content})
   expect(String(dimensions.stdout).trim()).toBe('960,1280')
 }, 20_000)
+
+test('retention removes the selection fingerprint and a replay cannot restore the retired attachment', async () => {
+  const f = await fixture(), key = randomUUID(), headers = {'Idempotency-Key':key}
+  const bytes = Buffer.from(photos['image/png'],'base64')
+  const {mediaId} = evidenceReceipt.parse(await (await f.upload(bytes, 'image/png', headers)).json())
+  const command = JSON.stringify(['guest-media-selection',f.caseId,key])
+  expect(f.store.repairs.guestSelection(command)?.mediaId).toBe(mediaId)
+  await f.store.transact(() => { f.store.repairs.retireMedia(asId(mediaId)); return [] })
+  await f.media.delete(asId(mediaId))
+  expect(f.store.repairs.guestSelection(command)).toBeUndefined()
+  expect((await f.upload(bytes, 'image/png', headers)).status).toBe(409)
+  expect(f.store.engine.world().cases[f.caseId].media).toHaveLength(1)
+  expect(readdirSync(join(f.dir,'media')).filter(name => name.endsWith('.bin'))).toEqual([])
+})
+
+test('a guest cannot replay an accepted receipt after the main system takes ownership', async () => {
+  const f = await fixture(), headers = {'Idempotency-Key':randomUUID()}
+  const bytes = Buffer.from(photos['image/png'],'base64')
+  expect((await f.upload(bytes,'image/png',headers)).status).toBe(201)
+  await f.store.transact(() => [{actor:{kind:'system',component:'test'},payload:{type:'facts.asserted',caseId:f.caseId,
+    source:'lookup',assertions:[{key:mainCaseFact,value:'main-case',provenance:'system',at:isoTime(f.store.clock.now())}]}}])
+  expect((await f.upload(bytes,'image/png',headers)).status).toBe(409)
+  expect((await f.upload(bytes,'image/png',{'Idempotency-Key':randomUUID()})).status).toBe(409)
+})

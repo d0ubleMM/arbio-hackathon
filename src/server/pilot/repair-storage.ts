@@ -44,6 +44,7 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
     CREATE TABLE IF NOT EXISTS pilot_guest_upload_selections (
       command TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, mediaId TEXT NOT NULL
     ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS pilot_guest_selection_media ON pilot_guest_upload_selections(mediaId);
     CREATE TABLE IF NOT EXISTS pilot_media_retired (
       mediaId TEXT PRIMARY KEY, unlinked INTEGER NOT NULL DEFAULT 0
     ) WITHOUT ROWID;
@@ -131,6 +132,7 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
   )
   const forget = db.prepare('DELETE FROM pilot_repair_uploads WHERE mediaId=? AND reviewed=0 AND expires<=?')
   const guestSelection = db.prepare('SELECT fingerprint,mediaId FROM pilot_guest_upload_selections WHERE command=?')
+  const forgetSelection = db.prepare('DELETE FROM pilot_guest_upload_selections WHERE mediaId=?')
   const insertSelection = db.prepare('INSERT INTO pilot_guest_upload_selections(command,fingerprint,mediaId) VALUES(?,?,?)')
   const rememberGuestPreparation = db.prepare('INSERT OR IGNORE INTO pilot_guest_media_prepared(mediaId) VALUES(?)')
   const prepared = db.prepare(`SELECT 1 FROM pilot_guest_media_prepared WHERE mediaId=?
@@ -170,7 +172,7 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
     markGuestPrepared(id: MediaId) { rememberGuestPreparation.run(id) },
     isPrepared(id: MediaId) { return Boolean(prepared.get(id, id)) },
     retentionScopes() { return scopes.all() as unknown as { caseId: CaseId; groupKey: string; mediaId: MediaId }[] },
-    retireMedia(id: MediaId) { retire.run(id) },
+    retireMedia(id: MediaId) { retire.run(id); forgetSelection.run(id) },
     isRetired(id: MediaId) { return Boolean(retired.get(id)) },
     unlinkedPending() { return unlinkQueue.all().map(row => row.mediaId as MediaId) },
     markUnlinked(id: MediaId) { finish.run(id) },

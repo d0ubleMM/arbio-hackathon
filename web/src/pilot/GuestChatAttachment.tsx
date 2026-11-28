@@ -14,6 +14,7 @@ interface CaptureProps {
 
 export function GuestChatAttachment({ api, t, onClose, onSent, openCamera, routerPhoto }: CaptureProps) {
   const action = useAction()
+  const [analysisPending, setAnalysisPending] = useState(false)
   const sending = useRef<AbortController | undefined>(undefined)
   const pendingUpload = useRef<{ api: string; blob: Blob; key: string; readRouter: boolean } | undefined>(undefined)
   useEffect(() => () => sending.current?.abort(), [api])
@@ -23,7 +24,7 @@ export function GuestChatAttachment({ api, t, onClose, onSent, openCamera, route
     }
     const controller = new AbortController()
     sending.current = controller
-    const receipt = await request<{ mediaId: string; kind: string }>(api + '/pilot/media', {
+    const receipt = await request<{ mediaId: string; kind: string; analysis?: 'pending' }>(api + '/pilot/media', {
       method: 'POST', signal: controller.signal, body: blob,
       headers: {
         'content-type': blob.type,
@@ -34,7 +35,8 @@ export function GuestChatAttachment({ api, t, onClose, onSent, openCamera, route
     if (!receipt?.mediaId || receipt.kind !== (blob.type.startsWith('image/') ? 'photo' : 'video')) throw new Error('Missing attachment receipt')
     if (!controller.signal.aborted) {
       onSent()
-      onClose()
+      if (receipt.analysis === 'pending') setAnalysisPending(true)
+      else onClose()
     }
   }
   let error = action.error && errorMessage(action.error, t)
@@ -47,7 +49,16 @@ export function GuestChatAttachment({ api, t, onClose, onSent, openCamera, route
         <strong>{openCamera ? t('Video mit Ton', 'Video with sound') : t('Foto oder Video', 'Photo or video')}</strong>
         <button type="button" className="pl-attachment-close" aria-label={t('Anhang schließen', 'Close attachment')} onClick={onClose} disabled={action.busy}>×</button>
       </div>
-      <NarratedVideoCapture guest routerPhoto={routerPhoto} openCamera={openCamera} t={t} busy={action.busy} selectionChanged={() => { pendingUpload.current = undefined }} upload={blob => void action.run(() => send(blob))} />
+      {analysisPending ? <div>
+        <p role="status">{t('Dein Foto ist im Fall gespeichert. Die Routeranalyse ist gerade nicht verfügbar.', 'Your photo is saved in the case. Router analysis is currently unavailable.')}</p>
+        <div className="pl-actions">
+          <button className="pl-button" type="button" disabled={action.busy} onClick={() => {
+            const selection = pendingUpload.current
+            if (selection) void action.run(() => send(selection.blob))
+          }}>{t('Analyse erneut versuchen', 'Retry analysis')}</button>
+          <button className="pl-button" type="button" onClick={onClose}>{t('Zum Chat', 'Back to chat')}</button>
+        </div>
+      </div> : <NarratedVideoCapture guest routerPhoto={routerPhoto} openCamera={openCamera} t={t} busy={action.busy} selectionChanged={() => { pendingUpload.current = undefined }} upload={blob => void action.run(() => send(blob))} />}
       {typeof error === 'string' && <p className="pl-notice error" role="alert">{error}</p>}
     </div>
   )

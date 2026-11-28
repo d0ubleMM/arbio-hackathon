@@ -211,6 +211,8 @@ export async function servePrivateMedia(ctx: Context, media: MediaStore, meta: S
   return ctx.body(Uint8Array.from(part ? content.subarray(part.start,part.end+1) : content),status)
 }
 
+class RouterAnalysisUnavailable extends Error {}
+
 export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto; store: PilotStore; media: MediaStore; rateLimiter: RateLimiter; validator: UploadValidator; origin: string }) {
   const router = new Hono()
   const origin = new URL(deps.origin)
@@ -254,9 +256,18 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
         current.resolution.reopenCount !== initial.resolution.reopenCount) throw new InvalidMedia(409)
       return current
     }
+    let preparing = true
+    const releasePreparation = () => {
+      if (preparing) { active--; preparing = false }
+    }
     const finishUpload = async (mediaId: MediaId, prepared?: Uint8Array) => {
+      releasePreparation()
       requireCurrentGuest()
-      if (deps.store.repairs.isRetired(mediaId)) throw new InvalidMedia(409)
+      const receipt = deps.store.engine.eventsOfCase(caseId).find(({payload}) =>
+        payload.type === 'guest.media_received' && payload.mediaId === mediaId)?.payload
+      if (receipt?.type !== 'guest.media_received' || receipt.origin !== 'guest' || receipt.kind !== kind ||
+        receipt.mime !== mime || deps.store.repairs.isRetired(mediaId)) throw new InvalidMedia(409)
+      let analysisPending = false
       const reader = deps.readRouterPhoto
       if (analyzeRouter && reader && kind === 'photo' && initial.playbookId === 'wifi') {
         const key = 'pilot.router_photo.' + mediaId
@@ -269,18 +280,18 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
         }
         if (needsAnalysis()) {
           let analysis = routerAnalyses.get(mediaId)
-          if (!analysis) {
+          if (!analysis && routerAnalyses.size >= 4) {
+            if (!command) throw new InvalidMedia(429)
+            analysisPending = true
+          } else if (!analysis) {
             analysis = (async () => {
               const bytes = prepared ?? await deps.media.read(mediaId)
               if (!bytes) throw new InvalidMedia(409)
-              if (!prepared) {
-                const receipt = deps.store.engine.eventsOfCase(caseId).find(({payload}) =>
-                  payload.type === 'guest.media_received' && payload.mediaId === mediaId)?.payload
-                if (receipt?.type !== 'guest.media_received' || receipt.sha256 !== createHash('sha256').update(bytes).digest('hex'))
-                  throw new InvalidMedia(409)
-              }
+              if (!prepared && receipt.sha256 !== createHash('sha256').update(bytes).digest('hex')) throw new InvalidMedia(409)
               if (!needsAnalysis()) return
-              const text = await reader({mediaId, bytes, mime}, initial.language, { retryOnUnavailable: !!command })
+              let text: string
+              try { text = await reader({mediaId, bytes, mime}, initial.language, { retryOnUnavailable: !!command }) }
+              catch (error) { if (command) throw new RouterAnalysisUnavailable(); throw error }
               await deps.store.transact(() => needsAnalysis() ? [
                 {actor:{kind:'system',component:'wifi-diagnostics'},payload:{type:'facts.asserted',caseId,source:'lookup',
                   assertions:[{key,value:true,at:isoTime(deps.store.clock.now()),provenance:'system'}]}},
@@ -289,12 +300,16 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
             })().finally(() => { routerAnalyses.delete(mediaId) })
             routerAnalyses.set(mediaId, analysis)
           }
-          await analysis
+          try { await analysis }
+          catch (error) {
+            if (!(error instanceof RouterAnalysisUnavailable)) throw error
+            analysisPending = needsAnalysis()
+          }
         }
       }
       requireCurrentGuest()
       if (deps.store.repairs.isRetired(mediaId)) throw new InvalidMedia(409)
-      return ctx.json({mediaId, kind, mime},201)
+      return analysisPending ? ctx.json({mediaId, kind, mime, analysis:'pending'},202) : ctx.json({mediaId, kind, mime},201)
     }
     const signal = AbortSignal.any([ctx.req.raw.signal, AbortSignal.timeout(45_000)])
     let staged: MediaId | undefined
@@ -345,7 +360,7 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
       staged = undefined
       return await finishUpload(receipt.mediaId, created ? clean : undefined)
     } catch (error) { return ctx.body(null,error instanceof InvalidMedia || error instanceof MediaPreparationError ? error.status : 503) }
-    finally { try { if (staged) await discardStagedMedia(deps.store, deps.media, caseId, staged) } finally { active-- } }
+    finally { try { if (staged) await discardStagedMedia(deps.store, deps.media, caseId, staged) } finally { releasePreparation() } }
   })
   async function readEvidence(ctx: Context, caseId: CaseId, id: MediaId) {
     if (deps.store.repairs.isRetired(id)) return ctx.body(null,404)
