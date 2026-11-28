@@ -10,6 +10,19 @@ import type { Directory, Reservation, Unit } from '../../core/contracts/referenc
 import type { RateLimiter, RedactedText, Redactor, TokenService } from '../../core/contracts/security'
 import type { WorldState } from '../../core/contracts/state'
 
+const script = {
+  de: {
+    opening: 'Der Wasserhahn im Bad tropft weiter, obwohl du ihn geschlossen hast. Ich kann jemanden vom Team dazuholen.',
+    followUp: 'Ich bin da. Wenn du mit jemandem aus unserem Team sprechen möchtest, sag einfach Bescheid.',
+    returned: 'Ich bin wieder für dich da. Wenn du nach dem Gespräch noch etwas brauchst, sag mir Bescheid.',
+  },
+  en: {
+    opening: 'The bathroom tap is still dripping, even after you closed it. I can bring someone from the team into the call.',
+    followUp: 'I’m here. If you’d like to speak with someone from our team, just let me know.',
+    returned: 'I’m back. If you need anything else after the call, just let me know.',
+  },
+} as const
+
 const caseId = asId<CaseId>('case-demo-tap')
 const reservationId = asId<ReservationId>('reservation-demo')
 const unitId = asId<UnitId>('unit-demo-02')
@@ -69,8 +82,19 @@ export function createVoiceHandoverDemo(options: { clock?: Clock; language?: 'de
     .replace(/\b(?:DE\d{2}(?:\s*\d){18}|[A-Z]{2}\d{2}[A-Z\d]{10,30})\b/gu, '[ACCOUNT]')
     .replace(/\+?\d(?:[\s().-]*\d){3,}/gu, '[NUMBER]') as RedactedText
   const redactor: Redactor = { generic: redact, forReservation: () => redact }
-  let world: WorldState = { seq: 0, cases: {}, tickets: {}, questions: {}, effects: {}, knowledge: {}, ruleProposals: {}, approvedRules: [] }
+  const initialIndexes = { issues: {}, devices: {} }
+  let world: WorldState = { ...initialIndexes, seq: 0, cases: {}, tickets: {}, questions: {}, effects: {}, knowledge: {}, ruleProposals: {}, approvedRules: [] }
   const ledger: EventEnvelope[] = []
+  let speechWindow = new AbortController()
+  const assistantActive = (w: WorldState) => {
+    const c = w.cases[caseId]
+    return c?.owner.kind === 'agent' && c.status !== 'handed_over' && c.status !== 'resolved'
+  }
+  function scriptedReply(which: keyof typeof script.de): NewEvent {
+    return { actor: { kind: 'agent', component: 'decision' }, payload: {
+      type: 'agent.message_sent', caseId, messageId: ids.next('message'), kind: 'info', text: script[language][which],
+    } }
+  }
   let external = new Map<TicketId, ExternalTicket & { externalId: string }>()
   const ticketSystem = { name: 'loopback-ticket-system', list: () => structuredClone([...external.values()]) }
 
@@ -91,9 +115,10 @@ export function createVoiceHandoverDemo(options: { clock?: Clock; language?: 'de
       stored.push(e)
       const c = next.cases[caseId]
       if (p.type === 'case.opened') {
-        if (p.caseId !== caseId || c) throw new Error('Unknown or duplicate demo case')
+        if (p.caseId !== caseId || p.channel !== 'voice' || c) throw new Error('Unknown or duplicate demo case')
+        const guestCaseDefaults = { source: 'guest' as const, notes: [], issueKeys: [] }
         next.cases[p.caseId] = {
-          id: p.caseId, reservationId: p.reservationId, unitId: p.unitId, buildingId: p.buildingId, channel: p.channel,
+          ...guestCaseDefaults, id: p.caseId, reservationId: p.reservationId, unitId: p.unitId, buildingId: p.buildingId, channel: p.channel,
           language: p.language, status: 'open', owner: { kind: 'agent' }, playbookId: null, category: null,
           facts: {}, factHistory: [], guestSummary: [], tone: 'calm', wantsHuman: false, transcript: [], media: [], selfHelp: [],
           ticketIds: [], questionIds: [], compensation: [], systemActions: [], verifications: [], signals: [],
@@ -179,6 +204,8 @@ export function createVoiceHandoverDemo(options: { clock?: Clock; language?: 'de
         }
       }
     }
+    if (assistantActive(world) && !assistantActive(next)) speechWindow.abort()
+    if (!assistantActive(world) && assistantActive(next)) speechWindow = new AbortController()
     world = next
     external = mirror
     ledger.push(...stored)
@@ -188,7 +215,13 @@ export function createVoiceHandoverDemo(options: { clock?: Clock; language?: 'de
   const engine: Pick<Engine, 'world' | 'submit' | 'eventsOfCase'> = {
     world: () => structuredClone(world),
     eventsOfCase: id => id === caseId ? structuredClone(ledger) : [],
-    submit: async input => append(input),
+    submit: async input => {
+      const types = input.map(e => e.payload.type)
+      const guestTurn = types.includes('guest.message_received') && !types.includes('case.handed_over')
+      if (types.includes('case.returned_to_agent')) return append([...input, scriptedReply('returned')])
+      if (assistantActive(world) && guestTurn) return append([...input, scriptedReply('followUp')])
+      return append(input)
+    },
   }
 
   const guest = { kind: 'guest', reservationId } as const
@@ -201,6 +234,19 @@ export function createVoiceHandoverDemo(options: { clock?: Clock; language?: 'de
     seed({ type: 'self_help.attempted', caseId, stepId, attempt: 1, via: 'chat' }),
     { actor: guest, payload: { type: 'self_help.result', caseId, stepId, worked: false, via: 'guest_report',
       observation: language === 'de' ? 'Er tropft weiter.' : 'The tap is still dripping.' } },
+    scriptedReply('opening'),
   ])
-  return { engine, directory, ids, clock, tokens, rateLimiter, redactor, caseId, reservationId, staffId, guestToken, staffSession, ticketSystem }
+
+  // Only exact, prewritten assistant copy crosses this boundary. Guest markers support interrupting playback.
+  function speechView() {
+    const allowed: readonly string[] = Object.values(script[language])
+    const messages = world.cases[caseId].transcript.flatMap<{ id: string; from: 'guest' | 'assistant'; text: string }>(m => {
+      if (m.from === 'guest') return [{ id: m.id, from: 'guest', text: '' }]
+      if (m.from === 'agent' && allowed.includes(m.text)) return [{ id: m.id, from: 'assistant', text: m.text }]
+      return []
+    })
+    return { messages, language, handledBy: assistantActive(world) ? 'assistant' as const : 'team' as const, signal: speechWindow.signal }
+  }
+
+  return { speechView, engine, directory, ids, clock, tokens, rateLimiter, redactor, caseId, reservationId, staffId, guestToken, staffSession, ticketSystem }
 }

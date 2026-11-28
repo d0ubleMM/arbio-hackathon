@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
     "start": "tsx src/server/index.ts",
+    "demo:voice": "node --env-file-if-exists=.env --import tsx scripts/voice-handover-demo.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "test": "vitest run",

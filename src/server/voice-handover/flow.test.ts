@@ -102,3 +102,38 @@ describe('A human-led call and the approved work after it', () => {
     expect(Object.keys(f.engine.world().questions)).toHaveLength(1)
   })
 })
+
+it('reads the frozen plan only to its reviewer and only when explicitly played', async () => {
+  const f = setup(), callId = await f.call()
+  const request = vi.fn<typeof fetch>(async () => new Response(Uint8Array.of(1, 2), { headers: { 'content-type': 'audio/wav' } }))
+  const app = createVoiceCallRoutes(f, f.redactor, { speech: { apiKey: 'fixture' }, logger: { info() {}, warn() {}, error() {} }, fetch: request })
+  await f.post(f.staff, '/turn', { key: randomUUID(), callId, text: 'Send a cleaner to the bathroom.' })
+  const { proposal } = await staffView(await f.post(f.staff, '/return', { callId }))
+  const suffix = '/proposal-speech?revision=' + proposal!.revision
+  expect((await app.request(f.guest + suffix)).status).toBe(404)
+  expect((await app.request(f.staff + suffix)).status).toBe(401)
+  expect((await app.request(f.staff + suffix, { method: 'HEAD', headers: f.staffHeaders })).status).toBe(200)
+  expect(request).not.toHaveBeenCalled()
+  const r = await app.request(f.staff + suffix, { headers: f.staffHeaders })
+  expect(r.status).toBe(200)
+  await r.arrayBuffer()
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).toContain('Arrange cleaning')
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).not.toContain('bathroom')
+  expect(f.ticketSystem.list()).toHaveLength(0)
+  await f.post(f.staff, '/decline', { callId, revision: proposal!.revision })
+  expect((await app.request(f.staff + suffix, { headers: f.staffHeaders })).status).toBe(409)
+})
+
+it('posts the approved guest update itself; replaying approval does not post another message', async () => {
+  const f = setup(), callId = await f.call()
+  for (const text of ['Send maintenance.', 'Inform the guest.']) await f.post(f.staff, '/turn', { key: randomUUID(), callId, text })
+  const { proposal } = await staffView(await f.post(f.staff, '/return', { callId }))
+  expect(proposal!.steps[1].kind).toBe('task')
+  const updates = () => f.engine.eventsOfCase(f.caseId).filter(e => e.payload.type === 'agent.message_sent' && e.payload.messageId.startsWith('follow-up-'))
+  expect(updates()).toHaveLength(0)
+  const approval = { callId, revision: proposal!.revision }
+  for (let i = 0; i < 2; i++) expect((await f.post(f.staff, '/approve', approval)).status).toBe(200)
+  expect(f.ticketSystem.list()).toHaveLength(1)
+  expect(updates()).toHaveLength(1)
+  expect(updates()[0].payload).toMatchObject({ text: expect.stringContaining('request for maintenance') })
+})

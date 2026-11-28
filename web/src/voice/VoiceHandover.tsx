@@ -19,7 +19,7 @@ interface CallView {
   questions?: { id: string; question: string; instruction: string }[]
   copilot?: { situation: string[]; suggestion?: string; tip?: string; sources: { label: string; value: string }[]; listening: boolean }
   proposal?: {
-    callId: string; revision: string; status: 'review' | 'approved' | 'declined'
+    callId: string; revision: string; status: 'review' | 'approved' | 'declined'; speechAvailable?: boolean
     steps: { kind: 'task' | 'clarify'; team?: string; title: string; evidence: string }[]
   }
 }
@@ -36,7 +36,7 @@ const strings = {
     retryAudio: 'Audio erneut verbinden', hear: 'Gesprächston einschalten', text: 'Nachricht', send: 'Senden',
     coach: 'Gesprächshilfe', situation: 'Aktuelle Situation', say: 'Mögliche Antwort', tip: 'Hinweis', sources: 'Quellen',
     coachListening: 'Hört für das Team mit', proposal: 'Vorgeschlagene nächste Schritte', evidence: 'Gesprächsbeleg',
-    approve: 'Freigeben und ausführen', decline: 'Vorschlag verwerfen', approved: 'Freigegeben', declined: 'Verworfen',
+    hearProposal: 'Vorschlag anhören', approve: 'Freigeben und ausführen', decline: 'Vorschlag verwerfen', approved: 'Freigegeben', declined: 'Verworfen',
     emptyPlan: 'Aus diesem Gespräch wurden keine nächsten Schritte vorgeschlagen.', clarification: 'Rückfrage', task: 'Aufgabe',
     review: 'Kontext für die Übergabe', tasks: 'Folgeaufgaben', prompts: 'Rückfragen an das Team', answer: 'Interne Antwort',
     getFailed: 'Der Anrufstatus konnte nicht geladen werden.', sendFailed: 'Ein Beitrag wurde nicht übermittelt.',
@@ -57,7 +57,7 @@ const strings = {
     retryAudio: 'Reconnect audio', hear: 'Enable call audio', text: 'Message', send: 'Send',
     coach: 'Live call copilot', situation: 'Current situation', say: 'Suggested reply', tip: 'Tip', sources: 'Sources',
     coachListening: 'Listening for the team', proposal: 'Proposed follow-up', evidence: 'Call evidence',
-    approve: 'Approve and carry out', decline: 'Discard proposal', approved: 'Approved', declined: 'Declined',
+    hearProposal: 'Hear proposal', approve: 'Approve and carry out', decline: 'Discard proposal', approved: 'Approved', declined: 'Declined',
     emptyPlan: 'No follow-up steps were proposed for this call.', clarification: 'Clarification', task: 'Task',
     review: 'Handover context', tasks: 'Follow-up tasks', prompts: 'Questions for the team', answer: 'Internal reply',
     getFailed: 'The call status could not be loaded.', sendFailed: 'A contribution could not be delivered.',
@@ -68,6 +68,21 @@ const strings = {
     queued: 'Queued', blocked: 'Needs clarification', in_progress: 'In progress', completed: 'Completed',
     maintenance: 'Maintenance', cleaning: 'Cleaning', local_ops: 'Local team', guest_comms: 'Guest service', finance: 'Finance',
   },
+}
+
+function ProposalAudio({ base, revision, label }: { base: string; revision: string; label: string }) {
+  const player = useRef<HTMLAudioElement>(null)
+  useEffect(() => {
+    const audio = player.current
+    return () => audio?.pause()
+  }, [revision])
+  const url = new URL(base + '/proposal-speech', location.href)
+  if (url.origin !== location.origin) return null
+  url.searchParams.set('revision', revision)
+  return <div className="call-proposal-audio">
+    <span>{label}</span>
+    <audio ref={player} controls preload="none" aria-label={label} src={url.href} />
+  </div>
 }
 
 export function VoiceHandover(props: VoiceHandoverProps) {
@@ -343,6 +358,8 @@ function CallControls({ base, role, language, onPhaseChange }: {
         {step.evidence && <p>{t.evidence} · <q>{step.evidence}</q></p>}
       </li>)}</ol> : <p>{t.emptyPlan}</p>}
       {view.proposal.status === 'review' ? <>
+        {view.phase === 'assistant' && view.proposal.speechAvailable && !stream && !opening && <ProposalAudio
+          base={base} revision={view.proposal.revision} label={t.hearProposal} />}
         {view.proposal.steps.length > 0 && <p><strong>{t.approveQuestion}</strong></p>}
         <button type="button" disabled={busy || !view.proposal.steps.length} onClick={() => void decideProposal('approve')}>{t.approve}</button>
         <button type="button" disabled={busy} onClick={() => void decideProposal('decline')}>{t.decline}</button>
@@ -350,14 +367,14 @@ function CallControls({ base, role, language, onPhaseChange }: {
     </section>}
     {role === 'staff' && view?.phase === 'staff' && maySpeak && view.copilot && <aside aria-label={t.coach}>
       <h3>{t.coach}</h3>
-      {view.copilot.listening && <span>{t.coachListening}</span>}
+      {view.copilot.listening && stream && <span>{t.coachListening}</span>}
       {view.copilot.situation.length > 0 && <div><strong>{t.situation}</strong><ul>{view.copilot.situation.map((line, i) => <li key={i}>{line}</li>)}</ul></div>}
       {view.copilot.suggestion && <p className="call-suggestion"><strong>{t.say}</strong> · {view.copilot.suggestion}</p>}
       {view.copilot.tip && <p><strong>{t.tip}</strong> · {view.copilot.tip}</p>}
       {view.copilot.sources.length > 0 && <details><summary>{t.sources}</summary><dl>{view.copilot.sources.map((item, i) =>
         <div key={i}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl></details>}
     </aside>}
-    {role === 'staff' && !!view?.context?.length && <details open><summary>{t.review}</summary><ul>{view.context.map((line, i) => <li key={i}>{line}</li>)}</ul></details>}
+    {role === 'staff' && !!view?.context?.length && <details open={view.phase === 'waiting'}><summary>{t.review}</summary><ul>{view.context.map((line, i) => <li key={i}>{line}</li>)}</ul></details>}
     {role === 'staff' && callId && !maySpeak && <button type="button" disabled={busy} onClick={() => void command('join')}>{t.join}</button>}
     {maySpeak && view && <>
       <p>{stream ? t.listening : t.hint}</p>

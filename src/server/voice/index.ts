@@ -70,6 +70,6 @@ export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, requ
       return c.body(null, 502)
     }
   })
-  app.route('/', createVoiceCallRoutes(deps, redactor))
+  app.route('/', createVoiceCallRoutes(deps, redactor, { speech: deps.config.gradium, logger: deps.logger, fetch: request }))
   return app
 }

@@ -4,7 +4,10 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { asId, type CaseId, type QuestionId, type StaffId } from '../../core/contracts/ids'
 import type { HttpDeps } from '../../core/contracts/modules'
-import type { Redactor } from '../../core/contracts/security'
+import type { GradiumConfig } from '../../core/contracts/config'
+import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
+import { latestReview } from './proposal'
+import type { Logger, Redactor } from '../../core/contracts/security'
 import { toPcm24k } from '../../adapters/gradium/guest-audio'
 import { transcribeLocally } from '../../adapters/gradium/local-stt'
 import { CallConflict, callLifecycle, createVoiceHandover } from './coordinator'
@@ -17,6 +20,9 @@ type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
 }
 interface Options {
   staffCookie?: string
+  speech?: GradiumConfig
+  logger?: Logger
+  fetch?: typeof fetch
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
 }
 const turnSchema = z.strictObject({ key: z.uuid(), text: z.string().trim().min(1).max(2048),
@@ -30,6 +36,11 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
   const app = new Hono()
   const calls = createVoiceHandover({ ...deps, redactor })
   const rooms = createCallRooms()
+  function responseView(id: CaseId, role: 'guest' | 'staff') {
+    const v = calls.view(id, role)
+    if ('proposal' in v && v.proposal) return { ...v, proposal: { ...v.proposal, speechAvailable: Boolean(options.speech && options.logger) } }
+    return v
+  }
   let transcribing = 0
   const transcribe = options.transcribe ?? (async (bytes, mime, language) => {
     const modelPath = process.env.LOCAL_WHISPER_MODEL?.trim()
@@ -66,7 +77,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       await next()
     })
     sub.use('*', bodyLimit({ maxSize: maxAudio, onError: c => c.body(null, 413) }))
-    sub.get('/', ctx => ctx.json(calls.view(ctx.get('callAuth').caseId, role)))
+    sub.get('/', ctx => ctx.json(responseView(ctx.get('callAuth').caseId, role)))
     function current(auth: Auth) {
       return callLifecycle(deps.engine.eventsOfCase(auth.caseId))
     }
@@ -114,7 +125,32 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       if (!turn.success) return ctx.body(null, 400)
       await calls.turn(auth.caseId, auth.staffId, { ...turn.data,
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined })
-      return ctx.json(calls.view(auth.caseId, role))
+      return ctx.json(responseView(auth.caseId, role))
+    })
+    if (role === 'staff') sub.get('/proposal-speech', async ctx => {
+      const { caseId, staffId } = ctx.get('callAuth')
+      if (!options.speech || !options.logger) return ctx.body(null, 503)
+      const saved = latestReview(deps.engine.eventsOfCase(caseId))
+      const view = calls.view(caseId, 'staff')
+      if (!('proposal' in view) || !view.proposal || saved?.staffId !== staffId ||
+          view.phase !== 'assistant' || view.proposal.status !== 'review' ||
+          view.proposal.revision !== ctx.req.query('revision')) return ctx.body(null, 409)
+      const mime = 'audio/wav'
+      if (ctx.req.raw.method === 'HEAD') { ctx.header('Content-Type', mime); return ctx.body(null, 200) }
+      if (!deps.rateLimiter.take('call-readback:' + staffId).ok) return ctx.body(null, 429)
+      const c = deps.engine.world().cases[caseId]
+      const de = c.language.toLowerCase().startsWith('de')
+      const intro = de ? 'Ich schlage diese nächsten Schritte vor.' : 'Here is my proposed follow-up.'
+      const question = de ? 'Soll ich diese Schritte jetzt übernehmen?' : 'Would you like me to carry out these steps now?'
+      // Titles and questions come exclusively from our catalog; spoken transcripts stay private.
+      const summary = [intro, ...view.proposal.steps.map(s => s.title), question].join(' ')
+      try {
+        const audio = await streamGradiumReply(options.speech, { logger: options.logger, fetch: options.fetch }, {
+          language: c.language, text: redactor.forReservation(c.reservationId)(summary), format: 'wav', signal: ctx.req.raw.signal,
+        })
+        ctx.header('Content-Type', mime)
+        return ctx.body(audio)
+      } catch { return ctx.body(null, 502) }
     })
     if (role === 'staff') for (const decision of ['approve', 'decline'] as const) {
       sub.post('/' + decision, async ctx => {
@@ -122,7 +158,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         const body = identifier.extend({ revision: z.string().regex(/^[a-f0-9]{64}$/) }).safeParse(await json(ctx))
         if (!body.success) return ctx.body(null, 400)
         await calls.decide(auth.caseId, auth.staffId!, body.data.callId, body.data.revision, decision === 'approve' ? 'approved' : 'declined')
-        return ctx.json(calls.view(auth.caseId, role))
+        return ctx.json(responseView(auth.caseId, role))
       })
     }
     if (role === 'staff') for (const action of ['join', 'return'] as const) {
@@ -135,7 +171,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
           await calls.handback(auth.caseId, auth.staffId!, body.data.callId)
           rooms.close(auth.caseId, body.data.callId)
         }
-        return ctx.json(calls.view(auth.caseId, role))
+        return ctx.json(responseView(auth.caseId, role))
       })
     }
     sub.onError((err, c) => c.body(null, err instanceof CallConflict ? 409 : 500))

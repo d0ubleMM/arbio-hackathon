@@ -7,7 +7,7 @@ import type { Directory } from '../../core/contracts/reference'
 import type { RedactedText, Redactor } from '../../core/contracts/security'
 import type { CaseState } from '../../core/contracts/state'
 import { buildLiveCopilot } from './copilot'
-import { draftCall, latestReview, reviewKey, reviewRecord, type ProposedStep } from './proposal'
+import { draftCall, latestReview, reviewKey, reviewRecord, proposalStep, type ProposedStep } from './proposal'
 import { classifyGuestTurn, interpretStaffSteps, type CallTaskKind } from './interpret'
 import { projectCallFollowUpFromEngine, type CallConversationEvent, type CallWorkBinding } from './tasks'
 
@@ -22,6 +22,7 @@ type Dependencies = {
 export class CallConflict extends Error {}
 const agent = { kind: 'agent', component: 'reconciler' } as const
 const followUp = 'staff_voice_follow_up'
+const operatorQueue = { team: 'guest_comms', urgency: 'now' } as const
 const teams = { maintenance: 'maintenance', cleaning: 'cleaning', local_team: 'local_ops', guest_update: 'guest_comms' } as const satisfies Record<CallTaskKind, Team>
 const labels = {
   de: { maintenance: 'Haustechnik beauftragen', cleaning: 'Reinigung organisieren', local_team: 'Team vor Ort beauftragen', guest_update: 'Gast informieren' },
@@ -47,6 +48,17 @@ export function callLifecycle(ledger: EventEnvelope[]) {
     if (endedForReview || p.type === 'case.returned_to_agent' || p.type === 'case.resolved') { phase = 'assistant'; callId = undefined; owner = undefined }
   }
   return { phase, callId, owner }
+}
+
+function guestUpdateText(steps: ProposedStep[], de: boolean) {
+  const departments = de ? { maintenance: 'Haustechnik', cleaning: 'Reinigung', local_team: 'Team vor Ort' }
+    : { maintenance: 'maintenance', cleaning: 'cleaning', local_team: 'the local team' }
+  const names = new Set<string>()
+  for (const { action } of steps) if (action.kind === 'task' && action.task !== 'guest_update') names.add(departments[action.task])
+  if (!names.size) return de ? 'Danke für das Gespräch. Wir bearbeiten dein Anliegen. Du kannst uns hier erreichen.'
+    : 'Thank you for the call. We are following up on your case. You can reach us here.'
+  return de ? 'Danke für das Gespräch. Wir legen den Auftrag für ' + [...names].join(' und ') + ' an. Den aktuellen Stand findest du hier.'
+    : 'Thank you for the call. We are opening a request for ' + [...names].join(' and ') + '. You can follow its progress here.'
 }
 
 function context(c: CaseState, redact: (s: string) => RedactedText, last?: string) {
@@ -83,22 +95,29 @@ export function createVoiceHandover(deps: Dependencies) {
       seen.add(key)
       if (interpretation.kind === 'clarify') {
         const q: QuestionAsked = { type: 'question.asked', questionId: ids.next('question'), caseIds: [c.id], kind: 'exception',
-          subject: { kind: 'free' }, text: prompts[lang][interpretation.reason], why: excerpt, bundleKey: key,
+          ...operatorQueue, subject: { kind: 'free' }, text: prompts[lang][interpretation.reason], why: excerpt, bundleKey: key,
           scopeHint: { level: 'unit', unitId: c.unitId, buildingId: c.buildingId } }
         events.push({ actor: agent, payload: q })
         continue
       }
       const kind = interpretation.task
-      const guestUpdate = kind === 'guest_update'
+      if (kind === 'guest_update') {
+        // Send the approved, bounded status message in the case thread. A job is only scheduled when
+        // the contractor has agreed; the update must not invent a visit time or promise reimbursement.
+        const de = lang === 'de'
+        const text = guestUpdateText(steps, de)
+        events.push({ actor: { kind: 'agent', component: 'effects' }, payload: { type: 'agent.message_sent',
+          caseId: c.id, messageId: asId<MessageId>('follow-up-' + key.slice(6)), kind: 'status', text } })
+        continue
+      }
       const at = isoTime(clock.now())
       events.push({ actor: agent, payload: { type: 'facts.asserted', caseId: c.id, source: 'staff_answer',
         assertions: [{ key: 'call.work.' + key.slice(6), value: kind, provenance: 'staff_stated', at }] } })
       const ticket: TicketCreated = {
         type: 'ticket.created', ticketId: ids.next('ticket'), caseIds: [c.id],
-        scope: guestUpdate ? { level: 'reservation', reservationId: c.reservationId, unitId: c.unitId, buildingId: c.buildingId } :
-          { level: 'unit', unitId: c.unitId, buildingId: c.buildingId }, team: teams[kind], category: followUp,
+        scope: { level: 'unit', unitId: c.unitId, buildingId: c.buildingId }, team: teams[kind], category: followUp,
         title: labels[lang][kind], guestLabel: labels[lang][kind], priority: 'normal',
-        dueBy: deps.directory.nextCheckIn(c.unitId, at)?.checkIn, needsAccess: !guestUpdate,
+        dueBy: deps.directory.nextCheckIn(c.unitId, at)?.checkIn, needsAccess: true,
         brief: { problem: [excerpt, ...context(c, redact)], tried: c.selfHelp.map(s => ({ step: s.stepId,
           outcome: s.worked === true ? 'worked' : s.worked === false ? 'did_not_work' : 'unclear' })),
           equipment: [], missingEquipment: [], evidence: [], access: { mode: 'unknown' }, likelyParts: [] },
@@ -139,7 +158,8 @@ export function createVoiceHandover(deps: Dependencies) {
     const proposal = last && (!callId || last.callId === callId) ? {
       callId: last.callId, revision: last.revision, status: last.status,
       steps: last.steps.map(({ evidence, action }) => action.kind === 'task'
-        ? { kind: 'task', team: teams[action.task], title: labels[lang][action.task], evidence }
+        ? { kind: 'task', team: teams[action.task],
+          title: action.task === 'guest_update' ? labels[lang][action.task] + ' · ' + guestUpdateText(last.steps, lang === 'de') : labels[lang][action.task], evidence }
         : { kind: 'clarify', title: prompts[lang][action.reason], evidence }),
     } : undefined
     return { phase, callId, context: context(c, redact), tasks: report.tasks, questions, proposal,
@@ -183,12 +203,13 @@ export function createVoiceHandover(deps: Dependencies) {
         if (!question || !question.caseIds.includes(id) || !question.bundleKey.startsWith('voice/')) throw new CallConflict()
         if (question.status === 'answered' && question.answer?.answerText === text) return
         if (question.status !== 'open') throw new CallConflict()
-        const steps = interpretStaffSteps(text, redact)
+        const steps = interpretStaffSteps(text, redact).map(step =>
+          proposalStep('answer/' + question.id, step.excerpt, step.interpretation))
         // A second vague reply cannot consume the open question or authorize the restricted action.
-        if (!steps.length || steps.some(x => x.interpretation.kind !== 'task')) throw new CallConflict()
+        if (!steps.length || steps.some(x => x.action.kind !== 'task')) throw new CallConflict()
         await engine.submit([{ actor: { kind: 'staff', staffId }, payload: { type: 'question.answered', questionId: question.id,
           staffId, via: 'voice', answerText: text, understoodAs: text, store: { as: 'none', scope: { level: 'case' } } } },
-          ...actions(c, steps.map(step => ({ evidence: step.excerpt, utterance: 'answer/' + question.id, action: step.interpretation })), question.bundleKey, ledger)])
+          ...actions(c, steps, question.bundleKey, ledger)])
         return
       }
       if (input.callId !== callId || (staffId && (phase !== 'staff' || owner !== staffId))) throw new CallConflict()

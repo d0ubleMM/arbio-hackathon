@@ -8,7 +8,7 @@
 | Repository infrastructure (this handoff) | Private GitHub repository, collaborator access, GitHub Actions and checks that keep local configuration and runtime data out of Git. Files owned here are `.github/workflows/checks.yml`, `tests/infrastructure/repository.test.ts` and this handoff. |
 | Live inspection session | The separate `live/` project. |
 | Gradium guest voice | Guest playback in `src/adapters/gradium/guest-*` and `local-stt.ts`, authenticated Hono routes in `src/server/voice/`, and `GuestVoicePlayback` in `web/src/voice/`. The main session owns the shared provider entry point and additional streaming adapters. Mount the guest routes with the same reservation redactor used by the case engine. |
-| Voice call handover | `src/server/voice-handover/`, `web/src/voice/`, `scripts/voice-handover-demo.ts`. Human-led guest call, authenticated speaker turns, automatic operational follow-up and targeted staff questions; routes mounted by the existing guest voice router. |
+| Voice call handover | `src/server/voice-handover/`, `web/src/voice/`, `scripts/voice-handover-demo.ts`. Human-led guest call, authenticated speaker turns, private live coaching, reviewed post-call work and targeted staff questions; routes mounted by the existing guest voice router. |
 
 ## From a fresh checkout
 
@@ -25,6 +25,14 @@ npm test
 These checks run without partner credentials. The root package uses a committed npm lockfile and disables dependency install scripts. CI runs the TypeScript checks and Vitest on pushes and pull requests, and builds the web app once its entry point and Vite configuration are checked in.
 
 Use `.env.example` as the configuration reference. Keep local credentials in `.env` and generated case data in `var/`. A checkout contains the files committed to its branch. Consult the current source tree before starting a module from the architecture brief.
+
+## Run the voice handover demo
+
+From the repository root, run `npm run demo:voice`. Open the guest and team links printed by that process in two tabs. The starter case is fictional. A guest can report a new detail by microphone or text. The staff member can join the same audio call and sees private coaching with unit and reservation sources.
+
+For a short demonstration, say “Ich bin stinksauer. Ich möchte mit einem Menschen sprechen.” Take the call on the team side and say “Ich schicke einen Techniker.” End the call to review the proposed maintenance job. Approving it creates a job in the simulated ticket system. Declining discards the proposed work. Private questions stay in the team view. Live speech input uses local whisper.cpp and `LOCAL_WHISPER_MODEL`; Gradium playback uses the server's `GRADIUM_API_KEY`.
+
+For the main web app, render `VoiceHandover` from `web/src/voice/VoiceHandover.tsx` in the staff case detail with `caseId` and `language`. The guest version is included in `GuestVoicePlayback`. The guest voice route factory mounts both role-specific call APIs. Set the staff cookie name on `createVoiceCallRoutes` if the host app uses a different name from `arbio_staff`.
 
 ## Main session: modules being built right now (added by the main session, 28 Nov 14:45)
 

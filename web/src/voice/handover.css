@@ -67,4 +67,7 @@ body:has(> #call) {
 }
 .voice-handover textarea { min-height: 62px; resize: vertical; }
 .voice-handover blockquote { margin-inline: 0; border-left: 2px solid var(--call-line); padding-left: 12px; }
-.voice-handover audio { display: none; }
+.voice-handover audio:not([controls]) { display: none; }
+.voice-handover .call-proposal-audio { display: grid; gap: .4rem; }
+.voice-handover .call-proposal-audio audio { max-width: 100%; }
+.voice-handover .call-work-plan audio { display: block; max-width: 100%; margin: 8px 0 14px; }

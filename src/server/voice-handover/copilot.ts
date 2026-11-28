@@ -4,7 +4,7 @@ import type { IsoTime, TicketId } from '../../core/contracts/ids'
 import type { Directory } from '../../core/contracts/reference'
 import type { RedactedText } from '../../core/contracts/security'
 import type { CaseState } from '../../core/contracts/state'
-import { interpretStaffSteps } from './interpret'
+import { classifyGuestTurn, interpretStaffSteps } from './interpret'
 
 type Phase = 'assistant' | 'waiting' | 'staff'
 type Sources = { label: string; value: string }[]
@@ -94,7 +94,7 @@ export function buildLiveCopilot(
     return []
   })
   if (calls.length) for (const entry of calls) readTurn(entry.text, entry.speaker)
-  else for (const entry of c.transcript) if (entry.from !== 'agent') readTurn(entry.text, entry.from)
+  else for (const entry of c.transcript) if (entry.from === 'guest' || entry.from === 'staff') readTurn(entry.text, entry.from)
   if (topic) situation.push(words[topic])
   if (topic === 'tap' && waterOnFloor) situation.push(t('Gast meldet Wasser auf dem Boden.', 'Guest reports water on the floor.'))
   const failed = c.selfHelp.filter(step => step.worked === false)
@@ -160,6 +160,9 @@ export function buildLiveCopilot(
     cue === 'followUp' ? t('Mündliche Zusagen nach dem Gespräch im Aufgabenentwurf prüfen.', 'Review spoken commitments in the follow-up draft after the call.') :
     failed.length ? t('Der erste Lösungsversuch ist dokumentiert. Knüpfe an sein Ergebnis an.', 'The attempted fix is documented. Build on its result.') :
     t('Verfügbarkeit des Gastes und bestätigten Besuchstermin getrennt festhalten.', 'Record guest availability separately from a confirmed visit.')
-  return { situation, suggestion: cue ? suggested[cue] : t('Was ist gerade das dringendste Problem für Sie?', 'What is the most urgent issue for you right now?'),
-    tip, sources, listening: phase === 'staff' }
+  const lastTurn = calls.at(-1)
+  const upset = lastTurn?.speaker === 'guest' && classifyGuestTurn(redact(lastTurn.text)) === 'severe_upset'
+  const reply = cue ? suggested[cue] : t('Was ist gerade das dringendste Problem für Sie?', 'What is the most urgent issue for you right now?')
+  const suggestion = upset ? t('Ich verstehe, wie ärgerlich das ist. ', 'I can hear how frustrating this has been. ') + reply : reply
+  return { situation, suggestion, tip, sources, listening: phase === 'staff' }
 }

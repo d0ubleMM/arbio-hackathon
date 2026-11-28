@@ -17,6 +17,15 @@ const stepSchema = z.strictObject({
 export type ProposedStep = z.infer<typeof stepSchema>
 type Review = { callId: string; revision: string; steps: ProposedStep[]; staffId: StaffId; status: 'review' | 'approved' | 'declined' }
 
+const simpleUpdate = /^(?:(?:please|bitte|then|dann|ich|wir|i will|we will|i'll|we'll)\s+)*(?:inform(?:iere|ieren)?|update|notify|message|benachrichtig(?:e|en)?)\s+(?:the guest|den gast|die gäste)(?:\s+(?:now|jetzt))?[.!?]*$/iu
+
+export function proposalStep(utterance: string, excerpt: RedactedText, interpretation: ProposedStep['action']): ProposedStep {
+  // A specific promised message or deadline cannot be replaced with a generic status update.
+  const action = interpretation.kind === 'task' && interpretation.task === 'guest_update' && !simpleUpdate.test(excerpt.trim())
+    ? { kind: 'clarify' as const, reason: 'scope' as const } : interpretation
+  return { utterance, evidence: excerpt, action }
+}
+
 export function draftCall(ledger: EventEnvelope[], callId: string, staffId: StaffId, redact: (s: string) => RedactedText): Review {
   const steps = new Map<string, ProposedStep>()
   const start = ledger.findIndex(e => e.id === callId)
@@ -33,7 +42,7 @@ export function draftCall(ledger: EventEnvelope[], callId: string, staffId: Staf
       continue
     }
     for (const { excerpt, interpretation } of interpretStaffSteps(text, redact)) {
-      const step = { utterance: p.messageId, evidence: String(excerpt), action: interpretation }
+      const step = proposalStep(p.messageId, excerpt, interpretation)
       const key = excerpt.toLowerCase().trim().replace(/[.!?]+$/, '')
       if (!steps.has(key)) steps.set(key, step)
     }
