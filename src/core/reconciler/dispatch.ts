@@ -8,7 +8,6 @@ import type {
   PolicySubject,
   PolicyVerdict,
   QuestionState,
-  Team,
   TicketState,
   TimeWindow,
   WorkRule,
@@ -191,7 +190,8 @@ function nobody(world: WorldState, ticket: TicketState, choice: ContractorChoice
 
 function onceNoContractor(world: WorldState, ticket: TicketState, earliest: TimeWindow | undefined, why: string, deps: CoreDeps): NewEvent[] {
   if (questionsOfTicket(world, ticket, 'no_contractor').length > 0) return []
-  return [noContractorQuestion(world, ticket, earliest, why, deps)]
+  const candidate = earliest && earliestContractor(withoutUnreachable(world, ticket), deps)
+  return [noContractorQuestion(world, ticket, earliest, why, deps, undefined, candidate?.contractor.id)]
 }
 
 /**
@@ -221,18 +221,31 @@ export function dispatchApproved(world: WorldState, ticket: TicketState, questio
  * normal rate gets the job with that window. The dispatch rule still applies; the answer counts as the
  * approval of an external firm only when it came from the team that approves external firms.
  */
-export function dispatchEarliest(world: WorldState, ticket: TicketState, answeredBy: Team, reason: string, deps: CoreDeps): NewEvent[] {
-  if (ticket.status !== 'open' && ticket.status !== 'declined') return []
+export function dispatchEarliest(world: WorldState, ticket: TicketState, question: QuestionState, deps: CoreDeps): NewEvent[] {
+  if (ticket.status !== 'open' && ticket.status !== 'declined' || question.subject.kind !== 'no_contractor') return []
   const reachable = withoutUnreachable(world, ticket)
-  const choice = pickContractor(world, reachable, deps)
-  const first = choice.reason === 'available' && choice.contractor !== undefined ? undefined : earliestContractor(reachable, deps)
-  const contractor = first?.contractor ?? (choice.reason === 'available' ? choice.contractor : undefined)
-  if (contractor === undefined) return []
+  const first = earliestContractor(reachable, deps)
+  if (!first) return [noContractorQuestion(world, ticket, undefined, say('lapsedUnavailable', L), deps)]
+  const subject = question.subject
+  const offered = subject.window
+  const sameStart = offered && (offered.from === first.window.from ||
+    (offered.from < first.window.from && Date.parse(first.window.from) <= deps.clock.now().getTime()))
+  if (subject.contractorId !== first.contractor.id || !sameStart || offered?.to !== first.window.to) {
+    const zone = timeZoneOf(ticket, deps)
+    const latest = formatWindow(first.window, zone, L)
+    const why = offered ? say('reasonEarliestChanged', L, { approved: formatWindow(offered, zone, L), latest }) :
+      say('reasonEarliestUnbound', L, { latest })
+    return [
+      { actor: RECONCILER, payload: { type: 'ticket.updated', ticketId: ticket.id, changes: {}, reason: why } },
+      noContractorQuestion(world, ticket, first.window, why, deps, undefined, first.contractor.id),
+    ]
+  }
+  const contractor = first.contractor, answeredBy = question.team
   const verdict = policyVerdict(world, ticket, dispatchSubject(ticket, contractor, deps), deps)
   const allowed =
     verdict !== undefined &&
     (verdict.outcome === 'allow' || verdict.outcome === 'allow_clipped' || (verdict.outcome === 'needs_staff_approval' && (verdict.approverTeam ?? deps.policyRules.contractor.approvalTeam) === answeredBy))
   if (!allowed) return verdict?.outcome === 'needs_staff_approval' ? [externalApprovalQuestion(world, ticket, contractor, first?.window, verdict, deps)] : []
-  return dispatchEvents(world, ticket, contractor, deps, first === undefined ? {} : { window: first.window, windowReason: reason })
+  return dispatchEvents(world, ticket, contractor, deps, { window: first.window, windowReason: say('reasonEarliestAgreed', L) })
 }
 

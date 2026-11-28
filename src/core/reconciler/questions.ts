@@ -239,12 +239,13 @@ export function noContractorQuestion(
   why: string,
   deps: CoreDeps,
   text?: string,
+  contractorId?: ContractorId,
 ): NewEvent {
   const timeZone = timeZoneOf(ticket, deps)
   const due = ticket.dueBy === undefined ? '' : say('qNobodyDue', L, { due: formatLocal(ticket.dueBy, timeZone, L) })
   return ask(ticket, deps, {
     kind: 'exception',
-    subject: { kind: 'no_contractor', ticketId: ticket.id },
+    subject: { kind: 'no_contractor', ticketId: ticket.id, ...(contractorId && earliest ? { contractorId, window: earliest } : {}) },
     team: 'local_ops',
     urgency: urgencyFor(ticket.priority),
     text: text ?? say('qNobodyText', L, { work: work(ticket, deps), place: placeLabel(world, ticket, deps), due }),

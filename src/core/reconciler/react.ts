@@ -134,7 +134,7 @@ function onAnswer(world: WorldState, payload: PayloadOf<'question.answered'>, de
     case 'contractor_cost':
       return onCostAnswer(world, ticket, question, payload, said, deps)
     case 'no_contractor':
-      if (payload.decision === 'approve') return dispatchEarliest(world, ticket, question.team, say('reasonEarliestAgreed', L), deps)
+      if (payload.decision === 'approve') return dispatchEarliest(world, ticket, question, deps)
       return [updated(ticket, {}, say('reasonNoContractorAnswer', L, { said }))]
     case 'free':
       if (isOnCallAlert(question, ticket, deps)) return [updated(ticket, {}, say('reasonOnCallCalled', L, { said }))]

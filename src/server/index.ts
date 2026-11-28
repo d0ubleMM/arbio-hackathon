@@ -29,6 +29,7 @@ import type {
   LiveSessionSink,
   Logger,
   Redactor,
+  ReservationId,
   SimDeps,
 } from '@core/contracts'
 import { stateApi } from '@core/state'

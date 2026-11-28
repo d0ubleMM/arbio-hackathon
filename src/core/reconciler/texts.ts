@@ -157,6 +157,14 @@ const TEXTS = {
   },
   reasonEstimateApproved: { en: 'Cost estimate approved: {{said}}', de: 'Kostenvoranschlag freigegeben: {{said}}' },
   reasonEstimateRejected: { en: 'Cost estimate not approved: {{said}}', de: 'Kostenvoranschlag nicht freigegeben: {{said}}' },
+  reasonEarliestChanged: {
+    en: 'The office approved {{approved}}. The earliest offer is now {{latest}}. A new approval is needed before booking.',
+    de: 'Das Backoffice war mit dem vorgeschlagenen Termin einverstanden ({{approved}}). Der früheste Termin ist inzwischen {{latest}}: darauf wird niemand gebucht, das Backoffice wird neu gefragt.',
+  },
+  reasonEarliestUnbound: {
+    en: 'Please confirm the contractor and their current window of {{latest}} before booking.',
+    de: 'Bitte bestätige den Handwerker und den aktuellen Termin {{latest}} vor der Buchung.',
+  },
   reasonEarliestAgreed: { en: 'The back office agreed to the earliest slot.', de: 'Das Backoffice ist mit dem frühesten Termin einverstanden.' },
   reasonReopened: {
     en: 'The guest says the problem is still there after the work was reported done.',

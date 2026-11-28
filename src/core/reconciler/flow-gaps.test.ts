@@ -534,7 +534,10 @@ describe('G5: "book the earliest slot" books the slot the question proposed, or 
       [{}, 'Das Backoffice war mit dem vorgeschlagenen Termin einverstanden (Mo., 30. Nov., 08:00 bis 17:00). Der früheste Termin ist inzwischen So., 29. Nov., 09:00 bis 13:00: darauf wird niemand gebucht, das Backoffice wird neu gefragt.'],
     ])
     const [again] = ofType(events, 'question.asked')
-    expect(again?.subject).toEqual({ kind: 'no_contractor', ticketId: question.ticketId })
+    expect(again?.subject).toEqual({
+      kind: 'no_contractor', ticketId: question.ticketId, contractorId: SUNDAY_ELECTRICIAN,
+      window: { from: '2026-11-29T08:00:00.000Z', to: '2026-11-29T12:00:00.000Z' },
+    })
     expect(again?.proposal?.answer).toBe('Den frühesten Termin buchen: So., 29. Nov., 09:00 bis 13:00.')
     // The open question holds the ticket; the answer to it books exactly the slot it proposed.
     expect(reconcilerApi.reconcile(log.world, deps)).toEqual([])
@@ -551,7 +554,28 @@ describe('G5: "book the earliest slot" books the slot the question proposed, or 
     expect(ofType(events, 'question.asked')).toEqual([])
   })
 
-  // The question names a window, not a contractor (QuestionSubject no_contractor has no contractorId): a second
-  // contractor with the very same hours cannot be told from the one the proposal meant.
-  it.todo('needs QuestionSubject no_contractor.contractorId: with two contractors offering the same slot, the answer books the one the question was computed from')
+  it('can still book the same shift after its start', () => {
+    const { deps, log, question } = partialPowerCut()
+    log.advance((Date.parse('2026-11-30T07:02:00Z') - deps.clock.now().getTime()) / 60_000)
+    expect(ofType(approve(log, deps, question), 'ticket.dispatch_requested').map(d => d.contractorId)).toEqual([ARBIO.elektroBlitz])
+  })
+
+  it('asks for manual coverage when no one on the roster can accept the proposal any more', () => {
+    const { deps, log, question } = partialPowerCut()
+    deps.directory = { ...deps.directory, listContractors: () => [] }
+    const events = approve(log, deps, question)
+    expect(ofType(events, 'ticket.dispatch_requested')).toEqual([])
+    expect(ofType(events, 'question.asked')).toMatchObject([{ subject: { kind: 'no_contractor' } }])
+  })
+
+  it('requests a fresh approval when the same window belongs to a different contractor', () => {
+    const { deps, log, question } = partialPowerCut()
+    const original = deps.directory.getContractor(asId<ContractorId>(ARBIO.elektroBlitz))!
+    joinsRoster(deps, { ...original, id: SUNDAY_ELECTRICIAN, name: 'Alternative', external: false })
+    const list = deps.directory.listContractors.bind(deps.directory)
+    deps.directory = { ...deps.directory, listContractors: (...args) => list(...args).filter(c => c.id !== original.id) }
+    const events = approve(log, deps, question)
+    expect(ofType(events, 'ticket.dispatch_requested')).toEqual([])
+    expect(ofType(events, 'question.asked')[0]?.subject).toMatchObject({ contractorId: SUNDAY_ELECTRICIAN })
+  })
 })
