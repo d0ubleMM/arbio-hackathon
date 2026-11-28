@@ -6,6 +6,7 @@ const mac = (key: string, value: string) => createHmac('sha256', key).update(val
 
 /** Only staff routes can consume or replace the browser's back-office session. */
 export function pilotStaffCookieAllowed(path: string | undefined) {
+  if (path === '/api/pilot/practice/turn' || path === '/api/pilot/practice/speech') return true
   return typeof path === 'string' && /^\/api\/pilot\/(?:me|login|logout|desk|cases|workload)(?:\/|$)/.test(path)
 }
 

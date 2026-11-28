@@ -147,7 +147,7 @@ export type QuestionSubject =
    */
   | { kind: 'contractor_cost'; ticketId: TicketId; contractorId?: ContractorId }
   | { kind: 'external_contractor'; ticketId: TicketId; contractorId?: ContractorId }
-  | { kind: 'no_contractor'; ticketId: TicketId }
+  | { kind: 'no_contractor'; ticketId: TicketId; contractorId?: ContractorId; window?: TimeWindow }
   | { kind: 'free' }
 
 // ---------------------------------------------------------------------------------------------------

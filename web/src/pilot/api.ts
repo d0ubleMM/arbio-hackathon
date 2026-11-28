@@ -20,6 +20,7 @@ export interface EntryConsent {
   source?: 'simulated' | 'external'
   mode: 'vonage' | 'demo' | 'disabled'
   status: 'required' | 'granted' | 'demo_granted' | 'unavailable'
+  verifiedByVonage?: true
   window: { from: string; to: string }
   timezone: string
 }
@@ -56,6 +57,9 @@ export interface RepairDraft {
   draft: RepairFields
 }
 export interface Job {
+  wifiDiagnostics?: string[]
+  wifiAcceptedBy?: string
+  wifiRevision?: number
   canInviteTechnician?: boolean
   lessons?: RepairLesson[]
   reports?: RepairReport[]
@@ -64,7 +68,7 @@ export interface Job {
   status: string
   team: string
   externalId?: string
-  ticketSource?: 'simulated' | 'external'
+  ticketSource?: 'simulated' | 'external' | 'internal'
   eta?: string
 }
 export interface Desk {
@@ -75,6 +79,7 @@ export interface Desk {
   reservations: { id: string; unitLabel: string; buildingLabel: string }[]
   cases: {
     mainCaseId?: string
+    claimable?: boolean
     id: string
     headline: string
     unitLabel: string
@@ -101,6 +106,7 @@ export interface StaffCase {
 }
 export interface GuestCase {
   ownershipUnavailable?: boolean
+  routerPhoto?: boolean
   handedToMain?: boolean
   appointments?: Appointment[]
   entryConsents?: EntryConsent[]

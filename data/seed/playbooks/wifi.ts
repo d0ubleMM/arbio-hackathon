@@ -1,3 +1,4 @@
+import { WIFI_FIRST_STEP } from '../../../src/core/wifi'
 import type { Condition, Playbook } from '@core/contracts'
 import {
   allOf,
@@ -165,6 +166,15 @@ export const wifiPlaybook: Playbook = {
   ],
 
   selfHelp: [
+    {
+      id: WIFI_FIRST_STEP, when: allOf(not(is(RESTORED, true)), not(is(RESTARTED, true)), notAnAreaOutage),
+      instruction: {
+        de: 'Schalte das WLAN auf deinem Gerät einmal aus und wieder ein und öffne eine Webseite. Wenn du Hilfe möchtest, kannst du die Leuchten vorne am Router fotografieren oder im Videochat zeigen.',
+        en: 'Turn Wi-Fi off and back on on your device, then open a web page. If you would like help, you can photograph the lights on the front of the router or show them in the video chat.',
+      },
+      requiresAttributes: [], successCheck: { de: 'Die Webseite lädt.', en: 'The page loads.' },
+      resolves: { fact: RESTORED, value: true }, maxAttempts: 1, liveCoachable: true,
+    },
     {
       id: 'join_network',
       // Comes with the resent credentials (system action resend_wifi_credentials). Network name only, never the password.

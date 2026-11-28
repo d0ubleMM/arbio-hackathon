@@ -174,6 +174,7 @@ export interface RuleProposalCard {
 }
 
 export interface TicketRow {
+  wifiDiagnostics?: string[]
   ticketId: TicketId
   title: string
   team: Team

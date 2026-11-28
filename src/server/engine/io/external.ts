@@ -72,12 +72,13 @@ export async function perceiveExternal(ctx: IoContext, event: EventEnvelope<Exte
   const timezone = timezoneOf(deps.directory, buildingOf(ctx, payload.relatesTo, cases))
   const raw = [payload.subject, payload.text].filter((part): part is string => typeof part === 'string' && part.trim().length > 0).join('\n')
   if (raw.length === 0) return []
-  // With one known stay the reservation redactor also removes that guest's name; otherwise patterns only.
-  const reservationId = payload.relatesTo.reservationId ?? (cases.length === 1 ? cases[0]?.reservationId : undefined)
+  // Every stay the message can concern: the one it names and those behind the open cases it relates to (a
+  // message about a building relates to the cases of several guests). Each guest's name and data are removed.
+  const stays = [payload.relatesTo.reservationId, ...cases.map(caseState => caseState.reservationId)]
   // The sender's own name, when the sender is a person the directory does not list (a caller, a neighbour).
   // Technicians and cleaning partners write as firms ("ElektroBlitz Berlin"); their names stay readable.
   const sender = FIRM_ROLES.includes(payload.party.role) ? [] : [payload.party.name]
-  const text = redactOutside(raw, { directory: deps.directory, redactor: deps.security.redactor }, reservationId, sender)
+  const text = redactOutside(raw, { directory: deps.directory, redactor: deps.security.redactor }, stays, sender)
   const openCategories = [...new Set(cases.map(caseState => checkCategory(caseState.category)).filter((category): category is CaseCategory => category !== undefined))]
   const result = await attempt(
     ctx,

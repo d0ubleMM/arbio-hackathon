@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Hono } from 'hono'
+import { practiceRoutes } from '../practice/routes'
 import { getPath } from 'hono/utils/url'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
@@ -25,6 +26,11 @@ import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { latestReview } from '../voice-handover/proposal'
 import { createPilotCases, PilotConflict, shortHeadline } from './cases'
 import { createMainYield, mainCaseFor, MainOwnershipError, pilotTicketActor, type MainCaseOwnership } from './main-ownership'
+import { createGeminiPerception } from '../../adapters/gemini'
+import { routerPhotoReader, type ReadRouterPhoto } from './router-photo'
+import { localWifiKey } from './wifi'
+import { WIFI_CHECK } from '../../core/wifi'
+import type { PilotWifiOptions } from './wifi'
 import { createPilotIntelligence } from './intelligence'
 import { createWorkloadService } from './workload-service'
 import { WorkloadOperationError } from './workload-operations'
@@ -33,7 +39,7 @@ import { createMediaRetention } from './media-retention'
 import { createRepairRoutes } from './repair-routes'
 import { createPilotMediaRoutes } from './media'
 import { createPilotInspectionRoutes } from './live'
-import { createPilotTicketBridge, type PilotTicketConnector } from './ticket-bridge'
+import { externalTicketIntent, createPilotTicketBridge, type PilotTicketConnector } from './ticket-bridge'
 import type { PilotStore } from './store'
 import { AppointmentConflict } from './appointments'
 import { extractVisitOptions } from './appointment-times'
@@ -44,10 +50,13 @@ import { transcribeLocally } from '../../adapters/gradium/local-stt'
 
 export interface PilotConfig {
   origin: string
+  localPractice?: boolean
   /** Public main application origin when the pilot is mounted behind the main proxy. */
   shareBaseUrl?: string
   mainOwnsReservation?: MainCaseOwnership
   store: PilotStore
+  readRouterPhoto?: ReadRouterPhoto
+  wifi?: PilotWifiOptions
   mediaDir: string
   mediaRetentionDays?: number
   passcode: string
@@ -87,7 +96,7 @@ export function createPilotApp(config: PilotConfig) {
   if (config.loginProxyKey && config.loginProxyKey.length < 32) throw Error('Use at least 32 characters for PILOT_LOGIN_PROXY_KEY')
   store.tokens.revokeStaffSubject(asId<StaffId>(config.staffId ?? 'pilot-operator'))
   if (config.passcode.length < 12) throw new Error('The operator password must be at least 12 characters')
-  const { reference, partnerJobs, scopeRedactor } = loadPilotReference(config.packDir)
+  const { reference, partnerJobs, scopeRedactor, conversationHistory } = loadPilotReference(config.packDir)
   const directory = createDirectory(reference)
   const redactor = scopeRedactor(
     createRedactor({ directory, secrets: createSecretResolver(reference.secrets) }),
@@ -96,11 +105,13 @@ export function createPilotApp(config: PilotConfig) {
   const loginLimit = createRateLimiter({ capacity: 10, refillPerSecond: 1 / 15, clock })
   const media = createFsMediaStore({ dir: config.mediaDir, ids: store.ids, clock })
   const pruneClosedMedia = createMediaRetention(store, media, config.mediaRetentionDays)
+  const readRouterPhoto = config.readRouterPhoto ?? (config.gemini ? routerPhotoReader(createGeminiPerception(config.gemini,{logger,clock})) : undefined)
   const cases = createPilotCases(
     store,
-    directory,
+    { ...directory, conversationHistory },
     redactor,
     createPilotIntelligence({ directory, redactor, logger, config: config.gemini }),
+    {...config.wifi,localJobs:!config.external},
   )
   const mainYield = createMainYield(store, config.mainOwnsReservation)
   async function ownershipUnknown(id?: CaseId) {
@@ -149,7 +160,12 @@ export function createPilotApp(config: PilotConfig) {
         : []
     })
   }
+  function wifiWorkRevision(caseId: CaseId, ticketId: TicketId) {
+    return store.engine.eventsOfCase(caseId).findLast(({payload:p}) =>
+      'ticketId' in p && p.ticketId === ticketId && ['ticket.created','ticket.accepted','ticket.work_reported','ticket.reopened','ticket.closed'].includes(p.type))?.seq ?? 0
+  }
   function ticketSource(t: TicketState) {
+    if (t.derivedFrom.workRuleId === WIFI_CHECK && store.engine.world().cases[t.caseIds[0]]?.facts[localWifiKey(t.id)]?.value === true) return 'internal'
     const creation = store.engine
       .eventsOfCase(t.caseIds[0])
       .find(
@@ -160,6 +176,7 @@ export function createPilotApp(config: PilotConfig) {
       )?.payload
     if (creation?.type === 'ticket.external_synced')
       return creation.system === 'pilot-simulated' ? 'simulated' : 'external'
+    if (t.derivedFrom.workRuleId === WIFI_CHECK && store.engine.world().cases[t.caseIds[0]]?.facts[externalTicketIntent(t.id)]?.value === true) return 'external'
     return bridge.source
   }
   const guestView = (id: CaseId, unavailable = false) => {
@@ -192,6 +209,7 @@ export function createPilotApp(config: PilotConfig) {
     return {
       ...summary,
       speechAvailable: Boolean(config.speech),
+      routerPhoto: Boolean(c.playbookId === 'wifi' && readRouterPhoto && !takingOver && c.status !== 'resolved'),
       appointments: bridge.appointments.view(c, w, ledger),
       entryConsents: entryViews(c, w.tickets),
       plan:
@@ -214,7 +232,7 @@ export function createPilotApp(config: PilotConfig) {
     engine: cases.engine,
     tokens: store.tokens,
     rateLimiter,
-    directory,
+    directory: { ...directory, conversationHistory },
   }
   type Vars = { Bindings: { incoming?: { socket: { remoteAddress?: string } } }; Variables: { staffId: StaffId; guestCase: CaseState; ownershipUnavailable?: boolean } }
   const app = new Hono<Vars>({
@@ -256,7 +274,7 @@ export function createPilotApp(config: PilotConfig) {
   const smallBody = bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.body(null, 413) })
   const audioBody = bodyLimit({ maxSize: 5 * 1024 * 1024, onError: (c) => c.body(null, 413) })
   app.use('/api/pilot/*', (c, next) =>
-    /^\/api\/pilot\/cases\/[^/]+\/jobs\/[^/]+\/offer$/.test(c.req.path)
+    (c.req.path === '/api/pilot/practice/speech' || /^\/api\/pilot\/cases\/[^/]+\/jobs\/[^/]+\/offer$/.test(c.req.path))
       ? audioBody(c, next)
       : smallBody(c, next),
   )
@@ -336,6 +354,11 @@ export function createPilotApp(config: PilotConfig) {
     c.set('staffId', active.staffId)
     await next()
   })
+  const practice = practiceRoutes(() => rateLimiter.take('practice-call').ok)
+  app.route('/api/pilot/practice', practice)
+  if (config.localPractice && !shared && ['localhost','127.0.0.1','[::1]'].includes(url.hostname)) {
+    app.route('/api/local-practice', practice)
+  }
   app.use('/api/pilot/workload/*', async (c, next) => {
     if (c.req.method === 'GET' && c.req.path === '/api/pilot/workload') c.set('ownershipUnavailable',await ownershipUnknown())
     else await mainYield.refresh()
@@ -378,6 +401,13 @@ export function createPilotApp(config: PilotConfig) {
   })
   function deskRow(c: CaseState) {
     const mainCaseId = mainCaseFor(c)
+    const ledger = store.engine.eventsOfCase(c.id)
+    const call = callLifecycle(ledger)
+    const review = !call.callId && latestReview(ledger)
+    const owned = call.callId && call.owner ? { id: call.callId, owner: call.owner } :
+      review && review.status === 'review' ? { id: review.callId, owner: review.staffId } : undefined
+    const claimable = !mainCaseId && owned && (!store.tokens.hasActiveStaffSession(owned.owner) ||
+      !store.callPresence.present(c.id, owned.id, owned.owner))
     return {
       id: c.id,
       mainCaseId,
@@ -385,7 +415,8 @@ export function createPilotApp(config: PilotConfig) {
       headline: shortHeadline(c),
       unitLabel: directory.getUnit(c.unitId)?.label ?? '',
       language: c.language,
-      phase: callLifecycle(store.engine.eventsOfCase(c.id)).phase,
+      phase: call.phase,
+      claimable: claimable || undefined,
       status: c.status,
     }
   }
@@ -456,10 +487,12 @@ export function createPilotApp(config: PilotConfig) {
     return {
       id: t.id,
       ...repair.staffJob(cs, t),
+      ...(t.derivedFrom.workRuleId === WIFI_CHECK ? {wifiDiagnostics:t.brief.problem, wifiRevision:wifiWorkRevision(cs.id,t.id),
+        wifiAcceptedBy:t.contractorId && ticketSource(t) === 'internal' && t.status === 'accepted' ? String(t.contractorId) : undefined} : {}),
       title: t.title,
       team: t.team,
       status: t.status,
-      externalId: t.externalId,
+      externalId: ticketSource(t) === 'internal' ? undefined : t.externalId,
       eta: t.window?.from,
       ticketSource: ticketSource(t),
     }
@@ -474,6 +507,32 @@ export function createPilotApp(config: PilotConfig) {
         return code ? [{ ticketId, code }] : []
       }),
     })
+  })
+  app.post('/api/pilot/cases/:id/jobs/:ticketId/wifi-status', async c => {
+    const caseId = asId<CaseId>(c.req.param('id')), ticketId = asId<TicketId>(c.req.param('ticketId'))
+    const staffId = c.get('staffId')
+    const input = z.strictObject({action:z.enum(['accept','done']), revision:z.number().int().nonnegative()}).safeParse(await c.req.json().catch(() => null))
+    if (!input.success) return c.body(null,400)
+    const key = z.uuid().safeParse(c.req.header('idempotency-key'))
+    if (!key.success) return c.body(null,400)
+    const {action,revision} = input.data
+    const actor = {kind:'staff',staffId} as const
+    await store.transact(w => {
+      const cs = w.cases[caseId], job = w.tickets[ticketId]
+      if (!cs || !job || cs.facts[localWifiKey(ticketId)]?.value !== true || cs.status === 'resolved' ||
+        !cs.ticketIds.includes(ticketId) || job.derivedFrom.workRuleId !== WIFI_CHECK || job.team !== 'central_ops' ||
+        job.caseIds.length !== 1 || job.caseIds[0] !== caseId || mainCaseFor(cs)) throw new PilotConflict()
+      const currentRevision = wifiWorkRevision(caseId,ticketId)
+      if (revision !== currentRevision || job.status !== (action === 'accept' ? 'open' : 'accepted')) throw new PilotConflict()
+      const contractorId = asId<import('@core/contracts').ContractorId>(staffId)
+      if (action === 'accept') return [{actor,payload:{type:'ticket.accepted',ticketId,contractorId}}]
+      const text = cs.language.startsWith('de') ? 'Unser Team hat die WLAN-Prüfung abgeschlossen. Funktioniert das Internet bei dir wieder?'
+        : 'Our team has finished checking the Wi-Fi. Does the internet work for you again?'
+      return [{actor,payload:{type:'ticket.work_reported',ticketId,contractorId,outcome:'done',details:{},confidence:1,sourceMessageId:store.ids.next('message')}},
+        {actor,payload:{type:'resolution.check_sent',caseId,ticketIds:[ticketId]}},
+        {actor:pilotTicketActor,payload:{type:'agent.message_sent',caseId,messageId:store.ids.next('message'),text,kind:'check',relatesTo:{ticketId}}}]
+    },['wifi-status',caseId,ticketId,staffId,action,revision,key.data].join('/'))
+    return c.json({saved:true})
   })
   let transcribingOffers = 0
   app.post('/api/pilot/cases/:id/jobs/:ticketId/offer', async (c) => {
@@ -649,6 +708,7 @@ export function createPilotApp(config: PilotConfig) {
   app.route(
     '/',
     createPilotMediaRoutes({
+      readRouterPhoto,
       store,
       media,
       validator: createUploadValidator({ maxUploadBytes: 16 * 1024 * 1024 }),
@@ -680,5 +740,5 @@ export function createPilotApp(config: PilotConfig) {
       origin: url.origin,
     }),
   )
-  return { app, store, bridge, reference, guestView, mainYield, pruneRepairUploads: repair.prune, pruneClosedMedia, workload }
+  return { app, refreshWifi:cases.refreshWifi, store, bridge, reference, guestView, mainYield, pruneRepairUploads: repair.prune, pruneClosedMedia, workload }
 }

@@ -43,6 +43,7 @@ export function TicketItem({ ticket, now, caseHref, showContractor = true }: Tic
           <span className={['ticket__due', 'num', overdue && 'is-overdue'].filter(Boolean).join(' ')}>{t('staff.due', { time: formatWhen(ticket.dueBy, now, lang) })}</span>
         ) : null}
       </p>
+      {ticket.wifiDiagnostics?.length ? <ul>{ticket.wifiDiagnostics.map(line => <li key={line}>{line}</li>)}</ul> : null}
       <p className="ticket__next">{ticket.nextStep}</p>
       {showContractor && ticket.contractorName && <p className="ticket__contractor quiet">{ticket.contractorName}</p>}
       {change && (

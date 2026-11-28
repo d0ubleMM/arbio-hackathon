@@ -1,4 +1,4 @@
-import type { CaseId, IsoTime, MediaId } from './ids'
+import type { CaseId, IsoTime, MediaId, UnitId } from './ids'
 import type { CaseCategory, LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
 import type { DecisionContext, ModelDecision, QuestionKind } from './actions'
 import type { FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
@@ -257,8 +257,9 @@ export interface VerificationService {
 
 /** Keeps provider request ids out of the event log. */
 export interface VerificationRequestStore {
-  save(input: { caseId: CaseId; purpose: VerificationPurpose; requestId: string; createdAt: IsoTime }): void
-  find(caseId: CaseId, purpose: VerificationPurpose): { requestId: string; attempts: number; createdAt: IsoTime } | undefined
+  /** Refuses a provider handle already bound to a different challenge. */
+  save(input: { caseId: CaseId; purpose: VerificationPurpose; requestId: string; createdAt: IsoTime; recipient?: string }): boolean
+  find(caseId: CaseId, purpose: VerificationPurpose, recipient?: string): { requestId: string; attempts: number; createdAt: IsoTime } | undefined
   bumpAttempts(caseId: CaseId, purpose: VerificationPurpose): number
   clear(caseId: CaseId, purpose: VerificationPurpose): void
   /** Forgets all pending requests (demo reset). */
@@ -427,6 +428,9 @@ export interface ApplianceHelp {
   /** Short extract relevant to the symptom. Untrusted web content: shown to staff, never executed or obeyed. */
   extract: string
 }
+
+export type WifiMeasurement = 'online' | 'dns_failed' | 'https_failed' | 'both_failed' | 'unreachable' | 'unconfigured'
+export type WifiProbe = (unitId: UnitId) => Promise<WifiMeasurement>
 
 export interface OutageHint {
   title: string

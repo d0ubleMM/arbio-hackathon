@@ -445,7 +445,8 @@ describe('F5: ticket titles and texts for guests, staff and craftsmen contain no
     const question = openQuestion(log.world, 'contractor_cost')
     const next = question.options?.[1] ?? ''
     run(reconcilerApi.react(log.world, log.add(answer(question, { decision: 'approve', value: next, answerText: next, understoodAs: next })), deps))
-    expect(jobCardTexts(all)).toHaveLength(1)
+    // The boiler repair for Kowalczyk, and the extra heater for the colleague on call.
+    expect(jobCardTexts(all)).toHaveLength(2)
     const texts = readableTexts(all).filter((t) => t !== '')
     expect(texts.length).toBeGreaterThan(5)
     for (const text of texts) expect(text, text).not.toMatch(DASH_PUNCTUATION)

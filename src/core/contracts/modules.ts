@@ -22,6 +22,7 @@ import type {
   EventSink,
   EventStore,
   ExternalLookup,
+  WifiProbe,
   InboundChannelMessage,
   MediaAuthenticity,
   MediaStore,
@@ -127,6 +128,8 @@ export interface EngineDeps {
   store: EventStore
   media: MediaStore
   verificationRequests: VerificationRequestStore
+  /** Overrides the source of the destination for Verify. An unbound booking has no destination. */
+  verificationRecipient?: (reservationId: ReservationId) => string | undefined
   directory: LiveDirectory
   playbooks: PlaybookSet
   policyRules: PolicyRules
@@ -157,6 +160,9 @@ export interface EngineDeps {
   }
   extensions: {
     live?: LiveInspectionService
+    wifiProbe?: WifiProbe
+    wifiPublicReports?: Pick<ExternalLookup,'checkAreaOutage'> | null
+    lookupSimulated?: boolean
     lookup?: ExternalLookup
     authenticity?: MediaAuthenticity
   }

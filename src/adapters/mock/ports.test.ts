@@ -98,11 +98,20 @@ describe('messaging', () => {
     channel.registerMedia('https://media.example/1', new Uint8Array([1, 2, 3]), 'audio/ogg')
     expect(await channel.downloadMedia({ kind: 'audio', url: 'https://media.example/1' })).toEqual({ bytes: new Uint8Array([1, 2, 3]), mime: 'audio/ogg' })
     await expect(channel.downloadMedia({ kind: 'audio', url: 'https://media.example/2' })).rejects.toThrow()
-    expect(channel.verifyWebhook({ method: 'POST', url: '/', headers: {}, rawBody: new Uint8Array() })).toBe(true)
     channel.clear()
     expect(channel.sent()).toEqual([])
     const next = await channel.send({ toE164: '+4915555501001', content: { kind: 'text', text: 'x' } })
     expect(next.providerMessageId).not.toBe(providerMessageId)
+  })
+
+  it('never verifies a webhook: nothing can sign for a mock, whatever the request carries', () => {
+    // Security audit access-1 / inbound-1 / storage-1: the mock used to answer true for every request.
+    const channel = mock.createMockMessaging()
+    const rawBody = new TextEncoder().encode('[]')
+    for (const headers of [{}, { authorization: 'Bearer anything' }, { 'x-test-signature': 'good' }]) {
+      expect(channel.verifyWebhook({ method: 'POST', url: 'https://demo.example.org/webhooks/vonage/inbound', headers, rawBody })).toBe(false)
+    }
+    expect(mock.createMockMessaging({ channel: 'sms' }).verifyWebhook({ method: 'POST', url: '/', headers: {}, rawBody })).toBe(false)
   })
 
   it('accepts normalised inbound messages and drops everything else', () => {
@@ -117,14 +126,69 @@ describe('messaging', () => {
 })
 
 describe('verification', () => {
-  it('accepts the code derived from the request id once', async () => {
+  const START = { toE164: '+4915555501001', channel: 'sms', locale: 'de', brand: 'Arbio' } as const
+
+  it('accepts the code of a request once', async () => {
     const service = mock.createMockVerification({ clock: settableClock('2026-11-28T10:00:00.000Z') })
-    const { requestId } = await service.start({ toE164: '+4915555501001', channel: 'sms', locale: 'de', brand: 'Arbio' })
+    const { requestId } = await service.start(START)
     const code = service.codeFor(requestId)
     expect(code).toMatch(/^\d{6}$/)
-    expect(code).toBe(mock.codeForRequestId(requestId))
     expect(await service.check({ requestId, code: code ?? '' })).toEqual({ ok: true })
+    expect(service.codeFor(requestId)).toBeUndefined()
     expect(await service.check({ requestId, code: code ?? '' })).toEqual({ ok: false, reason: 'not_found' })
+  })
+
+  it('draws the code at random: it cannot be computed from the request id or the position in the sequence', async () => {
+    // Security audit models-6 / access-4 / inbound-16 / storage-13: the code used to be a public function of a counter.
+    const first = mock.createMockVerification()
+    const second = mock.createMockVerification()
+    const derived: boolean[] = []
+    const same: boolean[] = []
+    for (let i = 0; i < 8; i += 1) {
+      const a = await first.start(START)
+      const b = await second.start(START)
+      expect(a.requestId).toBe(b.requestId)
+      derived.push(first.codeFor(a.requestId) === mock.codeForRequestId(a.requestId))
+      same.push(first.codeFor(a.requestId) === second.codeFor(b.requestId))
+    }
+    // Eight six-digit draws agree with a fixed list with probability 10^-48.
+    expect(derived).toContain(false)
+    expect(same).toContain(false)
+    // What an outsider could compute beforehand does not pass.
+    const target = await first.start(START)
+    const guess = mock.codeForRequestId(target.requestId)
+    if (guess !== first.codeFor(target.requestId)) expect(await first.check({ requestId: target.requestId, code: guess })).toEqual({ ok: false, reason: 'wrong_code' })
+  })
+
+  it('hands every new code to the local announcer, and to nobody else', async () => {
+    const announced: { requestId: string; code: string }[] = []
+    const service = mock.createMockVerification({ onCode: (requestId, code) => announced.push({ requestId, code }) })
+    const started = await service.start(START)
+    // The port's answer carries the request id only.
+    expect(started).toEqual({ requestId: started.requestId })
+    expect(announced).toEqual([{ requestId: started.requestId, code: service.codeFor(started.requestId) }])
+    expect(await service.check({ requestId: started.requestId, code: announced[0]?.code ?? '' })).toEqual({ ok: true })
+  })
+
+  it('still starts a request when the announcer fails', async () => {
+    const service = mock.createMockVerification({
+      onCode: () => {
+        throw new Error('terminal closed')
+      },
+    })
+    const { requestId } = await service.start(START)
+    expect(service.codeFor(requestId)).toMatch(/^\d{6}$/)
+  })
+
+  it('derives the code from the request id only when a test asks for it', async () => {
+    const service = mock.createMockVerification({ deterministicCodes: true })
+    const again = mock.createMockVerification({ deterministicCodes: true })
+    for (let i = 0; i < 3; i += 1) {
+      const { requestId } = await service.start(START)
+      await again.start(START)
+      expect(service.codeFor(requestId)).toBe(mock.codeForRequestId(requestId))
+      expect(again.codeFor(requestId)).toBe(service.codeFor(requestId))
+    }
   })
 
   it('allows three attempts', async () => {

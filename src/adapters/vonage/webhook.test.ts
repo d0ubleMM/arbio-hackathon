@@ -136,12 +136,17 @@ describe('vonage webhook signature', () => {
     expect(verify(request(webhookToken(rawBody, { issuedAt: secondsAgo(120) })))).toBe(false)
   })
 
-  it('accepts unsigned requests in the sandbox when no secret is configured, and warns once', () => {
-    const { verify, logger } = verifier({ signatureSecret: undefined, sandbox: true })
-    expect(verify(request(undefined))).toBe(true)
-    expect(verify(request('garbage'))).toBe(true)
-    expect(logger.entries).toHaveLength(1)
-    expect(logger.entries[0]).toMatchObject({ level: 'warn', fields: { accepted: true, sandbox: true } })
+  it('refuses everything in the sandbox when no secret is configured, and warns once', () => {
+    // Security audit inbound-2: the sandbox flag used to open the webhook to unsigned requests.
+    for (const signatureSecret of [undefined, '']) {
+      const { verify, logger } = verifier({ signatureSecret, sandbox: true })
+      expect(verify(request(undefined))).toBe(false)
+      expect(verify(request('garbage'))).toBe(false)
+      expect(verify(request(webhookToken(rawBody)))).toBe(false)
+      expect(verify(request(webhookToken(rawBody, { secret: '' })))).toBe(false)
+      expect(logger.entries).toHaveLength(1)
+      expect(logger.entries[0]).toMatchObject({ level: 'warn', fields: { accepted: false, sandbox: true } })
+    }
   })
 
   it('rejects everything in production when no secret is configured, and warns once', () => {

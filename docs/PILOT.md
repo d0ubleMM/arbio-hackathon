@@ -112,3 +112,40 @@ The partner can POST a receipt to `/api/pilot/integrations/jobs` with the webhoo
 | `PILOT_DATA_DIR` | Persistent, service-owned directory for SQLite, evidence and local credentials. Defaults to `var/pilot`. |
 
 Run `npm run test:pilot` for the operational flow tests. The standalone `npm run demo:voice` still opens the smaller, in-memory voice demonstration.
+
+## WLAN-Ferndiagnose
+
+Meldet ein Gast einen WLAN-Ausfall, bekommt er einen kurzen Verbindungstest. Ein erfolgloser Versuch im Chat oder über die Antwortschaltfläche eröffnet einen Fernprüfauftrag bei Central Ops. Ein bereits erfolglos durchgeführter Versuch kann direkt zur Diagnose führen. Eine bestätigte Wiederherstellung schließt den Auftrag. Ein positives Messergebnis allein lässt ihn offen.
+
+Der Auftrag zeigt die Zahl weiterer betroffener Aufenthalte im Gebäude oder PLZ-Gebiet in 24 Stunden und sieben Tagen. Die öffentliche Suche liest datierte regionale Presseberichte über Google News und die Tagesschau-Suche. Sie braucht keinen API-Schlüssel und berücksichtigt alle Anbieter. Mit `FEATURE_EXTERNAL_LOOKUP=1` und `TAVILY_API_KEY` durchsucht der Agent zusätzlich das Web. `WIFI_PUBLIC_LOOKUP=0` schaltet die öffentliche WLAN-Suche aus. Eine regionale Meldung ist ein Hinweis. Die Ursache am Anschluss bleibt offen, bis es dafür eigene Belege gibt.
+
+**Tickets bearbeiten.** Ohne externen Connector landen WLAN-Aufträge dauerhaft im Arbio-Pilot. Das zentrale Serviceteam öffnet den Fall im Posteingang und klickt auf „WLAN-Ticket übernehmen“. Der Fall zeigt die zuständige Sitzung. „Gast um Bestätigung bitten“ setzt den Auftrag auf „Bestätigung ausstehend“. Meldet der Gast weiterhin einen Ausfall, erscheint derselbe Auftrag wieder als offen. Neue Prüfungen aktualisieren das Ticket alle 30 Minuten. Bei konfiguriertem externen Connector werden neue WLAN-Aufträge wie bisher mit diesem System synchronisiert.
+
+**Optionalen Messpunkt koppeln.** Auf dem Arbio-Server erzeugt dieser Befehl ein eigenes Gerätepaket. Die Wohnungs-ID steht im Buchungsverzeichnis. Die Serveradresse muss vom Gäste-WLAN erreichbar sein.
+
+```sh
+npm run wifi:pair -- --unit unt-DEINE_WOHNUNGS_ID --server https://arbio.example.org --out ./var/probe-bundles
+```
+
+Ersetze beide Platzhalter vor dem Aufruf. Hauptanwendung, Pilot und Kopplungsbefehl verwenden dasselbe private `WIFI_STATE_DIR` (Vorgabe `DATA_DIR/wifi` oder `var/wifi`). Übertrage das erzeugte Paket auf ein verwaltetes Gerät im WLAN der Wohnung. Der Agent empfängt alle 60 Sekunden einen DNS- und einen HTTPS-Test. Nach drei Minuten ohne frische Messung zeigt das Ticket „Messpunkt nicht erreichbar“. Eine Totalunterbrechung und ein abgeschaltetes Gerät lassen sich dann aus der Ferne nicht unterscheiden.
+
+Auf einem Gerät mit Node 24 oder neuer startet `node --env-file=probe.env wifi-probe.mjs` den Messpunkt im Vordergrund. Für einen Linux-Dauerbetrieb führe im übertragenen Paket aus:
+
+```sh
+sudo install -d -o root -g root -m 0755 /opt/arbio-wifi
+sudo install -o root -g root -m 0644 wifi-probe.mjs /opt/arbio-wifi/
+sudo install -o root -g root -m 0600 probe.env /opt/arbio-wifi/
+sudo install -o root -g root -m 0644 wifi-probe.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now wifi-probe.service
+```
+
+Der Dienst braucht Node im Systempfad und eine synchronisierte Uhr. Das Gerät verbindet sich ausgehend per HTTPS. Zum Ersetzen eines Geräts erzeugt derselbe Kopplungsbefehl mit `--replace` einen neuen Schlüssel und verwirft alte Messwerte. `npm run wifi:pair -- --unit WOHNUNGS_ID --revoke` sperrt den Schlüssel.
+
+Bereits eingerichtete Messpunkte mit einem verwalteten HTTPS-Zugang auf `/health` können weiterhin über `WIFI_PROBES` abgefragt werden. Beispiel mit Platzhaltern:
+
+```json
+{"unt-<Wohnungs-ID>":{"url":"https://messpunkt.example.org/health","token":"<eigenes-Token-dieser-Wohnung>"}}
+```
+
+**Kamera.** Bei konfigurierter Gemini-Bildanalyse kann der Gast im Pilot ein Routerfoto zur Auswertung senden oder ein Standbild aus der Kameraprüfung mitsenden. Die Hauptanwendung unterstützt außerdem die bestehende Live-Inspektion mit `FEATURE_LIVE_INSPECTION=1`. Erkennbare Leuchten werden erklärt. Bleibt das Bild unklar, kann der Gast den Ablauf ohne weitere Aufnahme fortsetzen.

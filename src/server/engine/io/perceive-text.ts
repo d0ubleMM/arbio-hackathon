@@ -7,10 +7,14 @@ import type {
   FactAssertion,
   FactsAsserted,
   FactSpec,
+  FactValue,
   GuestMessageReceived,
+  MessageId,
   NewEvent,
+  PerceptionModel,
   Playbook,
   RedactedText,
+  TranscriptEntry,
   WorldState,
 } from '@core/contracts'
 import { attempt, newEvent, PERCEPTION_ACTOR, type IoContext } from './context'
@@ -25,9 +29,14 @@ const MAX_HISTORY_LINES = 40
 const MAX_HISTORY_CHARS = 8_000
 const TONES = ['calm', 'frustrated', 'distressed'] as const
 
+/** The redactor of one stay: the only way a guest's words, or a fact made of them, may reach a model. */
+type Redact = (text: string) => RedactedText
+
 interface Reading {
   caseState: CaseState
   text: RedactedText
+  /** The transcript entry that is being read, if it is one: the lines before it are its context. */
+  messageId?: MessageId
   /** What the classifier reads, if not the whole text (for a history: what the guest wrote). */
   classifyText?: RedactedText
   cause: EventEnvelope
@@ -78,11 +87,109 @@ async function classify(ctx: IoContext, reading: Reading, events: NewEvent[]): P
   return { playbook, injection: result.suspectedInjection === true }
 }
 
-function knownFor(specs: FactSpec[], caseState: CaseState): { key: string; value: Exclude<FactAssertion['value'], null> }[] {
+/** A fact value as a model may see it. A string in it has passed the redactor of the stay. */
+type RedactedValue = RedactedText | RedactedText[] | number | boolean
+
+/**
+ * Fact values can hold a guest's own words (a typed answer, a text fact from a live session or a picture), so
+ * every string and every list entry passes the redactor. A number that the redactor would replace is a code
+ * or a phone number of this stay that was stored as a number: the model gets the placeholder instead.
+ */
+function redactedValue(value: Exclude<FactValue, null>, redact: Redact): RedactedValue {
+  if (typeof value === 'string') return redact(value)
+  if (Array.isArray(value)) return value.map(item => redact(item))
+  if (typeof value === 'number') return isPrivateNumber(value, redact) ? redact(String(value)) : value
+  return value
+}
+
+function isPrivateNumber(value: number, redact: Redact): boolean {
+  const written = String(value)
+  return redact(written) !== written
+}
+
+/** What is already established about the facts a model is asked for, redacted like everything a model reads. */
+function knownFor(specs: FactSpec[], caseState: CaseState, redact: Redact): { key: string; value: RedactedValue }[] {
   const keys = new Set(specs.map(spec => spec.key))
   return Object.values(caseState.facts)
-    .filter((assertion): assertion is FactAssertion & { value: Exclude<FactAssertion['value'], null> } => keys.has(assertion.key) && assertion.value !== null)
-    .map(assertion => ({ key: assertion.key, value: assertion.value }))
+    .filter((assertion): assertion is FactAssertion & { value: Exclude<FactValue, null> } => keys.has(assertion.key) && assertion.value !== null)
+    .map(assertion => ({ key: assertion.key, value: redactedValue(assertion.value, redact) }))
+}
+
+// ---------------------------------------------------------------------------------------------------
+// What a message refers to
+// ---------------------------------------------------------------------------------------------------
+
+type ExtractInput = Parameters<PerceptionModel['extractFacts']>[0]
+
+/**
+ * What a model needs to tell what a message is about: "the heater only warms the living room" speaks about the
+ * electric heater a colleague pointed to, not about the radiators. The contract of extractFacts has no field
+ * for it yet, so it travels beside the contract's input: an adapter that knows `context` reads it (the Gemini
+ * adapter does), every other one ignores it. All text in it has passed the redactor of the stay.
+ */
+export interface ExtractionContext {
+  /** 'conversation': the text is a whole imported conversation with a speaker label per line, not one message. */
+  form: 'message' | 'conversation'
+  /** The last lines of the conversation before the message, oldest first. */
+  conversation: { from: 'guest' | 'assistant' | 'colleague' | 'automatic_reply'; text: RedactedText }[]
+  /** The steps of the plan the guest has been shown, in the guest's language. */
+  plan: RedactedText[]
+  /** The question or the step the guest was last given and has not answered before this message. */
+  asked?: { factKey?: string; instruction?: RedactedText }
+}
+
+const MAX_CONTEXT_LINES = 6
+const MAX_PLAN_LINES = 8
+
+const SPEAKER_OF: Record<TranscriptEntry['from'], ExtractionContext['conversation'][number]['from']> = {
+  guest: 'guest',
+  agent: 'assistant',
+  staff: 'colleague',
+  automation: 'automatic_reply',
+}
+
+/** The transcript before the entry that is being read; all of it if the text is not a transcript entry. */
+function linesBefore(caseState: CaseState, messageId: MessageId | undefined): TranscriptEntry[] {
+  const index = messageId === undefined ? -1 : caseState.transcript.findIndex(entry => entry.id === messageId)
+  return index === -1 ? caseState.transcript : caseState.transcript.slice(0, index)
+}
+
+/**
+ * The question or self-help step in what the guest was told since they last wrote. Once the guest has written
+ * after it, it counts as answered: a later message is read on its own.
+ */
+function askedBefore(before: TranscriptEntry[], playbook: Playbook | undefined, redact: Redact): ExtractionContext['asked'] {
+  for (let index = before.length - 1; index >= 0; index -= 1) {
+    const entry = before[index]
+    if (entry === undefined || entry.from === 'guest') return undefined
+    if (entry.from !== 'agent') continue
+    const stepId = entry.relatesTo?.stepId
+    if (stepId !== undefined) {
+      const factKey = playbook?.selfHelp.find(step => step.id === stepId)?.resolves?.fact
+      return { instruction: redact(entry.text), ...(factKey === undefined ? {} : { factKey }) }
+    }
+    const factKey = entry.relatesTo?.factKey
+    if (factKey !== undefined && entry.kind === 'question') return { factKey }
+  }
+  return undefined
+}
+
+function contextFor(ctx: IoContext, reading: Reading, playbook: Playbook | undefined, forStay: Redact): ExtractionContext {
+  // An imported history is the conversation itself: nothing came before it, but a model has to know its form.
+  if (reading.origin === 'imported_history') return { form: 'conversation', conversation: [], plan: [] }
+  const { caseState } = reading
+  // Colleagues' names in earlier messages ("Lena Hartmann here") are no business of a model either.
+  const redact: Redact = text => forStay(replacePeople(text, ctx.deps.directory))
+  const before = linesBefore(caseState, reading.messageId)
+  const conversation = before
+    .filter(entry => entry.text.trim().length > 0)
+    .slice(-MAX_CONTEXT_LINES)
+    .map(entry => ({ from: SPEAKER_OF[entry.from], text: redact(entry.text) }))
+  // A correction speaks about the plan it was asked for, whatever became of that plan since.
+  const plan = caseState.plan !== undefined && (caseState.plan.status !== 'superseded' || reading.origin === 'plan_correction') ? caseState.plan : undefined
+  const steps = (plan?.steps ?? []).slice(0, MAX_PLAN_LINES).map(step => redact(step.label))
+  const asked = askedBefore(before, playbook, redact)
+  return { form: 'message', conversation, plan: steps, ...(asked === undefined ? {} : { asked }) }
 }
 
 async function extract(ctx: IoContext, reading: Reading, playbook: Playbook | undefined, events: NewEvent[]): Promise<boolean> {
@@ -90,13 +197,10 @@ async function extract(ctx: IoContext, reading: Reading, playbook: Playbook | un
   const { caseState } = reading
   const specs = guestFactSpecs(playbook, deps.core.decision.globalFactSpecs())
   const fields = { caseId: caseState.id, step: 'extract' }
-  const result = await attempt(
-    ctx,
-    'fact extraction',
-    fields,
-    () => deps.models.perception.extractFacts({ text: reading.text, language: caseState.language, specs, known: knownFor(specs, caseState) }),
-    undefined,
-  )
+  const redact = deps.security.redactor.forReservation(caseState.reservationId)
+  const context = contextFor(ctx, reading, playbook, redact)
+  const input: ExtractInput & { context: ExtractionContext } = { text: reading.text, language: caseState.language, specs, known: knownFor(specs, caseState, redact), context }
+  const result = await attempt(ctx, 'fact extraction', fields, () => deps.models.perception.extractFacts(input), undefined)
   if (result === undefined) return false
   const checked = checkFacts(result.facts, specs, caseState.facts)
   for (const reason of checked.rejected) events.push(flag('model_output_rejected', reason, caseState.id, reading.cause))
@@ -160,7 +264,23 @@ function answerableSpecs(ctx: IoContext, caseState: CaseState): FactSpec[] {
 function readMessage(ctx: IoContext, caseState: CaseState, event: EventEnvelope<GuestMessageReceived>): Promise<NewEvent[]> {
   if (event.payload.text.trim().length === 0) return Promise.resolve([])
   const text = ctx.deps.security.redactor.forReservation(caseState.reservationId)(event.payload.text)
-  return readGuestText(ctx, { caseState, text, cause: event, origin: event.payload.via === 'video_narration' ? 'media_narration' : 'guest_message' })
+  return readGuestText(ctx, { caseState, text, messageId: event.payload.messageId, cause: event, origin: event.payload.via === 'video_narration' ? 'media_narration' : 'guest_message' })
+}
+
+/**
+ * A typed answer as it may be stored. The words a guest types can hold a name, a phone number or a code, and a
+ * fact travels on: to models, to the back office, onto a craftsman's job card. So a typed text passes the
+ * redactor of the stay before it becomes a fact, and before its length is bounded, so that a cut cannot leave
+ * half a number behind. The raw text stays in the guest.message_received event and nowhere else. An option of
+ * an enum fact is one of our own playbook's words and stays as it is. A typed number that the redactor would
+ * replace is no measurement: undefined, and the answer is read like any message.
+ */
+function typedValue(value: FactValue, spec: FactSpec, redact: Redact): FactValue | undefined {
+  if (spec.type === 'enum') return value
+  if (typeof value === 'string') return redact(value)
+  if (Array.isArray(value)) return value.map(item => redact(item))
+  if (typeof value === 'number' && isPrivateNumber(value, redact)) return undefined
+  return value
 }
 
 /**
@@ -174,8 +294,9 @@ async function structuredAnswer(ctx: IoContext, caseState: CaseState, event: Eve
   if (structured === undefined) return []
   const spec = answerableSpecs(ctx, caseState).find(candidate => candidate.key === structured.factKey)
   if (spec === undefined) return [flag('model_output_rejected', 'structured_answer_invalid', caseState.id, event)]
+  const value = typedValue(structured.value, spec, ctx.deps.security.redactor.forReservation(caseState.reservationId))
   // The answer option came from our own UI, but the request carrying it did not: it is checked like model output.
-  const fact = checkFacts([{ key: structured.factKey, value: structured.value, confidence: 1 }], [spec], {}).facts[0]
+  const fact = value === undefined ? undefined : checkFacts([{ key: structured.factKey, value, confidence: 1 }], [spec], {}).facts[0]
   if (fact === undefined) return readMessage(ctx, caseState, event)
   const payload: FactsAsserted = {
     type: 'facts.asserted',

@@ -104,3 +104,22 @@ describe('authenticated two-party signaling', () => {
     expect(rooms.exchange({ ...guest, callId: 'new-call' }, sync(guestDevice)).status).toBe(410)
   })
 })
+
+it('keeps the guest signaling path and only delivers staff relay candidates when TURN is enabled', () => {
+  const rooms = createCallRooms({ staffRelayOnly: true })
+  rooms.exchange(guest, join(guestDevice))
+  rooms.exchange(staff, join(staffDevice))
+  rooms.exchange(guest, sync(guestDevice, 0, [{id:1,signal:offer},{id:2,signal:ice}]))
+  expect(rooms.exchange(staff, sync(staffDevice)).body).toEqual({cursor:2,signals:[offer,ice]})
+  const hostCandidate = 'candidate:1 1 UDP 1 192.0.2.1 1 typ host'
+  const relayCandidate = 'candidate:2 1 UDP 2 198.51.100.9 35 typ relay raddr 192.0.2.1 rport 40'
+  const audioAnswer = {type:'answer' as const,sdp:sdp+'c=IN IP4 192.0.2.1\r\na='+hostCandidate+'\r\na='+relayCandidate+'\r\n'}
+  const relay: CallSignal = {type:'ice',candidate:{candidate:relayCandidate}}
+  expect(rooms.exchange(staff, sync(staffDevice, 2, [{id:1,signal:audioAnswer},{id:2,signal:ice},{id:3,signal:relay}])).status).toBe(200)
+  const received = rooms.exchange(guest, sync(guestDevice, 2)).body
+  expect(received).toMatchObject({cursor:4,signals:[
+    {type:'answer',sdp:expect.stringContaining('198.51.100.9 35 typ relay')},
+    {type:'ice',candidate:{candidate:'candidate:2 1 UDP 2 198.51.100.9 35 typ relay'}},
+  ]})
+  expect(JSON.stringify(received)).not.toContain('192.0.2.1')
+})

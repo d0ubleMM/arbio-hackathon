@@ -3,6 +3,43 @@ import { streamSSE, type SSEStreamingApi } from 'hono/streaming'
 import type { Engine, EventEnvelope, Logger, WorldState } from '@core/contracts'
 import type { AppEnv } from './types'
 
+/**
+ * A bound on the streams that are open at the same time for one key (a reservation's link, a staff session).
+ * Every open stream stays subscribed to the engine and renders its view again on each batch, so without a
+ * bound one link could make every event cost hundreds of renders. Opening one more than the bound ends the
+ * oldest: the newest tab or phone always gets its stream, and a client that hoards streams keeps `max` of them.
+ */
+export interface StreamSlots {
+  /** Registers an open stream; `end` is called if it has to give way. Returns the function that frees the slot. */
+  open(key: string, end: () => void): () => void
+  /** Streams open right now for the key. */
+  count(key: string): number
+}
+
+export function createStreamSlots(max: number): StreamSlots {
+  if (!Number.isInteger(max) || max < 1) throw new RangeError('max must be a positive whole number')
+  // Per key the streams in the order they were opened.
+  const open = new Map<string, Set<() => void>>()
+  return {
+    open(key, end) {
+      const streams = open.get(key) ?? new Set<() => void>()
+      open.set(key, streams)
+      while (streams.size >= max) {
+        const oldest = streams.values().next().value
+        if (oldest === undefined) break
+        streams.delete(oldest)
+        oldest()
+      }
+      streams.add(end)
+      return () => {
+        streams.delete(end)
+        if (streams.size === 0 && open.get(key) === streams) open.delete(key)
+      }
+    },
+    count: (key) => open.get(key)?.size ?? 0,
+  }
+}
+
 export interface ViewStreamOptions {
   engine: Engine
   logger: Logger
@@ -18,6 +55,8 @@ export interface ViewStreamOptions {
    * sending anything more, and the client's reconnect gets the 401.
    */
   stillAllowed?: () => boolean
+  /** Counts this stream against a bound on concurrent streams; see StreamSlots. */
+  slot?: { slots: StreamSlots; key: string }
 }
 
 /**
@@ -67,16 +106,20 @@ export function viewStream(c: Context<AppEnv>, options: ViewStreamOptions): Resp
 
     stream.onAbort(() => finish())
     c.req.raw.signal.addEventListener('abort', () => finish(), { once: true })
-    push(options.engine.world())
-    const unsubscribe = options.engine.subscribe((batch, world) => {
-      if (options.touches(batch, world)) push(world)
-    })
-    const ping = setInterval(() => {
-      if (allowed()) enqueue('ping', '{}')
-    }, options.pingMs)
+    const release = options.slot?.slots.open(options.slot.key, () => finish())
+    let unsubscribe: () => void = () => undefined
+    let ping: ReturnType<typeof setInterval> | undefined
     try {
+      push(options.engine.world())
+      unsubscribe = options.engine.subscribe((batch, world) => {
+        if (options.touches(batch, world)) push(world)
+      })
+      ping = setInterval(() => {
+        if (allowed()) enqueue('ping', '{}')
+      }, options.pingMs)
       await finished
     } finally {
+      release?.()
       unsubscribe()
       clearInterval(ping)
       await writing.catch(() => undefined)

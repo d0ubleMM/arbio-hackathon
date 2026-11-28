@@ -1,3 +1,4 @@
+import { reportsFailedWifiStep, reportsWifiFault, stillBroken, wifiRestoredText } from '../../core/wifi'
 import type { HandoverReason } from '../../core/contracts/actions'
 import type { GeminiConfig } from '../../core/contracts/config'
 import type { GuestTone } from '../../core/contracts/events'
@@ -13,7 +14,7 @@ export interface PilotAssessment {
   tone: GuestTone
   escalation: HandoverReason | null
   source: 'local' | 'gemini'
-  action: 'ask_guest' | 'instruct_guest' | 'propose_plan' | 'handover' | 'check_resolution'
+  action: 'diagnose_wifi' | 'ask_guest' | 'instruct_guest' | 'propose_plan' | 'handover' | 'check_resolution'
   reply: string
   staffTip: string
   stepId?: string
@@ -106,10 +107,31 @@ export function createPilotIntelligence(options: {
         t('Ich gebe Ihren Erstattungswunsch zur Prüfung an unser Team.', 'I’ll pass your refund request to our team for review.'),
       kind === 'access' ? t('Buchung verifizieren und den sicheren Zustellweg verwenden.', 'Verify the booking and use the secure delivery flow.') :
         t('Richtlinie prüfen und den Betrag durch eine berechtigte Person freigeben lassen.', 'Check the policy and have an authorized person approve the amount.'))
+    const wifiFollowUp = prior === 'wifi' && c.selfHelp.some(step => step.stepId.startsWith('wifi_'))
+    const previous = c.selfHelp.at(-1)?.stepId
+    const yes = /^(?:yes|ja)[.! ]*$/i.test(text)
+    const no = /^(?:no|nein)[.! ]*$/i.test(text)
+    // Older sessions may have asked if a second device ALSO fails. Their yes/no polarity is reversed.
+    const secondAlsoFailed = previous === 'wifi_devices' && (yes || /auf (?:beiden|allen) geräten|on both devices/i.test(text))
+    const reconnected = wifiFollowUp && previous === 'wifi_reconnect' && yes
+    if (wifiFollowUp && (wifiRestoredText(text) || reconnected)) return { ...base, kind:'wifi', action:'check_resolution',
+      reply:t('Schön, dass die Verbindung wieder funktioniert.', 'Glad your connection is working again.'), staffTip:'' }
+    if ((kind === 'wifi' && reportsFailedWifiStep(text)) || (wifiFollowUp && (candidates.length === 0 || candidates.length === 1 && candidates[0] === 'wifi') && (stillBroken.test(text) || (previous === 'wifi_reconnect' && no) || secondAlsoFailed))) {
+      return { ...base, kind:'wifi', action:'diagnose_wifi', staffTip:'',
+        reply:t('Ich habe ein Ticket zur Fernprüfung angelegt. Wir prüfen die Verbindung und frühere Störungsmeldungen. Sie müssen nichts weiter tun.',
+          'I’ve opened a remote diagnostics ticket. We’ll check the connection and previous outage reports. You don’t need to do anything else.') }
+    }
     if (confirmedFixed.test(text) && prior && prior !== 'unsupported') return { ...base, action: 'check_resolution',
       reply: t('Ist das Problem für Sie vollständig gelöst?', 'Is the issue fully resolved for you?'),
       staffTip: t('Bestätigung des Gastes zum Abschluss einholen.', 'Obtain the guest’s confirmation before closing.') }
 
+    const normalizedNetwork = text.replace(/\b[wv][ -]*l[ -]*a[ -]*n\b/gi, 'WLAN')
+    if ((candidates.length === 1 && kind === 'wifi' && reportsWifiFault(normalizedNetwork)) || (wifiFollowUp && previous === 'wifi_devices' && no)) {
+      return { ...base, kind:'wifi', action:'instruct_guest', stepId:'wifi_reconnect',
+        reply:t('Schalten Sie das WLAN auf Ihrem Gerät einmal aus und wieder ein. Öffnen Sie eine Webseite. Funktioniert die Verbindung jetzt? Wenn Sie möchten, können Sie die Leuchten vorne am Router mit der Kamera zeigen.',
+          'Turn Wi-Fi off and back on on your device, then open a web page. Does the connection work now? If you like, you can show the lights on the front of the router with the camera.'),
+        staffTip:t('Nach erfolglosem Versuch eröffnet der Assistent ein Ticket zur Fernprüfung.', 'After a failed attempt the assistant opens a remote diagnostics ticket.') }
+    }
     const needsPlan = candidates.length === 1 && (failed || kind === 'cleanliness' && evidence.has('dirty') && evidence.has('linen') ||
       kind === 'hot_water' && evidence.has('all_fixtures'))
     if (needsPlan && (kind === 'wifi' || kind === 'tap' || kind === 'hot_water' || kind === 'cleanliness')) {
@@ -166,6 +188,9 @@ export function createPilotIntelligence(options: {
       cleanliness: t('Raum und betroffene Ausstattung aufnehmen. Reinigung zur Bestätigung anbieten.', 'Record the affected room and item. Offer a cleaning plan for confirmation.'),
       access: t('Identität über die Buchung prüfen.', 'Verify identity through the reservation.'),
       unsupported: t('Eine konkrete Beobachtung erfragen und den Fall bei Bedarf persönlich übernehmen.', 'Ask for a concrete observation and take over personally if needed.'),
+    }
+    if (kind === 'wifi') {
+      replies[cue] += t(' Wenn Sie möchten, zeigen Sie uns die Leuchten an der Vorderseite des Routers mit der Kamera.', ' If you like, you can show us the lights on the front of the router with the camera.')
     }
     const instruction = cue === 'wifi_devices' || cue === 'wifi_lights' || cue === 'wifi_reconnect' || cue === 'tap_close_once'
     return { ...base, kind, source: picked ? 'gemini' : 'local', action: instruction ? 'instruct_guest' : 'ask_guest',

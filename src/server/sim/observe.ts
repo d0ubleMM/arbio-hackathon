@@ -7,6 +7,7 @@ import type {
   TicketState,
   WorldState,
 } from '@core/contracts'
+import { BUILDING_MANAGEMENT_SKILL } from '@core/reconciler/keys'
 import { contractorRole, nameKey, observedRole, type SimContext } from './lookup'
 import { scrubText } from './parse'
 
@@ -208,51 +209,133 @@ function attachTicket(contact: Contact, ticket: TicketState | undefined): void {
   if (caseId !== undefined) contact.caseId = caseId
 }
 
-const CALL = /\b(call|ring|phone|anruf\w*|anrufen|telefon\w*)\b/i
-const WRITE = /\b(write|e-?mail|mail|schreib\w*|inform\w*|inform)\b/i
+/**
+ * Wording that asks for a phone call. The fallback only: what a question is about is read from its
+ * structured fields first (reachOf). German puts the prefix of "anrufen" at the end of the clause ("Bitte
+ * rufen Sie den Notdienst ... an und notieren Sie ..."), so the verb and its "an" are matched as a pair: the
+ * "an" has to close the clause (before punctuation, a conjunction or the end), which the preposition in
+ * "an der Tür" never does. A weekend call-out and a phone number are no calls.
+ */
+const CALL_WORDS: readonly RegExp[] = [
+  /\bcall(?:s|ed|ing)?\b(?![- ]?outs?\b)/i,
+  /\bring\b/i,
+  /\b(?:tele)?phone\b(?!\s+numbers?\b)/i,
+  /\banruf(?:e|en|t|st|s)?\b/i,
+  /\b(?:an|zur(?:ü|ue)ck)(?:ge|zu)rufen\b/i,
+  /\bzur(?:ü|ue)ckrufen\b/i,
+  /\br(?:ü|ue)ckruf\w*/i,
+  /\btelefon(?!nummer)\w*/i,
+  /\bruf(?:e|en|t|st)?\b(?:(?![.!?]\s)[^\n]){0,240}?\ban\b(?=\s*(?:$|[.,;:!?)\]]|(?:und|oder|aber|sowie|damit|sobald|wenn|falls|ob|um|bevor|weil|denn)\b))/i,
+]
+
+/** Whether the text asks someone to make a phone call, in English or German. */
+export function asksForCall(text: string): boolean {
+  return CALL_WORDS.some((pattern) => pattern.test(text))
+}
+
 const OWNER = /\b(owner|eigent(ü|ue)mer\w*|vermieter\w*)\b/i
 const BUILDING_MANAGEMENT = /(building management|hausverwaltung)/i
 
 /**
- * Outside parties the system asked the back office to reach: exception questions about a call, and
- * ownership questions (owners talk only to Property Management, so the system never writes to them itself).
+ * Outside parties the system asked the back office to reach: the call to the building management, other
+ * exception questions about a call, and ownership questions (owners talk only to Property Management, so
+ * the system never writes to them itself).
  */
 export function questionContacts(ctx: SimContext, world: WorldState): Contact[] {
   const contacts: Contact[] = []
   for (const question of Object.values(world.questions)) {
     if (question.status === 'withdrawn') continue
-    const asksToCall = question.kind === 'exception' && CALL.test(question.text)
-    if (!asksToCall && question.kind !== 'ownership') continue
     const caseState = question.caseIds.map((caseId) => world.cases[caseId]).find((c) => c !== undefined)
-    for (const party of partiesNamedIn(ctx, world, question, caseState)) {
-      const contact: Contact = {
-        at: question.askedAt,
-        party: party.name,
-        partyRole: observedRole(party.role),
-        partyId: party.id,
-        channel: CALL.test(question.text) ? 'phone' : WRITE.test(question.text) || question.kind === 'ownership' ? 'email' : 'phone',
-        text: scrubText(question.text),
-      }
+    const reach = reachOf(ctx, world, question, caseState)
+    if (reach === undefined) continue
+    const ticketId = question.ticketId ?? ticketOfQuestion(world, question)?.id
+    for (const party of reach.parties) {
+      const contact: Contact = { at: question.askedAt, party: party.name, partyRole: party.role, channel: reach.channel, text: scrubText(question.text) }
+      if (party.id !== undefined) contact.partyId = party.id
       if (caseState !== undefined) contact.caseId = caseState.id
-      if (question.ticketId !== undefined) contact.ticketId = question.ticketId
+      if (ticketId !== undefined) contact.ticketId = ticketId
       contacts.push(contact)
     }
   }
   return contacts
 }
 
-/** Parties named in the question, its ticket's contractor, else the owner or building management of the unit. */
-function partiesNamedIn(ctx: SimContext, world: WorldState, question: QuestionState, caseState: CaseState | undefined): Party[] {
+/** Who a question asks the back office to reach, and how. A party without id is known by its role only. */
+interface Reach {
+  parties: { name: string; role: NonNullable<Contact['partyRole']>; id?: string }[]
+  channel: Contact['channel']
+}
+
+function reached(parties: readonly Party[], channel: Contact['channel']): Reach | undefined {
+  if (parties.length === 0) return undefined
+  return { parties: parties.map((party) => ({ name: party.name, role: observedRole(party.role), id: party.id })), channel }
+}
+
+function ticketOfQuestion(world: WorldState, question: QuestionState): TicketState | undefined {
+  const ticketId = question.ticketId ?? ('ticketId' in question.subject ? question.subject.ticketId : undefined)
+  return ticketId === undefined ? undefined : world.tickets[ticketId]
+}
+
+/**
+ * What the question is, in this order. The first two read structured fields only, so they hold however the
+ * question is worded and in whatever language; wording decides only what is left.
+ *   1. The reconciler's question about work on the building's own systems (an exception question, free
+ *      subject, about a ticket with the building management skill; HOW_WE_WORK #11): a phone call to the
+ *      building management of the ticket's place.
+ *   2. An ownership question: the owner the text names, else the owner of the unit, and nobody else the
+ *      text may mention. By e-mail, unless the text asks for a call.
+ *   3. Any other exception question whose wording asks for a call: the party it names, else the contractor
+ *      of its subject or ticket, else the owner or building management the text speaks of.
+ */
+function reachOf(ctx: SimContext, world: WorldState, question: QuestionState, caseState: CaseState | undefined): Reach | undefined {
+  const ticket = ticketOfQuestion(world, question)
+  if (question.kind === 'exception' && question.subject.kind === 'free' && ticket?.skill === BUILDING_MANAGEMENT_SKILL) {
+    const managers = buildingManagementOf(ctx, ticket, caseState)
+    return reached(managers, 'phone') ?? { parties: [{ name: 'Building management', role: 'building_management' }], channel: 'phone' }
+  }
+  const calls = asksForCall(question.text)
+  if (question.kind === 'ownership') {
+    const named = partiesNamedIn(ctx, question).filter(isOwner)
+    const owners = named.length > 0 || caseState === undefined ? named : ctx.deps.directory.partiesForUnit(caseState.unitId).filter(isOwner)
+    return reached(owners, calls ? 'phone' : 'email')
+  }
+  if (question.kind !== 'exception' || !calls) return undefined
+  return reached(partiesToCall(ctx, world, question, caseState), 'phone')
+}
+
+const isOwner = (party: Party): boolean => party.role === 'owner'
+
+/** The building managements responsible for the place of a ticket: its unit, its case's unit, else every unit of its building. */
+function buildingManagementOf(ctx: SimContext, ticket: TicketState, caseState: CaseState | undefined): Party[] {
   const { directory } = ctx.deps
+  const unitId = ticket.scope.level === 'building' ? caseState?.unitId : ticket.scope.unitId
+  const unitIds = unitId === undefined ? directory.listUnitsInBuilding(ticket.scope.buildingId).map((unit) => unit.id) : [unitId]
+  const managers = new Map<string, Party>()
+  for (const id of unitIds) {
+    for (const party of directory.partiesForUnit(id)) {
+      if (party.role === 'building_management') managers.set(party.id, party)
+    }
+  }
+  return [...managers.values()]
+}
+
+/** Outside parties whose name stands in the question. */
+function partiesNamedIn(ctx: SimContext, question: QuestionState): Party[] {
   const text = ` ${nameKey(question.text)} `
-  const named = directory.listParties().filter((party) => party.role !== 'team' && party.role !== 'system' && text.includes(` ${nameKey(party.name)} `))
+  return ctx.deps.directory.listParties().filter((party) => party.role !== 'team' && party.role !== 'system' && text.includes(` ${nameKey(party.name)} `))
+}
+
+/** Whom a question worded as a call means: the named party, the contractor of its subject or ticket, else the owner or building management of the unit. */
+function partiesToCall(ctx: SimContext, world: WorldState, question: QuestionState, caseState: CaseState | undefined): Party[] {
+  const named = partiesNamedIn(ctx, question)
   if (named.length > 0) return named
-  const contractorId = question.ticketId === undefined ? undefined : world.tickets[question.ticketId]?.contractorId
+  const pinned = 'contractorId' in question.subject ? question.subject.contractorId : undefined
+  const contractorId = pinned ?? ticketOfQuestion(world, question)?.contractorId
   const ofTicket = contractorId === undefined ? undefined : partyOfContractor(ctx, contractorId)
   if (ofTicket !== undefined) return [ofTicket]
   if (caseState === undefined) return []
-  const responsible = directory.partiesForUnit(caseState.unitId)
-  if (question.kind === 'ownership' || OWNER.test(question.text)) return responsible.filter((party) => party.role === 'owner')
+  const responsible = ctx.deps.directory.partiesForUnit(caseState.unitId)
+  if (OWNER.test(question.text)) return responsible.filter(isOwner)
   if (BUILDING_MANAGEMENT.test(question.text)) return responsible.filter((party) => party.role === 'building_management')
   return []
 }

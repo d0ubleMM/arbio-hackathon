@@ -37,6 +37,12 @@ import { createC2paAuthenticity } from '@adapters/authenticity'
 /**
  * Which adapter serves each port: the real one where its configuration exists, the mock otherwise. Mocks are
  * refused outside demo mode. The report names each choice for the start-up log (never a key).
+ *
+ * Two things about the mocks for people matter for a demo behind a tunnel:
+ * - the mock contractor channel never verifies a webhook, so the webhook routes answer 401 while it is in use
+ *   (the replayer and the dev route hand craftsman messages to the engine directly);
+ * - the mock verification draws its one-time codes at random and shows each one on this machine's terminal
+ *   only, never in an answer to a client and never in the log.
  */
 
 export interface AdapterChoice {
@@ -60,6 +66,18 @@ export interface Adapters {
   /** The mock channel the day replayer's technicians write through; the contractor channel itself in pure demo mode. */
   replayChannel: MockMessaging
   report: AdapterChoice[]
+}
+
+export interface AdapterOptions {
+  /**
+   * Where the mock verification shows a one-time code to the person running the demo. Default: the terminal of
+   * this process. Must stay a place only a person at this machine can read.
+   */
+  showMockCode?: (line: string) => void
+}
+
+function toTerminal(line: string): void {
+  process.stdout.write(line)
 }
 
 export class MockRefusedError extends Error {
@@ -103,14 +121,24 @@ function speech(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]): 
   }
 }
 
-function channels(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]) {
+/** Random codes, shown to the person at this machine: without a provider there is no phone they could go to. */
+function mockVerification(deps: AdapterDeps, show: (line: string) => void): VerificationService {
+  return createMockVerification({
+    ...(deps.clock === undefined ? {} : { clock: deps.clock }),
+    onCode: (_requestId, code) => show(`\n  One-time code for the guest's confirmation (no SMS provider configured; shown only here): ${code}\n\n`),
+  })
+}
+
+function channels(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[], options: AdapterOptions) {
   const replayChannel = createMockMessaging(deps.clock === undefined ? {} : { clock: deps.clock })
   const vonage = config.vonage
+  const verify = config.vonageVerify ?? vonage
   report.push({ port: 'messaging', adapter: vonage ? `vonage whatsapp${vonage.sandbox ? ' (sandbox)' : ''}` : 'mock', real: vonage !== undefined })
+  report.push({ port: 'verification', adapter: verify ? 'vonage verify v2' : 'mock', real: !!verify })
   return {
     replayChannel,
     contractor: vonage ? createVonageMessaging(vonage, deps) : replayChannel,
-    verification: vonage ? createVonageVerification(vonage, deps) : createMockVerification(deps.clock === undefined ? {} : { clock: deps.clock }),
+    verification: verify ? createVonageVerification(verify, deps) : mockVerification(deps, options.showMockCode ?? toTerminal),
   }
 }
 
@@ -135,11 +163,11 @@ function extensions(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[
   return result
 }
 
-export function selectAdapters(config: AppConfig, deps: AdapterDeps): Adapters {
+export function selectAdapters(config: AppConfig, deps: AdapterDeps, options: AdapterOptions = {}): Adapters {
   const report: AdapterChoice[] = []
   const chosen = {
     ...models(config, deps, report),
-    ...channels(config, deps, report),
+    ...channels(config, deps, report, options),
     ...analytics(config, deps, report),
     ...extensions(config, deps, report),
     tickets: createSimulatedTicketSystem(),

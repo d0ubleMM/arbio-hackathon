@@ -1,3 +1,4 @@
+import { freshWifiEpisode } from '../wifi'
 import { isConfirmed } from '@core/contracts'
 import type {
   CaseId,
@@ -351,6 +352,7 @@ export const caseHandlers = {
 
   'case.reopened': onCase((c) => ({
     ...c,
+    ...(c.playbookId === 'wifi' ? freshWifiEpisode(c) : {}),
     resolution: { reopenCount: c.resolution.reopenCount + 1 },
     status: caseStatusAfter(c.status, 'case.reopened'),
   })),

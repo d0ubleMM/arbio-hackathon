@@ -1,3 +1,5 @@
+import { localWifiKey } from './wifi'
+import { WIFI_CHECK } from '../../core/wifi'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { EventEnvelope, NewEvent, TicketUpdated } from '../../core/contracts/events'
@@ -8,7 +10,7 @@ import type { Directory } from '../../core/contracts/reference'
 import type { TicketState, WorldState } from '../../core/contracts/state'
 import { latestReview } from '../voice-handover/proposal'
 import { TICKET_STATUS_AFTER_REPORT } from '../../core/state/status'
-import { createMainYield, mainCaseFor, mainRoutingQuestion, MainStoreUnavailable, type MainCaseOwnership } from './main-ownership'
+import { pilotTicketActor, createMainYield, mainCaseFor, mainRoutingQuestion, MainStoreUnavailable, type MainCaseOwnership } from './main-ownership'
 import { isReviewedRepair, priorRepairInstructions } from './repair-learning'
 import { buildPilotJobCard, routing } from './ticket-card'
 import { createGuestProgress, visitTimeFormat } from './guest-progress'
@@ -20,6 +22,7 @@ export { createHttpPilotTicketConnector, type PilotTicketConnector } from './tic
 
 const key = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 const fieldTeams = { maintenance: 'maintenance', cleaning: 'cleaning', local_team: 'local_ops' } as const
+export const externalTicketIntent = (ticketId: TicketId) => 'pilot.ticket_submit.' + key('pilot-external',ticketId)
 const stamp = z.iso.datetime({ precision: 3 })
 const visit = z.strictObject({ from: stamp, to: stamp }).refine(w => w.from < w.to)
 const identity = { externalId: opaqueExternalId, receiptId: opaqueExternalId, revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }
@@ -183,6 +186,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     if (t.status === 'closed' || t.status === 'done_unconfirmed') return []
     const ticketId = t.id
     const contractorId = assigned(t)
+    if (t.derivedFrom.workRuleId === WIFI_CHECK && !['accepted','done'].includes(r.status)) return []
     if (r.status === 'offered') {
       if (t.caseIds.length !== 1 || t.scope.level === 'building') return []
       const c = world.cases[t.caseIds[0]]
@@ -321,8 +325,34 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     const created = ledger.find(({ payload: p }) => p.type === 'ticket.created' && p.ticketId === t.id)
     if (created?.payload.type !== 'ticket.created') return
     const creation = ledger.find(({ payload: p }) => p.type === 'ticket.external_synced' && p.ticketId === t.id && p.operation === 'create')
+    const remoteWifi = created.actor.kind === 'system' && created.actor.component === 'pilot-case-engine' &&
+      created.payload.derivedFrom.workRuleId === WIFI_CHECK && created.payload.category === 'wifi' &&
+      created.payload.team === 'central_ops' && !created.payload.needsAccess && created.payload.scope.level === 'reservation' &&
+      t.caseIds.length === 1 && created.payload.scope.reservationId === world.cases[t.caseIds[0]]?.reservationId
+    if (remoteWifi) {
+      const caseId = t.caseIds[0], marker = localWifiKey(t.id)
+      if (world.cases[caseId]?.facts[marker]?.value === true) return
+      // Previous releases sent local Wi-Fi jobs through the simulator. Adopt open local jobs,
+      // including jobs created just before a restart. Preserve every real submission intent.
+      if (mode === 'simulated' && t.status !== 'closed' && !t.mergedInto) {
+        const externalIntent = externalTicketIntent(t.id)
+        await store.transact(current => {
+          const cs = current.cases[caseId], job = current.tickets[t.id]
+          if (!cs || !job || job.status === 'closed' || job.mergedInto || mainCaseFor(cs) ||
+              cs.facts[marker]?.value === true || cs.facts[externalIntent]?.value === true) return []
+          const receipts = store.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'ticket.external_synced' && e.payload.ticketId === t.id)
+          if (receipts.some(e => e.actor.kind !== 'system' || e.actor.component !== 'pilot-simulated' ||
+              e.payload.type !== 'ticket.external_synced' || e.payload.system !== 'pilot-simulated')) return []
+          if (job.externalId && !receipts.some(e => e.payload.type === 'ticket.external_synced' &&
+              e.payload.operation === 'create' && e.payload.externalId === job.externalId)) return []
+          return [{actor:pilotTicketActor,payload:{type:'facts.asserted',caseId,source:'lookup',assertions:[
+            {key:marker,value:true,provenance:'system',at:isoTime(store.clock.now())}]} }]
+        })
+        return
+      }
+    }
     const shared = t.caseIds.length > 1
-    if (shared ? !approvedShared(t,world,store) : !creation && !approved(t, ledger.filter(e => e.seq < created.seq), world)) return
+    if (shared ? !approvedShared(t,world,store) : !remoteWifi && !creation && !approved(t, ledger.filter(e => e.seq < created.seq), world)) return
     if (creation && (creation.payload.type !== 'ticket.external_synced' || creation.payload.system !== system)) return
     const makeKey = command(t, 'create')
     let externalId = t.externalId
@@ -345,7 +375,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
         const lessonKey = intent + '.repair_instructions', buildingKey = intent + '.building'
         await store.transact(current => {
           const active = current.tickets[t.id]
-          if (current.cases[caseId]?.facts[intent]?.value === true || !active || active.status === 'closed' || active.mergedInto ||
+          if (current.cases[caseId]?.facts[intent]?.value === true || current.cases[caseId]?.facts[localWifiKey(t.id)]?.value === true || !active || active.status === 'closed' || active.mergedInto ||
               active.caseIds.some(id => mainCaseFor(current.cases[id]))) return []
           const building = active.caseIds.length > 1
           if (building && !approvedShared(active,current,store)) return []
@@ -375,7 +405,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
       await store.transact(latest => {
         if (Object.values(latest.tickets).some(other => other.id !== t.id && other.externalId === assignedId)) throw new Error('Ambiguous external reference')
         const active = latest.tickets[t.id]
-        const notice = checked && active && !active.caseIds.some(id => mainCaseFor(latest.cases[id])) && active.status !== 'closed' && active.status !== 'done_unconfirmed' &&
+        const notice = !remoteWifi && checked && active && !active.caseIds.some(id => mainCaseFor(latest.cases[id])) && active.status !== 'closed' && active.status !== 'done_unconfirmed' &&
           (active.caseIds.length === 1 || approvedShared(active,latest,store))
           ? guestUpdates(active, latest, (de, team) => team + (de
             ? ' hat einen neuen Auftrag im Ticketsystem. Wir warten auf die Bestätigung des Teams.'
@@ -406,6 +436,8 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
         else if (p.type === 'ticket.reopened') await connector!.update(externalId, { status: 'open' }, updateKey)
         else if (p.type === 'ticket.updated') {
           const patch = changedCard(p.changes)
+          if (remoteWifi && e.actor.kind === 'system' && e.actor.component === 'pilot-case-engine' && p.changes.brief)
+            patch.description = p.changes.brief.problem.join(' ')
           if (shared && p.changes.scope) Object.assign(patch, buildingCard(t), {unitId:null})
           if (Object.keys(patch).length === 0) continue
           await connector!.update(externalId, patch, updateKey)
@@ -428,6 +460,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     }
     if (t.status === 'closed') return
     const appointmentLedger = store.engine.eventsOfCase(t.caseIds[0])
+    if (remoteWifi) return
     if (await appointments.sync(t,appointmentLedger) || mode !== 'simulated') return
     if (appointmentLedger.some(e => isReviewedRepair(e) && e.payload.ticketId === t.id)) return
     const reopen = ledger.findLast(({ payload: p }) => p.type === 'ticket.reopened' && p.ticketId === t.id)

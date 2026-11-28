@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto'
+import { createReplyCache } from './reply-cache'
+import { takeSpeechBudget } from './speech-budget'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { createVoiceCallRoutes } from '../voice-handover/routes'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
 import type { HttpDeps } from '../../core/contracts/modules'
 import { asId, type CaseId } from '../../core/contracts/ids'
@@ -22,7 +25,9 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
   handledBy: string; language: string; messages: readonly Reply[]
 }, request?: typeof fetch) {
   const app = new Hono()
-  app.get('/api/g/:token/cases/:caseId/messages/:messageId/speech', async c => {
+  const cache = createReplyCache()
+  const path = '/api/g/:token/cases/:caseId/messages/:messageId/speech'
+  async function reply(c: Context<{}, typeof path>): Promise<Response> {
     c.header('Cache-Control', 'no-store, private')
     c.header('X-Content-Type-Options', 'nosniff')
     c.header('Referrer-Policy', 'no-referrer')
@@ -42,17 +47,13 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
 
     const format = c.req.query('format') ?? 'opus'
     if (format !== 'opus' && format !== 'wav') return c.body(null, 400)
-    if (!deps.config.gradium) return c.body(null, 503)
+    const speech = deps.config.gradium
+    if (!speech) return c.body(null, 503)
     const audioType = format === 'wav' ? 'audio/wav' : 'audio/ogg; codecs=opus'
     if (c.req.raw.method === 'HEAD') {
       c.header('Content-Type', audioType)
       c.header('Accept-Ranges', 'none')
       return c.body(null, 200)
-    }
-    const budget = deps.rateLimiter.take('speech:' + access.reservationId)
-    if (!budget.ok) {
-      if (budget.retryAfterSeconds) c.header('Retry-After', String(budget.retryAfterSeconds))
-      return c.body(null, 429)
     }
     try {
       const redact = redactor.forReservation(access.reservationId)
@@ -69,16 +70,40 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
       } else if (greeting !== safeText) {
         text = redact(greeting)
       }
-      const audio = await streamGradiumReply(deps.config.gradium, { logger: deps.logger, fetch: request }, {
-        text, language: view.language, format, signal: c.req.raw.signal,
-      })
+      const key = createHash('sha256').update(JSON.stringify([
+        access.reservationId, caseId, message.id, text, view.language, speech.voiceId, format,
+      ])).digest('base64url')
       c.header('Content-Type', audioType)
       c.header('Accept-Ranges', 'none')
+      const clip = cache.get(key)
+      if (clip) return c.body(clip)
+      const rendering = cache.waiting(key)
+      if (rendering) {
+        const result = await rendering
+        if (c.req.raw.signal.aborted) return c.body(null, 408)
+        if (result === 'failed') return c.body(null, 502)
+        // Recheck the guest grant, handover and current redacted reply after waiting. Oversized
+        // clips stream to their original listener and take a new render budget on subsequent plays.
+        return reply(c)
+      }
+      if (cache.full()) {
+        c.header('Retry-After', '1')
+        return c.body(null, 429)
+      }
+      const budget = takeSpeechBudget(deps.rateLimiter, 'guest', access.reservationId)
+      if (!budget.ok) {
+        if (budget.retryAfterSeconds) c.header('Retry-After', String(budget.retryAfterSeconds))
+        return c.body(null, 429)
+      }
+      const audio = await cache.stream(key, c.req.raw.signal, () => streamGradiumReply(speech, { logger: deps.logger, fetch: request }, {
+        text, language: view.language, format, signal: c.req.raw.signal,
+      }))
       return c.body(audio)
     } catch {
       return c.body(null, 502)
     }
-  })
+  }
+  app.get(path, reply)
   return app
 }
 

@@ -77,7 +77,10 @@ export async function connectHandoverAudio(options: HandoverAudioOptions): Promi
     serial = 0
     cursor = 0
     writes.length = 0
-    const pc = new RTCPeerConnection({ iceServers: options.iceServers ?? [] })
+    const iceServers = options.iceServers ?? []
+    const relayOnly = options.role === 'staff' && iceServers.some(server =>
+      [server.urls].flat().some(url => /^turns?:/i.test(url)))
+    const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: relayOnly ? 'relay' : 'all' })
     peer = pc
     pc.onicecandidate = ({ candidate }) => {
       if (!candidate?.candidate || pc !== peer) return

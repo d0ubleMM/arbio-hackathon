@@ -127,6 +127,27 @@ export function localTimeOnSameDay(ms: number, clock: string, timeZone: string):
   return localToUtc(p.year, p.month, p.day, minutes, timeZone)
 }
 
+/** Minutes after local midnight at this instant. */
+export function localMinutes(ms: number, timeZone: string): number {
+  const p = localParts(ms, timeZone)
+  return p.hour * 60 + p.minute
+}
+
+/** The next instant after `ms` at which the local wall clock shows the given time ("07:00"). */
+export function nextLocalClock(ms: number, clock: string, timeZone: string): number {
+  const p = localParts(ms, timeZone)
+  const minutes = parseClock(clock) ?? 0
+  const today = localToUtc(p.year, p.month, p.day, minutes, timeZone)
+  return today > ms ? today : localToUtc(p.year, p.month, p.day + 1, minutes, timeZone)
+}
+
+/** Whether two instants fall on the same local calendar day. */
+export function sameLocalDay(a: number, b: number, timeZone: string): boolean {
+  const x = localParts(a, timeZone)
+  const y = localParts(b, timeZone)
+  return x.year === y.year && x.month === y.month && x.day === y.day
+}
+
 export function toMs(time: IsoTime | string): number {
   return Date.parse(time)
 }

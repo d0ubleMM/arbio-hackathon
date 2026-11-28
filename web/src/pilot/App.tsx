@@ -4,6 +4,7 @@ import { GuestView } from './Guest'
 import { TechnicianView } from './Technician'
 import { Feedback, Loading } from './Common'
 import { post, useAction, usePoll, type Language, type Text } from './api'
+import PracticeCall from '../practice/PracticeCall'
 import './pilot.css'
 
 function Locale({ language, choose, t }: { language: Language; choose: (value: Language) => void; t: Text }) {
@@ -91,6 +92,7 @@ function StaffPage({
 
 function readRoute():
   | { role: 'desk' }
+  | { role: 'practice' }
   | { role: 'workload' }
   | { role: 'staff'; id: string }
   | { role: 'guest'; id: string; token: string }
@@ -98,6 +100,7 @@ function readRoute():
   | { role: 'missing' } {
   try {
     const parts = location.pathname.split('/').filter(Boolean).map(decodeURIComponent)
+    if (parts.length === 1 && parts[0] === 'practice') return { role: 'practice' }
     if (!parts.length) return { role: 'desk' }
     if (parts[0] === 'workload' && parts.length === 1) return { role: 'workload' }
     if (parts[0] === 'staff' && parts.length === 2) return { role: 'staff', id: parts[1]! }
@@ -133,11 +136,13 @@ export function App() {
   }, [])
   const route = readRoute()
   useEffect(() => {
+    if (route.role === 'practice') return
     document.documentElement.lang = language
     document.title =
       route.role === 'guest' ? t('Gästeservice · Arbio', 'Guest service · Arbio')
         : route.role === 'technician' ? t('Reparaturbericht · Arbio', 'Repair report · Arbio') : 'Arbio · Service Desk'
   }, [language, route.role])
+  if (route.role === 'practice') return <PracticeCall />
   return (
     <div className="pilot-app">
       {route.role === 'guest' || route.role === 'technician' ? (

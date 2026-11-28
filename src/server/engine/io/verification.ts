@@ -14,7 +14,12 @@ export async function checkVerification(ctx: IoContext, input: { caseId: CaseId;
   const { deps } = ctx
   const caseState = world.cases[input.caseId]
   if (caseState === undefined) return { ok: false, reason: 'not_found', events: [] }
-  const pending = deps.verificationRequests.find(input.caseId, input.purpose)
+  const recipient = deps.verificationRecipient?.(caseState.reservationId)
+  if (deps.verificationRecipient && !recipient) {
+    deps.verificationRequests.clear(input.caseId, input.purpose)
+    return { ok: false, reason: 'unavailable', events: [] }
+  }
+  const pending = deps.verificationRequests.find(input.caseId, input.purpose, recipient)
   if (pending === undefined) return { ok: false, reason: 'not_found', events: [] }
   const max = deps.policyRules.verification.maxAttempts
   const attempts = deps.verificationRequests.bumpAttempts(input.caseId, input.purpose)

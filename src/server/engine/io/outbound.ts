@@ -14,12 +14,14 @@ import type {
   TicketDispatched,
   TicketDispatchFailed,
   TicketId,
+  UnitId,
   VerificationCompleted,
   VerificationRequested,
   WorldState,
 } from '@core/contracts'
 import { attempt, EFFECTS_ACTOR, errorKind, newEvent, type IoContext } from './context'
 import { operatingLanguageOf } from './lookup'
+import { isCleanPhoto } from './photo-metadata'
 import { accessCodeText, wifiText } from './texts'
 import { hoursBetween } from './time'
 
@@ -73,26 +75,82 @@ function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** A craftsman never gets a guest's phone or e-mail, whatever a view or a template put into the text. */
+const SECRET_NAMES: readonly SecretName[] = ['door_code', 'wifi_password', 'lockbox_code', 'backup_code', 'building_code']
+const MIN_SECRET_LENGTH = 4
+const REMOVED = '[…]'
+
+/** A code is also found written in groups ("446 749", "446-749"), but not inside a longer number. */
+function secretPattern(value: string): RegExp {
+  if (/^\d+$/.test(value)) return new RegExp(`(?<!\\d)${[...value].join('[\\s.\\-]?')}(?!\\d)`, 'g')
+  return new RegExp(escape(value), 'gi')
+}
+
+/**
+ * The codes and passwords of a flat and of one stay in it, as they are valid now and at check-in. They exist
+ * only inside the caller's replace loop; nothing here stores or logs them.
+ */
+function secretValues(ctx: IoContext, unitId: UnitId, reservationId: ReservationId | undefined, checkIn: IsoTime | undefined): string[] {
+  const { secrets } = ctx.deps.security
+  const now = ctx.now()
+  const instants = checkIn === undefined || checkIn <= now ? [now] : [now, checkIn]
+  const values = new Set<string>()
+  for (const name of SECRET_NAMES) {
+    for (const at of instants) {
+      for (const ref of [{ unitId, name }, ...(reservationId === undefined ? [] : [{ unitId, name, reservationId }])]) {
+        const value = secrets.resolve(ref, at)
+        if (value !== undefined && value.length >= MIN_SECRET_LENGTH) values.add(value)
+      }
+    }
+  }
+  return [...values]
+}
+
+/**
+ * A craftsman never gets a guest's phone or e-mail, nor a door code, lockbox code or wifi password, whatever
+ * a view, a template or the guest's own words put into the text (a guest who types "my code 446749 does not
+ * work" has that sentence in the problem line of the job card). Only these known values are removed: the
+ * full reservation redactor would also take the address and the phone numbers the craftsman needs.
+ */
 export function withoutGuestContacts(text: string, world: WorldState, ticketId: TicketId, ctx: IoContext): string {
   const { directory } = ctx.deps
   let result = text
-  const caseIds = world.tickets[ticketId]?.caseIds ?? []
+  const ticket = world.tickets[ticketId]
+  const caseIds = ticket?.caseIds ?? []
+  const stays: { unitId: UnitId; reservationId?: ReservationId; checkIn?: IsoTime }[] = []
+  if (ticket !== undefined && ticket.scope.level !== 'building') stays.push({ unitId: ticket.scope.unitId })
   for (const caseId of caseIds) {
-    const reservationId = world.cases[caseId]?.reservationId
+    const caseState = world.cases[caseId]
+    const reservationId = caseState?.reservationId
     const reservation = reservationId === undefined ? undefined : directory.getReservation(reservationId)
     const guest = reservation === undefined ? undefined : directory.getGuest(reservation.guestId)
     for (const contact of [guest?.phoneE164, guest?.phoneE164?.replace(/^\+/, ''), guest?.email]) {
-      if (contact !== undefined && contact.length >= 5) result = result.replace(new RegExp(escape(contact), 'gi'), '[…]')
+      if (contact !== undefined && contact.length >= 5) result = result.replace(new RegExp(escape(contact), 'gi'), REMOVED)
+    }
+    if (caseState !== undefined) stays.push({ unitId: caseState.unitId, reservationId: caseState.reservationId, ...(reservation?.checkIn === undefined ? {} : { checkIn: reservation.checkIn }) })
+  }
+  for (const stay of stays) {
+    try {
+      for (const value of secretValues(ctx, stay.unitId, stay.reservationId, stay.checkIn)) result = result.replace(secretPattern(value), REMOVED)
+    } catch (error) {
+      ctx.deps.logger.warn('engine io: secrets could not be checked for a craftsman text', { ticketId, error: errorKind(error) })
     }
   }
   return result
 }
 
+/**
+ * The first photo that may go to a craftsman. The link on the job card serves the stored file as it is, so a
+ * photo of a guest, a craftsman or a live session is only handed out if it carries no camera metadata (position,
+ * device, capture time): uploads are stored cleaned, but a HEIC file or one stored before that is not. The
+ * company's own reference pictures go out as they are.
+ */
 async function firstStoredMedia(ctx: IoContext, mediaIds: MediaId[]): Promise<MediaId | undefined> {
   for (const mediaId of mediaIds) {
     const meta = await ctx.deps.media.getMeta(mediaId).catch(() => undefined)
-    if (meta !== undefined && meta.kind === 'photo') return mediaId
+    if (meta === undefined || meta.kind !== 'photo') continue
+    if (meta.origin === 'reference') return mediaId
+    const bytes = await ctx.deps.media.read(mediaId).catch(() => undefined)
+    if (bytes !== undefined && isCleanPhoto(bytes, meta.mime)) return mediaId
   }
   return undefined
 }
@@ -259,12 +317,14 @@ export async function performVerification(ctx: IoContext, event: EventEnvelope<V
     const payload: VerificationCompleted = { type: 'verification.completed', caseId, purpose, ok: false, attempts: 0 }
     return [newEvent(EFFECTS_ACTOR, payload, event)]
   }
-  if (guest?.phone === undefined) return fail()
-  const phone = guest.phone
+  const phone = caseState && deps.verificationRecipient
+    ? deps.verificationRecipient(caseState.reservationId)
+    : guest?.phone
+  if (!phone || !guest) return fail()
   // A code by e-mail would need the guest's address; the port only takes a phone number, so it goes by SMS.
   const channel = event.payload.channel === 'email' ? 'sms' : event.payload.channel
   const started = await attempt(ctx, 'verification start', { caseId, purpose }, () => deps.channels.verification.start({ toE164: phone, channel, locale: caseState?.language ?? guest.language, brand: BRAND }), undefined)
   if (started === undefined || typeof started.requestId !== 'string' || started.requestId.length === 0) return fail()
-  deps.verificationRequests.save({ caseId, purpose, requestId: started.requestId, createdAt: ctx.now() })
+  if (!deps.verificationRequests.save({ caseId, purpose, requestId: started.requestId, createdAt: ctx.now(), recipient: phone })) return fail()
   return [newEvent(EFFECTS_ACTOR, { type: 'outbound.delivered', effectId }, event)]
 }

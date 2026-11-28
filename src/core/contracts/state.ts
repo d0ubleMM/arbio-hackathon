@@ -188,6 +188,7 @@ export interface CaseState {
   issueKeys: string[]
   media: CaseMedia[]
   plan?: PlanState
+  wifiEpisodeMessageIndex?: number
   selfHelp: SelfHelpAttemptState[]
   ticketIds: TicketId[]
   questionIds: QuestionId[]

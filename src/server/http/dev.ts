@@ -16,7 +16,7 @@ import type { AppEnv, RouteContext } from './types'
 import { readJson } from './body'
 import { fail } from './respond'
 import { isDirectLocalRequest } from './client-address'
-import { staffGrant } from './guards'
+import { own } from './guards'
 import { on } from './route'
 import * as schema from './schemas'
 
@@ -77,13 +77,13 @@ function contractorMessage(deps: HttpDeps, body: { contractorId: string; text?: 
 export function registerDevRoutes(app: Hono<AppEnv>, ctx: RouteContext, demo: NonNullable<HttpDeps['demo']>): void {
   const { deps } = ctx
 
-  // The demo helpers hand out guest links and can reset the system or move the replayer's clock. On this
-  // machine they are open (the replayer and the dev page run here); through a tunnel they need a staff session.
+  // The demo helpers hand out guest links and can reset the system or move the replayer's clock. They answer
+  // only a request made directly on this machine (the replayer and the dev page run here). Through a tunnel they
+  // do not exist, with or without a back-office session: a session that was handed out to try the back office
+  // must not be able to wipe the log or to mint guest links. The mounted /api/dev/sim routes sit behind this too.
   app.use('/api/dev/*', async (c, next) => {
     if (isDirectLocalRequest(c.env, c.req.raw.headers)) return next()
-    const grant = staffGrant(c, deps, { mutating: c.req.method !== 'GET' && c.req.method !== 'HEAD' })
-    if (!grant.ok) return grant.response
-    return next()
+    return fail(c, 'forbidden')
   })
 
   on(app, 'devLinks', (c) =>
@@ -105,7 +105,7 @@ export function registerDevRoutes(app: Hono<AppEnv>, ctx: RouteContext, demo: No
     const body = await readJson(c, schema.devContractorReply)
     if (!body.ok) return body.response
     const contractor = deps.directory.getContractor(body.data.contractorId)
-    const ticket = body.data.ticketId === undefined ? undefined : deps.engine.world().tickets[body.data.ticketId]
+    const ticket = own(deps.engine.world().tickets, body.data.ticketId)
     if (contractor === undefined || (body.data.ticketId !== undefined && ticket === undefined)) return fail(c, 'not_found')
     const replyTo = ticket?.channelMessageIds.at(-1)
     const message = contractorMessage(deps, { ...body.data, ...(replyTo === undefined ? {} : { replyTo }) }, contractor.contact.addressE164)

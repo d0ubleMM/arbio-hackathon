@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import './handover.css'
+import { LiveDeskCoach, type Coaching } from './LiveDeskCoach'
 import { connectHandoverAudio, type HandoverAudioState } from './handoverAudio'
 import { openCallMicrophone, type CallMicrophone } from './turnCapture'
 
@@ -22,7 +23,7 @@ interface CallView {
   context?: string[]
   tasks?: { taskId: string; title: string; owner: string; status: string }[]
   questions?: { id: string; question: string; instruction: string }[]
-  copilot?: { situation: string[]; suggestion?: string; tip?: string; sources: { label: string; value: string }[]; listening: boolean }
+  copilot?: Coaching
   proposal?: {
     callId: string; revision: string; status: 'review' | 'approved' | 'declined'; speechAvailable?: boolean
     reviewerId?: string; mayDecide?: boolean; mayClaim?: boolean
@@ -111,7 +112,7 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
   const sequence = useRef(0)
   const [statusError, setStatusError] = useState(false)
   const [commandError, setCommandError] = useState(false)
-  const [joined, setJoined] = useState<string>()
+  const composer = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const mic = useRef<CallMicrophone | undefined>(undefined)
@@ -140,10 +141,19 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
     if (url.origin !== location.origin) throw new Error('Invalid call route')
     const headers = new Headers(init.headers)
     if (role === 'staff' && init.method === 'POST') headers.set('x-requested-with', 'backoffice')
+    const timeout = AbortSignal.timeout(35_000)
     const response = await fetch(url, {
       ...init, headers, credentials, redirect: 'error', cache: 'no-store',
-      signal: init.signal ?? AbortSignal.timeout(35_000),
+      signal: init.signal ? AbortSignal.any([timeout, init.signal]) : timeout,
     })
+    if (response.status === 401 && active.current) {
+      ++sequence.current
+      latest.current = undefined
+      setView(undefined)
+      setMessage('')
+      setStatusError(true)
+      void stopMic(false)
+    }
     if (!response.ok) throw new Error(String(response.status))
     return response
   }
@@ -226,7 +236,7 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
     } else await micStopping.current
   }
 
-  const maySpeak = role === 'guest' || (view?.phase === 'staff' && view.ownsCall !== false && !!joined && joined === view.callId)
+  const maySpeak = role === 'guest' || (view?.phase === 'staff' && view.ownsCall === true && !!view.callId)
   const callId = view?.callId
   // The guest's offer starts when a human is requested, using the microphone they already enabled.
   const enterRoom = !!callId && (role === 'guest' ? view?.phase !== 'assistant' : maySpeak)
@@ -271,11 +281,10 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
   }, [base, role])
 
   useEffect(() => {
-    if (role === 'staff' && joined && (!maySpeak || !callId)) {
-      setJoined(undefined)
+    if (role === 'staff' && !maySpeak) {
       void stopMic(false)
     }
-  }, [role, joined, maySpeak, callId])
+  }, [role, maySpeak, callId])
 
   useEffect(() => {
     if (!enterRoom || !stream || !callId) { setPeerState(undefined); return }
@@ -316,7 +325,6 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
       }
       const response = await request('/' + which, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ callId: expected }) })
       await applyResponse(response)
-      if (active.current) setJoined(which === 'join' ? expected : undefined)
     } catch {
       if (active.current) setCommandError(true)
       await refresh()
@@ -380,15 +388,14 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
         <button type="button" disabled={busy} onClick={() => void decideProposal('decline')}>{t.decline}</button>
       </> : <p role="status">{t[view.proposal.status]}</p>}
     </section>}
-    {role === 'staff' && view?.phase === 'staff' && maySpeak && view.copilot && <aside aria-label={t.coach}>
-      <h3>{t.coach}</h3>
-      {view.copilot.listening && stream && <span>{t.coachListening}</span>}
-      {view.copilot.situation.length > 0 && <div><strong>{t.situation}</strong><ul>{view.copilot.situation.map((line, i) => <li key={i}>{line}</li>)}</ul></div>}
-      {view.copilot.suggestion && <p className="call-suggestion"><strong>{t.say}</strong> · {view.copilot.suggestion}</p>}
-      {view.copilot.tip && <p><strong>{t.tip}</strong> · {view.copilot.tip}</p>}
-      {view.copilot.sources.length > 0 && <details><summary>{t.sources}</summary><dl>{view.copilot.sources.map((item, i) =>
-        <div key={i}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl></details>}
-    </aside>}
+    {role === 'staff' && maySpeak && !statusError && callId && view?.copilot && <LiveDeskCoach key={callId}
+      coach={view.copilot} german={language.toLowerCase().startsWith('de')} canInsert={!message.trim() && !busy}
+      onInsert={text => { setMessage(text); composer.current?.focus() }}
+      onLookup={async (group, signal) => {
+        const response = await request('/lookup', {method: 'POST', signal,
+          headers: {'content-type': 'application/json'}, body: JSON.stringify({callId, group})})
+        return (await response.json()).records
+      }} />}
     {role === 'staff' && !!view?.context?.length && <details open={view.phase === 'waiting'}><summary>{t.review}</summary><ul>{view.context.map((line, i) => <li key={i}>{line}</li>)}</ul></details>}
     {role === 'staff' && callId && view?.mayJoin !== false && !maySpeak && <button type="button" disabled={busy} onClick={() => void command('join')}>{t.join}</button>}
     {maySpeak && view && <>
@@ -402,7 +409,7 @@ function CallControls({ base, role, compact, language, onPhaseChange }: {
       {peerState === 'connected' && <span role="status">{t.connected}</span>}
       {peerState && ['closed', 'disconnected', 'failed'].includes(peerState) && <span role="status">{t.offline} {peerState !== 'disconnected' && <button type="button" onClick={() => setPeerAttempt(value => value + 1)}>{t.retryAudio}</button>}</span>}
       {!(compact && role === 'guest') && <form onSubmit={e => sendText(e)}>
-        <label>{t.text}<textarea maxLength={2000} value={message} onChange={e => setMessage(e.target.value)} /></label>
+        <label>{t.text}<textarea ref={composer} maxLength={2000} value={message} onChange={e => setMessage(e.target.value)} /></label>
         <button disabled={busy || count >= 6 || !message.trim()}>{t.send}</button>
       </form>}
     </>}

@@ -1,3 +1,4 @@
+import { failedWifiCheck, WIFI_CHECK } from '../wifi'
 import type { CaseState, CoreDeps, DueRule, FactSet, FactValue, IsoTime, Playbook, Scope, WorkRule, WorldState } from '@core/contracts'
 import { isoTime } from '@core/contracts'
 import { dedupeKey, scopeFor } from './keys'
@@ -62,6 +63,20 @@ export function desiredForCase(world: WorldState, stored: CaseState, deps: CoreD
   const rules = new Map<string, { rule: WorkRule; create: boolean }>()
   for (const rule of actFirst) rules.set(rule.id, { rule, create: true })
   for (const rule of confirmed) if (!rules.has(rule.id)) rules.set(rule.id, { rule, create: planConfirmed })
+  // A remote check needs no entry, dispatch or guest approval. Field repair stays on its normal plan.
+  if (playbook.id === 'wifi' && c.facts['wifi.restored']?.value !== true && c.selfHelp.at(-1)?.worked !== true &&
+      c.resolution.reportedWorked !== true && (failedWifiCheck(c) || c.ticketIds.some(id => {
+        const ticket = world.tickets[id]
+        return ticket?.derivedFrom.workRuleId === WIFI_CHECK && ticket.status !== 'closed'
+      }))) {
+    rules.set(WIFI_CHECK, { create: true, rule: {
+      id: WIFI_CHECK, when: { always: true }, team: 'central_ops', scopeLevel: 'reservation',
+      title: { de: 'WLAN-Ferndiagnose und Störungsmeldungen prüfen', en: 'Check Wi-Fi diagnostics and outage reports' },
+      guestLabel: { de: 'Wir prüfen die Internetverbindung', en: 'We are checking the internet connection' },
+      priority: 'normal', due: { kind: 'asap' }, needsAccess: false, actFirst: false,
+      equipment: [], evidence: [], blockOnMissingEquipment: false,
+    } })
+  }
   return [...rules.values()].map(({ rule, create }) => {
     const scope = scopeFor(rule.scopeLevel, c)
     return { case: c, playbook, rule, scope, key: dedupeKey({ workRuleId: rule.id, category: playbook.category, scope }), create }

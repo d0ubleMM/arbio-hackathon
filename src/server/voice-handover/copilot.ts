@@ -1,29 +1,31 @@
 import type { TimeWindow } from '../../core/contracts/common'
 import type { EventEnvelope } from '../../core/contracts/events'
 import type { IsoTime, TicketId } from '../../core/contracts/ids'
-import type { Directory } from '../../core/contracts/reference'
+import { deskIntent, guestGuidance, type DeskIntent } from './desk-guidance'
+import { bookingConflict, lockEvents, type DeskDirectory } from './desk-records'
 import type { RedactedText } from '../../core/contracts/security'
 import type { CaseState, WorldState } from '../../core/contracts/state'
 import { classifyGuestTurn, interpretStaffSteps } from './interpret'
+import { reviewKey } from './proposal'
 
 type Phase = 'assistant' | 'waiting' | 'staff'
 type Sources = { label: string; value: string }[]
 type Topic = 'tap' | 'hotWater' | 'heat' | 'wifi' | 'clean'
 type Cue = Topic | 'access' | 'refund' | 'appointment' | 'arrival' | 'departure' | 'nextArrival' | 'followUp'
 const topics: readonly [Topic, RegExp][] = [
-  ['hotWater', /hot.?water|warmwasser|warmes wasser|wasser.{0,18}(?:kalt|nicht warm)|kalte dusche|shower.{0,12}cold/i],
+  ['hotWater', /working shower|shower (?:is (?:ice )?cold|does not work)|hot.?water|warmwasser|warmes wasser|wasser.{0,18}(?:kalt|nicht warm)|kalte dusche|shower.{0,12}cold/i],
   ['tap', /\b(?:tap|faucet|sink|drip\w*|leak\w*)\b|wasserhahn|armatur|tropf|undicht/i],
   ['heat', /heating|radiator|thermostat|heiz|cold apartment|wohnung.{0,12}kalt/i],
   ['wifi', /wi[ -]?fi|wlan|internet|router/i],
   ['clean', /dirty|stain|clean(?:ing|liness|er)|linen|schmutz|dreck|fleck|reinigung|bettwäsche/i],
 ]
 const cues: readonly [Cue, RegExp][] = [
-  ['access', /door.?code|key.?code|entry.?code|access.?code|unlock|lock(?:ed)? out|türcode|tür.?pin|zugangscode|ausgesperrt|zutritt|\[(?:code|secret)\]/i],
+  ['access', /door.?code|key.?code|entry.?code|access.?code|(?:get|collect|pick up) (?:the |our |my )?keys\b|schlüssel (?:abholen|bekommen)|unlock|lock(?:ed)? out|türcode|tür.?pin|zugangscode|ausgesperrt|zutritt|\[(?:code|secret)\]/i],
   ['refund', /refund|reimburs|compensat|money back|gutschrift|erstatt|geld zurück|entschädig/i],
   ['appointment', /\beta\b|appointment|time window|when.{0,30}(?:com|arriv|here|visit)|(?:plumber|technician).{0,12}(?:come|arrive)|termin|zeitfenster|wann.{0,35}(?:komm|team|techniker|handwerker|da sein)/i],
   ['nextArrival', /next (?:guest|check[ -]?in)|nächst[e\w]* (?:gast|gäste|check[ -]?in)/i],
-  ['departure', /check[ -]?out|abreise/i],
-  ['arrival', /check[ -]?in|anreise|my booking/i],
+  ['departure', /\bcheck[ -]?out\b|abreise/i],
+  ['arrival', /\bcheck[ -]?in\b|anreise|my booking/i],
 ]
 
 type PreviousWork = {
@@ -101,11 +103,12 @@ function nextAppointment(c: CaseState, ledger: readonly EventEnvelope[], asOf: I
 export function buildLiveCopilot(
   c: CaseState,
   ledger: readonly EventEnvelope[],
-  directory: Pick<Directory, 'getUnit' | 'getReservation' | 'nextCheckIn'>,
+  directory: DeskDirectory,
   redact: (text: string) => RedactedText,
   phase: Phase,
   history?: PreviousWork,
-): { situation: string[]; suggestion?: string; tip?: string; sources: Sources; listening: boolean } {
+  now?: IsoTime,
+): { situation: string[]; suggestion?: string; tip?: string; sources: Sources; listening: boolean; heard?: { speaker: 'guest' | 'staff'; text: string } } {
   const de = c.language.toLowerCase().startsWith('de')
   const t = (deText: string, enText: string) => de ? deText : enText
   const unknown = t('Nicht hinterlegt', 'Not recorded')
@@ -122,10 +125,41 @@ export function buildLiveCopilot(
   let cue: Cue | undefined
   let kitchen: boolean | undefined
   let waterOnFloor: boolean | undefined
-  function readTurn(text: string, speaker: 'guest' | 'staff') {
-    const clean = redact(text)
-    if (/stays? in the (?:basin|sink)|floor is dry|(?:boden bleibt|boden ist) trocken|bleibt im (?:becken|waschbecken)/i.test(clean)) waterOnFloor = false
-    else if (/water (?:is |has )?(?:on|reached|reaching) the floor|wasser (?:steht |läuft )?auf (?:dem|den) boden/i.test(clean)) waterOnFloor = true
+  let focus: DeskIntent | undefined
+  let focusText = ''
+  let previousGuestFocus: DeskIntent | undefined
+  let priorPromise: string | undefined
+  const attempts = new Map<DeskIntent, string>()
+  let italian = c.language.toLowerCase().startsWith('it')
+  let currentSubject = false
+  let staffCommitted = false
+  function readTurn(text: string, speaker: 'guest' | 'staff', historical = false) {
+    const full = redact(text)
+    // A guest can explicitly withdraw an earlier diagnosis or request in the same turn.
+    const withdrawal = /\b(?:i (?:do not|don['’]t) (?:want|need)|it(?: is|['’]s) not|ich (?:will|brauche) kein(?:e|en)?|es ist kein(?:e|en)?)\s+(?:a |an )?(refund|compensation|mould|mold|erstattung|schimmel)\b/i
+    const withdrawn = speaker === 'guest' && full.match(withdrawal)
+    if (withdrawn) {
+      const dismissed = /mould|mold|schimmel/i.test(withdrawn[1]) ? 'mould' : 'refund'
+      if (focus === dismissed || previousGuestFocus === dismissed) {
+        focus = undefined
+        previousGuestFocus = undefined
+        focusText = ''
+      }
+      if (cue === 'refund' && dismissed === 'refund') cue = topic
+    }
+    const clean = withdrawn ? redact(full.replace(withdrawal, '').trim()) : full
+    const motive = cues.find(([, pattern]) => pattern.test(clean))?.[0]
+    if (speaker === 'staff') {
+      const commitment = /get in touch|will contact you|sich.{0,16}melden|will come back to you|about a gesture/i.test(clean)
+      if (commitment && (focus === 'refund' || motive === 'refund' || /about a gesture|kulanz/i.test(clean))) priorPromise = clean
+      staffCommitted = interpretStaffSteps(clean).some(step => step.interpretation.kind === 'task')
+      if (staffCommitted) { focus = undefined; cue = 'followUp' }
+      else if (motive === 'appointment' && !focus) cue = motive
+      return
+    }
+    const dry = /stays? in the (?:basin|sink)|floor is dry|(?:boden bleibt|boden ist) trocken|bleibt im (?:becken|waschbecken)/i.test(clean)
+    const wet = /water (?:is |has )?(?:on|reached|reaching) the floor|wasser (?:steht |läuft )?auf (?:dem|den) boden/i.test(clean)
+    if (dry || wet) waterOnFloor = wet
     const issue = topics.find(([, pattern]) => pattern.test(clean))?.[0]
     if (issue) {
       topic = issue
@@ -134,35 +168,81 @@ export function buildLiveCopilot(
         else if (/bathroom|washbasin|bad(?:ezimmer)?\b/i.test(clean)) kitchen = false
       }
     }
-    const motive = cues.find(([, pattern]) => pattern.test(clean))?.[0]
-    const followUp = speaker === 'staff' && interpretStaffSteps(clean).some(step => step.interpretation.kind === 'task')
-    cue = motive ?? (followUp ? 'followUp' : issue) ?? cue
+    let nextFocus = deskIntent(clean)
+    if (!nextFocus && !issue && !motive && classifyGuestTurn(clean) === 'human_requested') return
+    if (/lettino|seggiolone|buongiorno|nostro volo|nostra auto/i.test(clean)) italian = true
+    if (previousGuestFocus === 'wifiRestart' && /^(?:it is back|it works again|es geht wieder)[.! ]*$/i.test(clean.trim())) nextFocus = 'restored'
+    if (nextFocus === 'extension' && /(?:not|never|won.t|nicht).{0,12}(?:stay|bleiben)/i.test(clean)) nextFocus = undefined
+    const statusQuery = /\b(?:any (?:news|updates?)|no (?:answer|reply) yet|could you confirm|anything else i can try|gibt es (?:schon )?(?:neuigkeiten|eine antwort))\b/i.test(clean)
+    const continuation = (previousGuestFocus === 'wifiRestart' && issue === 'wifi') ||
+      (previousGuestFocus === 'extension' && /(?:need|brauche).{0,40}(?:desk|internet)|price per night/i.test(clean)) ||
+      (previousGuestFocus === 'heat' && issue === 'heat') ||
+      (previousGuestFocus === 'turnover' && /hund und kind|gibt es eine antwort/i.test(clean)) ||
+      (previousGuestFocus === 'mould' && /when we arrived|not stay another|what will happen/i.test(clean)) ||
+      (previousGuestFocus === 'appliance' && /laundry|clean (?:clothes|kits|uniforms)|wäsche/i.test(clean)) ||
+      (previousGuestFocus === 'wifiRestart' && /(?:use|using|from|über|mit) (?:my |mein\w* )?(?:phone|mobile|handy)/i.test(clean)) ||
+      (previousGuestFocus === 'refund' && /open a case|dispute|beschwerde|angebot/i.test(clean))
+    if (previousGuestFocus === 'lock' && /(?:which|welcher) code|found the box|box gefunden/i.test(clean)) nextFocus = 'lock'
+    if (!nextFocus && previousGuestFocus === 'lock' && /phone.{0,20}(?:battery|%)|handy.{0,20}(?:akku|%)/i.test(clean)) {
+      nextFocus = 'lock'
+    }
+    if (nextFocus === 'wifiRestart' || (nextFocus === 'heat' && /reset|worked for some time|wieder|again/i.test(clean))) {
+      attempts.set(nextFocus, clean.slice(0, 240))
+    }
+    if (nextFocus || motive || issue || continuation) {
+      focus = continuation && nextFocus === 'pets' ? previousGuestFocus : nextFocus ?? (continuation ? previousGuestFocus : undefined)
+      if (nextFocus || !continuation) focusText = clean
+      previousGuestFocus = focus
+    }
+    const related = nextFocus || motive || issue || continuation || statusQuery || (topic === 'tap' && (dry || wet))
+    if (!related && !historical) {
+      // A new request outside the vocabulary needs a clarifying question, even when the old
+      // problem is still recorded. Its evidence must not become the answer to this turn.
+      focus = previousGuestFocus = undefined
+      focusText = ''
+      topic = cue = undefined
+    } else {
+      cue = motive ?? issue ?? cue
+    }
+    if (!historical) currentSubject = Boolean(related)
   }
 
   // Fold both sides in call order. A later payment question, for example, changes the cue while
   // the maintenance problem and failed self-help remain in the case history.
-  for (const summary of [c.playbookId, c.category, ...c.guestSummary]) if (summary) readTurn(summary, 'guest')
-  const calls = ledger.flatMap<{ text: string; speaker: 'guest' | 'staff' }>(({ payload: p }) => {
-    if (p.type === 'guest.message_received' && p.caseId === c.id) return [{ text: p.text, speaker: 'guest' as const }]
-    if (p.type === 'staff.message_sent' && p.caseId === c.id) return [{ text: p.text, speaker: 'staff' as const }]
-    return []
-  })
-  if (calls.length) for (const entry of calls) readTurn(entry.text, entry.speaker)
-  else for (const entry of c.transcript) if (entry.from === 'guest' || entry.from === 'staff') readTurn(entry.text, entry.from)
+  const ended = ledger.findLast(({actor, payload: p}) => 'caseId' in p && p.caseId === c.id && (
+    p.type === 'case.returned_to_agent' || p.type === 'case.resolved' || (p.type === 'facts.asserted' &&
+      actor.kind === 'staff' && p.source === 'staff_answer' && p.assertions.some(a => a.key === reviewKey))))
+  const recent = ended ? ledger.filter(e => e.seq > ended.seq) : ledger
+  const messages = recent.flatMap(({payload: p}) => (p.type === 'guest.message_received' || p.type === 'staff.message_sent') &&
+    p.caseId === c.id ? [{id:p.messageId, text:p.text, speaker:p.type === 'guest.message_received' ? 'guest' as const : 'staff' as const}] : [])
+  const recentIds = new Set(messages.map(m => m.id))
+  const thread = c.transcript.filter(m => (m.from === 'guest' || m.from === 'staff') &&
+    (!ended || recentIds.has(m.id) || (!m.historical && m.at > ended.at)))
+  if (!ended && !thread.some(m => m.historical)) {
+    for (const prior of directory.conversationHistory?.(c.reservationId) ?? []) {
+      if (prior.at <= c.openedAt && (prior.from === 'guest' || prior.from === 'staff')) readTurn(prior.text, prior.from, true)
+    }
+  }
+  if (!ended) {
+    for (const summary of [c.playbookId, c.category, ...c.guestSummary]) if (summary) readTurn(summary, 'guest', true)
+  }
+  const inThread = new Set(thread.map(m => m.id))
+  const calls = thread.map(m => ({text:m.text, speaker:m.from as 'guest' | 'staff', historical:!!m.historical}))
+  for (const m of messages) if (!inThread.has(m.id)) calls.push({...m, historical:false})
+  for (const entry of calls) readTurn(entry.text, entry.speaker, entry.historical)
+  if (!currentSubject) { focus = undefined; topic = undefined; cue = undefined }
   if (topic) situation.push(words[topic])
   if (topic === 'tap' && waterOnFloor) situation.push(t('Gast meldet Wasser auf dem Boden.', 'Guest reports water on the floor.'))
-  const failed = c.selfHelp.filter(step => step.worked === false)
+  const failed = c.selfHelp.filter(step => currentSubject && step.worked === false && (!ended || step.at > ended.at))
   if (failed.length) {
     const step = redact(failed[failed.length - 1].stepId.replaceAll('_', ' ')).slice(0, 120)
     situation.push(t('Bereits ohne Erfolg versucht', 'Already tried without success') + ' · ' + step)
   }
 
-  const asOf = ledger.at(-1)?.at ?? c.lastGuestActivityAt
+  const asOf = now ?? ledger.at(-1)?.at ?? c.lastGuestActivityAt
   const operational = cue !== 'refund' && cue !== 'access'
-  if (topic && operational && history && phase !== 'assistant') {
-    const earlier = previousWorkSource(c, topic, history)
-    if (earlier) sources.push(earlier)
-  }
+  const earlier = topic && operational && history && phase !== 'assistant' ? previousWorkSource(c, topic, history) : undefined
+  if (earlier) sources.push(earlier)
   const bookingNeeded = cue === 'arrival' || cue === 'departure' || (operational && topic === 'clean')
   const nextStayNeeded = operational && (!!topic || cue === 'nextArrival' || cue === 'appointment' || cue === 'followUp')
   const unit = operational && topic ? directory.getUnit(c.unitId) : undefined
@@ -218,9 +298,31 @@ export function buildLiveCopilot(
     cue === 'followUp' ? t('Mündliche Zusagen nach dem Gespräch im Aufgabenentwurf prüfen.', 'Review spoken commitments in the follow-up draft after the call.') :
     failed.length ? t('Der erste Lösungsversuch ist dokumentiert. Knüpfe an sein Ergebnis an.', 'The attempted fix is documented. Build on its result.') :
     t('Verfügbarkeit des Gastes und bestätigten Besuchstermin getrennt festhalten.', 'Record guest availability separately from a confirmed visit.')
-  const lastTurn = calls.at(-1)
+  const lastTurn = calls.findLast(m => !m.historical)
+  const heard = lastTurn && {speaker: lastTurn.speaker, text: redact(lastTurn.text).slice(0, 320)}
   const upset = lastTurn?.speaker === 'guest' && classifyGuestTurn(redact(lastTurn.text)) === 'severe_upset'
+  const acknowledge = upset ? t('Ich verstehe, wie ärgerlich das ist. ', 'I can hear how frustrating this has been. ') : ''
+  if (lastTurn?.speaker === 'staff' && !staffCommitted) {
+    return {situation, sources, heard, listening: phase === 'staff',
+      tip: t('Warte auf die Antwort des Gastes.', 'Wait for the guest’s reply.')}
+  }
+  const accessQuestion = focus ? ['lock', 'lateArrival', 'luggage'].includes(focus) : !!cue && ['access', 'arrival', 'nextArrival'].includes(cue)
+  const selected = currentSubject && accessQuestion && bookingConflict(c, directory) ? 'overlap' : focus
+  const advice = selected && guestGuidance(selected, c, directory, redact, asOf, focusText, italian)
+  if (advice) {
+    const attempt = attempts.get(selected)
+    if (attempt) advice.sources.push({label: t('Gastmeldung · Bereits versucht', 'Guest report · already tried'), value: attempt})
+    if (selected === 'lock') advice.sources.push(...lockEvents(c, directory, ledger, redact, asOf))
+    const serviceRelated = ['heat', 'wifiRestart', 'restored', 'cleaning', 'appliance'].includes(selected)
+    if (serviceRelated) {
+      if (booked) advice.sources.push({label: t('Ticketverlauf · Bestätigter Termin', 'Ticket history · confirmed visit'), value: booked})
+      if (earlier) advice.sources.push(earlier)
+    }
+    return {situation: [advice.title, ...situation.filter(line => line !== advice.title && (selected === 'refund' || !Object.values(words).includes(line)))],
+      suggestion: acknowledge + advice.suggestion, tip: advice.tip, sources: selected === 'refund' && priorPromise
+        ? [{ label: t('Frühere Teamzusage', 'Earlier staff commitment'), value: priorPromise.slice(0, 260) }, ...advice.sources] : advice.sources, heard, listening: phase === 'staff'}
+  }
   const reply = cue ? suggested[cue] : t('Was ist gerade das dringendste Problem für Sie?', 'What is the most urgent issue for you right now?')
-  const suggestion = upset ? t('Ich verstehe, wie ärgerlich das ist. ', 'I can hear how frustrating this has been. ') + reply : reply
-  return { situation, suggestion, tip, sources, listening: phase === 'staff' }
+  const suggestion = acknowledge + reply
+  return { situation, suggestion, tip, sources, heard, listening: phase === 'staff' }
 }

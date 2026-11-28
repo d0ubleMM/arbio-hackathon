@@ -15,12 +15,12 @@ import type {
   WorldState,
 } from '@core/contracts'
 import { pick } from '@shared/i18n'
-import { equipmentLabel } from './brief'
+import { equipmentLabel, ticketCleaner } from './brief'
 import { timeZoneOf } from './contractors'
-import { placeLabel } from './dispatch-events'
-import { BUILDING_MANAGEMENT_SKILL, isOpenTicket, knowledgeScopeOf, RECONCILER, unique, unitOf, urgencyFor } from './keys'
+import { placeLabel, primaryCase } from './dispatch-events'
+import { BUILDING_MANAGEMENT_SKILL, byAge, isOpenTicket, knowledgeScopeOf, RECONCILER, unique, unitOf, urgencyFor } from './keys'
 import { BACK_OFFICE_LANGUAGE, priorityWord, say, shortTitle } from './texts'
-import { formatLocal, formatMoney, formatWindow } from './time'
+import { DAY_HOURS, formatClock, formatLocal, formatMoney, formatWindow, HOUR_MS, localMinutes, sameLocalDay, toMs } from './time'
 
 /**
  * The questions the reconciler puts to the back office: one precise question each, with the agent's own
@@ -239,12 +239,13 @@ export function noContractorQuestion(
   why: string,
   deps: CoreDeps,
   text?: string,
+  contractorId?: ContractorId,
 ): NewEvent {
   const timeZone = timeZoneOf(ticket, deps)
   const due = ticket.dueBy === undefined ? '' : say('qNobodyDue', L, { due: formatLocal(ticket.dueBy, timeZone, L) })
   return ask(ticket, deps, {
     kind: 'exception',
-    subject: { kind: 'no_contractor', ticketId: ticket.id },
+    subject: { kind: 'no_contractor', ticketId: ticket.id, ...(contractorId && earliest ? { contractorId, window: earliest } : {}) },
     team: 'local_ops',
     urgency: urgencyFor(ticket.priority),
     text: text ?? say('qNobodyText', L, { work: work(ticket, deps), place: placeLabel(world, ticket, deps), due }),
@@ -355,6 +356,125 @@ function buildingManagementQuestion(world: WorldState, ticket: TicketState, deps
     text: say('qBuildingText', L, { who, work: work(ticket, deps), place: placeLabel(world, ticket, deps) }),
     why: say('qBuildingWhy', L),
     bundleKey: bundle(deps, ticket, 'exception', 'building_management_call'),
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The on-call alert (a phase of reconcile)
+// ---------------------------------------------------------------------------------------------------
+
+/**
+ * Urgent work of Property Management (HOW_WE_WORK: "Urgent: at once"; nights and weekends: "Property
+ * Management on call for emergencies"). The job card goes to the colleague on site as a message (dispatch);
+ * a message alone may sit unread, so the team on the phone is asked, once per ticket, to call the on-call
+ * colleague. Outside office hours only the night phone is staffed: the question then names the night phone,
+ * so that whoever delivers urgent questions can alert that person.
+ *
+ * The contract has no way to message a staff member who is not a contractor (Recipient 'staff' has no
+ * channel), so the alert is a question with urgency 'now' to the night-phone team, like the call to the
+ * building management. The brief says what, where and the guest's situation, without the guest's name or
+ * contact data.
+ */
+export function onCallAlertPhase(world: WorldState, deps: CoreDeps): NewEvent[] {
+  return Object.values(world.tickets)
+    .filter(needsOnCallAlert)
+    .sort(byAge)
+    .filter((ticket) => !questionsOfTicket(world, ticket, 'free').some((q) => isOnCallAlert(q, ticket, deps)))
+    .map((ticket) => onCallAlertQuestion(world, ticket, deps))
+}
+
+function needsOnCallAlert(ticket: TicketState): boolean {
+  return ticket.team === 'local_ops' && ticket.priority === 'emergency' && !isBuildingSystemWork(ticket) && isOpenTicket(ticket) && ticket.status !== 'done_unconfirmed'
+}
+
+export function isOnCallAlert(question: QuestionState, ticket: TicketState, deps: CoreDeps): boolean {
+  return question.bundleKey === bundle(deps, ticket, 'exception', 'on_call_alert')
+}
+
+function clockMinutes(clock: string): number {
+  const [hours, minutes] = clock.split(':').map(Number)
+  return (hours ?? 0) * 60 + (minutes ?? 0)
+}
+
+function outsideOfficeHours(deps: CoreDeps): boolean {
+  const office = deps.policyRules.backOffice
+  const minutes = localMinutes(deps.clock.now().getTime(), office.timezone)
+  return minutes < clockMinutes(office.from) || minutes >= clockMinutes(office.to)
+}
+
+/** The pack describes duties in words only ("Night phone 23:00 to 07:00", "night on call"). */
+const NIGHT_DUTY = /night|nacht/i
+
+/** The people of the night-phone team whom the directory describes as the night phone. */
+function nightPhoneNames(deps: CoreDeps): string[] {
+  const team = deps.policyRules.backOffice.nightPhoneTeam
+  return deps.directory
+    .listParties({ role: 'staff' })
+    .filter((p) => p.team === team && NIGHT_DUTY.test(`${p.description ?? ''} ${p.availabilityText ?? ''}`))
+    .map((p) => p.name)
+}
+
+/** Who to call: the colleague who has the job, else the team's people responsible for the place. */
+function onCallNames(world: WorldState, ticket: TicketState, deps: CoreDeps): { names: string[]; hasJob: boolean } {
+  const holder = ticket.contractorId === undefined ? undefined : deps.directory.getContractor(ticket.contractorId)
+  if (holder !== undefined) return { names: [holder.name], hasJob: true }
+  const unitId = unitOf(ticket.scope) ?? primaryCase(world, ticket)?.unitId ?? deps.directory.listUnitsInBuilding(ticket.scope.buildingId)[0]?.id
+  const responsible = unitId === undefined ? [] : deps.directory.partiesForUnit(unitId).filter((p) => p.role === 'staff' && p.team === ticket.team)
+  return { names: responsible.map((p) => p.name), hasJob: false }
+}
+
+/**
+ * The guest's situation for the colleague on call, from the booking (arrival day or in the flat, how many
+ * people, children) and the first lines of the brief. Never the guest's name or contact data: the brief's
+ * lines pass the cleaner once more.
+ */
+function guestSituation(world: WorldState, ticket: TicketState, deps: CoreDeps): string[] {
+  const now = deps.clock.now().getTime()
+  const timeZone = timeZoneOf(ticket, deps)
+  const c = primaryCase(world, ticket)
+  const reservation = c === undefined ? undefined : deps.directory.getReservation(c.reservationId)
+  const lines: string[] = []
+  if (reservation !== undefined && reservation.status !== 'cancelled' && reservation.status !== 'checked_out' && toMs(reservation.checkOut) > now) {
+    const children = (reservation.party?.children ?? 0) + (reservation.party?.infants ?? 0)
+    const people = reservation.guestCount === 1 ? say('partyOne', L) : say('partyMany', L, { count: reservation.guestCount })
+    const party = children > 0 ? say('partyChildren', L, { party: people, children }) : people
+    const checkIn = toMs(reservation.checkIn)
+    const arrivalDay = reservation.status !== 'in_house' && (sameLocalDay(checkIn, now, timeZone) || (checkIn <= now && now - checkIn < DAY_HOURS * HOUR_MS))
+    if (arrivalDay) lines.push(say('stayArrivalDay', L, { clock: formatClock(checkIn, timeZone), party }))
+    else if (reservation.status !== 'in_house' && checkIn > now) lines.push(say('stayArrives', L, { date: formatLocal(checkIn, timeZone, L), party }))
+    else lines.push(say('stayInHouse', L, { date: formatLocal(checkIn, timeZone, L), party }))
+  }
+  const clean = ticketCleaner(world, ticket, deps, L)
+  lines.push(...ticket.brief.problem.slice(0, 3).map(clean))
+  return lines.filter((line) => line !== '').map((line) => (/[.!?…]$/.test(line) ? line : `${line}.`))
+}
+
+function onCallAlertQuestion(world: WorldState, ticket: TicketState, deps: CoreDeps): NewEvent {
+  const night = outsideOfficeHours(deps)
+  const office = deps.policyRules.backOffice
+  const { names, hasJob } = onCallNames(world, ticket, deps)
+  const who = names.length === 0 ? say('onCallNobodyNamed', L) : say('onCallPerson', L, { name: names.join(', ') })
+  const nightPhone = nightPhoneNames(deps)
+  const situation = guestSituation(world, ticket, deps)
+  return ask(ticket, deps, {
+    kind: 'exception',
+    subject: { kind: 'free' },
+    team: office.nightPhoneTeam,
+    urgency: 'now',
+    text: say('qOnCallText', L, {
+      night: night ? say('qOnCallNight', L, { name: nightPhone.length === 0 ? '' : ` ${nightPhone.join(', ')}` }) : '',
+      who,
+      // The ticket's own title: after a change of the work ("battery low" became "the guest arrives tonight")
+      // it says what is to do now, while the rule the ticket was created from does not.
+      work: shortTitle(ticket.title),
+      place: placeLabel(world, ticket, deps),
+    }),
+    why: say('qOnCallWhy', L, {
+      night: night ? say('qOnCallNightWhy', L, { from: office.from, to: office.to }) : '',
+      sent: hasJob ? say('qOnCallSent', L, { name: names.join(', ') }) : say('qOnCallNotSent', L),
+      situation: situation.length === 0 ? '' : say('qOnCallSituation', L, { lines: situation.join(' ') }),
+    }),
+    bundleKey: bundle(deps, ticket, 'exception', 'on_call_alert'),
   })
 }
 

@@ -17,7 +17,10 @@ export const RECONCILER: Actor = { kind: 'agent', component: 'reconciler' }
 /** workRuleId of a ticket that a craftsman passed on to another team ("wrong team"). */
 export const REFERRAL_RULE_ID = 'contractor_referral'
 
-/** Teams whose work goes out to crews by WhatsApp. local_ops only when a crew member has the skill. */
+/**
+ * Teams whose work goes out to crews by WhatsApp. local_ops when a crew member has the skill, and its field
+ * work (isFieldWork) to its own people on site.
+ */
 export const CREW_TEAMS: ReadonlySet<Team> = new Set<Team>(['maintenance', 'cleaning'])
 
 /** Teams that do the work themselves in the back office: no craftsman ever reports it done. */
@@ -92,6 +95,17 @@ export function knowledgeScopeOf(scope: Scope): KnowledgeScope {
 
 export function isOpenTicket(ticket: TicketState): boolean {
   return ticket.status !== 'closed'
+}
+
+/**
+ * Work for which someone has to go, or has to act now: it needs the flat, or it is urgent or high ("at once",
+ * "within 2 hours": HOW_WE_WORK, "How fast"). Medium and low work that needs nobody on site (owner matters,
+ * chasing a repair, a quality review) is desk work and stays on the team's board. Never work on the building's
+ * own systems, which belongs to the building management.
+ */
+export function isFieldWork(ticket: Pick<TicketState, 'skill' | 'needsAccess' | 'priority'>): boolean {
+  if (ticket.skill === BUILDING_MANAGEMENT_SKILL) return false
+  return ticket.needsAccess || ticket.priority === 'emergency' || ticket.priority === 'high'
 }
 
 export function isReferral(ticket: TicketState): boolean {

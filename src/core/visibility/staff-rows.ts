@@ -1,3 +1,4 @@
+import { WIFI_CHECK } from '../wifi'
 import type {
   CaseState,
   Directory,
@@ -311,6 +312,7 @@ export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, eve
   return {
     ticketId: t.id,
     title: t.title,
+    ...(t.derivedFrom.workRuleId === WIFI_CHECK ? { wifiDiagnostics: t.brief.problem } : {}),
     team: t.team,
     scope: t.scope,
     scopeLabel: scopeLabel(t.scope, deps.directory, L),

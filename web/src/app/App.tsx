@@ -12,6 +12,7 @@ import { DemoIndex } from './DemoIndex'
 import { useI18n } from './i18n'
 
 // The pilot prototype brings its own stylesheet; load it only on /pilot so it cannot restyle this app.
+const PracticeCall = lazy(() => import('../practice/PracticeCall'))
 const PilotMount = lazy(() => import('./PilotMount'))
 const PilotWorkload = lazy(() => import('./PilotMount').then((m) => ({ default: m.PilotWorkload })))
 const PilotTechnician = lazy(() => import('./PilotMount').then((m) => ({ default: m.PilotTechnician })))
@@ -57,6 +58,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/" element={<Navigate replace to="/demo" />} />
+      <Route path="/practice" element={<Suspense fallback={null}><PracticeCall /></Suspense>} />
       <Route path="/demo" element={<DemoIndex />} />
       <Route path="/c/:token" element={<GuestHomeRoute />} />
       <Route path="/c/:token/case/:caseId" element={<GuestCaseRoute />} />

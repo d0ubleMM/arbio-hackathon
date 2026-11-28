@@ -11,6 +11,7 @@ import type {
   UploadValidator,
   WorldState,
 } from '@core/contracts'
+import { withoutPhotoMetadata } from './io/photo-metadata'
 import { describeError } from './util'
 
 /** The part of the engine the live sink talks to (an EngineHandle is one). */
@@ -55,7 +56,9 @@ export function createLiveSink(options: LiveSinkOptions): LiveSessionSink {
       if (caseState === undefined || caseState.liveSession?.status !== 'started') throw new Error('no live session is running for this case')
       const checked = options.uploadValidator.validate({ bytes: input.bytes, declaredMime: input.mime, kind: input.kind })
       if (!checked.ok) throw new Error(`live media refused: ${checked.reason}`)
-      const stored = await media.put({ bytes: input.bytes, mime: checked.mime, kind: input.kind, origin: 'live_session', capturedLive: true, caseId })
+      // A still is stored like an uploaded photo: without whatever metadata the capturing device wrote.
+      const bytes = input.kind === 'photo' ? withoutPhotoMetadata(input.bytes, checked.mime) : input.bytes
+      const stored = await media.put({ bytes, mime: checked.mime, kind: input.kind, origin: 'live_session', capturedLive: true, caseId })
       // Not awaited: the session goes on while the engine works through the media in its queue.
       host
         .submit([

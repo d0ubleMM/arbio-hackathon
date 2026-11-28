@@ -1,3 +1,4 @@
+import { explainRouterLight, wifiRestoredText, WIFI_CHECK } from '../../wifi'
 import type { CaseReopened, CoreDeps, EventEnvelope, EventPayload, GuestMessageReceived, NewEvent, ResolutionReported, WorldState } from '@core/contracts'
 import { agentMaySpeak, caseOf, emit, guestMessage, type ReactionInput } from './context'
 import { onDeviceEvent, onExternalMessageInterpreted } from './external'
@@ -25,6 +26,11 @@ import { onCompensationAnswered, onVerificationCompleted } from './verification'
 
 function onGuestMessage(input: ReactionInput<GuestMessageReceived>): NewEvent[] {
   const c = caseOf(input.world, input.event.payload.caseId)
+  if (c?.playbookId === 'wifi' && agentMaySpeak(c) && (c.selfHelp.length || c.ticketIds.length) && wifiRestoredText(input.event.payload.text))
+    return emit(input, [
+      {type:'facts.asserted',caseId:c.id,source:'guest_answer',assertions:[{key:'wifi.restored',value:true,provenance:'guest_confirmed',at:input.event.at}]},
+      {type:'resolution.reported', caseId:c.id, worked:true},
+    ])
   if (c === undefined || c.status !== 'resolved') return []
   const reopened: CaseReopened = { type: 'case.reopened', caseId: c.id, reason: 'guest_reported_again' }
   return emit(input, [reopened])
@@ -56,14 +62,35 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
       return onJobUpdatedLookup(input(payload))
     case 'human.requested':
       return onHumanRequested(input(payload))
-    case 'facts.asserted':
-      return onFactsAssertedHandover(input(payload))
+    case 'facts.asserted': {
+      const handover = onFactsAssertedHandover(input(payload))
+      const c = world.cases[payload.caseId]
+      if (handover.length || c?.playbookId !== 'wifi' || !agentMaySpeak(c) || !['media_analysis','live_session'].includes(payload.source)) return handover
+      const light = payload.assertions.find(a => a.key === 'wifi.router_light' && (a.confidence ?? 0) >= 0.65)
+      const text = explainRouterLight(light?.value, c.language)
+      if (!text || c.transcript.at(-1)?.text === text) return []
+      return emit(input(payload), [guestMessage(deps, c, 'info', text)])
+    }
+    case 'ticket.created': {
+      if (payload.derivedFrom.workRuleId !== WIFI_CHECK) return []
+      const c = world.cases[payload.caseIds[0]]
+      if (!c || !agentMaySpeak(c)) return []
+      return emit(input(payload), [guestMessage(deps, c, 'status', c.language.startsWith('de')
+        ? 'Ich habe ein Ticket für die Fernprüfung angelegt. Wir prüfen die Verbindung und frühere Störungsmeldungen. Sie müssen dafür nichts weiter tun.'
+        : 'I’ve opened a remote diagnostics ticket. We’ll check the connection and previous outage reports. You don’t need to do anything else.', {ticketId:payload.ticketId})])
+    }
     case 'signal.raised':
       return onSignalRaised(input(payload))
     case 'human.offer_answered':
       return onHumanOfferAnswered(input(payload))
-    case 'media.analyzed':
-      return onMediaAnalyzedHandover(input(payload))
+    case 'media.analyzed': {
+      const handover = onMediaAnalyzedHandover(input(payload))
+      const c = world.cases[payload.caseId]
+      if (handover.length || c?.playbookId !== 'wifi' || !agentMaySpeak(c) || payload.verdict !== 'unclear') return handover
+      const text = c.language.startsWith('de') ? 'Die Routerleuchten sind auf der Aufnahme nicht eindeutig zu erkennen. Sie können ohne weiteres Foto fortfahren.' :
+        'I can’t read the router lights clearly in that image. You can continue without another photo.'
+      return emit(input(payload), [guestMessage(deps,c,'info',text)])
+    }
     case 'plan.confirmed':
       return onPlanConfirmed(input(payload))
     case 'plan.correction_requested':

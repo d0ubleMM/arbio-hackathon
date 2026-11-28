@@ -1,4 +1,4 @@
-import type { HttpDeps, RouteName, StaffId } from '@core/contracts'
+import type { HttpDeps, RateLimiter, RouteName, StaffId } from '@core/contracts'
 
 /** What a request handler knows besides the request: set by the middleware in app.ts. */
 export interface AppVariables {
@@ -20,9 +20,13 @@ export interface AppOptions {
   webDistDir?: string
   /** Extra CSP sources, e.g. for a video provider's SDK. Only https:/wss: schemes or https origins. */
   csp?: { script?: string[]; connect?: string[] }
+  /** The limiter of the back-office login. Default: its own slow bucket on real time (see LOGIN_RATE in app.ts). */
+  loginLimiter?: RateLimiter
 }
 
 export interface RouteContext {
   deps: HttpDeps
   options: Required<Pick<AppOptions, 'pingMs'>>
+  /** Login attempts only: apart from the shared bucket, so that neither can use up or push out the other. */
+  loginLimiter: RateLimiter
 }

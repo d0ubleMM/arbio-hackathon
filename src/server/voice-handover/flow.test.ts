@@ -1,3 +1,4 @@
+import { asId, type StaffId } from '../../core/contracts/ids'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { describe, expect, it, vi } from 'vitest'
@@ -136,4 +137,37 @@ it('posts the approved guest update itself; replaying approval does not post ano
   expect(f.ticketSystem.list()).toHaveLength(1)
   expect(updates()).toHaveLength(1)
   expect(updates()[0].payload).toMatchObject({ text: expect.stringContaining('request for maintenance') })
+})
+
+
+it('binds a shared staff login to its verified call session and drops the old audio room on the guest poll after logout', async () => {
+  const f = createVoiceHandoverDemo({ language: 'en' })
+  const sessions = new Map([['session-one', asId<StaffId>('operator-one')], ['session-two', asId<StaffId>('operator-two')]])
+  const tokens = { ...f.tokens,
+    verifyStaffSession(cookie: string) {
+      const sessionRef = sessions.get(cookie)
+      return sessionRef ? { staffId: f.staffId, sessionRef } : undefined
+    },
+    hasActiveStaffSession(ref: string) { return [...sessions.values()].some(id => id === ref) },
+  }
+  const app = createVoiceCallRoutes({ ...f, tokens }, f.redactor)
+  const guest = '/api/g/'+f.guestToken+'/cases/'+f.caseId+'/call'
+  const staff = '/api/staff/cases/'+f.caseId+'/call'
+  const post = (url: string, body: unknown, cookie = '', id = '') => app.request(url, { method:'POST',
+    headers:{'content-type':'application/json','x-requested-with':'backoffice',cookie:'arbio_staff='+cookie,'x-call-id':id},
+    body:JSON.stringify(body) })
+  const { callId } = z.object({callId:z.string()}).parse(await (await post(guest+'/turn',{key:randomUUID(),text:'I want a human.'})).json())
+  expect((await post(staff+'/join',{callId},'session-one')).status).toBe(200)
+  expect((await post(staff+'/join',{callId},'session-two')).status).toBe(409)
+  expect((await post(staff+'/turn',{callId,key:randomUUID(),text:'Please send a cleaner.'},'session-two')).status).toBe(409)
+  expect((await post(staff+'/return',{callId},'session-two')).status).toBe(409)
+  const guestDevice = randomUUID(), staffDevice = randomUUID()
+  expect((await post(guest+'/signal',{op:'join',connection:guestDevice},'',callId)).status).toBe(200)
+  expect((await post(staff+'/signal',{op:'join',connection:staffDevice},'session-one',callId)).status).toBe(200)
+  sessions.delete('session-one')
+  const sync = {op:'sync',epoch:1,connection:guestDevice,cursor:0,writes:[]}
+  expect(await (await post(guest+'/signal',sync,'',callId)).json()).toEqual({restart:true,epoch:2})
+  expect(await (await post(guest+'/signal',{...sync,epoch:2},'',callId)).json()).toEqual({cursor:0,signals:[]})
+  expect((await post(staff+'/join',{callId},'session-two')).status).toBe(200)
+  expect((await post(staff+'/signal',{op:'join',connection:randomUUID()},'session-two',callId)).status).toBe(200)
 })

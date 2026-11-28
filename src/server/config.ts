@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto'
+import { verifyCredentials } from './verify-credentials'
 import type {
   AppConfig,
   ClickHouseConfig,
@@ -17,7 +18,13 @@ import type {
  * - A partner block exists only when all its required variables are set; otherwise it is undefined and the
  *   composition root uses the mock for it (allowed in demo mode only).
  * - In demo mode missing APP_SECRET, PSEUDONYM_SECRET and STAFF_PASSCODE are generated for this process.
- *   Outside demo mode they are required and checked for a minimum length.
+ *   Outside demo mode they are required.
+ * - Demo mode relaxes rules only for a server that nobody else can reach. As soon as PUBLIC_BASE_URL names
+ *   anything but this machine (a tunnel, a LAN address, a domain), the same rules hold as outside demo mode:
+ *   configured secrets have a minimum length, and Vonage needs its signature secret, because otherwise no
+ *   incoming webhook could be told from a forged one.
+ * - Plain http is for this machine only: PUBLIC_BASE_URL and CLICKHOUSE_URL must be https anywhere else
+ *   (the session cookie is marked Secure from the base URL, and the ClickHouse password travels in a header).
  * - Model defaults follow the measured latency (docs/STATUS.md) and the verified notes in docs/research.
  */
 
@@ -67,7 +74,25 @@ function parsePort(env: Env): number {
   return port
 }
 
-function parseBaseUrl(env: Env, port: number): string {
+const LOOPBACK_V4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/
+
+/**
+ * True for the names of this machine only: localhost, a name under .localhost, 127.0.0.0/8 and [::1]. Takes the
+ * hostname as URL parsing returns it (lower case, IPv4 in dotted form, IPv6 in brackets). Everything else, LAN
+ * addresses and 0.0.0.0 included, counts as reachable by others.
+ */
+function isLocalHost(hostname: string): boolean {
+  const host = hostname.replace(/\.$/, '')
+  return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || LOOPBACK_V4.test(host)
+}
+
+interface BaseUrl {
+  href: string
+  /** Whether the address names this machine only (see isLocalHost). */
+  local: boolean
+}
+
+function parseBaseUrl(env: Env, port: number): BaseUrl {
   const raw = read(env, 'PUBLIC_BASE_URL') ?? `http://localhost:${port}`
   let url: URL
   try {
@@ -79,7 +104,9 @@ function parseBaseUrl(env: Env, port: number): string {
   if (url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') {
     throw new ConfigError('PUBLIC_BASE_URL must not contain credentials, a query or a fragment.')
   }
-  return url.href.replace(/\/+$/, '')
+  const local = isLocalHost(url.hostname)
+  if (url.protocol === 'http:' && !local) throw new ConfigError('PUBLIC_BASE_URL must start with https:// (plain http:// is allowed for localhost only).')
+  return { href: url.href.replace(/\/+$/, ''), local }
 }
 
 function generatedPasscode(): string {
@@ -92,16 +119,21 @@ function generatedPasscode(): string {
   return groups.join('-')
 }
 
+/** strict: outside demo mode, or reachable by others. Then a configured value has to be long enough. */
 function secret(
   env: Env,
   name: GeneratedSecret,
-  demoMode: boolean,
+  mode: { demoMode: boolean; strict: boolean },
   generated: GeneratedSecret[],
 ): string {
+  const { demoMode } = mode
   const value = read(env, name)
   const minLength = name === 'STAFF_PASSCODE' ? MIN_PASSCODE_LENGTH : MIN_SECRET_LENGTH
   if (value !== undefined) {
-    if (!demoMode && value.length < minLength) throw new ConfigError(`${name} must be at least ${minLength} characters long.`)
+    if (mode.strict && value.length < minLength) {
+      const why = demoMode ? ' when PUBLIC_BASE_URL is not a localhost address (remove it to have one generated)' : ''
+      throw new ConfigError(`${name} must be at least ${minLength} characters long${why}.`)
+    }
     return value
   }
   if (!demoMode) throw new ConfigError(`${name} is required outside demo mode (generate one with: openssl rand -hex 32).`)
@@ -143,15 +175,23 @@ function gradium(env: Env): GradiumConfig | undefined {
 /** The WhatsApp sandbox sender, used when VONAGE_SANDBOX is on and no own number is set. */
 const VONAGE_SANDBOX_NUMBER = '14157386102'
 
-function vonage(env: Env, demoMode: boolean): VonageConfig | undefined {
+function vonage(env: Env, strict: boolean): VonageConfig | undefined {
+  if (flag(env, 'VONAGE_VERIFY_ONLY')) return undefined
   const applicationId = read(env, 'VONAGE_APPLICATION_ID')
   const privateKeyPath = read(env, 'VONAGE_PRIVATE_KEY_PATH')
   const sandbox = flag(env, 'VONAGE_SANDBOX', true)
   const whatsappNumber = read(env, 'VONAGE_WHATSAPP_NUMBER') ?? (sandbox ? VONAGE_SANDBOX_NUMBER : undefined)
   if (applicationId === undefined || privateKeyPath === undefined || whatsappNumber === undefined) return undefined
   const signatureSecret = read(env, 'VONAGE_SIGNATURE_SECRET')
-  // Without it the adapter accepts unsigned webhooks in sandbox mode, so anyone could post contractor messages.
-  if (!demoMode && signatureSecret === undefined) throw new ConfigError('VONAGE_SIGNATURE_SECRET is required outside demo mode.')
+  // Without it no webhook can be verified. The adapter then refuses every one of them, which is harmless on this
+  // machine alone; a server others can reach must not start in a state where craftsmen cannot answer and where
+  // the only thing between a forged message and a ticket is that refusal.
+  if (strict && signatureSecret === undefined) {
+    throw new ConfigError(
+      'VONAGE_SIGNATURE_SECRET is required with Vonage messaging outside demo mode and whenever PUBLIC_BASE_URL is not a localhost address. ' +
+        'In demo mode, VONAGE_SANDBOX=0 without VONAGE_WHATSAPP_NUMBER keeps messages and codes on the mock.',
+    )
+  }
   return withOptional<VonageConfig>({ applicationId, privateKeyPath, whatsappNumber, sandbox }, {
     apiKey: read(env, 'VONAGE_API_KEY'),
     apiSecret: read(env, 'VONAGE_API_SECRET'),
@@ -164,6 +204,15 @@ function clickhouse(env: Env): ClickHouseConfig | undefined {
   const username = read(env, 'CLICKHOUSE_USER')
   const password = read(env, 'CLICKHOUSE_PASSWORD')
   if (url === undefined || username === undefined || password === undefined) return undefined
+  // The value is not echoed: a URL may carry credentials.
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new ConfigError('CLICKHOUSE_URL is not a valid URL.')
+  }
+  const plainLocal = parsed.protocol === 'http:' && isLocalHost(parsed.hostname)
+  if (parsed.protocol !== 'https:' && !plainLocal) throw new ConfigError('CLICKHOUSE_URL must start with https:// (plain http:// is allowed for localhost only).')
   return { url, username, password, database: read(env, 'CLICKHOUSE_DATABASE') ?? 'default' }
 }
 
@@ -238,23 +287,27 @@ function features(env: Env): FeatureFlags {
 export function loadConfigWithReport(env: Env): ConfigReport {
   const demoMode = flag(env, 'DEMO_MODE')
   const port = parsePort(env)
+  const baseUrl = parseBaseUrl(env, port)
+  // Demo mode relaxes the rules below only while nobody else can reach the server.
+  const strict = !demoMode || !baseUrl.local
+  const mode = { demoMode, strict }
   const generated: GeneratedSecret[] = []
   const config: AppConfig = {
     port,
-    publicBaseUrl: parseBaseUrl(env, port),
+    publicBaseUrl: baseUrl.href,
     dataDir: read(env, 'DATA_DIR') ?? './var',
     demoMode,
     secrets: {
-      app: secret(env, 'APP_SECRET', demoMode, generated),
-      pseudonym: secret(env, 'PSEUDONYM_SECRET', demoMode, generated),
-      staffPasscode: secret(env, 'STAFF_PASSCODE', demoMode, generated),
+      app: secret(env, 'APP_SECRET', mode, generated),
+      pseudonym: secret(env, 'PSEUDONYM_SECRET', mode, generated),
+      staffPasscode: secret(env, 'STAFF_PASSCODE', mode, generated),
     },
     features: features(env),
   }
   const blocks = {
     gemini: gemini(env),
     gradium: gradium(env),
-    vonage: vonage(env, demoMode),
+    vonage: vonage(env, strict),
     clickhouse: clickhouse(env),
     tavily: tavily(env),
     localModel: localModel(env),
@@ -263,6 +316,11 @@ export function loadConfigWithReport(env: Env): ConfigReport {
   if (blocks.gemini) config.gemini = blocks.gemini
   if (blocks.gradium) config.gradium = blocks.gradium
   if (blocks.vonage) config.vonage = blocks.vonage
+  const verify = verifyCredentials(env)
+  if (verify) config.vonageVerify = verify
+  else if (flag(env, 'VONAGE_VERIFY_ONLY') || read(env, 'PILOT_VERIFY_TEST_PHONE') || read(env, 'PILOT_VERIFY_TEST_RESERVATION')) {
+    throw new ConfigError('Vonage Verify requires its API key and secret or its application ID and private key file.')
+  }
   if (blocks.clickhouse) config.clickhouse = blocks.clickhouse
   if (blocks.tavily) config.tavily = blocks.tavily
   if (blocks.localModel) config.localModel = blocks.localModel

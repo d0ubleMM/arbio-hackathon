@@ -6,7 +6,7 @@ import { asId } from '@core/contracts'
 import type { CaseId, EventPayload, GuestMediaReceived, MediaInput, NewEvent, PerceptionModel, RedactedText } from '@core/contracts'
 import { createMockPerception } from '@adapters/mock'
 import { createEngineIoWith } from './index'
-import { createFfmpegTools, INPUT_FORMATS, runFfmpeg, type CommandRunner } from './media-tools'
+import { createFfmpegTools, INPUT_FORMATS, MAX_SOURCE_PIXELS, MAX_VIDEO_OUTPUT_BYTES, runFfmpeg, SCALE_FILTER, type CommandRunner } from './media-tools'
 import { createHarness, Log, opened, S01 } from './test-support'
 
 /**
@@ -72,13 +72,18 @@ describe('ffmpeg tools with an injected runner', () => {
         '-preset veryfast',
         '-crf 23',
         '-pix_fmt yuv420p',
-        '-vf scale=trunc(iw/2)*2:trunc(ih/2)*2',
+        `-vf ${SCALE_FILTER}`,
         '-movflags +faststart',
         '-f mp4',
         '-protocol_whitelist file',
-        `-format_whitelist ${INPUT_FORMATS}`,
+        // Only the demuxer of the validated type, and bounds on picture size, threads and output.
+        '-format_whitelist mov',
+        `-max_pixels ${MAX_SOURCE_PIXELS}`,
+        '-threads 2',
+        `-fs ${MAX_VIDEO_OUTPUT_BYTES}`,
       ]),
     )
+    expect(INPUT_FORMATS.split(',')).toContain('mov')
     // Input options come before the input, and nothing in the list is a shell construct.
     expect(args.indexOf('-protocol_whitelist')).toBeLessThan(args.indexOf('-i'))
     expect(args.some(arg => /[|;&`$]/.test(arg))).toBe(false)

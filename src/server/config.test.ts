@@ -57,6 +57,71 @@ describe('loadConfig in demo mode', () => {
   })
 })
 
+describe('loadConfig for a server that is reachable from outside', () => {
+  const PUBLIC = { DEMO_MODE: '1', PUBLIC_BASE_URL: 'https://demo.example.org' }
+
+  it('refuses a short configured passcode in demo mode too', () => {
+    // Security audit access-3 / storage-2: a four-character passcode behind a tunnel falls to guessing within hours.
+    for (const STAFF_PASSCODE of ['1', '1234', 'demo', 'arbio26']) {
+      expect(() => loadConfig({ ...PUBLIC, STAFF_PASSCODE })).toThrow(ConfigError)
+      expect(() => loadConfig({ ...PUBLIC, STAFF_PASSCODE })).toThrow(/STAFF_PASSCODE must be at least 8 characters/)
+    }
+    expect(loadConfig({ ...PUBLIC, STAFF_PASSCODE: 'arbio-26' }).secrets.staffPasscode).toBe('arbio-26')
+  })
+
+  it('refuses short configured signing secrets in demo mode too', () => {
+    // Security audit storage-3: a short APP_SECRET makes the keys derived from it guessable.
+    expect(() => loadConfig({ ...PUBLIC, APP_SECRET: 'short' })).toThrow(/APP_SECRET must be at least 32 characters/)
+    expect(() => loadConfig({ ...PUBLIC, APP_SECRET: 'a'.repeat(31) })).toThrow(/APP_SECRET/)
+    expect(() => loadConfig({ ...PUBLIC, PSEUDONYM_SECRET: 'b'.repeat(31) })).toThrow(/PSEUDONYM_SECRET must be at least 32 characters/)
+    const config = loadConfig({ ...PUBLIC, APP_SECRET: 'a'.repeat(32), PSEUDONYM_SECRET: 'b'.repeat(32) })
+    expect(config.secrets.app).toBe('a'.repeat(32))
+  })
+
+  it('never names the refused value', () => {
+    let message = ''
+    try {
+      loadConfig({ ...PUBLIC, STAFF_PASSCODE: 'hunter2' })
+    } catch (error) {
+      message = error instanceof Error ? error.message : ''
+    }
+    expect(message).toContain('STAFF_PASSCODE')
+    expect(message).not.toContain('hunter2')
+  })
+
+  it('still generates what is missing, strong enough for the outside', () => {
+    const { config, generated } = loadConfigWithReport(PUBLIC)
+    expect(generated).toEqual(['APP_SECRET', 'PSEUDONYM_SECRET', 'STAFF_PASSCODE'])
+    expect(config.secrets.staffPasscode.length).toBeGreaterThanOrEqual(16)
+    expect(config.secrets.app).toHaveLength(64)
+  })
+
+  it('keeps short secrets usable for a demo on this machine alone', () => {
+    for (const PUBLIC_BASE_URL of [undefined, 'http://localhost:8787', 'http://127.0.0.1:8787', 'http://[::1]:8787', 'https://localhost:8443', 'http://demo.localhost:8787']) {
+      const config = loadConfig({ DEMO_MODE: '1', STAFF_PASSCODE: 'demo', APP_SECRET: 'short', PSEUDONYM_SECRET: 'short', ...(PUBLIC_BASE_URL === undefined ? {} : { PUBLIC_BASE_URL }) })
+      expect(config.secrets).toEqual({ app: 'short', pseudonym: 'short', staffPasscode: 'demo' })
+    }
+  })
+
+  it('does not take a look-alike host for this machine', () => {
+    for (const PUBLIC_BASE_URL of ['https://localhost.example.org', 'https://127.0.0.1.example.org', 'https://notlocalhost', 'https://0.0.0.0:8787', 'https://[::ffff:203.0.113.9]']) {
+      expect(() => loadConfig({ DEMO_MODE: '1', STAFF_PASSCODE: 'demo', PUBLIC_BASE_URL })).toThrow(/STAFF_PASSCODE/)
+    }
+  })
+
+  it('allows plain http for this machine only, in and outside demo mode', () => {
+    // Security audit storage-10: with an http base URL the session cookie is issued without Secure.
+    for (const PUBLIC_BASE_URL of ['http://demo.example.org', 'http://192.168.1.20:8787', 'http://localhost.example.org:8787']) {
+      expect(() => loadConfig({ ...SECRETS, PUBLIC_BASE_URL })).toThrow(/PUBLIC_BASE_URL must start with https:\/\//)
+      expect(() => loadConfig({ DEMO_MODE: '1', PUBLIC_BASE_URL })).toThrow(ConfigError)
+    }
+    expect(loadConfig({ ...SECRETS, PUBLIC_BASE_URL: 'http://localhost:9000' }).publicBaseUrl).toBe('http://localhost:9000')
+    expect(loadConfig({ DEMO_MODE: '1', PUBLIC_BASE_URL: 'http://127.0.0.1:8787/' }).publicBaseUrl).toBe('http://127.0.0.1:8787')
+    expect(loadConfig({ DEMO_MODE: '1', PUBLIC_BASE_URL: 'http://[::1]:8787' }).publicBaseUrl).toBe('http://[::1]:8787')
+    expect(loadConfig({ DEMO_MODE: '1', PUBLIC_BASE_URL: 'https://demo.example.org' }).publicBaseUrl).toBe('https://demo.example.org')
+  })
+})
+
 describe('partner blocks', () => {
   it('are absent without their keys', () => {
     const config = loadConfig({ DEMO_MODE: '1' })
@@ -114,10 +179,43 @@ describe('partner blocks', () => {
 
   it('require the webhook signature secret for Vonage outside demo mode', () => {
     const vonage = { VONAGE_APPLICATION_ID: 'app', VONAGE_PRIVATE_KEY_PATH: '/k.pem' }
-    // The sandbox adapter accepts unsigned webhooks when no secret is set: that must never reach production.
+    // Without the secret no webhook can be verified, so craftsmen could never answer: that must never reach production.
     expect(() => loadConfig({ ...SECRETS, ...vonage })).toThrow(/VONAGE_SIGNATURE_SECRET/)
     expect(loadConfig({ ...SECRETS, ...vonage, VONAGE_SIGNATURE_SECRET: 'sig' }).vonage?.signatureSecret).toBe('sig')
+    // On this machine alone a demo may start without it; the adapter then refuses every webhook.
     expect(loadConfig({ DEMO_MODE: '1', ...vonage }).vonage?.signatureSecret).toBeUndefined()
+  })
+
+  it('require the webhook signature secret for Vonage in demo mode as soon as the server is reachable from outside', () => {
+    // Security audit storage-1 / inbound-2: a demo behind a tunnel accepted unsigned craftsman messages.
+    const vonage = { DEMO_MODE: '1', VONAGE_APPLICATION_ID: 'app', VONAGE_PRIVATE_KEY_PATH: '/k.pem' }
+    for (const PUBLIC_BASE_URL of ['https://demo.example.org', 'https://quick-fox.trycloudflare.com', 'https://192.168.1.20:8787']) {
+      expect(() => loadConfig({ ...vonage, PUBLIC_BASE_URL })).toThrow(ConfigError)
+      expect(() => loadConfig({ ...vonage, PUBLIC_BASE_URL })).toThrow(/VONAGE_SIGNATURE_SECRET/)
+      expect(() => loadConfig({ ...vonage, PUBLIC_BASE_URL, VONAGE_SANDBOX: '1' })).toThrow(/VONAGE_SIGNATURE_SECRET/)
+      expect(() => loadConfig({ ...vonage, PUBLIC_BASE_URL, VONAGE_SIGNATURE_SECRET: '  ' })).toThrow(/VONAGE_SIGNATURE_SECRET/)
+      expect(loadConfig({ ...vonage, PUBLIC_BASE_URL, VONAGE_SIGNATURE_SECRET: 'sig' }).vonage?.signatureSecret).toBe('sig')
+    }
+    // The way out for a demo that needs the Vonage application for something else (the video room) only.
+    expect(loadConfig({ ...vonage, PUBLIC_BASE_URL: 'https://demo.example.org', VONAGE_SANDBOX: '0' }).vonage).toBeUndefined()
+    // Without a Vonage block there is nothing to demand: the mock channel refuses webhooks by itself.
+    expect(loadConfig({ DEMO_MODE: '1', PUBLIC_BASE_URL: 'https://demo.example.org' }).vonage).toBeUndefined()
+    expect(loadConfig({ DEMO_MODE: '1', PUBLIC_BASE_URL: 'https://demo.example.org', VONAGE_API_KEY: 'k' }).vonage).toBeUndefined()
+  })
+
+  it('send the ClickHouse password over https only, except to this machine', () => {
+    // Security audit storage-10.
+    const clickhouse = { DEMO_MODE: '1', CLICKHOUSE_USER: 'u', CLICKHOUSE_PASSWORD: 'p' }
+    expect(() => loadConfig({ ...clickhouse, CLICKHOUSE_URL: 'http://ch.example:8123' })).toThrow(/CLICKHOUSE_URL/)
+    expect(() => loadConfig({ ...SECRETS, ...clickhouse, DEMO_MODE: '0', CLICKHOUSE_URL: 'http://10.0.0.5:8123' })).toThrow(/CLICKHOUSE_URL/)
+    expect(() => loadConfig({ ...clickhouse, CLICKHOUSE_URL: 'ch.example:8443' })).toThrow(/CLICKHOUSE_URL/)
+    expect(() => loadConfig({ ...clickhouse, CLICKHOUSE_URL: 'not a url' })).toThrow(/CLICKHOUSE_URL/)
+    expect(loadConfig({ ...clickhouse, CLICKHOUSE_URL: 'https://ch.example:8443' }).clickhouse?.url).toBe('https://ch.example:8443')
+    for (const url of ['http://localhost:8123', 'http://127.0.0.1:8123', 'http://[::1]:8123']) {
+      expect(loadConfig({ ...clickhouse, CLICKHOUSE_URL: url }).clickhouse?.url).toBe(url)
+    }
+    // An incomplete block is not used and therefore not judged.
+    expect(loadConfig({ DEMO_MODE: '1', CLICKHOUSE_URL: 'http://ch.example:8123' }).clickhouse).toBeUndefined()
   })
 })
 

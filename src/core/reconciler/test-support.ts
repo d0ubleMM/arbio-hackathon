@@ -64,6 +64,10 @@ export const ARBIO = {
   cleanCrewBerlin: '2aec7d45f8cb75e49400c780',
   olena: '85ff793cc76fd28735c18e50',
   anaPopescu: '3a288164bbcbdc8fa39232ae',
+  /** Sophie Wendt, Field Ops Berlin: Property Management's on-call person on Sat 28 and Sun 29 Nov. */
+  sophie: 'ee1603d1d91df0af67ac0065',
+  /** Marek Nowak, Guest Communication: the night phone, 23:00 to 07:00. */
+  marek: '17f8847be6bf83c9f64c669a',
 } as const
 
 export function fixedClock(iso: string = SNAPSHOT): SettableClock {

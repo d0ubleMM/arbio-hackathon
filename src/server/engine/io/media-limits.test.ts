@@ -100,7 +100,7 @@ describe('the policy limit on video length', () => {
     }
   })
 
-  it("does not cut a craftsman's voice note, which may well be longer than a guest's video", async () => {
+  it("hears a craftsman's voice note for longer than a guest's video, but not without a limit", async () => {
     const runner = recordingRunner({ video: SANITISED, audio: new TextEncoder().encode('Kartusche getauscht, erledigt.') })
     const harness = createHarness({ now: '2026-11-28T10:40:00.000Z' })
     const log = new Log(harness)
@@ -114,7 +114,7 @@ describe('the policy limit on video length', () => {
     const message: InboundChannelMessage = { providerMessageId: 'in-voice-long', fromE164: S01.kowalczykPhone, at: asId<IsoTime>('2026-11-28T10:40:00.000Z'), media: { kind: 'audio', url: 'https://media.example/voice-long', mime: 'audio/ogg' } }
     await io.intakeContractorMessages([message], log.world)
     expect(runner.runs).toHaveLength(1)
-    expect(runner.runs[0]).not.toContain('-t')
+    expect(pairs(runner.runs[0] ?? [])).toContain('-t 180')
   })
 
   it('leaves out an unusable limit instead of passing it to ffmpeg', async () => {

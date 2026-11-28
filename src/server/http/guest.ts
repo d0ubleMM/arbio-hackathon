@@ -15,17 +15,30 @@ import type {
 import type { z } from 'zod'
 import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
-import { COST, guestCaseGrant, guestGrant, viewDeps } from './guards'
+import { COST, guestCaseGrant, guestGrant, limit, own, viewDeps } from './guards'
 import { serveMedia } from './media'
-import { conflict, fail } from './respond'
+import { conflict, fail, rateLimited } from './respond'
 import { on } from './route'
 import * as schema from './schemas'
-import { viewStream } from './sse'
+import { createStreamSlots, viewStream } from './sse'
 
 /** Path of the live engine's WebSocket (live/src/ws.ts default, attached in src/server/index.ts). */
 export const LIVE_SOCKET_PATH = '/live/ws'
 /** Where the composition root serves the live inspection page (live/client); it reads ?token= and ?lang=. */
 export const LIVE_PAGE_PATH = '/live/'
+
+/**
+ * Case streams one guest link may hold open at once. One more ends the oldest. The number leaves room for a
+ * link that several people open at the same time (a demo link on a few phones), not for hundreds.
+ */
+export const MAX_STREAMS_PER_RESERVATION = 16
+/**
+ * Uploads that may be in flight at once: being received, or received and waiting for the engine, which works
+ * on one at a time (transcoding and analysis take seconds). Each holds its whole body in memory.
+ */
+export const MAX_UPLOADS_IN_FLIGHT = { perReservation: 6, overall: 12 } as const
+/** Photos, videos and voice messages a guest can add to one case. Stills of a live session do not count. */
+export const MAX_GUEST_MEDIA_PER_CASE = 120
 
 const guestActor = (reservationId: ReservationId): Actor => ({ kind: 'guest', reservationId })
 
@@ -115,6 +128,7 @@ function answerOutcome(answer: Answer, caseState: CaseState, world: WorldState, 
 
 function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
   const { deps } = ctx
+  const streams = createStreamSlots(MAX_STREAMS_PER_RESERVATION)
 
   on(app, 'guestHome', (c) => {
     const grant = guestGrant(c, deps, COST.read)
@@ -156,17 +170,18 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
       event: 'view',
       pingMs: ctx.options.pingMs,
       render: (world) => {
-        if (world.cases[caseId]?.reservationId !== reservationId) throw new Error('case gone')
+        if (own(world.cases, caseId)?.reservationId !== reservationId) throw new Error('case gone')
         return deps.core.visibility.guestCase(world, caseId, viewDeps(deps))
       },
       touches: (_batch, world) => {
-        const lastSeq = world.cases[caseId]?.lastSeq ?? -1
+        const lastSeq = own(world.cases, caseId)?.lastSeq ?? -1
         const touched = lastSeq !== seenSeq
         seenSeq = lastSeq
         return touched
       },
       // A link that stops being valid (stay over, link revoked) ends an open stream too.
       stillAllowed: () => deps.tokens.verifyGuestToken(token)?.reservationId === reservationId,
+      slot: { slots: streams, key: reservationId },
     })
   })
 
@@ -233,7 +248,16 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     if (!grant.ok) return grant.response
     const body = await readJson(c, schema.guestVerificationStart)
     if (!body.ok) return body.response
-    const result = await deps.engine.startVerification({ caseId: grant.caseId, purpose: body.data.purpose })
+    const { purpose } = body.data
+    // A code is sent only where the case asks for one: a check for this purpose that is open, or that failed and
+    // may be tried again. A link holder cannot start checks nobody asked for (each one is an event in the log
+    // and a message to the phone on the booking).
+    const asked = grant.caseState.verifications.some((item) => item.purpose === purpose && item.status !== 'passed')
+    if (!asked) return conflict(c)
+    // "Send again" is allowed, but not as fast as a script can ask: per case and purpose.
+    const limited = limit(c, deps, `verify:${grant.caseId}:${purpose}`, COST.verificationStart)
+    if (limited !== undefined) return limited
+    const result = await deps.engine.startVerification({ caseId: grant.caseId, purpose })
     return c.json<OkResponse>({ ok: result.ok })
   })
 
@@ -267,8 +291,35 @@ function headerFlag(value: string | undefined): boolean | undefined {
   return undefined
 }
 
+/**
+ * Counts the uploads in flight, per reservation and overall. take() returns the function that gives the place
+ * back, or undefined when there is none.
+ */
+function createUploadSlots(max: { perReservation: number; overall: number }): { take(reservationId: ReservationId): (() => void) | undefined } {
+  const inFlight = new Map<ReservationId, number>()
+  let overall = 0
+  return {
+    take(reservationId) {
+      const mine = inFlight.get(reservationId) ?? 0
+      if (mine >= max.perReservation || overall >= max.overall) return undefined
+      inFlight.set(reservationId, mine + 1)
+      overall += 1
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        overall -= 1
+        const left = (inFlight.get(reservationId) ?? 1) - 1
+        if (left <= 0) inFlight.delete(reservationId)
+        else inFlight.set(reservationId, left)
+      }
+    },
+  }
+}
+
 function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
   const { deps } = ctx
+  const uploads = createUploadSlots(MAX_UPLOADS_IN_FLIGHT)
 
   on(app, 'guestMedia', async (c) => {
     const grant = guestCaseGrant(c, deps, COST.upload)
@@ -279,19 +330,31 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
     const duration = durationHeader === undefined ? undefined : schema.durationSeconds.safeParse(durationHeader)
     const declaredMime = mediaType(c.req.header('content-type'))
     if (!kind.success || capturedLive === undefined || duration?.success === false || declaredMime === '') return fail(c, 'invalid_request')
-    const body = await readLimited(c.req.raw, deps.policyRules.media.maxUploadBytes)
-    if (!body.ok) return fail(c, body.reason === 'too_large' ? 'too_large' : 'invalid_request')
-    const checked = deps.uploadValidator.validate({ bytes: body.bytes, declaredMime, kind: kind.data })
-    if (!checked.ok) return c.json<GuestMediaResponse>({ ok: false, reason: checked.reason })
-    const result = await deps.engine.ingestGuestMedia({
-      caseId: grant.caseId,
-      bytes: body.bytes,
-      declaredMime,
-      kind: kind.data,
-      capturedLive,
-      ...(duration?.success === true ? { durationSeconds: duration.data } : {}),
-    })
-    return c.json<GuestMediaResponse>(result.ok ? { ok: true, mediaId: result.mediaId } : { ok: false, reason: result.reason })
+    if (grant.caseState.media.filter((item) => item.origin === 'guest').length >= MAX_GUEST_MEDIA_PER_CASE) {
+      return c.json<GuestMediaResponse>({ ok: false, reason: 'too_many' })
+    }
+    // The place is taken before a single byte of the body is read and kept until the engine has answered.
+    const release = uploads.take(grant.reservationId)
+    if (release === undefined) return rateLimited(c, 2)
+    try {
+      const body = await readLimited(c.req.raw, deps.policyRules.media.maxUploadBytes)
+      if (!body.ok) return fail(c, body.reason === 'too_large' ? 'too_large' : 'invalid_request')
+      const checked = deps.uploadValidator.validate({ bytes: body.bytes, declaredMime, kind: kind.data })
+      if (!checked.ok) return c.json<GuestMediaResponse>({ ok: false, reason: checked.reason })
+      const result = await deps.engine.ingestGuestMedia({
+        caseId: grant.caseId,
+        bytes: body.bytes,
+        declaredMime,
+        kind: kind.data,
+        // What the guest's device says about itself (taken with the in-app camera or picked from the gallery).
+        // The server cannot check it; views must present it as the device's statement, not as a finding.
+        capturedLive,
+        ...(duration?.success === true ? { durationSeconds: duration.data } : {}),
+      })
+      return c.json<GuestMediaResponse>(result.ok ? { ok: true, mediaId: result.mediaId } : { ok: false, reason: result.reason })
+    } finally {
+      release()
+    }
   })
 
   on(app, 'guestMediaRead', async (c) => {

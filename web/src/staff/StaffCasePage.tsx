@@ -148,6 +148,9 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
             </p>
           </div>
           <div className="case-head__actions">
+            {!demo && view.handledBy === 'team' && <a className="btn btn--secondary" href="#call-title">
+              {t('case.call')}
+            </a>}
             {view.handledBy === 'assistant' ? (
               <button type="button" className="btn btn--secondary" onClick={onTakeover} disabled={busy}>
                 {t('case.takeover')}
@@ -259,6 +262,13 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
         </div>
 
         <aside className="case-side">
+          <section className="panel panel--call" aria-labelledby="call-title">
+            <h2 id="call-title" className="panel__title">
+              {t('case.call')}
+            </h2>
+            {demo ? <p className="quiet">{t('case.callDemo')}</p> : <VoiceHandover caseId={view.caseId} language={lang} />}
+          </section>
+
           {view.questions.length > 0 && (
             <section className="panel" aria-labelledby="q-title">
               <h2 id="q-title" className="panel__title">
@@ -337,13 +347,6 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
               </ul>
             </section>
           )}
-
-          <section className="panel panel--call" aria-labelledby="call-title">
-            <h2 id="call-title" className="panel__title">
-              {t('case.call')}
-            </h2>
-            {demo ? <p className="quiet">{t('case.callDemo')}</p> : <VoiceHandover caseId={view.caseId} language={lang} />}
-          </section>
         </aside>
       </div>
     </main>

@@ -47,6 +47,8 @@ const TEXTS = {
   referredTitle: { en: 'Passed on by {{name}}: {{title}}', de: 'Weitergegeben von {{name}}: {{title}}' },
   /** Appended to the label of a marked spot that the guest confirmed ("Ist es das?", yes). */
   confirmedMark: { en: ' (confirmed by the guest)', de: ' (vom Gast bestätigt)' },
+  /** Stands where a number that looks like an access code was removed from free text (brief.ts, cleanerFor). */
+  removedNumber: { en: '[digits removed]', de: '[Ziffern entfernt]' },
 
   // Reminders and other notes for craftsmen.
   reminderAccept: {
@@ -78,12 +80,25 @@ const TEXTS = {
     de: 'Bitte machen Sie mit „{{title}}“ vorerst nicht weiter; unser Team meldet sich bei Ihnen.',
   },
 
-  // Guests: building emergencies (HOW_WE_WORK #11: an update at least every 30 minutes).
-  guestStatus: {
-    en: 'An update from us: {{label}}. {{known}} We will write to you again by {{next}} at the latest.',
-    de: 'Ein kurzer Zwischenstand: {{label}}. {{known}} Wir melden uns spätestens um {{next}} wieder bei dir.',
+  // Guests: building emergencies (HOW_WE_WORK #11: an update at least every 30 minutes). German with du.
+  guestStatus: { en: 'An update from us: {{label}}. {{known}} {{next}}', de: 'Ein kurzer Zwischenstand: {{label}}. {{known}} {{next}}' },
+  guestNextBy: { en: 'We will write to you again by {{clock}} at the latest.', de: 'Wir melden uns spätestens um {{clock}} wieder bei dir.' },
+  /** The promise for the night: no regular updates between 22:00 and 07:00 (tick.ts, promiseAfter). */
+  guestNextMorning: {
+    en: 'During the night we only write when something changes; otherwise you will hear from us again by {{clock}} {{day}} at the latest.',
+    de: 'In der Nacht melden wir uns nur, wenn sich etwas ändert; sonst hörst du spätestens {{day}} um {{clock}} wieder von uns.',
   },
+  morningTomorrow: { en: 'tomorrow morning', de: 'morgen früh' },
+  morningToday: { en: 'this morning', de: 'heute früh' },
   guestKnownWindow: { en: 'A visit is planned for {{window}}.', de: 'Ein Termin ist für {{window}} geplant.' },
+  guestKnownAccepted: {
+    en: 'Someone from our team has taken this on; a time is not fixed yet.',
+    de: 'Jemand aus unserem Team hat das übernommen, eine Uhrzeit steht noch nicht fest.',
+  },
+  guestKnownFollowUp: {
+    en: 'The work is not finished yet; the next visit is being arranged.',
+    de: 'Die Arbeit ist noch nicht abgeschlossen, der nächste Termin wird gerade abgestimmt.',
+  },
   guestKnownNothingYet: {
     en: 'There is no confirmed time for the repair yet, and we keep pushing.',
     de: 'Eine bestätigte Uhrzeit für die Reparatur gibt es noch nicht, wir bleiben dran.',
@@ -142,6 +157,14 @@ const TEXTS = {
   },
   reasonEstimateApproved: { en: 'Cost estimate approved: {{said}}', de: 'Kostenvoranschlag freigegeben: {{said}}' },
   reasonEstimateRejected: { en: 'Cost estimate not approved: {{said}}', de: 'Kostenvoranschlag nicht freigegeben: {{said}}' },
+  reasonEarliestChanged: {
+    en: 'The office approved {{approved}}. The earliest offer is now {{latest}}. A new approval is needed before booking.',
+    de: 'Das Backoffice war mit dem vorgeschlagenen Termin einverstanden ({{approved}}). Der früheste Termin ist inzwischen {{latest}}: darauf wird niemand gebucht, das Backoffice wird neu gefragt.',
+  },
+  reasonEarliestUnbound: {
+    en: 'Please confirm the contractor and their current window of {{latest}} before booking.',
+    de: 'Bitte bestätige den Handwerker und den aktuellen Termin {{latest}} vor der Buchung.',
+  },
   reasonEarliestAgreed: { en: 'The back office agreed to the earliest slot.', de: 'Das Backoffice ist mit dem frühesten Termin einverstanden.' },
   reasonReopened: {
     en: 'The guest says the problem is still there after the work was reported done.',
@@ -258,6 +281,32 @@ const TEXTS = {
     en: 'Please call the building management’s emergency line{{who}} about "{{work}}" in {{place}} and note the answer here.',
     de: 'Bitte rufen Sie den Notdienst der Hausverwaltung{{who}} wegen „{{work}}“ in {{place}} an und notieren Sie die Antwort hier.',
   },
+  // The on-call alert (questions.ts, onCallAlertPhase): urgent work of Property Management is also phoned through.
+  qOnCallText: {
+    en: '{{night}}Please call {{who}} now and note the answer here: "{{work}}" in {{place}}.',
+    de: '{{night}}Bitte rufen Sie sofort {{who}} an und notieren Sie die Antwort hier: „{{work}}“ in {{place}}.',
+  },
+  qOnCallNight: { en: 'Night phone{{name}}: ', de: 'Nachtdienst{{name}}: ' },
+  onCallPerson: { en: '{{name}} (on call for Property Management)', de: '{{name}} (Rufbereitschaft Property Management)' },
+  onCallNobodyNamed: { en: 'the Property Management colleague on call', de: 'die Rufbereitschaft von Property Management' },
+  qOnCallWhy: {
+    en: 'Urgent means at once, and a message alone may not be read in time.{{night}}{{sent}}{{situation}}',
+    de: 'Dringend heißt sofort, und eine Nachricht allein wird vielleicht nicht rechtzeitig gelesen.{{night}}{{sent}}{{situation}}',
+  },
+  qOnCallNightWhy: {
+    en: ' It is outside office hours ({{from}} to {{to}}): until then only the night phone is staffed.',
+    de: ' Es ist außerhalb der Bürozeiten ({{from}} bis {{to}}): bis dahin ist nur der Nachtdienst besetzt.',
+  },
+  qOnCallSent: { en: ' The job went to {{name}} as a message.', de: ' Der Auftrag ist als Nachricht an {{name}} gegangen.' },
+  qOnCallNotSent: { en: ' Nobody has the job yet.', de: ' Den Auftrag hat noch niemand.' },
+  qOnCallSituation: { en: ' Situation: {{lines}}', de: ' Lage: {{lines}}' },
+  stayArrivalDay: { en: 'the guest’s arrival day (check-in from {{clock}}), {{party}}', de: 'Anreisetag des Gastes (Check-in ab {{clock}}), {{party}}' },
+  stayInHouse: { en: 'the guest has been in the flat since {{date}}, {{party}}', de: 'Gast ist seit {{date}} in der Wohnung, {{party}}' },
+  stayArrives: { en: 'the guest arrives on {{date}}, {{party}}', de: 'Gast reist am {{date}} an, {{party}}' },
+  partyOne: { en: '1 person', de: '1 Person' },
+  partyMany: { en: '{{count}} people', de: '{{count}} Personen' },
+  partyChildren: { en: '{{party}}, {{children}} of them children', de: '{{party}}, davon {{children}} Kinder' },
+  reasonOnCallCalled: { en: 'On-call colleague phoned: {{said}}', de: 'Rufbereitschaft angerufen: {{said}}' },
   qBuildingWhy: {
     en: 'Only the building management can repair the building’s own systems and say when they work again; nobody from Arbio touches them (HOW_WE_WORK #11). Call again after 15 minutes without a plan; the guests get an update every 30 minutes.',
     de: 'Nur die Hausverwaltung kann die Anlagen des Hauses reparieren und sagen, wann sie wieder laufen; niemand von Arbio fasst sie an (HOW_WE_WORK #11). Ohne Plan nach 15 Minuten erneut anrufen; die Gäste bekommen alle 30 Minuten ein Update.',

@@ -1,3 +1,5 @@
+import { createPilotWifi, type PilotWifiOptions } from './wifi'
+import { WIFI_CHECK, freshWifiEpisode, reportsWifiFault, wifiRestoredText } from '../../core/wifi'
 import { pilotTicketActor } from './main-ownership'
 import type { CaseId, PlanId, ReservationId } from '../../core/contracts/ids'
 import { isoTime } from '../../core/contracts/ids'
@@ -27,7 +29,9 @@ export function createPilotCases(
   directory: Directory,
   redactor: Redactor,
   intelligence: ReturnType<typeof createPilotIntelligence>,
+  wifiOptions: PilotWifiOptions = {},
 ) {
+  const wifi = createPilotWifi(store, directory, wifiOptions)
   const message = (
     c: CaseState,
     text: string,
@@ -36,6 +40,16 @@ export function createPilotCases(
     actor: bot,
     payload: { type: 'agent.message_sent', caseId: c.id, messageId: store.ids.next('message'), kind, text },
   })
+  function keepChecking(c: CaseState, job: TicketState): NewEvent[] {
+    const events: NewEvent[] = []
+    if (job.status === 'done_unconfirmed') {
+      events.push({actor:guest(c), payload:{type:'ticket.reopened',ticketId:job.id,reason:'guest_reported_again'}})
+    }
+    events.push(message(c,c.language.startsWith('de')
+      ? 'Das Ticket bleibt offen. Unser Team prüft die Verbindung weiter.'
+      : 'Your ticket is still open. Our team is continuing the check.', 'status'))
+    return events
+  }
   const now = () => isoTime(store.clock.now())
   const event = (c: CaseState, a: PilotAssessment): NewEvent[] => {
     const id = c.id
@@ -136,18 +150,24 @@ export function createPilotCases(
       const p = first.payload,
         c = store.engine.world().cases[p.caseId]
       if (!c) throw new PilotConflict()
+      const recurrence = c.status === 'resolved' && c.playbookId === 'wifi' && reportsWifiFault(p.text)
+      const episode = (state: CaseState): CaseState => recurrence ? {
+        ...state, ...freshWifiEpisode(state), status:'open', resolution:{reopenCount:state.resolution.reopenCount + 1},
+      } : state
       const ledger = store.engine.eventsOfCase(c.id)
       if (
         c.owner.kind === 'staff' ||
         callLifecycle(ledger).phase !== 'assistant' ||
         latestReview(ledger)?.status === 'review' ||
-        c.status === 'resolved'
+        (c.status === 'resolved' && !recurrence)
       )
         return store.engine.submit(events)
-      const assessment = await intelligence.assess(c, redactor.forReservation(c.reservationId)(p.text))
+      const assessment = await intelligence.assess(episode(c), redactor.forReservation(c.reservationId)(p.text))
+      const report = assessment.action === 'diagnose_wifi' ? await wifi.inspect(c) : []
       return store.transact((w) => {
-        const current = w.cases[c.id]
-        if (!current || current.status === 'resolved') throw new PilotConflict()
+        const stored = w.cases[c.id]
+        if (!stored || (stored.status === 'resolved') !== recurrence || stored.resolution.reopenCount !== c.resolution.reopenCount) throw new PilotConflict()
+        const current = episode(stored)
         const history = store.engine.eventsOfCase(c.id)
         if (
           current.owner.kind === 'staff' ||
@@ -155,7 +175,23 @@ export function createPilotCases(
           latestReview(history)?.status === 'review'
         )
           return events
-        return [...events, ...event(current, assessment)]
+        const turn: NewEvent[] = recurrence ? [
+          {actor:guest(current),payload:{type:'case.reopened',caseId:c.id,reason:'guest_reported_again'}}, ...events,
+        ] : events
+        if (assessment.action === 'diagnose_wifi') {
+          const job = wifi.existing(current,w)
+          if (job) return [...turn, ...keepChecking(current,job)]
+          return [...turn, ...event(current, assessment), ...wifi.open(current, w, report)]
+        }
+        const job = wifi.existing(current,w)
+        if (current.playbookId === 'wifi' && (wifiRestoredText(p.text) || assessment.action === 'check_resolution' && current.selfHelp.at(-1)?.stepId === 'wifi_reconnect' && /^(?:yes|ja)[.! ]*$/i.test(p.text.trim())) && !assessment.escalation &&
+            current.ticketIds.every(id => w.tickets[id]?.status === 'closed' || id === job?.id)) {
+          const closed: NewEvent[] = job ? [{actor:pilotTicketActor, payload:{type:'ticket.closed',ticketId:job.id,reason:'guest_confirmed'}}] : []
+          return [...turn, ...closed, {actor:guest(current),payload:{type:'resolution.reported',caseId:c.id,worked:true}},
+            message(current,current.language.startsWith('de') ? 'Danke, dass Sie Bescheid sagen. Der WLAN-Fall ist erledigt.' : 'Thanks for letting us know. Your Wi-Fi case is resolved.','status'),
+            {actor:guest(current),payload:{type:'case.resolved',caseId:c.id,confirmedBy:'guest'}}]
+        }
+        return [...turn, ...event(current, assessment)]
       }, 'pilot.turn/' + p.messageId)
     },
   }
@@ -178,7 +214,7 @@ export function createPilotCases(
       return false
     const jobs = c.ticketIds.map((id) => w.tickets[id]).filter((t) => t && t.status !== 'closed')
     return jobs.length
-      ? jobs.every((t) => t.status === 'done_unconfirmed' || waitingForSharedAnswer(c,t))
+      ? jobs.every((t) => t.derivedFrom.workRuleId === WIFI_CHECK || t.status === 'done_unconfirmed' || waitingForSharedAnswer(c,t))
       : c.plan?.status !== 'proposed' && Boolean(c.selfHelp.length || c.resolution.checkSentAt)
   }
   async function confirmPlan(id: CaseId, reservationId: ReservationId, planId: PlanId, version: number) {
@@ -260,6 +296,9 @@ export function createPilotCases(
     )
   }
   async function resolution(id: CaseId, reservationId: ReservationId, worked: boolean) {
+    const before = store.engine.world().cases[id]
+    const remote = !worked && before?.reservationId === reservationId && before.playbookId === 'wifi' && before.selfHelp.length && canConfirm(before,store.engine.world())
+      ? await wifi.inspect(before) : []
     return store.transact((w) => {
       const c = w.cases[id]
       if (!c || c.reservationId !== reservationId) throw new PilotConflict()
@@ -282,7 +321,7 @@ export function createPilotCases(
         })
       if (worked) {
         for (const ticketId of c.ticketIds)
-          if (w.tickets[ticketId]?.status === 'done_unconfirmed' &&
+          if ((w.tickets[ticketId]?.status === 'done_unconfirmed' || w.tickets[ticketId]?.derivedFrom.workRuleId === WIFI_CHECK && w.tickets[ticketId]?.status !== 'closed') &&
               w.tickets[ticketId].caseIds.every(linked => linked === id || w.cases[linked]?.status === 'resolved'))
             events.push({
               actor: guest(c),
@@ -299,6 +338,9 @@ export function createPilotCases(
           { actor: guest(c), payload: { type: 'case.resolved', caseId: id, confirmedBy: 'guest' } },
         )
       } else {
+        const wifiJob = wifi.existing(c,w)
+        if (wifiJob && c.ticketIds.every(id => w.tickets[id]?.status === 'closed' || id === wifiJob.id))
+          return [...events, ...keepChecking(c,wifiJob)]
         const open = c.ticketIds.filter((t) => w.tickets[t]?.status === 'done_unconfirmed')
         for (const ticketId of open)
           events.push({
@@ -308,7 +350,9 @@ export function createPilotCases(
         if (open.length === 1) events.push(...disputedRepairEvents(store, w.tickets[open[0]]))
         const de = c.language.startsWith('de')
         const sharedFollowUp = c.ticketIds.some(id => w.tickets[id]?.status !== 'closed' && w.tickets[id] && waitingForSharedAnswer(c,w.tickets[id]))
-        if (open.length || sharedFollowUp || !['tap', 'wifi', 'hot_water', 'cleanliness'].includes(c.playbookId ?? '')) {
+        if (remote.length && !open.length) {
+          events.push(...wifi.open(c,w,remote), message(c,de ? 'Ich habe ein Ticket zur WLAN-Fernprüfung angelegt. Wir übernehmen die weitere Prüfung.' : 'I have opened a remote Wi-Fi diagnostics ticket. We will take it from here.','status'))
+        } else if (open.length || sharedFollowUp || !['tap', 'wifi', 'hot_water', 'cleanliness'].includes(c.playbookId ?? '')) {
           events.push(
             {
               actor: bot,
@@ -356,5 +400,5 @@ export function createPilotCases(
       return events
     })
   }
-  return { engine, canConfirm, confirmPlan, resolution }
+  return { refreshWifi:wifi.refresh, engine, canConfirm, confirmPlan, resolution }
 }

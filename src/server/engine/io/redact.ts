@@ -1,4 +1,4 @@
-import type { Directory, PartyRole, RedactedText, Redactor, ReservationId } from '@core/contracts'
+import type { CaseId, Directory, PartyRole, RedactedText, Redactor, ReservationId, WorldState } from '@core/contracts'
 
 /**
  * Text from outside parties, craftsmen and the back office names people the reservation redactor does not
@@ -72,12 +72,52 @@ export function replacePeople(text: string, directory: Directory, extraNames: re
   return result.replace(ADDRESSED_UNKNOWN, `$1$2${PERSON}`)
 }
 
+/**
+ * A lone first or last name of a person the directory lists ("Jelena weiss Bescheid"). The reservation
+ * redactor does this itself; it is needed here for text that concerns no stay at all.
+ */
+const PART_PLACEHOLDERS: ReadonlySet<string> = new Set(['[STAFF_NAME]', '[CLEANER_NAME]'])
+
+function replaceNameParts(text: string, directory: Directory): string {
+  let result = text
+  for (const rule of nameRules(directory, [])) {
+    // Colleagues and cleaners only: a party of another role can be a firm or an office ("Stadtwerke Wien").
+    if (!PART_PLACEHOLDERS.has(rule.placeholder)) continue
+    for (const part of rule.name.normalize('NFC').split(/\s+/)) {
+      if (part.length < MIN_NAME_LENGTH || !/^\p{Lu}/u.test(part)) continue
+      result = result.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(part)}(?![\\p{L}\\p{N}])`, 'gu'), rule.placeholder)
+    }
+  }
+  return result
+}
+
+/** One id, a list of ids or none: the stays whose guests a text may name, each once. */
+function staysOf(reservations: ReservationId | readonly (ReservationId | undefined)[] | undefined): ReservationId[] {
+  const list = reservations === undefined ? [] : typeof reservations === 'string' ? [reservations] : reservations
+  return [...new Set(list.filter((id): id is ReservationId => id !== undefined))]
+}
+
+/**
+ * Seals a text from outside for a model. A text can concern several stays (a building ticket, a bundled
+ * back-office question): the redactor of every one of them is applied in turn, so that each guest's name,
+ * contact data and codes go, and the generic patterns run with each of them. Without any stay the people of
+ * the directory are replaced by name part as well and the patterns alone seal the text.
+ */
 export function redactOutside(
   text: string,
   deps: { directory: Directory; redactor: Redactor },
-  reservationId?: ReservationId,
+  reservations?: ReservationId | readonly (ReservationId | undefined)[],
   extraNames: readonly string[] = [],
 ): RedactedText {
   const withoutPeople = replacePeople(text, deps.directory, extraNames)
-  return reservationId === undefined ? deps.redactor.generic(withoutPeople) : deps.redactor.forReservation(reservationId)(withoutPeople)
+  const stays = staysOf(reservations)
+  if (stays.length === 0) return deps.redactor.generic(replaceNameParts(withoutPeople, deps.directory))
+  let sealed = deps.redactor.forReservation(stays[0] as ReservationId)(withoutPeople)
+  for (const reservationId of stays.slice(1)) sealed = deps.redactor.forReservation(reservationId)(sealed)
+  return sealed
+}
+
+/** The stays behind a set of cases, in the order of the cases. */
+export function staysOfCases(world: WorldState, caseIds: readonly CaseId[]): ReservationId[] {
+  return staysOf(caseIds.map(caseId => world.cases[caseId]?.reservationId))
 }
