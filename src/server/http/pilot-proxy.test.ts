@@ -3,7 +3,8 @@ import { createAdaptorServer } from '@hono/node-server'
 import { Hono } from 'hono'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ErrorResponse } from '@core/contracts'
-import { browserSetCookie, isPilotApiPath, PILOT_BROWSER_COOKIE, pilotCookieHeader, pilotOriginHeader } from './pilot-proxy'
+import * as devRules from '../../../web/src/app/pilotProxyRules'
+import { browserSetCookie, isPilotApiPath, PILOT_BROWSER_COOKIE, PILOT_REQUEST_HEADERS, pilotAuthorizationAllowed, pilotCookieHeader, pilotOriginHeader } from './pilot-proxy'
 import { body, createHarness } from './test-support'
 
 interface Seen {
@@ -16,6 +17,8 @@ interface Seen {
   contentType: string | undefined
   requestedWith: string | undefined
   forwardedFor: string | undefined
+  authorization: string | undefined
+  headers: Record<string, string>
   body: string
 }
 
@@ -36,6 +39,8 @@ function fakePilot() {
       contentType: c.req.header('content-type'),
       requestedWith: c.req.header('x-requested-with'),
       forwardedFor: c.req.header('x-forwarded-for'),
+      authorization: c.req.header('authorization'),
+      headers: Object.fromEntries(c.req.raw.headers.entries()),
       body: await c.req.text(),
     })
     if (c.req.header('host') !== new URL(origin).host) return c.body(null, 403)
@@ -152,6 +157,48 @@ describe('pilot proxy', () => {
     expect(response.headers.get('location')).toBe('/api/pilot/desk?x=1')
   })
 
+  it('forwards the idempotency, narration language and voice turn headers on the pilot guest and call APIs', async () => {
+    const h = harness()
+    const turn = { 'idempotency-key': '0b6c3f0e-8f43-4c1d-9a8e-3d1f5f2b7a10', 'content-language': 'de', 'x-call-id': 'call-1', 'x-turn-id': 'turn-2', 'x-question-id': 'q-3' }
+    for (const path of ['/api/pilot/g/guest-token/cases/c1/messages', '/api/pilot/cases/c1/call/turn', '/api/t/tech-token/report']) {
+      const response = await h.app.fetch(request('POST', path, { 'content-type': 'application/json', 'x-requested-with': 'backoffice', ...turn }, '{}'))
+      expect(response.status).toBe(200)
+    }
+    expect(pilot.seen.map((s) => s.path)).toEqual(['/api/pilot/g/guest-token/cases/c1/messages', '/api/pilot/cases/c1/call/turn', '/api/t/tech-token/report'])
+    for (const seen of pilot.seen) expect(seen.headers).toMatchObject(turn)
+  })
+
+  it('forwards Authorization only to the pilot integrations and strips it everywhere else', async () => {
+    const h = harness()
+    const auth = { authorization: 'Bearer integration-secret', 'content-type': 'application/json' }
+    await h.app.fetch(request('POST', '/api/pilot/integrations/meetings', auth, '{}'))
+    await h.app.fetch(request('POST', '/api/pilot/integrations/jobs', auth, '{}'))
+    await h.app.fetch(request('GET', '/api/pilot/integrations/jobs/ext-7/entry-consent', { authorization: 'Bearer integration-secret' }))
+    expect(pilot.seen.map((s) => s.authorization)).toEqual(['Bearer integration-secret', 'Bearer integration-secret', 'Bearer integration-secret'])
+    pilot.seen.length = 0
+    const stripped = [
+      ['GET', '/api/pilot/me'],
+      ['POST', '/api/pilot/cases/c1/call/turn'],
+      ['GET', '/api/pilot/g/guest-token/cases/c1'],
+      ['GET', '/api/t/tech-token'],
+      ['GET', '/api/pilot/integrations/meetings'],
+      ['POST', '/api/pilot/integrations/jobs/ext-7/entry-consent'],
+      ['POST', '/api/pilot/integrations/meetings/extra'],
+      ['GET', '/api/pilot/integrations/jobs/ext-7/entry-consent/more'],
+    ] as const
+    for (const [method, path] of stripped) await h.app.fetch(request(method, path, method === 'POST' ? auth : { authorization: auth.authorization }, method === 'POST' ? '{}' : undefined))
+    expect(pilot.seen).toHaveLength(stripped.length)
+    expect(pilot.seen.map((s) => s.authorization)).toEqual(stripped.map(() => undefined))
+  })
+
+  it('never proxies the main guest namespace, also not the pilot legacy alias or a dot segment', async () => {
+    const h = harness()
+    for (const path of ['/api/g/some-guest-token/cases/c1', '/api/g/some-guest-token/cases/c1/messages', '/api/pilot/../g/some-guest-token/cases/c1']) {
+      await h.app.fetch(request('GET', path))
+    }
+    expect(pilot.seen).toEqual([])
+  })
+
   it('does not forward the main guest namespace', async () => {
     const h = harness()
     const response = await h.app.fetch(request('GET', '/api/g/some-guest-token/cases/c1/pilot'))
@@ -189,6 +236,27 @@ describe('pilot proxy helpers', () => {
     expect(isPilotApiPath('/api/pilotx')).toBe(false)
     expect(isPilotApiPath('/api/g/abc/cases/c1/pilot')).toBe(false)
     expect(isPilotApiPath('/api/staff/me')).toBe(false)
+  })
+
+  it('allows Authorization only on the integration paths with their methods', () => {
+    expect(pilotAuthorizationAllowed('POST', '/api/pilot/integrations/meetings')).toBe(true)
+    expect(pilotAuthorizationAllowed('post', '/api/pilot/integrations/jobs')).toBe(true)
+    expect(pilotAuthorizationAllowed('GET', '/api/pilot/integrations/jobs/x/entry-consent')).toBe(true)
+    expect(pilotAuthorizationAllowed('GET', '/api/pilot/integrations/jobs')).toBe(false)
+    expect(pilotAuthorizationAllowed('DELETE', '/api/pilot/integrations/jobs/x/entry-consent')).toBe(false)
+    expect(pilotAuthorizationAllowed('GET', '/api/pilot/integrations/jobs/x/y/entry-consent')).toBe(false)
+    expect(pilotAuthorizationAllowed('POST', '/api/pilot/cases/c1/call/turn')).toBe(false)
+  })
+
+  it('applies the same rules as the Vite dev proxy', () => {
+    expect([...devRules.PILOT_REQUEST_HEADERS]).toEqual([...PILOT_REQUEST_HEADERS])
+    const samples = ['/api/pilot', '/api/pilot/me', '/api/t/x', '/api/g/x', '/api/pilotx', '/api/pilot/integrations/meetings', '/api/pilot/integrations/jobs', '/api/pilot/integrations/jobs/a/entry-consent']
+    for (const path of samples) {
+      expect(devRules.isPilotApiPath(path)).toBe(isPilotApiPath(path))
+      for (const method of ['GET', 'POST', 'HEAD']) expect(devRules.pilotAuthorizationAllowed(method, path)).toBe(pilotAuthorizationAllowed(method, path))
+    }
+    expect(devRules.pilotForwardedHeaderNames('GET', '/api/pilot/me')).not.toContain('authorization')
+    expect(devRules.pilotForwardedHeaderNames('POST', '/api/pilot/integrations/meetings')).toContain('authorization')
   })
 
   it('passes only the pilot session cookie', () => {

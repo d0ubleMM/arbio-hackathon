@@ -6,9 +6,12 @@ import type { AppEnv } from './types'
  * Reverse proxy from the main server to Codex's pilot service (scripts/arbio-pilot.ts, src/server/pilot), so the
  * main web client can host the pilot's /workload dashboard and /t/:token technician links on one origin.
  *
- * Forwarded: the pilot back office (/api/pilot/*) and the technician links (/api/t/*), the paths
- * docs/PILOT-HANDOFF.md names. Not forwarded: /api/g/*, the main server's guest namespace, so a main guest link
- * never reaches the pilot.
+ * Forwarded: the pilot back office (/api/pilot/*, including the integrated pilot guest API
+ * /api/pilot/g/:token/cases/:caseId/* and the staff call API /api/pilot/cases/:caseId/call/*) and the technician
+ * links (/api/t/*), the paths docs/PILOT-HANDOFF.md names. Not forwarded: /api/g/*, the main server's guest
+ * namespace, so a main guest link never reaches the pilot (also not through a dot segment).
+ *
+ * Headers: an allowlist (PILOT_REQUEST_HEADERS). Authorization only on the pilot's bearer integrations.
  *
  * Cookies: the pilot names its staff session "arbio_staff", like the main server's own. The pilot does not share
  * the main session (nothing in the handoff says so), so the main cookie is never sent to it. In the browser the
@@ -35,8 +38,11 @@ export function isPilotApiPath(path: string): boolean {
   return path === '/api/pilot' || PREFIXES.some((prefix) => path.startsWith(prefix))
 }
 
-/** Request headers the pilot needs. Everything else (addresses, the main cookies, auth headers) stays here. */
-const REQUEST_HEADERS = [
+/**
+ * Request headers the pilot needs. Everything else (addresses, the main cookies, auth headers) stays here. Keep in
+ * step with the Vite dev proxy's list (web/src/app/pilotProxyRules.ts); the test compares them.
+ */
+export const PILOT_REQUEST_HEADERS = [
   'accept',
   'accept-language',
   'content-type',
@@ -49,7 +55,27 @@ const REQUEST_HEADERS = [
   'if-none-match',
   'if-modified-since',
   'user-agent',
-]
+  // Retries of guest messages, uploads and staff decisions (the pilot deduplicates by it).
+  'idempotency-key',
+  // The language of a spoken repair report.
+  'content-language',
+  // A voice turn of a call: which call, which turn, which question it answers.
+  'x-call-id',
+  'x-turn-id',
+  'x-question-id',
+] as const
+
+const ENTRY_CONSENT_RECEIPT = /^\/api\/pilot\/integrations\/jobs\/[^/]+\/entry-consent$/
+
+/**
+ * Whether Authorization goes to the pilot: only its bearer integrations read it (src/server/pilot/app.ts), the
+ * meeting import, the job webhook and the read-only entry consent receipt of a job. Stripped everywhere else.
+ */
+export function pilotAuthorizationAllowed(method: string, path: string): boolean {
+  const verb = method.toUpperCase()
+  if (path === '/api/pilot/integrations/meetings' || path === '/api/pilot/integrations/jobs') return verb === 'POST'
+  return ENTRY_CONSENT_RECEIPT.test(path) && (verb === 'GET' || verb === 'HEAD')
+}
 
 /** Response headers that describe the hop, not the content, or that this proxy rewrites itself. */
 const DROPPED_RESPONSE_HEADERS = new Set([
@@ -166,13 +192,17 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
     c.set('route', 'mount')
     if (pilotOrigin === undefined) return fail(c, 'unavailable')
     const incoming = new URL(c.req.url)
+    // The route matched; the normalised path must still be the pilot's (never /api/g/ through "..").
+    if (!isPilotApiPath(incoming.pathname)) return fail(c, 'not_found')
     const target = new URL(`${incoming.pathname}${incoming.search}`, pilotOrigin)
 
     const headers = new Headers()
-    for (const name of REQUEST_HEADERS) {
+    for (const name of PILOT_REQUEST_HEADERS) {
       const value = c.req.raw.headers.get(name)
       if (value !== null) headers.set(name, value)
     }
+    const authorization = c.req.raw.headers.get('authorization')
+    if (authorization !== null && pilotAuthorizationAllowed(c.req.method, incoming.pathname)) headers.set('authorization', authorization)
     const cookie = pilotCookieHeader(c.req.raw.headers.get('cookie'))
     if (cookie) headers.set('cookie', cookie)
     const ownOrigins = [incoming.origin, ...(publicOrigin ? [publicOrigin] : [])]
