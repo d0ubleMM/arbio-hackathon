@@ -53,10 +53,12 @@ export function buildBrief(world: WorldState, input: BriefInput, deps: CoreDeps)
   const language = operatingLanguage(input.scope, deps)
   const clean = cleanerFor(input.cases, deps)
   const where = placeOf(world, input, deps)
+  // A building job goes to one crew for several flats: it carries no guest's free text (see problemLines, triedSteps).
+  const shared = input.scope.level === 'building'
   const { equipment, missingEquipment } = equipmentOf(input.rule, where, language)
   return {
-    problem: problemLines(input.cases, input.playbook, language, clean),
-    tried: triedSteps(input.cases, input.playbook, where, language, clean, deps),
+    problem: problemLines(input.cases, input.playbook, language, clean, shared),
+    tried: triedSteps(input.cases, input.playbook, where, language, clean, deps, shared),
     equipment,
     missingEquipment,
     evidence: evidenceOf(input.cases, input.playbook, input.rule, input.scope, language, clean),
@@ -154,6 +156,14 @@ function isKnown(assertion: FactAssertion | undefined): assertion is FactAsserti
   return true
 }
 
+/** A value that cannot carry free text: yes or no, a number, or options the playbook lists with a label. */
+function boundedValue(spec: FactSpec, value: FactValue): boolean {
+  if (typeof value === 'boolean' || typeof value === 'number') return true
+  if (value === null) return false
+  const labelled = (option: string): boolean => spec.optionLabels?.[option] !== undefined
+  return Array.isArray(value) ? value.every(labelled) : labelled(value)
+}
+
 function renderValue(spec: FactSpec, value: FactValue, language: LanguageTag, clean: Cleaner): string {
   if (typeof value === 'boolean') return say(value ? 'yes' : 'no', language)
   if (typeof value === 'number') return String(value)
@@ -167,16 +177,23 @@ function renderOption(spec: FactSpec, value: string, language: LanguageTag, clea
   return label === undefined ? clean(value) : undash(pick(label, language))
 }
 
-function problemLines(cases: readonly CaseState[], playbook: Playbook, language: LanguageTag, clean: Cleaner): string[] {
+/**
+ * shared (a building job): only facts with a bounded value (yes or no, a number, a listed option) are named. A
+ * free-text fact and the guest's own description of the problem stay off the job, because what one guest wrote
+ * about their flat (where something is, who is at home) is not for the crew that works for the whole building;
+ * the name and contact cleaner cannot recognise such details.
+ */
+function problemLines(cases: readonly CaseState[], playbook: Playbook, language: LanguageTag, clean: Cleaner, shared: boolean): string[] {
   const lines: string[] = []
   for (const c of cases) {
     for (const spec of playbook.facts) {
       const assertion = c.facts[spec.key]
       if (spec.summary === undefined || !isKnown(assertion)) continue
+      if (shared && !boundedValue(spec, assertion.value)) continue
       lines.push(clean(fill(undash(pick(spec.summary, language)), { value: renderValue(spec, assertion.value, language, clean) })))
     }
     const own = c.facts[RESERVED_FACTS.problem]
-    if (isKnown(own) && typeof own.value === 'string' && !playbook.facts.some((s) => s.summary !== undefined && isKnown(c.facts[s.key]))) {
+    if (!shared && isKnown(own) && typeof own.value === 'string' && !playbook.facts.some((s) => s.summary !== undefined && isKnown(c.facts[s.key]))) {
       lines.push(clean(own.value))
     }
   }
@@ -231,13 +248,15 @@ function triedSteps(
   language: LanguageTag,
   clean: Cleaner,
   deps: CoreDeps,
+  shared: boolean,
 ): CraftsmanBrief['tried'] {
   const tried: CraftsmanBrief['tried'] = []
   const seen = new Set<string>()
   for (const c of cases) {
     for (const attempt of latestAttempts(c.selfHelp)) {
       const base = clean(stepText(playbook, attempt.stepId, place, language, deps))
-      const observation = attempt.observation === undefined ? '' : clean(attempt.observation)
+      // What the guest said while trying a step is free text about their flat: only on a flat job.
+      const observation = shared || attempt.observation === undefined ? '' : clean(attempt.observation)
       const step = observation === '' ? base : clean(`${base} (${observation})`)
       if (seen.has(step)) continue
       seen.add(step)

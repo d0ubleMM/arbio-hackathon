@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asId, isoTime } from '@core/contracts'
+import { asId, isoTime, RESERVED_FACTS } from '@core/contracts'
 import type { CaseId, ContractorId, EventEnvelope, MessageId, NewEvent, PayloadOf, QuestionAnswered, QuestionState, ReservationId, StaffId, TicketState, WorldState } from '@core/contracts'
 import { reconcilerApi } from './index'
 import { incidentPhase } from './incidents'
@@ -203,6 +203,39 @@ describe('F3: the brief of a merged building job carries no flat-specific equipm
     const cards = jobCardTexts([...events, ...approved])
     expect(cards.length).toBeGreaterThan(0)
     for (const card of cards) expect(card).not.toMatch(FLAT_LOCATIONS)
+  })
+
+  it('what one guest wrote in their own words (said while trying a step, their own description of the problem) stays on the flat job and never reaches the building job or its job cards', () => {
+    const OBSERVATION = 'OBS-MARKER the box is behind the wardrobe in the bedroom, key under the blue mat'
+    const OWN_WORDS = 'RAW-MARKER no power since my partner left for work'
+    const MARKERS = /OBS-MARKER|RAW-MARKER|wardrobe|blue mat/
+    const deps = testDeps(MONDAY)
+    const log = new Log(deps)
+    const anna = openCase(log, deps, { caseId: 'case_anna_power', reservationId: ARBIO.annaLoft31, playbookId: 'electricity' })
+    log.add({ type: 'self_help.attempted', caseId: anna, stepId: 'check_fuse_box', attempt: 1, via: 'chat' })
+    log.add({ type: 'self_help.result', caseId: anna, stepId: 'check_fuse_box', worked: false, observation: OBSERVATION, via: 'guest_report' })
+    confirmPlan(log, anna, { ...NO_POWER, [RESERVED_FACTS.problem]: OWN_WORDS })
+    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    // The flat's own job keeps what the guest observed: the electrician for that flat needs it.
+    const flat = ticketByRule(log.world, 'electrician_whole_flat')
+    expect(flat.scope.level).not.toBe('building')
+    expect(JSON.stringify(flat.brief.tried)).toContain('OBS-MARKER')
+
+    const camille = openCase(log, deps, { caseId: 'case_camille_power', reservationId: CAMILLE_GARDEN_FLAT_02, playbookId: 'electricity', language: 'fr' })
+    confirmPlan(log, camille, NO_POWER)
+    const events = reconcilerApi.reconcile(log.world, deps)
+    log.addAll(events)
+    const [merged] = ofType(events, 'ticket.merged')
+    const survivor = log.world.tickets[merged?.survivorTicketId ?? '']
+    expect(survivor?.scope).toEqual({ level: 'building', buildingId: ARBIO.backBuilding })
+    expect(JSON.stringify(survivor?.brief)).not.toMatch(MARKERS)
+    // The step itself is still named, with its outcome.
+    expect(survivor?.brief.tried.length).toBeGreaterThan(0)
+    const question = openQuestion(log.world, 'external_contractor', survivor?.id)
+    const approved = store(log, deps, log.add(answer(question, { decision: 'approve', answerText: 'Ja', understoodAs: 'Approve ElektroBlitz' })))
+    const cards = jobCardTexts([...events, ...approved])
+    expect(cards.length).toBeGreaterThan(0)
+    for (const card of cards) expect(card).not.toMatch(MARKERS)
   })
 
   it('the work rule of the survivor is no longer in the playbook: the building brief is still rebuilt without flat equipment, access or pictures, with a neutral reason', () => {
