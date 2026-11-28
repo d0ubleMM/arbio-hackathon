@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type { ContractorId, EventEnvelope, MessageId, NewEvent, PayloadOf, QuestionAnswered, QuestionState, StaffId, TicketState } from '@core/contracts'
 import { reconcilerApi } from './index'
-import { ARBIO, Log, assertFacts, confirmPlan, openCase, s01, testDeps, type TestDeps } from './test-support'
+import { ARBIO, Log, legacyRosterEvents, assertFacts, confirmPlan, openCase, s01, testDeps, type TestDeps } from './test-support'
 
 function ofType<T extends NewEvent['payload']['type']>(events: readonly NewEvent[], type: T): PayloadOf<T>[] {
   return events.map((e) => e.payload).filter((p): p is PayloadOf<T> => p.type === type)
@@ -45,7 +45,7 @@ function repairTicket(log: Log): TicketState {
 
 function s01WithQuestion(): { deps: TestDeps; log: Log } {
   const { deps, log } = s01()
-  log.addAll(reconcilerApi.reconcile(log.world, deps))
+  log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
   return { deps, log }
 }
 
@@ -58,7 +58,7 @@ function s01Dispatched(): { deps: TestDeps; log: Log } {
   return { deps, log }
 }
 
-describe('react: the back office answers the after-hours question (S01)', () => {
+describe('react: the back office answers a stored legacy after-hours approval (S01)', () => {
   it('S01: "now with the surcharge" sends the job card to Kowalczyk with the brief and accept/decline buttons', () => {
     const { deps, log } = s01WithQuestion()
     const question = costQuestion(log)

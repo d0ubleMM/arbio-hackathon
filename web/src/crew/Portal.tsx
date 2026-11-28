@@ -6,7 +6,8 @@ import './crew.css'
 
 type Role = 'maintenance' | 'cleaning'
 type Job = {id:string; title:string; unit:string; street:string; priority:string; status:string; details:string[]; access:string; allowVideo?:boolean; asOf:string; accessWindow?:{from:string;to:string}; window?:{from:string;to:string}; dueBy?:string}
-type Desk = {name:string;role:Role;jobs:Job[];notices?:{id:string;at:string;text:string}[];pushKey:string}
+type Notice = {id:string;at:string;text:string;availability?:'open'|'replied'|'closed'}
+type Desk = {name:string;role:Role;jobs:Job[];notices?:Notice[];pushKey:string}
 const roles:Record<Role,string>={maintenance:'Haustechnik',cleaning:'Reinigung'}
 const states:Record<string,string>={dispatching:'Neuer Auftrag',dispatched:'Neuer Auftrag',accepted:'Angenommen',scheduled:'Termin vereinbart',awaiting_follow_up:'Nacharbeit',done_unconfirmed:'Bericht eingereicht'}
 const outcomes:Record<string,string>={done:'Erledigt',partial:'Teilweise erledigt',needs_part:'Ersatzteil fehlt',no_access:'Kein Zutritt',wrong_team:'Anderes Team benötigt',not_done:'Nicht erledigt'}
@@ -73,6 +74,28 @@ function RepairJobs(){
   return <section><h2>Reparaturberichte</h2>{jobs.map(job=><article key={job.id} className="crew-job"><h3>{job.unit}</h3><p>{job.title}</p>
     <button onClick={()=>void openJob(job.id)}>Reparaturvideo und Bericht öffnen</button></article>)}{error&&<p role="alert">{error}</p>}</section>
 }
+function CrewNotice({note,refresh}:{note:Notice;refresh:()=>Promise<void>}){
+  const [editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  async function reply(event:FormEvent<HTMLFormElement>){
+    event.preventDefault()
+    if(busy)return
+    const text=String(new FormData(event.currentTarget).get('reply')??'').trim()
+    if(!text){setError('Bitte trage einen Termin und die Kosten ein.');return}
+    setBusy(true);setError('')
+    try{await request('/api/crew/notices/'+encodeURIComponent(note.id)+'/reply',{text});setEditing(false);await refresh()}
+    catch(e){setError((e as Error).message);await refresh()}finally{setBusy(false)}
+  }
+  return <article className="crew-job">
+    <time dateTime={note.at}>{date(note.at)}</time>{note.availability&&<h3>Terminanfrage</h3>}<p>{note.text}</p>
+    {note.availability==='open'&&(editing?<form className="crew-form" onSubmit={reply}>
+      <label>Termine und Kosten<textarea name="reply" maxLength={700} required/></label>
+      <div className="crew-actions"><button disabled={busy}>Antwort senden</button><button type="button" disabled={busy} onClick={()=>setEditing(false)}>Abbrechen</button></div>
+    </form>:<button onClick={()=>setEditing(true)}>Termin und Preis nennen</button>)}
+    {note.availability==='replied'&&<p role="status">Antwort übermittelt.</p>}
+    {note.availability==='closed'&&<p>Anfrage beendet.</p>}
+    {error&&<p role="alert">{error}</p>}
+  </article>
+}
 function CrewPushButton({publicKey}:{publicKey:string}){
   const [state,setState]=useState<CrewPushState|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
   useEffect(()=>{
@@ -112,7 +135,7 @@ export function CrewPortal(){
   if(role!=='maintenance'&&role!=='cleaning')return <RoleHome/>
   async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();setError('');const form=new FormData(e.currentTarget);try{await request('/api/crew/login',{role,code:form.get('code')});await refresh()}catch{setError('Anmeldung fehlgeschlagen. Prüfe den Bereich und deinen persönlichen Einladungscode.')}}
   return <main className="crew"><header><Link className="wordmark" to="/">arbio</Link>{desk&&<button className="crew-link" onClick={async()=>{try{await request('/api/crew/logout',{});currentRequest.current++;setDesk(null);setError('')}catch(e){setError((e as Error).message)}}}>Abmelden</button>}</header>
-  <h1>{desk?'Meine Aufträge':roles[role]}</h1>{!loaded?<p>Lädt …</p>:!desk?<form className="crew-form" onSubmit={login}><label>Persönlicher Einladungscode<input name="code" autoComplete="one-time-code" required/></label><p>Den Code erhältst du vom Arbio-Backoffice.</p><button>Anmelden</button></form>:<><div className="crew-meta"><span>{desk.name} · {roles[role]}</span><CrewPushButton key={desk.name+desk.role} publicKey={desk.pushKey}/></div>{desk.jobs.length?desk.jobs.map(job=><JobCard key={job.id} job={job} refresh={refresh}/>):<p className="crew-empty">Dir ist aktuell kein Auftrag zugewiesen. Neue Aufträge erscheinen hier automatisch.</p>}<RepairJobs/>{!!desk.notices?.length&&<section><h2>Mitteilungen</h2>{desk.notices.map(note=><article className="crew-job" key={note.id}><time dateTime={note.at}>{date(note.at)}</time><p>{note.text}</p></article>)}</section>}</>}{error&&<p role="alert">{error}</p>}</main>
+  <h1>{desk?'Meine Aufträge':roles[role]}</h1>{!loaded?<p>Lädt …</p>:!desk?<form className="crew-form" onSubmit={login}><label>Persönlicher Einladungscode<input name="code" autoComplete="one-time-code" required/></label><p>Den Code erhältst du vom Arbio-Backoffice.</p><button>Anmelden</button></form>:<><div className="crew-meta"><span>{desk.name} · {roles[role]}</span><CrewPushButton key={desk.name+desk.role} publicKey={desk.pushKey}/></div>{desk.jobs.length?desk.jobs.map(job=><JobCard key={job.id} job={job} refresh={refresh}/>):<p className="crew-empty">Dir ist aktuell kein Auftrag zugewiesen. Neue Aufträge erscheinen hier automatisch.</p>}<RepairJobs/>{!!desk.notices?.length&&<section><h2>Mitteilungen</h2>{desk.notices.map(note=><CrewNotice key={note.id} note={note} refresh={refresh}/>)}</section>}</>}{error&&<p role="alert">{error}</p>}</main>
 }
 function Invitations(){
   const selection = useRef(0)

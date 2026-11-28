@@ -182,9 +182,18 @@ function subjectMentioned(spec: FactSpecLike, analysis: Analysis): boolean {
   return subject.some(requirement => evidenceOf(analysis, requirement.key).present)
 }
 
+/** A portable heater warming one room says nothing about the boiler or the radiators. */
+const interimHeater = /\b(?:heater|heizl[uü]fter|heizger[aä]t) (?:only (?:heats|warms)|(?:heizt|wärmt) nur)\b/i
+const wholeHeatingOut = /\b(?:no heating|all (?:the )?radiators (?:are|went) cold|keine heizung|alle heizkörper (?:sind|werden) kalt)\b/i
+
 /** The option the text names. Two options that fit equally well leave the fact open, so that the guest is asked. */
 function extractEnum(spec: FactSpecLike, analysis: Analysis): Found | undefined {
   const options = spec.options ?? []
+  if (spec.key === 'heating.status') {
+    if (options.includes('all_cold') && wholeHeatingOut.test(analysis.original) &&
+        /(?:radiators?|heizkörper) (?:are (?:getting )?cold again|(?:sind|werden) wieder kalt)/i.test(analysis.original)) return { value: 'all_cold', confidence: 0.9 }
+    if (interimHeater.test(analysis.original)) return undefined
+  }
   const glosses = optionGlosses(spec.description, options)
   const aboutSubject = subjectMentioned(spec, analysis)
   let best: { option: string; score: number } | undefined
@@ -265,6 +274,15 @@ function extractCompensationRequest(analysis: Analysis): Found | undefined {
 
 function extractBoolean(spec: FactSpecLike, analysis: Analysis): Found | undefined {
   if (spec.key === RESERVED_FACTS.requestsCompensation) return extractCompensationRequest(analysis)
+  if (spec.key === 'heating.restored') {
+    // A brief recovery before the radiators went cold again does not describe their current condition.
+    const observations = [...analysis.original.matchAll(/(?:radiators?|heating|heizkörper|heizung) (?:are (?:getting )?cold again|is (?:getting )?cold again|(?:sind|werden|ist|wird) wieder kalt|(?:are|is) (?:warm|working) again|(?:sind|ist) wieder warm)/gi)]
+    const latest = observations.at(-1)
+    if (!latest && interimHeater.test(analysis.original)) return undefined
+    if (latest && /cold again|wieder kalt/i.test(latest[0]) && !/(?:now|jetzt).{0,30}(?:working|warm|funktioniert)/i.test(analysis.original.slice(latest.index + latest[0].length))) {
+      return { value: false, confidence: 0.9 }
+    }
+  }
   const clauses = booleanClauses(spec.description)
   const whenTrue = evaluateClause(clauses.whenTrue, analysis)
   const whenFalse = clauses.whenFalse === undefined ? NO_MATCH : evaluateClause(clauses.whenFalse, analysis)

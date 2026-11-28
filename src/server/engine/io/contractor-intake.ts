@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type {
+  AvailabilityEnquiry,
   CaseState,
   ChannelMediaRef,
   Contractor,
@@ -413,10 +414,46 @@ function ticketEvents(ctx: IoContext, intake: Intake, ticket: TicketState, resul
 
 // ---------------------------------------------------------------------------------------------------
 
+/**
+ * A quote never grants job access. An unthreaded phone reply can answer an enquiry only if the sender
+ * has exactly one open enquiry and no assigned jobs. The portal and quoted replies must match exactly.
+ */
+function enquiryForReply(world: WorldState, contractor: Contractor, message: InboundChannelMessage): AvailabilityEnquiry | undefined {
+  if (message.quickReplyId || message.crewAction || message.media || message.crewVideoId || !message.text?.trim()) return undefined
+  const explicit = message.availabilityReplyTo
+  if (message.contractorId && !explicit) return undefined
+  if (!explicit && !message.replyToProviderMessageId && openTicketsOf(world, contractor).length) return undefined
+  const candidates = Object.values(world.effects).flatMap(effect => {
+    const { purpose, to, relatesTo } = effect.request
+    if (purpose !== 'availability_enquiry' || effect.status !== 'delivered' || to.kind !== 'contractor' || to.contractorId !== contractor.id) return []
+    if (explicit && (effect.request.channel !== 'web' || effect.request.content.kind !== 'text')) return []
+    if ((explicit && effect.id !== explicit) || (message.replyToProviderMessageId && effect.providerMessageId !== message.replyToProviderMessageId)) return []
+    const ticket = relatesTo.ticketId && world.tickets[relatesTo.ticketId]
+    if (!ticket || ticket.contractorId || ticket.mergedInto || !['open', 'declined'].includes(ticket.status)) return []
+    if (message.ticketId && message.ticketId !== ticket.id) return []
+    return [{ effectId: effect.id, ticketId: ticket.id, contractorId: contractor.id }]
+  })
+  return candidates.length === 1 ? candidates[0] : undefined
+}
+
 async function intakeOne(ctx: IoContext, message: InboundChannelMessage, world: WorldState, strangers: StrangerThrottle): Promise<NewEvent[]> {
   const { deps } = ctx
   const contractor = message.contractorId ? deps.directory.getContractor(message.contractorId) : deps.directory.findContractorByAddress(message.fromE164)
   if (contractor === undefined) return strangers.mayFlag(message.fromE164) ? [flag('unknown_sender', 'contractor_channel', undefined)] : []
+  const enquiry = enquiryForReply(world, contractor, message)
+  if (enquiry) {
+    const actor = contractorActor(contractor)
+    const messageId = deps.ids.next('message')
+    const text = (message.text ?? '').trim().slice(0, 4000)
+    return [
+      newEvent(actor, { type: 'contractor.message_received', messageId, contractorId: contractor.id, ticketId: enquiry.ticketId,
+        text, wasVoice: false, mediaIds: [], channelMessageId: message.providerMessageId }),
+      newEvent(actor, { type: 'external.message_received', messageId, availabilityEnquiry: enquiry,
+        party: { name: contractor.name, role: 'technician', partyId: contractor.id }, channel: message.contractorId ? 'web' : 'other',
+        text, relatesTo: { ticketId: enquiry.ticketId }, mediaIds: [] }),
+    ]
+  }
+  if (message.availabilityReplyTo) return []
   const { ticket, viaButton } = mapToTicket(world, contractor, message)
   const action = message.crewAction
   if (message.contractorId && (!ticket || !action || message.media || message.quickReplyId)) return []

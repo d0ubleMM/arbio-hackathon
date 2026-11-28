@@ -4,6 +4,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { z } from 'zod'
 import { readVideoReport, saveReportVideo } from './report-video'
 import { pilotRepairs } from './repair-bridge'
+import { availabilityNotice, registerAvailabilityReply, type CrewNotice } from './availability'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -65,6 +66,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext) {
     if(c.req.method!=='GET' && c.req.header('x-requested-with')!=='crew') return fail(c,'forbidden')
     return next()
   })
+  registerAvailabilityReply(app,deps,contractor)
   app.get('/api/staff/crew',c=>{
     const auth=staffGrant(c,deps,{mutating:false})
     if(!auth.ok) return auth.response
@@ -110,7 +112,11 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext) {
       return {id:t.id,title:scrub(v.title),unit:v.unitLabel,street:v.address.street,priority:t.priority,status:t.status,
         allowVideo:t.caseIds.length===1,details:v.brief.problem.map(scrub).filter(Boolean),access:v.brief.access.mode,accessWindow:v.brief.access.window,asOf:deps.clock.now().toISOString(),window:v.window,dueBy:v.dueBy}
     })
-    const notices = Object.values(world.effects).reverse().flatMap(effect => {
+    const notices = Object.values(world.effects).reverse().flatMap<CrewNotice>(effect => {
+      if (effect.request.purpose === 'availability_enquiry') {
+        const notice = availabilityNotice(deps,member,effect)
+        return notice ? [notice] : []
+      }
       const {to,content,relatesTo} = effect.request
       if (effect.status !== 'delivered' || to.kind !== 'contractor' || to.contractorId !== member.id ||
           !['text','reminder'].includes(content.kind) || !('text' in content)) return []

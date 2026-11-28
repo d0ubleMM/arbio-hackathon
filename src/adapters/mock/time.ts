@@ -367,12 +367,13 @@ function resolveNaive(text: string, now: number, english: boolean): NaiveWindow 
  * The time window a folded phrase names, as UTC instants, or undefined if it names none.
  * english switches on "am" as a meridiem ("at 9 am"), which in German is a preposition.
  */
-export function resolveTimeWindow(foldedText: string, nowLocal: string, timezone: string, english: boolean): ResolvedWindow | undefined {
+export function resolveTimeWindow(foldedText: string, nowLocal: string, timezone: string, english: boolean, preserveArrivalTime = false): ResolvedWindow | undefined {
   const now = parseNowLocal(nowLocal, timezone)
   if (now === undefined) return undefined
   const naive = resolveNaive(foldedText, now, english)
   if (naive === undefined || naive.to <= naive.from) return undefined
   const from = naiveToUtc(naive.from, timezone)
-  const to = naiveToUtc(naive.to, timezone)
+  const hasRange = preserveArrivalTime && rangeClock(foldedText, partOfDay(foldedText), english) !== undefined
+  const to = preserveArrivalTime && !hasRange ? from : naiveToUtc(naive.to, timezone)
   return { window: { from: isoTime(new Date(from)), to: isoTime(new Date(to)) }, precise: naive.precise }
 }

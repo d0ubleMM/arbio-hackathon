@@ -145,7 +145,18 @@ function contacted(ctx: SimContext, world: WorldState): Contact[] {
   const fromOutbox = outboxContacts(ctx, world)
   const seen = new Set(fromOutbox.map((contact) => `${contact.partyId ?? contact.party}|${contact.ticketId ?? ''}`))
   const dispatches = dispatchContacts(ctx, world).filter((contact) => !seen.has(`${contact.partyId ?? contact.party}|${contact.ticketId ?? ''}`))
-  return [...fromOutbox, ...dispatches, ...questionContacts(ctx, world)].sort((left, right) => compare(left.at, right.at))
+  const enquiries = Object.values(world.effects).flatMap((effect): Contact[] => {
+    const req = effect.request
+    if (req.purpose !== 'availability_enquiry' || effect.status !== 'delivered' || req.to.kind !== 'contractor' || req.content.kind !== 'text') return []
+    const contractor = ctx.deps.directory.getContractor(req.to.contractorId)
+    if (!contractor) return []
+    const party = partyOfContractor(ctx, contractor.id)
+    const contact: Contact = { at: effect.requestedAt, party: party?.name ?? contractor.name, partyRole: party ? observedRole(party.role) : contractorRole(contractor),
+      channel: req.channel, text: scrubText(req.content.text), ...(party ? { partyId: party.id } : {}) }
+    attachTicket(contact, req.relatesTo.ticketId ? world.tickets[req.relatesTo.ticketId] : undefined)
+    return fromOutbox.some(c => c.party === contact.party && c.at === contact.at && c.text === contact.text) ? [] : [contact]
+  })
+  return [...fromOutbox, ...dispatches, ...enquiries, ...questionContacts(ctx, world)].sort((left, right) => compare(left.at, right.at))
 }
 
 function partyOfContractor(ctx: SimContext, contractorId: string): Party | undefined {
