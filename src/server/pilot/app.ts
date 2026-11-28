@@ -1,9 +1,10 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Hono } from 'hono'
 import { getPath } from 'hono/utils/url'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
+import { verifyLoginAttestation } from './login-transport'
 import { loadPilotReference } from './reference'
 import {
   asId,
@@ -19,14 +20,16 @@ import { createDirectory } from '../directory'
 import { createRateLimiter, createRedactor, createSecretResolver, createUploadValidator } from '../security'
 import { createFsMediaStore } from '../store'
 import { createGuestReplyRoutes } from '../voice'
-import { callLifecycle } from '../voice-handover/coordinator'
+import { CallConflict, callLifecycle } from '../voice-handover/coordinator'
 import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { latestReview } from '../voice-handover/proposal'
 import { createPilotCases, PilotConflict, shortHeadline } from './cases'
+import { createMainYield, mainCaseFor, MainOwnershipError, pilotTicketActor, type MainCaseOwnership } from './main-ownership'
 import { createPilotIntelligence } from './intelligence'
 import { createWorkloadService } from './workload-service'
-import { WorkloadOperationError } from './workload-operations'
+import { meetingForSource, WorkloadOperationError } from './workload-operations'
 import type { Team } from '../../core/contracts/common'
+import { createMediaRetention } from './media-retention'
 import { createRepairRoutes } from './repair-routes'
 import { createPilotMediaRoutes } from './media'
 import { createPilotInspectionRoutes } from './live'
@@ -43,11 +46,15 @@ export interface PilotConfig {
   origin: string
   /** Public main application origin when the pilot is mounted behind the main proxy. */
   shareBaseUrl?: string
+  mainOwnsReservation?: MainCaseOwnership
   store: PilotStore
   mediaDir: string
+  mediaRetentionDays?: number
   passcode: string
   packDir?: string
+  /** Old releases used this subject for every login. It is revoked on upgrade. */
   staffId?: string
+  loginProxyKey?: string
   gemini?: GeminiConfig
   speech?: GradiumConfig
   external?: { connector: PilotTicketConnector; webhookToken: string }
@@ -75,6 +82,10 @@ export function createPilotApp(config: PilotConfig) {
     clock = store.clock
   const url = pilotOrigin(config.origin, 'PILOT_PUBLIC_URL')
   const shared = config.shareBaseUrl ? pilotOrigin(config.shareBaseUrl, 'PILOT_SHARE_BASE_URL') : undefined
+  const shareOrigin = shared?.origin ?? url.origin
+  const integrated = shareOrigin !== url.origin
+  if (config.loginProxyKey && config.loginProxyKey.length < 32) throw Error('Use at least 32 characters for PILOT_LOGIN_PROXY_KEY')
+  store.tokens.revokeStaffSubject(asId<StaffId>(config.staffId ?? 'pilot-operator'))
   if (config.passcode.length < 12) throw new Error('The operator password must be at least 12 characters')
   const { reference, partnerJobs, scopeRedactor } = loadPilotReference(config.packDir)
   const directory = createDirectory(reference)
@@ -84,17 +95,20 @@ export function createPilotApp(config: PilotConfig) {
   const rateLimiter = createRateLimiter({ capacity: 45, refillPerSecond: 1, clock })
   const loginLimit = createRateLimiter({ capacity: 10, refillPerSecond: 1 / 15, clock })
   const media = createFsMediaStore({ dir: config.mediaDir, ids: store.ids, clock })
+  const pruneClosedMedia = createMediaRetention(store, media, config.mediaRetentionDays)
   const cases = createPilotCases(
     store,
     directory,
     redactor,
     createPilotIntelligence({ directory, redactor, logger, config: config.gemini }),
   )
+  const mainYield = createMainYield(store, config.mainOwnsReservation)
   const bridge = createPilotTicketBridge({
     store,
     directory,
     mode: config.external ? 'external' : 'simulated',
     connector: config.external?.connector,
+    mainYield,
     simulatedDelayMs: config.simulatedDelayMs,
     simulatedGuestUpdateMs: config.simulatedGuestUpdateMs,
   })
@@ -152,6 +166,7 @@ export function createPilotApp(config: PilotConfig) {
     const ownedJobs = c.ticketIds.map((t) => w.tickets[t]).filter(t => t && !t.mergedInto)
     return {
       language: c.language,
+      handedToMain: Boolean(mainCaseFor(c)),
       handledBy: takingOver ? ('team' as const) : ('assistant' as const),
       messages: c.transcript
         .filter((t) => t.from !== 'automation')
@@ -189,7 +204,7 @@ export function createPilotApp(config: PilotConfig) {
     rateLimiter,
     directory,
   }
-  type Vars = { Variables: { staffId: StaffId; guestCase: CaseState } }
+  type Vars = { Bindings: { incoming?: { socket: { remoteAddress?: string } } }; Variables: { staffId: StaffId; guestCase: CaseState } }
   const app = new Hono<Vars>({
     getPath(request) {
       // Both public namespaces reach the same token checks, upload limits and call coordinator.
@@ -200,6 +215,7 @@ export function createPilotApp(config: PilotConfig) {
     },
   })
   app.onError((err, c) => {
+    if (err instanceof MainOwnershipError) return c.json({ error: err.message }, err.status)
     if (err instanceof WorkloadOperationError) return c.json({error:'operation_rejected'},err.status)
     if (err instanceof EntryConsentError) return c.json({ error: err.code }, err.status)
     if (err instanceof AppointmentConflict || err instanceof PilotConflict)
@@ -239,9 +255,10 @@ export function createPilotApp(config: PilotConfig) {
     if (!rateLimiter.take('meeting-import').ok) return c.body(null,429)
     const input=await c.req.json().catch(()=>null)
     if (input?.kind!=='meeting' || (Array.isArray(input.changes) && input.changes.length>0)) return c.body(null,400)
-    await workload.ops.importMeeting(input)
+    await mainYield.refresh()
+    const imported = await workload.ops.importMeeting(input)
     await workload.refresh()
-    return c.json({saved:true})
+    return c.json({saved:true, revision:meetingForSource(imported.meetings, input.meetingId)?.revision})
   })
   app.post('/api/pilot/integrations/jobs', async (c) => {
     if (!config.external) return c.body(null, 404)
@@ -250,7 +267,7 @@ export function createPilotApp(config: PilotConfig) {
     const result = await bridge.report(await c.req.json().catch(() => null))
     return c.json({ result }, result === 'unavailable' ? 404 : result === 'invalid' ? 400 : 200)
   })
-  app.get('/api/pilot/integrations/jobs/:externalId/entry-consent', (c) => {
+  app.get('/api/pilot/integrations/jobs/:externalId/entry-consent', async (c) => {
     if (!config.external) return c.body(null, 404)
     if (!same(c.req.header('authorization') ?? '', 'Bearer ' + config.external.webhookToken))
       return c.body(null, 401)
@@ -259,7 +276,10 @@ export function createPilotApp(config: PilotConfig) {
     )
     if (matches.length !== 1 || matches[0].caseIds.length !== 1 || ticketSource(matches[0]) !== 'external')
       return c.body(null, 404)
-    const v = entry.view(matches[0].caseIds[0], matches[0].id)
+    const caseId = matches[0].caseIds[0]
+    await mainYield.refresh(caseId)
+    if (mainCaseFor(store.engine.world().cases[caseId])) return c.json({ consented:false, mayEnterNow:false })
+    const v = entry.view(caseId, matches[0].id)
     const consented = v?.mode === 'vonage' && v.status === 'granted'
     const at = clock.now().valueOf()
     return c.json({
@@ -271,17 +291,26 @@ export function createPilotApp(config: PilotConfig) {
   })
   app.post('/api/pilot/login', async (c) => {
     if (c.req.header('x-requested-with') !== 'backoffice') return c.body(null, 403)
-    if (!loginLimit.take('staff-login').ok) return c.body(null, 429)
+    const claimedPeer = c.req.header('x-arbio-login-peer')
+    if (new URL(c.req.url).pathname !== '/api/pilot/login') return c.body(null, 404)
+    const peer = verifyLoginAttestation(config.loginProxyKey, claimedPeer)
+    if (claimedPeer !== undefined && !peer) return c.json({error:'login_proxy_unavailable'}, 503)
+    const address = c.env?.incoming?.socket.remoteAddress?.replace(/^::ffff:(?=\d+\.)/i, '')
+    const allowance = loginLimit.take(peer?.bucket ?? 'socket/' + (address ?? 'in-process'))
+    if (!allowance.ok) {
+      if (allowance.retryAfterSeconds) c.header('retry-after', String(allowance.retryAfterSeconds))
+      return c.body(null, 429)
+    }
     const data = z
       .object({ passcode: z.string().min(1).max(512) })
       .safeParse(await c.req.json().catch(() => null))
     if (!data.success || !same(data.data.passcode, config.passcode)) return c.body(null, 401)
-    const actor = asId<StaffId>(config.staffId ?? 'pilot-operator')
+    const actor = asId<StaffId>('session-' + randomUUID())
     const grant = store.tokens.issueStaffSession(actor)
     setCookie(c, 'arbio_staff', grant.sessionId, {
       httpOnly: true,
       sameSite: 'Strict',
-      secure: url.protocol === 'https:' || shared?.protocol === 'https:',
+      secure: url.protocol === 'https:' || peer?.secure === true,
       path: '/',
       expires: new Date(grant.expiresAt),
     })
@@ -296,7 +325,24 @@ export function createPilotApp(config: PilotConfig) {
     c.set('staffId', active.staffId)
     await next()
   })
+  app.use('/api/pilot/workload/*', async (_c, next) => {
+    await mainYield.refresh()
+    await next()
+  })
   app.get('/api/pilot/workload', c => c.json(workload.view()))
+  app.use('/api/pilot/cases/:id/*', async (c, next) => {
+    const id = asId<CaseId>(c.req.param('id')!)
+    await mainYield.refresh(id, c.req.method !== 'GET')
+    if (c.req.method !== 'GET' && mainCaseFor(store.engine.world().cases[id])) throw new MainOwnershipError(409)
+    await next()
+  })
+  app.use('/api/staff/cases/:id/call/*', async (c, next) => {
+    if (!session(getCookie(c, 'arbio_staff'))) return c.body(null, 401)
+    const id = asId<CaseId>(c.req.param('id')!)
+    await mainYield.refresh(id, c.req.method !== 'GET')
+    if (mainCaseFor(store.engine.world().cases[id])) throw new MainOwnershipError(409)
+    await next()
+  })
   for (const path of ['decisions','meetings','handoffs'] as const) {
     app.post('/api/pilot/workload/'+path, async c=>{
       if (!rateLimiter.take('workload-command:'+c.get('staffId')).ok) return c.body(null,429)
@@ -318,6 +364,7 @@ export function createPilotApp(config: PilotConfig) {
   function deskRow(c: CaseState) {
     return {
       id: c.id,
+      mainCaseId: mainCaseFor(c),
       headline: shortHeadline(c),
       unitLabel: directory.getUnit(c.unitId)?.label ?? '',
       language: c.language,
@@ -325,7 +372,8 @@ export function createPilotApp(config: PilotConfig) {
       status: c.status,
     }
   }
-  app.get('/api/pilot/desk', (c) => {
+  app.get('/api/pilot/desk', async (c) => {
+    await mainYield.refresh()
     const list = Object.values(store.engine.world().cases).sort((a, b) => b.lastSeq - a.lastSeq)
     const reservations = directory
       .listReservations()
@@ -340,6 +388,8 @@ export function createPilotApp(config: PilotConfig) {
         }
       })
     return c.json({
+      shareOrigin,
+      staffActor: c.get('staffId'),
       source: config.packDir ? 'configured' : 'arbio-pack',
       reservations,
       cases: list.map(deskRow),
@@ -349,7 +399,7 @@ export function createPilotApp(config: PilotConfig) {
     const grant = store.tokens.issueGuestToken(r)
     return {
       caseId: id,
-      guestUrl: (shared ? shared.origin + '/pilot/g/' : url.origin + '/g/') + encodeURIComponent(grant.token) + '/' + encodeURIComponent(id),
+      guestUrl: (shareOrigin + (integrated ? '/pilot/g/' : '/g/')) + encodeURIComponent(grant.token) + '/' + encodeURIComponent(id),
       expiresAt: grant.expiresAt,
     }
   }
@@ -369,6 +419,8 @@ export function createPilotApp(config: PilotConfig) {
       buildingId: unit.buildingId,
       language: body.data.language,
       requestId,
+    }, () => {
+      if (config.mainOwnsReservation?.(r.id)) throw new MainOwnershipError(409)
     })
     return c.json(invite(id, r.id), 201)
   })
@@ -378,6 +430,7 @@ export function createPilotApp(config: PilotConfig) {
   })
   const repair = createRepairRoutes({store, media, origin: url.origin, shareOrigin: shared?.origin, limiter: rateLimiter,
     validator: createUploadValidator({maxUploadBytes: 16 * 1024 * 1024}), redactor, assignee: bridge.assignee,
+    refreshOwnership: config.mainOwnsReservation ? id => mainYield.refresh(id) : undefined,
     unitLabel: cs => directory.getUnit(cs.unitId)?.label ?? '',
   })
   app.route('/', repair.router)
@@ -477,12 +530,13 @@ export function createPilotApp(config: PilotConfig) {
     if (!cs) return c.body(null, 404)
     return c.json({
       ...deskRow(cs),
+      shareOrigin,
       appointments: bridge.appointments.view(cs, w, store.engine.eventsOfCase(cs.id)),
       entryConsents: entryViews(cs, w.tickets),
       partnerJobs: partnerJobs(cs.reservationId, cs.language.startsWith('de') ? 'de' : 'en'),
       transcript: cs.transcript.map((m) => ({ id: m.id, at: m.at, from: m.from, text: m.text })),
       media: cs.media
-        .filter((m) => m.origin === 'guest')
+        .filter((m) => m.origin === 'guest' && !store.repairs.isRetired(m.mediaId))
         .map((m) => ({
           id: m.mediaId,
           kind: m.kind,
@@ -503,7 +557,10 @@ export function createPilotApp(config: PilotConfig) {
     if (!g) return c.body(null, 401)
     const cs = store.engine.world().cases[asId<CaseId>(c.req.param('caseId')!)]
     if (!cs || cs.reservationId !== g.reservationId) return c.body(null, 404)
-    c.set('guestCase', cs)
+    await mainYield.refresh(cs.id, c.req.method !== 'GET')
+    const latest = store.engine.world().cases[cs.id]
+    if (mainCaseFor(latest) && (c.req.method !== 'GET' || !c.req.path.endsWith('/pilot'))) throw new MainOwnershipError(409)
+    c.set('guestCase', latest)
     await next()
   })
   app.get('/api/g/:token/cases/:caseId/pilot', (c) => c.json(guestView(c.get('guestCase').id)))
@@ -584,11 +641,22 @@ export function createPilotApp(config: PilotConfig) {
   app.route(
     '/',
     createVoiceCallRoutes(voiceDeps, redactor, {
+      ticketActor: pilotTicketActor,
+      callPresence: store.callPresence,
+      hasActiveStaffSession: store.tokens.hasActiveStaffSession,
+      submitStaffCall: (id, lastSeq, events, claiming) => store.transact(() => {
+        if (claiming && store.tokens.hasActiveStaffSession(claiming.from) && store.callPresence.present(id, claiming.callId, claiming.from))
+          throw new CallConflict()
+        if ((store.engine.eventsOfCase(id).at(-1)?.seq ?? 0) !== lastSeq ||
+            events.some(e => e.actor.kind === 'staff' && !store.tokens.hasActiveStaffSession(e.actor.staffId)))
+          throw new CallConflict()
+        return events
+      }),
       speech: config.speech,
       logger,
       ice: config.ice,
       origin: url.origin,
     }),
   )
-  return { app, store, bridge, reference, guestView, pruneRepairUploads: repair.prune, workload }
+  return { app, store, bridge, reference, guestView, mainYield, pruneRepairUploads: repair.prune, pruneClosedMedia, workload }
 }

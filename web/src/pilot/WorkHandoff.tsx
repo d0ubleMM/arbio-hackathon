@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Feedback } from './Common'
-import { post, useAction, word, type Text } from './api'
+import { post, sessionLabel, useAction, word, type Text } from './api'
 import { labelText, operationsUrl, type WorkData } from './workload-api'
 import type { ForecastJob } from './WorkloadForecast'
 
@@ -139,7 +139,7 @@ function Transfer({
           <ol>
             {timeline.map((event, i) => {
               const actor =
-                data.roster.find((person) => person.id === event.actorId)?.label ??
+                sessionLabel(event.actorId, t) ?? data.roster.find((person) => person.id === event.actorId)?.label ??
                 (event.actor === 'agent'
                   ? t('Agent', 'AI agent')
                   : event.actor === 'staff'
@@ -199,7 +199,7 @@ export function ConversationHandoffs({ data, caseIds, t }: { data: WorkData; cas
         {calls.map((h, i) => (
           <li key={i}>
             <span>
-              {data.roster.find((p) => p.id === h.actorId)?.label ??
+              {sessionLabel(h.actorId, t) ?? data.roster.find((p) => p.id === h.actorId)?.label ??
                 (h.actor === 'staff'
                   ? t('Serviceteam', 'Service team')
                   : h.actor === 'agent'

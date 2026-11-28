@@ -1,9 +1,10 @@
-import { displayEta, type Text } from './api'
+import { displayEta, sessionLabel, type Text } from './api'
 import { decisionNames, labelText, ownerLabel, type WorkData } from './workload-api'
 
 const events: Record<string, readonly [string, string]> = {
   assign: ['Zuständigkeit geändert', 'Owner changed'],
   task: ['Aufgabe angelegt', 'Action created'],
+  supersede: ['Aufgabe durch Korrektur ersetzt', 'Action replaced by correction'],
   complete: ['Aufgabe abgeschlossen', 'Action completed'],
   meeting: ['Besprechung importiert', 'Meeting imported'],
   incident: ['Gebäudevorfall aktualisiert', 'Building incident updated'],
@@ -36,7 +37,7 @@ export function WorkActivity({ data, ids, t }: { data: WorkData; ids: Set<string
       <ul>
         {rows.map((event) => {
           const actor =
-            data.roster.find((m) => m.id === event.by)?.label ??
+            sessionLabel(event.by, t) ?? data.roster.find((m) => m.id === event.by)?.label ??
             (event.by === 'case-routing'
               ? t('Fallverteilung', 'Case routing')
               : event.by === 'ticket-system'

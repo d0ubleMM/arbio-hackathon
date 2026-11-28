@@ -65,28 +65,32 @@ const minute = z.enum([
   'actions_assigned',
   'follow_up_required',
 ])
+const expectedRevision = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)
 const changeSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('assign'), itemId: id, ...ownerFields }),
+  z.strictObject({ kind: z.literal('assign'), itemId: id, expectedRevision, ...ownerFields }),
   z.strictObject({ kind: z.literal('complete'), itemId: id }),
-  z.strictObject({ kind: z.literal('decide'), itemId: id, decision }),
+  z.strictObject({ kind: z.literal('decide'), itemId: id, expectedRevision, decision }),
 ])
 type Change = z.infer<typeof changeSchema>
 export const meetingImportSchema = z.strictObject({
   kind: z.literal('meeting'),
   requestId: id,
   meetingId: id,
+  expectedRevision: expectedRevision.optional(),
+  reserveCapacity: z.boolean().optional(),
   startedAt: time,
   endedAt: time.optional(),
   participants: z.array(owner).min(1).max(32),
-  actions: z.array(action).max(32).default([]),
+  actions: z.array(action.extend({sourceTaskId:id.optional()})).max(32).default([]),
+  expectedItemRevisions: z.record(id, expectedRevision).optional(),
   minutes: z.array(minute).max(12).default([]),
   changes: z.array(changeSchema).max(32).default([]),
   transcript: z.string().max(12_000).optional(),
 })
 export type MeetingImport = z.input<typeof meetingImportSchema>
 const commandSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('assign'), requestId: id, itemId: id, ...ownerFields }),
-  z.strictObject({ kind: z.literal('decide'), requestId: id, itemId: id, decision }),
+  z.strictObject({ kind: z.literal('assign'), requestId: id, itemId: id, expectedRevision, ...ownerFields }),
+  z.strictObject({ kind: z.literal('decide'), requestId: id, itemId: id, expectedRevision, decision }),
   z.strictObject({ kind: z.literal('task'), requestId: id, ...actionFields }),
   z.strictObject({ kind: z.literal('complete'), requestId: id, itemId: id }),
   meetingImportSchema,
@@ -96,8 +100,12 @@ export class WorkloadOperationError extends Error {
     super('Workload operation could not be applied')
   }
 }
-type Task = Action & { id: string; createdAt: string; status: 'open' | 'completed'; meetingId?: string }
+type Task = Action & { id: string; createdAt: string; status: 'open' | 'completed' | 'superseded'; meetingId?: string }
 type Meeting = {
+  revision: number
+  importedBy: string
+  reserveCapacity: boolean
+  actions: Action[]
   id: string
   createdAt: string
   startedAt: string
@@ -121,11 +129,11 @@ type Incident = Owner & {
 type Assignment = Owner & { itemId: string }
 type Decision = Owner & { itemId: string; decision: z.infer<typeof decision>; at: string; by: string }
 type Recorded = (
-  | { kind: 'task'; task: Task }
-  | { kind: 'meeting'; meeting: Meeting }
+  | { kind: 'task' | 'revise'; task: Task; previous?: Owner }
+  | { kind: 'meeting'; meeting: Omit<Meeting,'revision'|'importedBy'|'reserveCapacity'|'actions'> & Partial<Pick<Meeting,'revision'|'reserveCapacity'|'actions'>> }
   | { kind: 'assign'; assignment: Assignment; previous?: Owner }
   | { kind: 'decide'; decision: Decision }
-  | { kind: 'complete'; itemId: string; team: Team }
+  | { kind: 'complete' | 'supersede'; itemId: string; team: Team }
   | { kind: 'incident'; incident: Incident }
 ) & { meetingId?: string }
 type Audit = Owner & {
@@ -143,6 +151,11 @@ type Entry = { seq: number; at: string; by: string; record: Recorded }
 const meetingIntegration = 'integration:meeting-notes' as const
 const auditActor = (by: string) => by === 'integration-meeting-import' ? meetingIntegration : by
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const canonicalMeetingId = (sourceId: string) => 'meeting_' + digest(sourceId).slice(0,24)
+export function meetingForSource<T extends {id:string}>(meetings: readonly T[], sourceId: string): T | undefined {
+  const canonicalId = canonicalMeetingId(sourceId)
+  return meetings.find(meeting => meeting.id === sourceId || meeting.id === canonicalId)
+}
 
 /** Local, append-only operations. Neither minutes nor task assignments enter the guest knowledge/model context.
  * Called inside the pilot store's existing SQLite write transaction alongside any ticket/office domain events. */
@@ -182,6 +195,13 @@ export function createWorkloadJournal(db: DatabaseSync) {
   }
 }
 
+function uniqueParticipants(participants: Owner[]) {
+  return [...new Map(participants.map(p => [JSON.stringify([p.team,p.memberId]), p])).values()]
+}
+function actionFieldsOf(task: Action): Action {
+  const { taskKind, team, memberId, caseId, ticketId, dueAt } = task
+  return { taskKind, team, memberId, caseId, ticketId, dueAt }
+}
 function projection(entries: Entry[]) {
   const tasks = new Map<string, Task>(),
     meetings = new Map<string, Meeting>(),
@@ -189,19 +209,27 @@ function projection(entries: Entry[]) {
   const assignments = new Map<string, Assignment>(),
     decisions = new Map<string, Decision>(),
     audit: Audit[] = []
+  const itemRevisions: Record<string, number> = Object.create(null)
+  const originalActions = new Map<string, Action>()
   for (const { seq, at, by: savedActor, record } of entries) {
     const by = auditActor(savedActor)
     let itemId: string, responsible: Owner
     switch (record.kind) {
+      case 'revise':
       case 'task':
         itemId = record.task.id
         responsible = record.task
         tasks.set(itemId, record.task)
+        originalActions.set(itemId, actionFieldsOf(record.task))
         break
       case 'meeting':
         itemId = record.meeting.id
         responsible = record.meeting
-        meetings.set(itemId, record.meeting)
+        meetings.set(itemId, {
+          ...record.meeting, revision: record.meeting.revision ?? 1, importedBy: by,
+          reserveCapacity: by !== meetingIntegration && record.meeting.reserveCapacity === true,
+          participants: uniqueParticipants(record.meeting.participants), actions: record.meeting.actions ?? [],
+        })
         break
       case 'incident':
         itemId = record.incident.id
@@ -224,14 +252,16 @@ function projection(entries: Entry[]) {
         responsible = record.decision
         decisions.set(itemId, { ...record.decision, by })
         break
+      case 'supersede':
       case 'complete': {
         itemId = record.itemId
         responsible = assignments.get(itemId) ?? { team: record.team }
         const task = tasks.get(itemId)
-        if (task) tasks.set(itemId, { ...task, status: 'completed' })
+        if (task) tasks.set(itemId, { ...task, status: record.kind === 'complete' ? 'completed' : 'superseded' })
         break
       }
     }
+    if (['assign','decide','complete','revise','supersede'].includes(record.kind)) itemRevisions[itemId] = seq
     audit.push({
       id: 'op-' + seq,
       at,
@@ -241,17 +271,21 @@ function projection(entries: Entry[]) {
       memberId: responsible.memberId,
       action: record.kind,
       meetingId: record.meetingId ?? (record.kind === 'task' ? record.task.meetingId : undefined),
-      ...(record.kind === 'assign' && record.previous
+      ...((record.kind === 'assign' || record.kind === 'revise') && record.previous
         ? { fromTeam: record.previous.team, fromMemberId: record.previous.memberId }
         : {}),
       ...(record.kind === 'decide' ? { decision: record.decision.decision } : {}),
     })
+  }
+  for (const meeting of meetings.values()) {
+    if (!meeting.actions.length && meeting.taskIds.length) meeting.actions = meeting.taskIds.flatMap(id => originalActions.get(id) ?? [])
   }
   for (const [id, incident] of incidents) {
     const assigned = assignments.get(id)
     if (assigned) incidents.set(id, { ...incident, team: assigned.team, memberId: assigned.memberId })
   }
   return {
+    itemRevisions,
     tasks: [...tasks.values()],
     meetings: [...meetings.values()],
     incidents: [...incidents.values()],
@@ -436,7 +470,14 @@ function withDomainIncidents(view: View, world: WorldState): View {
       source: 'shared_engine',
     })
   }
-  return { ...view, incidents }
+  // An incident assignment also changes the owners shown for its constituent tickets.
+  const itemRevisions = { ...view.itemRevisions }
+  for (const incident of incidents) {
+    const groupRevision = view.itemRevisions[incident.id] ?? 0
+    itemRevisions[incident.id] = Math.max(groupRevision, ...incident.ticketIds.map(id => view.itemRevisions[id] ?? 0))
+    if (groupRevision) for (const id of incident.ticketIds) itemRevisions[id] = Math.max(itemRevisions[id] ?? 0, groupRevision)
+  }
+  return { ...view, incidents, itemRevisions }
 }
 function resource(view: View, world: WorldState, itemId: string, options: Options): Owner {
   const task = view.tasks.find((t) => t.id === itemId),
@@ -446,7 +487,7 @@ function resource(view: View, world: WorldState, itemId: string, options: Option
     q = world.questions[asId<QuestionId>(itemId)]
   const job = options.directory?.getJob(itemId)
   if (
-    task?.status === 'completed' ||
+    (task && task.status !== 'open') ||
     incident?.status === 'completed' ||
     (ticket && closedTicket(ticket)) ||
     cs?.status === 'resolved' ||
@@ -653,24 +694,34 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
     const parsed = commandSchema.safeParse(input)
     if (!parsed.success) throw new WorkloadOperationError(400)
     const cmd = parsed.data
-    if (by === meetingIntegration && (cmd.kind !== 'meeting' || cmd.changes.length)) throw new WorkloadOperationError(400)
+    if (by === meetingIntegration && (cmd.kind !== 'meeting' || cmd.changes.length || cmd.reserveCapacity)) throw new WorkloadOperationError(400)
     const at = store.clock.now().toISOString()
     await store.transact((world) => {
       const history = journal.entries(),
         records: Recorded[] = [],
         domain: NewEvent[] = []
       const requestKey = 'request/' + digest([by, cmd.requestId])
-      const key = cmd.kind === 'meeting' ? 'meeting/' + digest(cmd.meetingId) : requestKey
+      const baseView = withDomainIncidents(projection(history), world)
+      let meetingId: string | undefined, previous: Meeting | undefined
+      let key = requestKey
       const { requestId: _request, ...body } = cmd
       let normalized: unknown = body
-      let actions: Action[] = []
+      let actions: (Action & {sourceTaskId?:string})[] = []
       if (cmd.kind === 'meeting') {
         if (cmd.endedAt && cmd.endedAt <= cmd.startedAt) throw new WorkloadOperationError(400)
+        cmd.participants = uniqueParticipants(cmd.participants)
         for (const p of cmd.participants) validOwner(p)
+        previous = meetingForSource(baseView.meetings,cmd.meetingId)
+        meetingId = previous?.id ?? canonicalMeetingId(cmd.meetingId)
+        key = cmd.expectedRevision ? 'meeting-revision/' + meetingId + '/' + cmd.expectedRevision
+          : 'meeting/' + digest(cmd.meetingId)
         actions = cmd.actions.length ? cmd.actions : localActions(cmd.transcript ?? '')
         normalized = {
           kind: 'meeting',
-          meetingId: cmd.meetingId,
+          meetingId: cmd.expectedRevision ? meetingId : cmd.meetingId,
+          ...(cmd.expectedRevision ? {expectedRevision:cmd.expectedRevision} : {}),
+          ...(cmd.reserveCapacity ? {reserveCapacity:true} : {}),
+          ...(cmd.expectedItemRevisions ? {expectedItemRevisions:cmd.expectedItemRevisions} : {}),
           startedAt: cmd.startedAt,
           endedAt: cmd.endedAt,
           participants: cmd.participants,
@@ -685,11 +736,22 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
         journal.commit(requestKey, signature, at, by, [])
         return []
       }
+      if (cmd.kind === 'meeting') {
+        if ((previous?.revision ?? 0) !== (cmd.expectedRevision ?? 0)) throw new WorkloadOperationError(409)
+        if (previous && by === meetingIntegration && previous.importedBy !== meetingIntegration) throw new WorkloadOperationError(409)
+        const now = Date.parse(at), start = Date.parse(cmd.startedAt), end = cmd.endedAt ? Date.parse(cmd.endedAt) : undefined
+        if (by === meetingIntegration && (end ?? start) > now + 5 * 60_000) throw new WorkloadOperationError(400)
+        if (cmd.reserveCapacity && (end === undefined || end - start > 8 * 3_600_000 || start > now + 30 * 86_400_000))
+          throw new WorkloadOperationError(400)
+      }
       function applyChange(change: Change, meetingId?: string) {
         if (by === meetingIntegration) throw new WorkloadOperationError(400)
         const pending = records.map((r, i) => ({ seq: history.length + i + 1, by, at, record: r }))
         const current = withDomainIncidents(projection([...history, ...pending]), world)
         const old = resource(current, world, change.itemId, options)
+        // All changes in a single atomic request share the same observed board snapshot.
+        if (change.kind !== 'complete' && change.expectedRevision !== (baseView.itemRevisions[change.itemId] ?? 0))
+          throw new WorkloadOperationError(409)
         if (change.kind === 'assign') {
           validOwner(change)
           validateRouting(change, current, world)
@@ -734,35 +796,110 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
         }
       }
       if (cmd.kind === 'task' || cmd.kind === 'meeting') {
-        const meetingId = cmd.kind === 'meeting' ? 'meeting_' + digest(cmd.meetingId).slice(0, 24) : undefined
         if (cmd.kind === 'task')
           actions = [
             action.parse(Object.fromEntries(Object.entries(cmd).filter(([k]) => k !== 'kind' && k !== 'requestId'))),
           ]
-        const tasks = actions.map(
-          (a, i): Task => ({
-            ...linked(a, world),
-            id: 'task_' + digest([key, i]).slice(0, 24),
-            createdAt: at,
-            status: 'open',
-            ...(meetingId ? { meetingId } : {}),
-          })
-        )
+        const sourceActions = actions.map(actionFieldsOf)
+        type Prior = { id: string; source: Action; signature: string; listed: boolean }
+        const remaining: Prior[] = []
+        if (previous) {
+          if (previous.actions.length !== previous.taskIds.length) throw new WorkloadOperationError(409)
+          const sources = new Map<string,Action>()
+          const listed = new Set(previous.taskIds)
+          for (const entry of history) {
+            const r = entry.record
+            if (r.kind === 'task' && r.task.meetingId === previous.id) sources.set(r.task.id,actionFieldsOf(r.task))
+            if (r.kind === 'meeting' && r.meeting.id === previous.id)
+              r.meeting.actions?.forEach((source,i) => sources.set(r.meeting.taskIds[i],source))
+          }
+          previous.actions.forEach((source,i) => remaining.push({id:previous.taskIds[i],source,signature:digest(actionFieldsOf(source)),listed:true}))
+          for (const task of baseView.tasks) {
+            const source = sources.get(task.id)
+            if (task.meetingId === previous.id && !listed.has(task.id) && task.status === 'completed' && source)
+              remaining.push({id:task.id,source,signature:digest(actionFieldsOf(source)),listed:false})
+          }
+        }
+        const effective = sourceActions.map(a => actionFieldsOf(linked(a,world)))
+        const matches: (Prior | undefined)[] = Array(actions.length)
+        function take(i:number,index:number) {
+          if (index >= 0) matches[i] = remaining.splice(index,1)[0]
+        }
+        // Reserve every explicit/exact row before inferring an edit. A new similar action listed
+        // first must never consume a completed or assigned task that a later row identifies exactly.
+        for (const [i,a] of actions.entries()) {
+          if (!a.sourceTaskId) continue
+          const index = remaining.findIndex(prior => prior.id === a.sourceTaskId)
+          if (index < 0) throw new WorkloadOperationError(409)
+          take(i,index)
+        }
+        for (const [i,a] of sourceActions.entries()) {
+          if (!matches[i]) take(i,remaining.findIndex(prior => prior.signature === digest(a)))
+        }
+        for (const [i,a] of effective.entries()) {
+          if (!matches[i]) take(i,remaining.findIndex(prior => prior.signature === digest(a)))
+        }
+        for (const [i,a] of sourceActions.entries()) {
+          if (matches[i]) continue
+          const same = remaining.filter(prior => prior.listed && prior.source.taskKind === a.taskKind &&
+            prior.source.ticketId === a.ticketId && prior.source.caseId === a.caseId)
+          if (same.length > 1) throw new WorkloadOperationError(409)
+          if (same.length) take(i,remaining.indexOf(same[0]))
+        }
+        const additions: string[] = []
+        const touchedRevision = (id:string) => {
+          const actual = baseView.itemRevisions[id] ?? 0
+          const expected = cmd.kind === 'meeting' ? cmd.expectedItemRevisions?.[id] : undefined
+          if (actual !== (expected ?? 0)) throw new WorkloadOperationError(409)
+          return actual
+        }
+        const tasks: Recorded[] = []
+        const taskIds = sourceActions.map((a,i) => {
+          const prior = matches[i], fields = effective[i]
+          if (prior) {
+            if (prior.signature === digest(a) || prior.signature === digest(fields)) return prior.id
+            touchedRevision(prior.id)
+            const existing = baseView.tasks.find(t => t.id === prior.id)!
+            const assigned = baseView.assignments.some(owner => owner.itemId === prior.id)
+            const decided = baseView.decisions.some(decision => decision.itemId === prior.id)
+            if (by === meetingIntegration && (assigned || decided || existing.status !== 'open')) throw new WorkloadOperationError(409)
+            const newSubject = prior.source.taskKind !== a.taskKind || existing.ticketId !== fields.ticketId || existing.caseId !== fields.caseId
+            if (newSubject && existing.status !== 'open') throw new WorkloadOperationError(409)
+            const owner = assigned || decided || existing.status !== 'open' ? {team:existing.team,memberId:existing.memberId} : {}
+            tasks.push({kind:'revise',meetingId,previous:{team:existing.team,memberId:existing.memberId},task:{...existing,...fields,...owner}})
+            return prior.id
+          }
+          const id = 'task_' + digest([key,i]).slice(0,24)
+          additions.push(id)
+          tasks.push({kind:'task',task:{...fields,id,createdAt:at,status:'open',...(meetingId ? {meetingId} : {})}})
+          return id
+        })
+        for (const {id,listed} of remaining) {
+          if (!listed) continue
+          const old = baseView.tasks.find(t => t.id === id)
+          if (!old) continue
+          if (old.status !== 'open') {
+            // An old integration omitting row IDs cannot turn previously completed work into a new task.
+            if (additions.length) touchedRevision(id)
+            continue
+          }
+          const rev = touchedRevision(id)
+          if (by === meetingIntegration && rev && (baseView.assignments.some(a=>a.itemId===id) || baseView.decisions.some(d=>d.itemId===id)))
+            throw new WorkloadOperationError(409)
+          records.push({kind:'supersede',itemId:id,team:old.team,meetingId})
+        }
         if (cmd.kind === 'meeting' && meetingId)
           records.push({
             kind: 'meeting',
             meeting: {
-              id: meetingId,
-              startedAt: cmd.startedAt,
-              endedAt: cmd.endedAt,
-              team: cmd.participants[0].team,
-              createdAt: at,
-              participants: cmd.participants,
-              minutes: cmd.minutes,
-              taskIds: tasks.map((t) => t.id),
+              id: meetingId, revision: (previous?.revision ?? 0) + 1,
+              reserveCapacity: cmd.reserveCapacity === true,
+              startedAt: cmd.startedAt, endedAt: cmd.endedAt,
+              team: cmd.participants[0].team, createdAt: previous?.createdAt ?? at,
+              participants: cmd.participants, minutes: cmd.minutes, taskIds, actions: sourceActions,
             },
           })
-        records.push(...tasks.map((task) => ({ kind: 'task' as const, task })))
+        records.push(...tasks)
         if (cmd.kind === 'meeting') {
           const seen = new Set<string>()
           for (const change of cmd.changes) {

@@ -101,7 +101,7 @@ export function RepairHistory({
   )
 }
 
-export function StaffRepair({ job, api, t }: { job: Job; api: string; t: Text }) {
+export function StaffRepair({ job, api, t, shareOrigin }: { job: Job; api: string; t: Text; shareOrigin?: string }) {
   const [share, setShare] = useState<{ link: string; expiresAt: string }>()
   const action = useAction()
   if (!job.canInviteTechnician && !job.lessons?.length && !job.reports?.length) return null
@@ -118,7 +118,7 @@ export function StaffRepair({ job, api, t }: { job: Job; api: string; t: Text })
                 {},
                 true,
               )
-              setShare({ link: privateLink(grant.technicianUrl, '/t/'), expiresAt: grant.expiresAt })
+              setShare({ link: privateLink(grant.technicianUrl, '/t/', shareOrigin), expiresAt: grant.expiresAt })
             })
           }
         >

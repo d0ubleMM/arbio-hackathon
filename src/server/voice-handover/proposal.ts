@@ -30,10 +30,10 @@ export function draftCall(ledger: EventEnvelope[], callId: string, staffId: Staf
   const steps = new Map<string, ProposedStep>()
   const start = ledger.findIndex(e => e.id === callId)
   if (start < 0) throw new Error('Missing handover event')
-  let listening = false
+  let speaking: StaffId | undefined
   for (const { actor, payload: p } of ledger.slice(start)) {
-    if (p.type === 'case.taken_over') listening = p.staffId === staffId
-    if (!listening || p.type !== 'staff.message_sent' || actor.kind !== 'staff' || actor.staffId !== staffId) continue
+    if (p.type === 'case.taken_over' && actor.kind === 'staff' && p.staffId === actor.staffId) speaking = p.staffId
+    if (p.type !== 'staff.message_sent' || actor.kind !== 'staff' || actor.staffId !== speaking || p.staffId !== speaking) continue
     const text = redact(p.text)
     // A correction may retract an earlier promise. Keep the disputed instruction for the operator.
     if (steps.size && /\b(?:cancel|forget that|instead|never mind|do not send|don't send|stop that|doch nicht|stattdessen|stornier\w*|vergiss das)\b/i.test(text)) {

@@ -38,7 +38,7 @@ export interface WorkTask extends Owner {
   ticketId?: string
   createdAt: string
   dueAt?: string
-  status: 'open' | 'completed'
+  status: 'open' | 'completed' | 'superseded'
   meetingId?: string
 }
 export interface WorkCase {
@@ -61,6 +61,10 @@ export interface WorkIncident {
 }
 export interface Meeting {
   id: string
+  revision: number
+  reserveCapacity: boolean
+  importedBy: string
+  actions: (Owner & { sourceTaskId?: string; taskKind: TaskKind; caseId?: string; ticketId?: string; dueAt?: string })[]
   minutes?: Minute[]
   startedAt: string
   endedAt?: string
@@ -87,6 +91,7 @@ export interface WorkData extends Forecast {
   roster: { id: string; label: string; team: string }[]
   thresholdMinutes: number
   operations: {
+    itemRevisions: Record<string, number>
     ownerSuggestions?: {
       itemId: string
       team: string
@@ -140,4 +145,9 @@ export function jobTitle(job: ForecastJob, data: WorkData, t: Text) {
 export function workOrderLabel(job: ForecastJob, data: WorkData, t: Text) {
   const units = data.cases.filter((cs) => job.caseIds.includes(cs.id)).map((cs) => cs.unitLabel)
   return jobTitle(job, data, t) + ' · ' + (units.join(' · ') || job.ticketId)
+}
+
+export function taskStatus(status: WorkTask['status'], t: Text) {
+  if (status === 'superseded') return t('Durch Korrektur ersetzt', 'Replaced by a correction')
+  return status === 'completed' ? t('Erledigt', 'Completed') : t('Offen', 'Open')
 }

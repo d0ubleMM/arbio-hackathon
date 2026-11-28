@@ -130,6 +130,14 @@ function ScopedGuestView({
   useEffect(() => {
     if (!canConfirm) setOutcome(undefined)
   }, [canConfirm])
+  if (data?.handedToMain) return (
+    <main className="pl-main">
+      <h1>{t('Das Serviceteam kümmert sich', 'The service team is handling your case')}</h1>
+      <p>{t('Dein Anliegen wird über die Gästekommunikation deiner Buchung weiterbearbeitet. Dort bekommst du die nächsten Updates.',
+        'Your case is being handled through the guest contact on your booking. You’ll receive updates there.')}</p>
+      <Transcript messages={data.messages} t={t} />
+    </main>
+  )
   return (
     <main className="pl-main">
       <LinkFeedback t={t} error={record.error} retry={record.refresh} />

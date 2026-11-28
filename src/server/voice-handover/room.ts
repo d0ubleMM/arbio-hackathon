@@ -70,6 +70,12 @@ export function createCallRooms(options: { now?: () => number; ttlMs?: number; m
   }
 
   return {
+    releaseStaff(caseId: string, callId: string, formerOwner: string) {
+      const room = rooms.get(callId)
+      if (!room || room.caseId !== caseId || room.owners.staff !== formerOwner) return
+      disconnect(room, 'staff')
+      delete room.owners.staff
+    },
     exchange(peer: CallPeer, raw: unknown) {
       const parsed = request.safeParse(raw)
       if (!parsed.success) return error(400, 'invalid_signal')

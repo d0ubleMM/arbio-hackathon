@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
+import { sanitizePilotMedia } from './media-sanitize'
 import { extractRepairDraft, processRepairVideo, repairPartLabel, repairWorkIds } from './repair-video'
 
 const empty = { workPerformed: '', failureReason: '', part: '', nextAction: '', result: 'unknown' }
@@ -135,7 +136,8 @@ test.skipIf(!asrAvailable).each([
   execFileSync('say', ['-v', voice, '-r', '150', '-o', voicePath, text], { timeout: 12_000 })
   const bytes = render('visit.mp4', [...video, '-i', voicePath, '-shortest', '-c:v','libx264','-c:a','aac'])
   vi.stubGlobal('fetch', vi.fn())
-  const analysis = await processRepairVideo({ bytes, mime: 'video/mp4', language: lang })
+  const stored = await sanitizePilotMedia(bytes, 'video/mp4', new AbortController().signal)
+  const analysis = await processRepairVideo({ bytes: stored, mime: 'video/mp4', language: lang })
   expect(analysis.narration).toBe('extracted')
   expect(analysis.draft.result).toBe(result)
   expect(repairWorkIds(analysis.draft.workPerformed)).toContain(work)

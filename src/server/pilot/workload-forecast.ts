@@ -69,7 +69,7 @@ function median(values: number[]) {
 }
 
 interface Sample {
-  ticketId: string; caseId?: CaseId
+  ticketId: string; caseId?: CaseId; building?: BuildingId
   team: Team; category: string; complexity: string; completedAt: number; cycle: number
   queue: number | null; service: number | null; member?: string
 }
@@ -132,7 +132,7 @@ function historical(t: TicketState, events: readonly EventEnvelope[], team: Team
     completeTiming = false
   }
   if (!(finished > created)) return
-  return { ticketId:t.id, team, category, complexity, completedAt: finished, cycle: minutes(finished - created),
+  return { ticketId:t.id, building:t.scope.buildingId, team, category, complexity, completedAt: finished, cycle: minutes(finished - created),
     member: workers.size === 1 ? [...workers][0] : undefined, queue: Number.isFinite(firstStart) ? minutes(firstStart - created) : null,
     service: completeTiming && serviceMs > 0 ? Math.max(1, minutes(serviceMs)) : null }
 }
@@ -273,14 +273,30 @@ export function forecastWorkload(options: ForecastOptions) {
   }
   for (const m of members.values()) teamResource(m.team)
   for (const team of Object.keys(options.teamCapacity ?? {}) as Team[]) teamResource(team)
+  const calendars = new Map<string,{team:Team; memberId?:string; spans:Span[]}>()
   for (const booking of options.reservations ?? []) {
     const span = { from: timestamp(booking.from), to: timestamp(booking.to) }
     if (!(span.from < span.to)) continue
-    const member = booking.memberId && members.get(booking.memberId)
-    if (member && member.team === booking.team) for (const lane of member.lanes) mark(lane, [span])
-    const lanes = teamResource(booking.team).lanes
-    const lane = [...lanes].sort((a, b) => a.reduce((n, s) => n + overlap(s, span), 0) - b.reduce((n, s) => n + overlap(s, span), 0))[0]
-    if (lane) mark(lane, [span])
+    const key = JSON.stringify([booking.team, booking.memberId])
+    const calendar = calendars.get(key) ?? {team:booking.team, memberId:booking.memberId, spans:[]}
+    calendar.spans.push(span)
+    calendars.set(key,calendar)
+  }
+  for (const {team,memberId,spans} of calendars.values()) {
+    // A person or a single team delegate cannot attend the same minutes twice.
+    const merged: Span[] = []
+    for (const span of spans.sort((a,b) => a.from - b.from)) {
+      const previous = merged.at(-1)
+      if (previous && previous.to >= span.from) previous.to = Math.max(previous.to,span.to)
+      else merged.push(span)
+    }
+    const member = memberId && members.get(memberId)
+    for (const span of merged) {
+      if (member && member.team === team) for (const lane of member.lanes) mark(lane,[span])
+      const lanes = teamResource(team).lanes
+      const lane = [...lanes].sort((a,b) => a.reduce((n,s) => n + overlap(s,span),0) - b.reduce((n,s) => n + overlap(s,span),0))[0]
+      if (lane) mark(lane,[span])
+    }
   }
 
   const cache = new Map<CaseId, readonly EventEnvelope[]>()
@@ -307,7 +323,7 @@ export function forecastWorkload(options: ForecastOptions) {
   }
   const pending = new Map<string, Work>(), samples: Sample[] = []
   let simulatedExcluded = 0
-  const arrivals = new Map<string, { team: Team; at: number; member?: string; assignedAt?: number }>()
+  const arrivals = new Map<string, { team: Team; at: number; building?: BuildingId; member?: string; assignedAt?: number }>()
   const progress = new Set(['ticket.created', 'ticket.updated', 'ticket.accepted', 'ticket.dispatched', 'ticket.scheduled',
     'ticket.reopened', 'ticket.closed', 'ticket.work_reported', 'ticket.declined', 'ticket.dispatch_failed'])
   const chronological = Object.values(world.tickets).sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
@@ -326,7 +342,7 @@ export function forecastWorkload(options: ForecastOptions) {
       const assignment = own.find(e => (e.payload.type === 'ticket.accepted' || e.payload.type === 'ticket.dispatched') &&
         members.get(e.payload.contractorId)?.team === team)
       const member = assignment && 'contractorId' in assignment.payload ? assignment.payload.contractorId : undefined
-      arrivals.set(t.id, { team, at: timestamp(t.createdAt), member, assignedAt: assignment ? timestamp(assignment.at) : undefined })
+      arrivals.set(t.id, { team, building:t.scope.buildingId, at: timestamp(t.createdAt), member, assignedAt: assignment ? timestamp(assignment.at) : undefined })
     }
     const sample = timestamp(t.closedAt) > now ? undefined : historical(t, own, team, category, complexity)
     if (sample === 'simulation') simulatedExcluded++
@@ -349,8 +365,10 @@ export function forecastWorkload(options: ForecastOptions) {
     if (!item.id || !Number.isFinite(created) || created > now || pending.has(item.id)) continue
     const team = options.teamOverrides?.[item.id] ?? item.team
     observe(team, created)
-    arrivals.set(item.id, { team, at: created, member: members.get(item.memberId ?? '')?.id })
-    pending.set(item.id, { id: item.id, ids: [item.id], caseIds: [...new Set(item.caseIds)], kind: 'action', category: item.category ?? 'action',
+    const buildings = new Set(item.caseIds?.map(id => world.cases[id]?.buildingId))
+    const building = buildings.size === 1 ? [...buildings][0] : undefined
+    arrivals.set(item.id, { team, building, at: created, member: members.get(item.memberId ?? '')?.id })
+    pending.set(item.id, { id: item.id, ids: [item.id], caseIds: [...new Set(item.caseIds)], kind: 'action', building, category: item.category ?? 'action',
       complexity: 'action', team: options.teamOverrides?.[item.id] ?? item.team, member: options.ownerOverrides?.[item.id] ?? item.memberId,
       created, priority: item.priority ?? 'normal', hold: null, status: 'open', estimate: item.estimatedMinutes })
   }
@@ -477,19 +495,26 @@ export function forecastWorkload(options: ForecastOptions) {
   })
   type Day = { date: string; team: Team; id: string | null; arrived: number; ended: Sample[] }
   const teamDays = new Map<string,Day>(), memberDays = new Map<string,Day>()
-  function bucket(table: Map<string,Day>, team: Team, id: string | null, at: number) {
-    const date = iso(at).slice(0,10), key = JSON.stringify([date,team,id])
+  const formatters = new Map<string,Intl.DateTimeFormat>()
+  function bucket(table: Map<string,Day>, team: Team, id: string | null, at: number, building?: BuildingId) {
+    const zone = building && options.timezoneFor?.(building)
+    let date = iso(at).slice(0,10)
+    if (zone) {
+      if (!formatters.has(zone)) formatters.set(zone,new Intl.DateTimeFormat('sv-SE',{timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit'}))
+      date = formatters.get(zone)!.format(at)
+    }
+    const key = JSON.stringify([date,team,id])
     if (!table.has(key)) table.set(key,{date,team,id,arrived:0,ended:[]})
     return table.get(key)!
   }
   for (const arrival of arrivals.values()) {
-    bucket(teamDays,arrival.team,null,arrival.at).arrived++
-    bucket(memberDays,arrival.team,arrival.member ?? null,arrival.assignedAt ?? arrival.at).arrived++
+    bucket(teamDays,arrival.team,null,arrival.at,arrival.building).arrived++
+    bucket(memberDays,arrival.team,arrival.member ?? null,arrival.assignedAt ?? arrival.at,arrival.building).arrived++
   }
   for (const sample of samples) {
-    bucket(teamDays,sample.team,null,sample.completedAt).ended.push(sample)
+    bucket(teamDays,sample.team,null,sample.completedAt,sample.building).ended.push(sample)
     const known = sample.member && members.get(sample.member)?.team === sample.team ? sample.member : null
-    bucket(memberDays,sample.team,known,sample.completedAt).ended.push(sample)
+    bucket(memberDays,sample.team,known,sample.completedAt,sample.building).ended.push(sample)
   }
   function daily(table: Map<string,Day>) {
     return [...table.values()].sort((a,b)=>a.date.localeCompare(b.date)||a.team.localeCompare(b.team)||(a.id??'').localeCompare(b.id??''))

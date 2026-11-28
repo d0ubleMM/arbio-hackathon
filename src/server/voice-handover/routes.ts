@@ -1,3 +1,4 @@
+import type { Actor } from '../../core/contracts/events'
 import { createHmac } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { getCookie } from 'hono/cookie'
@@ -20,6 +21,10 @@ type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
   directory: Pick<HttpDeps['directory'], 'nextCheckIn' | 'getUnit' | 'getReservation'>
 }
 interface Options {
+  ticketActor?: Actor
+  callPresence?: Parameters<typeof createVoiceHandover>[0]['callPresence']
+  submitStaffCall?: Parameters<typeof createVoiceHandover>[0]['submitStaffCall']
+  hasActiveStaffSession?: (who: StaffId) => boolean
   staffCookie?: string
   origin?: string
   ice?: {urls: string[]; secret: string}
@@ -37,12 +42,15 @@ type Auth = { caseId: CaseId; participant: string; staffId?: StaffId }
 
 export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, options: Options = {}) {
   const app = new Hono()
-  const calls = createVoiceHandover({ ...deps, redactor })
+  const calls = createVoiceHandover({
+    ...deps, redactor, ticketActor: options.ticketActor, callPresence: options.callPresence,
+    hasActiveStaffSession: options.hasActiveStaffSession, submitStaffCall: options.submitStaffCall,
+  })
   const rooms = createCallRooms()
-  function responseView(id: CaseId, role: 'guest' | 'staff') {
-    const v = calls.view(id, role)
+  function responseView(auth: Auth, role: 'guest' | 'staff') {
+    const v = calls.view(auth.caseId, role, auth.staffId)
     if ('proposal' in v && v.proposal) return { ...v, proposal: { ...v.proposal, speechAvailable: Boolean(options.speech && options.logger) } }
-    if (options.ice && v.callId && (role === 'guest' || v.phase === 'staff')) {
+    if (options.ice && v.callId && (role === 'guest' || ('ownsCall' in v && v.ownsCall))) {
       const expiry = Math.floor(deps.clock.now().getTime() / 1000) + 3600
       const username = expiry + ':' + role + ':' + v.callId
       const credential = createHmac('sha1', options.ice.secret).update(username).digest('base64')
@@ -86,7 +94,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       await next()
     })
     sub.use('*', bodyLimit({ maxSize: maxAudio, onError: c => c.body(null, 413) }))
-    sub.get('/', ctx => ctx.json(responseView(ctx.get('callAuth').caseId, role)))
+    sub.get('/', ctx => ctx.json(responseView(ctx.get('callAuth'), role)))
     function current(auth: Auth) {
       return callLifecycle(deps.engine.eventsOfCase(auth.caseId))
     }
@@ -99,9 +107,12 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     sub.post('/signal', async ctx => {
       const auth = ctx.get('callAuth')
       const callId = ctx.req.header('x-call-id')
+      const signal = await json(ctx, 64 * 1024)
+      if (role === 'staff' && deps.tokens.verifyStaffSession(getCookie(ctx, options.staffCookie ?? 'arbio_staff') ?? '')?.staffId !== auth.staffId)
+        return ctx.body(null, 401)
       const state = current(auth)
       if (!callId || state.callId !== callId || (role === 'staff' && state.owner !== auth.staffId)) return ctx.body(null, 409)
-      const result = rooms.exchange({ caseId: auth.caseId, callId, role, participantId: auth.participant }, await json(ctx, 64 * 1024))
+      const result = rooms.exchange({ caseId: auth.caseId, callId, role, participantId: auth.participant }, signal)
       return ctx.json(result.body, result.status as 200 | 400 | 403 | 404 | 409 | 410 | 413 | 503)
     })
     sub.post('/turn', async ctx => {
@@ -114,6 +125,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         const state = current(auth)
         if (meta.data.questionId) {
           const q = deps.engine.world().questions[asId<QuestionId>(meta.data.questionId)]
+          if (state.callId && (state.owner !== auth.staffId || meta.data.callId !== state.callId)) return ctx.body(null, 409)
           if (!auth.staffId || !q?.caseIds.includes(auth.caseId) || !q.bundleKey.startsWith('voice/') || q.status !== 'open') return ctx.body(null, 403)
         } else if (state.callId !== meta.data.callId || (role === 'staff' && state.owner !== auth.staffId)) return ctx.body(null, 409)
         if (!deps.rateLimiter.take('call-asr:' + role + ':' + auth.participant).ok || transcribing >= 4) return ctx.body(null, 429)
@@ -134,13 +146,13 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       if (!turn.success) return ctx.body(null, 400)
       await calls.turn(auth.caseId, auth.staffId, { ...turn.data,
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined })
-      return ctx.json(responseView(auth.caseId, role))
+      return ctx.json(responseView(auth, role))
     })
     if (role === 'staff') sub.get('/proposal-speech', async ctx => {
       const { caseId, staffId } = ctx.get('callAuth')
       if (!options.speech || !options.logger) return ctx.body(null, 503)
       const saved = latestReview(deps.engine.eventsOfCase(caseId))
-      const view = calls.view(caseId, 'staff')
+      const view = calls.view(caseId, 'staff', staffId)
       if (!('proposal' in view) || !view.proposal || saved?.staffId !== staffId ||
           view.phase !== 'assistant' || view.proposal.status !== 'review' ||
           view.proposal.revision !== ctx.req.query('revision')) return ctx.body(null, 409)
@@ -167,7 +179,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         const body = identifier.extend({ revision: z.string().regex(/^[a-f0-9]{64}$/) }).safeParse(await json(ctx))
         if (!body.success) return ctx.body(null, 400)
         await calls.decide(auth.caseId, auth.staffId!, body.data.callId, body.data.revision, decision === 'approve' ? 'approved' : 'declined')
-        return ctx.json(responseView(auth.caseId, role))
+        return ctx.json(responseView(auth, role))
       })
     }
     if (role === 'staff') for (const action of ['join', 'return'] as const) {
@@ -175,12 +187,15 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         const auth = ctx.get('callAuth')
         const body = identifier.safeParse(await json(ctx))
         if (!body.success) return ctx.body(null, 400)
-        if (action === 'join') await calls.join(auth.caseId, auth.staffId!, body.data.callId)
-        else {
+        if (action === 'join') {
+          const previous = current(auth).owner
+          await calls.join(auth.caseId, auth.staffId!, body.data.callId)
+          if (previous && previous !== auth.staffId) rooms.releaseStaff(auth.caseId, body.data.callId, previous)
+        } else {
           await calls.handback(auth.caseId, auth.staffId!, body.data.callId)
           rooms.close(auth.caseId, body.data.callId)
         }
-        return ctx.json(responseView(auth.caseId, role))
+        return ctx.json(responseView(auth, role))
       })
     }
     sub.onError((err, c) => c.body(null, err instanceof CallConflict ? 409 : 500))

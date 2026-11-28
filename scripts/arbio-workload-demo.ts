@@ -159,6 +159,7 @@ if (!existsSync(marker)) {
       ])
       await ops.apply(staffId, {
         kind: 'assign',
+        expectedRevision: 0,
         itemId: j.ticketId,
         team: 'maintenance',
         memberId: tech.id,
@@ -196,6 +197,7 @@ if (!existsSync(marker)) {
     await store.engine.submit([{actor:{kind:'contractor',contractorId:tech.id},payload:{type:'ticket.accepted',ticketId:open.ticketId,contractorId:tech.id}}])
     await ops.apply(staffId, {
       kind: 'assign',
+      expectedRevision: 0,
       requestId: crypto.randomUUID(),
       itemId: open.ticketId,
       team: 'maintenance',
@@ -224,6 +226,7 @@ for (const name of [
   'GEMINI_API_KEY',
   'GRADIUM_API_KEY',
   'PILOT_SHARE_BASE_URL',
+  'PILOT_MAIN_EVENT_DB',
   'PILOT_TICKET_URL',
   'PILOT_TICKET_TOKEN',
   'PILOT_TICKET_WEBHOOK_TOKEN',

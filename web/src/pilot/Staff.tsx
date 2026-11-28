@@ -11,6 +11,7 @@ import {
   HttpError,
   post,
   privateLink,
+  sessionLabel,
   useAction,
   usePoll,
   word,
@@ -70,12 +71,13 @@ export function Login({ t, signedIn }: { t: Text; signedIn: () => void }) {
 }
 
 function CreateCase({
-  reservations,
+  shareOrigin, reservations,
   language,
   t,
   done,
   close,
 }: {
+  shareOrigin?: string
   reservations: Desk['reservations']
   language: Language
   t: Text
@@ -114,7 +116,7 @@ function CreateCase({
                 true,
                 requestKey.current.key,
               )
-              setCreated({ id: res.caseId, link: privateLink(res.guestUrl, '/g/') })
+              setCreated({ id: res.caseId, link: privateLink(res.guestUrl, '/g/', shareOrigin) })
               done()
             })
           }}
@@ -194,6 +196,9 @@ export function StaffWorkspace({
       ) : (
         <DeskInbox t={t} language={language} desk={desk} />
       )}
+      {desk.data?.staffActor && <footer className="pl-message pl-source" title={desk.data.staffActor}>
+        {sessionLabel(desk.data.staffActor, t)}
+      </footer>}
     </>
   )
 }
@@ -278,7 +283,8 @@ function DeskInbox({
               <a className="pl-row" key={c.id} href={'/staff/' + encodeURIComponent(c.id)}>
                 <strong>{c.headline || t('Neuer Gästefall', 'New guest case')}</strong>
                 <span className="pl-row-meta">{c.unitLabel}</span>
-                <Chip status={c.phase === 'waiting' || c.phase === 'staff' ? c.phase : c.status} t={t} />
+                {c.mainCaseId ? <span>{t('Im Hauptsystem', 'In main system')}</span> :
+                  <Chip status={c.phase === 'waiting' || c.phase === 'staff' ? c.phase : c.status} t={t} />}
                 <span className="pl-arrow" aria-hidden="true">
                   ↗
                 </span>
@@ -299,6 +305,7 @@ function DeskInbox({
       )}
       {creating && data && (
         <CreateCase
+          shareOrigin={data?.shareOrigin}
           reservations={data.reservations}
           language={language}
           t={t}
@@ -329,6 +336,23 @@ export function StaffDetail({
   const data = record.data
   if (record.error instanceof HttpError && record.error.status === 401)
     return <Login t={t} signedIn={login} />
+  if (data?.mainCaseId) return (
+    <main className="pl-main">
+      <h1>{t('Das Hauptsystem betreut diesen Fall', 'Handled in the main system')}</h1>
+      <p>{data.headline}</p>
+      <a className="pl-button primary" href={(data.shareOrigin ?? '') + '/staff/case/' + encodeURIComponent(data.mainCaseId)}>
+        {t('Hauptfall öffnen', 'Open main case')} ↗
+      </a>
+      {data.questions.length > 0 && <section className="pl-panel">
+        <h2>{t('Offene Rückfragen', 'Open questions')}</h2>
+        <ul>{data.questions.map(q => <li key={q.id}>{q.text}</li>)}</ul>
+        <a className="pl-button" href={'/workload?case=' + encodeURIComponent(id)}>
+          {t('In der Einsatzplanung bearbeiten', 'Review in workload planning')} ↗
+        </a>
+      </section>}
+      <Transcript messages={data.transcript} t={t} />
+    </main>
+  )
   return (
     <main className="pl-main">
       <a className="pl-back" href="/">
@@ -352,7 +376,7 @@ export function StaffDetail({
                   void share.run(async () => {
                     if (!link) {
                       const r = await post<{ guestUrl: string }>(api + '/invite', {}, true)
-                      setLink(privateLink(r.guestUrl, '/g/'))
+                      setLink(privateLink(r.guestUrl, '/g/', data.shareOrigin))
                     }
                     setShowLink(true)
                   })
@@ -400,7 +424,7 @@ export function StaffDetail({
                               : t('Externes Ticketsystem', 'External ticket system')}
                           </span>
                         )}
-                        <StaffRepair job={j} api={api} t={t} />
+                        <StaffRepair shareOrigin={data.shareOrigin} job={j} api={api} t={t} />
                         {data.appointments?.filter(item => item.ticketId === j.id).map(item =>
                           <AppointmentStatus key={item.offerId} item={item} t={t} />)}
                         {data.entryConsents?.filter(entry => entry.ticketId === j.id).map(entry =>

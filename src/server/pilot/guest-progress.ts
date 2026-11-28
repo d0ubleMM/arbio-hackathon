@@ -2,13 +2,14 @@ import type { EventEnvelope } from '../../core/contracts/events'
 import type { BuildingId, CaseId } from '../../core/contracts/ids'
 import type { CaseState, TicketState, WorldState } from '../../core/contracts/state'
 import { callLifecycle } from '../voice-handover/coordinator'
+import { mainCaseFor } from './main-ownership'
 import type { PilotStore } from './store'
 
 const defaultInterval = 2 * 60 * 60_000
 const actor = { kind: 'system', component: 'pilot-guest-progress' } as const
 
 function pendingUpdate(store: PilotStore, system: string, world: WorldState, c: CaseState, intervalMs: number) {
-  if (c.status === 'resolved') return
+  if (c.status === 'resolved' || mainCaseFor(c)) return
 
   const open = c.ticketIds.map(id => world.tickets[id])
     .filter(t => t?.externalId && t.status !== 'closed' && t.status !== 'done_unconfirmed')

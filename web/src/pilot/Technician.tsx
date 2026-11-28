@@ -18,6 +18,8 @@ import {
 
 function mediaError(error: unknown, t: Text) {
   if (!(error instanceof HttpError)) return
+  if (error.status === 410 && error.code === 'recording_expired')
+    return t('Die frühere Aufnahme wurde gelöscht. Bitte ein neues Video aufnehmen.', 'The earlier recording has expired. Please record a new video.')
   if (error.status === 409 && error.code === 'recording_already_used')
     return t(
       'Dieses Video wurde bereits für einen Bericht bestätigt. Nimm für diesen Auftrag ein neues Video auf oder wähle eine andere Aufnahme.',

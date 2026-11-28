@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Feedback, Modal } from './Common'
-import { post, useAction, word, type Text } from './api'
+import { HttpError, post, useAction, word, type Text } from './api'
 import {
   labelText,
   minuteNames,
@@ -9,6 +9,7 @@ import {
   workOrderLabel,
   type Decision,
   type Minute,
+  type Meeting,
   type Owner,
   type TaskKind,
   type WorkData,
@@ -26,6 +27,7 @@ interface Props {
   caseId?: string
   jobs?: ForecastJob[]
   owner?: Owner
+  meeting?: Meeting
 }
 const teamKeys = [
   'maintenance',
@@ -83,6 +85,9 @@ function OwnerFields({
 function localInput(date: Date) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
+function meetingTime(local: string, original?: string) {
+  return original && localInput(new Date(original)) === local ? original : new Date(local).toISOString()
+}
 function taskSelect(value: TaskKind, onChange: (kind: TaskKind) => void, t: Text) {
   return (
     <label>
@@ -97,29 +102,37 @@ function taskSelect(value: TaskKind, onChange: (kind: TaskKind) => void, t: Text
     </label>
   )
 }
-export function WorkloadAction({ mode, data, t, close, done, itemId, caseId, jobs = [], owner }: Props) {
+export function WorkloadAction({ mode, data, t, close, done, itemId, caseId, jobs = [], owner, meeting }: Props) {
   const baseOwner: Owner = { team: owner?.team ?? 'local_ops', memberId: owner?.memberId }
   const [target, setTarget] = useState<Owner>(baseOwner)
   const tickets = jobs.filter((job) => job.kind === 'ticket')
+  const [expectedRevision] = useState(() => itemId ? data.operations.itemRevisions?.[itemId] ?? 0 : undefined)
   const [choice, setChoice] = useState('')
   const ticketId = tickets.length === 1 ? tickets[0].ticketId : choice || undefined
   const [decision, setDecision] = useState<Decision>('approve')
   const [task, setTask] = useState<TaskKind>('follow_up')
   const [due, setDue] = useState('')
-  const [started, setStarted] = useState(() => localInput(new Date()))
-  const [ended, setEnded] = useState('')
+  const [started, setStarted] = useState(() => localInput(meeting ? new Date(meeting.startedAt) : new Date()))
+  const [ended, setEnded] = useState(() => meeting?.endedAt ? localInput(new Date(meeting.endedAt)) : '')
+  const [reserveCapacity, setReserveCapacity] = useState(meeting?.reserveCapacity ?? false)
   const [notes, setNotes] = useState('')
-  const [minutes, setMinutes] = useState<Minute[]>([])
-  const [participants, setParticipants] = useState<Owner[]>([baseOwner])
-  const [actions, setActions] = useState<Array<Owner & { taskKind: TaskKind }>>([])
-  const [meetingId] = useState(() => crypto.randomUUID())
+  const [minutes, setMinutes] = useState<Minute[]>(meeting?.minutes ?? [])
+  const [participants, setParticipants] = useState<Owner[]>(meeting?.participants ?? [baseOwner])
+  const [actions, setActions] = useState<Meeting['actions']>(() => meeting
+    ? meeting.actions.map((action, index) => ({ ...action, sourceTaskId: meeting.taskIds[index] }))
+    : [])
+  const [meetingRevision] = useState(meeting?.revision)
+  const [expectedItemRevisions] = useState(() => meeting
+    ? Object.fromEntries(meeting.taskIds.map(id => [id, data.operations.itemRevisions?.[id] ?? 0]))
+    : undefined)
+  const [meetingId] = useState(() => meeting?.id ?? crypto.randomUUID())
   const request = useRef<{ payload: string; id: string } | undefined>(undefined)
   const sending = useAction()
   const titles = {
     assign: t('Zuständigkeit ändern', 'Reassign work'),
     decide: t('Entscheidung festhalten', 'Log decision'),
     task: t('Aufgabe anlegen', 'Create follow-up'),
-    meeting: t('Besprechung importieren', 'Import meeting'),
+    meeting: meeting ? t('Besprechung korrigieren', 'Correct meeting') : t('Besprechung importieren', 'Import meeting'),
   }
   async function save() {
     let command: Record<string, unknown>
@@ -127,15 +140,18 @@ export function WorkloadAction({ mode, data, t, close, done, itemId, caseId, job
       command = {
         kind: 'meeting',
         meetingId,
-        startedAt: new Date(started).toISOString(),
-        endedAt: ended ? new Date(ended).toISOString() : undefined,
+        expectedRevision: meetingRevision,
+        expectedItemRevisions,
+        reserveCapacity,
+        startedAt: meetingTime(started, meeting?.startedAt),
+        endedAt: ended ? meetingTime(ended, meeting?.endedAt) : undefined,
         participants,
         actions,
         minutes,
         ...(notes.trim() ? { transcript: notes.trim() } : {}),
       }
-    else if (mode === 'assign') command = { kind: 'assign', itemId, ...target }
-    else if (mode === 'decide') command = { kind: 'decide', itemId, decision }
+    else if (mode === 'assign') command = { kind: 'assign', itemId, expectedRevision, ...target }
+    else if (mode === 'decide') command = { kind: 'decide', itemId, expectedRevision, decision }
     else
       command = {
         kind: 'task',
@@ -229,10 +245,16 @@ export function WorkloadAction({ mode, data, t, close, done, itemId, caseId, job
               {t('Ende (optional)', 'End time (optional)')}
               <input
                 type="datetime-local"
+                required={reserveCapacity}
+                max={reserveCapacity && started ? localInput(new Date(new Date(started).getTime() + 8 * 3600000)) : undefined}
                 min={started ? localInput(new Date(new Date(started).getTime() + 60000)) : undefined}
                 value={ended}
                 onChange={(e) => setEnded(e.target.value)}
               />
+            </label>
+            <label className="pl-work-check">
+              <input type="checkbox" checked={reserveCapacity} onChange={e => setReserveCapacity(e.target.checked)} />
+              {t('Teilnehmende während der Besprechung aus der Einsatzplanung nehmen', 'Reserve participant time in the work schedule')}
             </label>
             {participants.map((person, i) => (
               <div className="pl-meeting-item" key={i}>
@@ -303,7 +325,7 @@ export function WorkloadAction({ mode, data, t, close, done, itemId, caseId, job
                   t={t}
                   value={entry}
                   set={(next) =>
-                    setActions(actions.map((a, j) => (i === j ? { ...next, taskKind: a.taskKind } : a)))
+                    setActions(actions.map((a, j) => (i === j ? { ...a, ...next, memberId: next.memberId } : a)))
                   }
                   label={t('Verantwortlich', 'Action owner')}
                 />
@@ -325,12 +347,16 @@ export function WorkloadAction({ mode, data, t, close, done, itemId, caseId, job
             </button>
           </>
         )}
-        <Feedback error={sending.error} t={t} />
+        {sending.error instanceof HttpError && sending.error.status === 409 && <p role="alert">{t(
+          'Die Änderung steht im Konflikt mit dem aktuellen Stand. Schließe das Formular und prüfe den neuen Stand.',
+          'This change conflicts with the current record. Close the form and review the latest version.',
+        )}</p>}
+        {!(sending.error instanceof HttpError && sending.error.status === 409) && <Feedback error={sending.error} t={t} />}
         <button type="submit" className="pl-button solid" disabled={sending.busy}>
           {sending.busy
             ? t('Wird gespeichert …', 'Saving …')
             : mode === 'meeting'
-              ? t('Besprechung übernehmen', 'Import meeting')
+              ? meeting ? t('Korrektur speichern', 'Save correction') : t('Besprechung übernehmen', 'Import meeting')
               : t('Speichern', 'Save')}
         </button>
       </form>

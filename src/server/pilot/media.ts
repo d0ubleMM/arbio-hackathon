@@ -11,6 +11,7 @@ import { asId, type CaseId, type MediaId } from '../../core/contracts/ids'
 import type { MediaStore, StoredMedia } from '../../core/contracts/ports'
 import type { RateLimiter, UploadValidator } from '../../core/contracts/security'
 import type { PilotStore } from './store'
+import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
 
 const run = promisify(execFile)
 const photoLimit = 8 * 1024 * 1024
@@ -139,19 +140,36 @@ export function rangeFor(header: string, size: number) {
   if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < size && start <= end) return { start, end }
 }
 
-export async function servePrivateMedia(ctx: Context, media: MediaStore, meta: StoredMedia) {
-  const range = ctx.req.header('range')
-  const part = range ? rangeFor(range, meta.bytes) : undefined
+let legacyPreparations = 0
+export async function servePrivateMedia(ctx: Context, media: MediaStore, meta: StoredMedia, prepared: boolean, rememberCleanDigest?: (id: MediaId, sha: string) => void) {
+  async function verifiedBytes() {
+    const bytes = await media.read(meta.id)
+    return bytes && createHash('sha256').update(bytes).digest('hex') === meta.sha256 ? Buffer.from(bytes) : undefined
+  }
+  let legacy: Buffer | undefined
+  if (!prepared) {
+    // Historic receipts bind the original digest. Serve a cleaned representation without rewriting the receipt.
+    if (legacyPreparations >= 2) return ctx.body(null,429)
+    legacyPreparations++
+    try {
+      const bytes = await verifiedBytes()
+      if (!bytes) return ctx.body(null,404)
+      legacy = await sanitizePilotMedia(bytes, meta.mime, ctx.req.raw.signal)
+      rememberCleanDigest?.(meta.id, createHash('sha256').update(legacy).digest('hex'))
+    } catch (error) { return ctx.body(null, error instanceof MediaPreparationError ? error.status : 503) }
+    finally { legacyPreparations-- }
+  }
+  const size = legacy?.length ?? meta.bytes, range = ctx.req.header('range')
+  const part = range ? rangeFor(range, size) : undefined
   ctx.header('Accept-Ranges','bytes')
-  if (range && !part) { ctx.header('Content-Range','bytes */' + meta.bytes); return ctx.body(null,416) }
-  if (part) ctx.header('Content-Range','bytes ' + part.start + '-' + part.end + '/' + meta.bytes)
+  if (range && !part) { ctx.header('Content-Range','bytes */' + size); return ctx.body(null,416) }
+  if (part) ctx.header('Content-Range','bytes ' + part.start + '-' + part.end + '/' + size)
   ctx.header('Content-Type',meta.mime)
-  ctx.header('Content-Length',String(part ? part.end - part.start + 1 : meta.bytes))
+  ctx.header('Content-Length',String(part ? part.end - part.start + 1 : size))
   const status = part ? 206 : 200
   if (ctx.req.raw.method === 'HEAD') return ctx.body(null,status)
-  const content = await media.read(meta.id)
-  if (!content || createHash('sha256').update(content).digest('hex') !== meta.sha256)
-    return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
+  const content = legacy ?? await verifiedBytes()
+  if (!content) return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
   return ctx.body(Uint8Array.from(part ? content.subarray(part.start,part.end+1) : content),status)
 }
 
@@ -178,7 +196,9 @@ export function createPilotMediaRoutes(deps: { store: PilotStore; media: MediaSt
     const access = deps.store.tokens.verifyGuestToken(ctx.req.param('token'))
     if (!access) return ctx.body(null,401)
     const caseId = asId<CaseId>(ctx.req.param('caseId'))
-    if (deps.store.engine.world().cases[caseId]?.reservationId !== access.reservationId) return ctx.body(null,404)
+    const initial = deps.store.engine.world().cases[caseId]
+    if (initial?.reservationId !== access.reservationId) return ctx.body(null,404)
+    if (initial.status === 'resolved') return ctx.body(null,409)
     if (!deps.rateLimiter.take('pilot-upload:' + access.reservationId).ok || active >= 4) return ctx.body(null,429)
     const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
     if (!photos.has(mime) && !clips.has(mime)) return ctx.body(null,415)
@@ -193,22 +213,26 @@ export function createPilotMediaRoutes(deps: { store: PilotStore; media: MediaSt
       if (kind === 'photo' && !validPhoto(bytes, mime)) throw new InvalidMedia(415)
       const durationSeconds = kind === 'video' ? await clipDuration(bytes, mime, signal) : undefined
       if (signal.aborted) throw new InvalidMedia(408)
-      const meta = await deps.media.put({ bytes, caseId, mime, kind, origin: 'guest', capturedLive: false, durationSeconds })
+      const clean = await sanitizePilotMedia(bytes, mime, signal)
+      const meta = await deps.media.put({ bytes: clean, caseId, mime, kind, origin: 'guest', capturedLive: false, durationSeconds })
       staged = meta.id
       const records = await deps.store.transact(world => {
         if (signal.aborted) throw new InvalidMedia(408)
         if (!deps.store.tokens.verifyGuestToken(ctx.req.param('token'))) throw new InvalidMedia(409)
         const c = world.cases[caseId]
-        if (c?.reservationId !== access.reservationId) throw new InvalidMedia(409)
+        if (c?.reservationId !== access.reservationId || c.status === 'resolved' || c.resolution.reopenCount !== initial.resolution.reopenCount) throw new InvalidMedia(409)
         if (c.media.length >= 64) throw new InvalidMedia(429)
+        deps.store.repairs.markGuestPrepared(meta.id)
         return [{ actor: { kind: 'guest', reservationId: access.reservationId }, payload: { type: 'guest.media_received',
           caseId, mediaId: meta.id, kind, origin: 'guest', mime, bytes: meta.bytes, sha256: meta.sha256, capturedLive: false, durationSeconds } }]
-      }, 'pilot-media/' + caseId + '/' + meta.sha256)
+      }, 'pilot-media/' + caseId + '/' + meta.sha256 + (initial.resolution.reopenCount ? '/' + initial.resolution.reopenCount : ''))
       const receipt = records[0]?.payload
       if (receipt?.type !== 'guest.media_received' || receipt.caseId !== caseId || receipt.sha256 !== meta.sha256) throw new InvalidMedia(409)
       if (receipt.mediaId === staged) staged = undefined
+      // A retry receipt may have bypassed the command builder while this request prepared its attachment.
+      if (!deps.store.tokens.verifyGuestToken(ctx.req.param('token')) || deps.store.repairs.isRetired(receipt.mediaId)) throw new InvalidMedia(409)
       return ctx.json({ mediaId: receipt.mediaId, kind: receipt.kind, mime: receipt.mime },201)
-    } catch (error) { return ctx.body(null,error instanceof InvalidMedia ? error.status : 503) }
+    } catch (error) { return ctx.body(null,error instanceof InvalidMedia || error instanceof MediaPreparationError ? error.status : 503) }
     finally { try { if (staged) await deps.media.delete(staged) } finally { active-- } }
   })
   router.get(readPath, async ctx => {
@@ -216,12 +240,13 @@ export function createPilotMediaRoutes(deps: { store: PilotStore; media: MediaSt
     if (!staff) return ctx.body(null,401)
     if (!deps.rateLimiter.take('pilot-media-read:' + staff.staffId).ok) return ctx.body(null,429)
     const caseId = asId<CaseId>(ctx.req.param('caseId')), id = asId<MediaId>(ctx.req.param('id'))
+    if (deps.store.repairs.isRetired(id)) return ctx.body(null,404)
     const receipt = deps.store.engine.eventsOfCase(caseId).find(e => e.payload.type === 'guest.media_received' && e.payload.mediaId === id)?.payload
     if (!receipt || receipt.type !== 'guest.media_received' || receipt.caseId !== caseId || receipt.origin !== 'guest') return ctx.body(null,404)
     const meta = await deps.media.getMeta(id)
     if (!meta || meta.id !== id || meta.caseId !== caseId || meta.kind !== receipt.kind || meta.origin !== 'guest' || meta.sha256 !== receipt.sha256 || meta.mime !== receipt.mime ||
       (!photos.has(meta.mime) && !clips.has(meta.mime))) return ctx.body(null,404)
-    return servePrivateMedia(ctx, deps.media, meta)
+    return servePrivateMedia(ctx, deps.media, meta, deps.store.repairs.isPrepared(id))
   })
   router.onError((_error, ctx) => ctx.body(null,503))
   return router

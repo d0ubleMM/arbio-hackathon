@@ -1,4 +1,6 @@
 import { fileURLToPath } from 'node:url'
+import { loginKeyForProxy } from '../src/server/pilot/login-proxy-key.ts'
+import { noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps } from '../src/server/pilot/login-transport.ts'
 import { defineConfig, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import { isPilotApiPath, PILOT_PROXY_PATHS, pilotForwardedHeaderNames } from './src/app/pilotProxyRules'
@@ -41,12 +43,17 @@ function pilotProxy(): ProxyOptions {
     // A raw path like /api/pilot/../g/… matches the prefix but is the main guest namespace: never to the pilot.
     bypass(req) {
       const path = pathOf(req.url)
-      return path !== undefined && isPilotApiPath(path) ? undefined : false
+      return path !== undefined && isPilotApiPath(path) && !noncanonicalPilotLogin(path) ? undefined : false
     },
     configure(proxy) {
       proxy.on('proxyReq', (proxyReq, req) => {
         const allowed = new Set([...pilotForwardedHeaderNames(req.method ?? 'GET', pathOf(req.url) ?? ''), ...HOP_HEADERS])
         for (const name of proxyReq.getHeaderNames()) if (!allowed.has(name.toLowerCase())) proxyReq.removeHeader(name)
+        if (req.method === 'POST' && pathOf(req.url) === '/api/pilot/login') {
+          const publicHttps = pilotPublicHttps(process.env.PUBLIC_BASE_URL, req.socket)
+          const attestation = pilotLoginAttestation(loginKeyForProxy(pilotOrigin), req.socket.remoteAddress, publicHttps)
+          proxyReq.setHeader('x-arbio-login-peer', attestation ?? 'unavailable')
+        }
         const pilotSession = (req.headers.cookie ?? '')
           .split(';')
           .map((part) => part.trim())
@@ -57,12 +64,13 @@ function pilotProxy(): ProxyOptions {
         const host = req.headers.host
         if (origin && host && (origin === `http://${host}` || origin === `https://${host}`)) proxyReq.setHeader('origin', pilotOrigin)
       })
-      proxy.on('proxyRes', (proxyRes) => {
+      proxy.on('proxyRes', (proxyRes, req) => {
         const cookies = proxyRes.headers['set-cookie'] ?? []
         const kept = cookies.flatMap((cookie) => {
           const [pair = '', ...attributes] = cookie.split(';')
           if (!pair.trim().startsWith(`${PILOT_COOKIE}=`)) return []
           const rest = attributes.map((a) => a.trim()).filter((a) => a && !/^(path|domain)\s*(=|$)/i.test(a))
+          if (pilotPublicHttps(process.env.PUBLIC_BASE_URL, req.socket) && !rest.some(a => a.toLowerCase() === 'secure')) rest.push('Secure')
           return [[`${PILOT_BROWSER_COOKIE}=${pair.trim().slice(PILOT_COOKIE.length + 1)}`, 'Path=/api/pilot', ...rest].join('; ')]
         })
         if (kept.length) proxyRes.headers['set-cookie'] = kept

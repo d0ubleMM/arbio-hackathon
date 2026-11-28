@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { crc32 } from 'node:zlib'
 import { afterEach, expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import { asId, type BuildingId, type ReservationId, type UnitId } from '../../core/contracts/ids'
@@ -41,7 +42,7 @@ async function fixture() {
   return { dir, router, store, media, rateLimiter, guest, caseId, second, uploadUrl, readUrl, cookie, upload }
 }
 
-test('genuine PNG, JPEG and WebP create case-scoped evidence and staff can read the original bytes', async () => {
+test('genuine PNG, JPEG and WebP create case-scoped evidence and staff can read and range-request the sanitized bytes', async () => {
   const f = await fixture()
   for (const [mime, sample] of Object.entries(photos)) {
     const bytes = Buffer.from(sample,'base64')
@@ -55,10 +56,12 @@ test('genuine PNG, JPEG and WebP create case-scoped evidence and staff can read 
     const get=await f.router.request(url,{headers:f.cookie})
     expect(get.headers.get('content-type')).toBe(mime)
     expect(get.headers.get('x-content-type-options')).toBe('nosniff')
-    expect(Buffer.from(await get.arrayBuffer())).toEqual(bytes)
+    const sanitized = Buffer.from(await get.arrayBuffer())
+    expect(sanitized.length).toBeGreaterThan(0)
+    expect(sanitized).toEqual(Buffer.from((await f.media.read(asId(a.mediaId)))!))
     const part=await f.router.request(url,{headers:{...f.cookie,range:'bytes=-5'}})
     expect(part.status).toBe(206)
-    expect(Buffer.from(await part.arrayBuffer())).toEqual(bytes.subarray(-5))
+    expect(Buffer.from(await part.arrayBuffer())).toEqual(sanitized.subarray(-5))
     expect((await f.router.request(url,{headers:{...f.cookie,range:'bytes=999999999-'}})).status).toBe(416)
     expect((await f.router.request(url,{headers:{...f.cookie,origin:'https://other.example'}})).status).toBe(403)
   }
@@ -107,12 +110,13 @@ test.skipIf(!videoTools)('locally validates MP4 and narrated WebM, rejects audio
     return readFileSync(path)
   }
   const color=['-f','lavfi','-i','color=c=blue:s=32x32:r=2']
-  const mic=['-f','lavfi','-i','anullsrc=r=16000:cl=mono']
+  const mic=['-f','lavfi','-i','sine=frequency=440:sample_rate=16000']
   for(const [filename,mime,inputs] of [
-    ['camera.mp4','video/mp4',[...color,'-t','1','-c:v','libx264']],
+    ['camera.mp4','video/mp4',[...color,...mic,'-t','1','-c:v','libx264','-c:a','aac']],
     ['narrated.webm','video/webm',[...color,...mic,'-t','1','-c:v','libvpx-vp9','-c:a','libopus']],
   ] as const) {
-    const file=render(filename,[...inputs])
+    const file=render(filename,[...inputs,'-metadata','location=+52.297+008.055/','-metadata','comment=Synthetic private phone','-metadata:s:a:0','title=Private microphone'])
+    expect(file.includes('Synthetic private phone')).toBe(true)
     const res=await f.upload(file,mime)
     expect(res.status).toBe(201)
     const receipt=evidenceReceipt.parse(await res.json())
@@ -120,9 +124,100 @@ test.skipIf(!videoTools)('locally validates MP4 and narrated WebM, rejects audio
     expect(meta).toMatchObject({kind:'video',caseId:f.caseId,capturedLive:false})
     expect(meta!.durationSeconds).toBeGreaterThan(0)
     expect(meta!.durationSeconds).toBeLessThan(1.2)
+    const clean = Buffer.from((await f.media.read(asId(receipt.mediaId)))!)
+    for (const tag of ['+52.297', 'Synthetic private phone', 'Private microphone']) expect(clean.includes(tag)).toBe(false)
+    const path = join(f.dir,'clean-'+filename)
+    writeFileSync(path,clean)
+    const sound = spawnSync('ffmpeg',['-v','error','-i',path,'-map','0:a:0','-f','s16le','pipe:1'])
+    expect(sound.status).toBe(0)
+    expect(sound.stdout.some(b => b !== 0)).toBe(true)
+    const again = await f.upload(file,mime)
+    expect(await again.json()).toMatchObject({ mediaId: receipt.mediaId })
   }
   const audio=render('sound.webm',[...mic,'-t','1','-c:a','libopus'])
   expect((await f.upload(audio,'video/webm')).status).toBe(415)
   const long=render('long.mp4',[...color,'-t','31','-c:v','libx264'])
   expect((await f.upload(long,'video/mp4')).status).toBe(415)
 })
+
+test.skipIf(!videoTools)('strips camera and location fields from JPEG, PNG and WebP and physically rotates an EXIF-oriented picture', async () => {
+  const f = await fixture(), device = Buffer.from('Private device 01; GPS=52.297,8.055\0')
+  const jpeg = spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=blue:s=16x8','-frames:v','1','-f','image2pipe','-c:v','mjpeg','pipe:1']).stdout
+  const tiff = Buffer.concat([Buffer.from('49492a0008000000020012010300010000000600000010010200','hex'),
+    Buffer.alloc(4), Buffer.from('2600000000000000','hex'), device])
+  tiff.writeUInt32LE(device.length, 26)
+  const exif = Buffer.concat([Buffer.from('Exif\0\0'), tiff])
+  const header = Buffer.from('ffe10000','hex')
+  header.writeUInt16BE(exif.length + 2,2)
+  const photo = Buffer.concat([jpeg.subarray(0,2), header, exif, jpeg.subarray(2)])
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAFklEQVR4nGNkYPjPQApgIUn1qAYiAQCcCgEdQ89xQwAAAABJRU5ErkJggg==','base64')
+  function pngChunk(tag: string, payload: Buffer) {
+    const data = Buffer.concat([Buffer.from(tag), payload]), chunk = Buffer.alloc(data.length + 8)
+    chunk.writeUInt32BE(data.length-4); data.copy(chunk,4); chunk.writeUInt32BE(crc32(data),chunk.length-4)
+    return chunk
+  }
+  const webp = Buffer.from('UklGRhwAAABXRUJQVlA4TA8AAAAvD8ABAAcQ0f/+ByKi/wEA','base64')
+  const vp8x = Buffer.from('565038580a0000000c0000000f0000070000','hex')
+  const webpExif = Buffer.alloc(8 + tiff.length + tiff.length % 2)
+  webpExif.write('EXIF'); webpExif.writeUInt32LE(tiff.length,4); tiff.copy(webpExif,8)
+  const xmp = Buffer.alloc(8 + device.length + device.length % 2)
+  xmp.write('XMP '); xmp.writeUInt32LE(device.length,4); device.copy(xmp,8)
+  const markedWebp = Buffer.concat([webp.subarray(0,12), vp8x, webp.subarray(12), webpExif, xmp])
+  markedWebp.writeUInt32LE(markedWebp.length-8,4)
+  for (const [mime,input] of [
+    ['image/jpeg',photo], ['image/png',Buffer.concat([png.subarray(0,33),pngChunk('tEXt',Buffer.concat([Buffer.from('Device\0'),device])),pngChunk('eXIf',tiff),png.subarray(33)])], ['image/webp',markedWebp],
+  ] as const) {
+    expect(input.includes(device)).toBe(true)
+    const uploaded = await f.upload(input,mime)
+    expect(uploaded.status).toBe(201)
+    const receipt = evidenceReceipt.parse(await uploaded.json())
+    const saved = Buffer.from((await f.media.read(asId(receipt.mediaId)))!)
+    expect(saved.includes('Private device')).toBe(false)
+    expect(saved.includes('52.297')).toBe(false)
+    const probe = spawnSync('ffprobe',['-v','error','-show_entries','stream=width,height','-of','csv=p=0','pipe:0'], { input:saved })
+    expect(probe.status).toBe(0)
+    expect(String(probe.stdout).trim()).toBe('8,16')
+    // An immutable guest receipt from the old release still authorizes its original case. Its response is sanitized.
+    const legacy = await f.media.put({ bytes:input, mime, origin:'guest', kind:'photo', caseId:f.caseId, capturedLive:false })
+    await f.store.engine.submit([{ actor:{kind:'guest',reservationId:asId('res')}, payload:{type:'guest.media_received',
+      caseId:f.caseId, mediaId:legacy.id, origin:'guest', kind:'photo', mime, sha256:legacy.sha256, bytes:legacy.bytes, capturedLive:false} }])
+    const prior = await f.router.request(f.readUrl(legacy.id),{headers:f.cookie})
+    expect(prior.status).toBe(200)
+    expect(Buffer.from(await prior.arrayBuffer())).toEqual(saved)
+    const range = await f.router.request(f.readUrl(legacy.id), {headers:{...f.cookie,range:'bytes=0-9'}})
+    expect(range.headers.get('content-range')).toBe('bytes 0-9/' + saved.length)
+    expect(Buffer.from(await range.arrayBuffer())).toEqual(saved.subarray(0,10))
+    expect((await f.media.getMeta(legacy.id))?.sha256).toBe(legacy.sha256)
+  }
+  expect((await f.upload(Buffer.alloc(0))).status).toBe(400)
+})
+
+test('accepts evidence during a safety handover and reuses it only within the current open case period', async () => {
+  const f = await fixture(), bytes = Buffer.from(photos['image/png'],'base64'), caseId = f.caseId
+  const actor = { kind: 'system', component: 'pilot-test' } as const
+  await f.store.engine.submit([{ actor, payload: { type: 'case.handed_over', caseId, reason: 'safety', summary: [] } }])
+  const initial = await f.upload(bytes)
+  expect(initial.status).toBe(201)
+  const first = evidenceReceipt.parse(await initial.json())
+  await f.store.engine.submit([{ actor, payload: { type: 'case.resolved', caseId, confirmedBy: 'staff' } }])
+  expect((await f.upload(bytes)).status).toBe(409)
+  f.store.repairs.retireMedia(asId(first.mediaId))
+  expect(await f.media.read(asId(first.mediaId))).toBeDefined()
+  expect((await f.router.request(f.readUrl(first.mediaId),{headers:f.cookie})).status).toBe(404)
+  await f.store.engine.submit([{ actor, payload: { type: 'case.reopened', caseId, reason: 'guest_reported_again' } }])
+  const next = evidenceReceipt.parse(await (await f.upload(bytes)).json())
+  expect(next.mediaId).not.toBe(first.mediaId)
+  expect(await (await f.upload(bytes)).json()).toEqual(next)
+})
+
+test.skipIf(!videoTools)('keeps an in-limit high-resolution image uploadable when its first sanitized encoding exceeds the disk limit', async () => {
+  const f = await fixture()
+  const rendered = spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=gray:s=5200x3900:r=1,noise=alls=100:allf=u:all_seed=17',
+    '-frames:v','1','-q:v','12','-c:v','mjpeg','-f','image2pipe','pipe:1'], { maxBuffer:8*1024*1024 })
+  expect(rendered.status).toBe(0)
+  const res = await f.upload(rendered.stdout,'image/jpeg')
+  expect(res.status).toBe(201)
+  const receipt = evidenceReceipt.parse(await res.json()), content = await f.media.read(asId(receipt.mediaId))
+  const dimensions = spawnSync('ffprobe',['-v','error','-show_entries','stream=width,height','-of','csv=p=0','pipe:0'],{input:content})
+  expect(String(dimensions.stdout).trim()).toBe('1280,960')
+}, 20_000)

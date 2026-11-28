@@ -61,36 +61,37 @@ it('sends planning and owner changes through the HTTPS connector, announces cumu
       expect(String(init?.body)).not.toMatch(/Private Guest|Private Colleague|private-|773311|guest@example|all the fixtures/i)
       return { key: new Headers(init?.headers).get('idempotency-key'), payload: JSON.parse(String(init?.body)) }
     })
-    function expectPlanning(eta: string, team: 'local_ops' | 'maintenance', memberId: string | null) {
+    function expectPlanning(eta: string, team: 'local_ops' | 'maintenance') {
       const latest = requests().at(-1)!
       expect(latest.key).toMatch(/^[0-9a-f]{64}$/)
       expect(latest.payload).toEqual({ operation: 'update', externalId, patch: { planning: {
-        revision: expect.any(Number), estimatedCompletionAt: eta, confidence: 'low', waitingFor: null, responsibleTeam: team, responsibleMember: memberId,
+        revision: expect.any(Number), estimatedCompletionAt: eta, confidence: 'low', waitingFor: null, responsibleTeam: team,
       } } })
     }
     await current.bridge.sync()
     expect(requests().map(r => r.payload.operation)).toEqual(['create'])
     await refresh()
-    expectPlanning(time(60), 'maintenance', null)
+    expectPlanning(time(60), 'maintenance')
     expect(notices()).toHaveLength(1)
 
     const staffId = asId<StaffId>('private-operator')
-    await current.workload.ops.apply(staffId, { kind: 'assign', itemId: ticketId, requestId: 'owner-change', team: 'local_ops', memberId: member.id })
+    await current.workload.ops.apply(staffId, { kind: 'assign', expectedRevision: 0, itemId: ticketId, requestId: 'owner-change', team: 'local_ops', memberId: member.id })
     await refresh()
-    expectPlanning(time(30), 'local_ops', member.id)
+    expectPlanning(time(30), 'local_ops')
     expect(notices()).toHaveLength(2)
+    expect(store.engine.eventsOfCase(caseId).filter(e=>e.payload.type==='facts.asserted' && e.payload.assertions.some(a=>a.key.startsWith('pilot.workload.estimate.'))).map(e=>JSON.stringify(e.payload)).join(' ')).not.toContain(member.id)
     expect(notices().at(-1)?.text).toMatch(/30 minutes earlier/)
 
-    const reserve = (from: number, to: number) => current.workload.ops.apply(staffId, { kind: 'meeting', requestId: 'import-' + from, meetingId: 'meeting-' + from,
+    const reserve = (from: number, to: number) => current.workload.ops.apply(staffId, { kind: 'meeting', reserveCapacity:true, requestId: 'import-' + from, meetingId: 'meeting-' + from,
       startedAt: time(from), endedAt: time(to), participants: [{ team: 'local_ops', memberId: member.id }], minutes: ['capacity_reviewed'],
     })
     await reserve(0, 10)
     await refresh()
-    expectPlanning(time(40), 'local_ops', member.id)
+    expectPlanning(time(40), 'local_ops')
     expect(notices()).toHaveLength(2)
     await reserve(10, 30)
     await refresh()
-    expectPlanning(time(60), 'local_ops', member.id)
+    expectPlanning(time(60), 'local_ops')
     expect(notices()).toHaveLength(3)
     expect(notices().at(-1)?.text).toMatch(/30 minutes later/)
     for (const n of notices()) {

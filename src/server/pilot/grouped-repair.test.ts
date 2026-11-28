@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { createRepairStorage, RecordingAlreadyUsed, repairGroupKey } from './repair-storage'
@@ -20,8 +21,15 @@ import type { RedactedText } from '../../core/contracts/security'
 import { planProposed, ticketCreated } from '../../core/state/fixtures'
 import { createFsMediaStore } from '../store/fs-media-store'
 import { createUploadValidator } from '../security/upload-validator'
+import { sanitizePilotMedia } from './media-sanitize'
+import { createMainYield, mainCaseFact, mainCaseFor, pilotTicketActor } from './main-ownership'
 import { createRepairRoutes } from './repair-routes'
 import { openPilotStore } from './store'
+
+vi.mock('./media-sanitize', async (load) => ({
+  ...await load<typeof import('./media-sanitize')>(),
+  sanitizePilotMedia: vi.fn(async (bytes: Buffer) => bytes),
+}))
 
 vi.mock('./repair-video', async (load) => {
   const original = await load<typeof import('./repair-video')>()
@@ -49,7 +57,7 @@ function recording(byte: number) {
   return Buffer.concat([Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex'), Buffer.from([byte])])
 }
 
-function fixture() {
+function fixture(refreshOwnership?: (caseId: CaseId) => Promise<void>) {
   const store = openPilotStore(':memory:'),
     dir = mkdtempSync(join(tmpdir(), 'grouped-repair-'))
   cleanup.push(
@@ -59,9 +67,10 @@ function fixture() {
   const media = createFsMediaStore({ dir, clock: store.clock, ids: store.ids })
   const routes = createRepairRoutes({
     store,
+    refreshOwnership,
     origin,
     media,
-    assignee: () => contractor,
+    assignee: (t) => t.contractorId ?? contractor,
     unitLabel: (c) => 'Private apartment ' + c.unitId,
     limiter: { take: () => ({ ok: true }) },
     validator: createUploadValidator({ maxUploadBytes: 1_000_000 }),
@@ -281,6 +290,17 @@ it('rejects a recording already confirmed on a losing ticket throughout its merg
   const f = fixture(), loser = await f.job(1), middle = await f.job(2), survivor = await f.job(3), unrelated = await f.job(4)
   await f.mirror(loser.ticketId)
   const unit = await f.grant(loser.caseId, loser.ticketId), clip = await f.upload(unit, 7)
+  // Two jobs can upload before either one reviews. The first confirmed recording wins.
+  const groupKey = repairGroupKey([loser.caseId, middle.caseId, survivor.caseId])
+  const scope = { caseId: survivor.caseId, ticketId: survivor.ticketId, contractorId: contractor, groupKey }
+  const bytes = recording(7), digest = createHash('sha256').update(bytes).digest('hex')
+  const { id: pending } = await f.media.put({
+    bytes, caseId: survivor.caseId, origin: 'contractor', kind: 'video', mime: 'video/mp4', capturedLive: false,
+  })
+  f.store.repairs.stage(scope, digest, pending, {
+    durationSeconds: 2, narration: 'no_audio',
+    draft: { workPerformed: '', failureReason: '', part: '', nextAction: '', result: 'unknown' },
+  })
   const form = { mediaId: clip, result: 'not_fixed', workPerformed: 'Examined the private apartment.', failureReason: '', part: '', nextAction: '' }
   expect((await f.post(unit + '/report', form)).status).toBe(200)
   await f.merge(middle.ticketId, [loser.ticketId])
@@ -294,22 +314,6 @@ it('rejects a recording already confirmed on a losing ticket throughout its merg
   expect(repeat.status).toBe(409)
   expect(await repeat.json()).toEqual({ error: 'recording_already_used' })
 
-  // A pending row created before the lineage check was deployed must also be rejected at confirmation.
-  const scope = {
-    caseId: survivor.caseId,
-    ticketId: survivor.ticketId,
-    contractorId: contractor,
-    groupKey: repairGroupKey(before.tickets[survivor.ticketId].caseIds),
-  }
-  const bytes = recording(7), digest = createHash('sha256').update(bytes).digest('hex')
-  const { id: pending } = await f.media.put({
-    bytes, caseId: survivor.caseId, origin: 'contractor', kind: 'video', mime: 'video/mp4', capturedLive: false,
-  })
-  f.store.repairs.stage(scope, digest, pending, {
-    durationSeconds: 2, narration: 'no_audio',
-    draft: { workPerformed: '', failureReason: '', part: '', nextAction: '', result: 'unknown' },
-  })
-  expect(f.store.repairs.get(scope, pending)?.reviewed).toBe(false)
   expect(await (await f.get(shared)).json()).not.toHaveProperty('pending')
   expect((await f.get(shared + '/media/' + pending)).status).toBe(404)
   const confirmation = await f.post(shared + '/report', { ...form, mediaId: pending, result: 'fixed' })
@@ -322,8 +326,125 @@ it('rejects a recording already confirmed on a losing ticket throughout its merg
   expect((await f.get(shared + '/media/' + clip)).status).toBe(404)
 
   await f.mirror(unrelated.ticketId)
-  const independent = await f.grant(unrelated.caseId, unrelated.ticketId), otherClip = await f.upload(independent, 7)
+  const otherWorker = asId<ContractorId>('second-crew')
+  await f.store.engine.submit([{ actor: { kind: 'contractor', contractorId: otherWorker },
+    payload: { type: 'ticket.accepted', ticketId: unrelated.ticketId, contractorId: otherWorker } }])
+  const independent = await f.grant(unrelated.caseId, unrelated.ticketId)
+  const reused = await f.uploadResponse(independent, 7)
+  expect(reused.status).toBe(409)
+  expect(await reused.json()).toEqual({ error: 'recording_already_used' })
+  expect((await f.get(independent + '/media/' + clip)).status).toBe(404)
+  const otherClip = await f.upload(independent, 8)
   expect((await f.post(independent + '/report', { ...form, mediaId: otherClip })).status).toBe(200)
+  f.store.repairs.retireMedia(otherClip)
+  const expired = await f.uploadResponse(independent, 8)
+  expect(expired.status).toBe(410)
+  expect(await expired.json()).toEqual({error:'recording_expired'})
+  expect((await f.get(independent + '/media/' + otherClip)).status).toBe(404)
+})
+
+it.skipIf(spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0)('stores sanitized narrated technician media and rejects the cleaned file as proof of another job', async () => {
+  const f = fixture(), a = await f.job(1), b = await f.job(2)
+  await f.mirror(a.ticketId)
+  await f.mirror(b.ticketId)
+  const first = await f.grant(a.caseId, a.ticketId), second = await f.grant(b.caseId, b.ticketId)
+  const render = spawnSync('ffmpeg', ['-v','error','-f','lavfi','-i','color=c=red:s=32x16:r=2',
+    '-f','lavfi','-i','sine=frequency=440','-t','1','-c:v','libx264','-c:a','aac','-metadata','comment=Private technician device',
+    '-metadata','location=+52.297+008.055/','-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1'])
+  expect(render.status).toBe(0)
+  const raw = render.stdout
+  expect(raw.includes('Private technician device')).toBe(true)
+  const actual = await vi.importActual<typeof import('./media-sanitize')>('./media-sanitize')
+  vi.mocked(sanitizePilotMedia).mockImplementationOnce(actual.sanitizePilotMedia)
+  const upload = (url: string, bytes: Buffer) => f.routes.router.request(origin + url + '/video', {
+    method:'POST', headers:{ origin, 'content-type':'video/mp4' }, body:Uint8Array.from(bytes),
+  })
+  const uploaded = await upload(first, raw)
+  expect(uploaded.status).toBe(201)
+  const { mediaId } = await uploaded.json() as { mediaId: MediaId }
+  const meta = await f.media.getMeta(mediaId), stored = Buffer.from((await f.media.read(mediaId))!)
+  expect(meta).toMatchObject({ origin: 'contractor', kind: 'video', mime: 'video/mp4' })
+  expect(stored.includes('Private technician device')).toBe(false)
+  expect(stored.includes('+52.297')).toBe(false)
+  const audio = spawnSync('ffmpeg',['-v','error','-i','pipe:0','-map','0:a:0','-f','s16le','pipe:1'], { input: stored })
+  expect(audio.status).toBe(0)
+  expect(audio.stdout.some(byte => byte !== 0)).toBe(true)
+  expect((await f.post(first + '/report', { mediaId, result: 'not_fixed', workPerformed: 'Tested',
+    failureReason:'', part:'', nextAction:'' })).status).toBe(200)
+  for (const bytes of [raw, stored]) {
+    const retry = await upload(first, bytes)
+    expect(retry.status).toBe(200)
+    expect(await retry.json()).toMatchObject({ mediaId, reviewed: true })
+    const rejected = await upload(second, bytes)
+    expect(rejected.status).toBe(409)
+    expect(await rejected.json()).toEqual({ error:'recording_already_used' })
+  }
+})
+
+it('reissuing one job link revokes its previous token immediately and keeps pending work for the replacement', async () => {
+  const f = fixture(), a = await f.job(1), b = await f.job(2)
+  await f.mirror(a.ticketId)
+  await f.mirror(b.ticketId)
+  const old = await f.grant(a.caseId, a.ticketId), other = await f.grant(b.caseId, b.ticketId)
+  const pending = await f.upload(old, 12), replacement = await f.grant(a.caseId, a.ticketId)
+  expect((await f.get(old)).status).toBe(401)
+  expect((await f.get(old + '/media/' + pending)).status).toBe(401)
+  expect((await f.get(replacement + '/media/' + pending)).status).toBe(200)
+  expect((await f.get(other)).status).toBe(200)
+})
+
+it('checks every authorized shared case for main ownership and blocks the technician as soon as another guest yields', async () => {
+  const refresh = vi.fn(async (_id: CaseId) => {}), f = fixture(refresh)
+  const a = await f.job(1), b = await f.job(2), c = await f.job(3)
+  let mainOwns: ReservationId | undefined
+  const mainId = asId<CaseId>('main-case')
+  refresh.mockImplementation(createMainYield(f.store, reservation => reservation === mainOwns ? mainId : false).refresh)
+  await f.merge(a.ticketId, [b.ticketId,c.ticketId])
+  await f.mirror(a.ticketId)
+  const tech = await f.grant(a.caseId,a.ticketId)
+  refresh.mockClear()
+  expect((await f.get('/api/t/invalid')).status).toBe(401)
+  expect(refresh).not.toHaveBeenCalled()
+  expect((await f.get(tech)).status).toBe(200)
+  expect(refresh.mock.calls.map(([id]) => id).sort()).toEqual([a.caseId,b.caseId,c.caseId].sort())
+  mainOwns = c.reservationId
+  expect((await f.get(tech)).status).toBe(401)
+  expect((await f.uploadResponse(tech,15)).status).toBe(401)
+  const world = f.store.engine.world()
+  expect(mainCaseFor(world.cases[c.caseId])).toBe(mainId)
+  expect(world.tickets[a.ticketId]).toMatchObject({status:'closed',reports:[]})
+})
+
+it('rechecks ownership after video processing and discards its staged bytes when the main system takes the guest', async () => {
+  const refresh = vi.fn(async (_id: CaseId) => {}), f = fixture(refresh), a = await f.job(1)
+  let owns = false
+  refresh.mockImplementation(createMainYield(f.store, () => owns ? asId<CaseId>('main') : false).refresh)
+  await f.mirror(a.ticketId)
+  const tech = await f.grant(a.caseId,a.ticketId)
+  vi.mocked(sanitizePilotMedia).mockImplementationOnce(async bytes => { owns = true; return bytes })
+  const remove = vi.spyOn(f.media,'delete')
+  expect((await f.uploadResponse(tech,10)).status).toBe(409)
+  expect(remove).toHaveBeenCalledTimes(1)
+  const removed = remove.mock.calls[0][0]
+  expect(await f.media.read(removed)).toBeUndefined()
+  expect(f.store.repairs.count({caseId:a.caseId,ticketId:a.ticketId,contractorId:contractor})).toBe(0)
+  expect(f.store.engine.world().tickets[a.ticketId].reports).toEqual([])
+})
+
+it('rejects report confirmation on a durable main-owner marker even while the local ticket is still open', async () => {
+  const refresh = vi.fn(async (_id: CaseId) => {}), f = fixture(refresh), a = await f.job(1)
+  await f.mirror(a.ticketId)
+  const tech = await f.grant(a.caseId,a.ticketId), mediaId = await f.upload(tech,11)
+  refresh.mockResolvedValueOnce(undefined).mockImplementationOnce(async id => {
+    await f.store.engine.submit([{ actor:pilotTicketActor, payload:{type:'facts.asserted',caseId:id,source:'lookup',
+      assertions:[{key:mainCaseFact,value:'main',provenance:'system',at:f.store.engine.world().cases[id].openedAt}]} }])
+  })
+  const response = await f.post(tech+'/report',{mediaId,workPerformed:'Checked the tap',failureReason:'',part:'',nextAction:'',result:'fixed'})
+  expect(response.status).toBe(409)
+  expect((await f.get(tech)).status).toBe(401)
+  expect(f.store.engine.world().tickets[a.ticketId].status).not.toBe('closed')
+  expect(f.store.engine.world().tickets[a.ticketId].reports).toEqual([])
+  expect(f.store.repairs.get({caseId:a.caseId,ticketId:a.ticketId,contractorId:contractor},mediaId)?.reviewed).toBe(false)
 })
 
 it('denies invented case links and merged inputs without independent work approval', async () => {
@@ -385,20 +506,45 @@ it('migrates legacy grants and stored evidence as apartment-only, including on r
       expiry,
       1,
     )
+    // Older releases allowed independent tickets to confirm identical content. Preserve their authorized history.
+    const other = { ...scope, caseId: asId<CaseId>('legacy-case'), ticketId: asId<TicketId>('legacy-ticket'), contractorId: asId<ContractorId>('legacy-crew') }
+    const otherMedia = asId<MediaId>('legacy-independent-media')
+    db.prepare('INSERT INTO pilot_repair_uploads VALUES(?,?,?,?,?,?,?,?)').run(
+      otherMedia, other.caseId, other.ticketId, other.contractorId, 'hash', JSON.stringify(analysis), expiry, 1,
+    )
+    const rawPending = asId<MediaId>('raw-pending-before-upgrade')
+    db.prepare('INSERT INTO pilot_repair_uploads VALUES(?,?,?,?,?,?,?,?)').run(
+      rawPending, caseId, ticketId, contractor, 'raw-pending-digest', JSON.stringify(analysis), expiry, 0,
+    )
     for (let pass = 0; pass < 2; pass++) {
       const storage = createRepairStorage(db, { now: () => new Date() })
+      expect(storage.get(scope, rawPending)).toBeUndefined()
+      expect(storage.confirm(scope, rawPending)).toBe(false)
+      expect(storage.unlinkedPending()).toContain(rawPending)
+      const replacement = asId<MediaId>('raw-now-sanitized')
+      expect(storage.stage(scope, 'raw-pending-digest', replacement, analysis, 'clean-pending-digest')?.mediaId).toBe(replacement)
+      expect(storage.isPrepared(replacement)).toBe(true)
+      expect(storage.isPrepared(mediaId)).toBe(false)
+      storage.rememberLegacyDigest(mediaId, 'served-clean-' + pass)
+      expect(storage.byHash(scope, 'served-clean-' + pass)).toMatchObject({ mediaId, reviewed:true })
+      expect(() => storage.byHash(other, 'served-clean-' + pass)).toThrow(RecordingAlreadyUsed)
       expect(storage.verify(token)).toMatchObject({ ...scope, groupKey: '' })
       expect(storage.get(scope, mediaId)).toMatchObject({ ...analysis, reviewed: true })
+      expect(storage.byHash(scope, 'hash')).toMatchObject({ mediaId, reviewed: true })
+      expect(storage.byHash(other, 'hash')).toMatchObject({ mediaId: otherMedia, reviewed: true })
+      expect(storage.get(scope, otherMedia)).toBeUndefined()
       const shared = { ...scope, groupKey: repairGroupKey([caseId, asId<CaseId>('second')]) }
       expect(storage.get(shared, mediaId)).toBeUndefined()
       expect(() => storage.byHash(shared, 'hash')).toThrow(RecordingAlreadyUsed)
       const pendingId = asId<MediaId>('pending-' + pass), sameInGroup = asId<MediaId>('group-' + pass)
       const digest = 'hash-' + pass
       storage.stage(scope, digest, pendingId, analysis)
-      storage.stage(shared, digest, sameInGroup, analysis)
+      const alternateOriginal = 'rewrapped-' + pass
+      storage.stage(shared, alternateOriginal, sameInGroup, analysis, digest)
       expect(storage.confirm(shared, pendingId)).toBe(false)
       expect(storage.confirm(scope, pendingId)).toBe(true)
       expect(storage.confirm(shared, sameInGroup)).toBe(false)
+      expect(() => storage.byHash(shared, alternateOriginal)).toThrow(RecordingAlreadyUsed)
       expect(storage.get(shared, sameInGroup)?.reviewed).toBe(false)
     }
   } finally {

@@ -10,7 +10,7 @@ const upstream = 'http://127.0.0.1:8801'
 const outside = 'https://guests.example.test'
 const forwarded = { 'x-forwarded-host': 'other.example.test', 'x-forwarded-proto': 'http', forwarded: 'host=other.example.test;proto=http' }
 
-it.each([undefined, outside])('shares case and job links on the configured origin and authorizes both Pilot namespaces independently (%s)', async shareBaseUrl => {
+it.each([undefined, upstream, outside])('shares case and job links on the configured origin and authorizes both Pilot namespaces independently (%s)', async shareBaseUrl => {
   const store = openPilotStore(':memory:')
   const mediaDir = mkdtempSync(join(tmpdir(), 'pilot-integrated-'))
   try {
@@ -22,6 +22,7 @@ it.each([undefined, outside])('shares case and job links on the configured origi
     })
     const login = await json('/api/pilot/login', {passcode}, {'x-requested-with':'backoffice'})
     expect(login.status).toBe(200)
+    expect(login.headers.get('set-cookie')).not.toMatch(/; Secure/i)
     const cookie = login.headers.get('set-cookie')!.split(';')[0]
     const staff = {cookie, 'x-requested-with':'backoffice', ...forwarded}
     const desk = await (await call('/api/pilot/desk', {headers:staff})).json() as { reservations: {id:string}[] }
@@ -31,7 +32,7 @@ it.each([undefined, outside])('shares case and job links on the configured origi
       const {caseId, guestUrl} = await r.json() as {caseId:string;guestUrl:string}
       const link = new URL(guestUrl)
       expect(link.origin).toBe(shareBaseUrl ?? upstream)
-      expect(link.pathname.startsWith(shareBaseUrl ? '/pilot/g/' : '/g/')).toBe(true)
+      expect(link.pathname.startsWith(shareBaseUrl && shareBaseUrl !== upstream ? '/pilot/g/' : '/g/')).toBe(true)
       const token = link.pathname.split('/').at(-2)!
       expect(link.pathname.split('/').at(-1)).toBe(caseId)
       return {caseId, token, api:'/api/pilot/g/' + token + '/cases/' + caseId}

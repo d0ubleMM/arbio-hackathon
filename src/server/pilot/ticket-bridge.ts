@@ -8,6 +8,7 @@ import type { Directory } from '../../core/contracts/reference'
 import type { TicketState, WorldState } from '../../core/contracts/state'
 import { latestReview } from '../voice-handover/proposal'
 import { TICKET_STATUS_AFTER_REPORT } from '../../core/state/status'
+import { createMainYield, mainCaseFor, mainRoutingQuestion, type MainCaseOwnership } from './main-ownership'
 import { isReviewedRepair, priorRepairInstructions } from './repair-learning'
 import { buildPilotJobCard, routing } from './ticket-card'
 import { createGuestProgress, visitTimeFormat } from './guest-progress'
@@ -101,11 +102,11 @@ function changedCard(changes: TicketUpdated['changes']): PilotTicketPatch {
   return patch
 }
 
-// Only vocabulary and roster identifiers produced by the planning worker may cross the connector.
+// Old planning facts may carry a member ID. Keep personnel attribution inside operations.
 const planFields = z.strictObject({
   eta:z.iso.datetime().nullable(),blocked:z.enum(['part','access','follow_up','guest_confirmation','capacity','overdue','waiting_on_prior_job','external_approval']).nullable(),
   confidence:z.enum(['low','medium','high']),team:z.enum(['maintenance','cleaning','local_ops','guest_comms','guest_experience','central_ops','finance']),
-  memberId:z.string().regex(/^[A-Za-z0-9_.:-]{1,150}$/).nullable(),
+  memberId:z.string().nullable().optional(),
 })
 function latestPlanning(ledger: EventEnvelope[], ticket: TicketState) {
   const key = 'pilot.workload.estimate.' + ticket.id
@@ -120,17 +121,18 @@ function latestPlanning(ledger: EventEnvelope[], ticket: TicketState) {
     try {
       const v = planFields.parse(JSON.parse(field.value))
       return { estimate, patch: {revision:estimate.seq, estimatedCompletionAt:v.eta, confidence:v.confidence,
-        waitingFor:v.blocked, responsibleTeam:v.team, responsibleMember:v.memberId} }
+        waitingFor:v.blocked, responsibleTeam:v.team} }
     } catch { return }
   }
 }
 
-export function createPilotTicketBridge({ store, directory, mode = 'simulated', connector, simulatedDelayMs = 20 * 60_000, simulatedGuestUpdateMs }: {
-  store: PilotStore; directory: Pick<Directory, 'listContractors'> & Partial<Pick<Directory, 'getBuilding' | 'getReservation'>>; mode?: Mode; connector?: PilotTicketConnector; simulatedDelayMs?: number; simulatedGuestUpdateMs?: number
+export function createPilotTicketBridge({ store, directory, mode = 'simulated', connector, mainOwnsReservation, mainYield, simulatedDelayMs = 20 * 60_000, simulatedGuestUpdateMs }: {
+  store: PilotStore; directory: Pick<Directory, 'listContractors'> & Partial<Pick<Directory, 'getBuilding' | 'getReservation'>>; mode?: Mode; connector?: PilotTicketConnector; mainOwnsReservation?: MainCaseOwnership; mainYield?: ReturnType<typeof createMainYield>; simulatedDelayMs?: number; simulatedGuestUpdateMs?: number
 }) {
   if (mode === 'external' && !connector) throw new Error('External ticket connector is required')
   if (!Number.isSafeInteger(simulatedDelayMs) || simulatedDelayMs < 0 || simulatedDelayMs > 86_400_000) throw new Error('Invalid simulated delay')
   const system = 'pilot-' + mode
+  const ownership = mainYield ?? createMainYield(store, mainOwnsReservation)
   const appointments = createPilotAppointments(store,directory,mode,connector)
   const publishDueGuestProgress = createGuestProgress(store, system, mode === 'simulated' ? simulatedGuestUpdateMs : undefined,
     id => directory.getBuilding?.(id)?.timezone, appointments.waitingFor)
@@ -157,7 +159,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     const events: NewEvent[] = []
     for (const caseId of ticket.caseIds) {
       const guestCase = world.cases[caseId]
-      if (!guestCase || guestCase.status === 'resolved') continue
+      if (!guestCase || guestCase.status === 'resolved' || mainCaseFor(guestCase)) continue
       const de = guestCase.language.toLowerCase().startsWith('de')
       const names = de
         ? { maintenance: 'Die Haustechnik', cleaning: 'Das Reinigungsteam', local_ops: 'Das Team vor Ort' }
@@ -240,7 +242,11 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     const world = store.engine.world()
     const matched = Object.values(world.tickets).filter(t => t.externalId === r.externalId)
     if (matched.length !== 1) return 'unavailable'
-    const t = matched[0]
+    const matchedTicket = matched[0]
+    for (const id of matchedTicket.caseIds) await ownership.refresh(id)
+    const currentWorld = store.engine.world()
+    const t = currentWorld.tickets[matchedTicket.id]
+    if (!t || t.caseIds.some(id => mainCaseFor(currentWorld.cases[id]))) return 'unavailable'
     if (t.mergedInto || t.status === 'closed' || (t.caseIds.length > 1 && !approvedShared(t,world,store))) return 'unavailable'
     const ledger = store.engine.eventsOfCase(t.caseIds[0])
     if (!ledger.some(({ actor: a, payload: p }) => a.kind === 'system' && a.component === system &&
@@ -274,8 +280,44 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     return result
   }
 
+  function ticketHistory(t: TicketState) {
+    const events = t.caseIds.flatMap(id => store.engine.eventsOfCase(id))
+    return [...new Map(events.map(e => [e.id,e])).values()].sort((a,b) => a.seq - b.seq)
+  }
+  async function cancelYielded(t: TicketState, ledger: EventEnvelope[]) {
+    const externalId = t.externalId
+    if (!externalId) {
+      // The ticket may already have been closed locally after a lost create response. Never replay
+      // create to discover whether the partner accepted it. Give staff one reconciliation item.
+      const created = ledger.find(e => e.payload.type === 'ticket.created' && e.payload.ticketId === t.id)
+      if (created?.payload.type !== 'ticket.created') return
+      const originalCase = created.payload.caseIds[0], intent = 'pilot.ticket_submit.' + key(system,t.id)
+      const submitted = ledger.some(e => e.actor.kind === 'system' && e.actor.component === system &&
+        e.payload.type === 'facts.asserted' && e.payload.caseId === originalCase && e.payload.source === 'lookup' &&
+        e.payload.assertions.some(a => a.key === intent && a.value === true && a.provenance === 'system'))
+      if (!submitted) return
+      await store.transact(current => {
+        const ticket = current.tickets[t.id]
+        if (!ticket || ticket.externalId || !ticket.caseIds.some(id=>mainCaseFor(current.cases[id]))) return []
+        if (Object.values(current.questions).some(q=>q.bundleKey==='pilot-main-routing/'+ticket.id)) return []
+        return [mainRoutingQuestion(store,ticket)]
+      },'pilot-main-routing-reconcile/'+t.id)
+      return
+    }
+    const closure = ledger.findLast(e => (e.payload.type === 'ticket.closed' && e.payload.ticketId === t.id) ||
+      (e.payload.type === 'ticket.merged' && e.payload.mergedTicketIds.includes(t.id)))
+    if (!closure) return
+    const known = ledger.some(e => e.actor.kind === 'system' && e.actor.component === system && e.payload.type === 'ticket.external_synced' &&
+      e.payload.ticketId === t.id && e.payload.operation === 'create' && e.payload.system === system && e.payload.externalId === externalId)
+    if (!known || ledger.some(e => e.actor.kind === 'system' && e.actor.component === system && e.causedBy === closure.id &&
+      e.payload.type === 'ticket.external_synced' && e.payload.operation === 'close' && e.payload.externalId === externalId)) return
+    const cmd = command(t,closure.id)
+    if (mode === 'external') await connector!.close(externalId,closure.payload.type === 'ticket.closed' ? closure.payload.reason : 'merged',cmd)
+    await store.transact(() => [synced(t,externalId,'close',closure.id)],cmd.idempotencyKey)
+  }
   async function syncTicket(t: TicketState, world: WorldState) {
-    const ledger = store.engine.eventsOfCase(t.caseIds[0])
+    const ledger = ticketHistory(t)
+    if (t.caseIds.some(id => mainCaseFor(world.cases[id]))) return cancelYielded(t,ledger)
     const created = ledger.find(({ payload: p }) => p.type === 'ticket.created' && p.ticketId === t.id)
     if (created?.payload.type !== 'ticket.created') return
     const creation = ledger.find(({ payload: p }) => p.type === 'ticket.external_synced' && p.ticketId === t.id && p.operation === 'create')
@@ -286,17 +328,25 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     let externalId = t.externalId
     if (!creation) {
       if (externalId) return
-      if (mode === 'simulated' && t.status === 'closed') return
+      const intent = 'pilot.ticket_submit.' + key(system, t.id)
+      const originalCaseId = created.payload.caseIds[0]
+      const priorIntent = world.cases[originalCaseId]?.facts[intent]?.value === true
+      if (t.status === 'closed' && !priorIntent) return
+      // Earlier tickets in this sweep may have required network I/O. Recheck before any create,
+      // including retrying a previously frozen request whose remote outcome is unknown.
+      for (const id of t.caseIds) await ownership.refresh(id,true)
+      const current = store.engine.world()
+      if (t.caseIds.some(id => mainCaseFor(current.cases[id]))) return cancelYielded(current.tickets[t.id],ticketHistory(current.tickets[t.id]))
       if (mode === 'external') {
         // A create may be committed remotely even if its response is lost. Freeze the first submitted
         // instructions with its intent so subsequent case links, knowledge retirement or retries
         // cannot change the remote command. Legacy intents predate repair instructions.
         const caseId = created.payload.caseIds[0], original = created.payload
-        const intent = 'pilot.ticket_submit.' + key(system, t.id)
         const lessonKey = intent + '.repair_instructions', buildingKey = intent + '.building'
         await store.transact(current => {
           const active = current.tickets[t.id]
-          if (current.cases[caseId]?.facts[intent]?.value === true || !active || active.status === 'closed' || active.mergedInto) return []
+          if (current.cases[caseId]?.facts[intent]?.value === true || !active || active.status === 'closed' || active.mergedInto ||
+              active.caseIds.some(id => mainCaseFor(current.cases[id]))) return []
           const building = active.caseIds.length > 1
           if (building && !approvedShared(active,current,store)) return []
           const lessons = building ? [] : priorRepairInstructions(store, { ...t, caseIds: original.caseIds, scope: original.scope }, created.seq).map(i => i.en)
@@ -312,16 +362,20 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
         const frozen = saved.payload.assertions.find(a => a.key === lessonKey)?.value
         const communal = saved.payload.assertions.some(a => a.key === buildingKey && a.value === true)
         const card = communal ? { ...buildingCard(original), team:original.team, priority: original.priority, status:'open' as const } :
-          buildPilotJobCard(original, ledger.filter(e => e.seq < created.seq), Array.isArray(frozen) ? frozen : [])
+          buildPilotJobCard(original, store.engine.eventsOfCase(originalCaseId).filter(e => e.seq < created.seq), Array.isArray(frozen) ? frozen : [])
         externalId = opaqueExternalId.parse((await connector!.create(card, makeKey)).externalId)
       } else {
         externalId = 'SIM-' + makeKey.idempotencyKey.slice(0, 24)
       }
       const assignedId = externalId
+      let checked = true
+      // Keep the acknowledged partner ID even if ownership becomes unreadable during the call.
+      // This makes cancellation possible without ever reissuing the create after a transfer.
+      try { for (const id of t.caseIds) await ownership.refresh(id,true) } catch { checked = false }
       await store.transact(latest => {
         if (Object.values(latest.tickets).some(other => other.id !== t.id && other.externalId === assignedId)) throw new Error('Ambiguous external reference')
         const active = latest.tickets[t.id]
-        const notice = active && active.status !== 'closed' && active.status !== 'done_unconfirmed' &&
+        const notice = checked && active && !active.caseIds.some(id => mainCaseFor(latest.cases[id])) && active.status !== 'closed' && active.status !== 'done_unconfirmed' &&
           (active.caseIds.length === 1 || approvedShared(active,latest,store))
           ? guestUpdates(active, latest, (de, team) => team + (de
             ? ' hat einen neuen Auftrag im Ticketsystem. Wir warten auf die Bestätigung des Teams.'
@@ -329,6 +383,10 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
           : []
         return [synced(t, assignedId, 'create', created.id), ...notice]
       }, makeKey.idempotencyKey)
+      const after = store.engine.world()
+      if (!checked) return
+      if (after.tickets[t.id].caseIds.some(id => mainCaseFor(after.cases[id])))
+        return cancelYielded(after.tickets[t.id],ticketHistory(after.tickets[t.id]))
     }
     if (!externalId) return
     for (const e of ledger) {
@@ -354,12 +412,19 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
         }
       }
       const assignedId = externalId
+      let checked = true
+      // Persist the acknowledgement and withhold further updates if ownership changed during I/O.
+      try { for (const id of t.caseIds) await ownership.refresh(id,true) } catch { checked = false }
       await store.transact(latest => {
         const active = latest.tickets[t.id]
-        const notices = expanded && creation && creation.seq < e.seq && active && approvedShared(active,latest,store)
+        const notices = checked && expanded && creation && creation.seq < e.seq && active && approvedShared(active,latest,store)
           ? guestUpdates(active,latest,de=>de ? 'Das Team prüft die gemeinsame Warmwasserversorgung im Gebäude.' : 'The team is checking the shared hot water supply in the building.') : []
         return [synced(t, assignedId, op, e.id), ...notices]
       }, updateKey.idempotencyKey)
+      if (!checked) return
+      const after = store.engine.world()
+      if (after.tickets[t.id].caseIds.some(id => mainCaseFor(after.cases[id])))
+        return cancelYielded(after.tickets[t.id],ticketHistory(after.tickets[t.id]))
     }
     if (t.status === 'closed') return
     const appointmentLedger = store.engine.eventsOfCase(t.caseIds[0])
@@ -419,15 +484,22 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
   let running: Promise<void> | undefined
   let wakeAgain = false
   async function tick() {
+    let completeRead = true
+    try { await ownership.refresh() } catch { completeRead = false }
     const world = store.engine.world()
-    const failed = []
+    const failed: TicketId[] = []
     for (const t of Object.values(world.tickets)) {
-      try { await syncTicket(t, world) } catch { failed.push(t.id) }
+      try {
+        if (!completeRead && !t.caseIds.some(id => mainCaseFor(world.cases[id])))
+          for (const id of t.caseIds) await ownership.refresh(id)
+        await syncTicket(t,store.engine.world())
+      } catch { failed.push(t.id) }
     }
     if (mode==='external') for (const t of Object.values(store.engine.world().tickets)) {
+      if (failed.includes(t.id)) continue
       try { await syncPlanning(t) } catch { failed.push(t.id) }
     }
-    await publishDueGuestProgress(world)
+    if (completeRead) await publishDueGuestProgress(store.engine.world())
     if (failed.length) throw new Error('External ticket synchronization needs retry')
   }
   return { source: mode, appointments, assignee: assigned,

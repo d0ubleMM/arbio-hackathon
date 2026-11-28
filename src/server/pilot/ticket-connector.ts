@@ -10,7 +10,6 @@ export type PilotTicketPatch = Partial<Omit<ExternalTicket, 'dueBy' | 'unitId'>>
     confidence: 'low' | 'medium' | 'high'
     waitingFor: string | null
     responsibleTeam: ExternalTicket['team']
-    responsibleMember: string | null
   }
   appointment?: { offerReceiptId: string } & ({ window: { from: string; to: string } } | { requestAlternatives: true })
 }

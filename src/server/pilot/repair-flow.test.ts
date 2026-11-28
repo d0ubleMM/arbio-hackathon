@@ -7,6 +7,11 @@ import { asId, type TicketId } from '../../core/contracts/ids'
 import { createPilotApp } from './app'
 import { openPilotStore } from './store'
 
+vi.mock('./media-sanitize', async (load) => ({
+  ...await load<typeof import('./media-sanitize')>(),
+  sanitizePilotMedia: vi.fn(async (bytes: Buffer) => bytes),
+}))
+
 vi.mock('./repair-video', async (importOriginal) => {
   const original = await importOriginal<typeof import('./repair-video')>()
   return {

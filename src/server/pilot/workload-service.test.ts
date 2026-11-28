@@ -200,7 +200,7 @@ it('limits planning commands to staff and scopes the meeting-agent credential to
     const revision = s.workloadJournal.revision()
     expect((await send(path, {
       ...body, meetingId: 'additional-minutes', requestId: randomUUID(),
-      changes: [{ kind: 'decide', itemId: task.task.id, decision: 'approve' }],
+      changes: [{ kind: 'decide', expectedRevision: 0, itemId: task.task.id, decision: 'approve' }],
     }, bearer)).status).toBe(400)
     expect(s.workloadJournal.revision()).toBe(revision)
     expect(s.workloadJournal.entries().some(e => e.record.kind === 'decide')).toBe(false)

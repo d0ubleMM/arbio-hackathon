@@ -1,3 +1,4 @@
+import { pilotTicketActor } from './main-ownership'
 import type { CaseId, PlanId, ReservationId } from '../../core/contracts/ids'
 import { isoTime } from '../../core/contracts/ids'
 import type { NewEvent, TicketCreated } from '../../core/contracts/events'
@@ -245,7 +246,7 @@ export function createPilotCases(
               ],
             },
           },
-          { actor: { kind: 'agent', component: 'reconciler' }, payload: entry },
+          { actor: pilotTicketActor, payload: entry },
           message(
             c,
             c.language.startsWith('de')

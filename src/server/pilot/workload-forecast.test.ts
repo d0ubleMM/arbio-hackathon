@@ -241,3 +241,24 @@ it('excludes the earlier completion of a reopened ticket from its own estimate a
   expect(data.jobs[0].similarCases).toBeUndefined()
   expect(data.history.completed).toBe(0)
 })
+
+it('overlapping reservations for the same team delegate or person consume their minutes once',async()=>{
+  const f=fixture()
+  await f.ticket(0)
+  await f.ticket(0)
+  for (const person of [undefined,alice]) {
+    const reservations=[{team:'maintenance' as const,memberId:person,from:when(0),to:when(30)},
+      {team:'maintenance' as const,memberId:person,from:when(15),to:when(60)}]
+    const data=f.forecast(0,{teamCapacity:{maintenance:2},members:people,reservations:[...reservations,...reservations]})
+    expect(data.jobs.map(j=>j.earliestStart).sort()).toEqual([when(0),when(60)])
+  }
+})
+
+it('counts arrivals and completed work on the building calendar day for teams and named workers',async()=>{
+  const f=fixture()
+  await f.completed(810,45,alice) // 21:30 UTC arrival; 23:15 UTC completion, next day in Berlin.
+  const history=f.forecast(1020,{members:people,timezoneFor:()=> 'Europe/Berlin'}).history
+  expect(history.byDay).toEqual([{date:'2026-11-30',arrived:1,completed:0},{date:'2026-12-01',arrived:0,completed:1}])
+  expect(history.byMemberDay.find(d=>d.id===alice && d.completed===1)?.date).toBe('2026-12-01')
+  expect(history.byTeamDay.find(d=>d.completed===1)?.date).toBe('2026-12-01')
+})

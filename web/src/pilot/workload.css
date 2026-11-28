@@ -412,14 +412,16 @@
   cursor: pointer;
   font-weight: 600;
 }
-.pl-work-form .pl-work-minutes label {
+.pl-work-form .pl-work-minutes label,
+.pl-work-form label.pl-work-check {
   display: flex;
   align-items: center;
   gap: 8px;
   font-weight: 400;
   font-size: 14px;
 }
-.pl-work-form .pl-work-minutes input[type='checkbox'] {
+.pl-work-form .pl-work-minutes input[type='checkbox'],
+.pl-work-check input[type='checkbox'] {
   width: 16px;
   height: 16px;
   min-height: 16px;

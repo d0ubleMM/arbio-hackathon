@@ -1,3 +1,4 @@
+import { mainCaseFor } from './main-ownership'
 import { z } from 'zod'
 import type { Team } from '../../core/contracts/common'
 import type { Actor, EventEnvelope, NewEvent } from '../../core/contracts/events'
@@ -193,7 +194,7 @@ export function createWorkloadService(
     }
     const planningChangedAt: Partial<Record<Team,string>> = {}
     for (const change of operations.audit) {
-      if (!['assign','task','complete','incident'].includes(change.action)) continue
+      if (!['assign','task','complete','supersede','revise','incident'].includes(change.action)) continue
       for (const team of [change.team,change.fromTeam]) {
         if (team && (!planningChangedAt[team] || change.at > planningChangedAt[team]!)) planningChangedAt[team]=change.at
       }
@@ -209,7 +210,7 @@ export function createWorkloadService(
       ownerOverrides,
       members: staffMembers,
       reservations: operations.meetings.flatMap((m) =>
-        m.endedAt
+        m.reserveCapacity && m.endedAt
           ? m.participants.map((p) => ({
               team: p.team,
               memberId: p.memberId,
@@ -272,7 +273,7 @@ export function createWorkloadService(
         if (!job || job.mergedInto || !job.externalId) continue
         for (const caseId of job.caseIds) {
           const c = world.cases[caseId]
-          if (!c || c.status === 'resolved') continue
+          if (!c || c.status === 'resolved' || mainCaseFor(c)) continue
           handToHuman(events, c, job)
           const announced=c.facts[announcedKey(job.id)]?.value
           const previous=typeof announced==='string'?announced:undefined
@@ -282,7 +283,6 @@ export function createWorkloadService(
             blocked: row.blocked,
             confidence: row.confidence,
             team: row.team,
-            memberId: row.memberId,
           })
           if (c.facts[estimateKey(job.id)]?.value !== current)
             events.push(assertion(store, c.id, agent, estimateKey(job.id), current))

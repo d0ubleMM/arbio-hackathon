@@ -68,9 +68,12 @@ export interface Job {
   eta?: string
 }
 export interface Desk {
+  staffActor?: string
+  shareOrigin?: string
   source?: string
   reservations: { id: string; unitLabel: string; buildingLabel: string }[]
   cases: {
+    mainCaseId?: string
     id: string
     headline: string
     unitLabel: string
@@ -80,6 +83,8 @@ export interface Desk {
   }[]
 }
 export interface StaffCase {
+  mainCaseId?: string
+  shareOrigin?: string
   appointments?: Appointment[]
   entryConsents?: EntryConsent[]
   headline: string
@@ -92,6 +97,7 @@ export interface StaffCase {
   questions: { id: string; text: string }[]
 }
 export interface GuestCase {
+  handedToMain?: boolean
   appointments?: Appointment[]
   entryConsents?: EntryConsent[]
   language: string
@@ -201,6 +207,10 @@ export function useAction() {
 }
 
 export function errorMessage(error: unknown, t: Text) {
+  if (error instanceof HttpError && error.code === 'main_case_open')
+    return t('Für diese Buchung ist bereits ein Fall im Hauptsystem offen. Öffne ihn im Team-Posteingang.', 'This reservation already has an open case in the main service. Open it in the team inbox.')
+  if (error instanceof HttpError && error.code === 'main_ownership_unavailable')
+    return t('Der Team-Posteingang ist gerade nicht erreichbar. Versuche die Fallerstellung erneut.', 'The team inbox is currently unavailable. Please try opening the case again.')
   const code = error instanceof HttpError ? error.status : 0
   if (code === 401)
     return t(
@@ -297,9 +307,17 @@ export function displayEta(value: string, t: Text) {
   )
 }
 
-export function privateLink(raw: string, prefix: '/g/' | '/t/') {
+export function sessionLabel(actor: string | undefined, t: Text) {
+  return actor?.startsWith('session-') ? t('Teamsitzung', 'Staff session') + ' ' + actor.slice(8, 16) : undefined
+}
+
+/** The trusted share origin is supplied by the authenticated desk or case view. */
+export function privateLink(raw: string, prefix: '/g/' | '/t/', shareOrigin?: string) {
   const link = new URL(raw, location.href)
-  const validPath = link.pathname.startsWith(prefix) || (prefix === '/g/' && link.pathname.startsWith('/pilot/g/'))
-  if (link.origin !== location.origin || !validPath) throw new Error('Invalid link')
+  const allowedOrigin = link.origin === location.origin || link.origin === shareOrigin
+  const secure = link.protocol === 'https:' || (link.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(link.hostname))
+  const path = prefix === '/t/' ? /^\/t\/[A-Za-z0-9_-]+$/ : /^\/(?:pilot\/)?g\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/
+  if (!allowedOrigin || !secure || !path.test(link.pathname) || link.username || link.password || link.hash || link.search)
+    throw new Error('Invalid private link')
   return link.href
 }

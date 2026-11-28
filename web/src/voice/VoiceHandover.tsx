@@ -15,12 +15,16 @@ interface CallView {
   iceServers?: RTCIceServer[]
   phase: Phase
   callId?: string
+  ownerId?: string
+  mayJoin?: boolean
+  ownsCall?: boolean
   context?: string[]
   tasks?: { taskId: string; title: string; owner: string; status: string }[]
   questions?: { id: string; question: string; instruction: string }[]
   copilot?: { situation: string[]; suggestion?: string; tip?: string; sources: { label: string; value: string }[]; listening: boolean }
   proposal?: {
     callId: string; revision: string; status: 'review' | 'approved' | 'declined'; speechAvailable?: boolean
+    reviewerId?: string; mayDecide?: boolean; mayClaim?: boolean
     steps: { kind: 'task' | 'clarify'; team?: string; title: string; evidence: string }[]
   }
 }
@@ -28,6 +32,7 @@ interface Turn { key: string; body: string | Blob; callId?: string; questionId?:
 
 const strings = {
   de: {
+    staffSession: 'Teamsitzung', claimReview: 'Prüfung übernehmen', reviewElsewhere: 'Eine andere Teamsitzung prüft diesen Vorschlag.',
     guestTitle: 'Gästeservice', staffTitle: 'Servicegespräch', noCall: 'Derzeit ist kein Teamgespräch aktiv.', postCall: 'Das Gespräch ist beendet.', approveQuestion: 'Soll ich diese Schritte jetzt übernehmen?', assistant: 'Du sprichst mit dem Assistenten.', waiting: 'Das Team wurde angefragt.',
     staff: 'Eine Person aus dem Team hat übernommen.', join: 'Anruf übernehmen', handback: 'Gespräch beenden und Vorschlag prüfen',
     mic: 'Mikrofon einschalten', stop: 'Mikrofon ausschalten', opening: 'Mikrofon wird geöffnet …',
@@ -49,6 +54,7 @@ const strings = {
     maintenance: 'Haustechnik', cleaning: 'Reinigung', local_ops: 'Team vor Ort', guest_comms: 'Gästeservice', finance: 'Finanzen',
   },
   en: {
+    staffSession: 'Staff session', claimReview: 'Take over review', reviewElsewhere: 'Another staff session is reviewing this proposal.',
     guestTitle: 'Guest service', staffTitle: 'Service call', noCall: 'There is no active team call.', postCall: 'The call has ended.', approveQuestion: 'Should I carry out these steps now?', assistant: 'You are speaking with the assistant.', waiting: 'The team has been asked to join.',
     staff: 'A team member has taken over.', join: 'Take this call', handback: 'End call and review follow-up',
     mic: 'Turn microphone on', stop: 'Turn microphone off', opening: 'Opening microphone …',
@@ -219,7 +225,7 @@ function CallControls({ base, role, language, onPhaseChange }: {
     } else await micStopping.current
   }
 
-  const maySpeak = role === 'guest' || (view?.phase === 'staff' && !!joined && joined === view.callId)
+  const maySpeak = role === 'guest' || (view?.phase === 'staff' && view.ownsCall !== false && !!joined && joined === view.callId)
   const callId = view?.callId
   // The guest's offer starts when a human is requested, using the microphone they already enabled.
   const enterRoom = !!callId && (role === 'guest' ? view?.phase !== 'assistant' : maySpeak)
@@ -299,17 +305,17 @@ function CallControls({ base, role, language, onPhaseChange }: {
     }
   }, [base, role, callId, enterRoom, stream, peerAttempt])
 
-  async function command(which: 'join' | 'return') {
-    if (!callId || busyRef.current) return
+  async function command(which: 'join' | 'return', expected = callId) {
+    if (!expected || busyRef.current) return
     busyRef.current = true; setBusy(true); setCommandError(false)
     try {
       if (which === 'return') {
         await stopMic()
         if (!await drain()) return
       }
-      const response = await request('/' + which, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ callId }) })
+      const response = await request('/' + which, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ callId: expected }) })
       await applyResponse(response)
-      if (active.current) setJoined(which === 'join' ? callId : undefined)
+      if (active.current) setJoined(which === 'join' ? expected : undefined)
     } catch {
       if (active.current) setCommandError(true)
       await refresh()
@@ -347,10 +353,12 @@ function CallControls({ base, role, language, onPhaseChange }: {
 
   function label(value: string) { return t[value as keyof typeof t] ?? value }
   const title = role === 'staff' ? t.staffTitle : t.guestTitle
+  const responsible = view?.ownerId ?? (view?.proposal?.status === 'review' ? view.proposal.reviewerId : undefined)
+  const staffSession = role === 'staff' && responsible?.startsWith('session-') ? t.staffSession + ' ' + responsible.slice(8, 16) : undefined
   const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && t[view.phase]
   return <section className="voice-handover" aria-label={title}>
     <h2>{title}</h2>
-    {status && <p role="status">{status}</p>}
+    {status && <p role="status">{status}{staffSession && <small title={responsible}> · {staffSession}</small>}</p>}
     {statusError && <p role="alert">{t.getFailed} <button type="button" onClick={() => void refresh()}>{t.retry}</button></p>}
     {commandError && <p role="alert">{t.updateFailed}</p>}
     {role === 'staff' && view?.proposal && <section className="call-work-plan" aria-label={t.proposal}>
@@ -359,7 +367,11 @@ function CallControls({ base, role, language, onPhaseChange }: {
         <strong>{step.title}</strong> · {step.kind === 'task' ? t.task : t.clarification}{step.team && ' · ' + label(step.team)}
         {step.evidence && <p>{t.evidence} · <q>{step.evidence}</q></p>}
       </li>)}</ol> : <p>{t.emptyPlan}</p>}
-      {view.proposal.status === 'review' ? <>
+      {view.proposal.status === 'review' && view.proposal.mayDecide === false ? (
+        view.proposal.mayClaim
+          ? <button type="button" disabled={busy} onClick={() => void command('join', view.proposal?.callId)}>{t.claimReview}</button>
+          : <p role="status">{t.reviewElsewhere}</p>
+      ) : view.proposal.status === 'review' ? <>
         {view.phase === 'assistant' && view.proposal.speechAvailable && !stream && !opening && <ProposalAudio
           base={base} revision={view.proposal.revision} label={t.hearProposal} />}
         {view.proposal.steps.length > 0 && <p><strong>{t.approveQuestion}</strong></p>}
@@ -377,7 +389,7 @@ function CallControls({ base, role, language, onPhaseChange }: {
         <div key={i}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl></details>}
     </aside>}
     {role === 'staff' && !!view?.context?.length && <details open={view.phase === 'waiting'}><summary>{t.review}</summary><ul>{view.context.map((line, i) => <li key={i}>{line}</li>)}</ul></details>}
-    {role === 'staff' && callId && !maySpeak && <button type="button" disabled={busy} onClick={() => void command('join')}>{t.join}</button>}
+    {role === 'staff' && callId && view?.mayJoin !== false && !maySpeak && <button type="button" disabled={busy} onClick={() => void command('join')}>{t.join}</button>}
     {maySpeak && view && <>
       <p>{stream ? t.listening : t.hint}</p>
       {stream || opening
@@ -396,7 +408,7 @@ function CallControls({ base, role, language, onPhaseChange }: {
     {role === 'staff' && !!view?.tasks?.length && <section><h3>{t.tasks}</h3><ul>
       {view.tasks.map(task => <li key={task.taskId}>{task.title} · {label(task.owner)} · {label(task.status)}</li>)}
     </ul></section>}
-    {role === 'staff' && !!view?.questions?.length && <section><h3>{t.prompts}</h3>
+    {role === 'staff' && (!view?.callId || maySpeak) && !!view?.questions?.length && <section><h3>{t.prompts}</h3>
       {view.questions.map(q => <form key={q.id} onSubmit={e => sendText(e, q.id)}>
         <p>{q.question}</p><blockquote>{q.instruction}</blockquote>
         <label>{t.answer}<input maxLength={2000} value={answers[q.id] ?? ''} onChange={e => setAnswers(old => ({ ...old, [q.id]: e.target.value }))} /></label>

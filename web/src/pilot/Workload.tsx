@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import './workload.css'
 import { Feedback, Loading } from './Common'
-import { HttpError, displayEta, post, useAction, usePoll, word, type Text } from './api'
+import { HttpError, displayEta, post, sessionLabel, useAction, usePoll, word, type Text } from './api'
 import { ConversationHandoffs, WorkHandoffPanel, nextHandoff, nextLabel } from './WorkHandoff'
 import { WorkActivity } from './WorkActivity'
 import { WorkloadAction } from './WorkloadActions'
@@ -15,6 +15,7 @@ import {
   operationsUrl,
   ownerLabel,
   taskTitle,
+  taskStatus,
   workOrderLabel,
   type Meeting,
   type Owner,
@@ -110,7 +111,7 @@ function itemsFor(data: WorkData, t: Text) {
       })
   return items
 }
-function MeetingList({ data, t }: { data: WorkData; t: Text }) {
+function MeetingList({ data, t, edit }: { data: WorkData; t: Text; edit: (m: Meeting) => void }) {
   return (
     <section className="pl-work-capacity">
       <div className="pl-work-section-head">
@@ -123,6 +124,9 @@ function MeetingList({ data, t }: { data: WorkData; t: Text }) {
             <article className="pl-work-meeting" key={meeting.id}>
               <div>
                 <h3>{displayEta(meeting.startedAt, t)}</h3>
+                <button className="pl-text-button" onClick={() => edit(meeting)}>{t('Korrigieren', 'Correct meeting')}</button>
+                {meeting.revision > 1 && <p className="pl-muted">{t('Korrigiert', 'Corrected')} · {t('Version', 'Version')} {meeting.revision}{meeting.importedBy && ' · ' + (sessionLabel(meeting.importedBy, t) ?? meeting.importedBy)}</p>}
+                {meeting.reserveCapacity && <p>{t('Zeit in der Einsatzplanung reserviert', 'Time reserved in the work schedule')}</p>}
                 <p className="pl-muted">
                   {meeting.participants.map((p) => ownerLabel(p, data, t)).join(' · ')}
                 </p>
@@ -141,7 +145,7 @@ function MeetingList({ data, t }: { data: WorkData; t: Text }) {
                     .map((task) => (
                       <li key={task.id}>
                         <strong>{taskTitle(task, t)}</strong> · {ownerLabel(task, data, t)} ·{' '}
-                        {task.status === 'completed' ? t('Erledigt', 'Completed') : t('Offen', 'Open')}
+                        {taskStatus(task.status, t)}
                       </li>
                     ))}
                 </ul>
@@ -165,11 +169,12 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
   const [selectedId, select] = useState('')
   const [initialCase] = useState(() => new URLSearchParams(location.search).get('case') ?? '')
   const [form, setForm] = useState<ActionForm>()
+  const [editMeeting, setEditMeeting] = useState<Meeting>()
   const [formItem, setFormItem] = useState<WorkItem>()
   const [recommendation, setRecommendation] = useState<{ team: string; itemId: string }>()
   const detail = useRef<HTMLElement>(null)
   const [term, setTerm] = useState('')
-  const [success, setSuccess] = useState<'change' | 'meeting' | 'complete'>()
+  const [success, setSuccess] = useState<'change' | 'meeting' | 'correction' | 'complete'>()
   const complete = useAction(),
     key = useRef<{ itemId: string; id: string } | undefined>(undefined)
   const data = state.data
@@ -184,7 +189,8 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
     visible.find((i) => i.id === selectedId) ??
     visible.find((i) => i.caseIds.includes(initialCase)) ??
     visible[0]
-  function open(mode: ActionForm) {
+  function open(mode: ActionForm, meeting?: Meeting) {
+    setEditMeeting(meeting)
     setFormItem(mode === 'meeting' ? undefined : item)
     setSuccess(undefined)
     setRecommendation(undefined)
@@ -269,14 +275,14 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
                 ? t('Aufgabe abgeschlossen.', 'Action completed.')
                 : success === 'meeting'
                   ? t('Besprechung importiert.', 'Meeting imported.')
-                  : t('Änderung gespeichert.', 'Change saved.')}
+                  : success === 'correction' ? t('Besprechung korrigiert.', 'Meeting corrected.') : t('Änderung gespeichert.', 'Change saved.')}
             </p>
           )}
           <Feedback error={complete.error} t={t} />
           {tab === 'capacity' ? (
             <CapacityOverview forecast={data} t={t} />
           ) : tab === 'meetings' ? (
-            <MeetingList data={data} t={t} />
+            <MeetingList data={data} t={t} edit={(m) => open('meeting', m)} />
           ) : (
             <div className="pl-work-split">
               <section className="pl-work-queue">
@@ -445,8 +451,8 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
                                 {task.dueAt && ' · ' + displayEta(task.dueAt, t)}
                               </small>
                             </div>
-                            {task.status === 'completed' ? (
-                              <small>{t('Erledigt', 'Completed')}</small>
+                            {task.status !== 'open' ? (
+                              <small>{taskStatus(task.status, t)}</small>
                             ) : (
                               <button
                                 className="pl-text-button"
@@ -470,7 +476,7 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
                             <div>
                               <strong>{labelText(t, decisionNames[decision.decision])}</strong>
                               <small>
-                                {ownerLabel(decision, data, t)} · {decision.by}
+                                {ownerLabel(decision, data, t)} · {sessionLabel(decision.by, t) ?? decision.by}
                               </small>
                             </div>
                             <time>{displayEta(decision.at, t)}</time>
@@ -497,7 +503,8 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
           )}
           {form && (
             <WorkloadAction
-              key={form + (formItem?.id ?? '')}
+              key={form + (editMeeting?.id ?? formItem?.id ?? '')}
+              meeting={editMeeting}
               mode={form}
               t={t}
               data={data}
@@ -505,9 +512,9 @@ export function Workload({ t, login }: { t: Text; login: () => void }) {
               owner={recommendation ? { team: recommendation.team } : formItem?.owner}
               jobs={formItem?.jobs}
               caseId={formItem?.caseIds.length === 1 ? formItem.caseIds[0] : undefined}
-              close={() => setForm(undefined)}
+              close={() => { setForm(undefined); void state.refresh() }}
               done={() => {
-                setSuccess(form === 'meeting' ? 'meeting' : 'change')
+                setSuccess(form === 'meeting' ? (editMeeting ? 'correction' : 'meeting') : 'change')
                 if (form === 'meeting') setTab('meetings')
                 setForm(undefined)
                 void state.refresh()

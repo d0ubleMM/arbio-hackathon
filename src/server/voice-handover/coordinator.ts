@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Engine } from '../../core/contracts/api'
 import type { Team } from '../../core/contracts/common'
-import type { EventEnvelope, NewEvent, QuestionAsked, TicketCreated } from '../../core/contracts/events'
+import type { Actor, EventEnvelope, NewEvent, QuestionAsked, TicketCreated } from '../../core/contracts/events'
 import { asId, isoTime, type CaseId, type Clock, type IdGenerator, type MessageId, type QuestionId, type StaffId } from '../../core/contracts/ids'
 import type { Directory } from '../../core/contracts/reference'
 import type { RedactedText, Redactor } from '../../core/contracts/security'
@@ -12,11 +12,15 @@ import { classifyGuestTurn, interpretStaffSteps, type CallTaskKind } from './int
 import { projectCallFollowUpFromEngine, type CallConversationEvent, type CallWorkBinding } from './tasks'
 
 type Dependencies = {
+  ticketActor?: Actor
   engine: Pick<Engine, 'world' | 'submit' | 'eventsOfCase'>
   directory: Pick<Directory, 'nextCheckIn' | 'getReservation' | 'getUnit'>
   ids: IdGenerator
   clock: Clock
   redactor: Redactor
+  hasActiveStaffSession?: (who: StaffId) => boolean
+  callPresence?: { present(id: CaseId, callId: string, who: StaffId): boolean; heartbeat(id: CaseId, callId: string, who: StaffId): void }
+  submitStaffCall?: (id: CaseId, lastSeq: number, events: NewEvent[], claiming?: { callId: string; from: StaffId }) => Promise<unknown>
 }
 
 export class CallConflict extends Error {}
@@ -84,6 +88,10 @@ export function createVoiceHandover(deps: Dependencies) {
     return { c, world, ledger, ...callLifecycle(ledger), redact: deps.redactor.forReservation(c.reservationId) }
   }
 
+  function staffWrite(id: CaseId, ledger: EventEnvelope[], events: NewEvent[], claiming?: { callId: string; from: StaffId }) {
+    return deps.submitStaffCall ? deps.submitStaffCall(id, ledger.at(-1)?.seq ?? 0, events, claiming) : engine.submit(events)
+  }
+
   function actions(c: CaseState, steps: ProposedStep[], callId: string, ledger: EventEnvelope[]) {
     const lang = language(c)
     const redact = deps.redactor.forReservation(c.reservationId)
@@ -125,13 +133,15 @@ export function createVoiceHandover(deps: Dependencies) {
         derivedFrom: { playbookId: followUp, playbookVersion: 1, workRuleId: kind + '/' + utterance },
         dedupeKey: key,
       }
-      events.push({ actor: agent, payload: ticket })
+      events.push({ actor: deps.ticketActor ?? agent, payload: ticket })
     }
     return events
   }
 
-  function view(id: CaseId, audience: 'guest' | 'staff') {
-    const { c, world, ledger, phase, callId, redact } = current(id)
+  const unavailable = (id: CaseId, callId: string, who: StaffId) =>
+    deps.hasActiveStaffSession?.(who) === false || deps.callPresence?.present(id, callId, who) === false
+  function view(id: CaseId, audience: 'guest' | 'staff', staffId?: StaffId) {
+    const { c, world, ledger, phase, callId, owner, redact } = current(id)
     if (audience === 'guest') return { phase, callId }
     const callEvents: CallConversationEvent[] = []
     const bindings: CallWorkBinding[] = []
@@ -156,22 +166,41 @@ export function createVoiceHandover(deps: Dependencies) {
       q.status === 'open' && q.bundleKey.startsWith('voice/')).map(q => ({ id: q.id, question: q.text, instruction: q.why }))
     const last = latestReview(ledger)
     const lang = language(c)
+    if (staffId) {
+      if (callId && owner === staffId) deps.callPresence?.heartbeat(id, callId, staffId)
+      else if (!callId && last?.status === 'review' && last.staffId === staffId)
+        deps.callPresence?.heartbeat(id, last.callId, staffId)
+    }
     const proposal = last && (!callId || last.callId === callId) ? {
       callId: last.callId, revision: last.revision, status: last.status,
+      reviewerId: last.staffId, mayDecide: last.staffId === staffId,
+      mayClaim: last.staffId !== staffId && last.status === 'review' && unavailable(id, last.callId, last.staffId),
       steps: last.steps.map(({ evidence, action }) => action.kind === 'task'
         ? { kind: 'task', team: teams[action.task],
           title: action.task === 'guest_update' ? labels[lang][action.task] + ' · ' + guestUpdateText(last.steps, lang === 'de') : labels[lang][action.task], evidence }
         : { kind: 'clarify', title: prompts[lang][action.reason], evidence }),
     } : undefined
-    return { phase, callId, context: context(c, redact), tasks: report.tasks, questions, proposal,
+    return { phase, callId, ownerId: owner, mayJoin: phase === 'waiting' || (phase === 'staff' && !!owner && (owner === staffId || !!callId && unavailable(id, callId, owner))),
+      ownsCall: phase === 'staff' && !!owner && owner === staffId, context: context(c, redact), tasks: report.tasks, questions, proposal,
       copilot: buildLiveCopilot(c, ledger, deps.directory, redact, phase, { world, eventsOfCase: id => engine.eventsOfCase(id) }) }
   }
 
   return { view,
     join: (id: CaseId, staffId: StaffId, expected: string) => serial(id, async () => {
       const s = current(id)
-      if (s.callId !== expected || s.phase === 'assistant' || (s.owner && s.owner !== staffId)) throw new CallConflict()
-      if (s.phase === 'waiting') await engine.submit([{ actor: { kind: 'staff', staffId }, payload: { type: 'case.taken_over', caseId: id, staffId } }])
+      if (!s.callId) {
+        const review = latestReview(s.ledger)
+        if (!review || review.callId !== expected || review.status !== 'review') throw new CallConflict()
+        if (review.staffId === staffId) return
+        if (!unavailable(id, expected, review.staffId)) throw new CallConflict()
+        const revision = createHash('sha256').update(JSON.stringify([review.revision, staffId])).digest('hex')
+        await staffWrite(id, s.ledger, [reviewRecord(id, { ...review, staffId, revision }, 'review', isoTime(clock.now()))],
+          { callId: expected, from: review.staffId })
+        return
+      }
+      if (s.callId !== expected || (s.owner && s.owner !== staffId && !unavailable(id, expected, s.owner))) throw new CallConflict()
+      if (s.owner !== staffId) await staffWrite(id, s.ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'case.taken_over', caseId: id, staffId } }],
+        s.owner ? {callId:expected, from:s.owner} : undefined)
     }),
     handback: (id: CaseId, staffId: StaffId, expected: string) => serial(id, async () => {
       const s = current(id)
@@ -179,7 +208,7 @@ export function createVoiceHandover(deps: Dependencies) {
       if (prior?.callId === expected && prior.staffId === staffId && !s.callId) return
       if (s.owner !== staffId || s.callId !== expected) throw new CallConflict()
       const review = draftCall(s.ledger, expected, staffId, s.redact)
-      await engine.submit([reviewRecord(id, review, 'review', isoTime(clock.now()))])
+      await staffWrite(id, s.ledger, [reviewRecord(id, review, 'review', isoTime(clock.now()))])
     }),
     decide: (id: CaseId, staffId: StaffId, expected: string, revision: string, choice: 'approved' | 'declined') => serial(id, async () => {
       const s = current(id)
@@ -187,7 +216,7 @@ export function createVoiceHandover(deps: Dependencies) {
       if (!review || s.callId || review.staffId !== staffId || review.callId !== expected || review.revision !== revision) throw new CallConflict()
       if (review.status === choice) return
       if (review.status !== 'review' || (choice === 'approved' && !review.steps.length)) throw new CallConflict()
-      await engine.submit([reviewRecord(id, review, choice, isoTime(clock.now())),
+      await staffWrite(id, s.ledger, [reviewRecord(id, review, choice, isoTime(clock.now())),
         ...(choice === 'approved' ? actions(s.c, review.steps, expected, s.ledger) : []),
         { actor: { kind: 'staff', staffId }, payload: { type: 'case.returned_to_agent', caseId: id, staffId } }])
     }),
@@ -199,7 +228,7 @@ export function createVoiceHandover(deps: Dependencies) {
       const messageId = asId<MessageId>('call-' + digest([id, staffId ?? 'guest', input.key].join('/')))
       if (ledger.some(e => 'messageId' in e.payload && e.payload.messageId === messageId)) return
       if (input.questionId) {
-        if (!staffId) throw new CallConflict()
+        if (!staffId || (callId && (owner !== staffId || input.callId !== callId))) throw new CallConflict()
         const question = engine.world().questions[input.questionId]
         if (!question || !question.caseIds.includes(id) || !question.bundleKey.startsWith('voice/')) throw new CallConflict()
         if (question.status === 'answered' && question.answer?.answerText === text) return
@@ -208,14 +237,14 @@ export function createVoiceHandover(deps: Dependencies) {
           proposalStep('answer/' + question.id, step.excerpt, step.interpretation))
         // A second vague reply cannot consume the open question or authorize the restricted action.
         if (!steps.length || steps.some(x => x.action.kind !== 'task')) throw new CallConflict()
-        await engine.submit([{ actor: { kind: 'staff', staffId }, payload: { type: 'question.answered', questionId: question.id,
+        await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'question.answered', questionId: question.id,
           staffId, via: 'voice', answerText: text, understoodAs: text, store: { as: 'none', scope: { level: 'case' } } } },
           ...actions(c, steps, question.bundleKey, ledger)])
         return
       }
       if (input.callId !== callId || (staffId && (phase !== 'staff' || owner !== staffId))) throw new CallConflict()
       if (staffId) {
-        await engine.submit([{ actor: { kind: 'staff', staffId }, payload: { type: 'staff.message_sent', caseId: id, staffId, messageId, text } }])
+        await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'staff.message_sent', caseId: id, staffId, messageId, text } }])
       } else {
         const actor = { kind: 'guest', reservationId: c.reservationId } as const
         const events: NewEvent[] = [{ actor, payload: { type: 'guest.message_received', caseId: id, messageId, text, via: 'voice', mediaIds: [] } }]

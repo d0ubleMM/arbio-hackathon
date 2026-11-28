@@ -16,6 +16,9 @@ import type { NewEvent } from '../../core/contracts/events'
 import { opened, questionAsked, ticketCreated } from '../../core/state/fixtures'
 import { openPilotStore, type PilotStore } from './store'
 import { createWorkloadOperations } from './workload-operations'
+import { createDirectory } from '../directory'
+import { loadPilotReference } from './reference'
+import { createWorkloadService } from './workload-service'
 
 const cleanups: (() => void)[] = []
 afterEach(() => {
@@ -126,13 +129,13 @@ test('creates and reassigns a real linked task, records decisions and retains au
   expect(store.workloadJournal.revision()).toBe(1)
   await expect(ops.apply(manager, { ...create, team: 'cleaning' })).rejects.toMatchObject({ status: 409 })
   await expect(
-    ops.apply(manager, { kind: 'assign', requestId: 'invalid', itemId, memberId: 'member_1', team: 'finance' })
+    ops.apply(manager, { kind: 'assign', expectedRevision: 0, requestId: 'invalid', itemId, memberId: 'member_1', team: 'finance' })
   ).rejects.toMatchObject({ status: 400 })
   await expect(
-    ops.apply(manager, { kind: 'assign', requestId: 'invalid', itemId, memberId: 'AI', team: 'finance' })
+    ops.apply(manager, { kind: 'assign', expectedRevision: 0, requestId: 'invalid', itemId, memberId: 'AI', team: 'finance' })
   ).rejects.toMatchObject({ status: 400 })
-  await ops.apply(reviewer, { kind: 'assign', requestId: 'r2', itemId, team: 'central_ops', memberId: 'member_2' })
-  await ops.apply(manager, { kind: 'decide', requestId: 'r3', itemId, decision: 'defer' })
+  await ops.apply(reviewer, { kind: 'assign', expectedRevision: 0, requestId: 'r2', itemId, team: 'central_ops', memberId: 'member_2' })
+  await ops.apply(manager, { kind: 'decide', expectedRevision: ops.view().itemRevisions[itemId], requestId: 'r3', itemId, decision: 'defer' })
   const v = await ops.apply(reviewer, { kind: 'complete', requestId: 'r4', itemId })
   expect(v.tasks[0]).toMatchObject({ status: 'completed', team: 'central_ops', memberId: 'member_2' })
   expect(v.decisions[0]).toMatchObject({ decision: 'defer', by: manager, team: 'central_ops' })
@@ -142,7 +145,7 @@ test('creates and reassigns a real linked task, records decisions and retains au
     ['assign', reviewer],
     ['task', manager],
   ])
-  await expect(ops.apply(manager, { kind: 'assign', requestId: 'r5', itemId, team: 'finance' })).rejects.toMatchObject({
+  await expect(ops.apply(manager, { kind: 'assign', expectedRevision: 0, requestId: 'r5', itemId, team: 'finance' })).rejects.toMatchObject({
     status: 409,
   })
 })
@@ -166,8 +169,8 @@ test('replays a structured meeting atomically and stores only known participants
     transcript: 'Private Person lives on Private Street. Phone 555-8122. Do not schedule cleaning.',
     actions: [{ taskKind: 'inspect_hot_water', team: 'maintenance', ticketId }],
     changes: [
-      { kind: 'assign', itemId: ticketId, team: 'local_ops', memberId: 'member_1' },
-      { kind: 'decide', itemId: ticketId, decision: 'approve' },
+      { kind: 'assign', expectedRevision: 0, itemId: ticketId, team: 'local_ops', memberId: 'member_1' },
+      { kind: 'decide', expectedRevision: 0, itemId: ticketId, decision: 'approve' },
     ],
   }
   const v = await ops.apply(manager, input)
@@ -191,7 +194,7 @@ test('replays a structured meeting atomically and stores only known participants
       ...input,
       meetingId: 'invalid',
       requestId: 'invalid',
-      changes: [{ kind: 'assign', itemId: 'unknown', team: 'cleaning' }],
+      changes: [{ kind: 'assign', expectedRevision: 0, itemId: 'unknown', team: 'cleaning' }],
     })
   ).rejects.toMatchObject({ status: 404 })
   expect(store.workloadJournal.revision()).toBe(revision)
@@ -295,14 +298,14 @@ test('reads shared incidents, real staff decisions and handovers with no workloa
   expect(store.workloadJournal.revision()).toBe(0)
   expect(v.incidents[0]).toMatchObject({ source: 'shared_engine', team: 'maintenance', caseIds: [a.id, b.id] })
   expect(v.audit.some((a) => a.action === 'case.taken_over' && a.by === manager)).toBe(true)
-  await ops.apply(manager, { kind: 'decide', requestId: 'q', itemId: q, decision: 'reject' })
+  await ops.apply(manager, { kind: 'decide', expectedRevision: 0, requestId: 'q', itemId: q, decision: 'reject' })
   expect(store.engine.world().questions[q].status).toBe('answered')
 })
 
 test('suggests the historically responsible team from a verified comparable result and requires acceptance', async () => {
   const { store, ops } = fixture()
   const previous = await report(store, 1, { ticket: true })
-  await ops.apply(manager, { kind: 'assign', itemId: previous.ticketId, team: 'local_ops', requestId: 'actual' })
+  await ops.apply(manager, { kind: 'assign', expectedRevision: 0, itemId: previous.ticketId, team: 'local_ops', requestId: 'actual' })
   await store.engine.submit([
     { actor: staff, payload: { type: 'ticket.closed', ticketId: previous.ticketId, reason: 'staff_closed' } },
   ])
@@ -320,7 +323,7 @@ test('suggests the historically responsible team from a verified comparable resu
   ])
   expect(v.assignments.some((a) => a.itemId === current.ticketId || a.itemId === other.ticketId)).toBe(false)
   expect(
-    (await ops.apply(reviewer, { kind: 'assign', itemId: current.ticketId, team: 'local_ops', requestId: 'accept' }))
+    (await ops.apply(reviewer, { kind: 'assign', expectedRevision: 0, itemId: current.ticketId, team: 'local_ops', requestId: 'accept' }))
       .ownerSuggestions
   ).toEqual([])
 })
@@ -388,7 +391,7 @@ test('a balanced history produces no preference between teams', async () => {
     [2, 'local_ops'],
   ] as const) {
     const { ticketId } = await report(store, n, { ticket: true })
-    await ops.apply(manager, { kind: 'assign', requestId: 'vote-' + n, itemId: ticketId, team })
+    await ops.apply(manager, { kind: 'assign', expectedRevision: 0, requestId: 'vote-' + n, itemId: ticketId, team })
     await store.engine.submit([
       { actor: staff, payload: { type: 'ticket.closed', ticketId, reason: 'guest_confirmed' } },
     ])
@@ -403,9 +406,12 @@ test('orders overlapping incident and ticket owners by the last applied change, 
   const b = await report(store, 2, { ticket: true, access: true })
   await report(store, 3, { ticket: true, access: true })
   const [incident] = (await ops.syncIncidents()).incidents
-  const assign = (itemId: string, team: string, requestId: string) => ops.apply(manager, { kind: 'assign', itemId, team, requestId })
+  const assign = (itemId: string, team: string, requestId: string) => ops.apply(manager, { kind: 'assign', expectedRevision: ops.view().itemRevisions[itemId] ?? 0, itemId, team, requestId })
   await assign(incident.id, 'central_ops', 'first')
+  await expect(ops.apply(reviewer,{kind:'assign',itemId:a.ticketId,requestId:'stale-ticket',team:'cleaning',expectedRevision:0})).rejects.toMatchObject({status:409})
+  const groupRevision = ops.view().itemRevisions[incident.id]
   await assign(a.ticketId, 'cleaning', 'second')
+  await expect(ops.apply(reviewer,{kind:'decide',itemId:incident.id,requestId:'stale-group',decision:'defer',expectedRevision:groupRevision})).rejects.toMatchObject({status:409})
   const third = await assign(incident.id, 'finance', 'third')
   expect(third.assignments.map((a) => a.itemId)).toEqual([a.ticketId, incident.id])
   expect(third.ticketAssignments.map((a) => a.team)).toEqual(['finance', 'finance', 'finance'])
@@ -436,7 +442,7 @@ test('respects confirmed workers, records the actual previous owner, and rejects
   await report(store, 3, { ticket: true, access: true })
   const [incident] = (await ops.syncIncidents()).incidents
   const assign = (itemId: string, team: string, requestId: string, memberId?: string) =>
-    ops.apply(manager, { kind: 'assign', itemId, team, memberId, requestId })
+    ops.apply(manager, { kind: 'assign', expectedRevision: ops.view().itemRevisions[itemId] ?? 0, itemId, team, memberId, requestId })
   await expect(assign(a.ticketId, 'maintenance', 'unapproved-external', worker)).rejects.toMatchObject({status:409})
   await assign(a.ticketId, 'local_ops', 'organizational')
   await store.engine.submit([{actor: {kind: 'contractor', contractorId: worker}, payload: {type: 'ticket.accepted', ticketId: a.ticketId, contractorId: worker}}])
@@ -468,7 +474,7 @@ test('captures the existing central worker on the first incident assignment when
   ])
   const [incident] = ops.view().incidents
   expect(incident.memberId).toBe(worker)
-  const v = await ops.apply(reviewer,{kind:'assign',requestId:'confirmed-central',itemId:incident.id,team:'maintenance',memberId:worker})
+  const v = await ops.apply(reviewer,{kind:'assign',expectedRevision: 0, requestId:'confirmed-central',itemId:incident.id,team:'maintenance',memberId:worker})
   expect(v.audit[0]).toMatchObject({itemId:incident.id,by:reviewer,fromTeam:'maintenance',fromMemberId:worker,memberId:worker})
 })
 
@@ -483,7 +489,7 @@ test('attributes imported minutes and action creation to a machine and keeps sta
   expect(imported.audit.filter(a => a.action === 'meeting' || a.action === 'task').map(a => a.by))
     .toEqual(['integration:meeting-notes','integration:meeting-notes'])
   const revision = store.workloadJournal.revision()
-  const changes = [{kind:'decide',itemId:question,decision:'approve'}]
+  const changes = [{kind:'decide',expectedRevision: 0, itemId:question,decision:'approve'}]
   await expect(ops.importMeeting({...body,meetingId:'changed',requestId:'changes',changes})).rejects.toMatchObject({status:400})
   await expect(ops.importMeeting({...changes[0],requestId:'direct'})).rejects.toMatchObject({status:400})
   expect(store.workloadJournal.revision()).toBe(revision)
@@ -491,4 +497,142 @@ test('attributes imported minutes and action creation to a machine and keeps sta
   await ops.apply(manager,{...body,requestId:'staff',meetingId:'staff-reviewed',changes})
   const answer = store.engine.eventsOfCase(id).findLast(e => e.payload.type === 'question.answered')
   expect(answer?.actor).toEqual(staff)
+})
+
+test('a summary is historical and only explicit bounded staff reservations consume calendar capacity', async () => {
+  const {store,ops} = fixture()
+  const now = store.clock.now().valueOf()
+  const relative = (minutes:number) => new Date(now + minutes * 60_000).toISOString()
+  const input = {kind:'meeting',requestId:'summary',meetingId:'summary',startedAt:relative(-30),endedAt:relative(-1),
+    participants:[{team:'maintenance'},{team:'maintenance'},{team:'local_ops',memberId:'member_1'},{team:'local_ops',memberId:'member_1'}]}
+  const summary = (await ops.importMeeting(input)).meetings[0]
+  expect(summary).toMatchObject({reserveCapacity:false,revision:1,importedBy:'integration:meeting-notes'})
+  expect(summary.participants).toHaveLength(2)
+  await expect(ops.importMeeting({...input,requestId:'future',meetingId:'future',endedAt:relative(43200)})).rejects.toMatchObject({status:400})
+  await expect(ops.importMeeting({...input,reserveCapacity:true})).rejects.toMatchObject({status:400})
+  await expect(ops.apply(manager,{...input,meetingId:'long',reserveCapacity:true,endedAt:relative(500)})).rejects.toMatchObject({status:400})
+  await expect(ops.apply(manager,{...input,meetingId:'distant',reserveCapacity:true,startedAt:relative(45000),endedAt:relative(45030)})).rejects.toMatchObject({status:400})
+  const staff = await ops.apply(manager,{...input,meetingId:summary.id,expectedRevision:1,reserveCapacity:true,requestId:'review'})
+  expect(staff.meetings[0]).toMatchObject({reserveCapacity:true,revision:2,importedBy:manager})
+  await expect(ops.importMeeting({...input,meetingId:summary.id,expectedRevision:2,requestId:'machine-edit'})).rejects.toMatchObject({status:409})
+})
+
+test('versioned corrections retain completed and unchanged tasks, supersede withdrawn work, and replay once', async () => {
+  const {store,ops} = fixture()
+  const actions = [
+    {taskKind:'review_capacity',team:'local_ops'}, {taskKind:'follow_up',team:'local_ops'},
+    {taskKind:'coordinate_access',team:'local_ops'}, {taskKind:'prepare_arrival',team:'local_ops'},
+  ]
+  const input = {kind:'meeting',requestId:'minutes',meetingId:'provider-1',startedAt:store.clock.now().toISOString(),
+    participants:[{team:'local_ops'}],actions}
+  const original = (await ops.importMeeting(input)).meetings[0]
+  const [finished,removed,retained,completedAndRemoved] = original.taskIds
+  await ops.apply(manager,{kind:'complete',requestId:'done',itemId:finished})
+  await ops.apply(manager,{kind:'complete',requestId:'done-other',itemId:completedAndRemoved})
+  await ops.apply(manager,{kind:'assign',requestId:'route',itemId:retained,team:'central_ops',expectedRevision:0})
+  await expect(ops.importMeeting({...input,requestId:'rewrite-routed-action',expectedRevision:1,expectedItemRevisions:ops.view().itemRevisions,
+    actions:[actions[0],actions[1],{sourceTaskId:retained,taskKind:'arrange_repair',team:'maintenance'},actions[3]]})).rejects.toMatchObject({status:409})
+  const correction = {...input,requestId:'correction',expectedRevision:1,expectedItemRevisions:{[completedAndRemoved]:ops.view().itemRevisions[completedAndRemoved]},actions:[actions[2],actions[0],{taskKind:'arrange_repair',team:'maintenance'}]}
+  const result = await ops.importMeeting(correction)
+  const updated = result.meetings[0]
+  expect(updated).toMatchObject({id:original.id,revision:2})
+  expect(updated.taskIds.slice(0,2)).toEqual([retained,finished])
+  expect(updated.taskIds[2]).not.toBe(removed)
+  expect(result.tasks.find(t=>t.id===retained)).toMatchObject({status:'open',team:'central_ops'})
+  expect(result.tasks.find(t=>t.id===removed)?.status).toBe('superseded')
+  expect(result.tasks.find(t=>t.id===finished)?.status).toBe('completed')
+  expect(result.tasks.find(t=>t.id===completedAndRemoved)?.status).toBe('completed')
+  expect(result.audit.find(e=>e.action==='supersede')).toMatchObject({itemId:removed,by:'integration:meeting-notes',meetingId:original.id})
+  const count = store.workloadJournal.revision()
+  await ops.importMeeting(correction)
+  await ops.importMeeting({...correction,requestId:'retry'})
+  await expect(ops.importMeeting({...input,requestId:'stale',expectedRevision:1,actions:[]})).rejects.toMatchObject({status:409})
+  await expect(ops.importMeeting({...input,requestId:'blind',actions:[]})).rejects.toMatchObject({status:409})
+  await expect(ops.importMeeting({...input,requestId:'edited-task',expectedRevision:2,actions:[]})).rejects.toMatchObject({status:409})
+  expect(store.workloadJournal.revision()).toBe(count)
+  const staff = await ops.apply(reviewer,{...input,meetingId:original.id,requestId:'staff-review',expectedRevision:2,expectedItemRevisions:ops.view().itemRevisions,actions:[]})
+  expect(staff.meetings[0]).toMatchObject({revision:3,taskIds:[],importedBy:reviewer})
+  expect(staff.tasks.filter(t=>t.status==='open')).toEqual([])
+})
+
+test('competing board actions compare the observed item revision in the write transaction', async () => {
+  const {store,ops} = fixture()
+  const {ticketId} = await report(store,1,{ticket:true})
+  const owner = {kind:'assign',requestId:'manager-sees-0',itemId:ticketId,team:'local_ops',expectedRevision:0}
+  const decision = {kind:'decide',requestId:'reviewer-sees-0',itemId:ticketId,decision:'approve',expectedRevision:0}
+  const attempts = await Promise.allSettled([ops.apply(manager,owner),ops.apply(reviewer,decision)])
+  expect(attempts.filter(a=>a.status==='fulfilled')).toHaveLength(1)
+  expect(attempts.find(a=>a.status==='rejected')).toMatchObject({reason:{status:409}})
+  const revision = ops.view().itemRevisions[ticketId]
+  expect(revision).toBeGreaterThan(0)
+  const second = {...decision,requestId:'reviewer-refreshed',expectedRevision:revision}
+  await ops.apply(reviewer,second)
+  const count = store.workloadJournal.revision()
+  await ops.apply(reviewer,second)
+  expect(store.workloadJournal.revision()).toBe(count)
+  await expect(ops.apply(manager,{...owner,requestId:'missing',expectedRevision:undefined})).rejects.toMatchObject({status:400})
+})
+
+test('a pre-versioned meeting cannot reserve capacity and keeps its original linked task on correction', async () => {
+  const {store,ops} = fixture()
+  const {id:caseId,ticketId} = await report(store,1,{ticket:true})
+  const at = store.clock.now().toISOString(), meetingId = 'meeting_existing', taskId = 'task_existing'
+  await store.transact(() => {
+    store.workloadJournal.commit('old','receipt',at,'integration-meeting-import',[
+      {kind:'meeting',meeting:{id:meetingId,createdAt:at,startedAt:at,endedAt:new Date(Date.parse(at)+2592000000).toISOString(),
+        participants:[{team:'maintenance'},{team:'maintenance'}],team:'maintenance',minutes:[],taskIds:[taskId]}},
+      {kind:'task',task:{id:taskId,createdAt:at,status:'open',taskKind:'arrange_repair',team:'maintenance',caseId,ticketId,meetingId}},
+    ])
+    return []
+  })
+  expect(ops.view().meetings[0]).toMatchObject({revision:1,reserveCapacity:false,participants:[{team:'maintenance'}]})
+  const directory = {...createDirectory(loadPilotReference().reference),listContractors:()=>[],listParties:()=>[]}
+  const service = createWorkloadService(store,directory,25,{maintenance:1})
+  const eta = service.view().jobs.find(job=>job.ticketId===ticketId)?.eta
+  expect(eta).toBeTruthy()
+  expect(Date.parse(eta!) - Date.parse(at)).toBeLessThan(4 * 3_600_000)
+  const updated = await ops.importMeeting({kind:'meeting',requestId:'correct-legacy',meetingId,expectedRevision:1,
+    startedAt:at,participants:[{team:'maintenance'}],actions:[{taskKind:'arrange_repair',team:'maintenance',ticketId}]})
+  expect(updated.meetings[0]).toMatchObject({revision:2,taskIds:[taskId]})
+  expect(updated.tasks).toHaveLength(1)
+})
+
+test('meeting corrections retain real task identity, completion and human ownership after a due-date edit', async () => {
+  const {store,ops} = fixture()
+  const start = store.clock.now().toISOString(), dueAt = new Date(Date.parse(start)+86_400_000).toISOString()
+  const action = {taskKind:'follow_up',team:'local_ops'}
+  const input = {kind:'meeting',meetingId:'stable-items',requestId:'initial',startedAt:start,participants:[{team:'local_ops'}],actions:[action]}
+  const first = await ops.apply(manager,input)
+  const itemId = first.tasks[0].id
+  const corrected = {...input,expectedRevision:1,requestId:'rescheduled',actions:[{...action,sourceTaskId:itemId,dueAt}]}
+  await ops.apply(reviewer,{kind:'assign',itemId,expectedRevision:0,team:'central_ops',memberId:'member_2',requestId:'take'})
+  await expect(ops.apply(manager,corrected)).rejects.toMatchObject({status:409})
+  await expect(ops.apply(manager,{...corrected,requestId:'drop',actions:[],expectedItemRevisions:{[itemId]:0}})).rejects.toMatchObject({status:409})
+  const second = await ops.apply(manager,{...corrected,expectedItemRevisions:ops.view().itemRevisions})
+  expect(second.tasks).toMatchObject([{id:itemId,dueAt,status:'open',memberId:'member_2',team:'central_ops'}])
+  const done = await ops.apply(reviewer,{kind:'complete',itemId,requestId:'finish'})
+  const later = {...input,requestId:'post-completion',expectedRevision:2}
+  await expect(ops.apply(manager,later)).rejects.toMatchObject({status:409})
+  const third = await ops.apply(manager,{...later,expectedItemRevisions:done.itemRevisions})
+  expect(third.tasks).toMatchObject([{id:itemId,status:'completed',memberId:'member_2',team:'central_ops'}])
+  expect(third.meetings[0].taskIds).toEqual([itemId])
+  const ambiguous = {...input,requestId:'ambiguous',expectedRevision:3,actions:[{taskKind:'arrange_repair',team:'maintenance'}]}
+  await expect(ops.apply(manager,ambiguous)).rejects.toMatchObject({status:409})
+})
+
+test('reinstating a previously omitted completed meeting action keeps its historical identity',async()=>{
+  const {store,ops}=fixture()
+  const a={taskKind:'follow_up',team:'local_ops'}
+  const input={kind:'meeting',meetingId:'round-trip',requestId:'one',startedAt:store.clock.now().toISOString(),participants:[{team:'local_ops'}],actions:[a]}
+  const first=await ops.importMeeting(input), id=first.tasks[0].id
+  await ops.apply(manager,{kind:'complete',itemId:id,requestId:'finished'})
+  await ops.importMeeting({...input,actions:[],requestId:'omit',expectedRevision:1})
+  const restored=await ops.importMeeting({...input,requestId:'restore',expectedRevision:2})
+  expect(restored.meetings[0].taskIds).toEqual([id])
+  expect(restored.tasks).toMatchObject([{id,status:'completed'}])
+  const dueAt=new Date(store.clock.now().getTime()+86_400_000).toISOString()
+  const reordered=await ops.importMeeting({...input,requestId:'addition-first',expectedRevision:3,actions:[{...a,dueAt},a]})
+  expect(reordered.meetings[0].taskIds[1]).toBe(id)
+  expect(reordered.tasks.find(t=>t.id===id)).toMatchObject({status:'completed'})
+  expect(reordered.tasks.filter(t=>t.status==='open')).toMatchObject([{dueAt}])
 })

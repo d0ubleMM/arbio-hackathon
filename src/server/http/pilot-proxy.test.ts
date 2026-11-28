@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net'
 import { createAdaptorServer } from '@hono/node-server'
 import { Hono } from 'hono'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { verifyLoginAttestation } from '../pilot/login-transport'
 import type { ErrorResponse } from '@core/contracts'
 import * as devRules from '../../../web/src/app/pilotProxyRules'
 import { browserSetCookie, isPilotApiPath, PILOT_BROWSER_COOKIE, PILOT_REQUEST_HEADERS, pilotAuthorizationAllowed, pilotCookieHeader, pilotOriginHeader } from './pilot-proxy'
@@ -115,6 +116,35 @@ describe('pilot proxy', () => {
         body: '{"kind":"decision"}',
       }),
     ])
+  })
+
+  it('attests only the socket peer of pilot login and scopes a public browser cookie to HTTPS', async () => {
+    const key = 'proxy-fixture-independent-credential'
+    vi.stubEnv('PILOT_URL', pilotUrl)
+    vi.stubEnv('PILOT_LOGIN_PROXY_KEY', key)
+    const app = createHarness({env:{PUBLIC_BASE_URL:'https://staff.example.test'}}).app
+    const headers = {'x-arbio-login-peer':'client-supplied', 'x-forwarded-for':'203.0.113.21'}
+    const environment = {incoming:{socket:{remoteAddress:'127.0.0.1'}}}
+    const login = () => app.fetch(request('POST','/api/pilot/login',headers,'{}'),environment)
+    expect((await app.fetch(request('POST','/api/pilot/%6cogin',headers,'{}'),environment)).status).toBe(404)
+    expect(pilot.seen).toHaveLength(0)
+    const first = await login()
+    expect(first.headers.get('set-cookie')).toMatch(/; Secure/i)
+    const peer = () => verifyLoginAttestation(key,pilot.seen.at(-1)?.headers['x-arbio-login-peer'])
+    const original = peer()
+    expect(original).toMatchObject({secure:true})
+    headers['x-forwarded-for'] = '203.0.113.22'
+    await login()
+    expect(peer()?.bucket).toBe(original!.bucket)
+    environment.incoming.socket.remoteAddress = '192.0.2.25'
+    await login()
+    expect(peer()?.bucket).not.toBe(original!.bucket)
+    await app.fetch(request('POST','/api/pilot/logout',headers,'{}'),environment)
+    expect(pilot.seen.at(-1)?.headers['x-arbio-login-peer']).toBeUndefined()
+    vi.stubEnv('PILOT_LOGIN_PROXY_KEY',undefined)
+    vi.stubEnv('PILOT_DATA_DIR','/nonexistent-pilot-proxy-test')
+    expect((await login()).headers.get('set-cookie')).toMatch(/; Secure/i)
+    expect(pilot.seen.at(-1)?.headers['x-arbio-login-peer']).toBe('unavailable')
   })
 
   it('forwards the technician links', async () => {

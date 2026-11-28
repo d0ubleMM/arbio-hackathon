@@ -8,7 +8,9 @@ import { asId, isoTime, type CaseId, type Clock, type IdGenerator, type IdKinds,
   type ReservationId, type StaffId, } from '../../core/contracts/ids'
 import type { WorldState } from '../../core/contracts/state'
 import { stateApi } from '../../core/state'
+import { mainCaseFact, mainCaseFor, MainOwnershipError, pilotTicketActor } from './main-ownership'
 import { createWorkloadJournal } from './workload-operations'
+import { createCallPresence } from './call-presence'
 import { createRepairStorage } from './repair-storage'
 import { decodeRow, encodeBatch, toRows } from '../store/event-codec'
 
@@ -40,6 +42,7 @@ const tables = `
     expires INTEGER NOT NULL, PRIMARY KEY(role, hash)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS pilot_grants_expiry ON pilot_grants(expires);
+  CREATE INDEX IF NOT EXISTS pilot_staff_sessions ON pilot_grants(subject,expires) WHERE role='staff';
 `
 
 function openDatabase(path: string) {
@@ -69,6 +72,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
   const clock: Clock = options.clock ?? { now: () => new Date() }
   const ids: IdGenerator = { next<K extends keyof IdKinds>(kind: K) { return asId<IdKinds[K]>(kind + '_' + randomUUID()) } }
   const db = openDatabase(path)
+  const callPresence = createCallPresence(db, clock)
   const repairs = createRepairStorage(db, clock)
   const workloadJournal = createWorkloadJournal(db)
   const rows = db.prepare('SELECT seq,id,at,type,actor,caused_by AS causedBy,payload FROM events WHERE seq > ? AND seq <= ? ORDER BY seq')
@@ -108,6 +112,32 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     }
   }
 
+  // Recheck at commit, including work started before another request transferred the case.
+  function afterTransfers(events: NewEvent[]): NewEvent[] {
+    const transferring = new Set<CaseId>()
+    const yielded = (id: CaseId) => transferring.has(id) || Boolean(mainCaseFor(projection.cases[id]))
+    return events.filter(({ actor, payload }) => {
+      if (payload.type === 'facts.asserted' && payload.assertions.some(f => f.key === mainCaseFact)) {
+        if (actor.kind !== 'system' || actor.component !== pilotTicketActor.component || payload.source !== 'lookup' ||
+            payload.assertions.length !== 1 || payload.assertions[0].provenance !== 'system' ||
+            typeof payload.assertions[0].value !== 'string' || !payload.assertions[0].value || yielded(payload.caseId))
+          throw new MainOwnershipError(409)
+        transferring.add(payload.caseId)
+      }
+      if (payload.type === 'ticket.created' && payload.caseIds.some(yielded)) throw new MainOwnershipError(409)
+      if ('caseId' in payload && payload.caseId && yielded(payload.caseId)) {
+        if (actor.kind === 'guest' || actor.kind === 'staff') throw new MainOwnershipError(409)
+        if (payload.type === 'agent.message_sent' || payload.type === 'staff.message_sent') return false
+      }
+      if (payload.type === 'outbound.requested' && payload.to.kind === 'guest') {
+        const stay = payload.to.reservationId
+        if (payload.relatesTo.caseId) return !yielded(payload.relatesTo.caseId)
+        return !Object.values(projection.cases).some(c => c.reservationId === stay && yielded(c.id))
+      }
+      return true
+    })
+  }
+
   function append(make: () => NewEvent[], requestId?: string): EventEnvelope[] {
     if (requestId !== undefined && (!requestId.trim() || requestId.length > 2048)) throw new Error('Invalid operation ID')
     const key = requestId === undefined ? undefined : hash(requestId)
@@ -121,7 +151,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
           return rows.all(prior.first_seq - 1, prior.last_seq).map(fromDatabase)
         }
       }
-      const pending = toRows(encodeBatch(make(), isoTime(clock.now())), ids, projection.seq)
+      const pending = toRows(encodeBatch(afterTransfers(make()), isoTime(clock.now())), ids, projection.seq)
       const appended = pending.map(row => {
         insert.run(row.seq, row.id, row.at, row.type, row.actor, row.causedBy, row.payload)
         return decodeRow(row)
@@ -144,14 +174,17 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     eventsOfCase(caseId) { refresh(); return structuredClone(caseLedger.get(caseId) ?? []) },
     async submit(events) { return append(() => events) },
   }
-  async function openCase(input: OpenCase): Promise<CaseId> {
+  async function openCase(input: OpenCase, beforeCreate?: () => void): Promise<CaseId> {
     const channel = input.channel ?? 'voice'
     const requestId = input.requestId && JSON.stringify(['openCase', input.reservationId, input.requestId])
-    const batch = append(() => [{
-      actor: { kind: 'guest', reservationId: input.reservationId }, payload: { type: 'case.opened',
-        caseId: ids.next('case'), reservationId: input.reservationId, unitId: input.unitId,
-        buildingId: input.buildingId, language: input.language, channel },
-    }], requestId)
+    const batch = append(() => {
+      beforeCreate?.()
+      return [{
+        actor: { kind: 'guest', reservationId: input.reservationId },
+        payload: { type: 'case.opened', caseId: ids.next('case'), reservationId: input.reservationId,
+          unitId: input.unitId, buildingId: input.buildingId, language: input.language, channel },
+      }]
+    }, requestId)
     const event = batch[0]?.payload
     if (event?.type !== 'case.opened' || event.reservationId !== input.reservationId || event.unitId !== input.unitId ||
         event.buildingId !== input.buildingId || event.channel !== channel || event.language !== input.language) {
@@ -167,6 +200,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     const token = randomBytes(32).toString('base64url')
     write(() => {
       prune.run(now)
+      if (role === 'staff') callPresence.prune()
       addGrant.run(role, hash(token), subject, expires)
     })
     return { token, expiresAt: isoTime(new Date(expires)) }
@@ -195,10 +229,16 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
       const grant = verify('staff', token)
       return grant && { staffId: asId<StaffId>(grant.subject) }
     },
+    revokeStaffSubject(staffId: StaffId) {
+      db.prepare("DELETE FROM pilot_grants WHERE role='staff' AND subject=?").run(staffId)
+    },
+    hasActiveStaffSession(staffId: StaffId) {
+      return Boolean(db.prepare("SELECT 1 FROM pilot_grants WHERE role='staff' AND subject=? AND expires>? LIMIT 1").get(staffId, clock.now().getTime()))
+    },
     revokeStaffSession: (token: string) => revoke('staff', token),
   }
   try { refresh() } catch (error) { db.close(); throw error }
-  return { engine, ids, clock, tokens, repairs, workloadJournal, openCase, transact, revision() { refresh(); return projection.seq }, close() { if (db.isOpen) db.close() } }
+  return { engine, ids, clock, tokens, callPresence, repairs, workloadJournal, openCase, transact, revision() { refresh(); return projection.seq }, close() { if (db.isOpen) db.close() } }
 }
 
 export type PilotStore = ReturnType<typeof openPilotStore>

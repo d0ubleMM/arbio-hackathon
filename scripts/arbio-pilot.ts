@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { createAdaptorServer } from '@hono/node-server'
 import { build } from 'vite'
 import { createPilotApp, pilotOrigin } from '../src/server/pilot/app'
+import { localPilotLoginKey } from '../src/server/pilot/login-proxy-key'
 import { createPilotVerifyProvider } from '../src/server/pilot/verify-provider'
+import { mainSqliteOwnership } from '../src/server/pilot/main-ownership'
 import { openPilotStore } from '../src/server/pilot/store'
 import { createHttpPilotTicketConnector } from '../src/server/pilot/ticket-bridge'
 
@@ -96,9 +98,15 @@ const verifyProvider = createPilotVerifyProvider({ env, origin: origin.origin, s
 const pilot = createPilotApp({
   origin: origin.origin,
   shareBaseUrl: shareOrigin?.origin,
+  mainOwnsReservation: (shareOrigin && shareOrigin.origin !== origin.origin) || env.PILOT_MAIN_EVENT_DB
+    ? mainSqliteOwnership(resolve(env.PILOT_MAIN_EVENT_DB || join(env.DATA_DIR || join(root, 'var'), 'events.sqlite')),
+        env.CLICKHOUSE_EVENT_STORE?.trim() === '1')
+    : undefined,
+  loginProxyKey: env.PILOT_LOGIN_PROXY_KEY?.trim() || localPilotLoginKey(data),
   store,
   passcode,
   mediaDir: join(data, 'media'),
+  mediaRetentionDays: env.PILOT_MEDIA_RETENTION_DAYS?.trim() ? Number(env.PILOT_MEDIA_RETENTION_DAYS) : undefined,
   packDir: env.ARBIO_PACK_DIR,
   verifyProvider,
   gemini: apiKey
@@ -149,18 +157,23 @@ let busy: Promise<void> | undefined
 function sync() {
   if (!busy)
     busy = (async () => {
+      // Record main ownership before clustering work or publishing forecasts.
+      try { await pilot.mainYield.refresh() }
+      catch { await pilot.bridge.sync(); return }
       await pilot.workload.scanIncidents().catch(() => console.error('Incident check will retry'))
       await pilot.workload.refresh().catch(() => console.error('Guest estimate update will retry'))
       await pilot.bridge.sync().catch(() => console.error('Ticket connector unavailable; will retry'))
       await pilot.workload.refresh().catch(() => console.error('Guest estimate update will retry'))
     })()
+      .catch(() => console.error('Main case ownership or ticket dispatch unavailable; retrying'))
       .finally(() => {
         busy = undefined
       })
 }
 const server = createAdaptorServer({ fetch: pilot.app.fetch })
 const tick = setInterval(sync, 1000)
-const prune = () => pilot.pruneRepairUploads().catch(() => console.error('Expired technician clips will be removed on retry'))
+const prune = () => Promise.all([pilot.pruneRepairUploads(), pilot.pruneClosedMedia()])
+  .catch(() => console.error('Expired pilot media will be removed on retry'))
 const cleanup = setInterval(prune, 60_000)
 void prune()
 server.on('error', () => {
