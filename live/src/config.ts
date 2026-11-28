@@ -15,6 +15,8 @@ export function defaultConfig(overrides: Partial<LiveConfig> = {}): LiveConfig {
     roomConnectTimeoutMs: 45_000,
     verifyEvidence: false,
     fillerAfterMs: 800,
+    recordRoom: false,
+    retentionDays: 30,
     tickMs: 1_000,
     mockMsPerChar: 55,
     limits: {
@@ -54,6 +56,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env, overrides: P
     brain,
     voice,
     verifyEvidence: pick(env, 'LIVE_VERIFY_EVIDENCE') === '1',
+    recordRoom: pick(env, 'LIVE_RECORD_ROOM') === '1',
+    ...(Number(pick(env, 'LIVE_RETENTION_DAYS')) > 0 ? { retentionDays: Math.floor(Number(pick(env, 'LIVE_RETENTION_DAYS'))) } : {}),
     ...(pick(env, 'LIVE_FILLER_MS') ? { fillerAfterMs: Math.max(0, Number(pick(env, 'LIVE_FILLER_MS')) || 0) } : {}),
     gemini: geminiKey
       ? {

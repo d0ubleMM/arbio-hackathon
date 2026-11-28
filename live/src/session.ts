@@ -147,6 +147,7 @@ export class LiveSession {
   private roomFailed = false
   private roomUnsub: (() => void) | null = null
   private roomRecording: { recordingId: string; durationSeconds?: number; active: boolean } | null = null
+  private roomStopping: Promise<void> | null = null
   /** A colleague from the team is in the room: the assistant only listens. */
   private listenOnly = false
   /** The opening was held back (room still connecting, or a colleague was already there). */
@@ -350,7 +351,9 @@ export class LiveSession {
   private onHello(recordingConsent: boolean): void {
     this.helloSeen = true
     if (this.helloTimer) clearTimeout(this.helloTimer)
+    const withdrawn = this.consent && !recordingConsent
     this.consent = recordingConsent
+    if (withdrawn) this.stopAllCapture('consent withdrawn')
     this.send({ type: 'audio_format', encoding: 'pcm16', sampleRate: this.deps.voiceOut.sampleRate, channels: 1 })
     if (!this.started) {
       this.started = true
@@ -483,18 +486,51 @@ export class LiveSession {
     this.pushState()
   }
 
+  /** One archive per session: only with the recordRoom switch, the guest's consent and the camera on. */
   private async startRoomRecording(): Promise<void> {
-    if (!this.deps.room || !this.roomId || this.roomRecording || !this.consent) return
+    if (!this.deps.config.recordRoom || !this.deps.room || !this.roomId || this.roomRecording || !this.consent || !this.state.cameraOn) return
     this.roomRecording = { recordingId: '', active: true } // reserve, avoid a double start
     try {
       const { recordingId } = await this.deps.room.startRecording(this.roomId)
       this.roomRecording = { recordingId, active: true }
+      // Camera off or consent withdrawn while the archive was starting: stop it right away.
+      if (!this.state.cameraOn || !this.consent || this.ended) return void this.stopRoomRecording()
       this.setRecording(true, this.brief.language.startsWith('en') ? 'Call recording' : 'Aufzeichnung des Gesprächs')
       this.log.info('room recording started', { sessionId: this.id })
     } catch (err) {
       this.roomRecording = null
       this.log.warn('room recording failed', { sessionId: this.id, error: String(err).slice(0, 200) })
     }
+  }
+
+  private stopRoomRecording(): Promise<void> {
+    const r = this.roomRecording
+    const room = this.deps.room
+    if (!room || !r?.active || !r.recordingId) return this.roomStopping ?? Promise.resolve()
+    r.active = false
+    this.setRecording(this.recordingActive())
+    this.roomStopping = (async () => {
+      try {
+        const res = await withTimeout(room.stopRecording(r.recordingId), 10_000, 'stopRecording')
+        if (res.durationSeconds !== undefined) r.durationSeconds = res.durationSeconds
+        this.log.info('room recording stopped', { sessionId: this.id })
+      } catch (err) {
+        this.log.warn('stopping the room recording failed', { sessionId: this.id, error: String(err).slice(0, 200) })
+      }
+    })()
+    return this.roomStopping
+  }
+
+  /** Camera off or consent withdrawn: nothing may keep capturing. */
+  private stopAllCapture(reason: string): void {
+    if (this.clip) void this.stopClip(reason)
+    for (const p of [...this.pending.values()]) this.failCapture(p, reason)
+    void this.stopRoomRecording()
+  }
+
+  /** For a team screen: is anything being captured right now, is the camera on, is a colleague in the room. */
+  status(): { recording: boolean; cameraOn: boolean; colleague: boolean; consent: boolean } {
+    return { recording: this.recordingActive(), cameraOn: this.state.cameraOn, colleague: this.listenOnly, consent: this.consent }
   }
 
   private recordingActive(): boolean {
@@ -528,8 +564,7 @@ export class LiveSession {
       void this.startRoomRecording()
     } else {
       this.frame = null
-      if (this.clip) void this.stopClip('camera off')
-      for (const p of [...this.pending.values()]) this.failCapture(p, 'camera off')
+      this.stopAllCapture('camera off')
     }
     this.deps.sink.progress({ type: 'camera_changed', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), on })
     this.pushState()
@@ -1127,6 +1162,7 @@ export class LiveSession {
     const audio = this.roomAudio
     this.roomAudio = null
     audio?.close()
+    if (this.roomStopping) await this.roomStopping
     if (this.roomRecording?.active && this.roomRecording.recordingId) {
       try {
         const r = await withTimeout(room.stopRecording(this.roomRecording.recordingId), 10_000, 'stopRecording')

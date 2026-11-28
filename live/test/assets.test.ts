@@ -39,3 +39,10 @@ test('assets: the hand model is fetched once, cached on disk, then read from the
   assert.equal(calls, 1)
   assert.equal(await createLiveAssets({ handModelFile: join(dir, 'missing.task'), handModelUrl: null }).get('models/hand_landmarker.task'), null)
 })
+
+test('assets: the page tells the consent text what is recorded and for how long', async () => {
+  const plain = new TextDecoder().decode((await createLiveAssets({ handModelUrl: null }).get(''))!.body)
+  assert.match(plain, /<html lang="de" data-record-room="0" data-retention-days="30">/)
+  const room = new TextDecoder().decode((await createLiveAssets({ handModelUrl: null, recordRoom: true, retentionDays: 14 }).get('index.html'))!.body)
+  assert.match(room, /data-record-room="1" data-retention-days="14"/)
+})

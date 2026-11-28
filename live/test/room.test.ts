@@ -25,12 +25,12 @@ function toneVoice(sampleRate: number, supportedRates?: number[]): VoiceOut & { 
 }
 
 async function start(opts: { room: FakeRoom; recording?: boolean; voiceOut?: VoiceOut; config?: ReturnType<typeof testConfig> }) {
-  const { manager, sink } = makeManager({ room: opts.room, voiceOut: opts.voiceOut ?? toneVoice(16000, [16000, 24000]), config: opts.config ?? testConfig({ roomConnectTimeoutMs: 500 }) })
+  const { manager, sink, logger } = makeManager({ room: opts.room, voiceOut: opts.voiceOut ?? toneVoice(16000, [16000, 24000]), config: opts.config ?? testConfig({ roomConnectTimeoutMs: 500 }) })
   const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'))
   const sock = new FakeSocket()
   manager.attach(sessionToken, sock.asContract())
   sock.deliver(hello(sessionToken, opts.recording ?? true))
-  return { manager, sink, sock, sessionToken, sessionId }
+  return { manager, sink, sock, sessionToken, sessionId, logger }
 }
 
 /** Replace whenPlayed on every bridge the room hands out, before the session uses it. */
@@ -153,7 +153,7 @@ test('room: a colleague already there holds back the opening until they leave', 
 
 test('room: recording only with consent, stopped at the end, in the result', async (t) => {
   const room = new FakeRoom()
-  const a = await start({ room, recording: true })
+  const a = await start({ room, recording: true, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true }) })
   t.after(() => a.manager.close())
   await a.sock.waitFor('caption', (m) => m.speaker === 'assistant')
   a.sock.deliver({ type: 'camera', on: true })
@@ -167,7 +167,7 @@ test('room: recording only with consent, stopped at the end, in the result', asy
   assert.ok(room.calls.includes('close'))
 
   const room2 = new FakeRoom()
-  const b = await start({ room: room2, recording: false })
+  const b = await start({ room: room2, recording: false, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true }) })
   t.after(() => b.manager.close())
   await b.sock.waitFor('caption', (m) => m.speaker === 'assistant')
   b.sock.deliver({ type: 'camera', on: true })
@@ -245,4 +245,75 @@ test('resampler keeps the phase across chunks', () => {
   assert.ok(Math.abs(total - 1600) <= 2, `got ${total}`)
   const out = new Int16Array(rs.process(new Uint8Array(new Int16Array(240).fill(1000).buffer)).buffer)
   assert.ok(out.every((v) => v === 1000))
+})
+
+test('capture: the room is not recorded unless recordRoom is switched on', async (t) => {
+  const room = new FakeRoom()
+  const { manager, sock } = await start({ room, recording: true })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  await sleep(80)
+  assert.ok(!room.calls.includes('startRecording'))
+})
+
+test('capture: camera off stops the archive at once, not only at the end', async (t) => {
+  const room = new FakeRoom()
+  const { manager, sock, sink, sessionId } = await start({ room, recording: true, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true }) })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  await sock.waitFor('recording', (m) => m.active)
+  assert.equal(manager.status(sessionId)?.recording, true)
+  sock.deliver({ type: 'camera', on: false })
+  await sock.waitFor('recording', (m) => !m.active)
+  await sleep(30)
+  assert.ok(room.calls.includes('stopRecording'), 'stopped while the call goes on')
+  assert.equal(manager.status(sessionId)?.recording, false)
+  // Camera on again: one archive per session, no second recording.
+  sock.deliver({ type: 'camera', on: true })
+  await sleep(60)
+  assert.equal(room.calls.filter((c) => c === 'startRecording').length, 1)
+  await manager.end(sessionId, 'complete')
+  const r = await sink.done
+  assert.deepEqual(r.roomRecording, { recordingId: 'rec-room-1', durationSeconds: 42 })
+  assert.equal(room.calls.filter((c) => c === 'stopRecording').length, 1)
+})
+
+test('capture: nothing is captured before consent (no archive, no still, no clip)', async (t) => {
+  const room = new FakeRoom()
+  const { manager, sock, sink, sessionId, logger } = await start({ room, recording: false, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true }) })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+  sock.deliver({ type: 'text', text: 'Der Wasserhahn im Bad tropft.' })
+  await sock.waitFor('state', (m) => m.state.cameraRequested)
+  sock.deliver({ type: 'camera', on: true })
+  let ts = 1
+  const frames = setInterval(() => sock.deliver({ type: 'frame', ts: ts++, width: 640, height: 480, jpegBase64: TINY_JPEG_B64 }), 100)
+  t.after(() => clearInterval(frames))
+  await sleep(1200)
+  assert.ok(logger.lines.some((l) => /not taken|not started/.test(l.msg) && l.meta?.reason === 'no recording consent'), 'the brain tried and was refused')
+  assert.ok(!room.calls.includes('startRecording'), 'no archive')
+  assert.equal(sock.json().filter((m) => m.type === 'capture').length, 0, 'no capture request to the device')
+  assert.ok(!sock.json().some((m) => m.type === 'recording' && m.active), 'indicator never on')
+  await manager.end(sessionId, 'complete')
+  const r = await sink.done
+  assert.equal(r.stills.length + r.clips.length, 0)
+  assert.equal(r.roomRecording, undefined)
+})
+
+test('capture: consent withdrawn on reconnect stops the archive', async (t) => {
+  const room = new FakeRoom()
+  const { manager, sock, sessionToken, sessionId } = await start({ room, recording: true, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true }) })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  await sock.waitFor('recording', (m) => m.active)
+  sock.close(1006)
+  const sock2 = new FakeSocket()
+  manager.attach(sessionToken, sock2.asContract())
+  sock2.deliver(hello(sessionToken, false))
+  await sleep(60)
+  assert.ok(room.calls.includes('stopRecording'))
+  assert.equal(manager.status(sessionId)?.recording, false)
 })

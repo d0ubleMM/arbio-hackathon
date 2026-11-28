@@ -87,7 +87,7 @@ if (process.env.LIVE_ROOM === 'vonage') {
 const room = vonageRoom ?? fakeRoom
 const live = createLiveInspection({ sink, config, logger: log, ...(room ? { room } : {}) })
 // Everything under /live/: the guest page, MediaPipe, the hand model, the Vonage join helper (as in the main server).
-const assets = createLiveAssets({ vonageJoiner: !!vonageRoom, logger: log, ...(process.env.LIVE_HAND_MODEL_PATH ? { handModelFile: process.env.LIVE_HAND_MODEL_PATH, handModelUrl: null } : {}) })
+const assets = createLiveAssets({ vonageJoiner: !!vonageRoom, recordRoom: config.recordRoom, retentionDays: config.retentionDays, logger: log, ...(process.env.LIVE_HAND_MODEL_PATH ? { handModelFile: process.env.LIVE_HAND_MODEL_PATH, handModelUrl: null } : {}) })
 
 const allowedOrigins = [
   `http://localhost:${port}`,
@@ -142,7 +142,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (req.method === 'GET' && url.pathname === '/dev/staff/rooms') {
     const mode = vonageRoom ? 'vonage' : fakeRoom ? 'fake' : 'none'
-    return send(res, 200, JSON.stringify({ mode, rooms: [...roomsSeen.values()].reverse() }), 'application/json') // newest first
+    // newest first; `recording` = anything captured right now (archive, clip, still), for the indicator
+    const rooms = [...roomsSeen.values()].reverse().map((r) => ({ ...r, recording: live.status(r.sessionId)?.recording ?? false }))
+    return send(res, 200, JSON.stringify({ mode, rooms }), 'application/json')
   }
   if (req.method === 'POST' && (url.pathname === '/dev/staff/token' || url.pathname === '/dev/staff/leave')) {
     const roomId = url.searchParams.get('roomId') ?? ''

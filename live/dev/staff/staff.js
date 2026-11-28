@@ -5,14 +5,14 @@ const en = params.get('lang') === 'en'
 const T = en
   ? {
       title: 'Live inspections', list: 'Running calls', empty: 'No inspection is running.', join: 'Join', leave: 'Leave', pass: 'Passcode',
-      speaking: 'Assistant leads the call', listening: 'Assistant only listens', noVideo: 'No camera picture from the guest yet.',
+      speaking: 'Assistant leads the call', listening: 'Assistant only listens', recording: 'Recording', noVideo: 'No camera picture from the guest yet.',
       fakeHint: 'Test room: you are counted as a colleague, no video. The assistant now only listens.',
       liveHint: 'You are in the call. The guest hears and sees you. The assistant only listens until you leave.',
       mic: 'Camera or microphone not available.', failed: 'Joining failed.', fake: 'test room', vonage: 'Vonage Video', none: 'no media room',
     }
   : {
       title: 'Live-Begehungen', list: 'Laufende Gespräche', empty: 'Gerade läuft keine Begehung.', join: 'Beitreten', leave: 'Verlassen', pass: 'Zugangscode',
-      speaking: 'Assistent führt das Gespräch', listening: 'Assistent hört nur zu', noVideo: 'Noch kein Kamerabild vom Gast.',
+      speaking: 'Assistent führt das Gespräch', listening: 'Assistent hört nur zu', recording: 'Aufnahme läuft', noVideo: 'Noch kein Kamerabild vom Gast.',
       fakeHint: 'Testraum: Du zählst als Kollege, ohne Bild. Der Assistent hört jetzt nur zu.',
       liveHint: 'Du bist im Gespräch. Der Gast hört und sieht dich. Der Assistent hört nur zu, bis du gehst.',
       mic: 'Kamera oder Mikrofon nicht verfügbar.', failed: 'Beitreten hat nicht geklappt.', fake: 'Testraum', vonage: 'Vonage Video', none: 'kein Videoraum',
@@ -21,7 +21,7 @@ const T = en
 const $ = (id) => document.getElementById(id)
 const state = { rooms: [], mode: 'none', joined: null, handle: null, media: null }
 
-for (const [id, key] of [['title', 'title'], ['list-title', 'list'], ['empty', 'empty'], ['leave', 'leave'], ['pass-label', 'pass'], ['no-video', 'noVideo']]) $(id).textContent = T[key]
+for (const [id, key] of [['title', 'title'], ['list-title', 'list'], ['empty', 'empty'], ['leave', 'leave'], ['pass-label', 'pass'], ['no-video', 'noVideo'], ['call-rec', 'recording']]) $(id).textContent = T[key]
 document.title = T.title
 
 async function api(path, method = 'GET') {
@@ -43,9 +43,10 @@ function render() {
       const name = Object.assign(document.createElement('span'), { className: 'case', textContent: r.caseRef })
       const since = Object.assign(document.createElement('span'), { className: 'muted grow', textContent: new Date(r.since).toLocaleTimeString(en ? 'en-GB' : 'de-DE', { hour: '2-digit', minute: '2-digit' }) })
       const pill = Object.assign(document.createElement('span'), { className: `pill ${r.colleague ? 'warn' : 'ok'}`, textContent: r.colleague ? T.listening : T.speaking })
+      const rec = Object.assign(document.createElement('span'), { className: 'pill rec', textContent: T.recording, hidden: !r.recording })
       const btn = Object.assign(document.createElement('button'), { textContent: T.join, disabled: !!state.joined })
       btn.addEventListener('click', () => void join(r))
-      li.append(name, since, pill, btn)
+      li.append(name, since, rec, pill, btn)
       return li
     }),
   )
@@ -56,6 +57,7 @@ function render() {
     $('call-title').textContent = state.joined.caseRef
     $('call-state').textContent = current?.colleague ? T.listening : T.speaking
     $('call-state').className = `pill ${current?.colleague ? 'warn' : 'ok'}`
+    $('call-rec').hidden = !current?.recording
   }
 }
 

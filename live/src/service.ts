@@ -102,6 +102,11 @@ export class LiveInspectionManager implements LiveInspectionService {
   }
 
   /** For tests and the dev harness. */
+  /** For a team screen: is anything captured right now (archive, clip, still), camera, colleague, consent. */
+  status(sessionId: LiveSessionId): ReturnType<LiveSession['status']> | undefined {
+    return this.sessions.get(sessionId)?.session.status()
+  }
+
   get(sessionId: LiveSessionId): LiveSession | undefined {
     return this.sessions.get(sessionId)?.session
   }

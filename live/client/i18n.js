@@ -6,8 +6,10 @@ const STRINGS = {
     consentMic: 'Das Mikrofon ist für das Gespräch an.',
     consentCamera: 'Die Kamera schaltest du nur ein, wenn der Assistent darum bittet.',
     consentAi: 'Der Assistent ist eine KI, kein Mensch.',
-    consentRecording: 'Ich erlaube Fotos und kurze Videos für den Handwerker.',
-    consentRecordingNote: 'Aufnahmen werden nur für deinen Fall verwendet. Solange aufgenommen wird, siehst du eine rote Anzeige.',
+    consentRecording: 'Ich erlaube Fotos und kurze Videos ohne Ton, die der Assistent im Gespräch mit meiner Kamera macht.',
+    consentRecordingNote: 'Gespeichert werden nur diese Fotos und Videos, kein durchgehendes Video. Dazu wird das Gespräch als Text mitgeschrieben. Alles kommt nur in deinen Fall für den Handwerker und wird {days} Tage nach Abschluss des Falls gelöscht. Solange aufgenommen wird, siehst du oben eine rote Anzeige. Schaltest du die Kamera aus, wird sofort nichts mehr aufgenommen. Ohne Häkchen klappt das Gespräch auch, dann werden keine Fotos und Videos gespeichert.',
+    consentRecordingRoom: 'Ich erlaube, dass das Videogespräch mit Bild und Ton aufgezeichnet wird, solange meine Kamera an ist, dazu einzelne Fotos und kurze Videos.',
+    consentRecordingRoomNote: 'Die Aufzeichnung läuft nur, solange deine Kamera an ist, und endet, sobald du sie ausschaltest. Dazu wird das Gespräch als Text mitgeschrieben. Alles kommt nur in deinen Fall für den Handwerker und wird {days} Tage nach Abschluss des Falls gelöscht. Solange aufgenommen wird, siehst du oben eine rote Anzeige. Ohne Häkchen klappt das Gespräch auch, dann wird nichts aufgezeichnet.',
     optOpenMic: 'Freisprechen statt Taste halten',
     start: 'Gespräch starten',
     micDenied: 'Ohne Mikrofon geht es nicht. Bitte erlaube den Zugriff oder tippe deine Antworten.',
@@ -59,8 +61,10 @@ const STRINGS = {
     consentMic: 'The microphone is on for the conversation.',
     consentCamera: 'You turn on the camera only when the assistant asks.',
     consentAi: 'The assistant is an AI, not a person.',
-    consentRecording: 'I allow photos and short videos for the craftsman.',
-    consentRecordingNote: 'Recordings are used for your case only. While recording you see a red indicator.',
+    consentRecording: 'I allow photos and short videos without sound that the assistant takes with my camera during the call.',
+    consentRecordingNote: 'Only these photos and videos are stored, no continuous video. The conversation is also written down as text. Everything goes into your case for the craftsman only and is deleted {days} days after the case is closed. While anything is being recorded you see a red indicator at the top. When you turn the camera off, nothing more is recorded. Without the tick the call works too, then no photos or videos are stored.',
+    consentRecordingRoom: 'I allow the video call to be recorded with picture and sound while my camera is on, plus single photos and short videos.',
+    consentRecordingRoomNote: 'The recording runs only while your camera is on and stops as soon as you turn it off. The conversation is also written down as text. Everything goes into your case for the craftsman only and is deleted {days} days after the case is closed. While anything is being recorded you see a red indicator at the top. Without the tick the call works too, then nothing is recorded.',
     optOpenMic: 'Hands-free instead of holding a button',
     start: 'Start conversation',
     micDenied: 'This needs the microphone. Please allow access or type your answers.',
@@ -121,6 +125,12 @@ export function strings(lang) {
 export function applyStatic(lang, root = document) {
   const s = strings(lang)
   document.documentElement.lang = lang
-  for (const el of root.querySelectorAll('[data-t]')) el.textContent = s[el.dataset.t] ?? el.dataset.t
+  // The server writes what it records and how long it keeps it into <html data-record-room data-retention-days>.
+  const html = document.documentElement
+  const room = html.dataset.recordRoom === '1'
+  const days = /^\d{1,4}$/.test(html.dataset.retentionDays ?? '') ? html.dataset.retentionDays : '30'
+  const roomKey = { consentRecording: 'consentRecordingRoom', consentRecordingNote: 'consentRecordingRoomNote' }
+  const text = (key) => s[room && roomKey[key] ? roomKey[key] : key] ?? key
+  for (const el of root.querySelectorAll('[data-t]')) el.textContent = text(el.dataset.t).replaceAll('{days}', days)
   for (const el of root.querySelectorAll('[data-t-title]')) el.title = s[el.dataset.tTitle] ?? ''
 }

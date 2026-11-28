@@ -196,6 +196,13 @@ export interface LiveConfig {
    * (0 = never). Gemini 4 takes 2.5 to 3.5 s per turn; this keeps the call from going silent.
    */
   fillerAfterMs: number
+  /**
+   * Media room only: record the room (Vonage archive) while the camera is on. Off by default; the guest's
+   * consent text then says so (createLiveAssets gets the same flag). Stops when the camera goes off.
+   */
+  recordRoom: boolean
+  /** Days the photos, clips and recordings are kept after the case is closed; shown in the consent text. */
+  retentionDays: number
   /** Media room only: how long to wait for the room's audio bridge (the guest has to join and publish). */
   roomConnectTimeoutMs: number
   tickMs: number

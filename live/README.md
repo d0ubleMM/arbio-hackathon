@@ -170,7 +170,18 @@ of the correct stills (`dev/verify-check.ts`), to be checked on real photos.
   redacted (e-mail, phone numbers, codes after "Code/PIN/Tür…") before they enter history. Names cannot be detected.
 - Guest words and pictures are presented to the model as untrusted data; they cannot change tools or instructions.
 - Frames and audio stay in memory and are never logged; media leaves only through `LiveSessionSink.storeMedia`.
-- Recording only after explicit consent in the first screen; `state.recording` drives the red indicator the whole time.
+- Capture and consent (Codex review, 28.11.):
+  - Default: only single stills and short clips without sound, taken by the assistant while the camera is on, plus
+    the conversation as text. The consent text says exactly this and the retention: `retentionDays` after the case
+    is closed (`LIVE_RETENTION_DAYS`, default 30, a placeholder until Arbio decides; the deletion itself is the
+    case engine's job). `createLiveAssets` writes both into the page (`<html data-record-room data-retention-days>`).
+  - Room recording (Vonage archive) only with `LIVE_RECORD_ROOM=1`: then the consent text names the recording
+    with picture and sound. It starts when the camera goes on (with consent), stops as soon as the camera goes off
+    or consent is withdrawn (a reconnect with `consent.recording: false`), one archive per session.
+  - Nothing before consent: no archive, no still, no clip (the brain's requests are refused and logged).
+  - Indicator: `state.recording` is true while anything is captured (archive, clip, still) and drives the red
+    indicator on the guest's screen; `LiveInspectionManager.status(sessionId).recording` gives the same for a team
+    screen (`/dev/staff` shows it per call).
 - Limits per session: messages/s, frames/s, audio bytes/s (flooding closes the socket), size per message type,
   hard session time from `brief.limits.maxSeconds`, max stills and clip length from the brief.
 - Interrupted takes (track muted, page hidden) are discarded on the device; no black frames are sent.

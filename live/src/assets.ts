@@ -21,6 +21,10 @@ export interface LiveAsset {
 export interface LiveAssetsOptions {
   /** Serve the Vonage join helper (set when createLiveInspection gets a Vonage room). */
   vonageJoiner?: boolean
+  /** Same as config.recordRoom: the consent text then names the continuous recording. */
+  recordRoom?: boolean
+  /** Same as config.retentionDays: shown in the consent text. */
+  retentionDays?: number
   /** Where the hand model is cached; default live/var/models/hand_landmarker.task. */
   handModelFile?: string
   /** Where to fetch the hand model when the file is missing; null = never fetch. */
@@ -113,7 +117,14 @@ export function createLiveAssets(opts: LiveAssetsOptions = {}) {
         return null
       }
       if (rel.includes('\0')) return null
-      if (rel === '' || rel === 'index.html') return fileIn(CLIENT_DIR, 'index.html', ['.html'])
+      if (rel === '' || rel === 'index.html') {
+        const page = await fileIn(CLIENT_DIR, 'index.html', ['.html'])
+        if (!page) return null
+        // What is recorded and how long it is kept, for the consent text (i18n.js reads these).
+        const days = Math.max(1, Math.floor(opts.retentionDays ?? 30))
+        const html = new TextDecoder().decode(page.body).replace('<html lang="de">', `<html lang="de" data-record-room="${opts.recordRoom ? '1' : '0'}" data-retention-days="${days}">`)
+        return { body: new TextEncoder().encode(html), type: page.type }
+      }
       if (rel === 'models/hand_landmarker.task') return handModel()
       if (rel === 'vendor/vonage-joiner.js') return opts.vonageJoiner ? fileIn(dirname(JOINER_FILE), 'vonage-joiner.js', ['.js']) : null
       if (rel.startsWith('vendor/mediapipe/')) return mp ? fileIn(mp, rel.slice('vendor/mediapipe/'.length), ['.mjs', '.js', '.wasm']) : null

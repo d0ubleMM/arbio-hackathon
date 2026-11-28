@@ -105,7 +105,8 @@ export interface GeminiApi {
 
 /** Pinned so that neither GOOGLE_GEMINI_BASE_URL nor GOOGLE_GENAI_API_VERSION can redirect the key. */
 const BASE_URL = 'https://generativelanguage.googleapis.com'
-const INTERACTIONS_VERSION = 'v1'
+/** The Interactions API takes text, image and video input parts only in v1beta (v1 rejects 'text'; checked 2026-11-28). */
+const INTERACTIONS_VERSION = 'v1beta'
 const DECISIONS_VERSION = 'v1beta'
 const FILE_POLL_MS = 1000
 
