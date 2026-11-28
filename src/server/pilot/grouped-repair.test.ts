@@ -204,7 +204,7 @@ it('revokes apartment grants after merge, isolates proof audiences and requests 
     body:JSON.stringify({partner:contractor,ticket:'',at}),
   })
   expect(listed.status).toBe(200)
-  expect(await listed.json()).toMatchObject({ jobs: expect.arrayContaining([{ id: a.ticketId, title: 'Shared building hot-water repair', unit: '' }]) })
+  expect(await listed.json()).toMatchObject({ jobs: expect.arrayContaining([expect.objectContaining({ id: a.ticketId, title: 'Shared building hot-water repair', unit: '', status: f.store.engine.world().tickets[a.ticketId].status, priority: f.store.engine.world().tickets[a.ticketId].priority })]) })
   expect(initial).not.toHaveProperty('pending')
   expect(JSON.stringify(initial)).not.toMatch(/Private apartment|r1|r2|r3/)
   expect((await f.get(shared + '/media/' + oldClip)).status).toBe(404)
@@ -620,4 +620,27 @@ it('migrates legacy grants and stored evidence as apartment-only, including on r
   } finally {
     db.close()
   }
+})
+
+it('omits a repair reassigned while another inbox row was being refreshed', async () => {
+  let transfer: ((id:CaseId) => Promise<void>) | undefined
+  const f = fixture(async id => { await transfer?.(id) })
+  const a = await f.job(1), b = await f.job(2)
+  for (const job of [a,b]) {
+    await f.mirror(job.ticketId)
+    await f.store.engine.submit([{actor:{kind:'contractor',contractorId:contractor},
+      payload:{type:'ticket.accepted',ticketId:job.ticketId,contractorId:contractor}}])
+  }
+  const replacement = asId<ContractorId>('replacement')
+  transfer = async id => {
+    if (id === b.caseId) await f.store.engine.submit([{actor:{kind:'contractor',contractorId:replacement},
+      payload:{type:'ticket.accepted',ticketId:a.ticketId,contractorId:replacement}}])
+  }
+  const at = Date.now()
+  const response = await f.routes.router.request(origin + repairServicePath, {
+    method:'POST', headers:{'content-type':'application/json','x-crew-proof':repairProof(crewKey,contractor,'',at)},
+    body:JSON.stringify({partner:contractor,ticket:'',at}),
+  })
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({jobs:[{id:b.ticketId}]})
 })

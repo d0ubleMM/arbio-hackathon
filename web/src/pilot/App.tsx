@@ -4,7 +4,7 @@ import { GuestView } from './Guest'
 import { TechnicianView } from './Technician'
 import { Feedback, Loading } from './Common'
 import { post, useAction, usePoll, type Language, type Text } from './api'
-import PracticeCall from '../practice/PracticeCall'
+import { PracticeDesk } from '../practice/PracticeCall'
 import './pilot.css'
 
 function Locale({ language, choose, t }: { language: Language; choose: (value: Language) => void; t: Text }) {
@@ -40,18 +40,21 @@ function Branding({ guest, technician, t }: { guest?: boolean; technician?: bool
 function StaffPage({
   id,
   workload,
+  practice,
   t,
   language,
   choose,
 }: {
   id?: string
   workload?: boolean
+  practice?: boolean
   t: Text
   language: Language
   choose: (value: Language) => void
 }) {
   const auth = usePoll<{ authenticated: boolean }>('/api/pilot/me', 0)
   const logout = useAction()
+  if (practice && auth.data?.authenticated) return <PracticeDesk owner="pilot" onSignedOut={auth.refresh}/>
   const signOut = () =>
     void logout.run(async () => {
       await post('/api/pilot/logout', {}, true)
@@ -142,7 +145,7 @@ export function App() {
       route.role === 'guest' ? t('Gästeservice · Arbio', 'Guest service · Arbio')
         : route.role === 'technician' ? t('Reparaturbericht · Arbio', 'Repair report · Arbio') : 'Arbio · Service Desk'
   }, [language, route.role])
-  if (route.role === 'practice') return <PracticeCall />
+  if (route.role === 'practice' && document.getElementById('app')?.dataset.localPractice === 'true') return <PracticeDesk owner="local" />
   return (
     <div className="pilot-app">
       {route.role === 'guest' ? (
@@ -166,6 +169,7 @@ export function App() {
         </main>
       ) : (
         <StaffPage
+          practice={route.role === 'practice'}
           id={route.role === 'staff' ? route.id : undefined}
           workload={route.role === 'workload'}
           t={t}

@@ -23,14 +23,7 @@ export function DemoIndex() {
         <FixtureList title={t('demo.guest')} items={guest} />
         <FixtureList title={t('demo.staff')} items={staff} />
       </div>
-      <section className="demo-index__section">
-        <h2 className="column-title">{t('demo.pilot')}</h2>
-        <p>
-          <Link className="link" to="/pilot">
-            /pilot
-          </Link>
-        </p>
-      </section>
+      <p><Link className="link" to="/practice">{t('demo.practice')}</Link></p>
     </main>
   )
 }

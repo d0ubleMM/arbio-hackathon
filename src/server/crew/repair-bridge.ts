@@ -12,8 +12,14 @@ export function authorizedRepair(key:string | undefined, partner:string, ticket:
   return timingSafeEqual(Buffer.from(proof),Buffer.from(repairProof(key,partner,ticket,at)))
 }
 
+type RepairLookup = {
+  jobs?: {id:string;title:string;unit:string;status?:string;priority?:string}[]
+  path?: string
+  missing?: true
+}
+
 /** Only the service resolving the authenticated crew session can assert its assignee. */
-export async function pilotRepairs(partner:string, ticket='') {
+export async function pilotRepairs(partner:string, ticket=''): Promise<RepairLookup | undefined> {
   const url = new URL(process.env.PILOT_URL || 'http://127.0.0.1:8801')
   if (!['127.0.0.1','localhost','[::1]'].includes(url.hostname)) return undefined
   const key=loginKeyForProxy(url.origin)
@@ -21,6 +27,7 @@ export async function pilotRepairs(partner:string, ticket='') {
   const at=Date.now()
   const response = await fetch(new URL(repairServicePath,url.origin), {method:'POST',redirect:'error',signal:AbortSignal.timeout(1800),
     headers:{'content-type':'application/json','x-crew-proof':repairProof(key,partner,ticket,at)},body:JSON.stringify({partner,ticket,at})})
+  if (ticket && response.status === 404) return {missing:true}
   if (!response.ok) return undefined
-  return response.json() as Promise<{jobs?:{id:string;title:string;unit:string}[];path?:string}>
+  return response.json() as Promise<RepairLookup>
 }
