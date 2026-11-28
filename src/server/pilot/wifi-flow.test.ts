@@ -30,7 +30,7 @@ it('receives an optional router photo, mirrors one remote ticket, updates the re
     expect((await say('Das WLAN funktioniert nicht.')).status).toBe(200)
     const view = async () => await (await pilot.app.request(origin+base+'/pilot')).json() as {tasks:unknown[];messages:{text:string}[];canConfirmResolution:boolean;status:string}
     expect((await view()).tasks).toHaveLength(0)
-    expect((await view()).messages.at(-1)?.text).toContain('Öffnen Sie eine Webseite')
+    expect((await view()).messages.at(-1)?.text).toContain('Öffne eine Webseite')
     expect(probe).not.toHaveBeenCalled()
     const photo = await pilot.app.request(origin+base+'/pilot/media',{method:'POST',headers:{origin,'content-type':'image/png','x-arbio-read-router':'1'},body:png})
     expect(photo.status).toBe(201)
@@ -69,7 +69,7 @@ it('receives an optional router photo, mirrors one remote ticket, updates the re
     expect((await view()).status).toBe('resolved')
     expect(connector.close).toHaveBeenCalledTimes(1)
     expect((await say('Das WLAN funktioniert wieder nicht.')).status).toBe(200)
-    expect((await view()).messages.at(-1)?.text).toContain('Öffnen Sie eine Webseite')
+    expect((await view()).messages.at(-1)?.text).toContain('Öffne eine Webseite')
     expect(Object.values(store.engine.world().tickets).filter(job => job.status !== 'closed')).toHaveLength(0)
     expect((await say('Nein')).status).toBe(200)
     expect(Object.values(store.engine.world().tickets).filter(job => job.status !== 'closed')).toHaveLength(1)

@@ -130,7 +130,7 @@ function guestText(
       reason +
       ' ' +
       (de
-        ? 'Ihr Anliegen bleibt offen. Wir melden uns hier, sobald wir einen neuen Termin abschätzen können.'
+        ? 'Dein Anliegen bleibt offen. Wir melden uns hier, sobald wir einen neuen Termin abschätzen können.'
         : 'Your request remains open. We’ll update you here when we have a new estimate.')
     )
   }
@@ -154,7 +154,7 @@ function guestText(
   return (
     lead +
     (de
-      ? 'Wir kümmern uns um Ihr Anliegen. Nach aktueller Einsatzplanung rechnen wir mit der Erledigung bis etwa '
+      ? 'Wir kümmern uns um dein Anliegen. Nach aktueller Einsatzplanung rechnen wir mit der Erledigung bis etwa '
       : 'We’re working on your request. Based on the current workload, we expect completion around ') +
     when +
     '.' +

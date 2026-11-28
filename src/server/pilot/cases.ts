@@ -190,7 +190,7 @@ export function createPilotCases(
             current.ticketIds.every(id => w.tickets[id]?.status === 'closed' || id === job?.id)) {
           const closed: NewEvent[] = job ? [{actor:pilotTicketActor, payload:{type:'ticket.closed',ticketId:job.id,reason:'guest_confirmed'}}] : []
           return [...turn, ...closed, {actor:guest(current),payload:{type:'resolution.reported',caseId:c.id,worked:true}},
-            message(current,current.language.startsWith('de') ? 'Danke, dass Sie Bescheid sagen. Der WLAN-Fall ist erledigt.' : 'Thanks for letting us know. Your Wi-Fi case is resolved.','status'),
+            message(current,current.language.startsWith('de') ? 'Danke, dass du Bescheid sagst. Der WLAN-Fall ist erledigt.' : 'Thanks for letting us know. Your Wi-Fi case is resolved.','status'),
             {actor:guest(current),payload:{type:'case.resolved',caseId:c.id,confirmedBy:'guest'}}]
         }
         // Media and a typed reply can arrive together. Decide against the state in this write transaction.

@@ -167,10 +167,10 @@ export function createPilotAppointments(
     const text = chosen
       ? (de ? 'Das Team könnte am ' : 'The team can visit on ') +
         visitTimeFormat(de, zone(c)).format(new Date(chosen.from)) +
-        (de ? ' kommen. Passt Ihnen das?' : '. Does that work for you?')
+        (de ? ' kommen. Passt dir das?' : '. Does that work for you?')
       : slots.some((s) => !s.conflict)
         ? de
-          ? 'Das Team hat Besuchszeiten angeboten. Welcher Termin passt Ihnen?'
+          ? 'Das Team hat Besuchszeiten angeboten. Welcher Termin passt dir?'
           : 'The team offered visit times. Which one works for you?'
         : de
           ? 'Keiner der Termine passt zu den hinterlegten Zeiten. Sollen wir andere Vorschläge anfragen?'
@@ -242,7 +242,7 @@ export function createPilotAppointments(
           t,
           selected
             ? de
-              ? 'Danke. Wir bestätigen Ihre Auswahl jetzt beim zuständigen Team.'
+              ? 'Danke. Wir bestätigen deine Auswahl jetzt beim zuständigen Team.'
               : 'Thank you. We are confirming your choice with the team.'
             : de
               ? 'Wir fragen beim Team nach anderen Terminen.'
@@ -299,7 +299,7 @@ export function createPilotAppointments(
       const text =
         (de ? 'Der Besuch ist für den ' : 'Your visit is confirmed for ') +
         visitTimeFormat(de, zone(c)).formatRange(new Date(window.from), new Date(window.to)) +
-        (de ? ' im Auftrag bestätigt. Das Team hat Ihre Auswahl.' : '. The team has your selection.')
+        (de ? ' im Auftrag bestätigt. Das Team hat deine Auswahl.' : '. The team has your selection.')
       return [
         {
           actor,
@@ -327,11 +327,11 @@ export function createPilotAppointments(
     switch (currentOffer(t, ledger)?.offer.status) {
       case 'offered':
         return de
-          ? 'Die Haustechnik hat Termine angeboten. Wir warten auf Ihre Auswahl oder die Bitte um andere Zeiten.'
+          ? 'Die Haustechnik hat Termine angeboten. Wir warten auf deine Auswahl oder die Bitte um andere Zeiten.'
           : 'Maintenance offered visit times. We are waiting for your choice or a request for alternatives.'
       case 'booking':
         return de
-          ? 'Ihre Auswahl liegt vor. Die Bestätigung im Auftrag steht noch aus.'
+          ? 'Deine Auswahl liegt vor. Die Bestätigung im Auftrag steht noch aus.'
           : 'We have your choice and are waiting for it to be confirmed on the job.'
       case 'alternatives_requested':
         return de

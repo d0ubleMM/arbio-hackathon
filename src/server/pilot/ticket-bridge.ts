@@ -261,7 +261,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'operational'
           : ' could not get into the apartment. The job remains open while access is being clarified.'))]
       case 'done':
         return [report, ...guestUpdates(t, world, (de, team) => team + (de
-          ? ' meldet die Arbeit als erledigt. Ist das Problem für Sie gelöst?'
+          ? ' meldet die Arbeit als erledigt. Ist das Problem für dich gelöst?'
           : ' reports that the work is done. Is the issue resolved for you?'), 'check')]
     }
   }
