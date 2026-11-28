@@ -205,7 +205,13 @@ export function createC2paAuthenticity(deps: C2paOptions): MediaAuthenticity {
   }
 }
 
+const DECLARED_AI_HINT: LocalizedText = {
+  en: 'The file itself declares that it was generated with AI (Content Credentials). Please have a person look at it.',
+  de: 'Die Datei erklärt selbst, mit KI erzeugt worden zu sein (Content Credentials). Bitte von einer Person ansehen lassen.',
+}
+
 const HINTS: Record<AuthenticityResult['verdict'], LocalizedText> = {
+  ai_declared: DECLARED_AI_HINT,
   ai_watermark_found: {
     en: 'The file itself states that it was created or edited with generative AI (Content Credentials). Please have a person look at it.',
     de: 'Die Datei gibt selbst an, mit generativer KI erstellt oder bearbeitet worden zu sein (Content Credentials). Bitte von einer Person ansehen lassen.',

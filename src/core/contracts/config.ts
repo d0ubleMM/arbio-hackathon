@@ -45,8 +45,8 @@ export interface ClickHouseConfig {
 
 export interface TavilyConfig {
   apiKey: string
-  /** Brand to manufacturer domain for manual lookups, e.g. { vaillant: 'vaillant.de' }. Overrides the built-in map. */
-  manufacturerDomains?: Record<string, string>
+  /** Brand to manufacturer domains for manual lookups, e.g. { Vaillant: ['vaillant.de'] }. Extends the built-in map. */
+  manufacturerDomains?: Record<string, readonly string[]>
 }
 
 export interface LocalModelConfig {
