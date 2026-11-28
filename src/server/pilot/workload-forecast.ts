@@ -10,7 +10,7 @@ import { repairWorkIds } from './repair-video'
 
 export interface ForecastMember {
   id: string; label: string; team: Team; capacity?: number; workingHours?: WeeklyHours
-  timezone?: string; buildingIds?: readonly string[]
+  timezone?: string; buildingIds?: readonly string[]; external?: boolean
 }
 export interface ForecastAction {
   id: string; caseIds?: readonly CaseId[]; team: Team; memberId?: string; createdAt: string
@@ -139,7 +139,7 @@ function historical(t: TicketState, events: readonly EventEnvelope[], team: Team
 
 interface Span { from: number; to: number }
 type Lane = Span[]
-interface Resource extends ForecastMember { lanes: Lane[]; source: ForecastLoad['capacitySource']; external?: boolean }
+interface Resource extends ForecastMember { lanes: Lane[]; source: ForecastLoad['capacitySource'] }
 function resource(member: ForecastMember, capacity: number, source: Resource['source']): Resource {
   return { ...member, lanes: Array.from({ length: boundedCapacity(capacity) }, () => []), source }
 }
@@ -219,6 +219,10 @@ function estimate(w: Work, samples: Sample[]) {
     memberSampleCount: basis !== 'provided' && personal.length >= 3 ? personal.length : 0 }
 }
 
+function isProviderQueue(contractorId: string | undefined, team: Team) {
+  return contractorId === 'pilot-external-queue-' + team || contractorId === 'pilot-simulated-queue-' + team
+}
+
 function jobWork(t: TicketState, team: Team, category: string, complexity: string, member?: string): Work {
   const last = t.reports.at(-1)
   const scheduled = t.status === 'scheduled' ? timestamp(t.window?.from) : NaN
@@ -252,7 +256,7 @@ export function forecastWorkload(options: ForecastOptions) {
     // A display roster can also contain a contractor. Preserve their external status and service area.
     const previous = members.get(m.id)
     const capacity = options.memberCapacity?.[m.id] ?? m.capacity ?? previous?.lanes.length ?? 1
-    members.set(m.id, { ...resource({ ...previous, ...m }, capacity, 'configured'), external: previous?.external })
+    members.set(m.id, { ...resource({ ...previous, ...m }, capacity, 'configured'), external: previous?.external === true || m.external === true })
   }
   const engaged = new Set<string>(Object.values(world.tickets).filter(t => t.status !== 'closed').flatMap(t => t.contractorId ?? []))
   const teamResource = (team: Team) => {
@@ -332,8 +336,9 @@ export function forecastWorkload(options: ForecastOptions) {
     }
     if (t.status === 'closed' || timestamp(t.createdAt) > now) continue
     const work = jobWork(t, team, category, complexity, t.contractorId ?? boardMember)
+    const fieldMember = isProviderQueue(t.contractorId, t.team) ? undefined : t.contractorId
     if (t.contractorId && (options.teamOverrides?.[t.id] !== undefined || options.ownerOverrides?.[t.id] !== undefined)
-      && (boardTeam !== t.team || boardMember !== t.contractorId)) {
+      && (boardTeam !== t.team || boardMember !== fieldMember)) {
       work.coordination = { team: boardTeam, memberId: boardMember ?? null }
     }
     work.ids.push(...(mergedAliases.get(t.id) ?? []))
@@ -371,7 +376,7 @@ export function forecastWorkload(options: ForecastOptions) {
     // A clock tick cannot push a promise forward. Replan only from a recorded change to this team's work.
     const anchor = teamClock.get(w.team) ?? now
     const team = teamResource(w.team)
-    const providerQueue = w.fieldContractor === 'pilot-external-queue-' + w.team || w.fieldContractor === 'pilot-simulated-queue-' + w.team
+    const providerQueue = isProviderQueue(w.fieldContractor, w.team)
     const named = w.member ? members.get(w.member) : undefined
     const assigned = named?.team === w.team && (!named.external || w.fieldContractor === named.id) ? named : undefined
     const plan = estimate(w, samples)

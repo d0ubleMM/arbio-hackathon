@@ -15,7 +15,13 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            live/package-lock.json
       - run: npm ci
+      - name: Install live package dependencies
+        working-directory: live
+        run: npm ci
       - run: npm run typecheck
       - run: npm test
       - name: Check web types

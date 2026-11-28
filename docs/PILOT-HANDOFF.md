@@ -58,3 +58,16 @@ Owner of the shared core, the main HTTP server and the main web client: the main
 - A scoped meeting-agent credential imports reviewed minutes and follow-up items. Staff-only decisions require a staff session. Machine imports have a distinct audit identity.
 - Apartment staff retain access to their own pre-merge repair record. Confirmed footage cannot be reused to notify a different group. Draft and guest state are reset on a change of link.
 - Browser verification exercised a fresh 10-case demo on desktop and mobile, a human-to-agent round trip, and a spoken repair submission that produced a reviewed parts request and a reusable lesson. Tests also exercise connector retries, late jobs and staff-only decisions.
+
+## Integrated web and Live recheck, 28 November
+
+Chrome exercised the production React routes with synthetic API responses. A guest case received a real browser SSE update from waiting to accepted takeover. Opening another link removed the prior case and apartment while the replacement response was held. A denied replacement showed the error. Staff could take over an authorized case, and opening a different denied case removed the first guest’s details. The pilot workload, guest and technician components all mounted on their advertised frontend routes.
+
+In a separate same-root React check, changing a pilot guest token or case immediately removed its chosen upload. Changing a technician link cleared the playing video and unsaved report text even when the replacement draft carried the same media ID. German and English showed the specific reused-recording message. On a multi-order building incident, a follow-up was recorded against the second work order explicitly selected by the operator.
+
+Remaining integration findings sent to the main Claude owner for confirmation:
+
+- The production proxy and the Vite proxy initially forwarded only staff and technician APIs. The integrated guest component needs its own route to the pilot guest APIs, while main guest traffic continues to its own service. Shared links need the public app origin when the pilot runs on loopback.
+- The production request-header allowlist omitted the idempotency key needed by appointment offers and the selected language for technician narration.
+- The shared main staff inbox and ticket board continued to render a loaded view after the inbox reload returned an access error. The staff case detail passed the denied-navigation check.
+- The main Live composition now passes its recording settings to the consent page. Outstanding items are truthful recording status and retry after a failed provider stop, and verification of the promised deletion period. Local room tests used a fake media provider.

@@ -151,7 +151,7 @@ it('forecasts an unassigned external-only team without inventing a named assignm
   const f=fixture(), job=await f.ticket(0)
   const professional:Contractor={id:alice,name:'External partner',team:'maintenance',skills:[],serviceBuildingIds:'all',
     workingHours:{1:[{from:'09:00',to:'17:00'}]},external:true,contact:{channel:'whatsapp',addressE164:'',verified:false}}
-  const noBooking=f.forecast(0,{contractors:[professional],members:[people[0]],ownerOverrides:{[job.ticketId]:alice}})
+  const noBooking=f.forecast(0,{contractors:[professional],members:[{...people[0],external:false}],ownerOverrides:{[job.ticketId]:alice}})
   expect(noBooking.jobs[0]).toMatchObject({blocked:'external_approval',eta:null,memberId:null,projectedMemberId:null})
   expect(noBooking.members[0].nextAvailable).toBeNull()
   expect(noBooking.teams[0]).toMatchObject({capacity:0,nextAvailable:null})
@@ -203,6 +203,8 @@ it('retains the executing contractor and their calendar after assigning a differ
   expect(find(routed.ticketId)?.coordination).toBeUndefined()
   expect(data.members.find(m=>m.id===ben)?.open).toBe(1)
   expect(data.members.find(m=>m.id===alice)?.open).toBe(1)
+  const teamOnly=f.forecast(0,{...opts,ownerOverrides:{[inQueue.ticketId]:''},teamOverrides:{[inQueue.ticketId]:'maintenance'}})
+  expect(teamOnly.jobs.find(job=>job.ticketId===inQueue.ticketId)?.coordination).toBeUndefined()
   const unconfigured=f.forecast(0,{...opts,teamCapacity:undefined})
   expect(unconfigured.jobs.find(job=>job.ticketId===unassigned.ticketId)).toMatchObject({blocked:'external_approval',eta:null})
   expect(unconfigured.jobs.find(job=>job.ticketId===inQueue.ticketId)).toMatchObject({blocked:'capacity',eta:null})
@@ -222,4 +224,20 @@ it('keeps separate crew appointments and case promises for independently dispatc
   expect(data.jobs.find(j=>j.ticketId===first.ticketId)).toMatchObject({caseIds:[first.caseId],memberId:alice,eta:when(90)})
   expect(data.jobs.find(j=>j.ticketId===second.ticketId)).toMatchObject({caseIds:[second.caseId],memberId:ben,eta:when(210)})
   expect(data.teams[0]).toMatchObject({open:2,remainingMinutes:120})
+})
+
+it('honors external status supplied only by the member roster',async()=>{
+  const f=fixture(), job=await f.ticket(0)
+  const data=f.forecast(0,{members:[{...people[0],external:true}]})
+  expect(data.jobs[0]).toMatchObject({ticketId:job.ticketId,memberId:null,projectedMemberId:null,eta:null,blocked:'external_approval'})
+  expect(data.members[0].nextAvailable).toBeNull()
+})
+
+it('excludes the earlier completion of a reopened ticket from its own estimate and completed history',async()=>{
+  const f=fixture(), job=await f.completed(-1440,25)
+  await f.add(0,{type:'ticket.reopened',ticketId:job.ticketId,reason:'guest reported recurrence'})
+  const data=f.forecast(0)
+  expect(data.jobs[0]).toMatchObject({ticketId:job.ticketId,sampleCount:0,basis:'default'})
+  expect(data.jobs[0].similarCases).toBeUndefined()
+  expect(data.history.completed).toBe(0)
 })
