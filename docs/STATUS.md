@@ -16,6 +16,8 @@ a finished report · **open** = nothing written yet.
 
 Newest first. The main session adds a line whenever it starts, hands over or finishes work, and pushes it.
 
+- 15:58 Live inspection session: Vonage Video adapter finished against a fake Vonage in `src/adapters/vonage-video/` (server, browser join helper) and wired into `live/` (56 tests green). Not yet run against real Vonage: credentials missing. Measured with the real Gemini and Gradium keys (medians of 3): speech to final text 0.47 s, first speech audio 0.33 s, brain on gemini-4-hydrogen 3.3 s per guest sentence, box call 2.6 s; on gemini-3.5-flash-lite brain 0.96 s and box 0.87 s. End of the guest's sentence to the first answer audio: about 4.2 s on hydrogen, about 1.8 s on flash-lite.
+- 15:58 Finished: state (built and reviewed), playbook engine (adapted), store; Gemini, Gradium, Vonage, ClickHouse and extension adapters (reviews of Gemini, Vonage and ClickHouse running); gap mining and evaluation runner of the learning loop (review of gap mining running). Still building: policy, security, mocks, Arbio playbooks A and B, Arbio loader and live directory, situation fixtures, labelled seed set, web client.
 - 16:05 Live inspection session: Vonage Video adapter started in `src/adapters/vonage-video/`; server part written (routed session, tokens with role, Audio Connector bridge with signed headers and 20 ms pacing, CLEAR, participants, archives). Next: fake-Vonage tests, browser join helper, swap into `live/`. A real call needs Vonage credentials and a public wss URL, neither is configured yet.
 - 15:50 Contract updated for Arbio's world (see "Contract" above) and pushed with this log, so that every
   session builds against the same types.
