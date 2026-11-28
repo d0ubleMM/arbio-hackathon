@@ -64,8 +64,8 @@ export const arrivalInfoPlaybook: Playbook = {
       description:
         'What the guest wants to know. self_check_in: how getting in or getting the keys works. late_arrival: whether arriving late, after midnight or delayed is fine. check_in_time: from when they can check in. directions: how to get to the apartment. instructions_missing: the check-in message or code has not arrived.',
       source: 'guest',
-      askGuest: { en: 'What would you like to know about your arrival?', de: 'Was möchten Sie zu Ihrer Anreise wissen?' },
-      summary: { en: 'Your question: {{value}}', de: 'Ihre Frage: {{value}}' },
+      askGuest: { en: 'What would you like to know about your arrival?', de: 'Was möchtest du zu deiner Anreise wissen?' },
+      summary: { en: 'Your question: {{value}}', de: 'Deine Frage: {{value}}' },
       optionLabels: {
         self_check_in: { en: 'how the check-in works', de: 'wie der Check-in funktioniert' },
         late_arrival: { en: 'arriving late', de: 'späte Anreise' },
@@ -88,10 +88,12 @@ export const arrivalInfoPlaybook: Playbook = {
       when: allOf(isOneOf(TOPIC, ['self_check_in', 'late_arrival', 'instructions_missing']), selfCheckIn),
       instruction: {
         en: 'Your check-in works on your own, at any time of day or night. This is the way in: {{unit.checkin.instructions}} Your personal code comes in a separate secure message before your arrival; I never write it into the chat.',
-        de: 'Ihr Check-in funktioniert selbstständig, zu jeder Tages- und Nachtzeit. So kommen Sie hinein: {{unit.checkin.instructions}} Ihren persönlichen Code bekommen Sie vor der Anreise in einer separaten, sicheren Nachricht; in den Chat schreibe ich ihn nie.',
+        de: 'Dein Check-in funktioniert selbstständig, zu jeder Tages- und Nachtzeit. So kommst du hinein: {{unit.checkin.instructions}} Deinen persönlichen Code bekommst du vor der Anreise in einer separaten, sicheren Nachricht; in den Chat schreibe ich ihn nie.',
       },
       requiresAttributes: ['checkin.instructions'],
-      maxAttempts: 1,
+      // Twice: a guest who writes again before arriving ("Flight delayed, I will be there around 23:40") is told
+      // once more that the way in works at any hour, instead of getting a holding message.
+      maxAttempts: 2,
       liveCoachable: false,
     },
     {
@@ -99,7 +101,7 @@ export const arrivalInfoPlaybook: Playbook = {
       when: is(TOPIC, 'directions'),
       instruction: {
         en: 'This is how you get to the apartment: {{unit.location.directions}}',
-        de: 'So kommen Sie zur Wohnung: {{unit.location.directions}}',
+        de: 'So kommst du zur Wohnung: {{unit.location.directions}}',
       },
       requiresAttributes: ['location.directions'],
       maxAttempts: 1,
@@ -110,7 +112,7 @@ export const arrivalInfoPlaybook: Playbook = {
       when: is(TOPIC, 'check_in_time'),
       instruction: {
         en: 'Check-in is possible from {{unit.checkin.time}}. If you arrive earlier, tell me and I will ask whether the apartment can be ready sooner.',
-        de: 'Einchecken können Sie ab {{unit.checkin.time}} Uhr. Wenn Sie früher ankommen, sagen Sie mir Bescheid, dann frage ich nach, ob die Wohnung früher fertig sein kann.',
+        de: 'Einchecken kannst du ab {{unit.checkin.time}} Uhr. Wenn du früher ankommst, sag mir Bescheid, dann frage ich nach, ob die Wohnung früher fertig sein kann.',
       },
       requiresAttributes: ['checkin.time'],
       maxAttempts: 1,
@@ -129,12 +131,12 @@ export const arrivalInfoPlaybook: Playbook = {
       skill: 'key_handover',
       scopeLevel: 'reservation',
       title: {
-        en: 'Late arrival in a flat without self check-in (key pickup point may be closed) – arrange the key handover for the stated arrival time and tell Guest Communication how it works.',
-        de: 'Späte Anreise in eine Wohnung ohne Self-Check-in (Schlüssel-Abholstelle hat evtl. zu) – Schlüsselübergabe für die angegebene Ankunftszeit organisieren und Guest Communication sagen, wie sie abläuft.',
+        en: 'Late arrival in a flat without self check-in (key pickup point may be closed): arrange the key handover for the stated arrival time and tell Guest Communication how it works.',
+        de: 'Späte Anreise in eine Wohnung ohne Self-Check-in (Schlüssel-Abholstelle hat evtl. zu): Schlüsselübergabe für die angegebene Ankunftszeit organisieren und Guest Communication sagen, wie sie abläuft.',
       },
       guestLabel: {
         en: 'Our local team arranges how you get your key at that time',
-        de: 'Unser Team vor Ort klärt, wie Sie zu dieser Uhrzeit Ihren Schlüssel bekommen',
+        de: 'Unser Team vor Ort klärt, wie du zu dieser Uhrzeit deinen Schlüssel bekommst',
       },
       priority: 'high',
       due: { kind: 'before_next_checkin', bufferHours: 3 },
@@ -155,7 +157,7 @@ export const arrivalInfoPlaybook: Playbook = {
       action: 'send_unit_info',
       confirmation: {
         en: 'I have sent you the arrival guide for your apartment again: the address, the way in, step by step, and the house rules. Your code always comes separately.',
-        de: 'Ich habe Ihnen die Anreise-Infos zu Ihrer Wohnung noch einmal geschickt: Adresse, der Weg hinein Schritt für Schritt und die Hausregeln. Ihr Code kommt immer separat.',
+        de: 'Ich habe dir die Anreise-Infos zu deiner Wohnung noch einmal geschickt: Adresse, der Weg hinein Schritt für Schritt und die Hausregeln. Dein Code kommt immer separat.',
       },
     },
   ],

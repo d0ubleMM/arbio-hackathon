@@ -45,6 +45,10 @@ export const seedPolicyRules: PolicyRules = {
   },
   // Safety first: a person always takes over a gas smell, smoke or fire.
   alwaysHumanCategories: ['gas_or_fire'],
+  // The confidence is the chosen move against its strongest alternative, p1 / (p1 + p2): 0.5 is a tie, 1 means
+  // nothing else had weight (src/core/decision/step.ts). 0.6: a consequential move needs at least 1.5 times
+  // the weight of the runner-up. 0.35: only a model that states its own probability gets below 0.5; under
+  // 0.35 the engine hands the case to a person. Obvious moves are taken without a model (obvious.ts).
   confidence: {
     actAbove: 0.6,
     handoverBelow: 0.35,

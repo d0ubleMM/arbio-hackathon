@@ -133,7 +133,7 @@ export const heatingPlaybook: Playbook = {
       source: 'guest',
       askGuest: {
         en: 'Do you know roughly how warm it is in the apartment, in degrees?',
-        de: 'Wissen Sie ungefähr, wie warm es in der Wohnung ist, in Grad?',
+        de: 'Weißt du ungefähr, wie warm es in der Wohnung ist, in Grad?',
       },
       summary: { en: 'Room temperature: about {{value}} °C', de: 'Raumtemperatur: etwa {{value}} °C' },
       requiredFor: [],
@@ -183,7 +183,7 @@ export const heatingPlaybook: Playbook = {
       when: allOf(apartmentCold, ownSystem, unknown(ERROR_CODE), not(is(BOILER_DISPLAY, 'error_code'))),
       instruction: {
         en: 'The heating of this apartment is controlled by a thermostat: {{unit.heating.thermostat.location}}. Please set it to 22 °C and to heating mode (sun symbol). It can take up to an hour until you feel the difference.',
-        de: 'Die Heizung dieser Wohnung wird über einen Thermostat geregelt: {{unit.heating.thermostat.location}}. Bitte stellen Sie ihn auf 22 °C und auf Heizbetrieb (Sonnensymbol). Es kann bis zu einer Stunde dauern, bis es spürbar wärmer wird.',
+        de: 'Die Heizung dieser Wohnung wird über einen Thermostat geregelt: {{unit.heating.thermostat.location}}. Stell ihn bitte auf 22 °C und auf Heizbetrieb (Sonnensymbol). Es kann bis zu einer Stunde dauern, bis es spürbar wärmer wird.',
       },
       requiresAttributes: ['heating.thermostat.location'],
       successCheck: {
@@ -199,7 +199,7 @@ export const heatingPlaybook: Playbook = {
       when: isOneOf(STATUS, ['some_cold', 'lukewarm']),
       instruction: {
         en: 'Please turn the knob at the side of the radiator all the way up to 5 (anti-clockwise). The radiator then needs about 30 minutes to get properly warm. The snowflake or star symbol only protects against frost.',
-        de: 'Bitte drehen Sie den Regler seitlich am Heizkörper ganz auf Stufe 5 (gegen den Uhrzeigersinn). Der Heizkörper braucht dann etwa 30 Minuten, bis er richtig warm ist. Das Schneeflocken- oder Sternsymbol ist nur der Frostschutz.',
+        de: 'Dreh bitte den Regler seitlich am Heizkörper ganz auf Stufe 5 (gegen den Uhrzeigersinn). Der Heizkörper braucht dann etwa 30 Minuten, bis er richtig warm ist. Das Schneeflocken- oder Sternsymbol ist nur der Frostschutz.',
       },
       requiresAttributes: [],
       successCheck: {
@@ -232,7 +232,7 @@ export const heatingPlaybook: Playbook = {
       ),
       instruction: {
         en: 'So that you are warm in the meantime: there is an electric heater in the apartment, here: {{unit.equipment.electric_heater.location}}. Please stand it freely on the floor in the room where you sleep, keep a little space around it and do not cover it.',
-        de: 'Damit Sie es in der Zwischenzeit warm haben: In der Wohnung gibt es ein elektrisches Heizgerät, hier: {{unit.equipment.electric_heater.location}}. Bitte stellen Sie es frei auf den Boden in dem Raum, in dem Sie schlafen, mit etwas Abstand ringsum, und decken Sie es nicht ab.',
+        de: 'Damit du es in der Zwischenzeit warm hast: In der Wohnung gibt es ein elektrisches Heizgerät, hier: {{unit.equipment.electric_heater.location}}. Stell es bitte frei auf den Boden in dem Raum, in dem du schläfst, mit etwas Abstand ringsum, und deck es nicht ab.',
       },
       requiresAttributes: ['equipment.electric_heater.location'],
       successCheck: { en: 'The heater runs and the room gets warmer.', de: 'Das Heizgerät läuft und der Raum wird wärmer.' },
@@ -243,8 +243,8 @@ export const heatingPlaybook: Playbook = {
       id: 'lower_radiator_valve',
       when: is(STATUS, 'too_hot'),
       instruction: {
-        en: 'Please turn the knob on the radiator down to 2 – that is about 16 to 18 °C – and give the radiator half an hour to cool down.',
-        de: 'Bitte drehen Sie den Regler am Heizkörper auf Stufe 2 herunter – das entspricht etwa 16 bis 18 °C – und geben Sie dem Heizkörper eine halbe Stunde zum Abkühlen.',
+        en: 'Please turn the knob on the radiator down to 2, that is about 16 to 18 °C, and give the radiator half an hour to cool down.',
+        de: 'Dreh bitte den Regler am Heizkörper auf Stufe 2 herunter, das entspricht etwa 16 bis 18 °C, und gib dem Heizkörper eine halbe Stunde zum Abkühlen.',
       },
       requiresAttributes: [],
       successCheck: {
@@ -280,8 +280,8 @@ export const heatingPlaybook: Playbook = {
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'No heating in the apartment – check and repair the flat’s own heating (gas boiler or electric heaters: see equipment; what was tried: see facts; the reset is allowed once only)',
-        de: 'Heizung in der Wohnung ausgefallen – eigene Heizung der Wohnung prüfen und instand setzen (Gastherme oder Elektroheizung: siehe Ausstattung; Versuche: siehe Fakten; Reset nur einmal erlaubt)',
+        en: 'No heating in the apartment: check and repair the flat’s own heating (gas boiler or electric heaters: see equipment; what was tried: see facts; the reset is allowed once only)',
+        de: 'Heizung in der Wohnung ausgefallen: eigene Heizung der Wohnung prüfen und instand setzen (Gastherme oder Elektroheizung: siehe Ausstattung; Versuche: siehe Fakten; Reset nur einmal erlaubt)',
       },
       guestLabel: { en: 'We send a heating technician', de: 'Wir schicken einen Heizungstechniker' },
       priority: 'high',
@@ -304,8 +304,8 @@ export const heatingPlaybook: Playbook = {
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'URGENT: no heating with a small child, someone ill or below 17 °C – check and repair the flat’s own heating today (gas boiler or electric heaters: see equipment; weekend: emergency service; cost approval by Property Management)',
-        de: 'DRINGEND: keine Heizung mit kleinem Kind, kranker Person oder unter 17 °C – eigene Heizung der Wohnung heute prüfen und instand setzen (Gastherme oder Elektroheizung: siehe Ausstattung; Wochenende: Notdienst; Kostenfreigabe durch Property Management)',
+        en: 'URGENT: no heating with a small child, someone ill or below 17 °C: check and repair the flat’s own heating today (gas boiler or electric heaters: see equipment; weekend: emergency service; cost approval by Property Management)',
+        de: 'DRINGEND: keine Heizung mit kleinem Kind, kranker Person oder unter 17 °C: eigene Heizung der Wohnung heute prüfen und instand setzen (Gastherme oder Elektroheizung: siehe Ausstattung; Wochenende: Notdienst; Kostenfreigabe durch Property Management)',
       },
       guestLabel: { en: 'We send a heating technician as a priority', de: 'Wir schicken vorrangig einen Heizungstechniker' },
       priority: 'emergency',
@@ -328,8 +328,8 @@ export const heatingPlaybook: Playbook = {
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'Spare part for the gas boiler is on order – book the follow-up visit for the day the part arrives and report the date to Guest Communication',
-        de: 'Ersatzteil für die Gastherme ist bestellt – Folgetermin für den Tag der Lieferung vereinbaren und den Termin an Guest Communication melden',
+        en: 'Spare part for the gas boiler is on order: book the follow-up visit for the day the part arrives and report the date to Guest Communication',
+        de: 'Ersatzteil für die Gastherme ist bestellt: Folgetermin für den Tag der Lieferung vereinbaren und den Termin an Guest Communication melden',
       },
       guestLabel: { en: 'The technician comes back once the spare part is there', de: 'Der Techniker kommt wieder, sobald das Ersatzteil da ist' },
       priority: 'high',
@@ -348,8 +348,8 @@ export const heatingPlaybook: Playbook = {
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'No heating in the apartment – find the cause on site (who runs the heating is not on record; add it to the unit data)',
-        de: 'Heizung in der Wohnung ausgefallen – Ursache vor Ort klären (wer die Heizung betreibt, ist nicht hinterlegt; in den Wohnungsdaten ergänzen)',
+        en: 'No heating in the apartment: find the cause on site (who runs the heating is not on record; add it to the unit data)',
+        de: 'Heizung in der Wohnung ausgefallen: Ursache vor Ort klären (wer die Heizung betreibt, ist nicht hinterlegt; in den Wohnungsdaten ergänzen)',
       },
       guestLabel: { en: 'We send a heating technician', de: 'Wir schicken einen Heizungstechniker' },
       priority: 'high',
@@ -368,12 +368,12 @@ export const heatingPlaybook: Playbook = {
       skill: 'supplies',
       scopeLevel: 'reservation',
       title: {
-        en: 'Bring (another) electric heater as a stopgap – the heating is out and the heater in the flat is missing or not enough',
-        de: '(Weiteres) elektrisches Heizgerät als Überbrückung bringen – Heizung ausgefallen, Heizgerät in der Wohnung fehlt oder reicht nicht',
+        en: 'Bring (another) electric heater as a stopgap: the heating is out and the heater in the flat is missing or not enough',
+        de: '(Weiteres) elektrisches Heizgerät als Überbrückung bringen: Heizung ausgefallen, Heizgerät in der Wohnung fehlt oder reicht nicht',
       },
       guestLabel: {
         en: 'We bring you an additional electric heater for the meantime',
-        de: 'Wir bringen Ihnen für die Zwischenzeit ein zusätzliches elektrisches Heizgerät',
+        de: 'Wir bringen dir für die Zwischenzeit ein zusätzliches elektrisches Heizgerät',
       },
       priority: 'high',
       due: { kind: 'within_hours', hours: 3 },
@@ -390,8 +390,8 @@ export const heatingPlaybook: Playbook = {
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'Single radiator stays cold, cannot be turned down or is noisy – free the valve pin, bleed the radiator',
-        de: 'Einzelner Heizkörper bleibt kalt, lässt sich nicht regeln oder macht Geräusche – Ventilstift gängig machen, entlüften',
+        en: 'Single radiator stays cold, cannot be turned down or is noisy: free the valve pin, bleed the radiator',
+        de: 'Einzelner Heizkörper bleibt kalt, lässt sich nicht regeln oder macht Geräusche: Ventilstift gängig machen, entlüften',
       },
       guestLabel: { en: 'We send a technician for the radiator', de: 'Wir schicken einen Techniker für den Heizkörper' },
       priority: 'normal',
@@ -424,12 +424,12 @@ export const heatingPlaybook: Playbook = {
       skill: 'guest_support',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest arrives while a heating problem of the building or the flat is still open – tell them before they travel: what is going on, what we do, what to expect tonight (no end time that the building management or the technician has not confirmed), how to reach us at night; add the stay to the open repair or building case instead of a new repair job.',
-        de: 'Gast reist an, während ein Heizungsproblem des Hauses oder der Wohnung noch offen ist – vor der Anreise sagen, was los ist, was wir tun, womit heute Nacht zu rechnen ist (keine Uhrzeit, die Hausverwaltung oder Techniker nicht bestätigt haben) und wie man uns nachts erreicht; den Aufenthalt dem offenen Reparatur- oder Hausfall zuordnen statt einen neuen Reparaturauftrag anzulegen.',
+        en: 'Guest arrives while a heating problem of the building or the flat is still open: tell them before they travel: what is going on, what we do, what to expect tonight (no end time that the building management or the technician has not confirmed), how to reach us at night; add the stay to the open repair or building case instead of a new repair job.',
+        de: 'Gast reist an, während ein Heizungsproblem des Hauses oder der Wohnung noch offen ist: vor der Anreise sagen, was los ist, was wir tun, womit heute Nacht zu rechnen ist (keine Uhrzeit, die Hausverwaltung oder Techniker nicht bestätigt haben) und wie man uns nachts erreicht; den Aufenthalt dem offenen Reparatur- oder Hausfall zuordnen statt einen neuen Reparaturauftrag anzulegen.',
       },
       guestLabel: {
         en: 'We tell you before you arrive what is going on with the heating',
-        de: 'Wir sagen Ihnen vor Ihrer Ankunft, was mit der Heizung los ist',
+        de: 'Wir sagen dir vor deiner Ankunft, was mit der Heizung los ist',
       },
       priority: 'high',
       due: { kind: 'within_hours', hours: 2 },

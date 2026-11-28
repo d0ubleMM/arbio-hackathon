@@ -42,7 +42,7 @@ export const smokeDetectorPlaybook: Playbook = {
     alwaysHuman: false,
     guestSafetyNote: {
       en: 'If the alarm sounds loudly without stopping, or you smell smoke or burning, please leave the apartment with everyone and call 112.',
-      de: 'Wenn der Alarm laut und ohne Pause ertönt oder Sie Rauch oder Brandgeruch bemerken, verlassen Sie bitte mit allen die Wohnung und rufen 112 an.',
+      de: 'Wenn der Alarm laut und ohne Pause ertönt oder du Rauch oder Brandgeruch bemerkst, verlass bitte mit allen die Wohnung und ruf 112 an.',
     },
   },
 
@@ -110,8 +110,8 @@ export const smokeDetectorPlaybook: Playbook = {
       // Answers "may we take the battery out?" without disabling anything. Repairs nothing.
       when: is(SOUND, 'short_beep'),
       instruction: {
-        en: 'A short beep at intervals means the detector needs a new battery or a replacement – there is no fire. Please leave it on the ceiling and keep the battery in: it still protects you. If the sound keeps someone awake, closing the door of that room helps until we have replaced it.',
-        de: 'Ein kurzer Piepton in Abständen bedeutet, dass der Rauchmelder eine neue Batterie oder einen Ersatz braucht – es brennt nicht. Bitte lassen Sie ihn an der Decke und die Batterie drin: Er schützt Sie weiterhin. Wenn der Ton jemanden wach hält, hilft es, die Tür dieses Raums zu schließen, bis wir ihn ersetzt haben.',
+        en: 'A short beep at intervals means the detector needs a new battery or a replacement: there is no fire. Please leave it on the ceiling and keep the battery in: it still protects you. If the sound keeps someone awake, closing the door of that room helps until we have replaced it.',
+        de: 'Ein kurzer Piepton in Abständen bedeutet, dass der Rauchmelder eine neue Batterie oder einen Ersatz braucht: es brennt nicht. Lass ihn bitte an der Decke und die Batterie drin: Er schützt dich weiterhin. Wenn der Ton jemanden wach hält, hilft es, die Tür dieses Raums zu schließen, bis wir ihn ersetzt haben.',
       },
       requiresAttributes: [],
       maxAttempts: 1,
@@ -137,8 +137,8 @@ export const smokeDetectorPlaybook: Playbook = {
       skill: 'smoke_detector',
       scopeLevel: 'unit',
       title: {
-        en: 'Smoke detector beeps (low battery or end of life) – bring a spare and replace it today; sealed 10-year detectors are replaced whole. Do not count on the cleaner having a spare. Test the other detectors of the flat at the same visit.',
-        de: 'Rauchmelder piept (Batterie schwach oder Lebensdauer erreicht) – Ersatz mitbringen und heute tauschen; versiegelte 10-Jahres-Melder werden komplett ersetzt. Nicht darauf verlassen, dass die Reinigung Ersatz dabei hat. Beim selben Besuch die übrigen Melder der Wohnung testen.',
+        en: 'Smoke detector beeps (low battery or end of life): bring a spare and replace it today; sealed 10-year detectors are replaced whole. Do not count on the cleaner having a spare. Test the other detectors of the flat at the same visit.',
+        de: 'Rauchmelder piept (Batterie schwach oder Lebensdauer erreicht): Ersatz mitbringen und heute tauschen; versiegelte 10-Jahres-Melder werden komplett ersetzt. Nicht darauf verlassen, dass die Reinigung Ersatz dabei hat. Beim selben Besuch die übrigen Melder der Wohnung testen.',
       },
       guestLabel: { en: 'We replace the smoke detector', de: 'Wir tauschen den Rauchmelder aus' },
       priority: 'high',
@@ -161,8 +161,8 @@ export const smokeDetectorPlaybook: Playbook = {
       skill: 'supplies',
       scopeLevel: 'building',
       title: {
-        en: 'Cleaner had no spare smoke detector or battery – the cleaning partner keeps one spare for this building from now on (Property Management hands it over)',
-        de: 'Reinigung hatte keinen Ersatz-Rauchmelder und keine Batterie – der Reinigungspartner hält ab jetzt einen Ersatz für dieses Haus bereit (Property Management übergibt ihn)',
+        en: 'Cleaner had no spare smoke detector or battery: the cleaning partner keeps one spare for this building from now on (Property Management hands it over)',
+        de: 'Reinigung hatte keinen Ersatz-Rauchmelder und keine Batterie: der Reinigungspartner hält ab jetzt einen Ersatz für dieses Haus bereit (Property Management übergibt ihn)',
       },
       guestLabel: { en: 'We restock spare parts for the building', de: 'Wir füllen Ersatzteile für das Haus auf' },
       priority: 'low',

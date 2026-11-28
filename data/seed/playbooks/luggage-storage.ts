@@ -45,7 +45,7 @@ export const luggageStoragePlaybook: Playbook = {
       source: 'guest',
       askGuest: {
         en: 'Would you like to leave your bags before your check-in or after your check-out?',
-        de: 'Möchten Sie Ihr Gepäck vor dem Check-in oder nach dem Check-out abstellen?',
+        de: 'Möchtest du dein Gepäck vor dem Check-in oder nach dem Check-out abstellen?',
       },
       summary: { en: 'Luggage: {{value}}', de: 'Gepäck: {{value}}' },
       optionLabels: {
@@ -59,7 +59,7 @@ export const luggageStoragePlaybook: Playbook = {
       type: 'text',
       description: 'Local time (HH:mm) at which the guest wants to leave the bags. Leave unset if no time is given.',
       source: 'guest',
-      askGuest: { en: 'At about what time would you like to drop the bags?', de: 'Um wie viel Uhr ungefähr möchten Sie das Gepäck abstellen?' },
+      askGuest: { en: 'At about what time would you like to drop the bags?', de: 'Um wie viel Uhr ungefähr möchtest du das Gepäck abstellen?' },
       summary: { en: 'At about {{value}}', de: 'Gegen {{value}} Uhr' },
       requiredFor: ['plan'],
     },
@@ -84,7 +84,7 @@ export const luggageStoragePlaybook: Playbook = {
       when: anyOf(is(WHEN, 'after_checkout'), allOf(is(WHEN, 'before_checkin'), not(is(READY, true)))),
       instruction: {
         en: 'Our building has no luggage room, but you can leave your bags close by: {{unit.luggage.nearby}}',
-        de: 'In unserem Haus gibt es leider keinen Gepäckraum, aber in der Nähe können Sie Ihr Gepäck abgeben: {{unit.luggage.nearby}}',
+        de: 'In unserem Haus gibt es leider keinen Gepäckraum, aber in der Nähe kannst du dein Gepäck abgeben: {{unit.luggage.nearby}}',
       },
       requiresAttributes: ['luggage.nearby'],
       maxAttempts: 1,
@@ -102,12 +102,12 @@ export const luggageStoragePlaybook: Playbook = {
       skill: 'cleaning_plan',
       scopeLevel: 'reservation',
       title: {
-        en: 'Arriving guest asks to leave bags in the flat before check-in, at the stated time – will the departure cleaning be finished by then? Answer today with yes or no.',
-        de: 'Anreisender Gast möchte vor dem Check-in zur angegebenen Uhrzeit Gepäck in der Wohnung abstellen – ist die Abreisereinigung bis dahin fertig? Heute mit Ja oder Nein antworten.',
+        en: 'Arriving guest asks to leave bags in the flat before check-in, at the stated time: will the departure cleaning be finished by then? Answer today with yes or no.',
+        de: 'Anreisender Gast möchte vor dem Check-in zur angegebenen Uhrzeit Gepäck in der Wohnung abstellen: ist die Abreisereinigung bis dahin fertig? Heute mit Ja oder Nein antworten.',
       },
       guestLabel: {
         en: 'We check with the cleaning team whether your bags can go in early, and tell you today',
-        de: 'Wir klären mit dem Reinigungsteam, ob Ihr Gepäck früher in die Wohnung kann, und sagen Ihnen heute Bescheid',
+        de: 'Wir klären mit dem Reinigungsteam, ob dein Gepäck früher in die Wohnung kann, und sagen dir heute Bescheid',
       },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 4 },
@@ -125,12 +125,12 @@ export const luggageStoragePlaybook: Playbook = {
       skill: 'cleaning_plan',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest arrives TODAY and asks to leave bags before check-in – when is the departure cleaning finished? Answer within the hour.',
-        de: 'Gast reist HEUTE an und möchte vor dem Check-in Gepäck abstellen – wann ist die Abreisereinigung fertig? Innerhalb einer Stunde antworten.',
+        en: 'Guest arrives TODAY and asks to leave bags before check-in: when is the departure cleaning finished? Answer within the hour.',
+        de: 'Gast reist HEUTE an und möchte vor dem Check-in Gepäck abstellen: wann ist die Abreisereinigung fertig? Innerhalb einer Stunde antworten.',
       },
       guestLabel: {
         en: 'We check with the cleaning team whether your bags can go in early',
-        de: 'Wir klären mit dem Reinigungsteam, ob Ihr Gepäck früher in die Wohnung kann',
+        de: 'Wir klären mit dem Reinigungsteam, ob dein Gepäck früher in die Wohnung kann',
       },
       priority: 'high',
       due: { kind: 'within_hours', hours: 1 },

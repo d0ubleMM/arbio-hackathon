@@ -90,8 +90,8 @@ function repairRule(input: {
     skill: 'appliances',
     scopeLevel: 'unit',
     title: {
-      en: `${capitalised(input.name.en)} does not work – diagnose and repair (brand, model and error code: see equipment and facts; set the equipment status if it cannot be fixed on the spot)`,
-      de: `${input.name.deNom} funktioniert nicht – Fehler finden und instand setzen (Marke, Modell und Fehlercode: siehe Ausstattung und Fakten; Gerätestatus setzen, falls es nicht sofort zu beheben ist)`,
+      en: `${capitalised(input.name.en)} does not work: diagnose and repair (brand, model and error code: see equipment and facts; set the equipment status if it cannot be fixed on the spot)`,
+      de: `${input.name.deNom} funktioniert nicht: Fehler finden und instand setzen (Marke, Modell und Fehlercode: siehe Ausstattung und Fakten; Gerätestatus setzen, falls es nicht sofort zu beheben ist)`,
     },
     guestLabel: { en: `We send a technician for the ${input.name.en}`, de: `Wir schicken einen Techniker für ${input.name.deAcc}` },
     priority: input.priority,
@@ -114,8 +114,8 @@ function chaseRule(kind: RecordedKind): WorkRule {
     skill: 'repairs',
     scopeLevel: 'unit',
     title: {
-      en: `${capitalised(name.en)} is already marked out of order and a guest needs it now – chase the open repair job and the spare part, get a date, tell Guest Communication`,
-      de: `${name.deNom} ist bereits als defekt markiert und ein Gast braucht das Gerät jetzt – offenen Reparaturauftrag und Ersatzteil nachverfolgen, Termin einholen, Guest Communication informieren`,
+      en: `${capitalised(name.en)} is already marked out of order and a guest needs it now: chase the open repair job and the spare part, get a date, tell Guest Communication`,
+      de: `${name.deNom} ist bereits als defekt markiert und ein Gast braucht das Gerät jetzt: offenen Reparaturauftrag und Ersatzteil nachverfolgen, Termin einholen, Guest Communication informieren`,
     },
     guestLabel: { en: `We are pushing the repair of the ${name.en}`, de: `Wir treiben die Reparatur für ${name.deAcc} voran` },
     priority: 'normal',
@@ -138,8 +138,8 @@ function correctListingRule(kind: RecordedKind): WorkRule {
     skill: 'listings',
     scopeLevel: 'unit',
     title: {
-      en: `Guests were told there is a working ${name.en}, but it is marked out of order – correct listing texts and automatic replies until it is repaired, and warn guests arriving before the repair`,
-      de: `Gästen wurde ein funktionierendes Gerät zugesagt (${name.deAcc}), es ist aber als defekt markiert – Inseratstexte und automatische Antworten bis zur Reparatur korrigieren und Gäste vor der Reparatur vorwarnen`,
+      en: `Guests were told there is a working ${name.en}, but it is marked out of order: correct listing texts and automatic replies until it is repaired, and warn guests arriving before the repair`,
+      de: `Gästen wurde ein funktionierendes Gerät zugesagt (${name.deAcc}), es ist aber als defekt markiert: Inseratstexte und automatische Antworten bis zur Reparatur korrigieren und Gäste vor der Reparatur vorwarnen`,
     },
     guestLabel: { en: 'We correct the apartment information', de: 'Wir korrigieren die Angaben zur Wohnung' },
     priority: 'high',
@@ -218,7 +218,7 @@ export const appliancePlaybook: Playbook = {
       description:
         'What the appliance does. does_not_start: nothing happens. shows_error: an error code or warning light. stops_midway: stops during the programme, water stays in the drum. leaks: water comes out. not_heating_or_cooling: runs but does not heat or cool. noisy: loud banging or grinding. marked_defect: a note or sticker says it is broken.',
       source: 'guest',
-      askGuest: { en: 'What happens when you try to use it?', de: 'Was passiert, wenn Sie es benutzen wollen?' },
+      askGuest: { en: 'What happens when you try to use it?', de: 'Was passiert, wenn du es benutzen willst?' },
       summary: { en: 'Problem: {{value}}', de: 'Problem: {{value}}' },
       optionLabels: {
         does_not_start: { en: 'Does not start', de: 'Startet nicht' },
@@ -276,7 +276,7 @@ export const appliancePlaybook: Playbook = {
       when: allOf(isOneOf(SYMPTOM, ['does_not_start', 'shows_error']), isOneOf(KIND, ['washing_machine', 'dryer', 'dishwasher']), reportedNotBrokenOnRecord),
       instruction: {
         en: 'Please check three things: the plug is in, the door is pressed shut until it clicks, and the water tap behind the machine is open. Then switch it off and on again and start a programme once more.',
-        de: 'Bitte prüfen Sie drei Dinge: Der Stecker steckt, die Tür ist zugedrückt, bis sie einrastet, und der Wasserhahn hinter dem Gerät ist offen. Schalten Sie es dann aus und wieder ein und starten Sie das Programm noch einmal.',
+        de: 'Prüf bitte drei Dinge: Der Stecker steckt, die Tür ist zugedrückt, bis sie einrastet, und der Wasserhahn hinter dem Gerät ist offen. Schalte es dann aus und wieder ein und starte das Programm noch einmal.',
       },
       requiresAttributes: [],
       successCheck: { en: 'The programme starts and keeps running.', de: 'Das Programm startet und läuft weiter.' },
@@ -289,7 +289,7 @@ export const appliancePlaybook: Playbook = {
       when: allOf(is(SYMPTOM, 'does_not_start'), reportedNotBrokenOnRecord),
       instruction: {
         en: 'If the appliance shows no light at all, its fuse may have tripped. The fuse box is here: {{unit.fusebox.location}}. If a switch points down, push it up once.',
-        de: 'Wenn das Gerät gar nicht leuchtet, ist vielleicht seine Sicherung herausgesprungen. Der Sicherungskasten ist hier: {{unit.fusebox.location}}. Zeigt ein Schalter nach unten, drücken Sie ihn einmal nach oben.',
+        de: 'Wenn das Gerät gar nicht leuchtet, ist vielleicht seine Sicherung herausgesprungen. Der Sicherungskasten ist hier: {{unit.fusebox.location}}. Zeigt ein Schalter nach unten, drück ihn einmal nach oben.',
       },
       requiresAttributes: ['fusebox.location'],
       successCheck: { en: 'The appliance lights up again.', de: 'Das Gerät leuchtet wieder.' },
@@ -302,7 +302,7 @@ export const appliancePlaybook: Playbook = {
       when: is(SYMPTOM, 'leaks'),
       instruction: {
         en: 'Please stop the programme, switch the machine off and close the small water tap on the wall behind it. Lay a towel in front of the door. Please do not open the door while there is water inside.',
-        de: 'Bitte brechen Sie das Programm ab, schalten Sie das Gerät aus und schließen Sie den kleinen Wasserhahn an der Wand dahinter. Legen Sie ein Handtuch vor die Tür. Bitte öffnen Sie die Tür nicht, solange Wasser darin steht.',
+        de: 'Brich bitte das Programm ab, schalte das Gerät aus und schließ den kleinen Wasserhahn an der Wand dahinter. Leg ein Handtuch vor die Tür. Öffne bitte die Tür nicht, solange Wasser darin steht.',
       },
       requiresAttributes: [],
       successCheck: { en: 'No more water comes out.', de: 'Es kommt kein Wasser mehr heraus.' },
@@ -364,10 +364,10 @@ export const appliancePlaybook: Playbook = {
       skill: 'guest_support',
       scopeLevel: 'reservation',
       title: {
-        en: 'An appliance this guest relies on is out of order on record – tell the guest before they count on it, correct anything we told them that said it works, say what they can use instead, and say when they will hear about the repair',
-        de: 'Ein Gerät, auf das dieser Gast angewiesen ist, ist als defekt erfasst – dem Gast Bescheid geben, bevor er damit rechnet, frühere gegenteilige Auskünfte richtigstellen, sagen, was er stattdessen nutzen kann, und wann er von der Reparatur hört',
+        en: 'An appliance this guest relies on is out of order on record: tell the guest before they count on it, correct anything we told them that said it works, say what they can use instead, and say when they will hear about the repair',
+        de: 'Ein Gerät, auf das dieser Gast angewiesen ist, ist als defekt erfasst: dem Gast Bescheid geben, bevor er damit rechnet, frühere gegenteilige Auskünfte richtigstellen, sagen, was er stattdessen nutzen kann, und wann er von der Reparatur hört',
       },
-      guestLabel: { en: 'We tell you what you can use instead', de: 'Wir sagen Ihnen, was Sie stattdessen nutzen können' },
+      guestLabel: { en: 'We tell you what you can use instead', de: 'Wir sagen dir, was du stattdessen nutzen kannst' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 6 },
       needsAccess: false,
@@ -385,10 +385,10 @@ export const appliancePlaybook: Playbook = {
       skill: 'guest_support',
       scopeLevel: 'reservation',
       title: {
-        en: 'The washing machine cannot be used during this stay – send the guest the nearest laundromat with its opening hours (also on Sundays) or arrange a wash through the cleaning partner, and store the laundromat as unit knowledge "laundry.nearby_laundromat"',
-        de: 'Die Waschmaschine ist während dieses Aufenthalts nicht nutzbar – dem Gast den nächsten Waschsalon mit Öffnungszeiten (auch sonntags) schicken oder über den Reinigungspartner eine Wäsche organisieren, und den Waschsalon als Wohnungswissen „laundry.nearby_laundromat“ speichern',
+        en: 'The washing machine cannot be used during this stay: send the guest the nearest laundromat with its opening hours (also on Sundays) or arrange a wash through the cleaning partner, and store the laundromat as unit knowledge "laundry.nearby_laundromat"',
+        de: 'Die Waschmaschine ist während dieses Aufenthalts nicht nutzbar: dem Gast den nächsten Waschsalon mit Öffnungszeiten (auch sonntags) schicken oder über den Reinigungspartner eine Wäsche organisieren, und den Waschsalon als Wohnungswissen „laundry.nearby_laundromat“ speichern',
       },
-      guestLabel: { en: 'We find you the nearest place to do your laundry', de: 'Wir suchen Ihnen die nächste Möglichkeit zum Wäschewaschen heraus' },
+      guestLabel: { en: 'We find you the nearest place to do your laundry', de: 'Wir suchen dir die nächste Möglichkeit zum Wäschewaschen heraus' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 3 },
       needsAccess: false,

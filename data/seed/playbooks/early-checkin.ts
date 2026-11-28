@@ -60,7 +60,7 @@ export const earlyCheckinPlaybook: Playbook = {
       type: 'text',
       description: 'Local time (HH:mm, 24 hours) at which the guest would like to get into the apartment.',
       source: 'guest',
-      askGuest: { en: 'At what time would you like to get into the apartment?', de: 'Um wie viel Uhr möchten Sie gern in die Wohnung?' },
+      askGuest: { en: 'At what time would you like to get into the apartment?', de: 'Um wie viel Uhr möchtest du gern in die Wohnung?' },
       summary: { en: 'Check-in wanted from {{value}}', de: 'Check-in gewünscht ab {{value}} Uhr' },
       requiredFor: ['plan'],
     },
@@ -107,7 +107,7 @@ export const earlyCheckinPlaybook: Playbook = {
       when: allOf(not(is(CLEANING_DONE, true)), is(TODAY, true)),
       instruction: {
         en: 'Until the apartment is ready you can leave your bags close by: {{unit.luggage.nearby}}',
-        de: 'Bis die Wohnung fertig ist, können Sie Ihr Gepäck in der Nähe abgeben: {{unit.luggage.nearby}}',
+        de: 'Bis die Wohnung fertig ist, kannst du dein Gepäck in der Nähe abgeben: {{unit.luggage.nearby}}',
       },
       requiresAttributes: ['luggage.nearby'],
       maxAttempts: 1,
@@ -125,12 +125,12 @@ export const earlyCheckinPlaybook: Playbook = {
       skill: 'cleaning_plan',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest arrives TODAY and asks to get in early – when will the departure cleaning be finished? Give a ready time within the hour; can the cleaning start earlier?',
-        de: 'Gast reist HEUTE an und möchte früher hinein – wann ist die Abreisereinigung fertig? Innerhalb einer Stunde eine Fertig-Uhrzeit nennen; kann die Reinigung früher beginnen?',
+        en: 'Guest arrives TODAY and asks to get in early: when will the departure cleaning be finished? Give a ready time within the hour; can the cleaning start earlier?',
+        de: 'Gast reist HEUTE an und möchte früher hinein: wann ist die Abreisereinigung fertig? Innerhalb einer Stunde eine Fertig-Uhrzeit nennen; kann die Reinigung früher beginnen?',
       },
       guestLabel: {
         en: 'We ask the cleaning team when your apartment is ready and tell you within the hour',
-        de: 'Wir fragen das Reinigungsteam, wann Ihre Wohnung fertig ist, und sagen Ihnen innerhalb einer Stunde Bescheid',
+        de: 'Wir fragen das Reinigungsteam, wann deine Wohnung fertig ist, und sagen dir innerhalb einer Stunde Bescheid',
       },
       priority: 'high',
       due: { kind: 'within_hours', hours: 1 },
@@ -147,12 +147,12 @@ export const earlyCheckinPlaybook: Playbook = {
       skill: 'cleaning_plan',
       scopeLevel: 'reservation',
       title: {
-        en: 'Arriving guest asks for an early check-in on the arrival day – check the cleaning plan and say from when the flat can be ready. Answer today.',
-        de: 'Anreisender Gast bittet um frühen Check-in am Anreisetag – Reinigungsplan prüfen und sagen, ab wann die Wohnung fertig sein kann. Heute antworten.',
+        en: 'Arriving guest asks for an early check-in on the arrival day: check the cleaning plan and say from when the flat can be ready. Answer today.',
+        de: 'Anreisender Gast bittet um frühen Check-in am Anreisetag: Reinigungsplan prüfen und sagen, ab wann die Wohnung fertig sein kann. Heute antworten.',
       },
       guestLabel: {
         en: 'We check the cleaning plan for your arrival day and answer you today',
-        de: 'Wir prüfen den Reinigungsplan für Ihren Anreisetag und antworten Ihnen heute',
+        de: 'Wir prüfen den Reinigungsplan für deinen Anreisetag und antworten dir heute',
       },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 8 },
@@ -174,11 +174,11 @@ export const earlyCheckinPlaybook: Playbook = {
       precondition: { kind: 'gap_from_previous_checkout_hours_gte', hours: MIN_GAP_HOURS },
       confirmation: {
         en: 'Good news: your apartment is ready and you can go in now. Your personal code works from now on.',
-        de: 'Gute Nachricht: Ihre Wohnung ist fertig und Sie können jetzt hinein. Ihr persönlicher Code funktioniert ab sofort.',
+        de: 'Gute Nachricht: Deine Wohnung ist fertig und du kannst jetzt hinein. Dein persönlicher Code funktioniert ab sofort.',
       },
       refusal: {
         en: 'Your apartment is not ready yet: the cleaning team still needs time after the previous guests. I will write to you as soon as it is ready, at the latest at the regular check-in time.',
-        de: 'Ihre Wohnung ist noch nicht fertig: Das Reinigungsteam braucht nach den vorherigen Gästen noch etwas Zeit. Ich schreibe Ihnen, sobald sie fertig ist, spätestens zur regulären Check-in-Zeit.',
+        de: 'Deine Wohnung ist noch nicht fertig: Das Reinigungsteam braucht nach den vorherigen Gästen noch etwas Zeit. Ich schreibe dir, sobald sie fertig ist, spätestens zur regulären Check-in-Zeit.',
       },
     },
   ],

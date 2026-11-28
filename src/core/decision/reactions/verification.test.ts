@@ -64,7 +64,7 @@ describe('system_action.completed', () => {
 
   it('S06: a granted late check-out is confirmed in German with the playbook text', () => {
     const produced = s06().submit({ type: 'system_action.completed', caseId: MARKUS, action: 'grant_late_checkout', ruleId: 'grant_late_checkout', ok: true })
-    expect(messagesOf(produced)).toMatchObject([{ kind: 'info', text: expect.stringMatching(/^Gute Nachricht: Sie können bis zur gewünschten Uhrzeit bleiben/) }])
+    expect(messagesOf(produced)).toMatchObject([{ kind: 'info', text: expect.stringMatching(/^Gute Nachricht: Du kannst bis zur gewünschten Uhrzeit bleiben/) }])
   })
 
   it('S06: a failed precondition gets the playbook refusal, a technical failure an offer of a person', () => {

@@ -72,7 +72,7 @@ export const missingItemPlaybook: Playbook = {
       type: 'boolean',
       description: 'true once the guest says the missing things are there now (found in the flat or brought); false if still missing.',
       source: 'guest',
-      askGuest: { en: 'Do you have everything you need now?', de: 'Haben Sie jetzt alles, was Sie brauchen?' },
+      askGuest: { en: 'Do you have everything you need now?', de: 'Hast du jetzt alles, was du brauchst?' },
       summary: { en: 'Everything there now: {{value}}', de: 'Jetzt alles da: {{value}}' },
       requiredFor: [],
     },
@@ -84,7 +84,7 @@ export const missingItemPlaybook: Playbook = {
       when: is(ITEM, 'towels'),
       instruction: {
         en: 'I am sorry about that. There should be spare towels in the apartment: {{unit.equipment.extra_towels.location}}. Could you have a look and tell me whether there are enough for everyone?',
-        de: 'Das tut mir leid. In der Wohnung sollten Ersatzhandtücher sein: {{unit.equipment.extra_towels.location}}. Könnten Sie kurz nachsehen und mir sagen, ob es für alle reicht?',
+        de: 'Das tut mir leid. In der Wohnung sollten Ersatzhandtücher sein: {{unit.equipment.extra_towels.location}}. Könntest du kurz nachsehen und mir sagen, ob es für alle reicht?',
       },
       requiresAttributes: ['equipment.extra_towels.location'],
       successCheck: { en: 'There are towels for every guest.', de: 'Für jeden Gast gibt es Handtücher.' },
@@ -97,7 +97,7 @@ export const missingItemPlaybook: Playbook = {
   evidence: [
     {
       id: 'missing_photo',
-      description: { en: 'Photo of the beds or the bathroom as you found them', de: 'Foto der Betten oder des Bads, so wie Sie sie vorgefunden haben' },
+      description: { en: 'Photo of the beds or the bathroom as you found them', de: 'Foto der Betten oder des Bads, so wie du sie vorgefunden hast' },
       kind: 'still',
       required: false,
     },
@@ -111,8 +111,8 @@ export const missingItemPlaybook: Playbook = {
       skill: 'linen',
       scopeLevel: 'reservation',
       title: {
-        en: 'Towels or bed linen missing for the number of guests, or beds and sofa bed not made – bring the missing sets and make the beds; announce the visit to the guests.',
-        de: 'Handtücher oder Bettwäsche fehlen für die Zahl der Gäste, oder Betten und Schlafsofa sind nicht bezogen – fehlende Sets bringen und Betten beziehen; Besuch bei den Gästen ankündigen.',
+        en: 'Towels or bed linen missing for the number of guests, or beds and sofa bed not made: bring the missing sets and make the beds; announce the visit to the guests.',
+        de: 'Handtücher oder Bettwäsche fehlen für die Zahl der Gäste, oder Betten und Schlafsofa sind nicht bezogen: fehlende Sets bringen und Betten beziehen; Besuch bei den Gästen ankündigen.',
       },
       guestLabel: {
         en: 'Our cleaning team brings what is missing and makes the beds',
@@ -133,10 +133,10 @@ export const missingItemPlaybook: Playbook = {
       skill: 'supplies',
       scopeLevel: 'reservation',
       title: {
-        en: 'Basics missing in the flat (toilet paper, soap or kitchen basics) – bring them today; announce the visit.',
-        de: 'Grundausstattung fehlt in der Wohnung (Toilettenpapier, Seife oder Küchenbasics) – heute bringen; Besuch ankündigen.',
+        en: 'Basics missing in the flat (toilet paper, soap or kitchen basics): bring them today; announce the visit.',
+        de: 'Grundausstattung fehlt in der Wohnung (Toilettenpapier, Seife oder Küchenbasics): heute bringen; Besuch ankündigen.',
       },
-      guestLabel: { en: 'Our cleaning team brings it to you today', de: 'Unser Reinigungsteam bringt es Ihnen heute' },
+      guestLabel: { en: 'Our cleaning team brings it to you today', de: 'Unser Reinigungsteam bringt es dir heute' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 8 },
       needsAccess: true,
@@ -152,8 +152,8 @@ export const missingItemPlaybook: Playbook = {
       skill: 'quality',
       scopeLevel: 'unit',
       title: {
-        en: 'Departure cleaning left too few towel sets or beds unmade for the booked number of guests although the checklist was ticked – check the checklist against the guest count (one towel set per guest, sofa bed made when the booking needs it).',
-        de: 'Abreisereinigung hat zu wenige Handtuchsets oder unbezogene Betten für die gebuchte Gästezahl hinterlassen, obwohl die Checkliste abgehakt war – Checkliste gegen die Gästezahl prüfen (ein Handtuchset pro Gast, Schlafsofa beziehen, wenn die Buchung es braucht).',
+        en: 'Departure cleaning left too few towel sets or beds unmade for the booked number of guests although the checklist was ticked: check the checklist against the guest count (one towel set per guest, sofa bed made when the booking needs it).',
+        de: 'Abreisereinigung hat zu wenige Handtuchsets oder unbezogene Betten für die gebuchte Gästezahl hinterlassen, obwohl die Checkliste abgehakt war: Checkliste gegen die Gästezahl prüfen (ein Handtuchset pro Gast, Schlafsofa beziehen, wenn die Buchung es braucht).',
       },
       guestLabel: { en: 'We pass this on to the cleaning team', de: 'Wir geben das an das Reinigungsteam weiter' },
       priority: 'low',
@@ -171,10 +171,10 @@ export const missingItemPlaybook: Playbook = {
       skill: 'compensation',
       scopeLevel: 'reservation',
       title: {
-        en: 'Something essential was missing on arrival – confirm it and decide about compensation (on weekends Guest Communication decides within its limits).',
-        de: 'Bei der Ankunft fehlte etwas Wesentliches – bestätigen und über eine Entschädigung entscheiden (am Wochenende entscheidet Guest Communication im Rahmen ihrer Grenzen).',
+        en: 'Something essential was missing on arrival: confirm it and decide about compensation (on weekends Guest Communication decides within its limits).',
+        de: 'Bei der Ankunft fehlte etwas Wesentliches: bestätigen und über eine Entschädigung entscheiden (am Wochenende entscheidet Guest Communication im Rahmen ihrer Grenzen).',
       },
-      guestLabel: { en: 'Our guest experience team looks at your arrival', de: 'Unser Guest-Experience-Team schaut sich Ihre Ankunft an' },
+      guestLabel: { en: 'Our guest experience team looks at your arrival', de: 'Unser Guest-Experience-Team schaut sich deine Ankunft an' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 24 },
       needsAccess: false,

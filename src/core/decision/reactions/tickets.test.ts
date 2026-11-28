@@ -144,7 +144,7 @@ describe('ticket status messages', () => {
     )
     const [message] = messagesOf(h.submit({ type: 'ticket.scheduled', ticketId: DETECTOR, window: win('2026-11-28T12:00:00.000Z', '2026-11-28T13:00:00.000Z'), source: 'staff' }))
     expect(message?.text).toBe(
-      'Wir tauschen den Rauchmelder im Kinderzimmer. Jemand kommt heute zwischen 13:00 und 14:00 Uhr. Wenn die Zeit für Sie nicht passt, sagen Sie mir einfach Bescheid.',
+      'Wir tauschen den Rauchmelder im Kinderzimmer. Jemand kommt heute zwischen 13:00 und 14:00 Uhr. Wenn die Zeit für dich nicht passt, sag mir einfach Bescheid.',
     )
   })
 

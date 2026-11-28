@@ -68,9 +68,52 @@ function cleaningFacts(ctx: ScanContext, issue: IssueDetected, reservation: Rese
   return [['late_checkout.cleaning_too_early', true], ['stay.same_day_arrival', sameDay], ...attribute(unit, 'checkout.time')]
 }
 
+/**
+ * A guest arriving into the heating outage of their building (S04#4: Daniel into the front building at 23:40)
+ * is affected by it like every guest already there: their flat is on the same central system, so it is cold
+ * and not restored. With those facts the guest's case needs the same building work as the others, and the
+ * reconciler links it to the open building case instead of leaving it beside it (or next to an unrelated
+ * ticket of the flat). Only for a building-level problem and a flat whose heating the building runs.
+ */
 function arrivalFacts(issue: IssueDetected, unit: Unit): IssueFact[] {
   if (issue.category !== 'heating') return []
-  return [...attribute(unit, 'heating.scope'), ['heating.building_outage_at_arrival', true]]
+  const facts: IssueFact[] = [...attribute(unit, 'heating.scope'), ['heating.building_outage_at_arrival', true]]
+  const buildingProblem = issue.evidence.some((entry) => entry.startsWith('building:'))
+  if (buildingProblem && unit.attributes['heating.scope'] === 'building') facts.push(['heating.status', 'all_cold'], ['heating.restored', false])
+  return facts
+}
+
+/** Minutes within which an opened outer door of the same way in shows the guest walking in right now. */
+export const AT_DOOR_MINUTES = 15
+
+const LAYER_OF_STEP: Record<'property' | 'building' | 'unit', string> = { property: 'gate', building: 'building_door', unit: 'apartment_door' }
+
+/**
+ * The guest is standing at the failing door right now (S02, 23:46: the gate and the house door opened with
+ * Daniel's code at 23:41 and 23:44, then the keypad of Studio 11 cannot reach its lock). Read from the way
+ * in: the offline device is one step of it, and an earlier step's device opened within AT_DOOR_MINUTES,
+ * after the booked check-in time. Then the guest knows about the problem (they face a shut door), which door
+ * it is, and that their code does not open it: the facts that let the access playbook send them to the
+ * backup key at once instead of waiting quietly for staff.
+ */
+function atTheDoorFacts(ctx: ScanContext, issue: IssueDetected, reservation: Reservation, unit: Unit): IssueFact[] {
+  const deviceId = evidenceRef(issue, 'lock')
+  const steps = [...(unit.checkInSteps ?? [])].sort((left, right) => left.order - right.order)
+  const failing = steps.find((step) => step.deviceId !== undefined && step.deviceId === deviceId)
+  if (failing === undefined || ms(reservation.checkIn) > ctx.nowMs) return []
+  const since = ctx.nowMs - AT_DOOR_MINUTES * 60_000
+  const walkedIn = steps
+    .filter((step) => step.order < failing.order && step.deviceId !== undefined)
+    .some((step) => {
+      const state = step.deviceId === undefined || !Object.hasOwn(ctx.world.devices, step.deviceId) ? undefined : ctx.world.devices[step.deviceId]
+      return state !== undefined && state.lastKind === 'unlocked' && ms(state.lastEventAt) >= since && ms(state.lastEventAt) <= ctx.nowMs
+    })
+  if (!walkedIn) return []
+  return [
+    ['access.guest_at_door', true],
+    ['access.layer', LAYER_OF_STEP[failing.layer]],
+    ['access.status', 'code_not_working'],
+  ]
 }
 
 /**
@@ -83,7 +126,12 @@ export function issueFacts(ctx: ScanContext, issue: IssueDetected, reservation: 
     case 'lock_battery_low':
       return lockFacts(ctx, issue, reservation, unit)
     case 'device_offline':
-      return [['access.device_offline', true], ['stay.arrives_today', arrivesToday(ctx, reservation, unit)], ...attribute(unit, 'lock.backup.key_storage')]
+      return [
+        ['access.device_offline', true],
+        ['stay.arrives_today', arrivesToday(ctx, reservation, unit)],
+        ...attribute(unit, 'lock.backup.key_storage'),
+        ...atTheDoorFacts(ctx, issue, reservation, unit),
+      ]
     case 'access_code_change':
       return [['access.code_changes_during_stay', true]]
     case 'no_backup_access':

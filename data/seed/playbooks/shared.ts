@@ -139,7 +139,7 @@ export const othersAffectedFact: FactSpec = {
   source: 'guest',
   askGuest: {
     en: 'Do you know whether the neighbours or the staircase have the same problem, or is there a notice in the staircase?',
-    de: 'Wissen Sie, ob die Nachbarn oder das Treppenhaus dasselbe Problem haben, oder hängt im Treppenhaus ein Aushang?',
+    de: 'Weißt du, ob die Nachbarn oder das Treppenhaus dasselbe Problem haben, oder hängt im Treppenhaus ein Aushang?',
   },
   summary: { en: 'Others in the building affected: {{value}}', de: 'Auch andere im Haus betroffen: {{value}}' },
   requiredFor: [],
@@ -274,7 +274,7 @@ export function readBoilerDisplayStep(when: Condition): SelfHelpStep {
     when: allOf(when, unknown(ERROR_CODE), unknown(BOILER_DISPLAY)),
     instruction: {
       en: 'Please have a look at the boiler or water heater of the apartment and send me a photo of its display or lights, and of the small pressure gauge if it has one (a round dial with a needle). Please do not press anything yet.',
-      de: 'Bitte schauen Sie sich die Therme bzw. den Warmwasserbereiter der Wohnung an und schicken Sie mir ein Foto der Anzeige oder der Lämpchen und, falls vorhanden, des kleinen Manometers (eine runde Anzeige mit Zeiger). Bitte drücken Sie noch nichts.',
+      de: 'Schau dir bitte die Therme bzw. den Warmwasserbereiter der Wohnung an und schick mir ein Foto der Anzeige oder der Lämpchen und, falls vorhanden, des kleinen Manometers (eine runde Anzeige mit Zeiger). Drück bitte noch nichts.',
     },
     requiresAttributes: [],
     successCheck: {
@@ -293,7 +293,7 @@ export function resetBoilerOnceStep(input: { when: Condition; ownSystem: Conditi
     when: allOf(input.when, input.ownSystem, isOneOf(ERROR_CODE, RESETTABLE_CODES), not(is(RESET_TRIED_TODAY, true))),
     instruction: {
       en: 'Please press the reset button on the boiler (the round button with the flame symbol) for about three seconds, then wait two minutes. Please do this only once. If you smell gas, do not touch the boiler, leave the apartment and tell me right away.',
-      de: 'Bitte drücken Sie die Reset-Taste an der Therme (die runde Taste mit dem Flammensymbol) etwa drei Sekunden lang und warten Sie dann zwei Minuten. Bitte nur ein einziges Mal. Falls Sie Gas riechen, fassen Sie die Therme nicht an, verlassen Sie die Wohnung und sagen Sie mir sofort Bescheid.',
+      de: 'Drück bitte die Reset-Taste an der Therme (die runde Taste mit dem Flammensymbol) etwa drei Sekunden lang und warte dann zwei Minuten. Bitte nur ein einziges Mal. Falls du Gas riechst, fass die Therme nicht an, verlass die Wohnung und sag mir sofort Bescheid.',
     },
     requiresAttributes: [],
     successCheck: input.successCheck,
@@ -310,7 +310,7 @@ export function boilerFuseStep(input: { when: Condition; ownSystem: Condition; r
     when: allOf(input.when, input.ownSystem, is(BOILER_DISPLAY, 'dark')),
     instruction: {
       en: 'If the display of the boiler is completely dark, it may have no power. The fuse box is here: {{unit.fusebox.location}}. Look for the switch marked "Therme" or "Boiler": if it points down, push it up once.',
-      de: 'Wenn die Anzeige der Therme ganz dunkel ist, hat sie vielleicht keinen Strom. Der Sicherungskasten ist hier: {{unit.fusebox.location}}. Suchen Sie den Schalter mit der Aufschrift „Therme“: Zeigt er nach unten, drücken Sie ihn einmal nach oben.',
+      de: 'Wenn die Anzeige der Therme ganz dunkel ist, hat sie vielleicht keinen Strom. Der Sicherungskasten ist hier: {{unit.fusebox.location}}. Such den Schalter mit der Aufschrift „Therme“: Zeigt er nach unten, drück ihn einmal nach oben.',
     },
     requiresAttributes: ['fusebox.location'],
     successCheck: {
@@ -362,8 +362,8 @@ export function boilerPressureWork(input: { id: string; when: Condition }): Work
     skill: 'boiler_pressure',
     scopeLevel: 'unit',
     title: {
-      en: 'Gas boiler reports low water pressure (F.22 / F.75) – refill to 1.0 to 2.0 bar on site and check for a leak; the guest must not refill. If it drops again: technician.',
-      de: 'Gastherme meldet zu wenig Wasserdruck (F.22 / F.75) – vor Ort auf 1,0 bis 2,0 bar auffüllen und auf Undichtigkeit prüfen; der Gast füllt nicht selbst nach. Fällt der Druck erneut: Techniker.',
+      en: 'Gas boiler reports low water pressure (F.22 / F.75): refill to 1.0 to 2.0 bar on site and check for a leak; the guest must not refill. If it drops again: technician.',
+      de: 'Gastherme meldet zu wenig Wasserdruck (F.22 / F.75): vor Ort auf 1,0 bis 2,0 bar auffüllen und auf Undichtigkeit prüfen; der Gast füllt nicht selbst nach. Fällt der Druck erneut: Techniker.',
     },
     guestLabel: { en: 'Someone from our local team comes to check the boiler', de: 'Jemand aus unserem Team vor Ort sieht nach der Therme' },
     priority: 'high',
@@ -400,8 +400,8 @@ export function callBuildingManagement(input: {
     skill: 'building_management',
     scopeLevel: 'building',
     title: {
-      en: `${input.what.en} – call the emergency line of the building management, log every call, call again after 15 minutes without a plan, update the guests at least every 30 minutes. At night assume no fix before the morning. Nobody from Arbio or the cleaning partner touches the building's systems.`,
-      de: `${input.what.de ?? input.what.en} – Notdienst der Hausverwaltung anrufen, jeden Anruf protokollieren, nach 15 Minuten ohne Plan erneut anrufen, Gäste mindestens alle 30 Minuten informieren. Nachts gilt: keine Behebung vor dem Morgen. Niemand von Arbio oder vom Reinigungspartner fasst die Anlagen des Hauses an.`,
+      en: `${input.what.en}: call the emergency line of the building management, log every call, call again after 15 minutes without a plan, update the guests at least every 30 minutes. At night assume no fix before the morning. Nobody from Arbio or the cleaning partner touches the building's systems.`,
+      de: `${input.what.de ?? input.what.en}: Notdienst der Hausverwaltung anrufen, jeden Anruf protokollieren, nach 15 Minuten ohne Plan erneut anrufen, Gäste mindestens alle 30 Minuten informieren. Nachts gilt: keine Behebung vor dem Morgen. Niemand von Arbio oder vom Reinigungspartner fasst die Anlagen des Hauses an.`,
     },
     guestLabel: input.guestLabel,
     priority: input.priority ?? 'high',
@@ -423,8 +423,8 @@ export function buildingEscalation(input: { id: string; when: Condition; what: L
     skill: 'on_call_lead',
     scopeLevel: 'building',
     title: {
-      en: `${input.what.en} and no fix is expected today – the Property Management lead on duty decides about spending money (heaters, an emergency company) or moving the guests`,
-      de: `${input.what.de ?? input.what.en} und heute ist keine Behebung zu erwarten – die diensthabende Leitung Property Management entscheidet über Ausgaben (Heizgeräte, Notdienst) oder einen Umzug der Gäste`,
+      en: `${input.what.en} and no fix is expected today: the Property Management lead on duty decides about spending money (heaters, an emergency company) or moving the guests`,
+      de: `${input.what.de ?? input.what.en} und heute ist keine Behebung zu erwarten: die diensthabende Leitung Property Management entscheidet über Ausgaben (Heizgeräte, Notdienst) oder einen Umzug der Gäste`,
     },
     guestLabel: {
       en: 'Our local team decides how we bridge the time until the repair',
@@ -454,12 +454,12 @@ export function findReplacementFlat(input: { when: Condition; reason: LocalizedT
     skill: 'relocation',
     scopeLevel: 'reservation',
     title: {
-      en: `Move needed (${input.reason.en}) – find and hold one replacement for the same guests and beds: same building and type first, then same building equal or better, then nearby same category, then anywhere in the city. Hold it before the guest is told; Guest Experience agrees the move. If nothing is free, the guest may cancel the unused nights for free.`,
-      de: `Umzug nötig (${input.reason.de ?? input.reason.en}) – einen Ersatz für dieselbe Personen- und Bettenzahl finden und blocken: zuerst gleiches Haus und gleicher Typ, dann gleiches Haus gleichwertig oder besser, dann in der Nähe gleiche Kategorie, dann in der Stadt. Blocken, bevor der Gast etwas erfährt; Guest Experience stimmt dem Umzug zu. Ist nichts frei, kann der Gast die ungenutzten Nächte kostenlos stornieren.`,
+      en: `Move needed (${input.reason.en}): find and hold one replacement for the same guests and beds: same building and type first, then same building equal or better, then nearby same category, then anywhere in the city. Hold it before the guest is told; Guest Experience agrees the move. If nothing is free, the guest may cancel the unused nights for free.`,
+      de: `Umzug nötig (${input.reason.de ?? input.reason.en}): einen Ersatz für dieselbe Personen- und Bettenzahl finden und blocken: zuerst gleiches Haus und gleicher Typ, dann gleiches Haus gleichwertig oder besser, dann in der Nähe gleiche Kategorie, dann in der Stadt. Blocken, bevor der Gast etwas erfährt; Guest Experience stimmt dem Umzug zu. Ist nichts frei, kann der Gast die ungenutzten Nächte kostenlos stornieren.`,
     },
     guestLabel: {
       en: 'Our team looks into further options for the rest of your stay',
-      de: 'Unser Team prüft weitere Möglichkeiten für den Rest Ihres Aufenthalts',
+      de: 'Unser Team prüft weitere Möglichkeiten für den Rest deines Aufenthalts',
     },
     priority: 'high',
     due: { kind: 'asap' },
@@ -483,8 +483,8 @@ export function ownerMatter(input: { id: string; when: Condition; what: Localize
     skill: 'owner_relations',
     scopeLevel: 'unit',
     title: {
-      en: `${input.what.en} – Property Management talks to the owner (nobody else does) and gets written consent before any work above the agreed budget or any change to the flat.`,
-      de: `${input.what.de ?? input.what.en} – Property Management spricht mit dem Eigentümer (sonst niemand) und holt vor Arbeiten über dem vereinbarten Budget oder Änderungen an der Wohnung die schriftliche Zustimmung ein.`,
+      en: `${input.what.en}: Property Management talks to the owner (nobody else does) and gets written consent before any work above the agreed budget or any change to the flat.`,
+      de: `${input.what.de ?? input.what.en}: Property Management spricht mit dem Eigentümer (sonst niemand) und holt vor Arbeiten über dem vereinbarten Budget oder Änderungen an der Wohnung die schriftliche Zustimmung ein.`,
     },
     guestLabel: {
       en: 'Our local team clarifies the next steps for the apartment',

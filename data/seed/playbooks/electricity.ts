@@ -59,7 +59,7 @@ export const electricityPlaybook: Playbook = {
     alwaysHuman: false,
     guestSafetyNote: {
       en: 'If you smell burning or see sparks or smoke, please do not touch the fuse box or the socket, unplug nothing that is hot, leave the room and tell me right away. If there is fire or smoke, leave the apartment and call 112.',
-      de: 'Wenn Sie Brandgeruch bemerken oder Funken oder Rauch sehen, fassen Sie bitte weder den Sicherungskasten noch die Steckdose an, ziehen Sie keinen heißen Stecker, verlassen Sie den Raum und sagen Sie mir sofort Bescheid. Bei Feuer oder Rauch verlassen Sie die Wohnung und rufen 112 an.',
+      de: 'Wenn du Brandgeruch bemerkst oder Funken oder Rauch siehst, fass bitte weder den Sicherungskasten noch die Steckdose an, zieh keinen heißen Stecker, verlass den Raum und sag mir sofort Bescheid. Bei Feuer oder Rauch verlass die Wohnung und ruf 112 an.',
     },
   },
 
@@ -122,7 +122,7 @@ export const electricityPlaybook: Playbook = {
       when: allOf(outage, onlyThisFlat, not(is(BURNING_SMELL, true))),
       instruction: {
         en: 'The fuse box is here: {{unit.fusebox.location}}. Please look for a switch that points down, also the wider one marked FI or RCD. Push it up once, firmly. If it jumps down again at once, leave it down and tell me.',
-        de: 'Der Sicherungskasten ist hier: {{unit.fusebox.location}}. Bitte suchen Sie einen Schalter, der nach unten zeigt, auch den breiteren mit der Aufschrift FI. Drücken Sie ihn einmal kräftig nach oben. Springt er sofort wieder herunter, lassen Sie ihn unten und sagen Sie mir Bescheid.',
+        de: 'Der Sicherungskasten ist hier: {{unit.fusebox.location}}. Such bitte einen Schalter, der nach unten zeigt, auch den breiteren mit der Aufschrift FI. Drück ihn einmal kräftig nach oben. Springt er sofort wieder herunter, lass ihn unten und sag mir Bescheid.',
       },
       requiresAttributes: ['fusebox.location'],
       successCheck: { en: 'The switch stays up and the lights work again.', de: 'Der Schalter bleibt oben und das Licht geht wieder.' },
@@ -135,7 +135,7 @@ export const electricityPlaybook: Playbook = {
       when: allOf(is(KEEPS_TRIPPING, true), onlyThisFlat, not(is(BURNING_SMELL, true))),
       instruction: {
         en: 'Something plugged in may be making the switch trip. Please unplug the devices in the rooms without power (kettle, heater, hair dryer, lamps), then push the switch up once more. If it stays up, plug the devices back in one by one and tell me which one makes it trip.',
-        de: 'Vielleicht löst ein eingestecktes Gerät die Sicherung aus. Bitte ziehen Sie in den Räumen ohne Strom die Stecker (Wasserkocher, Heizgerät, Föhn, Lampen) und drücken Sie den Schalter noch einmal nach oben. Bleibt er oben, stecken Sie die Geräte einzeln wieder ein und sagen Sie mir, bei welchem er herausspringt.',
+        de: 'Vielleicht löst ein eingestecktes Gerät die Sicherung aus. Zieh bitte in den Räumen ohne Strom die Stecker (Wasserkocher, Heizgerät, Föhn, Lampen) und drück den Schalter noch einmal nach oben. Bleibt er oben, steck die Geräte einzeln wieder ein und sag mir, bei welchem er herausspringt.',
       },
       requiresAttributes: [],
       successCheck: { en: 'The switch stays up with the devices unplugged.', de: 'Der Schalter bleibt oben, wenn die Geräte ausgesteckt sind.' },
@@ -147,8 +147,8 @@ export const electricityPlaybook: Playbook = {
       id: 'try_other_socket',
       when: is(EXTENT, 'one_socket'),
       instruction: {
-        en: 'Please try the device in another socket for now. If the other socket works, only this one is faulty – please do not use it until it has been checked.',
-        de: 'Bitte probieren Sie das Gerät vorerst an einer anderen Steckdose. Funktioniert es dort, ist nur diese eine Steckdose defekt – bitte benutzen Sie sie nicht, bis sie geprüft ist.',
+        en: 'Please try the device in another socket for now. If the other socket works, only this one is faulty: please do not use it until it has been checked.',
+        de: 'Probier bitte das Gerät vorerst an einer anderen Steckdose. Funktioniert es dort, ist nur diese eine Steckdose defekt: benutz bitte sie nicht, bis sie geprüft ist.',
       },
       requiresAttributes: [],
       successCheck: { en: 'The device works at another socket.', de: 'Das Gerät funktioniert an einer anderen Steckdose.' },
@@ -181,8 +181,8 @@ export const electricityPlaybook: Playbook = {
       skill: 'electrical',
       scopeLevel: 'unit',
       title: {
-        en: 'No power in the whole apartment although the building has power – find and fix the fault (fuse box: see equipment)',
-        de: 'Kein Strom in der ganzen Wohnung, das Haus hat Strom – Fehler finden und beheben (Sicherungskasten: siehe Ausstattung)',
+        en: 'No power in the whole apartment although the building has power: find and fix the fault (fuse box: see equipment)',
+        de: 'Kein Strom in der ganzen Wohnung, das Haus hat Strom: Fehler finden und beheben (Sicherungskasten: siehe Ausstattung)',
       },
       guestLabel: { en: 'We send an electrician', de: 'Wir schicken einen Elektriker' },
       priority: 'high',
@@ -200,8 +200,8 @@ export const electricityPlaybook: Playbook = {
       skill: 'electrical',
       scopeLevel: 'unit',
       title: {
-        en: 'Some rooms without power or a fuse that keeps tripping – find the faulty circuit or device',
-        de: 'Einzelne Räume ohne Strom oder Sicherung fliegt immer wieder – fehlerhaften Stromkreis oder Gerät finden',
+        en: 'Some rooms without power or a fuse that keeps tripping: find the faulty circuit or device',
+        de: 'Einzelne Räume ohne Strom oder Sicherung fliegt immer wieder: fehlerhaften Stromkreis oder Gerät finden',
       },
       guestLabel: { en: 'We send an electrician', de: 'Wir schicken einen Elektriker' },
       priority: 'normal',
@@ -218,7 +218,7 @@ export const electricityPlaybook: Playbook = {
       team: 'maintenance',
       skill: 'electrical',
       scopeLevel: 'unit',
-      title: { en: 'Single socket or switch does not work – check and replace', de: 'Einzelne Steckdose oder Schalter defekt – prüfen und tauschen' },
+      title: { en: 'Single socket or switch does not work: check and replace', de: 'Einzelne Steckdose oder Schalter defekt: prüfen und tauschen' },
       guestLabel: { en: 'We have the socket checked', de: 'Wir lassen die Steckdose prüfen' },
       priority: 'low',
       due: { kind: 'before_next_checkin', bufferHours: 4 },
@@ -235,8 +235,8 @@ export const electricityPlaybook: Playbook = {
       skill: 'electrical',
       scopeLevel: 'unit',
       title: {
-        en: 'URGENT: burning smell, sparks or a hot socket – emergency electrician; the circuit stays off until checked',
-        de: 'DRINGEND: Brandgeruch, Funken oder heiße Steckdose – Elektro-Notdienst; der Stromkreis bleibt bis zur Prüfung aus',
+        en: 'URGENT: burning smell, sparks or a hot socket: emergency electrician; the circuit stays off until checked',
+        de: 'DRINGEND: Brandgeruch, Funken oder heiße Steckdose: Elektro-Notdienst; der Stromkreis bleibt bis zur Prüfung aus',
       },
       guestLabel: { en: 'We send an electrician right away', de: 'Wir schicken sofort einen Elektriker' },
       priority: 'emergency',
@@ -251,8 +251,8 @@ export const electricityPlaybook: Playbook = {
       id: 'call_building_management_power',
       when: allOf(outage, is(OTHERS_AFFECTED, true)),
       what: {
-        en: 'Power out in the building or the street – also check the grid operator’s outage map',
-        de: 'Stromausfall im Haus oder in der Straße – auch die Störungskarte des Netzbetreibers prüfen',
+        en: 'Power out in the building or the street: also check the grid operator’s outage map',
+        de: 'Stromausfall im Haus oder in der Straße: auch die Störungskarte des Netzbetreibers prüfen',
       },
       guestLabel: { en: 'We are in contact with the building management about the power', de: 'Wir sind wegen des Stroms mit der Hausverwaltung in Kontakt' },
     }),

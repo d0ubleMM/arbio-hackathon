@@ -62,7 +62,7 @@ export const pestsPlaybook: Playbook = {
       description:
         'Which pest. bed_bugs: bites after sleeping and/or small flat brown bugs or dark spots at mattress seams or the bed frame. cockroaches. mice_or_rats: animals, droppings or gnawed food. ants. wasps (a nest). other: any other insect.',
       source: 'guest',
-      askGuest: { en: 'What exactly did you see?', de: 'Was genau haben Sie gesehen?' },
+      askGuest: { en: 'What exactly did you see?', de: 'Was genau hast du gesehen?' },
       summary: { en: 'Pest: {{value}}', de: 'Ungeziefer: {{value}}' },
       optionLabels: {
         bed_bugs: { en: 'Bed bugs', de: 'Bettwanzen' },
@@ -81,7 +81,7 @@ export const pestsPlaybook: Playbook = {
       source: 'media',
       askGuest: {
         en: 'Could you send me a photo of what you found, if you can do so without touching it?',
-        de: 'Könnten Sie mir ein Foto davon schicken, wenn das geht, ohne es anzufassen?',
+        de: 'Könntest du mir ein Foto davon schicken, wenn das geht, ohne es anzufassen?',
       },
       summary: { en: 'Seen: {{value}}', de: 'Gesehen: {{value}}' },
       requiredFor: [],
@@ -113,7 +113,7 @@ export const pestsPlaybook: Playbook = {
       when: is(KIND, 'bed_bugs'),
       instruction: {
         en: 'Please do not take bedding, pillows or towels from the apartment with you. Pack your own clothes in closed bags; as soon as you can, wash them at 60 °C or put them in a dryer on hot for half an hour. Please keep your suitcase off the bed and the floor near the bed.',
-        de: 'Bitte nehmen Sie keine Bettwäsche, Kissen oder Handtücher aus der Wohnung mit. Packen Sie Ihre eigene Kleidung in geschlossene Beutel; waschen Sie sie, sobald Sie können, bei 60 °C oder geben Sie sie eine halbe Stunde heiß in einen Trockner. Bitte stellen Sie Ihren Koffer nicht aufs Bett und nicht auf den Boden neben dem Bett.',
+        de: 'Nimm bitte keine Bettwäsche, Kissen oder Handtücher aus der Wohnung mit. Pack deine eigene Kleidung in geschlossene Beutel; wasch sie, sobald du kannst, bei 60 °C oder gib sie eine halbe Stunde heiß in einen Trockner. Stell bitte deinen Koffer nicht aufs Bett und nicht auf den Boden neben dem Bett.',
       },
       requiresAttributes: [],
       maxAttempts: 1,
@@ -124,7 +124,7 @@ export const pestsPlaybook: Playbook = {
       when: isOneOf(KIND, ['ants', 'cockroaches', 'mice_or_rats']),
       instruction: {
         en: 'Until the pest control has been, please keep food in closed containers or the fridge and take the rubbish out in the evening.',
-        de: 'Bis die Schädlingsbekämpfung da war, bewahren Sie Lebensmittel bitte in geschlossenen Behältern oder im Kühlschrank auf und bringen Sie den Müll abends hinaus.',
+        de: 'Bis die Schädlingsbekämpfung da war, bewahre Lebensmittel bitte in geschlossenen Behältern oder im Kühlschrank auf und bring den Müll abends hinaus.',
       },
       requiresAttributes: [],
       maxAttempts: 1,
@@ -156,8 +156,8 @@ export const pestsPlaybook: Playbook = {
       skill: 'pest_control',
       scopeLevel: 'unit',
       title: {
-        en: 'Bed bugs – pest control in two visits about 14 days apart; first visit as soon as possible, second booked at the same time. Report both dates to Guest Communication and Central Ops. Only after Property Management agreed the company and the dates with the owner.',
-        de: 'Bettwanzen – Schädlingsbekämpfung in zwei Einsätzen im Abstand von etwa 14 Tagen; erster Einsatz so bald wie möglich, zweiter gleich mitbuchen. Beide Termine an Guest Communication und Central Ops melden. Erst nachdem Property Management Firma und Termine mit dem Eigentümer abgestimmt hat.',
+        en: 'Bed bugs: pest control in two visits about 14 days apart; first visit as soon as possible, second booked at the same time. Report both dates to Guest Communication and Central Ops. Only after Property Management agreed the company and the dates with the owner.',
+        de: 'Bettwanzen: Schädlingsbekämpfung in zwei Einsätzen im Abstand von etwa 14 Tagen; erster Einsatz so bald wie möglich, zweiter gleich mitbuchen. Beide Termine an Guest Communication und Central Ops melden. Erst nachdem Property Management Firma und Termine mit dem Eigentümer abgestimmt hat.',
       },
       guestLabel: { en: 'We have the apartment treated by pest control', de: 'Wir lassen die Wohnung von einer Schädlingsbekämpfung behandeln' },
       priority: 'high',
@@ -176,8 +176,8 @@ export const pestsPlaybook: Playbook = {
       skill: 'calendar',
       scopeLevel: 'unit',
       title: {
-        en: 'Bed bugs – block the calendar from now until the first treatment is confirmed done; move or rebook the next guests in time and tell Guest Communication who is affected',
-        de: 'Bettwanzen – Kalender ab sofort bis zur bestätigten ersten Behandlung sperren; die nächsten Gäste rechtzeitig umbuchen und Guest Communication sagen, wer betroffen ist',
+        en: 'Bed bugs: block the calendar from now until the first treatment is confirmed done; move or rebook the next guests in time and tell Guest Communication who is affected',
+        de: 'Bettwanzen: Kalender ab sofort bis zur bestätigten ersten Behandlung sperren; die nächsten Gäste rechtzeitig umbuchen und Guest Communication sagen, wer betroffen ist',
       },
       guestLabel: { en: 'No new guests stay in this apartment until it is treated', de: 'Bis zur Behandlung wohnen keine neuen Gäste in dieser Wohnung' },
       priority: 'high',
@@ -195,8 +195,8 @@ export const pestsPlaybook: Playbook = {
       skill: 'pest_precautions',
       scopeLevel: 'unit',
       title: {
-        en: 'Bed bugs – no regular cleaning before the treatment. Do not take linen, towels or equipment from this flat to any other flat; bag everything that leaves the flat, wash at 60 °C',
-        de: 'Bettwanzen – keine reguläre Reinigung vor der Behandlung. Keine Wäsche, Handtücher oder Geräte aus dieser Wohnung in andere Wohnungen bringen; alles, was die Wohnung verlässt, in Säcken, bei 60 °C waschen',
+        en: 'Bed bugs: no regular cleaning before the treatment. Do not take linen, towels or equipment from this flat to any other flat; bag everything that leaves the flat, wash at 60 °C',
+        de: 'Bettwanzen: keine reguläre Reinigung vor der Behandlung. Keine Wäsche, Handtücher oder Geräte aus dieser Wohnung in andere Wohnungen bringen; alles, was die Wohnung verlässt, in Säcken, bei 60 °C waschen',
       },
       guestLabel: { en: 'Our cleaning team takes special precautions', de: 'Unser Reinigungsteam trifft besondere Vorkehrungen' },
       priority: 'high',
@@ -211,8 +211,8 @@ export const pestsPlaybook: Playbook = {
       id: 'agree_pest_control_with_owner',
       when: anyOf(bedBugs, otherInsects),
       what: {
-        en: 'Pests in the apartment – agree the pest control company, the dates and access with the owner (some owners want to choose the company and be present), and about replacing the owner’s mattress or linen',
-        de: 'Ungeziefer in der Wohnung – Schädlingsbekämpfer, Termine und Zutritt mit dem Eigentümer abstimmen (manche Eigentümer wollen die Firma selbst wählen und dabei sein), ebenso den Ersatz von Matratze oder Bettwäsche des Eigentümers',
+        en: 'Pests in the apartment: agree the pest control company, the dates and access with the owner (some owners want to choose the company and be present), and about replacing the owner’s mattress or linen',
+        de: 'Ungeziefer in der Wohnung: Schädlingsbekämpfer, Termine und Zutritt mit dem Eigentümer abstimmen (manche Eigentümer wollen die Firma selbst wählen und dabei sein), ebenso den Ersatz von Matratze oder Bettwäsche des Eigentümers',
       },
       equipment: ['owner.entry_conditions'],
     }),
@@ -227,8 +227,8 @@ export const pestsPlaybook: Playbook = {
       skill: 'pest_control',
       scopeLevel: 'unit',
       title: {
-        en: 'Cockroaches, mice or rats – pest control inspection and treatment; check whether neighbouring flats are affected',
-        de: 'Kakerlaken, Mäuse oder Ratten – Begutachtung und Behandlung durch Schädlingsbekämpfung; prüfen, ob Nachbarwohnungen betroffen sind',
+        en: 'Cockroaches, mice or rats: pest control inspection and treatment; check whether neighbouring flats are affected',
+        de: 'Kakerlaken, Mäuse oder Ratten: Begutachtung und Behandlung durch Schädlingsbekämpfung; prüfen, ob Nachbarwohnungen betroffen sind',
       },
       guestLabel: { en: 'We have the apartment treated by pest control', de: 'Wir lassen die Wohnung von einer Schädlingsbekämpfung behandeln' },
       priority: 'high',
@@ -246,8 +246,8 @@ export const pestsPlaybook: Playbook = {
       skill: 'on_site_check',
       scopeLevel: 'unit',
       title: {
-        en: 'Ants, wasps or other insects – check on site, set bait or remove a nest, call pest control if needed',
-        de: 'Ameisen, Wespen oder andere Insekten – vor Ort prüfen, Köder auslegen oder Nest entfernen lassen, bei Bedarf Schädlingsbekämpfung rufen',
+        en: 'Ants, wasps or other insects: check on site, set bait or remove a nest, call pest control if needed',
+        de: 'Ameisen, Wespen oder andere Insekten: vor Ort prüfen, Köder auslegen oder Nest entfernen lassen, bei Bedarf Schädlingsbekämpfung rufen',
       },
       guestLabel: { en: 'Someone from our local team takes care of it', de: 'Jemand aus unserem Team vor Ort kümmert sich darum' },
       priority: 'normal',

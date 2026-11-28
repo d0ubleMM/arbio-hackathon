@@ -14,10 +14,12 @@ import type {
   Redactor,
   WorldState,
 } from '@core/contracts'
-import { emit, findCase } from './case-view'
+import { emit, findCase, viewOf } from './case-view'
 import { buildContext } from './context'
 import { execute } from './execute'
 import { allowedActions } from './menu'
+import { OBVIOUS_RATIONALE, obviousMove } from './obvious'
+import { withReply } from './reply'
 
 type Fallback = NonNullable<DecisionRecorded['fallback']>
 
@@ -55,9 +57,8 @@ function safeFallback(menu: AllowedAction[]): AllowedAction {
   return menu.find(item => SAFE.has(item.action.type)) ?? { action: { type: 'handover', reason: 'model_failure' }, description: '', acceptsFreeText: false }
 }
 
-function handoverEntry(menu: AllowedAction[]): AllowedAction {
-  return menu.find(item => item.action.type === 'handover') ?? { action: { type: 'handover', reason: 'low_confidence' }, description: '', acceptsFreeText: false }
-}
+/** The engine's own fallback: never on the menu, so a model cannot drift into it (see menu.ts tail). */
+const LOW_CONFIDENCE_HANDOVER: AllowedAction = { action: { type: 'handover', reason: 'low_confidence' }, description: '', acceptsFreeText: false }
 
 interface Pick {
   entry: AllowedAction
@@ -90,20 +91,34 @@ async function askModel(world: WorldState, caseId: CaseId, deps: CoreDeps, model
   }
 }
 
-/** Below handoverBelow a person takes over; below actAbove nothing consequential happens on the model's word. */
+/**
+ * THE CONFIDENCE RULE. ModelDecision.confidence is read as the chosen entry's probability against its
+ * strongest alternative, p1 / (p1 + p2), on a scale where 0.5 is a tie with the runner-up and 1 means no
+ * alternative had any weight. The Gemini Decisions API returns a distribution over the menu and the adapter
+ * computes exactly this from it (src/adapters/gemini/decision.ts); the share of one option in a distribution
+ * over three to six options says nothing on its own (a clear first choice at 0.50 against 0.20 is confident).
+ * A model that only states one probability p for its choice (the schema path, the local model) is read the
+ * same way, since the runner-up then holds at most 1 - p and p / (p + p2) >= p: its number is a cautious
+ * lower bound of the same quantity.
+ *
+ * With the policy's thresholds: at or above actAbove (0.6, the choice is at least 1.5 times as likely as
+ * the runner-up) a consequential move is carried out; below it the first non-consequential entry is taken
+ * instead (it asks, checks or waits, and the guest still gets an answer, see reply.ts). Below handoverBelow
+ * (0.35, only reachable for a model that states its own probability) the engine hands the case to a person.
+ */
 function applyConfidence(pick: Pick, menu: AllowedAction[], deps: CoreDeps): Pick {
   if (pick.fallback !== undefined) return pick
   const { actAbove, handoverBelow } = deps.policyRules.confidence
   const noted = (replacement: AllowedAction): Pick => ({
     entry: replacement,
     confidence: pick.confidence,
-    rationale: `low confidence (${pick.confidence}) for ${pick.entry.action.type}: ${pick.rationale}`,
+    rationale: `low confidence (${pick.confidence.toFixed(2)}) for ${pick.entry.action.type}: ${pick.rationale}`,
     model: pick.model,
     fallback: 'low_confidence',
   })
-  if (pick.confidence < handoverBelow) return noted(handoverEntry(menu))
+  if (pick.confidence < handoverBelow) return noted(LOW_CONFIDENCE_HANDOVER)
   if (pick.confidence < actAbove && CONSEQUENTIAL.has(pick.entry.action.type)) {
-    return noted(menu.find(item => !CONSEQUENTIAL.has(item.action.type)) ?? handoverEntry(menu))
+    return noted(menu.find(item => !CONSEQUENTIAL.has(item.action.type)) ?? LOW_CONFIDENCE_HANDOVER)
   }
   return pick
 }
@@ -127,17 +142,27 @@ function policyVerdict(world: WorldState, caseId: CaseId, deps: CoreDeps, action
 const allowed = (verdict: PolicyVerdict): boolean => verdict.outcome !== 'deny'
 
 /**
+ * The move for this turn: the only entry, an obvious move the playbook dictates (obvious.ts), or the model's
+ * choice among the real alternatives, checked against the confidence rule.
+ */
+async function choose(world: WorldState, caseId: CaseId, deps: CoreDeps, model: DecisionModel, redactor: Redactor, menu: AllowedAction[]): Promise<Pick> {
+  const only = menu.length === 1 ? menu[0] : undefined
+  if (only !== undefined) return { entry: only, confidence: 1, rationale: 'the only move available', model: ENGINE_REF }
+  const view = viewOf(world, caseId, deps)
+  const obvious = view === undefined ? undefined : obviousMove(view, menu)
+  if (obvious !== undefined) return { entry: obvious.entry, confidence: 1, rationale: OBVIOUS_RATIONALE[obvious.rule], model: ENGINE_REF }
+  return applyConfidence(await askModel(world, caseId, deps, model, redactor, menu), menu, deps)
+}
+
+/**
  * One turn of the agent. A hostile or broken model can only ever pick an entry of the menu or end up in a
- * fallback; whatever it picks still passes the policy. Always records the decision, then executes it.
+ * fallback; whatever it picks still passes the policy. Always records the decision, then executes it. A
+ * guest who wrote last always gets an answer in the same turn (reply.ts).
  */
 export async function step(world: WorldState, caseId: CaseId, deps: CoreDeps, model: DecisionModel, redactor: Redactor): Promise<NewEvent[]> {
   const menu = allowedActions(world, caseId, deps)
   if (menu.length === 0) return []
-  const only = menu.length === 1 ? menu[0] : undefined
-  const picked: Pick =
-    only !== undefined
-      ? { entry: only, confidence: 1, rationale: 'the only move available', model: ENGINE_REF }
-      : applyConfidence(await askModel(world, caseId, deps, model, redactor, menu), menu, deps)
+  const picked = await choose(world, caseId, deps, model, redactor, menu)
 
   let final = picked
   const verdict = policyVerdict(world, caseId, deps, picked.entry.action)
@@ -164,5 +189,7 @@ export async function step(world: WorldState, caseId: CaseId, deps: CoreDeps, mo
     executed: final.fallback === undefined,
     ...(final.fallback === undefined ? {} : { fallback: final.fallback }),
   }
-  return [emit(recorded), ...execute(world, caseId, final.entry.action, deps, final.freeText)]
+  const events = execute(world, caseId, final.entry.action, deps, final.freeText)
+  const view = viewOf(world, caseId, deps)
+  return [emit(recorded), ...(view === undefined ? events : withReply(view, events))]
 }

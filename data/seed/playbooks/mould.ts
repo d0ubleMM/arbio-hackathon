@@ -71,7 +71,7 @@ export const mouldPlaybook: Playbook = {
       source: 'media',
       askGuest: {
         en: 'Could you send me one or two photos of the mould, so that I can see how large it is?',
-        de: 'Könnten Sie mir ein oder zwei Fotos vom Schimmel schicken, damit ich sehe, wie groß die Stelle ist?',
+        de: 'Könntest du mir ein oder zwei Fotos vom Schimmel schicken, damit ich sehe, wie groß die Stelle ist?',
       },
       summary: { en: 'Mould: {{value}}', de: 'Schimmel: {{value}}' },
       optionLabels: {
@@ -129,7 +129,7 @@ export const mouldPlaybook: Playbook = {
       when: allOf(mouldReported, not(is(WANTS_TO_MOVE, true))),
       instruction: {
         en: 'While we arrange the next steps: there is a dehumidifier in the apartment, here: {{unit.equipment.dehumidifier.location}}. Running it in the affected room keeps the air drier. Please do not wipe or scrape the mould yourself.',
-        de: 'Während wir die nächsten Schritte organisieren: In der Wohnung steht ein Luftentfeuchter, hier: {{unit.equipment.dehumidifier.location}}. Im betroffenen Raum hält er die Luft trockener. Bitte wischen oder kratzen Sie den Schimmel nicht selbst ab.',
+        de: 'Während wir die nächsten Schritte organisieren: In der Wohnung steht ein Luftentfeuchter, hier: {{unit.equipment.dehumidifier.location}}. Im betroffenen Raum hält er die Luft trockener. Wisch oder kratz bitte den Schimmel nicht selbst ab.',
       },
       requiresAttributes: ['equipment.dehumidifier.location'],
       maxAttempts: 1,
@@ -155,8 +155,8 @@ export const mouldPlaybook: Playbook = {
       skill: 'mould',
       scopeLevel: 'unit',
       title: {
-        en: 'Mould in the apartment – inspect, treat and find the cause (damp wall, leak, ventilation); check the history of this flat first',
-        de: 'Schimmel in der Wohnung – begutachten, behandeln und Ursache finden (feuchte Wand, Leck, Lüftung); vorher die Vorgeschichte der Wohnung prüfen',
+        en: 'Mould in the apartment: inspect, treat and find the cause (damp wall, leak, ventilation); check the history of this flat first',
+        de: 'Schimmel in der Wohnung: begutachten, behandeln und Ursache finden (feuchte Wand, Leck, Lüftung); vorher die Vorgeschichte der Wohnung prüfen',
       },
       guestLabel: { en: 'We have the mould looked at and treated', de: 'Wir lassen den Schimmel begutachten und behandeln' },
       priority: 'normal',
@@ -174,8 +174,8 @@ export const mouldPlaybook: Playbook = {
       skill: 'mould',
       scopeLevel: 'unit',
       title: {
-        en: 'Mould with a child or someone whose health is affected – inspect and treat as soon as the flat is free; the guests are being moved, do not treat while they stay',
-        de: 'Schimmel mit Kind oder gesundheitlich betroffener Person – begutachten und behandeln, sobald die Wohnung frei ist; die Gäste werden umgezogen, nicht behandeln, solange sie dort wohnen',
+        en: 'Mould with a child or someone whose health is affected: inspect and treat as soon as the flat is free; the guests are being moved, do not treat while they stay',
+        de: 'Schimmel mit Kind oder gesundheitlich betroffener Person: begutachten und behandeln, sobald die Wohnung frei ist; die Gäste werden umgezogen, nicht behandeln, solange sie dort wohnen',
       },
       guestLabel: { en: 'We have the mould treated as a priority', de: 'Wir lassen den Schimmel vorrangig behandeln' },
       priority: 'high',
@@ -194,8 +194,8 @@ export const mouldPlaybook: Playbook = {
       id: 'recurring_mould_owner',
       when: allOf(mouldReported, anyOf(is(AT_ARRIVAL, true), is(OWNER_DISPUTES, true))),
       what: {
-        en: 'Mould came back or was there before the guests arrived; the owner may dispute the cause – decide with the owner about a lasting fix (walls, insulation) and who pays for the move. Never blame the guests towards them; the guests are not part of this discussion',
-        de: 'Schimmel ist wiedergekommen oder war vor Ankunft der Gäste da; der Eigentümer bestreitet womöglich die Ursache – mit dem Eigentümer über eine dauerhafte Lösung (Wände, Dämmung) und die Kosten des Umzugs entscheiden. Den Gästen gegenüber niemandem die Schuld geben; die Gäste sind nicht Teil dieser Klärung',
+        en: 'Mould came back or was there before the guests arrived; the owner may dispute the cause: decide with the owner about a lasting fix (walls, insulation) and who pays for the move. Never blame the guests towards them; the guests are not part of this discussion',
+        de: 'Schimmel ist wiedergekommen oder war vor Ankunft der Gäste da; der Eigentümer bestreitet womöglich die Ursache: mit dem Eigentümer über eine dauerhafte Lösung (Wände, Dämmung) und die Kosten des Umzugs entscheiden. Den Gästen gegenüber niemandem die Schuld geben; die Gäste sind nicht Teil dieser Klärung',
       },
       equipment: ['mould.history'],
     }),

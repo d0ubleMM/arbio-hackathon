@@ -9,10 +9,8 @@ import { CASE_1, HOFGARTEN_7, KANALBLICK_12, S01, STUDIO_11, WorldBuilder, makeD
 
 const actions = (builder: WorldBuilder, deps = makeDeps()): AgentAction[] => allowedActions(builder.world(), CASE_1, deps).map(entry => entry.action)
 
-const TAIL: AgentAction[] = [
-  { type: 'ask_backoffice', kind: 'other' },
-  { type: 'handover', reason: 'low_confidence' },
-]
+/** The way out on every menu. A handover for low confidence is the engine's fallback, never a menu entry. */
+const TAIL: AgentAction[] = [{ type: 'ask_backoffice', kind: 'other' }]
 
 function importedHistory(): CaseHistoryImported {
   const history = seedReference.history[S01.reservationId] ?? []
@@ -99,7 +97,17 @@ describe('menu at each stage of S01 (Lindenhof Loft 31, Vaillant boiler shows F.
     expect(menu.map(entry => entry.action)).toEqual([{ type: 'propose_plan' }, ...TAIL])
     expect(menu[0]?.description).toContain('We send a heating technician as a priority')
     expect(menu[0]?.description).toContain('additional electric heater')
-    expect(menu.map(entry => entry.acceptsFreeText)).toEqual([false, true, false])
+    expect(menu.map(entry => entry.acceptsFreeText)).toEqual([false, true])
+  })
+
+  it('no menu at any S01 stage offers the model a handover for low confidence (it is the engine fallback)', () => {
+    const stages = [
+      s01Imported(),
+      s01Imported().facts({ 'heating.status': 'all_cold', 'heating.error_code': 'F.28', 'heating.boiler_display': 'error_code' }),
+      s01Imported().facts(S01_FACTS_AT_TEN),
+      new WorldBuilder().openCase({ ref: S01 }).guestSays('Hello', S01.reservationId),
+    ]
+    for (const builder of stages) expect(actions(builder)).not.toContainEqual({ type: 'handover', reason: 'low_confidence' })
   })
 
   it('S01: facts known from the imported history are not asked again', () => {
@@ -329,7 +337,7 @@ describe('proactive cases', () => {
       .facts({ 'double_booking.both_paid': true }, 'system')
     expect(actions(builder)).toEqual([{ type: 'wait', on: 'staff' }, ...TAIL])
     builder.facts({ 'double_booking.move_needed': true }, 'system')
-    expect(actions(builder).map(action => action.type)).toEqual(['wait', 'ask_backoffice', 'handover'])
+    expect(actions(builder).map(action => action.type)).toEqual(['wait', 'ask_backoffice'])
   })
 
   it('S02: a guest arriving into the open heating outage is told the plan first, not asked about a heating they never saw', () => {

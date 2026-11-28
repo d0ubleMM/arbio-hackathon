@@ -79,7 +79,7 @@ export const wifiPlaybook: Playbook = {
       source: 'guest',
       askGuest: {
         en: 'Can your device connect to the wifi at all, or is it connected but nothing loads?',
-        de: 'Verbindet sich Ihr Gerät überhaupt mit dem WLAN, oder ist es verbunden, aber nichts lädt?',
+        de: 'Verbindet sich dein Gerät überhaupt mit dem WLAN, oder ist es verbunden, aber nichts lädt?',
       },
       summary: { en: 'Wifi: {{value}}', de: 'WLAN: {{value}}' },
       optionLabels: {
@@ -173,7 +173,7 @@ export const wifiPlaybook: Playbook = {
       when: anyOf(is(STATUS, 'cannot_join'), is(MISMATCH, true)),
       instruction: {
         en: 'Please choose the network "{{unit.wifi.ssid}}" in your wifi settings and enter the password from my separate message exactly as written (upper and lower case matter). If your device remembers an older network of this apartment, please tap "forget" first.',
-        de: 'Bitte wählen Sie in Ihren WLAN-Einstellungen das Netzwerk „{{unit.wifi.ssid}}“ und geben Sie das Passwort aus meiner separaten Nachricht genau so ein (Groß- und Kleinschreibung zählt). Wenn Ihr Gerät ein älteres Netzwerk dieser Wohnung gespeichert hat, tippen Sie dort bitte zuerst auf „Ignorieren“.',
+        de: 'Wähl bitte in deinen WLAN-Einstellungen das Netzwerk „{{unit.wifi.ssid}}“ und gib das Passwort aus meiner separaten Nachricht genau so ein (Groß- und Kleinschreibung zählt). Wenn dein Gerät ein älteres Netzwerk dieser Wohnung gespeichert hat, tipp dort bitte zuerst auf „Ignorieren“.',
       },
       requiresAttributes: ['wifi.ssid'],
       successCheck: { en: 'The device shows it is connected and a web page loads.', de: 'Das Gerät zeigt eine Verbindung und eine Webseite lädt.' },
@@ -187,7 +187,7 @@ export const wifiPlaybook: Playbook = {
       when: allOf(noInternet, not(is(RESTARTED, true)), notAnAreaOutage, known(ROUTER_MODEL)),
       instruction: {
         en: 'The router of this apartment is a {{unit.equipment.router.brand}} {{unit.equipment.router.model}}, here: {{unit.router.location}}. Please pull its power plug, wait 30 seconds and plug it back in. It takes about five minutes until the lights are steady again.',
-        de: 'Der Router dieser Wohnung ist ein {{unit.equipment.router.brand}} {{unit.equipment.router.model}}, hier: {{unit.router.location}}. Bitte ziehen Sie den Netzstecker, warten Sie 30 Sekunden und stecken Sie ihn wieder ein. Es dauert etwa fünf Minuten, bis die Lämpchen wieder ruhig leuchten.',
+        de: 'Der Router dieser Wohnung ist ein {{unit.equipment.router.brand}} {{unit.equipment.router.model}}, hier: {{unit.router.location}}. Zieh bitte den Netzstecker, warte 30 Sekunden und steck ihn wieder ein. Es dauert etwa fünf Minuten, bis die Lämpchen wieder ruhig leuchten.',
       },
       requiresAttributes: ['equipment.router.brand', 'equipment.router.model', 'router.location'],
       successCheck: { en: 'The internet light is on and a web page loads.', de: 'Das Internet-Lämpchen leuchtet und eine Webseite lädt.' },
@@ -200,7 +200,7 @@ export const wifiPlaybook: Playbook = {
       when: allOf(noInternet, not(is(RESTARTED, true)), notAnAreaOutage, unknown(ROUTER_MODEL)),
       instruction: {
         en: 'The router of this apartment is here: {{unit.router.location}}. Please pull its power plug, wait 30 seconds and plug it back in. It takes about five minutes until the lights are steady again.',
-        de: 'Der Router dieser Wohnung ist hier: {{unit.router.location}}. Bitte ziehen Sie den Netzstecker, warten Sie 30 Sekunden und stecken Sie ihn wieder ein. Es dauert etwa fünf Minuten, bis die Lämpchen wieder ruhig leuchten.',
+        de: 'Der Router dieser Wohnung ist hier: {{unit.router.location}}. Zieh bitte den Netzstecker, warte 30 Sekunden und steck ihn wieder ein. Es dauert etwa fünf Minuten, bis die Lämpchen wieder ruhig leuchten.',
       },
       requiresAttributes: ['router.location'],
       successCheck: { en: 'The internet light is on and a web page loads.', de: 'Das Internet-Lämpchen leuchtet und eine Webseite lädt.' },
@@ -228,8 +228,8 @@ export const wifiPlaybook: Playbook = {
       skill: 'network',
       scopeLevel: 'unit',
       title: {
-        en: 'Wifi or internet does not work after resending the credentials and a router restart – check router and line, call the provider (router: see equipment)',
-        de: 'WLAN bzw. Internet geht nach erneutem Senden der Zugangsdaten und Router-Neustart nicht – Router und Leitung prüfen, Provider anrufen (Router: siehe Ausstattung)',
+        en: 'Wifi or internet does not work after resending the credentials and a router restart: check router and line, call the provider (router: see equipment)',
+        de: 'WLAN bzw. Internet geht nach erneutem Senden der Zugangsdaten und Router-Neustart nicht: Router und Leitung prüfen, Provider anrufen (Router: siehe Ausstattung)',
       },
       guestLabel: { en: 'We have the internet connection repaired', de: 'Wir lassen die Internetverbindung reparieren' },
       priority: 'normal',
@@ -247,8 +247,8 @@ export const wifiPlaybook: Playbook = {
       skill: 'network',
       scopeLevel: 'unit',
       title: {
-        en: 'URGENT for the guest: works from the apartment for three nights or more and the internet is down – check router and line today, call the provider',
-        de: 'DRINGEND für den Gast: arbeitet drei Nächte oder länger von der Wohnung aus und das Internet ist ausgefallen – Router und Leitung heute prüfen, Provider anrufen',
+        en: 'URGENT for the guest: works from the apartment for three nights or more and the internet is down: check router and line today, call the provider',
+        de: 'DRINGEND für den Gast: arbeitet drei Nächte oder länger von der Wohnung aus und das Internet ist ausgefallen: Router und Leitung heute prüfen, Provider anrufen',
       },
       guestLabel: { en: 'We have the internet connection repaired as a priority', de: 'Wir lassen die Internetverbindung vorrangig reparieren' },
       priority: 'high',
@@ -268,10 +268,10 @@ export const wifiPlaybook: Playbook = {
       skill: 'wifi',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest works from the apartment and has no internet – check whether the wifi of a neighbouring flat of ours reaches it and can be shared; send its credentials through the secure channel only',
-        de: 'Gast arbeitet von der Wohnung aus und hat kein Internet – prüfen, ob das WLAN einer unserer Nachbarwohnungen reicht und geteilt werden kann; Zugangsdaten nur über den sicheren Kanal senden',
+        en: 'Guest works from the apartment and has no internet: check whether the wifi of a neighbouring flat of ours reaches it and can be shared; send its credentials through the secure channel only',
+        de: 'Gast arbeitet von der Wohnung aus und hat kein Internet: prüfen, ob das WLAN einer unserer Nachbarwohnungen reicht und geteilt werden kann; Zugangsdaten nur über den sicheren Kanal senden',
       },
-      guestLabel: { en: 'We check whether we can give you access to another wifi nearby', de: 'Wir prüfen, ob wir Ihnen Zugang zu einem anderen WLAN in der Nähe geben können' },
+      guestLabel: { en: 'We check whether we can give you access to another wifi nearby', de: 'Wir prüfen, ob wir dir Zugang zu einem anderen WLAN in der Nähe geben können' },
       priority: 'high',
       due: { kind: 'asap' },
       needsAccess: false,
@@ -287,10 +287,10 @@ export const wifiPlaybook: Playbook = {
       skill: 'provider_outage',
       scopeLevel: 'building',
       title: {
-        en: 'Provider reports an outage in the area – no technician; tell every affected guest the expected time from the status page and check again after it',
-        de: 'Provider meldet eine Störung in der Gegend – kein Techniker; allen betroffenen Gästen die erwartete Zeit von der Statusseite nennen und danach erneut prüfen',
+        en: 'Provider reports an outage in the area: no technician; tell every affected guest the expected time from the status page and check again after it',
+        de: 'Provider meldet eine Störung in der Gegend: kein Techniker; allen betroffenen Gästen die erwartete Zeit von der Statusseite nennen und danach erneut prüfen',
       },
-      guestLabel: { en: 'We follow the provider’s repair and tell you when it should work again', de: 'Wir verfolgen die Reparatur des Anbieters und sagen Ihnen, wann es wieder gehen soll' },
+      guestLabel: { en: 'We follow the provider’s repair and tell you when it should work again', de: 'Wir verfolgen die Reparatur des Anbieters und sagen dir, wann es wieder gehen soll' },
       priority: 'normal',
       due: { kind: 'asap' },
       needsAccess: false,
@@ -307,8 +307,8 @@ export const wifiPlaybook: Playbook = {
       skill: 'knowledge',
       scopeLevel: 'unit',
       title: {
-        en: 'A guest found that our wifi information does not match the apartment – compare the knowledge entries with the unit data (router, network name), retire the outdated entry',
-        de: 'Ein Gast hat festgestellt, dass unsere WLAN-Angaben nicht zur Wohnung passen – Wissenseinträge mit den Wohnungsdaten (Router, Netzwerkname) abgleichen, den veralteten Eintrag zurückziehen',
+        en: 'A guest found that our wifi information does not match the apartment: compare the knowledge entries with the unit data (router, network name), retire the outdated entry',
+        de: 'Ein Gast hat festgestellt, dass unsere WLAN-Angaben nicht zur Wohnung passen: Wissenseinträge mit den Wohnungsdaten (Router, Netzwerkname) abgleichen, den veralteten Eintrag zurückziehen',
       },
       guestLabel: { en: 'We correct our wifi information for the apartment', de: 'Wir korrigieren unsere WLAN-Angaben zur Wohnung' },
       priority: 'low',
@@ -347,7 +347,7 @@ export const wifiPlaybook: Playbook = {
       action: 'share_wifi_credentials',
       confirmation: {
         en: 'I have sent you the wifi name and password again in a separate message.',
-        de: 'Ich habe Ihnen WLAN-Name und Passwort noch einmal in einer separaten Nachricht geschickt.',
+        de: 'Ich habe dir WLAN-Name und Passwort noch einmal in einer separaten Nachricht geschickt.',
       },
     },
   ],

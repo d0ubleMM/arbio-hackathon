@@ -2,6 +2,7 @@ import { RESERVED_FACTS } from '@core/contracts'
 import type { Condition, FactSet, FactSpec, FactValue, LanguageTag, UnitAttributeValue } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import type { CaseView } from './case-view'
+import { derivedAttribute, equipmentAbsent } from './derived-attributes'
 
 /** Reserved facts a perception model looks for in every guest message, whatever the playbook. */
 export function globalFactSpecs(): FactSpec[] {
@@ -39,10 +40,15 @@ export function knownValue(facts: FactSet, key: string): FactValue | undefined {
 /** A unit attribute from the unit data, falling back to stored knowledge. */
 export function lookupAttribute(view: CaseView, key: string): UnitAttributeValue | undefined {
   const found = view.deps.knowledge.lookupAttribute(view.world, view.case.unitId, key, view.deps.directory)
-  if (found === undefined) return undefined
-  const value = found.value
+  const value = found?.value ?? derivedAttribute(key, view.deps.directory.getUnit(view.case.unitId), view.reservation, view.deps.directory)
+  if (value === undefined) return undefined
   if (typeof value === 'string' && value.trim() === '') return undefined
   return value
+}
+
+/** The unit data lists equipment, but not this item: it is not in the flat (derived-attributes.ts). */
+export function attributeAbsent(view: CaseView, key: string): boolean {
+  return equipmentAbsent(key, view.deps.directory.getUnit(view.case.unitId))
 }
 
 /**

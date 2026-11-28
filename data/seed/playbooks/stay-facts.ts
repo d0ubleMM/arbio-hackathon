@@ -49,6 +49,7 @@ export const STAY_FACTS = {
   'access.lock_battery_low': 'boolean (system): a battery lock on the way in is at or below the low-battery threshold',
   'access.lock_battery_percent': 'number (system): battery level of that lock in percent, from the device',
   'access.device_offline': 'boolean (system): a lock or pin pad on the way in is offline or not reachable',
+  'access.guest_at_door': 'boolean (system): the guest stands at the failing door right now (an earlier door of the way in just opened)',
   'access.code_changes_during_stay': 'boolean (system): the shared house door code changes during this stay',
   'access.no_backup_key': 'boolean (system): the flat has no backup key, backup code or key box',
 
@@ -247,7 +248,7 @@ export const stayStatusFact: FactSpec = {
   options: ['upcoming', 'in_house', 'checked_out'],
   description: 'Where the reservation stands, taken from the booking: upcoming, in_house (the guest is staying now) or checked_out.',
   source: 'reservation',
-  summary: { en: 'Your stay: {{value}}', de: 'Ihr Aufenthalt: {{value}}' },
+  summary: { en: 'Your stay: {{value}}', de: 'Dein Aufenthalt: {{value}}' },
   optionLabels: {
     upcoming: { en: 'still ahead', de: 'steht noch bevor' },
     in_house: { en: 'ongoing', de: 'läuft gerade' },
@@ -271,7 +272,7 @@ export const arrivalTimeFact: FactSpec = {
   description:
     'Local time at which the guest expects to arrive at the apartment, as HH:mm (24 hours). Use the latest time the guest gave, for example after a delayed flight. Leave unset if no time is given.',
   source: 'guest',
-  askGuest: { en: 'At about what time will you arrive at the apartment?', de: 'Um wie viel Uhr ungefähr kommen Sie an der Wohnung an?' },
+  askGuest: { en: 'At about what time will you arrive at the apartment?', de: 'Um wie viel Uhr ungefähr kommst du an der Wohnung an?' },
   summary: { en: 'Arrival at about {{value}}', de: 'Ankunft gegen {{value}}' },
   requiredFor: [],
 }
@@ -346,10 +347,10 @@ export function holdReplacementFlat(input: { id: string; when: Condition; reason
     skill: 'relocation',
     scopeLevel: 'reservation',
     title: {
-      en: `Move needed (${input.reason.en}) – find and hold ONE replacement for the same number of guests and beds: same building and type first, then same building equal or better, then nearby same category, then anywhere in the city. Hold it before the guest is told; a group is only split if they agree.`,
-      de: `Umzug nötig (${input.reason.de ?? input.reason.en}) – EINEN Ersatz für dieselbe Personen- und Bettenzahl finden und blocken: zuerst gleiches Haus und gleicher Typ, dann gleiches Haus gleichwertig oder besser, dann in der Nähe gleiche Kategorie, dann irgendwo in der Stadt. Blocken, bevor der Gast etwas erfährt; eine Gruppe nur mit ihrem Einverständnis aufteilen.`,
+      en: `Move needed (${input.reason.en}): find and hold ONE replacement for the same number of guests and beds: same building and type first, then same building equal or better, then nearby same category, then anywhere in the city. Hold it before the guest is told; a group is only split if they agree.`,
+      de: `Umzug nötig (${input.reason.de ?? input.reason.en}): EINEN Ersatz für dieselbe Personen- und Bettenzahl finden und blocken: zuerst gleiches Haus und gleicher Typ, dann gleiches Haus gleichwertig oder besser, dann in der Nähe gleiche Kategorie, dann irgendwo in der Stadt. Blocken, bevor der Gast etwas erfährt; eine Gruppe nur mit ihrem Einverständnis aufteilen.`,
     },
-    guestLabel: { en: 'We check which other apartment we can offer you', de: 'Wir prüfen, welche andere Wohnung wir Ihnen anbieten können' },
+    guestLabel: { en: 'We check which other apartment we can offer you', de: 'Wir prüfen, welche andere Wohnung wir dir anbieten können' },
     priority: 'high',
     due: { kind: 'asap' },
     needsAccess: false,
@@ -369,10 +370,10 @@ export function carryOutMove(input: { id: string; when: Condition }): WorkRule {
     skill: 'relocation',
     scopeLevel: 'reservation',
     title: {
-      en: 'Guest agreed to move – move the booking, send the new check-in details BY HAND (a booking moved by hand can stop the automatic messages), fix the cleanings of both flats, block the empty flat and tell Property Management.',
-      de: 'Gast ist mit dem Umzug einverstanden – Buchung umbuchen, neue Check-in-Infos VON HAND schicken (eine von Hand umgebuchte Buchung kann die automatischen Nachrichten stoppen), Reinigungen beider Wohnungen anpassen, leere Wohnung blocken und Property Management informieren.',
+      en: 'Guest agreed to move: move the booking, send the new check-in details BY HAND (a booking moved by hand can stop the automatic messages), fix the cleanings of both flats, block the empty flat and tell Property Management.',
+      de: 'Gast ist mit dem Umzug einverstanden: Buchung umbuchen, neue Check-in-Infos VON HAND schicken (eine von Hand umgebuchte Buchung kann die automatischen Nachrichten stoppen), Reinigungen beider Wohnungen anpassen, leere Wohnung blocken und Property Management informieren.',
     },
-    guestLabel: { en: 'We move your booking and send you the new arrival details', de: 'Wir buchen Sie um und schicken Ihnen die neuen Anreise-Infos' },
+    guestLabel: { en: 'We move your booking and send you the new arrival details', de: 'Wir buchen dich um und schicken dir die neuen Anreise-Infos' },
     priority: 'high',
     due: { kind: 'asap' },
     needsAccess: false,
@@ -392,10 +393,10 @@ export function cancelWithFullRefund(input: { id: string; when: Condition; reaso
     skill: 'refunds',
     scopeLevel: 'reservation',
     title: {
-      en: `${input.reason.en} – cancel the booking with a full refund of the unused nights and take over the guest. Cancelling within 48 hours of arrival is penalised by the platforms: check the channel first.`,
-      de: `${input.reason.de ?? input.reason.en} – Buchung stornieren, ungenutzte Nächte voll erstatten und den Gast übernehmen. Stornos innerhalb von 48 Stunden vor Anreise werden von den Plattformen bestraft: zuerst den Kanal prüfen.`,
+      en: `${input.reason.en}: cancel the booking with a full refund of the unused nights and take over the guest. Cancelling within 48 hours of arrival is penalised by the platforms: check the channel first.`,
+      de: `${input.reason.de ?? input.reason.en}: Buchung stornieren, ungenutzte Nächte voll erstatten und den Gast übernehmen. Stornos innerhalb von 48 Stunden vor Anreise werden von den Plattformen bestraft: zuerst den Kanal prüfen.`,
     },
-    guestLabel: { en: 'Our guest experience team takes care of your booking personally', de: 'Unser Guest-Experience-Team kümmert sich persönlich um Ihre Buchung' },
+    guestLabel: { en: 'Our guest experience team takes care of your booking personally', de: 'Unser Guest-Experience-Team kümmert sich persönlich um deine Buchung' },
     // The guest has no flat for the stay: high, which Arbio answers within two hours.
     priority: 'high',
     due: { kind: 'within_hours', hours: 2 },

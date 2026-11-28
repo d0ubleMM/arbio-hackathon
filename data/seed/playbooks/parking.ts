@@ -55,7 +55,7 @@ export const parkingPlaybook: Playbook = {
       source: 'guest',
       askGuest: {
         en: 'Would you like to book a parking space, or do you need help getting into the garage?',
-        de: 'Möchten Sie einen Parkplatz buchen, oder brauchen Sie Hilfe, um in die Garage zu kommen?',
+        de: 'Möchtest du einen Parkplatz buchen, oder brauchst du Hilfe, um in die Garage zu kommen?',
       },
       summary: { en: 'Parking: {{value}}', de: 'Parken: {{value}}' },
       optionLabels: {
@@ -78,7 +78,7 @@ export const parkingPlaybook: Playbook = {
       type: 'boolean',
       description: 'Stated by the back office after looking at the parking calendar: true if a space is free for the guest’s dates; false if it is full.',
       source: 'reservation',
-      summary: { en: 'A space is free for your dates: {{value}}', de: 'Für Ihre Daten ist ein Platz frei: {{value}}' },
+      summary: { en: 'A space is free for your dates: {{value}}', de: 'Für deine Daten ist ein Platz frei: {{value}}' },
       requiredFor: [],
     },
     {
@@ -114,7 +114,7 @@ export const parkingPlaybook: Playbook = {
       when: allOf(is(TOPIC, 'garage_access'), is(BOOKED, true)),
       instruction: {
         en: 'The remote for the garage stays inside the apartment. Please stop briefly in front of the house, go up and take it: {{unit.equipment.garage_remote.location}}. Then drive in: {{unit.parking.instructions}} In cold weather the gate can react slowly: press the button two or three times and wait about ten seconds.',
-        de: 'Die Fernbedienung der Garage bleibt in der Wohnung. Bitte halten Sie kurz vor dem Haus, gehen Sie hoch und holen Sie sie: {{unit.equipment.garage_remote.location}}. Dann fahren Sie hinein: {{unit.parking.instructions}} Bei Kälte reagiert das Tor manchmal langsam: Drücken Sie die Taste zwei- oder dreimal und warten Sie etwa zehn Sekunden.',
+        de: 'Die Fernbedienung der Garage bleibt in der Wohnung. Halte bitte kurz vor dem Haus, geh hoch und hol sie: {{unit.equipment.garage_remote.location}}. Dann fährst du hinein: {{unit.parking.instructions}} Bei Kälte reagiert das Tor manchmal langsam: Drück die Taste zwei- oder dreimal und warte etwa zehn Sekunden.',
       },
       requiresAttributes: ['equipment.garage_remote.location', 'parking.instructions'],
       successCheck: { en: 'The garage gate opens.', de: 'Das Garagentor geht auf.' },
@@ -126,7 +126,7 @@ export const parkingPlaybook: Playbook = {
       when: anyOf(is(TOPIC, 'nearby_parking'), allOf(wantsSpace, is(FREE, false)), allOf(wantsSpace, not(flatHasSpace))),
       instruction: {
         en: 'Close to the apartment you can park here: {{unit.parking.nearby}}',
-        de: 'In der Nähe der Wohnung können Sie hier parken: {{unit.parking.nearby}}',
+        de: 'In der Nähe der Wohnung kannst du hier parken: {{unit.parking.nearby}}',
       },
       requiresAttributes: ['parking.nearby'],
       maxAttempts: 1,
@@ -144,10 +144,10 @@ export const parkingPlaybook: Playbook = {
       skill: 'parking',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest asks for a parking space – check the parking calendar for the stay. Free: hold it with the reservation number and send a payment link. Full: tell the guest today and recommend the nearest other garage.',
-        de: 'Gast fragt nach einem Parkplatz – Parkkalender für den Aufenthalt prüfen. Frei: mit der Reservierungsnummer blocken und Zahlungslink schicken. Belegt: dem Gast heute Bescheid geben und die nächste andere Garage empfehlen.',
+        en: 'Guest asks for a parking space: check the parking calendar for the stay. Free: hold it with the reservation number and send a payment link. Full: tell the guest today and recommend the nearest other garage.',
+        de: 'Gast fragt nach einem Parkplatz: Parkkalender für den Aufenthalt prüfen. Frei: mit der Reservierungsnummer blocken und Zahlungslink schicken. Belegt: dem Gast heute Bescheid geben und die nächste andere Garage empfehlen.',
       },
-      guestLabel: { en: 'We check whether a parking space is free for your dates', de: 'Wir prüfen, ob für Ihre Daten ein Parkplatz frei ist' },
+      guestLabel: { en: 'We check whether a parking space is free for your dates', de: 'Wir prüfen, ob für deine Daten ein Parkplatz frei ist' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 8 },
       needsAccess: false,
@@ -163,12 +163,12 @@ export const parkingPlaybook: Playbook = {
       skill: 'parking',
       scopeLevel: 'reservation',
       title: {
-        en: 'Parking space free – hold it with the reservation number and send the payment link. Do NOT send access instructions before the payment. No payment: one reminder, then release the hold.',
-        de: 'Parkplatz frei – mit der Reservierungsnummer blocken und Zahlungslink schicken. KEINE Zufahrtsinfos vor der Zahlung. Keine Zahlung: eine Erinnerung, dann Blockierung aufheben.',
+        en: 'Parking space free: hold it with the reservation number and send the payment link. Do NOT send access instructions before the payment. No payment: one reminder, then release the hold.',
+        de: 'Parkplatz frei: mit der Reservierungsnummer blocken und Zahlungslink schicken. KEINE Zufahrtsinfos vor der Zahlung. Keine Zahlung: eine Erinnerung, dann Blockierung aufheben.',
       },
       guestLabel: {
         en: 'We hold a parking space for you and send you a payment link',
-        de: 'Wir halten einen Parkplatz für Sie frei und schicken Ihnen einen Zahlungslink',
+        de: 'Wir halten einen Parkplatz für dich frei und schicken dir einen Zahlungslink',
       },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 8 },
@@ -185,10 +185,10 @@ export const parkingPlaybook: Playbook = {
       skill: 'parking',
       scopeLevel: 'reservation',
       title: {
-        en: 'Parking payment arrived – turn the hold into a booking, then send the garage access instructions.',
-        de: 'Parkzahlung eingegangen – Blockierung in eine Buchung umwandeln, dann die Zufahrtsinfos zur Garage schicken.',
+        en: 'Parking payment arrived: turn the hold into a booking, then send the garage access instructions.',
+        de: 'Parkzahlung eingegangen: Blockierung in eine Buchung umwandeln, dann die Zufahrtsinfos zur Garage schicken.',
       },
-      guestLabel: { en: 'Your parking space is booked; you get the directions to it', de: 'Ihr Parkplatz ist gebucht; Sie bekommen die Zufahrtsinfos' },
+      guestLabel: { en: 'Your parking space is booked; you get the directions to it', de: 'Dein Parkplatz ist gebucht; du bekommst die Zufahrtsinfos' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 8 },
       needsAccess: false,
@@ -206,10 +206,10 @@ export const parkingPlaybook: Playbook = {
       skill: 'parking',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest is at the garage and asks how to get in, but the booking shows no parking – check whether parking is booked and paid. Paid: tell the guest how to get in (the remote may be inside the flat). Not paid: hold a space and send the payment link first.',
-        de: 'Gast steht an der Garage und fragt, wie er hineinkommt, aber in der Buchung ist kein Parken zu sehen – prüfen, ob Parken gebucht und bezahlt ist. Bezahlt: dem Gast sagen, wie er hineinkommt (die Fernbedienung kann in der Wohnung liegen). Nicht bezahlt: zuerst Platz blocken und Zahlungslink schicken.',
+        en: 'Guest is at the garage and asks how to get in, but the booking shows no parking: check whether parking is booked and paid. Paid: tell the guest how to get in (the remote may be inside the flat). Not paid: hold a space and send the payment link first.',
+        de: 'Gast steht an der Garage und fragt, wie er hineinkommt, aber in der Buchung ist kein Parken zu sehen: prüfen, ob Parken gebucht und bezahlt ist. Bezahlt: dem Gast sagen, wie er hineinkommt (die Fernbedienung kann in der Wohnung liegen). Nicht bezahlt: zuerst Platz blocken und Zahlungslink schicken.',
       },
-      guestLabel: { en: 'We check your parking booking right now', de: 'Wir prüfen Ihre Parkplatzbuchung sofort' },
+      guestLabel: { en: 'We check your parking booking right now', de: 'Wir prüfen deine Parkplatzbuchung sofort' },
       priority: 'high',
       due: { kind: 'within_hours', hours: 1 },
       needsAccess: false,
@@ -225,8 +225,8 @@ export const parkingPlaybook: Playbook = {
       skill: 'compensation',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest booked parking but could not use it (could not get into the garage) – check what happened and refund the parking fee for the unused nights within the limits; above them Guest Experience approves.',
-        de: 'Gast hat Parken gebucht, konnte es aber nicht nutzen (kam nicht in die Garage) – prüfen, was passiert ist, und die Parkgebühr für die ungenutzten Nächte im Rahmen der Grenzen erstatten; darüber gibt Guest Experience frei.',
+        en: 'Guest booked parking but could not use it (could not get into the garage): check what happened and refund the parking fee for the unused nights within the limits; above them Guest Experience approves.',
+        de: 'Gast hat Parken gebucht, konnte es aber nicht nutzen (kam nicht in die Garage): prüfen, was passiert ist, und die Parkgebühr für die ungenutzten Nächte im Rahmen der Grenzen erstatten; darüber gibt Guest Experience frei.',
       },
       guestLabel: { en: 'We look at the parking fee for you', de: 'Wir kümmern uns um die Parkgebühr' },
       priority: 'normal',
@@ -248,7 +248,7 @@ export const parkingPlaybook: Playbook = {
       action: 'send_unit_info',
       confirmation: {
         en: 'I have sent you the directions to your parking space and how to get into the garage.',
-        de: 'Ich habe Ihnen die Wegbeschreibung zu Ihrem Parkplatz geschickt und wie Sie in die Garage kommen.',
+        de: 'Ich habe dir die Wegbeschreibung zu deinem Parkplatz geschickt und wie du in die Garage kommst.',
       },
     },
   ],

@@ -93,8 +93,8 @@ export const cleanlinessPlaybook: Playbook = {
       // No summary: the verdict is for staff. "Your photos show: clean" would doubt the guest, and the
       // authenticity verdict must not tell anyone that their pictures are being checked.
       optionLabels: {
-        significant: { en: 'clearly visible on your photos', de: 'auf Ihren Fotos deutlich zu sehen' },
-        minor: { en: 'visible on your photos', de: 'auf Ihren Fotos zu sehen' },
+        significant: { en: 'clearly visible on your photos', de: 'auf deinen Fotos deutlich zu sehen' },
+        minor: { en: 'visible on your photos', de: 'auf deinen Fotos zu sehen' },
         normal: { en: 'a colleague takes a look', de: 'eine Kollegin oder ein Kollege schaut es sich an' },
         unclear: { en: 'hard to see on the photos', de: 'auf den Fotos schwer zu erkennen' },
         suspicious: { en: 'a colleague takes a look', de: 'eine Kollegin oder ein Kollege schaut es sich an' },
@@ -149,7 +149,7 @@ export const cleanlinessPlaybook: Playbook = {
       when: allOf(is(OUTCOME, 'quick_clean'), known(READY_TIME)),
       instruction: {
         en: 'You are welcome to leave your luggage in the apartment while the cleaner is there. If you would like to sit down somewhere in the meantime: {{unit.area.cafe_tip}}',
-        de: 'Sie können Ihr Gepäck gern in der Wohnung lassen, während die Reinigungskraft da ist. Falls Sie in der Zwischenzeit irgendwo sitzen möchten: {{unit.area.cafe_tip}}',
+        de: 'Du kannst dein Gepäck gern in der Wohnung lassen, während die Reinigungskraft da ist. Falls du in der Zwischenzeit irgendwo sitzen möchtest: {{unit.area.cafe_tip}}',
       },
       requiresAttributes: ['area.cafe_tip'],
       maxAttempts: 1,
@@ -182,8 +182,8 @@ export const cleanlinessPlaybook: Playbook = {
       skill: 'cleaning',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest found the flat not clean on arrival (photos on the ticket) – decide within 30 minutes: quick clean (give a time when the flat is ready), no quick clean but a move is possible, or neither. Tell Guest Communication.',
-        de: 'Gast hat die Wohnung bei Ankunft nicht sauber vorgefunden (Fotos am Ticket) – innerhalb von 30 Minuten entscheiden: schnelle Nachreinigung (Uhrzeit nennen, wann die Wohnung fertig ist), keine Nachreinigung, aber Umzug möglich, oder beides nicht. Guest Communication informieren.',
+        en: 'Guest found the flat not clean on arrival (photos on the ticket): decide within 30 minutes: quick clean (give a time when the flat is ready), no quick clean but a move is possible, or neither. Tell Guest Communication.',
+        de: 'Gast hat die Wohnung bei Ankunft nicht sauber vorgefunden (Fotos am Ticket): innerhalb von 30 Minuten entscheiden: schnelle Nachreinigung (Uhrzeit nennen, wann die Wohnung fertig ist), keine Nachreinigung, aber Umzug möglich, oder beides nicht. Guest Communication informieren.',
       },
       guestLabel: { en: 'The cleaning team tells us how quickly they can come', de: 'Das Reinigungsteam sagt uns, wie schnell es kommen kann' },
       priority: 'high',
@@ -201,8 +201,8 @@ export const cleanlinessPlaybook: Playbook = {
       skill: 'cleaning',
       scopeLevel: 'reservation',
       title: {
-        en: 'Quick clean agreed – clean the spots on the photos by the stated ready time; the guests may be inside or have left their luggage. Report when done.',
-        de: 'Nachreinigung vereinbart – die Stellen auf den Fotos bis zur genannten Uhrzeit reinigen; die Gäste sind evtl. da oder haben ihr Gepäck abgestellt. Fertigmeldung schicken.',
+        en: 'Quick clean agreed: clean the spots on the photos by the stated ready time; the guests may be inside or have left their luggage. Report when done.',
+        de: 'Nachreinigung vereinbart: die Stellen auf den Fotos bis zur genannten Uhrzeit reinigen; die Gäste sind evtl. da oder haben ihr Gepäck abgestellt. Fertigmeldung schicken.',
       },
       guestLabel: { en: 'A cleaner comes to clean the apartment', de: 'Eine Reinigungskraft kommt und reinigt die Wohnung' },
       priority: 'high',
@@ -231,10 +231,10 @@ export const cleanlinessPlaybook: Playbook = {
       skill: 'cleaning_plan',
       scopeLevel: 'unit',
       title: {
-        en: 'The departure cleaning is planned while the guest is still in the flat – move it to after the check-out (or tell the cleaner to wait), so that nobody walks in on the guest; tell Guest Communication the new time.',
-        de: 'Die Abreisereinigung ist geplant, während der Gast noch in der Wohnung ist – auf nach dem Check-out verschieben (oder der Reinigungskraft sagen, dass sie warten soll), damit niemand beim Gast hereinplatzt; Guest Communication die neue Zeit sagen.',
+        en: 'The departure cleaning is planned while the guest is still in the flat: move it to after the check-out (or tell the cleaner to wait), so that nobody walks in on the guest; tell Guest Communication the new time.',
+        de: 'Die Abreisereinigung ist geplant, während der Gast noch in der Wohnung ist: auf nach dem Check-out verschieben (oder der Reinigungskraft sagen, dass sie warten soll), damit niemand beim Gast hereinplatzt; Guest Communication die neue Zeit sagen.',
       },
-      guestLabel: { en: 'The cleaning team comes only after you have checked out', de: 'Das Reinigungsteam kommt erst nach Ihrem Check-out' },
+      guestLabel: { en: 'The cleaning team comes only after you have checked out', de: 'Das Reinigungsteam kommt erst nach deinem Check-out' },
       priority: 'high',
       due: { kind: 'within_hours', hours: 1 },
       needsAccess: false,
@@ -250,10 +250,10 @@ export const cleanlinessPlaybook: Playbook = {
       skill: 'cleaning_plan',
       scopeLevel: 'unit',
       title: {
-        en: 'The departure cleaning is not done and planned after the next guest checks in – move it before the arrival or send a second cleaner, and tell Guest Communication by when the flat is ready, so that the guest knows until when to wait.',
-        de: 'Die Abreisereinigung ist nicht erledigt und erst nach dem Check-in der nächsten Gäste geplant – vor die Anreise legen oder eine zweite Reinigungskraft schicken und Guest Communication sagen, bis wann die Wohnung fertig ist, damit der Gast weiß, bis wann er warten muss.',
+        en: 'The departure cleaning is not done and planned after the next guest checks in: move it before the arrival or send a second cleaner, and tell Guest Communication by when the flat is ready, so that the guest knows until when to wait.',
+        de: 'Die Abreisereinigung ist nicht erledigt und erst nach dem Check-in der nächsten Gäste geplant: vor die Anreise legen oder eine zweite Reinigungskraft schicken und Guest Communication sagen, bis wann die Wohnung fertig ist, damit der Gast weiß, bis wann er warten muss.',
       },
-      guestLabel: { en: 'We make sure the apartment is ready when you arrive', de: 'Wir sorgen dafür, dass die Wohnung bei Ihrer Ankunft fertig ist' },
+      guestLabel: { en: 'We make sure the apartment is ready when you arrive', de: 'Wir sorgen dafür, dass die Wohnung bei deiner Ankunft fertig ist' },
       priority: 'high',
       due: { kind: 'within_hours', hours: 2 },
       needsAccess: true,
@@ -269,10 +269,10 @@ export const cleanlinessPlaybook: Playbook = {
       skill: 'quality',
       scopeLevel: 'unit',
       title: {
-        en: 'Arrival complaint about cleanliness – review the departure cleaning with the cleaning partner (photos against the reference pictures).',
-        de: 'Beschwerde über Sauberkeit bei Ankunft – Abreisereinigung mit dem Reinigungspartner nachbesprechen (Fotos gegen die Referenzbilder).',
+        en: 'Arrival complaint about cleanliness: review the departure cleaning with the cleaning partner (photos against the reference pictures).',
+        de: 'Beschwerde über Sauberkeit bei Ankunft: Abreisereinigung mit dem Reinigungspartner nachbesprechen (Fotos gegen die Referenzbilder).',
       },
-      guestLabel: { en: 'We pass your photos on to the cleaning team', de: 'Wir geben Ihre Fotos an das Reinigungsteam weiter' },
+      guestLabel: { en: 'We pass your photos on to the cleaning team', de: 'Wir geben deine Fotos an das Reinigungsteam weiter' },
       priority: 'low',
       due: { kind: 'within_hours', hours: 24 },
       needsAccess: false,

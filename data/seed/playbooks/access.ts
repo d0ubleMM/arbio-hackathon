@@ -47,6 +47,7 @@ const CODE_CHANGE = fact('access.code_changes_during_stay')
 const NO_BACKUP = fact('access.no_backup_key')
 const TONIGHT = fact('stay.arrives_tonight')
 const LATE_ARRIVAL = fact('stay.late_arrival')
+const AT_DOOR = fact('access.guest_at_door')
 
 /** Facts the proactive layer looks up. Internal: no summary, the guest never reads them back. */
 function proactiveFact(key: FactSpec['key'], type: 'boolean' | 'number', description: string): FactSpec {
@@ -60,6 +61,11 @@ const proactiveAccessFacts: FactSpec[] = [
   proactiveFact(CODE_CHANGE, 'boolean', 'From the codes: true if the shared house door code changes during this stay.'),
   proactiveFact(NO_BACKUP, 'boolean', 'From the unit data: true if the flat has no backup key, backup code or key box.'),
   proactiveFact(TONIGHT, 'boolean', 'From the booking: true if the stay starts today at or after 18:00 local time.'),
+  proactiveFact(
+    AT_DOOR,
+    'boolean',
+    'From the lock devices: true if the guest is standing at the failing door right now (an earlier door of the way in just opened with a code, then this door failed).',
+  ),
 ]
 
 const codeProblem: Condition = isOneOf(STATUS, ['code_not_working', 'no_code_received'])
@@ -104,7 +110,7 @@ export const accessPlaybook: Playbook = {
     alwaysHuman: false,
     guestSafetyNote: {
       en: 'If a child is alone inside or someone needs medical help, please call 112 first and then tell me.',
-      de: 'Wenn ein Kind allein in der Wohnung ist oder jemand medizinische Hilfe braucht, rufen Sie bitte zuerst die 112 an und sagen Sie mir dann Bescheid.',
+      de: 'Wenn ein Kind allein in der Wohnung ist oder jemand medizinische Hilfe braucht, ruf bitte zuerst die 112 an und sag mir dann Bescheid.',
     },
   },
 
@@ -116,7 +122,7 @@ export const accessPlaybook: Playbook = {
       description:
         'What goes wrong. code_not_working: the guest types the code and the door stays shut. no_code_received: the guest has no code. keypad_dead: the keypad shows nothing at all. key_box_problem: the key box does not open or the key is not inside. locked_out: the guest was inside and the door fell shut with the key or phone inside. lock_broken: the lock or door is physically damaged or does not lock.',
       source: 'guest',
-      askGuest: { en: 'What happens when you try to get in?', de: 'Was passiert, wenn Sie versuchen hineinzukommen?' },
+      askGuest: { en: 'What happens when you try to get in?', de: 'Was passiert, wenn du versuchst hineinzukommen?' },
       summary: { en: 'At the door: {{value}}', de: 'An der Tür: {{value}}' },
       optionLabels: {
         code_not_working: { en: 'the code does not open the door', de: 'der Code öffnet die Tür nicht' },
@@ -168,7 +174,7 @@ export const accessPlaybook: Playbook = {
       description:
         'true once the guest says they are inside the apartment. false if the guest says they are still outside after trying what was suggested. Do not set from the first report alone.',
       source: 'guest',
-      askGuest: { en: 'Are you inside the apartment now?', de: 'Sind Sie jetzt in der Wohnung?' },
+      askGuest: { en: 'Are you inside the apartment now?', de: 'Bist du jetzt in der Wohnung?' },
       summary: { en: 'Inside the apartment: {{value}}', de: 'In der Wohnung: {{value}}' },
       requiredFor: [],
     },
@@ -218,12 +224,13 @@ export const accessPlaybook: Playbook = {
   selfHelp: [
     {
       id: 'retype_code_slowly',
-      when: allOf(is(STATUS, 'code_not_working'), not(is(SIGNAL, 'no_light'))),
+      // Not when the lock itself does not react or is reported unreachable: retyping cannot help then.
+      when: allOf(is(STATUS, 'code_not_working'), not(is(SIGNAL, 'no_light')), not(lockNotReacting), not(is(DEVICE_OFFLINE, true))),
       // Generic on purpose: Lindenhof has one personal code for three doors, Kanalblick a monthly building code
       // with # and a key box, Hofgarten no gate. The arrival guide names the details per flat.
       instruction: {
         en: 'Please type the code for this door once more, slowly, exactly as in your check-in message, and finish with the confirm key (check mark, # or key symbol). Then wait about five seconds before you push the door.',
-        de: 'Bitte geben Sie den Code für diese Tür noch einmal langsam ein, genau wie in Ihrer Check-in-Nachricht, und drücken Sie am Ende die Bestätigungstaste (Haken, # oder Schlüsselsymbol). Warten Sie dann etwa fünf Sekunden, bevor Sie gegen die Tür drücken.',
+        de: 'Gib bitte den Code für diese Tür noch einmal langsam ein, genau wie in deiner Check-in-Nachricht, und drück am Ende die Bestätigungstaste (Haken, # oder Schlüsselsymbol). Warte dann etwa fünf Sekunden, bevor du gegen die Tür drückst.',
       },
       requiresAttributes: [],
       successCheck: { en: 'The lock turns and the door opens.', de: 'Das Schloss dreht sich und die Tür geht auf.' },
@@ -237,7 +244,7 @@ export const accessPlaybook: Playbook = {
       when: needsBackupKey,
       instruction: {
         en: 'There is a backup key for your apartment. Where to find it: {{unit.lock.backup.location}} Tell me when you are standing at the key box and I will send you its code in a separate secure message.',
-        de: 'Für Ihre Wohnung gibt es einen Ersatzschlüssel. So finden Sie ihn: {{unit.lock.backup.location}} Sagen Sie mir Bescheid, wenn Sie an der Schlüsselbox stehen, dann schicke ich Ihnen den Code in einer separaten, sicheren Nachricht.',
+        de: 'Für deine Wohnung gibt es einen Ersatzschlüssel. So findest du ihn: {{unit.lock.backup.location}} Sag mir Bescheid, wenn du an der Schlüsselbox stehst, dann schicke ich dir den Code in einer separaten, sicheren Nachricht.',
       },
       requiresAttributes: ['lock.backup.location'],
       successCheck: { en: 'The guest stands at the key box.', de: 'Der Gast steht an der Schlüsselbox.' },
@@ -250,7 +257,7 @@ export const accessPlaybook: Playbook = {
       when: allOf(is(AT_BACKUP, true), not(is(INSIDE, true))),
       instruction: {
         en: 'Please set the code from my secure message on the key box and pull the lid. Take the key, open the apartment and keep the key with you during your stay. Please tell me once you are inside.',
-        de: 'Bitte stellen Sie den Code aus meiner sicheren Nachricht an der Schlüsselbox ein und ziehen Sie den Deckel auf. Nehmen Sie den Schlüssel, öffnen Sie die Wohnung und behalten Sie den Schlüssel während Ihres Aufenthalts bei sich. Bitte sagen Sie mir Bescheid, sobald Sie drinnen sind.',
+        de: 'Stell bitte den Code aus meiner sicheren Nachricht an der Schlüsselbox ein und zieh den Deckel auf. Nimm den Schlüssel, öffne die Wohnung und behalte den Schlüssel während deines Aufenthalts bei dir. Sag mir bitte Bescheid, sobald du drinnen bist.',
       },
       requiresAttributes: [],
       successCheck: { en: 'The guest is inside with the backup key.', de: 'Der Gast ist mit dem Ersatzschlüssel in der Wohnung.' },
@@ -284,8 +291,8 @@ export const accessPlaybook: Playbook = {
       skill: 'smart_lock',
       scopeLevel: 'unit',
       title: {
-        en: 'Smart lock of the apartment does not react (keypad blinks red or stays dark) – most often the lock battery (4x AA inside the lock, not in the keypad): change the batteries, test with the guest’s code, check the lock log.',
-        de: 'Smart Lock der Wohnung reagiert nicht (Tastenfeld blinkt rot oder bleibt dunkel) – meist die Schlossbatterie (4x AA im Schloss, nicht im Tastenfeld): Batterien tauschen, mit dem Code des Gastes testen, Schlossprotokoll prüfen.',
+        en: 'Smart lock of the apartment does not react (keypad blinks red or stays dark): most often the lock battery (4x AA inside the lock, not in the keypad): change the batteries, test with the guest’s code, check the lock log.',
+        de: 'Smart Lock der Wohnung reagiert nicht (Tastenfeld blinkt rot oder bleibt dunkel): meist die Schlossbatterie (4x AA im Schloss, nicht im Tastenfeld): Batterien tauschen, mit dem Code des Gastes testen, Schlossprotokoll prüfen.',
       },
       guestLabel: { en: 'Our local team checks the door lock', de: 'Unser Team vor Ort prüft das Türschloss' },
       // The guest is inside with the backup key by then: the same working day, not within two hours.
@@ -307,12 +314,12 @@ export const accessPlaybook: Playbook = {
       skill: 'key_check',
       scopeLevel: 'unit',
       title: {
-        en: 'Backup key was used – the guest leaves it in the apartment at check-out. At the next cleaning take it from the flat, put it back into the key box and close the box; report if it is missing.',
-        de: 'Ersatzschlüssel wurde benutzt – der Gast lässt ihn beim Auschecken in der Wohnung. Bei der nächsten Reinigung aus der Wohnung nehmen, zurück in die Schlüsselbox legen und die Box schließen; melden, falls er fehlt.',
+        en: 'Backup key was used: the guest leaves it in the apartment at check-out. At the next cleaning take it from the flat, put it back into the key box and close the box; report if it is missing.',
+        de: 'Ersatzschlüssel wurde benutzt: der Gast lässt ihn beim Auschecken in der Wohnung. Bei der nächsten Reinigung aus der Wohnung nehmen, zurück in die Schlüsselbox legen und die Box schließen; melden, falls er fehlt.',
       },
       guestLabel: {
         en: 'Please leave the backup key in the apartment when you check out',
-        de: 'Bitte lassen Sie den Ersatzschlüssel beim Auschecken in der Wohnung',
+        de: 'Bitte lass den Ersatzschlüssel beim Auschecken in der Wohnung',
       },
       priority: 'normal',
       due: { kind: 'before_next_checkin', bufferHours: 2 },
@@ -329,10 +336,10 @@ export const accessPlaybook: Playbook = {
       skill: 'on_call',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest still cannot get in after code and backup key – on call: open remotely or go there, a locksmith (needs approval) or a move. Stay in contact until the guest confirms being inside.',
-        de: 'Gast kommt nach Code und Ersatzschlüssel immer noch nicht hinein – Rufbereitschaft: aus der Ferne öffnen oder hinfahren, Schlüsseldienst (Freigabe nötig) oder Umzug. In Kontakt bleiben, bis der Gast bestätigt, dass er drinnen ist.',
+        en: 'Guest still cannot get in after code and backup key: on call: open remotely or go there, a locksmith (needs approval) or a move. Stay in contact until the guest confirms being inside.',
+        de: 'Gast kommt nach Code und Ersatzschlüssel immer noch nicht hinein: Rufbereitschaft: aus der Ferne öffnen oder hinfahren, Schlüsseldienst (Freigabe nötig) oder Umzug. In Kontakt bleiben, bis der Gast bestätigt, dass er drinnen ist.',
       },
-      guestLabel: { en: 'Our team on call gets you in', de: 'Unser Bereitschaftsteam sorgt dafür, dass Sie hineinkommen' },
+      guestLabel: { en: 'Our team on call gets you in', de: 'Unser Bereitschaftsteam sorgt dafür, dass du hineinkommst' },
       priority: 'emergency',
       due: { kind: 'asap' },
       needsAccess: false,
@@ -353,8 +360,8 @@ export const accessPlaybook: Playbook = {
       skill: 'locksmith',
       scopeLevel: 'unit',
       title: {
-        en: 'Lock or door damaged, the flat cannot be locked or opened properly – repair or replace the lock; a change to the door needs the owner’s consent.',
-        de: 'Schloss oder Tür beschädigt, die Wohnung lässt sich nicht richtig ab- oder aufschließen – Schloss reparieren oder tauschen; eine Änderung an der Tür braucht die Zustimmung des Eigentümers.',
+        en: 'Lock or door damaged, the flat cannot be locked or opened properly: repair or replace the lock; a change to the door needs the owner’s consent.',
+        de: 'Schloss oder Tür beschädigt, die Wohnung lässt sich nicht richtig ab- oder aufschließen: Schloss reparieren oder tauschen; eine Änderung an der Tür braucht die Zustimmung des Eigentümers.',
       },
       guestLabel: { en: 'We send someone to repair the lock', de: 'Wir schicken jemanden, der das Schloss repariert' },
       priority: 'high',
@@ -373,10 +380,10 @@ export const accessPlaybook: Playbook = {
       skill: 'smart_lock',
       scopeLevel: 'unit',
       title: {
-        en: 'Lock battery low before the next guest gets in – change the batteries in the lock (4x AA inside the lock, not in the keypad), test the guest’s code on every door of the way in, and on the same visit check that the backup key box opens with the stored code and holds the key; correct the stored code if it differs.',
-        de: 'Schlossbatterie schwach, bevor der nächste Gast hinein muss – Batterien im Schloss tauschen (4x AA im Schloss, nicht im Tastenfeld), den Code des Gastes an jeder Tür des Zugangs testen und beim selben Besuch prüfen, ob die Schlüsselbox mit dem hinterlegten Code aufgeht und der Schlüssel darin ist; abweichenden Code korrigieren.',
+        en: 'Lock battery low before the next guest gets in: change the batteries in the lock (4x AA inside the lock, not in the keypad), test the guest’s code on every door of the way in, and on the same visit check that the backup key box opens with the stored code and holds the key; correct the stored code if it differs.',
+        de: 'Schlossbatterie schwach, bevor der nächste Gast hinein muss: Batterien im Schloss tauschen (4x AA im Schloss, nicht im Tastenfeld), den Code des Gastes an jeder Tür des Zugangs testen und beim selben Besuch prüfen, ob die Schlüsselbox mit dem hinterlegten Code aufgeht und der Schlüssel darin ist; abweichenden Code korrigieren.',
       },
-      guestLabel: { en: 'Our local team checks the door lock before you arrive', de: 'Unser Team vor Ort prüft das Türschloss vor Ihrer Ankunft' },
+      guestLabel: { en: 'Our local team checks the door lock before you arrive', de: 'Unser Team vor Ort prüft das Türschloss vor deiner Ankunft' },
       priority: 'high',
       due: { kind: 'within_hours', hours: 2 },
       needsAccess: true,
@@ -393,10 +400,10 @@ export const accessPlaybook: Playbook = {
       skill: 'smart_lock',
       scopeLevel: 'unit',
       title: {
-        en: 'Lock battery low and the guest arrives this evening – on call: change the batteries in the lock now (4x AA inside the lock), test the code, check the backup key box; if nobody can go, brief the night phone and keep the spare key ready.',
-        de: 'Schlossbatterie schwach und der Gast kommt heute Abend – Rufbereitschaft: Batterien im Schloss jetzt tauschen (4x AA im Schloss), Code testen, Schlüsselbox prüfen; kann niemand hin, den Nachtdienst informieren und den Ersatzschlüssel bereithalten.',
+        en: 'Lock battery low and the guest arrives this evening: on call: change the batteries in the lock now (4x AA inside the lock), test the code, check the backup key box; if nobody can go, brief the night phone and keep the spare key ready.',
+        de: 'Schlossbatterie schwach und der Gast kommt heute Abend: Rufbereitschaft: Batterien im Schloss jetzt tauschen (4x AA im Schloss), Code testen, Schlüsselbox prüfen; kann niemand hin, den Nachtdienst informieren und den Ersatzschlüssel bereithalten.',
       },
-      guestLabel: { en: 'Our local team checks the door lock before you arrive', de: 'Unser Team vor Ort prüft das Türschloss vor Ihrer Ankunft' },
+      guestLabel: { en: 'Our local team checks the door lock before you arrive', de: 'Unser Team vor Ort prüft das Türschloss vor deiner Ankunft' },
       priority: 'emergency',
       due: { kind: 'asap' },
       needsAccess: true,
@@ -413,10 +420,10 @@ export const accessPlaybook: Playbook = {
       skill: 'on_call',
       scopeLevel: 'unit',
       title: {
-        en: 'A lock or pin pad on the way in is offline or not reachable while a guest is in or about to arrive – check it remotely (gateway, power, battery), otherwise go there; keep the backup key ready and tell Guest Communication how the guest gets in.',
-        de: 'Ein Schloss oder Tastenfeld des Zugangs ist offline oder nicht erreichbar, während ein Gast da ist oder gleich ankommt – aus der Ferne prüfen (Gateway, Strom, Batterie), sonst hinfahren; Ersatzschlüssel bereithalten und Guest Communication sagen, wie der Gast hineinkommt.',
+        en: 'A lock or pin pad on the way in is offline or not reachable while a guest is in or about to arrive: check it remotely (gateway, power, battery), otherwise go there; keep the backup key ready and tell Guest Communication how the guest gets in.',
+        de: 'Ein Schloss oder Tastenfeld des Zugangs ist offline oder nicht erreichbar, während ein Gast da ist oder gleich ankommt: aus der Ferne prüfen (Gateway, Strom, Batterie), sonst hinfahren; Ersatzschlüssel bereithalten und Guest Communication sagen, wie der Gast hineinkommt.',
       },
-      guestLabel: { en: 'Our team on call makes sure you can get in', de: 'Unser Bereitschaftsteam sorgt dafür, dass Sie hineinkommen' },
+      guestLabel: { en: 'Our team on call makes sure you can get in', de: 'Unser Bereitschaftsteam sorgt dafür, dass du hineinkommst' },
       priority: 'emergency',
       due: { kind: 'asap' },
       needsAccess: false,
@@ -433,10 +440,10 @@ export const accessPlaybook: Playbook = {
       skill: 'guest_support',
       scopeLevel: 'reservation',
       title: {
-        en: 'The house door code changes during this stay – before it changes, tell the guest from when the new code applies and send it through the system (never in chat text), so that they are not locked out at night.',
-        de: 'Der Haustür-Code ändert sich während dieses Aufenthalts – vor der Änderung dem Gast sagen, ab wann der neue Code gilt, und ihn über das System schicken (nie im Chat-Text), damit er nachts nicht vor der Tür steht.',
+        en: 'The house door code changes during this stay: before it changes, tell the guest from when the new code applies and send it through the system (never in chat text), so that they are not locked out at night.',
+        de: 'Der Haustür-Code ändert sich während dieses Aufenthalts: vor der Änderung dem Gast sagen, ab wann der neue Code gilt, und ihn über das System schicken (nie im Chat-Text), damit er nachts nicht vor der Tür steht.',
       },
-      guestLabel: { en: 'We send you the new house door code before it changes', de: 'Wir schicken Ihnen den neuen Haustür-Code, bevor er sich ändert' },
+      guestLabel: { en: 'We send you the new house door code before it changes', de: 'Wir schicken dir den neuen Haustür-Code, bevor er sich ändert' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 24 },
       needsAccess: false,
@@ -452,10 +459,10 @@ export const accessPlaybook: Playbook = {
       skill: 'listings',
       scopeLevel: 'building',
       title: {
-        en: 'The house door code changes – update the code in the check-in steps and the knowledge entry at the moment it changes, so that arrival guides and automatic replies use the new code from then on and the old one until then.',
-        de: 'Der Haustür-Code ändert sich – den Code in den Check-in-Schritten und im Wissenseintrag genau zum Wechsel aktualisieren, damit Anreise-Infos und automatische Antworten ab dann den neuen und bis dahin den alten Code nutzen.',
+        en: 'The house door code changes: update the code in the check-in steps and the knowledge entry at the moment it changes, so that arrival guides and automatic replies use the new code from then on and the old one until then.',
+        de: 'Der Haustür-Code ändert sich: den Code in den Check-in-Schritten und im Wissenseintrag genau zum Wechsel aktualisieren, damit Anreise-Infos und automatische Antworten ab dann den neuen und bis dahin den alten Code nutzen.',
       },
-      guestLabel: { en: 'We update your arrival information', de: 'Wir aktualisieren Ihre Anreise-Infos' },
+      guestLabel: { en: 'We update your arrival information', de: 'Wir aktualisieren deine Anreise-Infos' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 24 },
       needsAccess: false,
@@ -472,10 +479,10 @@ export const accessPlaybook: Playbook = {
       skill: 'on_call',
       scopeLevel: 'reservation',
       title: {
-        en: 'Late arrival tonight into a flat without any backup key or key box – before the evening: confirm the way in with the guest, brief the night phone, and make sure the person on call has a spare key or a plan B.',
-        de: 'Späte Anreise heute Nacht in eine Wohnung ohne Ersatzschlüssel oder Schlüsselbox – vor dem Abend: den Zugang mit dem Gast bestätigen, den Nachtdienst informieren und sicherstellen, dass die Rufbereitschaft einen Ersatzschlüssel oder einen Plan B hat.',
+        en: 'Late arrival tonight into a flat without any backup key or key box: before the evening: confirm the way in with the guest, brief the night phone, and make sure the person on call has a spare key or a plan B.',
+        de: 'Späte Anreise heute Nacht in eine Wohnung ohne Ersatzschlüssel oder Schlüsselbox: vor dem Abend: den Zugang mit dem Gast bestätigen, den Nachtdienst informieren und sicherstellen, dass die Rufbereitschaft einen Ersatzschlüssel oder einen Plan B hat.',
       },
-      guestLabel: { en: 'We make sure your late arrival goes smoothly', de: 'Wir sorgen dafür, dass Ihre späte Anreise reibungslos klappt' },
+      guestLabel: { en: 'We make sure your late arrival goes smoothly', de: 'Wir sorgen dafür, dass deine späte Anreise reibungslos klappt' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 6 },
       needsAccess: false,
@@ -505,11 +512,12 @@ export const accessPlaybook: Playbook = {
   systemActions: [
     {
       id: 'resend_personal_code',
-      when: allOf(codeProblem, not(lockNotReacting)),
+      // A lock the keypad cannot reach does not open with a fresh code either.
+      when: allOf(codeProblem, not(lockNotReacting), not(is(DEVICE_OFFLINE, true))),
       action: 'resend_access_code',
       confirmation: {
         en: 'I have just sent you the code that is valid right now, as a separate secure message. Please type it slowly and tell me whether the door opens.',
-        de: 'Ich habe Ihnen den Code, der jetzt gültig ist, gerade als separate sichere Nachricht geschickt. Bitte geben Sie ihn langsam ein und sagen Sie mir, ob die Tür aufgeht.',
+        de: 'Ich habe dir den Code, der jetzt gültig ist, gerade als separate sichere Nachricht geschickt. Gib ihn bitte langsam ein und sag mir, ob die Tür aufgeht.',
       },
     },
     {
@@ -520,7 +528,7 @@ export const accessPlaybook: Playbook = {
       action: 'send_unit_info',
       confirmation: {
         en: 'There is a backup key for your apartment. I have sent you your arrival guide again: the step “Backup key” says where its key box is. Tell me when you are standing at it and I will send you its code in a separate secure message.',
-        de: 'Für Ihre Wohnung gibt es einen Ersatzschlüssel. Ich habe Ihnen Ihre Anreise-Infos noch einmal geschickt: Der Schritt „Ersatzschlüssel“ sagt, wo seine Schlüsselbox ist. Sagen Sie mir Bescheid, wenn Sie davor stehen, dann schicke ich Ihnen den Code in einer separaten, sicheren Nachricht.',
+        de: 'Für deine Wohnung gibt es einen Ersatzschlüssel. Ich habe dir deine Anreise-Infos noch einmal geschickt: Der Schritt „Ersatzschlüssel“ sagt, wo seine Schlüsselbox ist. Sag mir Bescheid, wenn du davor stehst, dann schicke ich dir den Code in einer separaten, sicheren Nachricht.',
       },
     },
     {
@@ -530,7 +538,7 @@ export const accessPlaybook: Playbook = {
       action: 'resend_access_code',
       confirmation: {
         en: 'I have sent you the code of the key box as a separate secure message. Please tell me once you are inside.',
-        de: 'Ich habe Ihnen den Code der Schlüsselbox als separate sichere Nachricht geschickt. Bitte sagen Sie mir Bescheid, sobald Sie drinnen sind.',
+        de: 'Ich habe dir den Code der Schlüsselbox als separate sichere Nachricht geschickt. Sag mir bitte Bescheid, sobald du drinnen bist.',
       },
     },
   ],

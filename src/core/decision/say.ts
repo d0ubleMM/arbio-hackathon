@@ -1,6 +1,6 @@
 import type { AgentMessageKind, AgentMessageSent, NewEvent } from '@core/contracts'
 import type { CaseView } from './case-view'
-import { agentHasWritten, emit, guestMessageCount } from './case-view'
+import { agentHasWritten, emit, guestFacesIt, guestMessageCount } from './case-view'
 import { GUEST_TEXT, say } from './messages'
 
 /**
@@ -10,7 +10,10 @@ import { GUEST_TEXT, say } from './messages'
 function opening(view: CaseView): string | undefined {
   if (agentHasWritten(view.case)) return undefined
   if (view.case.source === 'import' && guestMessageCount(view.case) > 0) return say(GUEST_TEXT.importIntro, view.case.language)
-  if (view.case.source === 'proactive' && guestMessageCount(view.case) === 0) return say(GUEST_TEXT.proactiveIntro, view.case.language)
+  // A guest standing at a door that does not open needs the way in, not a greeting.
+  if (view.case.source === 'proactive' && guestMessageCount(view.case) === 0 && !guestFacesIt(view.case)) {
+    return say(GUEST_TEXT.proactiveIntro, view.case.language)
+  }
   return undefined
 }
 

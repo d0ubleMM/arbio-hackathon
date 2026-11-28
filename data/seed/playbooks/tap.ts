@@ -117,7 +117,7 @@ export const tapPlaybook: Playbook = {
       when: allOf(isOneOf(SYMPTOM, ['drips', 'does_not_close']), not(isOneOf(LOCATION, SHOWER_OR_BATH)), not(confirmed(DRIPS_AFTER_CLOSING))),
       instruction: {
         en: 'Please close the tap all the way: move the handle to the off position, firmly but without force. Then watch the spout for ten seconds.',
-        de: 'Bitte drehen Sie den Wasserhahn ganz zu: den Hebel oder Griff bis zum Anschlag in die Aus-Stellung, fest, aber ohne Gewalt. Beobachten Sie danach zehn Sekunden lang den Auslauf.',
+        de: 'Dreh bitte den Wasserhahn ganz zu: den Hebel oder Griff bis zum Anschlag in die Aus-Stellung, fest, aber ohne Gewalt. Beobachte danach zehn Sekunden lang den Auslauf.',
       },
       requiresAttributes: [],
       successCheck: {
@@ -132,8 +132,8 @@ export const tapPlaybook: Playbook = {
       id: 'wait_for_shower_to_drain',
       when: allOf(is(SYMPTOM, 'drips'), isOneOf(LOCATION, SHOWER_OR_BATH), not(confirmed(DRIPS_AFTER_CLOSING))),
       instruction: {
-        en: 'Please close the shower or bath mixer all the way. A little water stays in the shower head and hose and can drip for a few minutes while they empty – that is normal. Please look again in about ten minutes.',
-        de: 'Bitte drehen Sie die Armatur an Dusche oder Badewanne ganz zu. Im Duschkopf und im Schlauch steht noch etwas Wasser, das einige Minuten nachtropfen kann – das ist normal. Schauen Sie bitte in etwa zehn Minuten noch einmal nach.',
+        en: 'Please close the shower or bath mixer all the way. A little water stays in the shower head and hose and can drip for a few minutes while they empty: that is normal. Please look again in about ten minutes.',
+        de: 'Dreh bitte die Armatur an Dusche oder Badewanne ganz zu. Im Duschkopf und im Schlauch steht noch etwas Wasser, das einige Minuten nachtropfen kann: das ist normal. Schau bitte in etwa zehn Minuten noch einmal nach.',
       },
       requiresAttributes: [],
       successCheck: {
@@ -151,7 +151,7 @@ export const tapPlaybook: Playbook = {
       when: allOf(runsAndCannotBeClosed, isOneOf(LOCATION, BASIN_TAPS)),
       instruction: {
         en: 'Let us stop the water for now. Under the basin there are one or two small valves on the pipes coming out of the wall. Please turn each of them clockwise until it stops. This shuts off only this tap; everything else in the apartment keeps working.',
-        de: 'Stoppen wir das Wasser erst einmal. Unter dem Becken sitzen an den Leitungen aus der Wand ein oder zwei kleine Ventile. Bitte drehen Sie jedes im Uhrzeigersinn bis zum Anschlag zu. Das sperrt nur diesen Wasserhahn ab, alles andere in der Wohnung funktioniert weiter.',
+        de: 'Stoppen wir das Wasser erst einmal. Unter dem Becken sitzen an den Leitungen aus der Wand ein oder zwei kleine Ventile. Dreh bitte jedes im Uhrzeigersinn bis zum Anschlag zu. Das sperrt nur diesen Wasserhahn ab, alles andere in der Wohnung funktioniert weiter.',
       },
       requiresAttributes: [],
       successCheck: { en: 'No more water comes out of the tap.', de: 'Aus dem Wasserhahn kommt kein Wasser mehr.' },
@@ -201,8 +201,8 @@ export const tapPlaybook: Playbook = {
       skill: 'plumbing',
       scopeLevel: 'unit',
       title: {
-        en: 'Bathroom basin tap drips or leaks – repair (cartridge, seals, hoses)',
-        de: 'Waschtischarmatur im Bad tropft oder ist undicht – instand setzen (Kartusche, Dichtungen, Schläuche)',
+        en: 'Bathroom basin tap drips or leaks: repair (cartridge, seals, hoses)',
+        de: 'Waschtischarmatur im Bad tropft oder ist undicht: instand setzen (Kartusche, Dichtungen, Schläuche)',
       },
       guestLabel: { en: 'We send a plumber for the bathroom tap', de: 'Wir schicken einen Installateur für den Wasserhahn im Bad' },
       priority: 'normal',
@@ -222,8 +222,8 @@ export const tapPlaybook: Playbook = {
       skill: 'plumbing',
       scopeLevel: 'unit',
       title: {
-        en: 'Kitchen tap drips or leaks – repair (cartridge, seals, hoses)',
-        de: 'Küchenarmatur tropft oder ist undicht – instand setzen (Kartusche, Dichtungen, Schläuche)',
+        en: 'Kitchen tap drips or leaks: repair (cartridge, seals, hoses)',
+        de: 'Küchenarmatur tropft oder ist undicht: instand setzen (Kartusche, Dichtungen, Schläuche)',
       },
       guestLabel: { en: 'We send a plumber for the kitchen tap', de: 'Wir schicken einen Installateur für den Wasserhahn in der Küche' },
       priority: 'normal',
@@ -242,8 +242,8 @@ export const tapPlaybook: Playbook = {
       skill: 'plumbing',
       scopeLevel: 'unit',
       title: {
-        en: 'Shower or bath mixer drips or leaks – repair (cartridge, hose, seals)',
-        de: 'Armatur an Dusche oder Wanne tropft oder ist undicht – instand setzen (Kartusche, Schlauch, Dichtungen)',
+        en: 'Shower or bath mixer drips or leaks: repair (cartridge, hose, seals)',
+        de: 'Armatur an Dusche oder Wanne tropft oder ist undicht: instand setzen (Kartusche, Schlauch, Dichtungen)',
       },
       guestLabel: { en: 'We send a plumber for the shower', de: 'Wir schicken einen Installateur für die Dusche' },
       priority: 'normal',
@@ -266,8 +266,8 @@ export const tapPlaybook: Playbook = {
       skill: 'plumbing',
       scopeLevel: 'unit',
       title: {
-        en: 'Tap or water connection drips or leaks – check and repair',
-        de: 'Wasserhahn oder Wasseranschluss tropft oder ist undicht – prüfen und instand setzen',
+        en: 'Tap or water connection drips or leaks: check and repair',
+        de: 'Wasserhahn oder Wasseranschluss tropft oder ist undicht: prüfen und instand setzen',
       },
       guestLabel: { en: 'We send a plumber for the tap', de: 'Wir schicken einen Installateur für den Wasserhahn' },
       priority: 'normal',
@@ -285,8 +285,8 @@ export const tapPlaybook: Playbook = {
       skill: 'plumbing',
       scopeLevel: 'unit',
       title: {
-        en: 'Tap cannot be turned off, water keeps running – stop and repair',
-        de: 'Wasserhahn lässt sich nicht schließen, Wasser läuft – abstellen und instand setzen',
+        en: 'Tap cannot be turned off, water keeps running: stop and repair',
+        de: 'Wasserhahn lässt sich nicht schließen, Wasser läuft: abstellen und instand setzen',
       },
       guestLabel: {
         en: 'We send a plumber as a priority for the tap that will not turn off',
@@ -309,12 +309,12 @@ export const tapPlaybook: Playbook = {
       skill: 'plumbing',
       scopeLevel: 'unit',
       title: {
-        en: 'Tap dripped until it was closed firmly – check cartridge and seals at the next changeover',
-        de: 'Wasserhahn tropfte, bis er fest zugedreht wurde – Kartusche und Dichtungen beim nächsten Wechsel prüfen',
+        en: 'Tap dripped until it was closed firmly: check cartridge and seals at the next changeover',
+        de: 'Wasserhahn tropfte, bis er fest zugedreht wurde: Kartusche und Dichtungen beim nächsten Wechsel prüfen',
       },
       guestLabel: {
-        en: 'We have the tap checked – nothing more for you to do',
-        de: 'Wir lassen den Wasserhahn überprüfen – für Sie ist nichts weiter zu tun',
+        en: 'We have the tap checked: nothing more for you to do',
+        de: 'Wir lassen den Wasserhahn überprüfen: für dich ist nichts weiter zu tun',
       },
       priority: 'low',
       due: { kind: 'before_next_checkin', bufferHours: 4 },

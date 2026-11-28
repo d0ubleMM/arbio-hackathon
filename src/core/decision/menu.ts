@@ -14,7 +14,7 @@ import type {
 } from '@core/contracts'
 import type { CaseView } from './case-view'
 import { guestMessageCount, guestUnaware, isAgentsTurn, ticketsOf, unitScope, viewOf } from './case-view'
-import { effectiveFacts, knownValue } from './facts'
+import { attributeAbsent, effectiveFacts, knownValue } from './facts'
 import { planBasis, planIsCurrent } from './plan-basis'
 import { selfHelpAttempts, stepAttributes } from './selfhelp'
 import { describe } from './describe'
@@ -41,8 +41,13 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   moves.push(...planMoves(view, playbook, facts))
   moves.push(...resolutionMoves(view))
   moves.push(...compensationMoves(view, playbook, facts))
-  moves.push(...humanOfferMoves(view))
+  // The offer of a person is a choice next to the others, never the whole answer: a guest who only reports
+  // a delayed flight while we wait for the back office must not get "Would you like to talk to a person?"
+  // as the reply because nothing else was on the menu. So waiting stays on it next to the offer.
+  // Waiting goes first: the entry listed first draws a model that is unsure, and what is under way is the
+  // honest answer to a guest who only gives an update.
   if (moves.length === 0) moves.push(...waitMoves(view))
+  moves.push(...humanOfferMoves(view))
   const menu = quietIfUnaware(view, playbook, facts, moves)
   return [...menu, ...tail()].map(action => entry(view, action))
 }
@@ -55,11 +60,13 @@ function entry(view: CaseView, action: AgentAction): AllowedAction {
   }
 }
 
-function tail(): AgentAction[] {
-  return [
-    { type: 'ask_backoffice', kind: 'other' },
-    { type: 'handover', reason: 'low_confidence' },
-  ]
+/**
+ * The way out that is always on the menu: ask the back office. A handover for low confidence is not: it is
+ * the engine's fallback (step.ts) when the model's choice is too uncertain, never an entry the model can
+ * pick. A menu with "hand it to a person" on it pulls an uncertain model towards that entry every time.
+ */
+export function tail(): AgentAction[] {
+  return [{ type: 'ask_backoffice', kind: 'other' }]
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -128,7 +135,18 @@ function timesAsked(c: CaseState, factKey: string): number {
   return c.transcript.filter(item => item.from === 'agent' && item.historical !== true && item.relatesTo?.factKey === factKey).length
 }
 
+/**
+ * A guest who has not arrived yet cannot tell us what the heating or the door is doing: a proactive case about
+ * the flat (S02: Daniel arrives tonight into the front building's heating outage) asks them nothing about it.
+ */
+function notArrivedYet(view: CaseView): boolean {
+  const reservation = view.reservation
+  // "upcoming" until the stay is marked arrived: a late arrival is not in the flat at the booked check-in time.
+  return view.case.source === 'proactive' && reservation?.status === 'upcoming'
+}
+
 function askForFacts(view: CaseView, playbook: Playbook, facts: FactSet, stage: 'self_help' | 'plan', already: AgentAction[]): AgentAction[] {
+  if (notArrivedYet(view)) return []
   const listed = new Set(already.flatMap(action => (action.type === 'ask_guest' ? [action.factKey] : [])))
   return view.deps.playbook
     .missingFacts(playbook, facts, stage)
@@ -146,7 +164,7 @@ function mediaRequests(c: CaseState): number {
 
 function mediaMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
   const media = playbook.media
-  if (media === undefined) return []
+  if (media === undefined || notArrivedYet(view)) return []
   const c = view.case
   const moves: AgentAction[] = []
   const hasGuestMedia = c.media.some(item => item.origin === 'guest' || item.origin === 'live_session')
@@ -184,6 +202,8 @@ function selfHelpMoves(view: CaseView, playbook: Playbook, facts: FactSet): Agen
   const asked = new Set<string>()
   for (const step of view.deps.playbook.applicableSelfHelp(playbook, facts, view.case.selfHelp)) {
     const { missing } = stepAttributes(view, step)
+    // The step needs equipment the flat does not have: it cannot apply, and nobody is asked where it is.
+    if (missing.some(key => attributeAbsent(view, key))) continue
     const first = missing[0]
     if (first === undefined) {
       moves.push({ type: 'instruct_guest', stepId: step.id })

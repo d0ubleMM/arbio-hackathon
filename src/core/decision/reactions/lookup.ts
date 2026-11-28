@@ -113,6 +113,7 @@ export const RESERVATION_FACTS: Readonly<Record<string, ReservationSource>> = {
   'access.lock_battery_low': { assertedBy: PROACTIVE },
   'access.lock_battery_percent': { assertedBy: PROACTIVE },
   'access.device_offline': { assertedBy: PROACTIVE },
+  'access.guest_at_door': { assertedBy: PROACTIVE },
   'access.code_changes_during_stay': { assertedBy: PROACTIVE },
   'access.no_backup_key': { assertedBy: PROACTIVE },
   'appliance.broken_item_needed': { assertedBy: PROACTIVE },

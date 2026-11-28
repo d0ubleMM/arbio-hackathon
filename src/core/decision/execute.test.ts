@@ -87,7 +87,7 @@ describe('guest moves', () => {
   it('a guest case gets no introduction and German guests get German', () => {
     const builder = new WorldBuilder().openCase({ ref: HOFGARTEN_7, language: 'de' }).guestSays('Hallo?', HOFGARTEN_7.reservationId).classify(null)
     expect(guestTexts(run(builder, { type: 'ask_guest', factKey: 'case.problem' }))).toEqual([
-      'Worum geht es? Bitte beschreiben Sie das Problem in ein, zwei Sätzen – ein Foto hilft auch.',
+      'Worum geht es? Beschreib das Problem bitte in ein, zwei Sätzen. Ein Foto hilft auch.',
     ])
   })
 

@@ -69,11 +69,22 @@ export function agentHasWritten(c: CaseState): boolean {
 }
 
 /**
+ * Facts that show the guest is running into the problem at this moment (S02: standing at the apartment door
+ * whose keypad cannot reach the lock). Such a guest is not "unaware": they are told at once what to do.
+ */
+const GUEST_FACES_IT: readonly string[] = ['access.guest_at_door']
+
+export function guestFacesIt(c: CaseState): boolean {
+  return GUEST_FACES_IT.some(key => Object.hasOwn(c.facts, key) && c.facts[key]?.value === true)
+}
+
+/**
  * A proactive case the guest knows nothing about yet: nothing may be said that alarms them. Once we have
  * written to the guest (a message or a plan card), they know, and from then on they are told until when.
  */
 export function guestUnaware(c: CaseState): boolean {
   if (c.source !== 'proactive' || guestMessageCount(c) > 0 || c.plan !== undefined) return false
+  if (guestFacesIt(c)) return false
   return !c.transcript.some(entry => (entry.from === 'agent' || entry.from === 'staff') && entry.historical !== true)
 }
 

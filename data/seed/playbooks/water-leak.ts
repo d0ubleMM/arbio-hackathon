@@ -65,7 +65,7 @@ export const waterLeakPlaybook: Playbook = {
     alwaysHuman: false,
     guestSafetyNote: {
       en: 'Please stay away from sockets, lamps and devices that are wet or near the water, and do not touch the fuse box if you would have to stand in water. If anyone is in danger, call 112 first.',
-      de: 'Bitte halten Sie Abstand zu Steckdosen, Lampen und Geräten, die nass sind oder nahe am Wasser liegen, und fassen Sie den Sicherungskasten nicht an, wenn Sie dafür im Wasser stehen müssten. Ist jemand in Gefahr, rufen Sie bitte zuerst 112 an.',
+      de: 'Halte bitte Abstand zu Steckdosen, Lampen und Geräten, die nass sind oder nahe am Wasser liegen, und fass den Sicherungskasten nicht an, wenn du dafür im Wasser stehen müsstest. Ist jemand in Gefahr, ruf bitte zuerst 112 an.',
     },
   },
 
@@ -140,7 +140,7 @@ export const waterLeakPlaybook: Playbook = {
       when: mayCloseMainValve,
       instruction: {
         en: 'Please close the main water valve now: {{unit.water.main_valve_location}}. Turn it clockwise until it stops (a lever: turn it across the pipe). Water in the whole apartment is then off until the plumber has been.',
-        de: 'Bitte schließen Sie jetzt den Hauptwasserhahn: {{unit.water.main_valve_location}}. Drehen Sie ihn im Uhrzeigersinn bis zum Anschlag (ein Hebel: quer zum Rohr stellen). Dann ist das Wasser in der ganzen Wohnung abgestellt, bis der Installateur da war.',
+        de: 'Schließ bitte jetzt den Hauptwasserhahn: {{unit.water.main_valve_location}}. Dreh ihn im Uhrzeigersinn bis zum Anschlag (ein Hebel: quer zum Rohr stellen). Dann ist das Wasser in der ganzen Wohnung abgestellt, bis der Installateur da war.',
       },
       requiresAttributes: ['water.main_valve_location'],
       successCheck: { en: 'No more water comes out.', de: 'Es kommt kein Wasser mehr nach.' },
@@ -154,7 +154,7 @@ export const waterLeakPlaybook: Playbook = {
       when: allOf(mayCloseMainValve, unknown(MAIN_VALVE)),
       instruction: {
         en: 'Please close the main water valve of the apartment now. It is usually under the kitchen sink, in the bathroom next to the water meter, or behind a small panel in the wall. Turn it clockwise until it stops (a lever: turn it across the pipe). If you cannot find it within a few minutes, tell me, and put towels and a bucket under the water.',
-        de: 'Bitte schließen Sie jetzt den Hauptwasserhahn der Wohnung. Er sitzt meist unter der Küchenspüle, im Bad neben der Wasseruhr oder hinter einer kleinen Klappe in der Wand. Drehen Sie ihn im Uhrzeigersinn bis zum Anschlag (ein Hebel: quer zum Rohr stellen). Wenn Sie ihn nicht innerhalb weniger Minuten finden, sagen Sie mir Bescheid und legen Sie Handtücher und einen Eimer unter das Wasser.',
+        de: 'Schließ bitte jetzt den Hauptwasserhahn der Wohnung. Er sitzt meist unter der Küchenspüle, im Bad neben der Wasseruhr oder hinter einer kleinen Klappe in der Wand. Dreh ihn im Uhrzeigersinn bis zum Anschlag (ein Hebel: quer zum Rohr stellen). Wenn du ihn nicht innerhalb weniger Minuten findest, sag mir Bescheid und leg Handtücher und einen Eimer unter das Wasser.',
       },
       requiresAttributes: [],
       successCheck: { en: 'No more water comes out.', de: 'Es kommt kein Wasser mehr nach.' },
@@ -167,7 +167,7 @@ export const waterLeakPlaybook: Playbook = {
       when: allOf(is(STILL_RUNNING, true), is(SOURCE, 'appliance'), not(is(NEAR_ELECTRICS, true))),
       instruction: {
         en: 'Please switch the machine off at its button and close the small water tap on the wall behind or next to it (turn it clockwise or across the pipe).',
-        de: 'Bitte schalten Sie das Gerät an seiner Taste aus und schließen Sie den kleinen Wasserhahn an der Wand dahinter oder daneben (im Uhrzeigersinn oder quer zum Rohr drehen).',
+        de: 'Schalte bitte das Gerät an seiner Taste aus und schließ den kleinen Wasserhahn an der Wand dahinter oder daneben (im Uhrzeigersinn oder quer zum Rohr drehen).',
       },
       requiresAttributes: [],
       successCheck: { en: 'No more water comes out of the machine.', de: 'Aus dem Gerät kommt kein Wasser mehr.' },
@@ -180,7 +180,7 @@ export const waterLeakPlaybook: Playbook = {
       when: allOf(is(STILL_RUNNING, true), is(SOURCE, 'toilet')),
       instruction: {
         en: 'Behind or next to the toilet there is a small valve on the pipe to the cistern. Please turn it clockwise until it stops. Do not flush again for now.',
-        de: 'Hinter oder neben der Toilette sitzt ein kleines Ventil an der Leitung zum Spülkasten. Bitte drehen Sie es im Uhrzeigersinn bis zum Anschlag zu. Bitte vorerst nicht mehr spülen.',
+        de: 'Hinter oder neben der Toilette sitzt ein kleines Ventil an der Leitung zum Spülkasten. Dreh bitte es im Uhrzeigersinn bis zum Anschlag zu. Bitte vorerst nicht mehr spülen.',
       },
       requiresAttributes: [],
       successCheck: { en: 'The cistern stops filling and no more water runs over.', de: 'Der Spülkasten füllt sich nicht mehr, und es läuft nichts mehr über.' },
@@ -194,7 +194,7 @@ export const waterLeakPlaybook: Playbook = {
       when: allOf(is(SOURCE, 'ceiling'), not(is(NEAR_ELECTRICS, true))),
       instruction: {
         en: 'Please put a bucket or a pot under the spot, lay towels around it and move your belongings and any devices away from the wet area. We are taking care of the cause above you.',
-        de: 'Bitte stellen Sie einen Eimer oder Topf unter die Stelle, legen Sie Handtücher darum und räumen Sie Ihre Sachen und Geräte aus dem nassen Bereich. Um die Ursache über Ihnen kümmern wir uns.',
+        de: 'Stell bitte einen Eimer oder Topf unter die Stelle, leg Handtücher darum und räum deine Sachen und Geräte aus dem nassen Bereich. Um die Ursache über dir kümmern wir uns.',
       },
       requiresAttributes: [],
       maxAttempts: 1,
@@ -227,8 +227,8 @@ export const waterLeakPlaybook: Playbook = {
       skill: 'plumbing',
       scopeLevel: 'unit',
       title: {
-        en: 'EMERGENCY: water leak inside the apartment – stop it and repair (main valve: see equipment; check whether the guest closed it)',
-        de: 'NOTFALL: Wasserschaden in der Wohnung – stoppen und instand setzen (Hauptwasserhahn: siehe Ausstattung; prüfen, ob der Gast ihn geschlossen hat)',
+        en: 'EMERGENCY: water leak inside the apartment: stop it and repair (main valve: see equipment; check whether the guest closed it)',
+        de: 'NOTFALL: Wasserschaden in der Wohnung: stoppen und instand setzen (Hauptwasserhahn: siehe Ausstattung; prüfen, ob der Gast ihn geschlossen hat)',
       },
       guestLabel: { en: 'We are sending a plumber right away', de: 'Wir schicken sofort einen Installateur' },
       priority: 'emergency',
@@ -243,8 +243,8 @@ export const waterLeakPlaybook: Playbook = {
       id: 'call_building_management_leak',
       when: allOf(leaking, fromAbove),
       what: {
-        en: 'EMERGENCY: water comes from above or several flats are affected – also ring the neighbours above via the building management',
-        de: 'NOTFALL: Wasser kommt von oben oder mehrere Wohnungen sind betroffen – über die Hausverwaltung auch die Nachbarn darüber erreichen',
+        en: 'EMERGENCY: water comes from above or several flats are affected: also ring the neighbours above via the building management',
+        de: 'NOTFALL: Wasser kommt von oben oder mehrere Wohnungen sind betroffen: über die Hausverwaltung auch die Nachbarn darüber erreichen',
       },
       guestLabel: { en: 'We are alerting the building management right away', de: 'Wir alarmieren sofort die Hausverwaltung' },
       priority: 'emergency',
@@ -258,10 +258,10 @@ export const waterLeakPlaybook: Playbook = {
       skill: 'on_call_lead',
       scopeLevel: 'unit',
       title: {
-        en: 'EMERGENCY: water near electrics – Property Management lead on duty calls the guest now and decides about switching off power and an emergency electrician',
-        de: 'NOTFALL: Wasser an der Elektrik – diensthabende Leitung Property Management ruft den Gast sofort an und entscheidet über Stromabschaltung und Elektro-Notdienst',
+        en: 'EMERGENCY: water near electrics: Property Management lead on duty calls the guest now and decides about switching off power and an emergency electrician',
+        de: 'NOTFALL: Wasser an der Elektrik: diensthabende Leitung Property Management ruft den Gast sofort an und entscheidet über Stromabschaltung und Elektro-Notdienst',
       },
-      guestLabel: { en: 'Someone from our team calls you right away', de: 'Jemand aus unserem Team ruft Sie sofort an' },
+      guestLabel: { en: 'Someone from our team calls you right away', de: 'Jemand aus unserem Team ruft dich sofort an' },
       priority: 'emergency',
       due: { kind: 'asap' },
       needsAccess: false,

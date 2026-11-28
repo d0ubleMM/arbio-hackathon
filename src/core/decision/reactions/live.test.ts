@@ -82,7 +82,7 @@ describe('liveBrief', () => {
     expect(brief.selfHelp).toEqual([
       {
         id: 'close_fully',
-        instruction: expect.stringMatching(/^Bitte drehen Sie den Wasserhahn ganz zu/),
+        instruction: expect.stringMatching(/^Dreh bitte den Wasserhahn ganz zu/),
         successCheck: 'Zehn Sekunden lang fällt kein Tropfen aus dem Auslauf.',
       },
     ])

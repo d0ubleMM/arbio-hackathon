@@ -144,7 +144,7 @@ export const hotWaterPlaybook: Playbook = {
       when: allOf(noHotWater, not(is(RAN_LONG_ENOUGH, true))),
       instruction: {
         en: 'Please open the hot water fully at the kitchen or bathroom tap and let it run for two minutes. In some buildings the pipes are long and it takes a while until warm water arrives.',
-        de: 'Bitte drehen Sie das warme Wasser am Wasserhahn in Küche oder Bad ganz auf und lassen Sie es zwei Minuten laufen. In manchen Häusern sind die Leitungen lang, und es dauert eine Weile, bis warmes Wasser ankommt.',
+        de: 'Dreh bitte das warme Wasser am Wasserhahn in Küche oder Bad ganz auf und lass es zwei Minuten laufen. In manchen Häusern sind die Leitungen lang, und es dauert eine Weile, bis warmes Wasser ankommt.',
       },
       requiresAttributes: [],
       successCheck: { en: 'After two minutes the water is clearly hot.', de: 'Nach zwei Minuten ist das Wasser deutlich warm.' },
@@ -157,7 +157,7 @@ export const hotWaterPlaybook: Playbook = {
       when: allOf(is(WHERE, 'one_fixture'), noHotWater),
       instruction: {
         en: 'Please turn the shower mixer all the way to the warm side. Many thermostatic mixers stop at 38 °C: to go further, press the small button on the handle while turning.',
-        de: 'Bitte drehen Sie die Duscharmatur ganz auf die warme Seite. Viele Thermostatarmaturen stoppen bei 38 °C: Um weiterzudrehen, drücken Sie beim Drehen den kleinen Knopf am Griff.',
+        de: 'Dreh bitte die Duscharmatur ganz auf die warme Seite. Viele Thermostatarmaturen stoppen bei 38 °C: Um weiterzudrehen, drück beim Drehen den kleinen Knopf am Griff.',
       },
       requiresAttributes: [],
       successCheck: { en: 'The shower gets hot.', de: 'Die Dusche wird warm.' },
@@ -182,7 +182,7 @@ export const hotWaterPlaybook: Playbook = {
       when: allOf(is(STATUS, 'runs_out'), ownSystem),
       instruction: {
         en: 'The apartment has its own water heater with a limited tank. After a long shower or several showers in a row it needs about two to three hours to heat up again. Please try again in about three hours and tell me if the water is still cold then.',
-        de: 'Die Wohnung hat einen eigenen Warmwasserspeicher mit begrenztem Inhalt. Nach einer langen Dusche oder mehreren Duschen hintereinander braucht er etwa zwei bis drei Stunden, um wieder aufzuheizen. Bitte versuchen Sie es in etwa drei Stunden noch einmal und sagen Sie mir, ob das Wasser dann noch kalt ist.',
+        de: 'Die Wohnung hat einen eigenen Warmwasserspeicher mit begrenztem Inhalt. Nach einer langen Dusche oder mehreren Duschen hintereinander braucht er etwa zwei bis drei Stunden, um wieder aufzuheizen. Versuch es bitte in etwa drei Stunden noch einmal und sag mir, ob das Wasser dann noch kalt ist.',
       },
       requiresAttributes: [],
       successCheck: { en: 'Three hours later the water is hot again.', de: 'Drei Stunden später ist das Wasser wieder warm.' },
@@ -212,8 +212,8 @@ export const hotWaterPlaybook: Playbook = {
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'No hot water in the apartment – check and repair the boiler or water heater of the flat',
-        de: 'Kein Warmwasser in der Wohnung – Therme bzw. Warmwasserbereiter der Wohnung prüfen und instand setzen',
+        en: 'No hot water in the apartment: check and repair the boiler or water heater of the flat',
+        de: 'Kein Warmwasser in der Wohnung: Therme bzw. Warmwasserbereiter der Wohnung prüfen und instand setzen',
       },
       guestLabel: { en: 'We send a technician for the hot water', de: 'Wir schicken einen Techniker für das Warmwasser' },
       priority: 'high',
@@ -236,8 +236,8 @@ export const hotWaterPlaybook: Playbook = {
       skill: 'plumbing',
       scopeLevel: 'unit',
       title: {
-        en: 'Only one fixture gets no hot water – check the mixer cartridge and its non-return valves',
-        de: 'Nur eine Entnahmestelle wird nicht warm – Kartusche und Rückflussverhinderer der Armatur prüfen',
+        en: 'Only one fixture gets no hot water: check the mixer cartridge and its non-return valves',
+        de: 'Nur eine Entnahmestelle wird nicht warm: Kartusche und Rückflussverhinderer der Armatur prüfen',
       },
       guestLabel: { en: 'We send a plumber for the shower', de: 'Wir schicken einen Installateur für die Dusche' },
       priority: 'normal',
@@ -256,8 +256,8 @@ export const hotWaterPlaybook: Playbook = {
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'No hot water in the apartment – find the cause on site (who runs the hot water is not on record; add it to the unit data)',
-        de: 'Kein Warmwasser in der Wohnung – Ursache vor Ort klären (wer das Warmwasser betreibt, ist nicht hinterlegt; in den Wohnungsdaten ergänzen)',
+        en: 'No hot water in the apartment: find the cause on site (who runs the hot water is not on record; add it to the unit data)',
+        de: 'Kein Warmwasser in der Wohnung: Ursache vor Ort klären (wer das Warmwasser betreibt, ist nicht hinterlegt; in den Wohnungsdaten ergänzen)',
       },
       guestLabel: { en: 'We send a technician for the hot water', de: 'Wir schicken einen Techniker für das Warmwasser' },
       priority: 'high',

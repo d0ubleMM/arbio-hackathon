@@ -10,51 +10,51 @@ export const MESSAGES = {
   // Handover (holding messages always say until when)
   handoverRequested: {
     en: 'Of course. A colleague from our team is taking over your request and will reply here {{by}}.',
-    de: 'Sehr gern. Eine Kollegin oder ein Kollege aus unserem Team übernimmt Ihr Anliegen und antwortet Ihnen hier {{by}}.',
+    de: 'Sehr gern. Eine Kollegin oder ein Kollege aus unserem Team übernimmt dein Anliegen und antwortet dir hier {{by}}.',
   },
   handoverDistress: {
     en: 'I am sorry this is so stressful. A colleague from our team is taking over personally and will reply here {{by}}.',
-    de: 'Es tut mir leid, dass das so belastend ist. Eine Kollegin oder ein Kollege aus unserem Team kümmert sich jetzt persönlich darum und antwortet Ihnen hier {{by}}.',
+    de: 'Es tut mir leid, dass das so belastend ist. Eine Kollegin oder ein Kollege aus unserem Team kümmert sich jetzt persönlich darum und antwortet dir hier {{by}}.',
   },
   handoverRepeat: {
     en: 'I am sorry this is taking so long. A colleague from our team is taking over personally and will reply here {{by}}.',
-    de: 'Es tut mir leid, dass es so lange dauert. Eine Kollegin oder ein Kollege aus unserem Team kümmert sich jetzt persönlich darum und antwortet Ihnen hier {{by}}.',
+    de: 'Es tut mir leid, dass es so lange dauert. Eine Kollegin oder ein Kollege aus unserem Team kümmert sich jetzt persönlich darum und antwortet dir hier {{by}}.',
   },
   handoverReview: {
     en: 'Thank you. A colleague from our team will look at your request personally and reply here {{by}}.',
-    de: 'Vielen Dank. Eine Kollegin oder ein Kollege aus unserem Team sieht sich Ihr Anliegen persönlich an und antwortet Ihnen hier {{by}}.',
+    de: 'Vielen Dank. Eine Kollegin oder ein Kollege aus unserem Team sieht sich dein Anliegen persönlich an und antwortet dir hier {{by}}.',
   },
 
   // Plan
   correctionAck: {
     en: 'Thank you for the correction. I will adjust the plan and show it to you again in a moment.',
-    de: 'Danke für die Korrektur. Ich passe den Plan an und zeige ihn Ihnen gleich noch einmal.',
+    de: 'Danke für die Korrektur. Ich passe den Plan an und zeige ihn dir gleich noch einmal.',
   },
   verificationSent: {
     en: 'To protect your apartment, please confirm this step with the code I have just sent to the phone number of your booking.',
-    de: 'Zum Schutz Ihrer Wohnung bestätigen Sie diesen Schritt bitte mit dem Code, den ich gerade an die Telefonnummer Ihrer Buchung geschickt habe.',
+    de: 'Zum Schutz deiner Wohnung bestätige diesen Schritt bitte mit dem Code, den ich gerade an die Telefonnummer deiner Buchung geschickt habe.',
   },
 
   // Verification
   verificationFailed: {
     en: 'I could not confirm the code, so I cannot continue with this step here. A colleague from our team can help you personally. Would you like that?',
-    de: 'Ich konnte den Code nicht bestätigen und kann diesen Schritt deshalb hier nicht fortsetzen. Eine Kollegin oder ein Kollege aus unserem Team kann Ihnen persönlich helfen. Möchten Sie das?',
+    de: 'Ich konnte den Code nicht bestätigen und kann diesen Schritt deshalb hier nicht fortsetzen. Eine Kollegin oder ein Kollege aus unserem Team kann dir persönlich helfen. Möchtest du das?',
   },
   entryVerificationFailed: {
     en: 'I could not confirm the code, so nobody will enter the apartment while you are away. We can come while you are at home, or a colleague from our team can help you personally. Would you like that?',
-    de: 'Ich konnte den Code nicht bestätigen, deshalb betritt niemand die Wohnung, während Sie nicht da sind. Wir können kommen, wenn Sie zu Hause sind, oder eine Kollegin oder ein Kollege aus unserem Team hilft Ihnen persönlich. Möchten Sie das?',
+    de: 'Ich konnte den Code nicht bestätigen, deshalb betritt niemand die Wohnung, während du nicht da bist. Wir können kommen, wenn du zu Hause bist, oder eine Kollegin oder ein Kollege aus unserem Team hilft dir persönlich. Möchtest du das?',
   },
 
   // Resolution
   stillNotWorking: {
     en: 'I am sorry that it still does not work. Thank you for telling me. I am arranging the next step right away.',
-    de: 'Es tut mir leid, dass es immer noch nicht funktioniert. Danke, dass Sie mir Bescheid geben. Ich kümmere mich sofort um den nächsten Schritt.',
+    de: 'Es tut mir leid, dass es immer noch nicht funktioniert. Danke, dass du mir Bescheid gibst. Ich kümmere mich sofort um den nächsten Schritt.',
   },
 
   // Tickets ({{label}} is a full sentence of the playbook, e.g. "We send a plumber for the bathroom tap")
   visitScheduled: {
     en: '{{label}}. Someone will come {{when}}. If that time does not suit you, just tell me.',
-    de: '{{label}}. Jemand kommt {{when}}. Wenn die Zeit für Sie nicht passt, sagen Sie mir einfach Bescheid.',
+    de: '{{label}}. Jemand kommt {{when}}. Wenn die Zeit für dich nicht passt, sag mir einfach Bescheid.',
   },
   workScheduled: {
     en: '{{label}}. This is scheduled {{when}}.',
@@ -66,7 +66,7 @@ export const MESSAGES = {
   },
   partNeededOpen: {
     en: '{{label}}. The visit showed that a part is needed. I will tell you the time of the next visit {{by}} at the latest.',
-    de: '{{label}}. Beim Besuch hat sich gezeigt, dass ein Ersatzteil nötig ist. Den Termin für den nächsten Besuch sage ich Ihnen spätestens {{by}}.',
+    de: '{{label}}. Beim Besuch hat sich gezeigt, dass ein Ersatzteil nötig ist. Den Termin für den nächsten Besuch sage ich dir spätestens {{by}}.',
   },
   partialWindow: {
     en: '{{label}}. Part of the work is done and a second visit is needed: {{when}}.',
@@ -74,15 +74,15 @@ export const MESSAGES = {
   },
   partialOpen: {
     en: '{{label}}. Part of the work is done and a second visit is needed. I will tell you its time {{by}} at the latest.',
-    de: '{{label}}. Ein Teil der Arbeit ist erledigt, ein zweiter Besuch ist nötig. Den Termin sage ich Ihnen spätestens {{by}}.',
+    de: '{{label}}. Ein Teil der Arbeit ist erledigt, ein zweiter Besuch ist nötig. Den Termin sage ich dir spätestens {{by}}.',
   },
   noAccessWindow: {
     en: '{{label}}. Unfortunately nobody could get into the apartment. The new visit is {{when}}. Please tell me if you will not be at home then.',
-    de: '{{label}}. Leider konnte niemand in die Wohnung. Der neue Besuch ist {{when}}. Bitte sagen Sie mir Bescheid, falls Sie dann nicht zu Hause sind.',
+    de: '{{label}}. Leider konnte niemand in die Wohnung. Der neue Besuch ist {{when}}. Sag mir bitte Bescheid, falls du dann nicht zu Hause bist.',
   },
   noAccessOpen: {
     en: '{{label}}. Unfortunately nobody could get into the apartment. We are arranging a new time and I will tell you {{by}} at the latest.',
-    de: '{{label}}. Leider konnte niemand in die Wohnung. Wir vereinbaren einen neuen Termin, den ich Ihnen spätestens {{by}} sage.',
+    de: '{{label}}. Leider konnte niemand in die Wohnung. Wir vereinbaren einen neuen Termin, den ich dir spätestens {{by}} sage.',
   },
   // {{together}} is mergedTogether; it also marks a case that was already told about the merge.
   mergedTogether: {
@@ -99,34 +99,34 @@ export const MESSAGES = {
   },
   dispatchFailed: {
     en: '{{label}}. We could not confirm anyone yet, so we are arranging someone else. I will tell you {{by}} at the latest when someone can come.',
-    de: '{{label}}. Wir konnten noch niemanden fest zusagen lassen und organisieren deshalb jemand anderen. Spätestens {{by}} sage ich Ihnen, wann jemand kommen kann.',
+    de: '{{label}}. Wir konnten noch niemanden fest zusagen lassen und organisieren deshalb jemand anderen. Spätestens {{by}} sage ich dir, wann jemand kommen kann.',
   },
   ticketFallbackLabel: {
     en: 'About your request',
-    de: 'Zu Ihrem Anliegen',
+    de: 'Zu deinem Anliegen',
   },
 
   // Back office
   staffAnswered: {
     en: 'Thank you for waiting. I have the answer from our team and will continue with your request now.',
-    de: 'Danke fürs Warten. Ich habe die Antwort aus unserem Team und mache jetzt mit Ihrem Anliegen weiter.',
+    de: 'Danke fürs Warten. Ich habe die Antwort aus unserem Team und mache jetzt mit deinem Anliegen weiter.',
   },
   compensationOffer: {
     en: 'We are sorry for the trouble. We would like to offer you {{amount}} as a {{kind}}. Would you like to accept it?',
-    de: 'Es tut uns leid für die Umstände. Wir möchten Ihnen {{amount}} als {{kind}} anbieten. Möchten Sie das annehmen?',
+    de: 'Es tut uns leid für die Umstände. Wir möchten dir {{amount}} als {{kind}} anbieten. Möchtest du das annehmen?',
   },
   kindRefund: { en: 'refund', de: 'Erstattung' },
   kindDiscount: { en: 'discount', de: 'Rabatt' },
   kindVoucher: { en: 'voucher', de: 'Gutschein' },
   actionDeclined: {
     en: 'I am sorry, that is not possible this time. If you have any questions, a colleague from our team is happy to help.',
-    de: 'Das ist dieses Mal leider nicht möglich, es tut mir leid. Bei Fragen hilft Ihnen gern eine Kollegin oder ein Kollege aus unserem Team.',
+    de: 'Das ist dieses Mal leider nicht möglich, es tut mir leid. Bei Fragen hilft dir gern eine Kollegin oder ein Kollege aus unserem Team.',
   },
 
   // System actions
   actionFailed: {
     en: 'That did not work automatically just now. A colleague from our team can take care of it personally. Would you like that?',
-    de: 'Das hat eben nicht automatisch geklappt. Eine Kollegin oder ein Kollege aus unserem Team kann sich persönlich darum kümmern. Möchten Sie das?',
+    de: 'Das hat eben nicht automatisch geklappt. Eine Kollegin oder ein Kollege aus unserem Team kann sich persönlich darum kümmern. Möchtest du das?',
   },
 } as const satisfies Record<string, LocalizedText>
 

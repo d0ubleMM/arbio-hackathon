@@ -255,6 +255,38 @@ describe('each rule detects and resolves on the real situations', () => {
     expect(resolvedKeys(h.scan())).toContain(`device_offline:${LOCK_STUDIO_11}:${DANIEL}:${LOCK_LAST_SEEN}`)
   })
 
+  it('S02 at 23:46: gate and house door opened with a code, then the keypad cannot reach the lock: the guest is at the apartment door', () => {
+    const GATE = 'sml-66f47d830895'
+    const HOUSE_DOOR = 'sml-32265bcdf9fd'
+    const h = harness()
+    h.react(h.scan())
+    const battery = h.caseOf(KEYS.battery)
+    expect(battery?.facts['access.guest_at_door']).toBeUndefined()
+    h.setTime('2026-11-28T22:41:00.000Z')
+    h.append([{ type: 'device.event_received', deviceId: GATE, kind: 'unlocked', reservationId: asId(DANIEL), text: "Courtyard gate opened with Daniel's personal code." }])
+    h.setTime('2026-11-28T22:44:00.000Z')
+    h.append([{ type: 'device.event_received', deviceId: HOUSE_DOOR, kind: 'unlocked', reservationId: asId(DANIEL), text: "Front building door opened with Daniel's personal code." }])
+    h.setTime('2026-11-28T22:46:00.000Z')
+    h.append([{ type: 'device.event_received', deviceId: LOCK_STUDIO_11, kind: 'unreachable', unitId: asId(STUDIO_11), text: 'Keypad Lindenhof 11: code entered, lock not reachable.' }])
+    h.react(h.scan())
+    const facts = h.caseOf(KEYS.battery)?.facts ?? {}
+    expect(facts['access.device_offline']?.value).toBe(true)
+    expect(facts['access.guest_at_door']?.value).toBe(true)
+    expect(facts['access.layer']?.value).toBe('apartment_door')
+    expect(facts['access.status']?.value).toBe('code_not_working')
+  })
+
+  it('S02: the lock unreachable with nobody walking in (no door opened in the last 15 minutes) is not a guest at the door', () => {
+    const h = harness()
+    h.react(h.scan())
+    h.setTime('2026-11-28T22:46:00.000Z')
+    h.append([{ type: 'device.event_received', deviceId: LOCK_STUDIO_11, kind: 'unreachable', unitId: asId(STUDIO_11), text: 'Lock not reachable.' }])
+    h.react(h.scan())
+    const facts = h.caseOf(KEYS.battery)?.facts ?? {}
+    expect(facts['access.device_offline']?.value).toBe(true)
+    expect(facts['access.guest_at_door']).toBeUndefined()
+  })
+
   it('S02: repeated "not reachable" reports are one issue; the lock failing again the next day is a new one', () => {
     const offline = (h: Harness): string[] => keysOf(h.scan()).filter((key) => key.startsWith('device_offline'))
     const h = harness()
@@ -603,13 +635,18 @@ describe('react turns an issue into a case whose playbook derives the work', () 
     expect(workFor(h, key)).toEqual(['clean_before_next_arrival'])
   })
 
-  it('S04, S02: Daniel gets a heating case that tells him before he travels', () => {
+  it('S04, S02: Daniel gets a heating case that tells him before he travels and needs the same building work as Sarah', () => {
     const h = harness()
     h.append([openedCase({ caseId: 'case-sarah', reservationId: SARAH, unitId: BALCONY_21, buildingId: FRONT_BUILDING }), heatingTicket('case-sarah')])
     const key = `arrival_into_open_problem:${DANIEL}:heating:${FRONT_BUILDING}`
     h.react(issueEvent(h.scan(), key))
-    expect(h.caseOf(key)?.facts['heating.scope']?.value).toBe('building')
-    expect(workFor(h, key)).toEqual(['tell_arriving_guest_heating'])
+    const facts = h.caseOf(key)?.facts ?? {}
+    expect(facts['heating.scope']?.value).toBe('building')
+    // His flat is on the same central heating: cold and not restored, so the reconciler links his case to the
+    // building case (S04#4) instead of leaving it next to the lock-battery ticket of Studio 11.
+    expect(facts['heating.status']?.value).toBe('all_cold')
+    expect(facts['heating.restored']?.value).toBe(false)
+    expect(workFor(h, key)).toEqual(['call_building_management_heating', 'tell_arriving_guest_heating'])
   })
 
   it('S09: the stale entry becomes one knowledge question to Guest Communication, not a case', () => {

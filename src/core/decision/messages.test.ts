@@ -122,7 +122,13 @@ describe('guest texts in Arbio’s situations', () => {
             expect(text).not.toMatch(/€|EUR/)
             if (kind === 'holding') expect(text).toMatch(/\d+ (minutes|Minuten)|\d{2}:\d{2}/)
           }
-          if (language === 'de') expect(said.map(item => item.text).join(' ')).toMatch(/Sie|Ihnen/)
+          // German guests are addressed with "du", like the web client; no text uses a dash as punctuation.
+          const joined = said.map(item => item.text).join(' ')
+          if (language === 'de') {
+            expect(joined).toMatch(/\b(du|dir|dich|dein\w*)\b/)
+            expect(joined).not.toMatch(/\b(Ihnen|Ihre[nmrs]?|Möchten Sie|Können Sie)\b/)
+          }
+          expect(joined).not.toMatch(/[–—]| - /)
         })
       }
     }

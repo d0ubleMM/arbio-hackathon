@@ -72,8 +72,8 @@ export const itemRequestPlaybook: Playbook = {
       description:
         'The item the guest asks for. baby_cot: baby cot, travel cot, crib (lettino, Reisebett). high_chair: high chair (seggiolone, Hochstuhl). extra_bedding: extra pillows, blankets or bed linen. iron: iron and ironing board. household_item: anything else for the household (hair dryer, kettle, extra glasses).',
       source: 'guest',
-      askGuest: { en: 'Which item would you like to have?', de: 'Welchen Gegenstand möchten Sie gern haben?' },
-      summary: { en: 'You would like: {{value}}', de: 'Sie möchten: {{value}}' },
+      askGuest: { en: 'Which item would you like to have?', de: 'Welchen Gegenstand möchtest du gern haben?' },
+      summary: { en: 'You would like: {{value}}', de: 'Du möchtest: {{value}}' },
       optionLabels: {
         baby_cot: { en: 'a baby cot', de: 'ein Babybett' },
         high_chair: { en: 'a high chair', de: 'einen Hochstuhl' },
@@ -88,7 +88,7 @@ export const itemRequestPlaybook: Playbook = {
       type: 'boolean',
       description: 'true if the guest found the item where they were told to look; false if it is not there.',
       source: 'guest',
-      askGuest: { en: 'Did you find it there?', de: 'Haben Sie es dort gefunden?' },
+      askGuest: { en: 'Did you find it there?', de: 'Hast du es dort gefunden?' },
       summary: { en: 'Found in the apartment: {{value}}', de: 'In der Wohnung gefunden: {{value}}' },
       requiredFor: [],
     },
@@ -113,7 +113,7 @@ export const itemRequestPlaybook: Playbook = {
       when: allOf(is(ITEM, 'baby_cot'), inHouse),
       instruction: {
         en: 'There is a travel cot in your apartment: {{unit.equipment.travel_cot.location}}.',
-        de: 'In Ihrer Wohnung gibt es ein Reisebett: {{unit.equipment.travel_cot.location}}.',
+        de: 'In deiner Wohnung gibt es ein Reisebett: {{unit.equipment.travel_cot.location}}.',
       },
       requiresAttributes: ['equipment.travel_cot.location'],
       successCheck: { en: 'The guest has the travel cot.', de: 'Der Gast hat das Reisebett.' },
@@ -126,7 +126,7 @@ export const itemRequestPlaybook: Playbook = {
       when: allOf(is(ITEM, 'baby_cot'), inHouse),
       instruction: {
         en: 'There is a baby cot for your apartment: {{unit.equipment.baby_cot.location}}.',
-        de: 'Für Ihre Wohnung gibt es ein Babybett: {{unit.equipment.baby_cot.location}}.',
+        de: 'Für deine Wohnung gibt es ein Babybett: {{unit.equipment.baby_cot.location}}.',
       },
       requiresAttributes: ['equipment.baby_cot.location'],
       successCheck: { en: 'The guest has the baby cot.', de: 'Der Gast hat das Babybett.' },
@@ -139,7 +139,7 @@ export const itemRequestPlaybook: Playbook = {
       when: allOf(is(ITEM, 'high_chair'), inHouse),
       instruction: {
         en: 'There is a high chair in your apartment: {{unit.equipment.high_chair.location}}.',
-        de: 'In Ihrer Wohnung gibt es einen Hochstuhl: {{unit.equipment.high_chair.location}}.',
+        de: 'In deiner Wohnung gibt es einen Hochstuhl: {{unit.equipment.high_chair.location}}.',
       },
       requiresAttributes: ['equipment.high_chair.location'],
       successCheck: { en: 'The guest has the high chair.', de: 'Der Gast hat den Hochstuhl.' },
@@ -159,12 +159,12 @@ export const itemRequestPlaybook: Playbook = {
       skill: 'supplies',
       scopeLevel: 'reservation',
       title: {
-        en: 'Arriving guest asks for the item named in the case – check that the flat or the building has it (not every building has a storage room) and set it up at the departure cleaning before the arrival. Not available: tell Guest Communication today.',
-        de: 'Anreisender Gast wünscht den im Fall genannten Gegenstand – prüfen, ob Wohnung oder Haus ihn hat (nicht jedes Haus hat einen Abstellraum), und bei der Abreisereinigung vor der Anreise aufstellen. Nicht vorhanden: heute Guest Communication Bescheid geben.',
+        en: 'Arriving guest asks for the item named in the case: check that the flat or the building has it (not every building has a storage room) and set it up at the departure cleaning before the arrival. Not available: tell Guest Communication today.',
+        de: 'Anreisender Gast wünscht den im Fall genannten Gegenstand: prüfen, ob Wohnung oder Haus ihn hat (nicht jedes Haus hat einen Abstellraum), und bei der Abreisereinigung vor der Anreise aufstellen. Nicht vorhanden: heute Guest Communication Bescheid geben.',
       },
       guestLabel: {
         en: 'We check that it is ready in the apartment when you arrive',
-        de: 'Wir sorgen dafür, dass er bei Ihrer Ankunft in der Wohnung bereitsteht',
+        de: 'Wir sorgen dafür, dass er bei deiner Ankunft in der Wohnung bereitsteht',
       },
       priority: 'normal',
       due: { kind: 'before_next_checkin', bufferHours: 1 },
@@ -182,10 +182,10 @@ export const itemRequestPlaybook: Playbook = {
       skill: 'supplies',
       scopeLevel: 'reservation',
       title: {
-        en: 'Guest in the flat needs the item named in the case and it is not there – bring it (from the building storage or the partner’s stock) and set it up; announce the visit. Not available at all: tell Guest Communication today.',
-        de: 'Gast in der Wohnung braucht den im Fall genannten Gegenstand und er ist nicht da – bringen (aus dem Abstellraum des Hauses oder vom Lager des Partners) und aufstellen; Besuch ankündigen. Gar nicht vorhanden: heute Guest Communication Bescheid geben.',
+        en: 'Guest in the flat needs the item named in the case and it is not there: bring it (from the building storage or the partner’s stock) and set it up; announce the visit. Not available at all: tell Guest Communication today.',
+        de: 'Gast in der Wohnung braucht den im Fall genannten Gegenstand und er ist nicht da: bringen (aus dem Abstellraum des Hauses oder vom Lager des Partners) und aufstellen; Besuch ankündigen. Gar nicht vorhanden: heute Guest Communication Bescheid geben.',
       },
-      guestLabel: { en: 'Our cleaning team brings it to you', de: 'Unser Reinigungsteam bringt ihn Ihnen' },
+      guestLabel: { en: 'Our cleaning team brings it to you', de: 'Unser Reinigungsteam bringt ihn dir' },
       priority: 'normal',
       due: { kind: 'within_hours', hours: 8 },
       needsAccess: true,

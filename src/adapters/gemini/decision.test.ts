@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type { AllowedAction, CaseId, DecisionContext } from '@core/contracts'
-import { DECISION_INSTRUCTIONS, decisionRequest, decisionSchema, optionKeys, readApiDecision, readSchemaDecision } from './decision'
+import { DECISION_INSTRUCTIONS, decisionRequest, decisionSchema, marginConfidence, optionKeys, readApiDecision, readSchemaDecision } from './decision'
 import { createGeminiDecisionModel } from './index'
 import { TEST_API_KEY, TEST_CONFIG, answer, fakeApi, fakeDeps, hang, httpError, redacted, textsOf } from './testkit'
 import type { FakeApiScript } from './testkit'
@@ -179,7 +179,7 @@ describe('decision with the Decisions API', () => {
     expect([...keys].sort()).toEqual(keys)
   })
 
-  it('maps the chosen option to its menu index with its probability as confidence', async () => {
+  it('maps the chosen option to its menu index with its margin over the runner-up as confidence', async () => {
     const { api, model, result } = decideWith(
       {
         decisions: [
@@ -201,7 +201,7 @@ describe('decision with the Decisions API', () => {
     expect(model.ref).toEqual({ provider: 'gemini', model: 'gemini-decision-1' })
     expect(decision).toEqual({
       choice: 1,
-      confidence: 0.61,
+      confidence: 0.61 / (0.61 + 0.2),
       rationale: 'Decisions API chose menu entry 1. Probabilities by entry: 1: 0.61, 0: 0.20, 2: 0.10.',
     })
     expect(api.interactions).toHaveLength(0)
@@ -214,6 +214,23 @@ describe('decision with the Decisions API', () => {
     expect(() => readApiDecision({ other_question: { choice: 'a00_ask_guest' } }, MENU)).toThrow(expect.objectContaining({ kind: 'invalid_response' }))
     expect(() => readApiDecision(undefined, MENU)).toThrow(expect.objectContaining({ kind: 'invalid_response' }))
     expect(() => readApiDecision({ next_action: { choice: 'a00_ask_guest' } }, MENU)).toThrow(expect.objectContaining({ kind: 'invalid_response' }))
+  })
+
+  it('a clear first choice over five options is confident although its share is only 0.50; a near tie is not', () => {
+    const five: AllowedAction[] = [...MENU, { action: { type: 'propose_plan' }, description: 'Propose the plan.', acceptsFreeText: false }]
+    const clear = readApiDecision(
+      { next_action: { choice: 'a04_propose_plan', probabilities: { a00_ask_guest: 0.1, a01_instruct_guest: 0.1, a02_ask_backoffice: 0.2, a03_handover: 0.1, a04_propose_plan: 0.5 } } },
+      five,
+    )
+    expect(clear.choice).toBe(4)
+    expect(clear.confidence).toBeCloseTo(0.714, 3)
+    const tie = readApiDecision(
+      { next_action: { choice: 'a04_propose_plan', probabilities: { a00_ask_guest: 0.38, a01_instruct_guest: 0.1, a02_ask_backoffice: 0.06, a03_handover: 0.06, a04_propose_plan: 0.4 } } },
+      five,
+    )
+    expect(tie.confidence).toBeCloseTo(0.513, 3)
+    expect(marginConfidence(0.5, [])).toBe(1)
+    expect(marginConfidence(0, [0.3])).toBe(0)
   })
 
   it('clamps a probability outside 0..1', () => {
