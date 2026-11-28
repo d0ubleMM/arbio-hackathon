@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
+import { inspectClip } from './media'
 import { prepareRepairImport, repairImportDuration, repairImportMaxBytes, repairImportMaxSeconds, repairImportMime } from './repair-import'
 
 const available = ['ffmpeg', 'ffprobe'].every(binary => spawnSync(binary, ['-version'], {stdio: 'ignore'}).status === 0)
@@ -76,9 +77,11 @@ it.skipIf(!available)('keeps the camera and first microphone when cover art and 
     '-f', 'lavfi', '-i', 'color=c=red:s=128x64:r=6:d=3',
     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3',
     '-f', 'lavfi', '-i', 'sine=frequency=1200:duration=181',
-    '-i', cover, '-map', '3:v', '-map', '0:v', '-map', '1:a', '-map', '2:a',
+    '-i', cover, '-map', '3:v', '-map', '1:a', '-map', '0:v', '-map', '2:a',
     '-c:v:0', 'mjpeg', '-disposition:v:0', 'attached_pic', '-c:v:1', 'libx264', '-c:a', 'aac',
   ])
+  // MP4 moves attached artwork to the end; the source's camera is absolute stream 1, microphone stream 0.
+  expect(await inspectClip(source, 'video/mp4', signal, { maxSeconds: 180 })).toMatchObject({ videoStreamIndex: 1, audioStreamIndex: 0 })
   const { bytes, durationSeconds } = await prepareRepairImport(source, 'video/mp4', signal)
   expect(durationSeconds).toBeCloseTo(3, 0)
   const stored = join(dirs[0], 'camera-clean.mp4')

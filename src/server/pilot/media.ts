@@ -103,7 +103,7 @@ type ProbeResult = {
   packets?: { stream_index: number; pts_time?: string; duration_time?: string }[]
   format?: { duration?: string }
 }
-export async function clipDuration(
+export async function inspectClip(
   bytes: Buffer, mime: string, signal: AbortSignal,
   repairImport?: { maxSeconds: number },
 ) {
@@ -128,8 +128,9 @@ export async function clipDuration(
     if (video.length !== 1 || video[0].disposition?.attached_pic || !codecs.includes(video[0].codec_name) ||
         !pixels(video[0].width ?? 0, video[0].height ?? 0) || streams.some(s => !kinds.includes(s.codec_type)) ||
         streams.length > (repairImport ? 8 : 2) || !packets.some(p => p.stream_index === video[0].index)) throw new InvalidMedia(415)
-    // Match the importer's V:0 and a:0? mapping. Camera artwork, telemetry and alternate microphones are discarded.
-    const selected = repairImport ? [...video, ...streams.filter(s => s.codec_type === 'audio').slice(0, 1)] : streams
+    const audio = streams.find(s => s.codec_type === 'audio')
+    const selected = repairImport ? [...video, ...(audio ? [audio] : [])] : streams
+    if (selected.some(s => !Number.isInteger(s.index) || s.index < 0 || s.index >= streams.length)) throw new InvalidMedia(415)
     const included = new Set(selected.map(s => s.index))
     let first = Infinity, last = -Infinity
     for (const p of packets) {
@@ -151,12 +152,16 @@ export async function clipDuration(
     const duration = Math.max(declared, last - first)
     if (!Number.isFinite(duration) || duration <= 0) throw new InvalidMedia(415)
     if (duration > (repairImport?.maxSeconds ?? 30)) throw new InvalidMedia(repairImport ? 413 : 415)
-    return duration
+    return { durationSeconds: duration, videoStreamIndex: video[0].index, audioStreamIndex: audio?.index }
   } catch (error) {
     if (signal.aborted) throw new InvalidMedia(408)
     if (error instanceof InvalidMedia) throw error
     throw new InvalidMedia(415)
   }
+}
+
+export async function clipDuration(bytes: Buffer, mime: string, signal: AbortSignal, repairImport?: { maxSeconds: number }) {
+  return (await inspectClip(bytes, mime, signal, repairImport)).durationSeconds
 }
 
 export function rangeFor(header: string, size: number) {

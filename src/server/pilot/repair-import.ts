@@ -1,7 +1,7 @@
 import { createFfmpegRunner, mp4IndexAtEnd } from '../../adapters/gradium/ffmpeg'
 import { repairImportMaxBytes, repairImportMaxSeconds } from '../../shared/repair-import'
 import { createUploadValidator } from '../security/upload-validator'
-import { clipDuration, InvalidMedia } from './media'
+import { inspectClip, InvalidMedia } from './media'
 import { MediaPreparationError } from './media-sanitize'
 
 export { repairImportMaxBytes, repairImportMaxSeconds }
@@ -24,11 +24,11 @@ export function repairImportMime(bytes: Buffer, declaredMime: string): SourceMim
   return checked.mime
 }
 
-export async function repairImportDuration(bytes: Buffer, mime: string, signal: AbortSignal) {
+async function inspectRepairImport(bytes: Buffer, mime: string, signal: AbortSignal) {
   try {
     // Include a little codec framing headroom for, e.g., AAC priming on a three-minute recording.
-    const measured = await clipDuration(bytes, mime, signal, { maxSeconds: repairImportMaxSeconds + 0.1 })
-    return Math.min(measured, repairImportMaxSeconds)
+    const probe = await inspectClip(bytes, mime, signal, { maxSeconds: repairImportMaxSeconds + 0.1 })
+    return { ...probe, durationSeconds: Math.min(probe.durationSeconds, repairImportMaxSeconds) }
   } catch (error) {
     if (error instanceof InvalidMedia && (error.status === 408 || error.status === 413 || error.status === 503))
       throw new MediaPreparationError(error.status)
@@ -36,11 +36,15 @@ export async function repairImportDuration(bytes: Buffer, mime: string, signal: 
   }
 }
 
+export async function repairImportDuration(bytes: Buffer, mime: string, signal: AbortSignal) {
+  return (await inspectRepairImport(bytes, mime, signal)).durationSeconds
+}
+
 /** Preserve the whole visit clip in a bounded, streamable MP4. Decode only the first camera and microphone tracks. */
 export async function prepareRepairImport(bytes: Buffer, declaredMime: string, signal: AbortSignal) {
   if (signal.aborted) throw new MediaPreparationError(408)
   const source = repairImportMime(bytes, declaredMime)
-  const durationSeconds = await repairImportDuration(bytes, source, signal)
+  const { durationSeconds, videoStreamIndex, audioStreamIndex } = await inspectRepairImport(bytes, source, signal)
   const mov = source !== 'video/webm'
   const seek = mov && mp4IndexAtEnd(bytes)
   const audioBitrate = 64_000
@@ -51,7 +55,8 @@ export async function prepareRepairImport(bytes: Buffer, declaredMime: string, s
     '-f', mov ? 'mov' : 'matroska', '-max_pixels', String(maxPixels), '-threads', '2',
     ...(mov ? ['-enable_drefs', '0', '-use_absolute_path', '0'] : []),
     ...(seek ? ['-read_ahead_limit', String(bytes.length)] : []), '-i', seek ? 'cache:pipe:0' : 'pipe:0',
-    '-map', '0:V:0', '-map', '0:a:0?', '-map_metadata', '-1', '-map_metadata:s', '-1', '-map_chapters', '-1', '-sn', '-dn',
+    '-map', `0:${videoStreamIndex}`, ...(audioStreamIndex === undefined ? [] : ['-map', `0:${audioStreamIndex}`]),
+    '-map_metadata', '-1', '-map_metadata:s', '-1', '-map_chapters', '-1', '-sn', '-dn',
     '-filter_threads', '1', '-vf', "fps=15:eof_action=pass,scale=w='min(960,iw)':h='min(960,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,sidedata=mode=delete",
     '-c:v', 'libx264', '-threads:v', '2', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-crf', '23',
     // MP4 fragmentation with B-frames shifts the starting timestamp on every import.
