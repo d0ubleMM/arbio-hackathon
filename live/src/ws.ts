@@ -9,6 +9,7 @@ import type { IncomingMessage, Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer, type WebSocket, type RawData } from 'ws'
 import type { LiveClientMessage, LiveInspectionService, LiveSocket, Logger } from './types.ts'
+import { errorInfo } from './types.ts'
 
 export interface AttachOptions {
   path?: string
@@ -190,7 +191,7 @@ export function attachLiveWebSocket(server: Server, service: LiveInspectionServi
       clearInterval(ping)
       for (const h of closeHandlers) h()
     })
-    ws.on('error', (err) => log?.warn('websocket error', { error: err.message }))
+    ws.on('error', (err) => log?.warn('websocket error', { error: errorInfo(err) }))
   }
 
   return wss

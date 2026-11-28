@@ -410,3 +410,18 @@ test('capture: a failed archive start switches the indicator off again and logs 
   assert.equal(manager.status(sessionId)?.recording, false)
   assert.ok(logger.lines.some((l) => l.level === 'error' && l.msg === 'room recording did not start'))
 })
+
+test('room: the guest token lives as long as the session can run, not hours', async (t) => {
+  const room = new FakeRoom()
+  const ttls: number[] = []
+  const real = room.token.bind(room)
+  room.token = async (input) => {
+    ttls.push(input.ttlSeconds)
+    return real(input)
+  }
+  const { manager, sock } = await start({ room })
+  t.after(() => manager.close())
+  await sock.waitFor('room')
+  const max = drippingTapBrief('de').limits.maxSeconds
+  assert.ok(ttls[0]! <= max + 60 && ttls[0]! >= 60, `ttl ${ttls[0]} for a ${max} s session`)
+})

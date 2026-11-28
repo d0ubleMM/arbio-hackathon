@@ -1,6 +1,9 @@
 // WebSocket with hello-first protocol and automatic resume (same token) after a dropped connection.
 export class Connection {
-  constructor({ token, consent, onJson, onAudio, onStatus }) {
+  constructor({ token, consent, onJson, onAudio, onStatus, graceMs = 60_000 }) {
+    // The server keeps a dropped session this long; after that a resume cannot succeed any more.
+    this.graceMs = graceMs
+    this.lostAt = 0
     this.token = token
     this.consent = consent
     this.onJson = onJson
@@ -19,6 +22,7 @@ export class Connection {
     this.ws = ws
     ws.onopen = () => {
       this.attempt = 0
+      this.lostAt = 0
       this.sendJson({
         type: 'hello',
         sessionToken: this.token,
@@ -45,6 +49,12 @@ export class Connection {
       if (this.ws !== ws) return
       // 4401 invalid token, 4410 already ended: no point in retrying
       if (this.ended || e.code === 4401 || e.code === 4410) return this.onStatus('closed')
+      if (!this.lostAt) this.lostAt = Date.now()
+      if (Date.now() - this.lostAt > this.graceMs) {
+        // Give up: the page leaves the room and stops camera and microphone (app.js).
+        this.ended = true
+        return this.onStatus('gave_up')
+      }
       this.onStatus('reconnecting')
       const wait = Math.min(8000, 500 * 2 ** this.attempt++)
       setTimeout(() => !this.ended && this.open(), wait)

@@ -63,6 +63,7 @@ function isLocal(req: IncomingMessage): boolean {
 }
 const sha = (v: string) => createHash('sha256').update(v).digest()
 let passFailures = { windowStart: 0, count: 0 }
+let sessionWindow = { start: 0, count: 0 }
 /** 0 = allowed, otherwise the HTTP status to answer. */
 function devAccess(req: IncomingMessage): number {
   if (isLocal(req)) return 0
@@ -87,7 +88,7 @@ if (process.env.LIVE_ROOM === 'vonage') {
 const room = vonageRoom ?? fakeRoom
 const live = createLiveInspection({ sink, config, logger: log, ...(room ? { room } : {}) })
 // Everything under /live/: the guest page, MediaPipe, the hand model, the Vonage join helper (as in the main server).
-const assets = createLiveAssets({ vonageJoiner: !!vonageRoom, recordRoom: config.recordRoom, retentionDays: config.retentionDays, logger: log, ...(process.env.LIVE_HAND_MODEL_PATH ? { handModelFile: process.env.LIVE_HAND_MODEL_PATH, handModelUrl: null } : {}) })
+const assets = createLiveAssets({ dev: true, vonageJoiner: !!vonageRoom, recordRoom: config.recordRoom, retentionDays: config.retentionDays, logger: log, ...(process.env.LIVE_HAND_MODEL_PATH ? { handModelFile: process.env.LIVE_HAND_MODEL_PATH, handModelUrl: null } : {}) })
 
 const allowedOrigins = [
   `http://localhost:${port}`,
@@ -128,6 +129,12 @@ function send(res: ServerResponse, status: number, body: string | Buffer, type =
 async function handle(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://localhost')
   if (req.method === 'POST' && url.pathname === '/dev/session') {
+    // Sessions spend model, speech and room usage: through a tunnel only with the passcode, and never many.
+    const status = devAccess(req)
+    if (status) return send(res, status, status === 401 ? 'passcode' : 'forbidden')
+    const now = Date.now()
+    if (now - sessionWindow.start > 60_000) sessionWindow = { start: now, count: 0 }
+    if (++sessionWindow.count > 10) return send(res, 429, 'too many sessions, wait a minute')
     const lang = url.searchParams.get('lang') === 'en' ? 'en' : 'de'
     const scenario = url.searchParams.get('scenario') // s01 boiler F.28, s03 mould, s05 not clean, default dripping tap
     const s = await live.create(briefFor(scenario, lang))

@@ -220,3 +220,21 @@ export interface SessionEndInfo {
   sessionId: string
   reason: LiveEndReason
 }
+
+/** A provider failure that carries only what is safe to log: provider, HTTP status, provider error code. */
+export class ProviderError extends Error {
+  override readonly name = 'ProviderError'
+}
+
+/**
+ * What may go into a log line for an error: its name and code, or a ProviderError's own message.
+ * Never the raw message of other errors, which can quote a provider body and with it the guest's words.
+ */
+export function errorInfo(err: unknown): string {
+  if (err instanceof ProviderError) return err.message.slice(0, 120)
+  if (err instanceof Error) {
+    const code = (err as { code?: unknown }).code
+    return `${err.name}${typeof code === 'string' || typeof code === 'number' ? ` ${code}` : ''}`
+  }
+  return typeof err
+}

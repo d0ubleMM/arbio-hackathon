@@ -12,6 +12,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Logger } from './types.ts'
+import { errorInfo } from './types.ts'
 
 export interface LiveAsset {
   body: Uint8Array
@@ -25,6 +26,8 @@ export interface LiveAssetsOptions {
   recordRoom?: boolean
   /** Same as config.retentionDays: shown in the consent text. */
   retentionDays?: number
+  /** Only the dev harness: the page may take a token from its address and fall back to /dev/session. */
+  dev?: boolean
   /** Where the hand model is cached; default live/var/models/hand_landmarker.task. */
   handModelFile?: string
   /** Where to fetch the hand model when the file is missing; null = never fetch. */
@@ -97,7 +100,7 @@ export function createLiveAssets(opts: LiveAssetsOptions = {}) {
         opts.logger?.info('cached MediaPipe hand model', { bytes: buf.byteLength })
         return buf
       } catch (err) {
-        opts.logger?.warn('hand model unavailable', { error: String(err).slice(0, 160) })
+        opts.logger?.warn('hand model unavailable', { error: errorInfo(err) })
         return null
       } finally {
         modelFetch = null
@@ -122,7 +125,7 @@ export function createLiveAssets(opts: LiveAssetsOptions = {}) {
         if (!page) return null
         // What is recorded and how long it is kept, for the consent text (i18n.js reads these).
         const days = Math.max(0, Math.floor(opts.retentionDays ?? 0)) // 0 = the consent text names no period
-        const html = new TextDecoder().decode(page.body).replace('<html lang="de">', `<html lang="de" data-record-room="${opts.recordRoom ? '1' : '0'}" data-retention-days="${days}">`)
+        const html = new TextDecoder().decode(page.body).replace('<html lang="de">', `<html lang="de" data-record-room="${opts.recordRoom ? '1' : '0'}" data-retention-days="${days}"${opts.dev ? ' data-dev="1"' : ''}>`)
         return { body: new TextEncoder().encode(html), type: page.type }
       }
       if (rel === 'models/hand_landmarker.task') return handModel()

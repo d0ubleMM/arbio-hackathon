@@ -278,3 +278,14 @@ test('live session: the Vonage connector never comes -> fallback to the device s
 })
 
 export type { LiveRoomAudio }
+
+test('vonage room: close stops a still running archive and cuts every connection', async (t) => {
+  const { vonage, room } = await setup(t)
+  const { roomId } = await room.create({ caseRef: 'case-1' })
+  const sid = vonage.lastSession
+  await room.startRecording(roomId)
+  vonage.connections.set(sid, ['guest-conn', 'staff-conn'])
+  await room.close(roomId)
+  assert.equal(vonage.archives.get('arch-1')!.status, 'stopped')
+  assert.ok(vonage.disconnects.includes('guest-conn') && vonage.disconnects.includes('staff-conn'))
+})

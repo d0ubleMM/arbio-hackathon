@@ -9,10 +9,13 @@
  * - inline images as {inlineData:{mimeType:"image/jpeg", data}}
  * - boxes for spatial questions come back as box_2d [ymin, xmin, ymax, xmax] normalised to 0..1000
  *
- * The model never sees personal data: the brief has none and guest text is redacted before it gets here.
+ * Personal data: the brief holds none. Guest words pass the host's reservation redactor (when the host passes one to
+ * LiveInspectionService.create) and then the session's pattern redaction before they get here. Patterns alone
+ * catch e-mail addresses, phone numbers and codes after a code word, not names or street addresses.
  * Everything it returns is mapped to the contract's tool shapes and validated again by the session.
  */
 import type { Brain, BrainContext, BrainEvent, LiveBox, LiveConfig, LiveFactSpec, LiveSessionBrief, Logger } from '../types.ts'
+import { ProviderError, errorInfo } from '../types.ts'
 import { GUIDANCE, END_REASONS } from '../validate.ts'
 
 type GeminiConfig = NonNullable<LiveConfig['gemini']>
@@ -248,7 +251,17 @@ async function postJson(url: string, key: string, body: unknown, signal: AbortSi
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
   })
   const text = await res.text()
-  if (!res.ok) throw new Error(`gemini ${res.status}: ${text.slice(0, 300)}`)
+  if (!res.ok) {
+    // Only the status and the provider's error code: the body can quote the request (the guest's words).
+    let code = ''
+    try {
+      const e = (JSON.parse(text) as { error?: { status?: unknown; code?: unknown } }).error
+      code = String(e?.status ?? e?.code ?? '').replace(/[^A-Z0-9_]/gi, '').slice(0, 40)
+    } catch {
+      // not JSON
+    }
+    throw new ProviderError(`gemini ${res.status}${code ? ` ${code}` : ''}`)
+  }
   return JSON.parse(text)
 }
 
@@ -340,7 +353,7 @@ export function createGeminiBrain(brief: LiveSessionBrief, cfg: GeminiConfig, lo
         const v = (JSON.parse(text) as { visible?: unknown }).visible
         return typeof v === 'boolean' ? v : null
       } catch (err) {
-        log.warn('evidence check failed', { error: String(err).slice(0, 120) })
+        log.warn('evidence check failed', { error: errorInfo(err) })
         return null
       }
     },
@@ -377,7 +390,7 @@ export function createGeminiBrain(brief: LiveSessionBrief, cfg: GeminiConfig, lo
               log.info('gemini box', { ms: Date.now() - t1, found: !!box })
               if (box) emit([{ tool: 'highlight', box, label, ttlMs: 6000 }])
             })
-            .catch((err) => log.warn('gemini box failed', { error: String(err).slice(0, 200) }))
+            .catch((err) => log.warn('gemini box failed', { error: errorInfo(err) }))
           continue
         }
         const mapped = mapCall(brief, c!.name, args)

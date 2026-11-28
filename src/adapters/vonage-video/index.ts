@@ -125,7 +125,8 @@ export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideo
   const doFetch = opts.fetchImpl ?? fetch
   const rooms = new Map<string, RoomState>()
   const bridgesByNonce = new Map<string, Bridge>()
-  const recordings = new Map<string, string>() // recordingId -> roomId
+  const recordings = new Map<string, { roomId: string; stopped: boolean }>()
+  const videoHost = opts.videoHost ?? 'https://video.api.vonage.com'
 
   const must = (roomId: string): RoomState => {
     const r = rooms.get(roomId)
@@ -284,19 +285,24 @@ export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideo
     async startRecording(roomId) {
       const r = must(roomId)
       const a = await video.startArchive(r.sessionId, { name: 'live-inspection' })
-      recordings.set(a.id, roomId)
+      recordings.set(a.id, { roomId, stopped: false })
       return { recordingId: a.id }
     },
 
     async stopRecording(recordingId) {
-      if (!recordings.has(recordingId)) throw new Error('unknown recording')
+      const rec = recordings.get(recordingId)
+      if (!rec) throw new Error('unknown recording')
       try {
         const a = await video.stopArchive(recordingId)
+        rec.stopped = true
         return a.duration > 0 ? { durationSeconds: a.duration } : {}
       } catch (err) {
         // A retry after a stop that did go through gets an error (409): the archive's own status decides.
         const a = await video.getArchive(recordingId).catch(() => null)
-        if (a && !['started', 'paused'].includes(a.status)) return a.duration > 0 ? { durationSeconds: a.duration } : {}
+        if (a && !['started', 'paused'].includes(a.status)) {
+          rec.stopped = true
+          return a.duration > 0 ? { durationSeconds: a.duration } : {}
+        }
         throw err
       }
     },
@@ -328,6 +334,19 @@ export function createVonageVideoRoom(opts: VonageVideoRoomOptions): VonageVideo
       r.listeners.clear()
       updatePolling(r)
       rooms.delete(roomId)
+      // Nothing may outlive the call at the provider: a still running archive, or participants (a guest token
+      // stays valid until it expires, so the connections are cut).
+      for (const [id, rec] of recordings) {
+        if (rec.roomId !== roomId || rec.stopped) continue
+        await room.stopRecording(id).catch((err: unknown) => log.warn('archive stop at room close failed', { roomId, error: errText(err) }))
+      }
+      try {
+        const res = (await video.sendGetRequest<{ items?: { connectionId?: string }[] }>(`${videoHost}/v2/project/${opts.applicationId}/session/${r.sessionId}/connection`)) as { data?: { items?: { connectionId?: string }[] } }
+        for (const c of res.data?.items ?? [])
+          if (c.connectionId) await video.disconnectClient(r.sessionId, c.connectionId).catch(() => {})
+      } catch (err) {
+        log.warn('listing room connections failed', { roomId, error: errText(err) })
+      }
       log.info('vonage room closed', { roomId })
     },
 

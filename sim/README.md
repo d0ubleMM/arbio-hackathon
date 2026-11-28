@@ -14,7 +14,13 @@ npm start                                   # replay screen http://localhost:879
 npm run replay -- --target http://localhost:8787   # against the real server in demo mode
 npm test                                    # 32 tests: loader, clock/engine, idempotent delivery, all 21 rules, a whole day vs the mock
 npm run typecheck
+npm run report -- http://localhost:8787 S01,S02,S04 report.md   # replay against the server, side by side with tests/situations expectations
 ```
+
+`scripts/fixtures-report.ts` plays the chosen situations against a server and writes, per event, what the system
+did next to `expected.changesOnEvents` from `tests/situations/<id>.json`, and logs every server call slower than
+3 s. The real server's reset takes about 30 s; the replayer's API allows 120 s for reset and 90 s per event
+(`SIM_TIMEOUT_MS` overrides). `SIM_ALLOWED_ORIGINS=https://*.trycloudflare.com` lets the screen work behind a tunnel.
 
 ## How it works
 

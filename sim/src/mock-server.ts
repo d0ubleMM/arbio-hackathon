@@ -197,7 +197,7 @@ const R: Record<string, Reaction> = {
   'S05#3': (s, at) => say(s, at, 'rsv-7d4f21c4d58c', 'assistant', 'The garage remote is in the kitchen drawer of the apartment. Until then please park on the street.'),
   'S05#4': (s, at) => {
     upsertTicket(s, 'T-S05-clean', { status: 'reopened', priority: 'urgent' }, at, 'Guests found trash, unmade beds and 3 towels for 5 people')
-    contact(s, at, 'CleanCrew Berlin', 'whatsapp', 'Please come back to Kanalblick Loft 4.1: trash, two beds and the sofa bed not made, towels missing.', 'S05', 'T-S05-clean')
+    contact(s, at, 'CleanCrew Berlin', 'web', 'Please come back to Kanalblick Loft 4.1: trash, two beds and the sofa bed not made, towels missing.', 'S05', 'T-S05-clean')
     say(s, at, 'rsv-7d4f21c4d58c', 'team', 'Sorry, that should not happen. The cleaning team comes back with fresh towels and bed linen.')
   },
   'S05#5': (s, at) => upsertTicket(s, 'T-S05-wm', { kind: 'repair', title: 'Washing machine out of order, Kanalblick Loft 4.1', team: 'property_management_de', scopeLevel: 'unit', priority: 'high', status: 'open', caseIds: [caseFor(s, 'S05')] }, at, 'Note "defekt" on the machine; auto reply had promised one'),

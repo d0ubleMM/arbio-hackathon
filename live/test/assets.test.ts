@@ -46,3 +46,10 @@ test('assets: the page tells the consent text what is recorded and for how long'
   const room = new TextDecoder().decode((await createLiveAssets({ handModelUrl: null, recordRoom: true, retentionDays: 14 }).get('index.html'))!.body)
   assert.match(room, /data-record-room="1" data-retention-days="14"/)
 })
+
+test('assets: only the dev harness page carries the dev marker (address token and /dev/session)', async () => {
+  const main = new TextDecoder().decode((await createLiveAssets({ handModelUrl: null }).get(''))!.body)
+  assert.ok(!main.includes('data-dev'))
+  const dev = new TextDecoder().decode((await createLiveAssets({ handModelUrl: null, dev: true }).get(''))!.body)
+  assert.match(dev, /data-dev="1"/)
+})

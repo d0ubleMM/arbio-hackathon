@@ -138,13 +138,23 @@ function roomVideoTrack() {
   return compositor.captureStream(30)?.getVideoTracks()[0] ?? camera.stream?.getVideoTracks()[0] ?? null
 }
 
+/** Set only by the dev harness (createLiveAssets({ dev: true })): address tokens and /dev/session are dev-only. */
+const devPage = document.documentElement.dataset.dev === '1'
+
 async function getToken() {
-  if (params.get('token')) return params.get('token')
+  // The guest web app hands the token over through sessionStorage, never through the address.
   const saved = sessionStorage.getItem('live-token')
   if (saved) return saved
-  // Dev harness only: the main server hands out tokens through the guest's link.
+  if (!devPage) throw new Error('no session')
+  if (params.get('token')) return params.get('token')
+  // Dev harness behind a tunnel: the operator's passcode comes in the fragment (#pass=...), which is never sent.
+  const pass = new URLSearchParams(location.hash.slice(1)).get('pass')
+  if (pass) {
+    sessionStorage.setItem('dev-pass', pass)
+    history.replaceState(null, '', location.pathname + location.search)
+  }
   const scenario = params.get('scenario') ? `&scenario=${encodeURIComponent(params.get('scenario'))}` : ''
-  const res = await fetch(`/dev/session?lang=${lang}${scenario}`, { method: 'POST' })
+  const res = await fetch(`/dev/session?lang=${lang}${scenario}`, { method: 'POST', headers: { 'x-dev-passcode': sessionStorage.getItem('dev-pass') ?? '' } })
   if (!res.ok) throw new Error('no session')
   const body = await res.json()
   return body.sessionToken
@@ -367,6 +377,7 @@ async function start() {
       if (!speakInBrowser) player.enqueue(buf)
     },
     onStatus: (status) => {
+      if (status === 'gave_up') return finish('error')
       store.set({ conn: status })
       // The camera does not survive a dropped connection on the server side; tell it again on resume.
       if (status === 'open' && camera?.on) conn.sendJson({ type: 'camera', on: true })

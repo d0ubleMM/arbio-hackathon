@@ -15,6 +15,7 @@
  */
 import WebSocket from 'ws'
 import type { LiveConfig, Logger, VoiceIn, VoiceInHandlers, VoiceInSession, VoiceOut, VoiceOutStream } from '../types.ts'
+import { ProviderError, errorInfo } from '../types.ts'
 
 type GradiumConfig = NonNullable<LiveConfig['gradium']>
 
@@ -100,17 +101,17 @@ export function createGradiumVoiceIn(cfg: GradiumConfig, log: Logger): VoiceIn {
               if (m.flush_id === awaiting) finalize()
               break
             case 'error':
-              h.onError(new Error(`gradium stt: ${String(m.message).slice(0, 200)}`))
+              h.onError(new ProviderError(`gradium stt ${String((m as { code?: unknown }).code ?? 'error').replace(/[^a-z0-9_]/gi, '').slice(0, 40)}`))
               break
           }
         })
         ws.on('close', () => {
           ready = false
           if (closed) return
-          if (++retries > 5) return h.onError(new Error('gradium stt: gave up reconnecting'))
+          if (++retries > 5) return h.onError(new ProviderError('gradium stt gave up reconnecting'))
           setTimeout(connect, 500 * retries)
         })
-        ws.on('error', (err) => log.warn('gradium stt socket error', { error: err.message }))
+        ws.on('error', (err) => log.warn('gradium stt socket error', { error: errorInfo(err) }))
       }
       connect()
 
@@ -186,7 +187,7 @@ export function createGradiumVoiceOut(cfg: GradiumConfig, log: Logger): VoiceOut
         if (err && !cancelled) reject(err)
         else resolve()
       }
-      const guard = setTimeout(() => settle(new Error('gradium tts timeout')), 30_000)
+      const guard = setTimeout(() => settle(new ProviderError('gradium tts timeout')), 30_000)
       ws.on('open', () => {
         ws.send(JSON.stringify({ type: 'setup', model_name: cfg.ttsModel, voice_id: voiceId, output_format: `pcm_${rate ?? sampleRate}` }))
       })
@@ -217,12 +218,12 @@ export function createGradiumVoiceOut(cfg: GradiumConfig, log: Logger): VoiceOut
             settle()
             break
           case 'error':
-            settle(new Error(`gradium tts: ${String(m.message).slice(0, 200)}`))
+            settle(new ProviderError(`gradium tts ${String((m as { code?: unknown }).code ?? 'error').replace(/[^a-z0-9_]/gi, '').slice(0, 40)}`))
             break
         }
       })
       ws.on('close', () => settle())
-      ws.on('error', (err) => settle(new Error(`gradium tts socket: ${err.message}`)))
+      ws.on('error', (err) => settle(new ProviderError(`gradium tts socket ${errorInfo(err)}`)))
       return {
         done,
         cancel() {

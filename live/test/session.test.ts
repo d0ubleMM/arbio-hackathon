@@ -423,3 +423,39 @@ test('consent withdrawn during a clip: the stop waits for the device, is re-sent
   assert.equal(r.clips.length, 0, 'the late bytes were not kept')
   assert.ok(!sink.media.some((x) => x.kind === 'video'), 'nothing stored')
 })
+
+test('the host redactor runs before captions, transcript and the brain; a failing redactor drops the text', async (t) => {
+  const seen: string[] = []
+  const { manager, sink } = makeManager({
+    brainFactory: () => ({
+      name: 'probe',
+      async decide(ev) {
+        if (ev.kind === 'utterance') seen.push(ev.text)
+        return []
+      },
+    }),
+  })
+  t.after(() => manager.close())
+  let fail = false
+  const redact = (text: string) => {
+    if (fail) throw new Error('redactor down')
+    return text.replace(/Anna Zieli\u0144ska/g, '[Name]').replace(/Lindenhof 31/g, '[Adresse]')
+  }
+  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'), { redact })
+  const sock = new FakeSocket()
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, false))
+  sock.deliver({ type: 'text', text: 'Ich bin Anna Zieli\u0144ska aus Lindenhof 31, Code 4711 an der Box.' })
+  await sock.waitFor('caption', (m) => m.speaker === 'guest')
+  await sleep(30)
+  const caption = sock.json().find((m) => m.type === 'caption' && m.speaker === 'guest') as { text: string }
+  assert.ok(!/Anna|Lindenhof 31|4711/.test(caption.text), caption.text)
+  assert.ok(seen.length === 1 && !/Anna|Lindenhof 31|4711/.test(seen[0]!), seen[0])
+  fail = true
+  sock.deliver({ type: 'text', text: 'Anna noch mal' })
+  await sleep(50)
+  assert.equal(seen.length, 1, 'dropped, not passed on unredacted')
+  await manager.end(sessionId, 'guest_ended')
+  const r = await sink.done
+  assert.ok(!JSON.stringify(r.transcript).includes('Anna'))
+})

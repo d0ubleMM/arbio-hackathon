@@ -36,6 +36,8 @@ export class FakeVonage {
   private server: Server | null = null
   base = ''
   sessions = new Map<string, FakeStream[]>()
+  /** Connections per session for GET .../connection (the guest and staff as Vonage would list them). */
+  connections = new Map<string, string[]>()
   connectors: ConnectorCall[] = []
   disconnects: string[] = []
   archives = new Map<string, { status: string; duration: number; sessionId: string }>()
@@ -116,6 +118,11 @@ export class FakeVonage {
       const call = this.openConnector(b)
       json(200, { id: `ac-${this.connectors.length}`, connectionId: call.connectionId })
       return
+    }
+    m = new RegExp(`^${proj}/session/([^/]+)/connection$`).exec(p)
+    if (req.method === 'GET' && m) {
+      const ids = this.connections.get(decodeURIComponent(m[1]!)) ?? []
+      return json(200, { count: ids.length, items: ids.map((connectionId) => ({ connectionId, connectionState: 'Connected', createdAt: Date.now() })) })
     }
     m = new RegExp(`^${proj}/session/([^/]+)/connection/([^/]+)$`).exec(p)
     if (req.method === 'DELETE' && m) {

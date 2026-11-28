@@ -36,6 +36,7 @@ import type {
   LiveRoomAudio,
 } from './types.ts'
 import { Resampler } from './audio.ts'
+import { errorInfo } from './types.ts'
 import { checkToolCall, clientMessageSchema, parseClientMessage } from './validate.ts'
 import { redactPersonalData } from './privacy.ts'
 
@@ -50,6 +51,8 @@ export interface SessionDeps {
   onEnded?: (sessionId: string) => void
   /** Optional media room (Vonage Video). Without it the device's own socket carries audio, as before. */
   room?: LiveMediaRoom
+  /** The host's redactor for this reservation; runs before the session's own pattern redaction. */
+  redact?: (text: string) => string
 }
 
 const ROOM_RATE = 16000
@@ -252,7 +255,7 @@ export class LiveSession {
     try {
       s.send(message)
     } catch (err) {
-      this.log.warn('send failed', { sessionId: this.id, error: String(err) })
+      this.log.warn('send failed', { sessionId: this.id, error: errorInfo(err) })
     }
   }
 
@@ -403,7 +406,7 @@ export class LiveSession {
       await this.sendRoomToken()
       await this.connectRoomAudio()
     } catch (err) {
-      this.log.warn('media room unavailable, using the device socket', { sessionId: this.id, error: String(err).slice(0, 200) })
+      this.log.warn('media room unavailable, using the device socket', { sessionId: this.id, error: errorInfo(err) })
       this.fallBackFromRoom()
     }
     // The conversation starts once the guest can hear the assistant (room bridge up, or fallback).
@@ -420,10 +423,12 @@ export class LiveSession {
   private async sendRoomToken(): Promise<void> {
     if (!this.deps.room || !this.roomId) return
     try {
-      const t = await this.deps.room.token({ roomId: this.roomId, role: 'guest', ttlSeconds: ROOM_TOKEN_TTL })
+      // As long as this session can still run, plus a minute: not hours (the token is not revocable).
+      const ttlSeconds = Math.min(ROOM_TOKEN_TTL, Math.max(60, Math.ceil(this.state.secondsLeft) + 60))
+      const t = await this.deps.room.token({ roomId: this.roomId, role: 'guest', ttlSeconds })
       this.send({ type: 'room', applicationId: t.applicationId, sessionId: t.sessionId, token: t.token, expiresAt: t.expiresAt })
     } catch (err) {
-      this.log.warn('room token failed', { sessionId: this.id, error: String(err).slice(0, 200) })
+      this.log.warn('room token failed', { sessionId: this.id, error: errorInfo(err) })
     }
   }
 
@@ -465,7 +470,7 @@ export class LiveSession {
       // The bridge may be reconnected for the same room.
       this.log.info('room audio closed, reconnecting', { sessionId: this.id })
       void this.connectRoomAudio().catch((err) => {
-        this.log.warn('room audio reconnect failed', { sessionId: this.id, error: String(err).slice(0, 200) })
+        this.log.warn('room audio reconnect failed', { sessionId: this.id, error: errorInfo(err) })
         this.fallBackFromRoom()
       })
     })
@@ -507,7 +512,7 @@ export class LiveSession {
       this.log.info('room recording started', { sessionId: this.id })
     } catch (err) {
       this.roomRecording = null
-      this.log.error('room recording did not start', { sessionId: this.id, error: String(err).slice(0, 200) })
+      this.log.error('room recording did not start', { sessionId: this.id, error: errorInfo(err) })
       if (!this.ended) this.setRecording(this.recordingActive())
     }
   }
@@ -536,7 +541,7 @@ export class LiveSession {
           if (!this.ended) this.setRecording(this.recordingActive())
           return
         } catch (err) {
-          this.log.warn('stopping the room recording failed', { sessionId: this.id, attempt: attempt + 1, error: String(err).slice(0, 200) })
+          this.log.warn('stopping the room recording failed', { sessionId: this.id, attempt: attempt + 1, error: errorInfo(err) })
           if (attempt < retries) await sleep(base * 2 ** attempt)
         }
       }
@@ -548,6 +553,24 @@ export class LiveSession {
   }
 
   /** Camera off or consent withdrawn: nothing may keep capturing. */
+  /**
+   * Everything the guest says or types passes here before captions, transcript, history and the model:
+   * the host's redactor for this reservation first, then the session's own patterns. A redactor that fails
+   * drops the text rather than letting it through unredacted.
+   */
+  private redactGuest(text: string): string {
+    let t = text
+    if (this.deps.redact) {
+      try {
+        t = this.deps.redact(t)
+      } catch (err) {
+        this.log.warn('host redactor failed, text dropped', { sessionId: this.id, error: errorInfo(err) })
+        return ''
+      }
+    }
+    return redactPersonalData(t, this.brief.language)
+  }
+
   private stopAllCapture(reason: string, opts: { discard?: boolean } = {}): void {
     // Stills (and anything else not yet taken) are cancelled at once.
     for (const p of [...this.pending.values()]) if (p.captureId !== this.clip?.captureId) this.failCapture(p, reason)
@@ -590,9 +613,12 @@ export class LiveSession {
             this.pushState()
           }
         },
-        onPartial: (text) => this.send({ type: 'caption', speaker: 'guest', text: redactPersonalData(text, this.brief.language), final: false }),
+        onPartial: (text) => {
+          const clean = this.redactGuest(text)
+          if (clean) this.send({ type: 'caption', speaker: 'guest', text: clean, final: false })
+        },
         onFinal: (text) => this.onGuestText(text),
-        onError: (err) => this.log.warn('voice in error', { sessionId: this.id, error: err.message }),
+        onError: (err) => this.log.warn('voice in error', { sessionId: this.id, error: errorInfo(err) }),
       },
     )
   }
@@ -628,7 +654,7 @@ export class LiveSession {
   }
 
   private onGuestText(rawText: string): void {
-    const text = redactPersonalData(rawText.trim().slice(0, this.deps.config.limits.maxTextChars), this.brief.language)
+    const text = this.redactGuest(rawText.trim().slice(0, this.deps.config.limits.maxTextChars))
     if (!text) return
     this.send({ type: 'caption', speaker: 'guest', text, final: true })
     this.transcript.push({ speaker: 'guest', text, at: iso(this.now()) })
@@ -711,7 +737,7 @@ export class LiveSession {
           this.brainFailures = 0
         } catch (err) {
           this.brainFailures++
-          this.log.warn('brain failed', { sessionId: this.id, event: event.kind, error: String(err), failures: this.brainFailures })
+          this.log.warn('brain failed', { sessionId: this.id, event: event.kind, error: errorInfo(err), failures: this.brainFailures })
           // The guest must never sit in silence at the start: try the opening once more, then greet without the brain.
           if (event.kind === 'start' && this.brainFailures < 3) {
             if (this.brainFailures === 1) this.events.unshift(event)
@@ -908,7 +934,7 @@ export class LiveSession {
         // In a room the bridge plays in real time: wait until the sentence was actually heard.
         if (room && this.speaking === stream) await withTimeout(room.whenPlayed(), 60_000, 'whenPlayed').catch(() => {})
       } catch (err) {
-        this.log.warn('voice out failed', { sessionId: this.id, error: String(err) })
+        this.log.warn('voice out failed', { sessionId: this.id, error: errorInfo(err) })
       } finally {
         if (this.speaking === stream) this.speaking = null
       }
@@ -1079,7 +1105,7 @@ export class LiveSession {
       this.history.push({ role: 'event', text: `Still captured: ${p.label}` })
       this.enqueue({ kind: 'captured', what: 'still', label: p.label, evidenceId: p.evidenceId, ok: true })
     } catch (err) {
-      this.log.error('storing still failed', { sessionId: this.id, error: String(err) })
+      this.log.error('storing still failed', { sessionId: this.id, error: errorInfo(err) })
       this.enqueue({ kind: 'captured', what: 'still', label: p.label, evidenceId: p.evidenceId, ok: false, reason: 'storage failed' })
     } finally {
       this.setRecording(this.recordingActive())
@@ -1122,7 +1148,7 @@ export class LiveSession {
       this.history.push({ role: 'event', text: `Clip recorded: ${p.label}` })
       this.enqueue({ kind: 'captured', what: 'clip', label: p.label, evidenceId: p.evidenceId, ok: true })
     } catch (err) {
-      this.log.error('storing clip failed', { sessionId: this.id, error: String(err) })
+      this.log.error('storing clip failed', { sessionId: this.id, error: errorInfo(err) })
       this.enqueue({ kind: 'captured', what: 'clip', label: p.label, evidenceId: p.evidenceId, ok: false, reason: 'storage failed' })
     } finally {
       this.setRecording(this.recordingActive())
@@ -1219,7 +1245,7 @@ export class LiveSession {
     try {
       await this.deps.sink.completed(result)
     } catch (err) {
-      this.log.error('sink.completed failed', { sessionId: this.id, error: String(err) })
+      this.log.error('sink.completed failed', { sessionId: this.id, error: errorInfo(err) })
     }
     const s = this.socket
     this.socket = null
@@ -1240,7 +1266,7 @@ export class LiveSession {
     // Still running (or a stop was never confirmed): stop it now, with the same retries. Never mark it stopped
     // without the provider's confirmation; stopRoomRecording logs an error if it does not come.
     if (this.roomRecording?.active && this.roomRecording.recordingId) await this.stopRoomRecording()
-    if (this.roomId) await room.close(this.roomId).catch((err) => this.log.warn('closing the room failed', { error: String(err).slice(0, 200) }))
+    if (this.roomId) await room.close(this.roomId).catch((err) => this.log.warn('closing the room failed', { error: errorInfo(err) }))
   }
 
   result(): LiveInspectionResult {
