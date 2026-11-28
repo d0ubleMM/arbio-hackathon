@@ -82,7 +82,11 @@ const MAX_FREE_TEXT = 300
 /** Model output is untrusted: one line, no control characters, bounded length. */
 function cleanFreeText(text: string | undefined): string | undefined {
   if (text === undefined) return undefined
-  const cleaned = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const cleaned = text
+    .replace(/(?:https?:\/\/|www\.|mailto:|tel:)[^\s<>"']+/gi, '[…]')
+    .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[…]')
+    .replace(/(?:\+\d|\b0\d|\(\d{3}\))(?:[ ().-]*\d){6,15}\b|\b\d{3}[- ]\d{3}[- ]\d{4}\b|\b\d{9,}\b/g, '[…]')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
   if (cleaned === '') return undefined
   return cleaned.length > MAX_FREE_TEXT ? `${cleaned.slice(0, MAX_FREE_TEXT - 1)}…` : cleaned
 }

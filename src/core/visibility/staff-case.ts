@@ -171,7 +171,7 @@ function summary(c: CaseState): string[] {
 
 function caseMedia(c: CaseState, events: EventEnvelope[]): StaffCaseView['media'] {
   const media: StaffCaseView['media'] = c.media.map(m => ({
-    mediaId: m.mediaId, kind: m.kind, capturedLive: m.capturedLive, at: m.at,
+    mediaId: m.mediaId, kind: m.kind, capturedLive: m.origin === 'live_session' && m.capturedLive, at: m.at,
     ...(m.analysis && { verdict: m.analysis.verdict }),
   }))
   const seen = new Set(media.map(item => item.mediaId))

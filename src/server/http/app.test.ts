@@ -47,6 +47,7 @@ describe('demo helpers', () => {
     expect((await h.app.fetch(json('POST', '/api/dev/contractor-reply', { contractorId: 'c_nobody', text: 'Done' }))).status).toBe(404)
     expect((await h.app.fetch(json('POST', '/api/dev/contractor-reply', { contractorId: 'c_plumber' }))).status).toBe(400)
     expect(h.demoCalls).toEqual(['reset', 'contractor:+491555550151:Done'])
+    expect((await h.app.fetch(json('POST', '/api/dev/contractor-reply', { contractorId: 'c_plumber', quickReplyId: 'accept:ticket-12' }))).status).toBe(200)
     const outbox = await body<DevOutboxResponse>(await h.app.fetch(json('GET', '/api/dev/outbox')))
     expect(outbox.messages[0]?.to).toBe('c_plumber')
   })

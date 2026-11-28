@@ -164,7 +164,7 @@ export const devContractorReply = z
   .strictObject({
     contractorId: ids.contractor,
     text: text(4000).optional(),
-    quickReplyId: z.string().regex(KEY).optional(),
+    quickReplyId: z.union([z.string().regex(KEY), z.string().regex(/^(?:accept|decline|done):[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)]).optional(),
     ticketId: ids.ticket.optional(),
   })
   .refine((body) => body.text !== undefined || body.quickReplyId !== undefined)

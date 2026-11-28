@@ -157,6 +157,8 @@ describe('event: devices, stays, jobs, bookings', () => {
     expect(rig.directory.getLockDevice('sml-a8eb8ee4c426')?.batteryLevel).toBe(5)
     await deliver(app, packEvent('S02#2'))
     expect(lastPayload(rig, 'device.event_received')).toMatchObject({ deviceId: 'sml-66f47d830895', kind: 'unlocked', reservationId: 'rsv-198d6c3f0eda', unitId: 'unt-04d1cfc2733a' })
+    await deliver(app, { ...packEvent('S02#2'), id: 'S02#99', text: 'Courtyard gate opened by the building caretaker.' })
+    expect(lastPayload(rig, 'device.event_received')?.reservationId).toBeUndefined()
     await deliver(app, packEvent('S02#4'))
     expect(lastPayload(rig, 'device.event_received')).toMatchObject({ kind: 'unreachable' })
     expect(lastPayload(rig, 'device.event_received')?.reservationId).toBeUndefined()

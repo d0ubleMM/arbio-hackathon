@@ -109,7 +109,8 @@ function caseLine(p: EventPayload, directory: Directory): Line | undefined {
     case 'guest.message_received':
       return { text: `Guest: ${oneLine(p.text, 140)}` }
     case 'guest.media_received':
-      return { text: `Guest sent a ${p.kind}${p.capturedLive ? ' (recorded live)' : ''}` }
+      if (!p.capturedLive) return { text: `Guest sent a ${p.kind}` }
+      return { text: `Guest sent a ${p.kind} (${p.origin === 'live_session' ? 'recorded in the live session' : 'camera capture reported by the app'})` }
     case 'case.classified':
       return { text: `Classified as ${p.category ?? 'unknown'} (${Math.round(p.confidence * 100)} %)` }
     case 'facts.asserted':
