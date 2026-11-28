@@ -15,13 +15,21 @@ interface CaptureProps {
 export function GuestChatAttachment({ api, t, onClose, onSent, openCamera, routerPhoto }: CaptureProps) {
   const action = useAction()
   const sending = useRef<AbortController | undefined>(undefined)
+  const pendingUpload = useRef<{ api: string; blob: Blob; key: string } | undefined>(undefined)
   useEffect(() => () => sending.current?.abort(), [api])
   async function send(blob: Blob) {
+    if (pendingUpload.current?.api !== api || pendingUpload.current.blob !== blob) {
+      pendingUpload.current = { api, blob, key: crypto.randomUUID() }
+    }
     const controller = new AbortController()
     sending.current = controller
     const receipt = await request<{ mediaId: string; kind: string }>(api + '/pilot/media', {
       method: 'POST', signal: controller.signal, body: blob,
-      headers: { 'content-type': blob.type, ...(routerPhoto && blob.type.startsWith('image/') ? { 'x-arbio-read-router': '1' } : {}) },
+      headers: {
+        'content-type': blob.type,
+        'idempotency-key': pendingUpload.current.key,
+        ...(routerPhoto && blob.type.startsWith('image/') ? { 'x-arbio-read-router': '1' } : {}),
+      },
     })
     if (!receipt?.mediaId || receipt.kind !== (blob.type.startsWith('image/') ? 'photo' : 'video')) throw new Error('Missing attachment receipt')
     if (!controller.signal.aborted) {
