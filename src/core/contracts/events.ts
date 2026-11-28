@@ -5,6 +5,7 @@ import type {
   DecisionId,
   EffectId,
   EventId,
+  GuestId,
   IsoTime,
   KnowledgeId,
   MediaId,
@@ -17,12 +18,13 @@ import type {
   TicketId,
   UnitId,
 } from './ids'
-import type { KnowledgeScope, LanguageTag, ModelRef, Money, NormalizedBox, Scope, Team, TicketPriority, TimeWindow } from './common'
+import type { CaseCategory, KnowledgeScope, LanguageTag, ModelRef, Money, NormalizedBox, Scope, Team, TicketPriority, TimeWindow } from './common'
 import type { AgentAction, HandoverReason, QuestionKind, SignalKind } from './actions'
 import type { FactAssertion, FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
 import type { PolicyVerdict } from './policy'
 import type { SystemActionType } from './playbook'
 import type { SecretRef, VerificationPurpose } from './security'
+import type { PartyRole, PlannedJob, Reservation } from './reference'
 
 /**
  * EVENTS: the single source of truth.
@@ -37,10 +39,18 @@ import type { SecretRef, VerificationPurpose } from './security'
 
 export type Actor =
   | { kind: 'guest'; reservationId: ReservationId }
-  | { kind: 'agent'; component: 'perception' | 'decision' | 'reconciler' | 'signals' | 'knowledge' | 'effects' | 'live' }
+  | {
+      kind: 'agent'
+      component: 'perception' | 'decision' | 'reconciler' | 'signals' | 'knowledge' | 'effects' | 'live' | 'proactive' | 'import'
+    }
   | { kind: 'staff'; staffId: StaffId }
   | { kind: 'contractor'; contractorId: ContractorId }
+  | { kind: 'external'; partyRole: PartyRole; partyName: string }
+  | { kind: 'device'; deviceId: string }
   | { kind: 'system'; component: string }
+
+/** How a case reached us. channel_manager: Airbnb, Booking.com and other channels; system: a proactive case. */
+export type CaseChannel = 'web' | 'voice' | 'whatsapp' | 'channel_manager' | 'system'
 
 export type AgentMessageKind = 'question' | 'instruction' | 'status' | 'holding' | 'check' | 'offer' | 'closing' | 'info' | 'safety'
 export type GuestTone = 'calm' | 'frustrated' | 'distressed'
@@ -145,8 +155,12 @@ export interface CaseOpened {
   reservationId: ReservationId
   unitId: UnitId
   buildingId: BuildingId
-  channel: 'web' | 'voice' | 'whatsapp'
+  channel: CaseChannel
   language: LanguageTag
+  /** guest: a guest wrote. import: taken over from the channel manager at start. proactive: the system noticed. */
+  source?: 'guest' | 'import' | 'proactive'
+  /** For proactive cases: the issue the case handles. */
+  issueKey?: string
 }
 
 export interface GuestMessageReceived {
@@ -566,6 +580,14 @@ export interface QuestionAsked {
   ticketId?: TicketId
   kind: QuestionKind
   subject: QuestionSubject
+  /**
+   * The team that answers. Defaults: knowledge and free questions guest_comms; compensation approvals the
+   * policy verdict's approverTeam (guest_experience, finance for very large amounts); contractor costs,
+   * external firms, owner matters and no available contractor local_ops; relocations central_ops.
+   */
+  team: Team
+  /** now: a guest is blocked or something is unsafe. next_shift: can wait for the back office's next shift. */
+  urgency: 'now' | 'next_shift'
   /** The question, one sentence, in the back-office language. */
   text: string
   /** Why the agent cannot go on without the answer. */
@@ -662,6 +684,137 @@ export interface RuleDecided {
   ruleProposalId: RuleProposalId
   staffId: StaffId
   approved: boolean
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The world around the case: history, outside parties, devices, bookings, the job plan, proactive issues
+// ---------------------------------------------------------------------------------------------------
+
+/** The conversation as it happened before the system took the case over (from the channel manager). */
+export interface CaseHistoryImported {
+  type: 'case.history_imported'
+  caseId: CaseId
+  messages: { at: IsoTime; from: 'guest' | 'automation' | 'staff'; sentBy?: string; text: string; attachments: string[] }[]
+  source: 'channel_manager'
+}
+
+export type ProactiveIssueKind =
+  | 'double_booking'
+  | 'lock_battery_low'
+  | 'device_offline'
+  | 'equipment_out_of_order'
+  | 'cleaning_conflict'
+  | 'arrival_into_open_problem'
+  | 'promise_unkept'
+  | 'stale_knowledge'
+  | 'access_code_change'
+  | 'no_backup_access'
+  | 'other'
+
+/**
+ * Something the system noticed that nobody reported yet: two paid bookings in one flat, a lock battery that will
+ * not last until a late arrival, a washing machine marked out of order in a flat whose next guests were told
+ * there is one, a departure cleaning planned while a late check-out was granted, a promise in an old
+ * conversation that nobody kept. issueKey is stable, so the same issue is detected once.
+ */
+export interface IssueDetected {
+  type: 'issue.detected'
+  issueKey: string
+  kind: ProactiveIssueKind
+  category: CaseCategory
+  unitId?: UnitId
+  buildingId?: BuildingId
+  reservationIds: ReservationId[]
+  priority: TicketPriority
+  /** Internal, English, one or two sentences. */
+  summary: string
+  /** Closed references to what shows it, e.g. "reservation:rsv-..", "lock:sml-..", "job:31917320", "knowledge:kne-..". */
+  evidence: string[]
+  /** By when someone must have acted, e.g. the next arrival. */
+  actBy?: IsoTime
+}
+
+export interface IssueResolved {
+  type: 'issue.resolved'
+  issueKey: string
+  reason: 'handled' | 'no_longer_true' | 'staff_dismissed'
+}
+
+/** A message from an outside party: an owner, the building management, a technician by phone, a status page. */
+export interface ExternalMessageReceived {
+  type: 'external.message_received'
+  messageId: MessageId
+  party: { name: string; role: PartyRole; partyId?: string }
+  channel: 'email' | 'phone' | 'web' | 'review' | 'other'
+  subject?: string
+  /** As written, or as noted down from a call. Untrusted. */
+  text: string
+  relatesTo: { caseId?: CaseId; ticketId?: TicketId; reservationId?: ReservationId; unitId?: UnitId; buildingId?: BuildingId }
+  mediaIds: MediaId[]
+}
+
+export type ExternalIntent =
+  | 'information'
+  | 'availability_offer'
+  | 'refusal'
+  | 'complaint'
+  | 'request'
+  | 'out_of_office'
+  | 'status_update'
+  | 'other'
+
+/** What the system read out of an outside message. */
+export interface ExternalMessageInterpreted {
+  type: 'external.message_interpreted'
+  messageId: MessageId
+  intent: ExternalIntent
+  category?: CaseCategory
+  /** Internal, English. */
+  summary: string
+  /** Offers such as "today 16:00 with surcharge, or Monday 08:00 at the normal rate". */
+  options: { window?: TimeWindow; cost?: Money; note?: string }[]
+  requiresDecision: boolean
+  confidence: number
+  model?: ModelRef
+}
+
+export type DeviceEventKind = 'battery_low' | 'battery_critical' | 'offline' | 'online' | 'unlocked' | 'code_rejected' | 'unreachable' | 'other'
+
+export interface DeviceEventReceived {
+  type: 'device.event_received'
+  deviceId: string
+  kind: DeviceEventKind
+  batteryLevel?: number
+  unitId?: UnitId
+  buildingId?: BuildingId
+  /** The reservation whose personal code was used, where the event says so. */
+  reservationId?: ReservationId
+  text: string
+}
+
+/** A booking arrived or changed in the channel manager. Contact data stays in the directory, not here. */
+export interface ReservationUpserted {
+  type: 'reservation.upserted'
+  reservation: Reservation
+  guest?: { id: GuestId; displayName: string; language: LanguageTag }
+  source: 'channel_manager' | 'sim' | 'agent'
+}
+
+export interface StayChanged {
+  type: 'stay.changed'
+  reservationId: ReservationId
+  change: 'arrived' | 'departed' | 'no_show' | 'extended' | 'shortened' | 'check_out_moved' | 'check_in_moved'
+  checkIn?: IsoTime
+  checkOut?: IsoTime
+}
+
+/** A job in the company's cleaning and repair plan changed (by a cleaner, a technician or the system). */
+export interface JobUpdated {
+  type: 'job.updated'
+  job: PlannedJob
+  change: 'created' | 'started' | 'finished' | 'rescheduled' | 'cancelled' | 'note_added'
+  by: string
+  reason?: string
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -845,6 +998,15 @@ export type EventPayload =
   | OutboundDelivered
   | OutboundFailed
   | SecurityFlagged
+  | CaseHistoryImported
+  | IssueDetected
+  | IssueResolved
+  | ExternalMessageReceived
+  | ExternalMessageInterpreted
+  | DeviceEventReceived
+  | ReservationUpserted
+  | StayChanged
+  | JobUpdated
 
 export type EventType = EventPayload['type']
 export type PayloadOf<T extends EventType> = Extract<EventPayload, { type: T }>

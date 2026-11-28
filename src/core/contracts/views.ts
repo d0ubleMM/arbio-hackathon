@@ -1,12 +1,12 @@
 import type { CaseId, ContractorId, IsoTime, KnowledgeId, MediaId, MessageId, PlanId, QuestionId, RuleProposalId, TicketId, UnitId, BuildingId } from './ids'
-import type { KnowledgeScope, LanguageTag, Money, NormalizedBox, Scope, Team, TicketPriority, TimeWindow } from './common'
+import type { CaseCategory, KnowledgeScope, LanguageTag, Money, NormalizedBox, Scope, Team, TicketPriority, TimeWindow } from './common'
 import type { AgentAction, CaseStatus, HandoverReason, QuestionKind, SignalKind } from './actions'
 import type { FactProvenance, FactValue, MediaKind, MediaPurpose, MediaVerdict } from './facts'
-import type { Actor, CraftsmanBrief, EventType, PlanAsk } from './events'
+import type { Actor, CraftsmanBrief, EventType, PlanAsk, ProactiveIssueKind } from './events'
 import type { PolicyVerdict } from './policy'
 import type { Address } from './reference'
 import type { VerificationPurpose } from './security'
-import type { TicketStatus } from './state'
+import type { CaseNote, TicketStatus } from './state'
 
 /**
  * AUDIENCE VIEWS: the only shapes that may be sent to a client.
@@ -57,6 +57,8 @@ export interface GuestMessage {
   text: string
   at: IsoTime
   mediaIds: MediaId[]
+  /** From the conversation before the system took over (shown so the guest does not have to repeat anything). */
+  historical?: boolean
 }
 
 /** The one thing we are waiting for from the guest right now, if anything. */
@@ -105,6 +107,9 @@ export interface GuestHomeView {
 export interface QuestionCard {
   questionId: QuestionId
   kind: QuestionKind
+  /** The team whose inbox shows this question. */
+  team: Team
+  urgency: 'now' | 'next_shift'
   text: string
   why: string
   /** A few lines of context so that nobody has to open the case. */
@@ -133,11 +138,12 @@ export interface StaffCaseRow {
   openedAt: IsoTime
   waitingSince?: IsoTime
   handoverReason?: HandoverReason
+  source: 'guest' | 'import' | 'proactive'
 }
 
 export interface StaffNotice {
   id: string
-  kind: 'incident' | 'handover' | 'security' | 'contractor_silent' | 'knowledge_conflict' | 'long_wait'
+  kind: 'incident' | 'handover' | 'security' | 'contractor_silent' | 'knowledge_conflict' | 'long_wait' | 'proactive_issue' | 'outside_message'
   text: string
   at: IsoTime
   caseId?: CaseId
@@ -170,12 +176,27 @@ export interface TicketRow {
   externalId?: string
 }
 
+/** Something the system noticed before anyone reported it. */
+export interface IssueRow {
+  issueKey: string
+  kind: ProactiveIssueKind
+  category: CaseCategory
+  priority: TicketPriority
+  summary: string
+  unitLabel?: string
+  buildingName?: string
+  actBy?: IsoTime
+  status: 'open' | 'resolved'
+  caseIds: CaseId[]
+}
+
 export interface StaffInboxView {
   questions: QuestionCard[]
   cases: StaffCaseRow[]
   tickets: TicketRow[]
   notices: StaffNotice[]
   ruleProposals: RuleProposalCard[]
+  issues: IssueRow[]
   counts: { openCases: number; waitingGuests: number; openTickets: number; questionsOpen: number }
   updatedAt: IsoTime
 }
@@ -215,7 +236,16 @@ export interface StaffCaseView {
   handledBy: 'assistant' | 'team'
   summary: string[]
   facts: { key: string; value: FactValue; provenance: FactProvenance; at: IsoTime }[]
-  messages: { id: MessageId; from: 'guest' | 'agent' | 'staff'; text: string; at: IsoTime; mediaIds: MediaId[] }[]
+  messages: {
+    id: MessageId
+    from: 'guest' | 'agent' | 'staff' | 'automation'
+    sentBy?: string
+    historical?: boolean
+    text: string
+    at: IsoTime
+    mediaIds: MediaId[]
+  }[]
+  notes: CaseNote[]
   media: { mediaId: MediaId; kind: MediaKind; capturedLive: boolean; verdict?: MediaVerdict; at: IsoTime }[]
   tickets: TicketRow[]
   questions: QuestionCard[]

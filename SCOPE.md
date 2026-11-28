@@ -9,6 +9,7 @@
 | Live inspection session | The separate `live/` project. |
 | Gradium guest voice | Guest playback in `src/adapters/gradium/guest-*` and `local-stt.ts`, authenticated Hono routes in `src/server/voice/`, and `GuestVoicePlayback` in `web/src/voice/`. The main session owns the shared provider entry point and additional streaming adapters. Mount the guest routes with the same reservation redactor used by the case engine. |
 | Voice call handover | `src/server/voice-handover/`, `web/src/voice/`, `scripts/voice-handover-demo.ts`. Human-led guest call, authenticated speaker turns, private live coaching, reviewed post-call work and targeted staff questions; routes mounted by the existing guest voice router. |
+| Integrated operating prototype | `src/server/pilot/`, `web/src/pilot/` and `scripts/arbio-pilot.ts` connect the existing contracts, state, voice, directory, evidence and external job adapter for a real, persisted case. The shared core and live-inspection subproject keep their owners. |
 
 ## From a fresh checkout
 
@@ -41,11 +42,11 @@ Parallel build agents of the main session are writing these directories. Please 
 | Directory | Module |
 | --- | --- |
 | `src/core/state/`, `src/core/playbook/`, `src/core/policy/` | fold, playbook engine, policy |
-| `src/core/decision/`, `src/core/reconciler/`, `src/core/knowledge/`, `src/core/signals/`, `src/core/visibility/` | agent turn, tickets, knowledge, signals, audience views |
+| `src/core/decision/`, `src/core/reconciler/`, `src/core/knowledge/`, `src/core/signals/`, `src/core/proactive/`, `src/core/visibility/` | agent turn, tickets, knowledge, signals, proactive issues, audience views |
 | `src/adapters/gemini/`, `src/adapters/vonage/`, `src/adapters/clickhouse/`, `src/adapters/tavily/`, `src/adapters/local-model/`, `src/adapters/authenticity/`, `src/adapters/mock/` | partner adapters and mocks |
-| `src/adapters/vonage-video/` | Vonage Video room for live sessions (two-way audio bridge, staff can join, recording) |
+| `src/adapters/vonage-video/` | Vonage Video room for live sessions; built by the live inspection session |
 | `src/adapters/gradium/index.ts` and the main session's own files in that directory | Gradium port implementations (speech to text, text to speech). The files `guest-audio.ts`, `guest-speech.ts`, `guest-speech.test.ts` and `local-stt.ts` there belong to "Gradium guest voice". |
-| `src/server/store/`, `src/server/security/`, `src/server/directory/`, `src/server/engine/`, `src/server/http/`, `src/server/config.ts`, `src/server/index.ts` | storage, security, engine, HTTP, composition root |
+| `src/server/store/`, `src/server/security/`, `src/server/directory/`, `src/server/engine/`, `src/server/http/`, `src/server/sim/`, `src/server/config.ts`, `src/server/index.ts` | storage, security, live directory, engine, HTTP, replayer endpoints and snapshot import, composition root |
 | `data/seed/`, `data/arbio/`, `tests/situations/` | seed data, loader for Arbio's pack, situation fixtures |
 | `src/evals/`, `data/evals/`, `scripts/evals/` | gap mining, generated test cases, evaluation runner |
 | `web/` except `web/src/voice/` | web client skeleton |

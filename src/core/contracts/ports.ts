@@ -1,11 +1,12 @@
 import type { CaseId, IsoTime, MediaId } from './ids'
-import type { LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
+import type { CaseCategory, LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
 import type { DecisionContext, ModelDecision, QuestionKind } from './actions'
 import type { FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
-import type { ContractorOutcome, EventEnvelope, NewEvent, WorkReportDetails } from './events'
+import type { ContractorOutcome, EventEnvelope, ExternalIntent, NewEvent, WorkReportDetails } from './events'
 import type { FactSpec } from './playbook'
 import type { AnalyticsEvent, RedactedText, VerificationPurpose } from './security'
 import type { TicketStatus } from './state'
+import type { PartyRole } from './reference'
 
 /**
  * PORTS: every outside system sits behind one of these interfaces. Core code depends on ports only.
@@ -84,6 +85,20 @@ export interface StaffAnswerDraft {
   suggestedStore: { as: 'fact' | 'precedent' | 'none'; scopeLevel: 'case' | 'unit' | 'building' | 'global' }
 }
 
+/** What a message from an outside party (owner, building management, partner, status page) means for open work. */
+export interface ExternalInterpretation {
+  intent: ExternalIntent
+  category?: CaseCategory
+  /** Internal, English, one or two sentences. */
+  summary: string
+  /** Offers with times and costs, e.g. "today 16:00 with 180 EUR call-out, or Monday 08:00 at the normal rate". */
+  options: { window?: TimeWindow; cost?: Money; note?: string }[]
+  /** A person has to decide something because of this message. */
+  requiresDecision: boolean
+  confidence: number
+  suspectedInjection: boolean
+}
+
 export interface PerceptionModel {
   readonly ref: ModelRef
   classify(input: { text: RedactedText; language?: LanguageTag; candidates: ClassifierCandidate[] }): Promise<ClassificationResult>
@@ -122,6 +137,15 @@ export interface PerceptionModel {
     options?: string[]
     language: LanguageTag
   }): Promise<StaffAnswerDraft>
+  /** Reads an e-mail, a noted phone call or a status message from someone other than a guest or contractor. */
+  interpretExternalMessage(input: {
+    text: RedactedText
+    partyRole: PartyRole
+    nowLocal: string
+    timezone: string
+    /** Categories of the open cases this message may concern. */
+    openCategories: CaseCategory[]
+  }): Promise<ExternalInterpretation>
 }
 
 /** Chooses one entry from a menu. Implementations: rule baseline, Gemini, a local model. */
@@ -230,6 +254,8 @@ export interface VerificationRequestStore {
   find(caseId: CaseId, purpose: VerificationPurpose): { requestId: string; attempts: number; createdAt: IsoTime } | undefined
   bumpAttempts(caseId: CaseId, purpose: VerificationPurpose): number
   clear(caseId: CaseId, purpose: VerificationPurpose): void
+  /** Forgets all pending requests (demo reset). */
+  clearAll(): void
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -337,6 +363,8 @@ export interface EventStore {
   lastSeq(): Promise<number>
   /** Removes everything. Only used by the demo reset. */
   clear(): Promise<void>
+  /** Releases handles (database file, network client). */
+  close?(): Promise<void>
 }
 
 export interface StoredMedia {
@@ -356,6 +384,8 @@ export interface StoredMedia {
 /** Media is stored outside any web root under random names and served only through signed access. */
 export interface MediaStore {
   put(input: {
+    /** Only for origin 'reference': store under this predetermined id. Refused for every other origin. */
+    id?: MediaId
     bytes: Uint8Array
     mime: string
     kind: MediaKind
@@ -368,6 +398,8 @@ export interface MediaStore {
   getMeta(id: MediaId): Promise<StoredMedia | undefined>
   read(id: MediaId): Promise<Uint8Array | undefined>
   delete(id: MediaId): Promise<void>
+  /** Removes everything. Only used by the demo reset. */
+  clear(): Promise<void>
 }
 
 // ---------------------------------------------------------------------------------------------------

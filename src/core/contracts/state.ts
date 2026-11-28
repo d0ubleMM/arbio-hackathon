@@ -16,25 +16,29 @@ import type {
   TicketId,
   UnitId,
 } from './ids'
-import type { KnowledgeScope, LanguageTag, Money, Scope, Team, TicketPriority, TimeWindow } from './common'
+import type { CaseCategory, KnowledgeScope, LanguageTag, Money, Scope, Team, TicketPriority, TimeWindow } from './common'
 import type { AgentAction, CaseStatus, HandoverReason, QuestionKind, SignalKind } from './actions'
 import type { FactAssertion, FactSet, FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
 import type {
   AgentMessageKind,
+  CaseChannel,
   ContractorOutcome,
   CraftsmanBrief,
+  DeviceEventKind,
   GuestTone,
   KnowledgeAuthor,
   LiveEndReasonCode,
   OutboundRequested,
   PlanAsk,
   PlanStep,
+  ProactiveIssueKind,
   QuestionSubject,
   RuleEffect,
   TicketClosed,
   WorkReportDetails,
 } from './events'
 import type { SystemActionType } from './playbook'
+import type { PartyRole } from './reference'
 import type { VerificationPurpose } from './security'
 
 /**
@@ -67,9 +71,14 @@ import type { VerificationPurpose } from './security'
 
 export interface TranscriptEntry {
   id: MessageId
-  from: 'guest' | 'agent' | 'staff'
+  /** automation: the company's earlier automatic replies, imported with the history. */
+  from: 'guest' | 'agent' | 'staff' | 'automation'
   text: string
   at: IsoTime
+  /** For imported history: the colleague's name or "Auto-reply". */
+  sentBy?: string
+  /** Imported from before the system took the case over (case.history_imported). */
+  historical?: boolean
   kind?: AgentMessageKind
   via?: 'chat' | 'voice' | 'video_narration' | 'plan_correction' | 'live_session'
   mediaIds: MediaId[]
@@ -155,7 +164,9 @@ export interface CaseState {
   reservationId: ReservationId
   unitId: UnitId
   buildingId: BuildingId
-  channel: 'web' | 'voice' | 'whatsapp'
+  channel: CaseChannel
+  /** How the case came about: a guest wrote, it was taken over at start, or the system noticed it. */
+  source: 'guest' | 'import' | 'proactive'
   language: LanguageTag
   status: CaseStatus
   owner: { kind: 'agent' } | { kind: 'staff'; staffId: StaffId }
@@ -170,6 +181,10 @@ export interface CaseState {
   tone: GuestTone
   wantsHuman: boolean
   transcript: TranscriptEntry[]
+  /** Internal notes from outside messages, devices, the job plan, stay changes and issues. Never for guests. */
+  notes: CaseNote[]
+  /** Proactive issues this case handles. */
+  issueKeys: string[]
   media: CaseMedia[]
   plan?: PlanState
   selfHelp: SelfHelpAttemptState[]
@@ -268,6 +283,8 @@ export interface QuestionState {
   ticketId?: TicketId
   kind: QuestionKind
   subject: QuestionSubject
+  team: Team
+  urgency: 'now' | 'next_shift'
   text: string
   why: string
   proposal?: { answer: string; basis: string }
@@ -338,4 +355,54 @@ export interface WorldState {
   effects: Record<EffectId, EffectState>
   /** Rules that staff approved; they extend the policy at run time. */
   approvedRules: RuleEffect[]
+  /** Proactive issues by issueKey. */
+  issues: Record<string, IssueState>
+  /** Last known state of lock devices, from device.event_received. */
+  devices: Record<string, DeviceState>
+}
+
+/**
+ * An internal note on a case. The reducer adds notes as follows:
+ * - external.message_received: to relatesTo.caseId, else to every open case of relatesTo.reservationId,
+ *   else of relatesTo.unitId, else of relatesTo.buildingId (cases whose unit is in that building);
+ * - external.message_interpreted: next to the note of its message, with the summary;
+ * - device.event_received: to the open cases of its reservationId, else of its unitId;
+ * - job.updated: to the open cases of the job's reservationId, else of its unitId;
+ * - stay.changed: to the open cases of the reservation;
+ * - issue.detected: to the cases that list the issue (see case.opened issueKey).
+ */
+export interface CaseNote {
+  at: IsoTime
+  kind: 'external' | 'device' | 'job' | 'stay' | 'issue'
+  /** Internal one-liner for staff views. */
+  text: string
+  partyName?: string
+  partyRole?: PartyRole
+  /** Id of the message, device, job or issue the note comes from. */
+  refId?: string
+}
+
+export interface IssueState {
+  issueKey: string
+  kind: ProactiveIssueKind
+  category: CaseCategory
+  unitId?: UnitId
+  buildingId?: BuildingId
+  reservationIds: ReservationId[]
+  priority: TicketPriority
+  summary: string
+  evidence: string[]
+  actBy?: IsoTime
+  status: 'open' | 'resolved'
+  /** Cases opened for or linked to this issue (case.opened with this issueKey). */
+  caseIds: CaseId[]
+  detectedAt: IsoTime
+  resolvedAt?: IsoTime
+}
+
+export interface DeviceState {
+  deviceId: string
+  lastKind: DeviceEventKind
+  batteryLevel?: number
+  lastEventAt: IsoTime
 }

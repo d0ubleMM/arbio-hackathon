@@ -2,7 +2,7 @@ import type { CaseId, Clock, IdGenerator, IsoTime, MediaId, QuestionId, Reservat
 import type { KnowledgeScope, LanguageTag, Money, TimeWindow } from './common'
 import type { AgentAction, AllowedAction, DecisionContext, QuestionKind } from './actions'
 import type { FactSet, MediaKind } from './facts'
-import type { EventEnvelope, EventPayload, EventRefs, NewEvent } from './events'
+import type { CaseChannel, EventEnvelope, EventPayload, EventRefs, NewEvent } from './events'
 import type {
   CompensationRule,
   Condition,
@@ -82,10 +82,12 @@ export interface PlaybookApi {
   evaluate(condition: Condition, facts: FactSet, options?: { confirmedOnly?: boolean }): boolean
   /** Facts required for the stage that are neither known nor obtainable by lookup. */
   missingFacts(playbook: Playbook, facts: FactSet, stage: FactStage): FactSpec[]
+  /** Does not check requiresAttributes: the caller drops steps whose unit attributes are unknown (KnowledgeApi.lookupAttribute). */
   applicableSelfHelp(playbook: Playbook, facts: FactSet, attempts: SelfHelpAttemptState[]): SelfHelpStep[]
   applicableWork(playbook: Playbook, facts: FactSet, options: { confirmedOnly: boolean }): WorkRule[]
-  applicableCompensation(playbook: Playbook, facts: FactSet): CompensationRule[]
-  applicableSystemActions(playbook: Playbook, facts: FactSet): SystemActionRule[]
+  /** Money and system actions should be decided on confirmed facts: pass { confirmedOnly: true } there. */
+  applicableCompensation(playbook: Playbook, facts: FactSet, options?: { confirmedOnly?: boolean }): CompensationRule[]
+  applicableSystemActions(playbook: Playbook, facts: FactSet, options?: { confirmedOnly?: boolean }): SystemActionRule[]
   shouldHandOver(playbook: Playbook, facts: FactSet): boolean
   classifierCandidates(set: PlaybookSet): ClassifierCandidate[]
   /** Replaces {{unit.<key>}} placeholders. Returns the keys that could not be filled. */
@@ -96,10 +98,12 @@ export interface PolicyApi {
   /** Validates raw policy rules at run time. Throws on invalid input. */
   parseRules(raw: unknown): PolicyRules
   evaluate(input: PolicyInput): PolicyVerdict
-  /** What a compensation rule yields before any limit. */
-  computeCompensation(rule: CompensationRule, reservation: Reservation, facts: FactSet): Money
+  /** What a compensation rule yields before any limit. confirmedOnly: count only confirmed facts (for granting). */
+  computeCompensation(rule: CompensationRule, reservation: Reservation, facts: FactSet, options?: { confirmedOnly?: boolean }): Money
   /** Whether a passed verification for this purpose is still valid at the given time. */
   verificationValid(caseState: CaseState, purpose: VerificationPurpose, rules: PolicyRules, now: IsoTime): boolean
+  /** Readable label of a rule id from PolicyVerdict.ruleIds, for the back office, in German or English. */
+  describeRule(ruleId: string, language: LanguageTag): string
 }
 
 export interface KnowledgeApi extends Reactor {
@@ -164,6 +168,18 @@ export interface SignalsApi {
   evaluate(world: WorldState, caseId: CaseId, deps: CoreDeps): NewEvent[]
 }
 
+/**
+ * The proactive layer: problems the system sees before anyone reports them (see IssueDetected).
+ * - scan: state-based and idempotent; emits issue.detected once per issueKey and issue.resolved when an issue is
+ *   no longer true. Called after every batch and on every tick.
+ * - react: turns a detected issue into work, by opening a case (case.opened with source proactive, channel
+ *   system, the issueKey) for the reservation it concerns most, or by linking it to an open case of that
+ *   reservation and category.
+ */
+export interface ProactiveApi extends Reactor {
+  scan(world: WorldState, deps: CoreDeps): NewEvent[]
+}
+
 export interface ViewDeps {
   directory: Directory
   playbooks: PlaybookSet
@@ -194,7 +210,11 @@ export interface VisibilityApi {
  * ordering, appending and the world.
  */
 export interface EngineIo {
-  /** Model and media work that a stored event calls for (classification, fact extraction, media analysis). */
+  /**
+   * Model and media work that a stored event calls for: classification and fact extraction for guest messages,
+   * plan corrections and imported history (case.history_imported, read as one conversation); media analysis;
+   * interpretation of outside messages (external.message_received -> external.message_interpreted).
+   */
   perceive(event: EventEnvelope, world: WorldState): Promise<NewEvent[]>
   /** Carries out one requested side effect (outbound.requested, verification.requested, system_action.requested). */
   perform(event: EventEnvelope, world: WorldState): Promise<NewEvent[]>
@@ -236,7 +256,7 @@ export interface Engine {
   tick(): Promise<void>
 
   /** Opens a case for a reservation and returns its id. */
-  openCase(input: { reservationId: ReservationId; channel: 'web' | 'voice' | 'whatsapp'; language?: LanguageTag }): Promise<CaseId>
+  openCase(input: { reservationId: ReservationId; channel: CaseChannel; language?: LanguageTag; source?: 'guest' | 'import' | 'proactive' }): Promise<CaseId>
   /** Validates and stores an upload, appends guest.media_received and starts its analysis. */
   ingestGuestMedia(input: {
     caseId: CaseId

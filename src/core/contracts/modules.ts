@@ -1,10 +1,11 @@
-import type { Clock, IdGenerator, StaffId, UnitId } from './ids'
+import type { Clock, IdGenerator, IsoTime, ReservationId, SettableClock, StaffId, UnitId } from './ids'
 import type {
   DecisionApi,
   Engine,
   KnowledgeApi,
   PlaybookApi,
   PolicyApi,
+  ProactiveApi,
   ReconcilerApi,
   SignalsApi,
   StateApi,
@@ -33,7 +34,20 @@ import type {
   VerificationRequestStore,
   VerificationService,
 } from './ports'
-import type { Building, Contractor, Directory, Guest, Reservation, Unit } from './reference'
+import type {
+  Building,
+  Contractor,
+  Directory,
+  Guest,
+  HistoryMessage,
+  KnowledgeArticle,
+  LiveDirectory,
+  LockDevice,
+  Party,
+  PlannedJob,
+  Reservation,
+  Unit,
+} from './reference'
 import type {
   AnalyticsEvent,
   Logger,
@@ -67,6 +81,12 @@ export interface SeedSecret {
   name: SecretName
   /** Demo value. In production this comes from the company's vault, never from a file. */
   value: string
+  /** Personal codes belong to one reservation. */
+  reservationId?: ReservationId
+  /** Codes that open one device (gate, house door, apartment door). */
+  deviceId?: string
+  validFrom?: IsoTime
+  validUntil?: IsoTime
 }
 
 export interface SeedReference {
@@ -79,6 +99,17 @@ export interface SeedReference {
   staff: { id: StaffId; name: string }[]
 }
 
+/** Reference data plus everything else the company already knows, as of one moment (Arbio's data pack). */
+export interface ReferenceSnapshot extends SeedReference {
+  snapshotAt: IsoTime
+  parties: Party[]
+  articles: KnowledgeArticle[]
+  /** Guest conversations before the snapshot, by reservation, oldest message first. */
+  history: Partial<Record<ReservationId, HistoryMessage[]>>
+  jobs: PlannedJob[]
+  lockDevices: LockDevice[]
+}
+
 export interface CoreModules {
   state: StateApi
   playbook: PlaybookApi
@@ -88,13 +119,14 @@ export interface CoreModules {
   visibility: VisibilityApi
   signals: SignalsApi
   knowledge: KnowledgeApi
+  proactive: ProactiveApi
 }
 
 export interface EngineDeps {
   store: EventStore
   media: MediaStore
   verificationRequests: VerificationRequestStore
-  directory: Directory
+  directory: LiveDirectory
   playbooks: PlaybookSet
   policyRules: PolicyRules
   clock: Clock
@@ -148,6 +180,8 @@ export interface HttpDeps {
   staff: { id: StaffId; name: string }[]
   logger: Logger
   config: AppConfig
+  /** Further route groups mounted under their path (demo replayer, voice routes). */
+  mount?: { path: string; app: HttpApp }[]
   /** Demo helpers; only present when config.demoMode is true. */
   demo?: {
     reset(): Promise<void>
@@ -159,6 +193,20 @@ export interface HttpDeps {
 /** Minimal shape of a web-standard request handler (what Hono's app is). */
 export interface HttpApp {
   fetch(request: Request): Response | Promise<Response>
+}
+
+/** Demo only: what the day replayer's endpoints (SIM_ROUTES in sim.ts) need. */
+export interface SimDeps {
+  engine: Engine
+  directory: LiveDirectory
+  clock: SettableClock
+  core: CoreModules
+  /** Technicians and partners from the replayed day enter through this channel (the mock in demo mode). */
+  contractorChannel: MessagingChannel
+  outbox(): { at: string; to: string; kind: string; text: string; quickReplies: string[] }[]
+  /** Clears the event log and media, and resets the directory and the clock to the snapshot (or to now). */
+  reset(now?: Date): Promise<void>
+  logger: Logger
 }
 
 export interface MockMessagingChannel extends MessagingChannel {
@@ -189,11 +237,17 @@ export interface ModuleManifest {
   '@core/visibility': { visibilityApi: VisibilityApi }
   '@core/signals': { signalsApi: SignalsApi }
   '@core/knowledge': { knowledgeApi: KnowledgeApi }
+  '@core/proactive': { proactiveApi: ProactiveApi }
 
   '@data/seed': {
     seedPlaybooks: Playbook[]
     seedPolicyRules: PolicyRules
-    seedReference: SeedReference
+    /** Arbio's data pack, mapped (loadArbioSnapshot()). */
+    seedReference: ReferenceSnapshot
+  }
+  '@data/arbio': {
+    /** Loads and validates Arbio's data pack (default directory data/arbio-pack/data) and maps it. */
+    loadArbioSnapshot(dir?: string): ReferenceSnapshot
   }
 
   '@adapters/gemini': {
@@ -261,7 +315,7 @@ export interface ModuleManifest {
     securityHeaders(options: { publicBaseUrl: string }): Record<string, string>
   }
   '@server/directory': {
-    createDirectory(reference: SeedReference): Directory
+    createDirectory(reference: SeedReference | ReferenceSnapshot): LiveDirectory
   }
   '@server/engine': {
     createEngine(deps: EngineDeps): Engine
@@ -270,6 +324,15 @@ export interface ModuleManifest {
   }
   '@server/http': {
     createApp(deps: HttpDeps): HttpApp
+  }
+  '@server/sim': {
+    /** The SIM_ROUTES endpoints. Mounted only in demo mode. */
+    createSimRoutes(deps: SimDeps): HttpApp
+    /**
+     * Takes over the situation at the snapshot: opens a case (source import, channel channel_manager) with its
+     * history for every conversation that is still open, then runs the proactive scan once.
+     */
+    importSnapshot(deps: SimDeps): Promise<{ casesOpened: number; issuesDetected: number }>
   }
   '@server/config': {
     loadConfig(env: Record<string, string | undefined>): AppConfig
