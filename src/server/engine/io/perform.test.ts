@@ -184,22 +184,22 @@ describe('perform: one-time codes', () => {
 
   it('ends the verification after the allowed number of attempts', async () => {
     const { harness, log, io } = s01()
-    log.addAll(await io.perform(log.add({ type: 'verification.requested', caseId: CASE, purpose: 'entry_consent', channel: 'sms', effectId: asId<EffectId>('effect_v') }), log.world))
+    log.addAll(await io.perform(log.add({ type: 'verification.requested', caseId: CASE, purpose: 'change_reservation', channel: 'sms', effectId: asId<EffectId>('effect_v') }), log.world))
     const max = harness.deps.policyRules.verification.maxAttempts
     const results = []
-    for (let index = 0; index < max; index += 1) results.push(await io.checkVerification({ caseId: CASE, purpose: 'entry_consent', code: 'abc' }, log.world))
+    for (let index = 0; index < max; index += 1) results.push(await io.checkVerification({ caseId: CASE, purpose: 'change_reservation', code: 'abc' }, log.world))
     expect(results.slice(0, -1).every(result => result.reason === 'wrong_code' && result.events.length === 0)).toBe(true)
     const last = results[results.length - 1]
     expect(last?.reason).toBe('too_many_attempts')
-    expect(last?.events.map(e => e.payload)).toEqual([{ type: 'verification.completed', caseId: CASE, purpose: 'entry_consent', ok: false, attempts: max }])
-    expect(await io.checkVerification({ caseId: CASE, purpose: 'entry_consent', code: '123456' }, log.world)).toEqual({ ok: false, reason: 'not_found', events: [] })
+    expect(last?.events.map(e => e.payload)).toEqual([{ type: 'verification.completed', caseId: CASE, purpose: 'change_reservation', ok: false, attempts: max }])
+    expect(await io.checkVerification({ caseId: CASE, purpose: 'change_reservation', code: '123456' }, log.world)).toEqual({ ok: false, reason: 'not_found', events: [] })
   })
 
   it('completes as failed when the code cannot be sent', async () => {
     const { harness, log, io } = s01()
     harness.deps.channels.verification = { ...harness.verification, start: async () => Promise.reject(new Error('down')) }
-    const events = await io.perform(log.add({ type: 'verification.requested', caseId: CASE, purpose: 'entry_consent', channel: 'sms', effectId: asId<EffectId>('effect_v') }), log.world)
-    expect(events.map(e => e.payload)).toEqual([{ type: 'verification.completed', caseId: CASE, purpose: 'entry_consent', ok: false, attempts: 0 }])
+    const events = await io.perform(log.add({ type: 'verification.requested', caseId: CASE, purpose: 'change_reservation', channel: 'sms', effectId: asId<EffectId>('effect_v') }), log.world)
+    expect(events.map(e => e.payload)).toEqual([{ type: 'verification.completed', caseId: CASE, purpose: 'change_reservation', ok: false, attempts: 0 }])
   })
 })
 

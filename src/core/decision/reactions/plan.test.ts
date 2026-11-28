@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { asId, RESERVED_FACTS } from '@core/contracts'
 import type { CaseId, EffectId, PlanId, PlanProposed } from '@core/contracts'
-import { parseWindow } from './plan'
+import { confirmedEntry, parseWindow } from './plan'
 import { Harness, S01, fact, messagesOf, ofType, openCase } from './test-support'
 
 const ANNA = asId<CaseId>('case_s01')
@@ -79,24 +79,23 @@ describe('plan.confirmed', () => {
 
     const assertedKeys = ofType(produced, 'facts.asserted').flatMap((p) => p.assertions.map((a) => a.key))
     expect(assertedKeys).not.toContain(RESERVED_FACTS.accessMode)
-    expect(assertedKeys).toContain(RESERVED_FACTS.accessFrom)
+    expect(assertedKeys).not.toContain(RESERVED_FACTS.accessFrom)
     expect(ofType(produced, 'verification.requested')).toMatchObject([{ purpose: 'entry_consent', channel: 'sms' }])
     expect(messagesOf(produced)[0]?.text).toMatch(/code I have just sent/)
 
-    const afterCode = h.submit({ type: 'verification.completed', caseId: ANNA, purpose: 'entry_consent', ok: true, attempts: 1 })
-    const [consent] = ofType(afterCode, 'facts.asserted')
-    expect(consent?.assertions.find((a) => a.key === RESERVED_FACTS.accessMode)).toMatchObject({ value: 'entry_consented', provenance: 'guest_confirmed' })
-    expect(h.world.cases[ANNA]?.facts[RESERVED_FACTS.accessMode]?.value).toBe('entry_consented')
-
+    // Only the verifier may issue the scoped facts, in the same write as the pass.
     expect(h.submit({ type: 'verification.completed', caseId: ANNA, purpose: 'entry_consent', ok: true, attempts: 1 })).toEqual([])
+    expect(h.world.cases[ANNA]?.facts[RESERVED_FACTS.accessMode]).toBeUndefined()
+    const entry = confirmedEntry(h.world.cases[ANNA]!, h.world.cases[ANNA]!.plan!.confirmedAt!)
+    expect(entry?.facts.assertions.map(a => a.key)).toEqual([RESERVED_FACTS.accessMode, RESERVED_FACTS.accessFrom, RESERVED_FACTS.accessTo])
   })
 
-  it('S01: with a valid code already passed, entry is recorded at once', () => {
+  it('S01: a pass from another visit cannot authorize a new confirmation', () => {
     const h = passEntryCode(s01WithPlan())
-    const produced = h.submit({ type: 'plan.confirmed', caseId: ANNA, planId: PLAN, version: 1, answers: { ask_entry: 'entry_allowed' } })
-    expect(ofType(produced, 'verification.requested')).toEqual([])
+    const produced = h.submit({ type: 'plan.confirmed', caseId: ANNA, planId: PLAN, version: 1, answers: { ask_entry: 'entry_allowed', ask_window: WINDOW } })
+    expect(ofType(produced, 'verification.requested')).toHaveLength(1)
     const keys = ofType(produced, 'facts.asserted').flatMap((p) => p.assertions)
-    expect(keys.find((a) => a.key === RESERVED_FACTS.accessMode)?.value).toBe('entry_consented')
+    expect(keys.find((a) => a.key === RESERVED_FACTS.accessMode)).toBeUndefined()
   })
 
   it('S01: a failed code keeps everybody out and offers a person', () => {

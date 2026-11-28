@@ -1,10 +1,11 @@
 import { freshWifiEpisode } from '../wifi'
-import { isConfirmed } from '@core/contracts'
+import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
 import type {
   CaseId,
   CaseMedia,
   CaseOpened,
   CaseState,
+  EventId,
   CompensationState,
   FactAssertion,
   FactSet,
@@ -30,9 +31,19 @@ import type { Handlers } from './world'
 /** Handler for an event about exactly one case. An unknown case leaves the world as it is. */
 const GRANTED: readonly CompensationState['status'][] = ['approved', 'offered', 'accepted']
 
-function onCase<P extends { caseId: CaseId }>(change: (current: CaseState, payload: P, at: IsoTime) => CaseState) {
-  return (world: WorldState, payload: P, at: IsoTime): WorldState =>
-    changeCase(world, payload.caseId, (current) => change(current, payload, at))
+function onCase<P extends { caseId: CaseId }>(change: (current: CaseState, payload: P, at: IsoTime, eventId: EventId) => CaseState) {
+  return (world: WorldState, payload: P, at: IsoTime, eventId: EventId): WorldState =>
+    changeCase(world, payload.caseId, (current) => change(current, payload, at, eventId))
+}
+
+/** A replaced or withdrawn visit plan cannot authorize a technician's next visit. History stays in the log. */
+function withoutPlanAccess(c: CaseState): FactSet {
+  if (!c.plan?.asks.some(ask => ask.kind === 'entry_consent' || ask.kind === 'presence_window')) return c.facts
+  const facts = { ...c.facts }
+  delete facts[RESERVED_FACTS.accessMode]
+  delete facts[RESERVED_FACTS.accessFrom]
+  delete facts[RESERVED_FACTS.accessTo]
+  return facts
 }
 
 function newCase(p: CaseOpened, at: IsoTime): CaseState {
@@ -298,6 +309,7 @@ export const caseHandlers = {
 
   'plan.proposed': onCase((c, p, at) => ({
     ...c,
+    facts: withoutPlanAccess(c),
     plan: {
       planId: p.planId,
       version: p.version,
@@ -315,12 +327,12 @@ export const caseHandlers = {
 
   // Only the plan that is on the table can be confirmed: a stale card, a superseded plan or a second tap
   // changes nothing.
-  'plan.confirmed': onCase((c, p, at) => {
+  'plan.confirmed': onCase((c, p, at, eventId) => {
     const plan = c.plan
     if (plan === undefined || plan.status !== 'proposed' || plan.planId !== p.planId || plan.version !== p.version) return c
     return {
       ...c,
-      plan: { ...plan, status: 'confirmed', answers: { ...p.answers }, confirmedAt: at },
+      plan: { ...plan, status: 'confirmed', answers: { ...p.answers }, confirmedAt: at, confirmationEventId: eventId },
       ...afterGuest(c, 'plan.confirmed', at),
     }
   }),
@@ -328,6 +340,7 @@ export const caseHandlers = {
   // Whatever version the guest was looking at: once they ask for a correction, no plan stays confirmable.
   'plan.correction_requested': onCase((c, _p, at) => ({
     ...c,
+    facts: withoutPlanAccess(c),
     ...(c.plan === undefined ? {} : { plan: { ...c.plan, status: 'superseded' } }),
     ...afterGuest(c, 'plan.correction_requested', at),
   })),

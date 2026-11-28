@@ -1,3 +1,5 @@
+import { confirmedEntry } from '@core/decision/reactions/plan'
+import { isoTime } from '@core/contracts'
 import { stillBroken } from '../../core/wifi'
 import { checkWifiTicket, wifiCheckDue } from '../wifi/ticket'
 import type {
@@ -200,10 +202,13 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     return serial(async () => {
       const caseState = caseOf(input.caseId)
       if (caseState === undefined) return { ok: false }
+      const entry = input.purpose === 'entry_consent' ? confirmedEntry(caseState, isoTime(deps.clock.now())) : undefined
+      if (input.purpose === 'entry_consent' && !entry) return { ok: false }
       const effectId = deps.ids.next('effect')
       const stored = await loop.run([
         {
           actor: { kind: 'guest', reservationId: caseState.reservationId },
+          ...(entry && { causedBy: entry.confirmationId }),
           payload: { type: 'verification.requested', caseId: input.caseId, purpose: input.purpose, channel: 'sms', effectId },
         },
       ])

@@ -1,4 +1,4 @@
-import type { CaseId, ContractorId, EffectId, IsoTime, MediaId, TicketId, UnitId } from './ids'
+import type { CaseId, ContractorId, EffectId, EventId, IsoTime, MediaId, TicketId, UnitId } from './ids'
 import type { CaseCategory, LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
 import type { DecisionContext, ModelDecision, QuestionKind } from './actions'
 import type { FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
@@ -271,8 +271,8 @@ export interface VerificationService {
 /** Keeps provider request ids out of the event log. */
 export interface VerificationRequestStore {
   /** Refuses a provider handle already bound to a different challenge. */
-  save(input: { caseId: CaseId; purpose: VerificationPurpose; requestId: string; createdAt: IsoTime; recipient?: string }): boolean
-  find(caseId: CaseId, purpose: VerificationPurpose, recipient?: string): { requestId: string; attempts: number; createdAt: IsoTime } | undefined
+  save(input: { caseId: CaseId; purpose: VerificationPurpose; requestId: string; createdAt: IsoTime; recipient?: string; entryConfirmationId?: EventId }): boolean
+  find(caseId: CaseId, purpose: VerificationPurpose, recipient?: string): { requestId: string; attempts: number; createdAt: IsoTime; entryConfirmationId?: EventId } | undefined
   bumpAttempts(caseId: CaseId, purpose: VerificationPurpose): number
   clear(caseId: CaseId, purpose: VerificationPurpose): void
   /** Forgets all pending requests (demo reset). */

@@ -1,4 +1,5 @@
 import type { CaseId, NewEvent, VerificationCompleted, VerificationPurpose, WorldState } from '@core/contracts'
+import { confirmedEntry } from '@core/decision/reactions/plan'
 import { attempt, newEvent, type IoContext } from './context'
 
 /**
@@ -21,17 +22,30 @@ export async function checkVerification(ctx: IoContext, input: { caseId: CaseId;
   }
   const pending = deps.verificationRequests.find(input.caseId, input.purpose, recipient)
   if (pending === undefined) return { ok: false, reason: 'not_found', events: [] }
+  const entryForRequest = () => {
+    const entry = confirmedEntry(caseState, ctx.now())
+    return entry?.confirmationId === pending.entryConfirmationId ? entry : undefined
+  }
   const max = deps.policyRules.verification.maxAttempts
   const attempts = deps.verificationRequests.bumpAttempts(input.caseId, input.purpose)
 
   const finish = async (ok: boolean, reason?: string): Promise<VerificationCheck> => {
+    const entry = ok && input.purpose === 'entry_consent' ? entryForRequest() : undefined
+    if (ok && input.purpose === 'entry_consent' && !entry) {
+      ok = false
+      reason = 'consent_changed'
+    }
     deps.verificationRequests.clear(input.caseId, input.purpose)
     if (!ok) await attempt(ctx, 'verification cancel', { caseId: input.caseId }, () => deps.channels.verification.cancel(pending.requestId), undefined)
     const payload: VerificationCompleted = { type: 'verification.completed', caseId: input.caseId, purpose: input.purpose, ok, attempts }
-    const events = [newEvent({ kind: 'guest', reservationId: caseState.reservationId }, payload)]
+    const actor = { kind: 'guest' as const, reservationId: caseState.reservationId }
+    const events: NewEvent[] = entry
+      ? [{ actor, payload, causedBy: entry.confirmationId }, { actor, payload: entry.facts, causedBy: entry.confirmationId }]
+      : [newEvent(actor, payload)]
     return reason === undefined ? { ok, events } : { ok, reason, events }
   }
 
+  if (input.purpose === 'entry_consent' && !entryForRequest()) return finish(false, 'consent_changed')
   if (attempts > max) return finish(false, 'too_many_attempts')
   const code = typeof input.code === 'string' ? input.code.replace(/\s+/g, '') : ''
   const lastTry = attempts >= max

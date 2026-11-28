@@ -199,7 +199,7 @@ describe('a dripping tap, end to end', () => {
           },
         },
       ],
-      plan: { ...planState(), status: 'confirmed', answers: { access: 'yes' }, proposedAt: time(12), confirmedAt: time(13) },
+      plan: { ...planState(), status: 'confirmed', answers: { access: 'yes' }, proposedAt: time(12), confirmedAt: time(13), confirmationEventId: 'event_13' },
       selfHelp: [{ stepId: 'close_fully', attempt: 1, at: time(6), via: 'chat', worked: false, observation: 'tropft weiter' }],
       ticketIds: [T1],
       questionIds: [],

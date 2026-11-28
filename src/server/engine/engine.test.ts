@@ -135,8 +135,8 @@ describe('verification', () => {
     )
     await engine.start()
     const caseId = await engine.openCase({ reservationId: reservation.id, channel: 'web' })
-    expect(await engine.startVerification({ caseId, purpose: 'entry_consent' })).toEqual({ ok: false })
-    expect(await engine.startVerification({ caseId: asId<CaseId>('cas_none'), purpose: 'entry_consent' })).toEqual({ ok: false })
+    expect(await engine.startVerification({ caseId, purpose: 'change_reservation' })).toEqual({ ok: false })
+    expect(await engine.startVerification({ caseId: asId<CaseId>('cas_none'), purpose: 'change_reservation' })).toEqual({ ok: false })
   })
 
   it('withholds entry verification success when its input batch cannot be stored', async () => {
