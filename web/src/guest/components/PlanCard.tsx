@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import type { GuestPlanCard } from '@core/contracts'
+import type { GuestAnswerRequest, GuestPlanCard } from '@core/contracts'
 import { formatWindow } from '../../app/format'
 import { useMediaUrl } from '../../app/context'
 import { useI18n } from '../../app/i18n'
 import { IconCheck } from '../../app/icons'
+import { findingAnswer, findingKey, findingVerdict, type FindingVerdict } from '../logic'
 import { FindingImage } from './FindingImage'
 
 interface Props {
@@ -12,22 +13,32 @@ interface Props {
   busy: boolean
   onConfirm: (answers: Record<string, string>) => void
   onCorrect: (text: string) => void
+  /** Records one "Ist es das?" answer on the server (GuestAnswerRequest kind 'finding'). */
+  onFinding: (request: GuestAnswerRequest) => Promise<boolean>
 }
 
-type FindingVerdict = 'yes' | 'no'
-
 /** "So habe ich es verstanden / Das passiert jetzt / Das brauche ich von dir", then confirm or change. */
-export function PlanCard({ plan, now, busy, onConfirm, onCorrect }: Props) {
+export function PlanCard({ plan, now, busy, onConfirm, onCorrect, onFinding }: Props) {
   const { t, lang } = useI18n()
   const mediaUrl = useMediaUrl()
   const [answers, setAnswers] = useState<Record<string, string>>({})
-  const [verdicts, setVerdicts] = useState<Record<number, FindingVerdict>>({})
+  // The guest's answers on this page, by finding; the server's recorded answer (finding.confirmed) shows otherwise.
+  const [verdicts, setVerdicts] = useState<Record<string, FindingVerdict | null>>({})
   const [changing, setChanging] = useState(false)
   const [text, setText] = useState('')
   const [hint, setHint] = useState(false)
 
   const unanswered = plan.asks.filter((ask) => ask.options?.length && !answers[ask.id])
-  const rejected = plan.findings.filter((_, index) => verdicts[index] === 'no')
+  const rejected = plan.findings.filter((finding) => findingVerdict(finding, verdicts) === 'no')
+
+  const answerFinding = (finding: GuestPlanCard['findings'][number], verdict: FindingVerdict) => {
+    const key = findingKey(finding)
+    setVerdicts((v) => ({ ...v, [key]: verdict }))
+    // Not recorded (the error shows on the card): ask again instead of showing an answer the server does not have.
+    void onFinding(findingAnswer(finding, verdict === 'yes')).then((recorded) => {
+      if (!recorded) setVerdicts(({ [key]: _, ...rest }) => rest)
+    })
+  }
 
   const confirm = () => {
     if (rejected.length) {
@@ -56,10 +67,10 @@ export function PlanCard({ plan, now, busy, onConfirm, onCorrect }: Props) {
         <section className="plan__section">
           <h3 className="plan__heading">{t('guest.findings')}</h3>
           <ul className="findings">
-            {plan.findings.map((finding, index) => {
-              const verdict = verdicts[index]
+            {plan.findings.map((finding) => {
+              const verdict = findingVerdict(finding, verdicts)
               return (
-                <li key={`${finding.mediaId}-${index}`} className={['finding', verdict && `is-${verdict}`].filter(Boolean).join(' ')}>
+                <li key={findingKey(finding)} className={['finding', verdict && `is-${verdict}`].filter(Boolean).join(' ')}>
                   <FindingImage src={mediaUrl(finding.mediaId)} alt={finding.label} box={finding.box} />
                   <div className="finding__body">
                     <p className="finding__label">
@@ -69,17 +80,17 @@ export function PlanCard({ plan, now, busy, onConfirm, onCorrect }: Props) {
                     {verdict ? (
                       <p className={['finding__verdict', verdict === 'yes' ? 'is-done' : 'is-wait'].join(' ')}>
                         {verdict === 'yes' ? t('guest.findingConfirmed') : t('guest.findingRejected')}
-                        <button type="button" className="link-button link-button--small" onClick={() => setVerdicts(({ [index]: _, ...rest }) => rest)}>
+                        <button type="button" className="link-button link-button--small" onClick={() => setVerdicts((v) => ({ ...v, [findingKey(finding)]: null }))}>
                           {t('guest.planChange')}
                         </button>
                       </p>
                     ) : (
                       <div className="finding__ask" role="group" aria-label={`${t('guest.isItThis')} ${finding.label}`}>
                         <span>{t('guest.isItThis')}</span>
-                        <button type="button" className="chip" onClick={() => setVerdicts((v) => ({ ...v, [index]: 'yes' }))}>
+                        <button type="button" className="chip" onClick={() => answerFinding(finding, 'yes')} disabled={busy}>
                           {t('guest.findingYes')}
                         </button>
-                        <button type="button" className="chip" onClick={() => setVerdicts((v) => ({ ...v, [index]: 'no' }))}>
+                        <button type="button" className="chip" onClick={() => answerFinding(finding, 'no')} disabled={busy}>
                           {t('guest.findingNo')}
                         </button>
                       </div>

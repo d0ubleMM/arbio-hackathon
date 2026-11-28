@@ -12,12 +12,17 @@ import type { CaptureResult } from '../capture/devices'
 import { findFixture } from '../fixtures'
 import { fixtureMediaUrl } from '../fixtures/media'
 import { GuestVoicePlayback } from '../voice/GuestVoicePlayback'
+import { IconMic } from '../app/icons'
+import { liveEntryShown } from './logic'
 import { CaseCard } from './components/CaseCard'
 import { Composer } from './components/Composer'
 import { Conversation } from './components/Conversation'
 import { GuestHeader } from './components/GuestHeader'
 import { YourTurn } from './components/YourTurn'
 import { useGuestCase, type GuestCaseData } from './useGuestCase'
+
+/** The short video's cap when no media ask names one. */
+const DEFAULT_VIDEO_SECONDS = 45
 
 /** /c/:token/case/:caseId: data fetching and wiring. Rendering lives in the components. */
 export function GuestCasePage() {
@@ -69,6 +74,7 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
   const now = useNow()
   const [capture, setCapture] = useState<{ mode: CaptureMode; maxVideoSeconds: number } | null>(null)
   const { view, actions } = data
+  const maxVideoSeconds = view?.pendingAsk?.kind === 'media' ? view.pendingAsk.maxVideoSeconds : DEFAULT_VIDEO_SECONDS
 
   // A load error wins over any view: after a 401 or 404 nothing of the case stays on screen.
   if (!view || data.loadError) {
@@ -90,6 +96,8 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
     )
   }
 
+  const startLive = () => void actions.startLive(lang)
+
   const uploadWithMessage = async (result: CaptureResult): Promise<string | null> => {
     const problem = await actions.upload(result)
     return problem ? errorText(t, problem) : null
@@ -100,36 +108,52 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
       <main className="guest guest--case">
         {data.notice && (
           <p className="toast" role="status">
-            {data.notice === 'demo' ? t('common.demoNotSent') : t('guest.humanAsked')}
+            {data.notice === 'demo' ? t('common.demoNotSent') : data.notice === 'live_demo' ? t('guest.liveDemo') : t('guest.humanAsked')}
           </p>
         )}
-        <CaseCard view={view} now={now} stream={data.stream} humanBusy={data.busy} humanAsked={data.humanAsked} onHuman={() => void actions.human()} />
+        <CaseCard
+          view={view}
+          now={now}
+          stream={data.stream}
+          humanBusy={data.busy}
+          humanAsked={data.humanAsked}
+          onHuman={() => void actions.human()}
+          liveState={data.liveState}
+          onLive={startLive}
+          onVideo={() => setCapture({ mode: 'video', maxVideoSeconds })}
+        />
         {view.pendingAsk && (
           <YourTurn
             ask={view.pendingAsk}
             plan={view.plan}
             canStartLive={view.canStartLiveSession}
-            liveState={data.liveUnavailable ? 'unavailable' : data.busy ? 'starting' : 'idle'}
+            liveState={data.liveState}
             busy={data.busy}
             error={data.actionError ? errorText(t, data.actionError) : null}
             now={now}
             onAnswer={(request) => void actions.answer(request)}
+            onFinding={actions.answer}
             onCapture={(mode, maxVideoSeconds) => setCapture({ mode, maxVideoSeconds })}
-            onLive={() => void actions.startLive(lang)}
+            onLive={startLive}
             onPlanConfirm={(answers) => void actions.confirmPlan(answers)}
             onPlanCorrect={(text) => void actions.correctPlan(text)}
             onVerificationStart={actions.verificationStart}
             onVerificationCheck={actions.verificationCheck}
           />
         )}
-        <Conversation messages={view.messages} now={now} voice={<VoiceSlot token={token} view={view} demo={!!data.demo} />} />
+        <Conversation messages={view.messages} now={now} />
+        <VoiceToggle token={token} view={view} demo={!!data.demo} />
       </main>
       <div className="composer-dock">
         <Composer
           busy={data.busy}
           onSend={actions.message}
           onVoice={(result) => void actions.upload(result)}
-          onCamera={() => setCapture({ mode: 'photo', maxVideoSeconds: 45 })}
+          onPhoto={() => setCapture({ mode: 'photo', maxVideoSeconds })}
+          onVideo={() => setCapture({ mode: 'video', maxVideoSeconds })}
+          onLive={liveEntryShown(view) ? startLive : undefined}
+          liveState={data.liveState}
+          maxVideoSeconds={maxVideoSeconds}
         />
       </div>
       {capture && <CaptureSheet mode={capture.mode} maxVideoSeconds={capture.maxVideoSeconds} onClose={() => setCapture(null)} onSubmit={uploadWithMessage} />}
@@ -137,7 +161,29 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
   )
 }
 
-/** Read-aloud and the guest side of a team call (owned by the voice team), next to the conversation. */
+/**
+ * Read-aloud and the guest side of a team call (owned by the voice team), folded behind "Sprechen statt tippen"
+ * below the conversation, so its own text box does not sit next to the composer as a second message input. It
+ * stays mounted while folded (a running call keeps going) and opens by itself once the team has the case.
+ */
+function VoiceToggle({ token, view, demo }: { token: string; view: GuestCaseView; demo: boolean }) {
+  const { t } = useI18n()
+  const withTeam = view.handledBy === 'team'
+  const [open, setOpen] = useState(withTeam)
+  useEffect(() => {
+    if (withTeam) setOpen(true)
+  }, [withTeam])
+  return (
+    <details className="voice-toggle" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="voice-toggle__summary">
+        <IconMic size={20} />
+        <span>{t('guest.voiceToggle')}</span>
+      </summary>
+      <VoiceSlot token={token} view={view} demo={demo} />
+    </details>
+  )
+}
+
 function VoiceSlot({ token, view, demo }: { token: string; view: GuestCaseView; demo: boolean }) {
   const { t } = useI18n()
   const messages = useMemo(() => view.messages.map((m) => ({ id: m.id as string, from: m.from, text: m.text })), [view.messages])

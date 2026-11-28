@@ -18,11 +18,11 @@ import { useStaffCase } from './useStaff'
 export function StaffCasePage() {
   const { caseId = '' } = useParams()
   const demo = useDemoName()
-  return <StaffPage demo={demo}>{(signedIn) => <CaseLoader caseId={caseId} demo={demo} enabled={signedIn} />}</StaffPage>
+  return <StaffPage demo={demo}>{(signedIn, signedOut) => <CaseLoader caseId={caseId} demo={demo} enabled={signedIn} onSignedOut={signedOut} />}</StaffPage>
 }
 
-function CaseLoader({ caseId, demo, enabled }: { caseId: string; demo: string | null; enabled: boolean }) {
-  const data = useStaffCase(caseId, demo, enabled)
+function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; demo: string | null; enabled: boolean; onSignedOut: () => void }) {
+  const data = useStaffCase(caseId, demo, enabled, onSignedOut)
   const { t } = useI18n()
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<ApiError | null>(null)

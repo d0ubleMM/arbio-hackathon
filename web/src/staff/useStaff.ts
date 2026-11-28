@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { StaffCaseView, StaffInboxView, StaffMeResponse } from '@core/contracts'
 import { api, urls, type ApiError } from '../api/client'
-import { applyResult, emptyScoped, readScoped, scopeOf, type ScopedState } from '../api/scope'
+import { applyResult, applyView, emptyScoped, isSessionLost, readScoped, scopeOf, type ScopedState } from '../api/scope'
 import { newerView, useEventStream, type StreamStatus } from '../api/useEventStream'
 import { fixtureFor } from '../fixtures'
 
@@ -45,27 +45,48 @@ export function useStaffSession(demo: string | null) {
     setState({ status: 'signed_out' })
   }, [demo])
 
-  return { state, login, logout, recheck: () => setAttempt((n) => n + 1) }
+  /** A page got 401 or 403 for a request that needs the session: show the sign-in instead of the page. */
+  const expired = useCallback(() => {
+    if (demo) return
+    setState({ status: 'signed_out' })
+  }, [demo])
+
+  return { state, login, logout, expired, recheck: () => setAttempt((n) => n + 1) }
 }
 
-/** The inbox: fixture, or initial load plus the "inbox" event stream. */
-export function useInbox(demo: string | null, enabled: boolean, kind: 'staffInbox' | 'staffTickets' = 'staffInbox') {
+/**
+ * The inbox: fixture, or initial load plus the "inbox" event stream. The view is bound to the signed-in page it was
+ * loaded for: a confirmed 401 or 403 removes it at once (nothing private stays on screen) and calls onSignedOut,
+ * so the page shows the sign-in; a server error keeps the last view next to the error.
+ */
+export function useInbox(demo: string | null, enabled: boolean, kind: 'staffInbox' | 'staffTickets' = 'staffInbox', onSignedOut?: () => void) {
   const fixture = demo ? fixtureFor(demo, kind) : null
-  const [view, setView] = useState<StaffInboxView | undefined>(fixture?.view)
-  const [error, setError] = useState<ApiError | null>(null)
+  const scope = scopeOf('staff-inbox', kind, fixture?.name)
+  const scopeRef = useRef(scope)
+  scopeRef.current = scope
+  const [state, setState] = useState<ScopedState<StaffInboxView>>(() => emptyScoped(scope, fixture?.view))
+  const { view: scopedView, error } = readScoped(state, scope)
+  const view = state.scope === scope ? scopedView : fixture?.view
   const [attempt, setAttempt] = useState(0)
+  const signedOut = useRef(onSignedOut)
+  signedOut.current = onSignedOut
 
   useEffect(() => {
     if (fixture) {
-      setView(fixture.view)
+      setState(emptyScoped(scope, fixture.view))
       return
     }
-    if (!enabled) return
+    if (!enabled) {
+      // Signed out: nothing of the private inbox stays in memory for the next sign-in to flash.
+      setState(emptyScoped(scope))
+      return
+    }
     let cancelled = false
+    const requested = scope
     void api.staffInbox().then((result) => {
       if (cancelled) return
-      if (result.ok) setView((current) => newerView(current, result.data))
-      else setError(result.error)
+      setState((current) => applyResult(current, requested, scopeRef.current, result, newerView))
+      if (!result.ok && isSessionLost(result.error) && requested === scopeRef.current) signedOut.current?.()
     })
     return () => {
       cancelled = true
@@ -75,14 +96,26 @@ export function useInbox(demo: string | null, enabled: boolean, kind: 'staffInbo
   const stream: StreamStatus = useEventStream<StaffInboxView>({
     url: fixture || !enabled ? null : urls.staffInboxStream(),
     event: 'inbox',
-    onView: (next) => setView((current) => newerView(current, next)),
+    onView: (next) => setState((current) => applyView(current, scope, scopeRef.current, next, newerView)),
+    // A stream that keeps failing reloads; a 401 or 403 on that load signs out.
     onFatal: () => setAttempt((n) => n + 1),
   })
+
+  /** Local change after an action (e.g. an answered question leaves the queue); only on this page's own view. */
+  const setView = useCallback(
+    (update: (current: StaffInboxView | undefined) => StaffInboxView | undefined) =>
+      setState((current) => {
+        if (current.scope !== scopeRef.current) return current
+        const next = update(current.view)
+        return next === current.view ? current : { ...current, view: next }
+      }),
+    [],
+  )
 
   return { view, setView, error, stream: fixture ? ('live' as const) : stream, now: fixture?.now, demo: fixture?.name ?? null, reload: () => setAttempt((n) => n + 1) }
 }
 
-export function useStaffCase(caseId: string, demo: string | null, enabled: boolean) {
+export function useStaffCase(caseId: string, demo: string | null, enabled: boolean, onSignedOut?: () => void) {
   const fixture = demo ? fixtureFor(demo, 'staffCase') : null
   // The case view belongs to this case id: opening another case never shows the previous guest's details.
   const scope = scopeOf(caseId, fixture?.name)
@@ -92,6 +125,8 @@ export function useStaffCase(caseId: string, demo: string | null, enabled: boole
   const { view: scopedView, error } = readScoped(state, scope)
   const view = state.scope === scope ? scopedView : fixture?.view
   const [attempt, setAttempt] = useState(0)
+  const signedOut = useRef(onSignedOut)
+  signedOut.current = onSignedOut
 
   useEffect(() => {
     if (fixture) {
@@ -106,6 +141,7 @@ export function useStaffCase(caseId: string, demo: string | null, enabled: boole
         if (cancelled) return
         if (result.ok && result.data.caseId !== caseId) return
         setState((current) => applyResult(current, requested, scopeRef.current, result))
+        if (!result.ok && isSessionLost(result.error) && requested === scopeRef.current) signedOut.current?.()
       })
     void load()
     // The case view has no stream of its own; refresh while the page is open.

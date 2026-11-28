@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiError, ApiResult } from './client'
-import { applyResult, applyView, emptyScoped, isAccessError, readScoped, scopeOf, type ScopedState } from './scope'
+import { applyResult, applyView, emptyScoped, isAccessError, isSessionLost, readScoped, scopeOf, type ScopedState } from './scope'
 
 interface View {
   caseId: string
@@ -85,5 +85,40 @@ describe('scope guard', () => {
   it('replaces by default when no merge is given', () => {
     const state: ScopedState<View> = { scope: first, view: anna, error: null }
     expect(applyResult(state, first, first, ok({ ...anna, updatedAt: '2026-11-28T08:00:00.000Z' })).view?.updatedAt).toBe('2026-11-28T08:00:00.000Z')
+  })
+})
+
+describe('staff board and inbox after the session is gone', () => {
+  const inbox = scopeOf('staff-inbox', 'staffInbox', undefined)
+  const board = scopeOf('staff-inbox', 'staffTickets', undefined)
+
+  it('drops the loaded private inbox on a confirmed 401 or 403 and asks for the sign-in', () => {
+    const loaded = applyResult(emptyScoped<View>(inbox), inbox, inbox, ok(anna), newer)
+    for (const result of [failed(401, 'unauthorized'), failed(403, 'forbidden')]) {
+      const next = applyResult(loaded, inbox, inbox, result, newer)
+      expect(readScoped(next, inbox).view).toBeUndefined()
+      expect(!result.ok && isSessionLost(result.error)).toBe(true)
+    }
+  })
+
+  it('keeps the board next to the error when the server only had a problem, without signing out', () => {
+    const loaded = applyResult(emptyScoped<View>(board), board, board, ok(anna), newer)
+    for (const result of [failed(503, 'unavailable'), failed(0, 'unavailable'), failed(429, 'rate_limited')]) {
+      const next = applyResult(loaded, board, board, result, newer)
+      expect(readScoped(next, board).view).toEqual(anna)
+      expect(!result.ok && isSessionLost(result.error)).toBe(false)
+    }
+  })
+
+  it('a stream view that arrives after the sign-out does not bring the inbox back for another page', () => {
+    const cleared = applyResult(applyResult(emptyScoped<View>(inbox), inbox, inbox, ok(anna), newer), inbox, inbox, failed(401, 'unauthorized'), newer)
+    expect(readScoped(applyView(cleared, inbox, board, ben, newer), board).view).toBeUndefined()
+  })
+
+  it('counts only 401 and 403 as a lost session, not a missing case', () => {
+    expect(isSessionLost({ status: 401, code: 'unauthorized', message: '' })).toBe(true)
+    expect(isSessionLost({ status: 403, code: 'forbidden', message: '' })).toBe(true)
+    expect(isSessionLost({ status: 404, code: 'not_found', message: '' })).toBe(false)
+    expect(isSessionLost({ status: 500, code: 'internal', message: '' })).toBe(false)
   })
 })

@@ -17,8 +17,11 @@ export function usePublishCounts(counts: Counts | undefined) {
   }, [counts, publish])
 }
 
-/** Session gate and shell for one back-office page. The child renders once the session is known. */
-export function StaffPage({ demo, children }: { demo: string | null; children: (signedIn: boolean) => ReactNode }) {
+/**
+ * Session gate and shell for one back-office page. The child renders once the session is known; it calls
+ * `signedOut` when a request of its own came back 401 or 403, and the shell replaces it with the sign-in.
+ */
+export function StaffPage({ demo, children }: { demo: string | null; children: (signedIn: boolean, signedOut: () => void) => ReactNode }) {
   const session = useStaffSession(demo)
   const [counts, setCounts] = useState<Counts | undefined>(undefined)
   useEffect(() => {
@@ -27,7 +30,7 @@ export function StaffPage({ demo, children }: { demo: string | null; children: (
   return (
     <CountsContext.Provider value={setCounts}>
       <StaffShell demo={demo} session={session.state} counts={counts} onLogin={session.login} onLogout={() => void session.logout()} onRetry={session.recheck}>
-        {children(session.state.status === 'signed_in')}
+        {children(session.state.status === 'signed_in', session.expired)}
       </StaffShell>
     </CountsContext.Provider>
   )

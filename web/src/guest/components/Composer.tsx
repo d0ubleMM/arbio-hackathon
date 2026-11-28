@@ -1,21 +1,53 @@
-import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { CaptureResult } from '../../capture/devices'
 import { PushToTalkButton } from '../../capture/PushToTalkButton'
 import { useI18n } from '../../app/i18n'
-import { IconCamera, IconSend } from '../../app/icons'
+import { IconCamera, IconClose, IconLive, IconMic, IconSend, IconVideo } from '../../app/icons'
+import type { LiveState } from '../useGuestCase'
 
 interface Props {
   busy: boolean
   placeholder?: string
   onSend: (text: string) => Promise<boolean>
   onVoice: (result: CaptureResult) => void
-  onCamera: () => void
+  onPhoto: () => void
+  onVideo: () => void
+  /** Video call; left out when the case does not offer it (resolved). */
+  onLive?: () => void
+  liveState: LiveState
+  maxVideoSeconds: number
 }
 
-/** Text, microphone (hold to talk) and camera, at the bottom of the guest page. */
-export function Composer({ busy, placeholder, onSend, onVoice, onCamera }: Props) {
+/**
+ * Text, microphone (hold to talk) and a media button at the bottom of the guest page. The media button opens a
+ * small menu: photo, short video, show it live (video call), and where the voice message is.
+ */
+export function Composer({ busy, placeholder, onSend, onVoice, onPhoto, onVideo, onLive, liveState, maxVideoSeconds }: Props) {
   const { t } = useI18n()
   const [text, setText] = useState('')
+  const [menu, setMenu] = useState(false)
+  const menuId = useId()
+  const dockRef = useRef<HTMLDivElement>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+
+  // The menu closes on Escape and on a tap anywhere else.
+  useEffect(() => {
+    if (!menu) return
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setMenu(false)
+      toggleRef.current?.focus()
+    }
+    const onPointer = (event: PointerEvent) => {
+      if (dockRef.current && event.target instanceof Node && !dockRef.current.contains(event.target)) setMenu(false)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onPointer)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onPointer)
+    }
+  }, [menu])
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault()
@@ -32,33 +64,75 @@ export function Composer({ busy, placeholder, onSend, onVoice, onCamera }: Props
     }
   }
 
+  const choose = (action: () => void) => () => {
+    setMenu(false)
+    action()
+  }
+
   const hasText = text.trim().length > 0
   return (
-    <form className="composer" onSubmit={(event) => void submit(event)}>
-      <button type="button" className="icon-button" onClick={onCamera} aria-label={t('guest.camera')} disabled={busy}>
-        <IconCamera />
-      </button>
-      <label className="visually-hidden" htmlFor="composer-text">
-        {t('guest.composerLabel')}
-      </label>
-      <textarea
-        id="composer-text"
-        className="composer__input"
-        rows={1}
-        value={text}
-        placeholder={placeholder ?? t('guest.composerPlaceholder')}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={onKeyDown}
-        maxLength={2000}
-        enterKeyHint="send"
-      />
-      {hasText ? (
-        <button type="submit" className="icon-button icon-button--primary" aria-label={t('common.send')} disabled={busy}>
-          <IconSend />
-        </button>
-      ) : (
-        <PushToTalkButton onRecorded={onVoice} label={t('guest.mic')} disabled={busy} />
+    <div className="composer-wrap" ref={dockRef}>
+      {menu && (
+        <div className="media-menu" id={menuId} role="group" aria-label={t('guest.mediaTitle')}>
+          <p className="media-menu__title">{t('guest.mediaTitle')}</p>
+          <button type="button" className="media-menu__item" onClick={choose(onPhoto)} disabled={busy}>
+            <IconCamera />
+            <span>{t('guest.takePhoto')}</span>
+          </button>
+          <button type="button" className="media-menu__item" onClick={choose(onVideo)} disabled={busy}>
+            <IconVideo />
+            <span>{t('guest.shortVideo', { s: maxVideoSeconds })}</span>
+          </button>
+          {onLive && (
+            <button type="button" className="media-menu__item media-menu__item--live" onClick={choose(onLive)} disabled={liveState === 'starting'}>
+              <IconLive />
+              <span>
+                {liveState === 'starting' ? t('guest.liveStarting') : t('guest.liveCall')}
+                <small>{liveState === 'unavailable' ? t('guest.liveUnavailable') : t('guest.liveCallSub')}</small>
+              </span>
+            </button>
+          )}
+          <p className="media-menu__hint">
+            <IconMic size={18} />
+            <span>{t('guest.voiceHint')}</span>
+          </p>
+        </div>
       )}
-    </form>
+      <form className="composer" onSubmit={(event) => void submit(event)}>
+        <button
+          ref={toggleRef}
+          type="button"
+          className={['icon-button', menu && 'is-open'].filter(Boolean).join(' ')}
+          onClick={() => setMenu((open) => !open)}
+          aria-label={t('guest.camera')}
+          aria-expanded={menu}
+          aria-controls={menu ? menuId : undefined}
+          disabled={busy}
+        >
+          {menu ? <IconClose /> : <IconCamera />}
+        </button>
+        <label className="visually-hidden" htmlFor="composer-text">
+          {t('guest.composerLabel')}
+        </label>
+        <textarea
+          id="composer-text"
+          className="composer__input"
+          rows={1}
+          value={text}
+          placeholder={placeholder ?? t('guest.composerPlaceholder')}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={onKeyDown}
+          maxLength={2000}
+          enterKeyHint="send"
+        />
+        {hasText ? (
+          <button type="submit" className="icon-button icon-button--primary" aria-label={t('common.send')} disabled={busy}>
+            <IconSend />
+          </button>
+        ) : (
+          <PushToTalkButton onRecorded={onVoice} label={t('guest.mic')} disabled={busy} />
+        )}
+      </form>
+    </div>
   )
 }

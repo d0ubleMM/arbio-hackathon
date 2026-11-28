@@ -13,11 +13,11 @@ const ALWAYS: OwnerGroup[] = ['agent', 'technician', 'cleaning', 'team:local_ops
 /** /staff/tickets: columns by who has to act next. */
 export function TicketsPage() {
   const demo = useDemoName()
-  return <StaffPage demo={demo}>{(signedIn) => <Board demo={demo} enabled={signedIn} />}</StaffPage>
+  return <StaffPage demo={demo}>{(signedIn, signedOut) => <Board demo={demo} enabled={signedIn} onSignedOut={signedOut} />}</StaffPage>
 }
 
-function Board({ demo, enabled }: { demo: string | null; enabled: boolean }) {
-  const inbox = useInbox(demo, enabled, 'staffTickets')
+function Board({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
+  const inbox = useInbox(demo, enabled, 'staffTickets', onSignedOut)
   usePublishCounts(inbox.view?.counts)
   return (
     <NowProvider frozen={inbox.now}>
@@ -33,8 +33,13 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, inbox.demo)
   if (!inbox.view) {
     return (
-      <main className="staff-center">
+      <main className="staff-center" role={inbox.error ? 'alert' : undefined}>
         <p className="quiet">{inbox.error ? errorText(t, inbox.error) : t('common.loading')}</p>
+        {inbox.error && (
+          <button type="button" className="btn btn--secondary" onClick={inbox.reload}>
+            {t('common.retry')}
+          </button>
+        )}
       </main>
     )
   }
@@ -45,6 +50,14 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
         <h1 className="page-title">{t('board.title')}</h1>
         <p className="quiet">{t('board.intro')}</p>
       </header>
+      {inbox.error && (
+        <p className="banner banner--wait" role="alert">
+          {errorText(t, inbox.error)}{' '}
+          <button type="button" className="link-button link-button--small" onClick={inbox.reload}>
+            {t('common.retry')}
+          </button>
+        </p>
+      )}
       <div className="board" role="list">
         {columns.map(({ group, tickets }) => (
           <section key={group} className="board__column" role="listitem" aria-labelledby={`col-${group}`}>

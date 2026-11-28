@@ -7,12 +7,17 @@ import { newerView, useEventStream, type StreamStatus } from '../api/useEventStr
 import type { Lang } from '../app/format'
 import type { CaptureResult } from '../capture/devices'
 import { fixtureFor, fixturePath, findFixture, type GuestDemoAction } from '../fixtures'
-import { withFindingAnswer } from './logic'
+import { livePageHref, liveStartOutcome, withFindingAnswer } from './logic'
 
-/** Where the live inspection page is served (same origin, proxied /live). */
-export const LIVE_PAGE = '/live/'
+export { LIVE_PAGE } from './logic'
 
-export type GuestNotice = 'demo' | 'human' | null
+export type GuestNotice = 'demo' | 'human' | 'live_demo' | null
+
+/** The live video call: not started, connecting, or not possible right now. */
+export type LiveState = 'idle' | 'starting' | 'unavailable'
+
+/** How long fixture mode pretends to connect before it says where the call would start. */
+const DEMO_LIVE_MS = 1200
 
 export interface GuestCaseActions {
   answer: (request: GuestAnswerRequest) => Promise<boolean>
@@ -34,7 +39,7 @@ export interface GuestCaseData {
   stream: StreamStatus
   notice: GuestNotice
   humanAsked: boolean
-  liveUnavailable: boolean
+  liveState: LiveState
   demo: string | null
   now: string | undefined
   actions: GuestCaseActions
@@ -80,7 +85,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<GuestNotice>(null)
   const [humanAsked, setHumanAsked] = useState(false)
-  const [liveUnavailable, setLiveUnavailable] = useState(false)
+  const [liveState, setLiveState] = useState<LiveState>('idle')
   const [attempt, setAttempt] = useState(0)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -99,7 +104,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     setBusy(false)
     setNotice(null)
     setHumanAsked(false)
-    setLiveUnavailable(false)
+    setLiveState('idle')
   }, [scope])
 
   // Live mode: initial load, then the stream keeps it current.
@@ -248,24 +253,34 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
       return result.data.ok
     },
     startLive: async (lang) => {
-      if (fixture) return demoStep('live')
       const from = scopeRef.current
-      setBusy(true)
-      const result = await api.guestLiveStart(token, caseId)
+      if (fixture) {
+        // Fixture mode: a short fake "connecting", then the scripted next state or a note where the call would start.
+        setLiveState('starting')
+        setTimeout(() => {
+          if (scopeRef.current !== from) return
+          setLiveState('idle')
+          if (fixture.next?.live) demoStep('live')
+          else flash('live_demo')
+        }, DEMO_LIVE_MS)
+        return true
+      }
+      setLiveState('starting')
+      const outcome = liveStartOutcome(await api.guestLiveStart(token, caseId))
       if (scopeRef.current !== from) return false
-      setBusy(false)
-      if (!result.ok || !result.data.ok || !result.data.sessionToken) {
-        setLiveUnavailable(true)
+      // 'unavailable' (feature off, 503) and ok: false (not_available, live_failed) read the same for the guest.
+      if (!outcome.ok) {
+        setLiveState('unavailable')
         return false
       }
       // The live page reads its session token from this tab's sessionStorage, so it never appears in a URL.
       try {
-        sessionStorage.setItem('live-token', result.data.sessionToken)
+        sessionStorage.setItem('live-token', outcome.sessionToken)
       } catch {
-        setLiveUnavailable(true)
+        setLiveState('unavailable')
         return false
       }
-      window.location.assign(`${LIVE_PAGE}?lang=${lang}`)
+      window.location.assign(livePageHref(outcome.pagePath, lang))
       return true
     },
   }
@@ -278,7 +293,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     stream: fixture ? 'live' : stream,
     notice,
     humanAsked,
-    liveUnavailable,
+    liveState,
     demo: fixture?.name ?? null,
     now: fixture?.now,
     actions,

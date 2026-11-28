@@ -52,3 +52,11 @@ export function applyResult<T>(state: ScopedState<T>, requested: Scope, current:
 export function applyView<T>(state: ScopedState<T>, from: Scope, current: Scope, next: T, merge: Merge<T> = replace): ScopedState<T> {
   return applyResult(state, from, current, { ok: true, data: next }, merge)
 }
+
+/**
+ * The back-office session is gone (401) or no longer allowed (403). The private inbox, board or case must leave
+ * the screen and the sign-in must show; a 404 or a server error is not a sign-in problem.
+ */
+export function isSessionLost(error: ApiError): boolean {
+  return error.status === 401 || error.status === 403 || error.code === 'unauthorized' || error.code === 'forbidden'
+}

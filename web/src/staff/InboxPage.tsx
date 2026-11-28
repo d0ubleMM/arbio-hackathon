@@ -16,7 +16,7 @@ export function InboxPage() {
   const demo = useDemoName()
   return (
     <StaffPage demo={demo}>
-      {(signedIn) => <Inbox demo={demo} enabled={signedIn} />}
+      {(signedIn, signedOut) => <Inbox demo={demo} enabled={signedIn} onSignedOut={signedOut} />}
     </StaffPage>
   )
 }
@@ -26,8 +26,8 @@ function typingInField(target: EventTarget | null): boolean {
   return !!element && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.tagName === 'SELECT' || element.isContentEditable)
 }
 
-function Inbox({ demo, enabled }: { demo: string | null; enabled: boolean }) {
-  const inbox = useInbox(demo, enabled)
+function Inbox({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
+  const inbox = useInbox(demo, enabled, 'staffInbox', onSignedOut)
   usePublishCounts(inbox.view?.counts)
   return (
     <NowProvider frozen={inbox.now}>
@@ -119,6 +119,14 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
       {toast && (
         <p className="toast toast--staff" role="status">
           {toast}
+        </p>
+      )}
+      {inbox.error && (
+        <p className="banner banner--wait" role="alert">
+          {errorText(t, inbox.error)}{' '}
+          <button type="button" className="link-button link-button--small" onClick={inbox.reload}>
+            {t('common.retry')}
+          </button>
         </p>
       )}
       {inbox.stream === 'reconnecting' && (

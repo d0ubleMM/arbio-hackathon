@@ -1,4 +1,5 @@
-import type { GuestCaseView, GuestMessage, GuestStep } from '@core/contracts'
+import type { ApiResult } from '../api/client'
+import type { GuestAnswerRequest, GuestCaseView, GuestFinding, GuestLiveStartResponse, GuestMessage, GuestStep } from '@core/contracts'
 import { formatWindow, type Lang } from '../app/format'
 import type { MsgKey } from '../app/strings'
 
@@ -55,4 +56,69 @@ export function withFindingAnswer(view: GuestCaseView, mediaId: string, index: n
   const plan = view.plan
   if (!plan || !plan.findings.some((f) => f.mediaId === mediaId && f.index === index)) return view
   return { ...view, plan: { ...plan, findings: plan.findings.map((f) => (f.mediaId === mediaId && f.index === index ? { ...f, confirmed } : f)) } }
+}
+
+/** Where the live inspection page is served when the server does not say (same origin, proxied /live). */
+export const LIVE_PAGE = '/live/'
+
+/**
+ * The live page to open after POST .../live: the server's pagePath when it is a path on this origin under /live/,
+ * otherwise LIVE_PAGE. The session token never goes into the URL; the live page reads it from sessionStorage.
+ */
+export function livePageHref(pagePath: string | undefined, lang: Lang): string {
+  const base = 'https://same-origin.invalid'
+  let path = LIVE_PAGE
+  if (typeof pagePath === 'string' && pagePath.startsWith('/') && !pagePath.startsWith('//')) {
+    try {
+      const url = new URL(pagePath, base)
+      if (url.origin === base && url.pathname.startsWith(LIVE_PAGE)) path = url.pathname
+    } catch {
+      // keep the default
+    }
+  }
+  return `${path}?lang=${lang}`
+}
+
+/** The answer of POST .../live: the session token to hand to the live page, or that live is not possible now. */
+export function liveStartOutcome(result: ApiResult<GuestLiveStartResponse>): { ok: true; sessionToken: string; pagePath?: string } | { ok: false } {
+  if (!result.ok || !result.data.ok || !result.data.sessionToken) return { ok: false }
+  return { ok: true, sessionToken: result.data.sessionToken, pagePath: result.data.pagePath }
+}
+
+/**
+ * Whether the case card and the media menu offer "Live zeigen (Videoanruf)": on every open case, so the guest can
+ * always show the problem live; the server decides when it is called (feature off answers "not possible now").
+ * Fixture mode always shows it, with a fake start.
+ */
+export function liveEntryShown(view: Pick<GuestCaseView, 'resolved'>): boolean {
+  return !view.resolved
+}
+
+/** The case card's entry, unless the "your turn" card right below already offers live (no second live button). */
+export function liveEntryInCard(view: Pick<GuestCaseView, 'resolved' | 'pendingAsk' | 'canStartLiveSession'>): boolean {
+  if (!liveEntryShown(view)) return false
+  const ask = view.pendingAsk?.kind
+  return !(ask === 'live_session' || (ask === 'media' && view.canStartLiveSession))
+}
+
+export type FindingVerdict = 'yes' | 'no'
+
+/** A finding of a media analysis, by media and index into its findings (the array order of the card can change). */
+export function findingKey(finding: Pick<GuestFinding, 'mediaId' | 'index'>): string {
+  return JSON.stringify([finding.mediaId, finding.index])
+}
+
+/**
+ * The verdict shown on a finding: the guest's answer on this page while it is on its way or being changed (null:
+ * asked again), otherwise the answer the server recorded.
+ */
+export function findingVerdict(finding: GuestFinding, local: Readonly<Record<string, FindingVerdict | null>>): FindingVerdict | undefined {
+  const key = findingKey(finding)
+  if (key in local) return local[key] ?? undefined
+  return finding.confirmed === true ? 'yes' : finding.confirmed === false ? 'no' : undefined
+}
+
+/** "Ist es das?" as the guest answer the server records (finding.confirmed), so the reconciler uses it. */
+export function findingAnswer(finding: Pick<GuestFinding, 'mediaId' | 'index'>, confirmed: boolean): GuestAnswerRequest {
+  return { kind: 'finding', mediaId: finding.mediaId, index: finding.index, confirmed }
 }

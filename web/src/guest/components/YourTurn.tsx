@@ -9,6 +9,8 @@ export type LiveState = 'idle' | 'starting' | 'unavailable'
 
 export interface YourTurnHandlers {
   onAnswer: (request: GuestAnswerRequest) => void
+  /** "Ist es das?" on a finding of the plan card; resolves to true once the server recorded it. */
+  onFinding: (request: GuestAnswerRequest) => Promise<boolean>
   onCapture: (mode: 'photo' | 'video', maxVideoSeconds: number) => void
   onLive: () => void
   onPlanConfirm: (answers: Record<string, string>) => void
@@ -115,7 +117,7 @@ function AskBody(props: Props) {
       return <ResolutionAsk question={ask.question} busy={busy} onAnswer={props.onAnswer} />
     case 'plan':
       return props.plan ? (
-        <PlanCard plan={props.plan} now={props.now} busy={busy} onConfirm={props.onPlanConfirm} onCorrect={props.onPlanCorrect} />
+        <PlanCard plan={props.plan} now={props.now} busy={busy} onConfirm={props.onPlanConfirm} onCorrect={props.onPlanCorrect} onFinding={props.onFinding} />
       ) : null
     case 'human_offer':
       return (
@@ -159,7 +161,7 @@ function LiveButton({ state, onLive, busy, filled }: { state: LiveState; onLive:
       <span className="live-mark" aria-hidden="true">
         <IconLive />
       </span>
-      {state === 'starting' ? t('guest.liveStarting') : t('guest.liveAssistant')}
+      {state === 'starting' ? t('guest.liveStarting') : t('guest.liveCall')}
     </button>
   )
 }
