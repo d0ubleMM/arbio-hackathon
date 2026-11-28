@@ -20,6 +20,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             live/package-lock.json
+            sim/package-lock.json
       - name: Ensure media tools are available
         run: |
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
@@ -30,6 +31,12 @@ jobs:
       - name: Install live package dependencies
         working-directory: live
         run: npm ci
+      - name: Check the simulator and its packaged routes
+        working-directory: sim
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
       - name: Audit dependencies in all three lockfiles
         run: npm run audit
       - run: npm run typecheck
