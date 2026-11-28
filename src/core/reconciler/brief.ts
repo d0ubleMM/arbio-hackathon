@@ -51,7 +51,7 @@ export function buildBrief(world: WorldState, input: BriefInput, deps: CoreDeps)
     tried: triedSteps(input.cases, input.playbook, unitId, language, clean, deps),
     equipment,
     missingEquipment,
-    evidence: evidenceOf(input.cases, input.playbook, input.rule, language, clean),
+    evidence: evidenceOf(input.cases, input.playbook, input.rule, input.scope, language, clean),
     access: accessOf(input.cases, input.scope),
     likelyParts: (input.rule.likelyParts ?? []).map((part) => pick(part, language)),
   }
@@ -278,10 +278,19 @@ function matchesEvidence(label: string | undefined, ids: readonly string[]): str
  * 2. labelled stills, i.e. media whose label names one of the rule's evidence ids (the type plate, the display);
  * 3. findings of the media analysis that match those ids and that the guest has not answered yet.
  * If 2 and 3 are empty, the unanswered defects the analysis found stand in, so that the craftsman still sees
- * what the guest showed. A spot the guest rejected never goes onto a ticket.
+ * what the guest showed. A spot the guest rejected never goes onto a ticket. A building job has no pictures:
+ * each was taken in one guest's flat.
  */
-function evidenceOf(cases: readonly CaseState[], playbook: Playbook, rule: WorkRule, language: LanguageTag, clean: Cleaner): CraftsmanBrief['evidence'] {
-  if (rule.evidence.length === 0) return []
+function evidenceOf(
+  cases: readonly CaseState[],
+  playbook: Playbook,
+  rule: WorkRule,
+  scope: Scope,
+  language: LanguageTag,
+  clean: Cleaner,
+): CraftsmanBrief['evidence'] {
+  // Every picture comes from one guest's flat: a building-wide job carries none of them.
+  if (rule.evidence.length === 0 || scope.level === 'building') return []
   const media: CaseMedia[] = cases.flatMap((c) => c.media)
   const describe = (id: string): string => {
     const spec = playbook.evidence.find((e) => e.id === id)

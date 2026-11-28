@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router'
 import type { GuestCaseView } from '@core/contracts'
 import { api, urls } from '../api/client'
+import { scopeOf, type Scope } from '../api/scope'
 import { DemoBar } from '../app/DemoBar'
 import { MediaProvider, NowProvider, useDemoName, useNow } from '../app/context'
 import { langFromTag, type Lang } from '../app/format'
@@ -42,23 +43,25 @@ export function GuestCasePage() {
   )
 }
 
+/** The flat's name for the header, bound to the link: another link never shows the previous flat. */
 function usePlace(token: string, demo: string | null): string | undefined {
-  const [place, setPlace] = useState<string>()
+  const scope = scopeOf(token, demo)
+  const [state, setState] = useState<{ scope: Scope; place: string | undefined }>({ scope, place: undefined })
   useEffect(() => {
     if (demo) {
       const fixture = findFixture(demo)
-      setPlace(fixture && 'place' in fixture ? fixture.place : undefined)
+      setState({ scope, place: fixture && 'place' in fixture ? fixture.place : undefined })
       return
     }
     let cancelled = false
     void api.guestHome(token).then((result) => {
-      if (!cancelled && result.ok) setPlace(result.data.unitLabel)
+      if (!cancelled && result.ok) setState({ scope, place: result.data.unitLabel })
     })
     return () => {
       cancelled = true
     }
-  }, [token, demo])
-  return place
+  }, [scope])
+  return state.scope === scope ? state.place : undefined
 }
 
 function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCaseData; lang: Lang }) {
@@ -67,7 +70,8 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
   const [capture, setCapture] = useState<{ mode: CaptureMode; maxVideoSeconds: number } | null>(null)
   const { view, actions } = data
 
-  if (!view) {
+  // A load error wins over any view: after a 401 or 404 nothing of the case stays on screen.
+  if (!view || data.loadError) {
     return (
       <main className="guest">
         {data.loadError ? (

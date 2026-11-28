@@ -27,7 +27,7 @@ export function GuestHomePage() {
         {data.demo && <DemoBar name={data.demo} />}
         <GuestHeader />
         <main className="guest">
-          {data.view ? (
+          {data.view && !data.loadError ? (
             <HomeScreen
               view={data.view}
               busy={data.busy}

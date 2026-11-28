@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { StaffCaseView, StaffInboxView, StaffMeResponse } from '@core/contracts'
 import { api, urls, type ApiError } from '../api/client'
+import { applyResult, emptyScoped, readScoped, scopeOf, type ScopedState } from '../api/scope'
 import { newerView, useEventStream, type StreamStatus } from '../api/useEventStream'
 import { fixtureFor } from '../fixtures'
 
@@ -83,24 +84,28 @@ export function useInbox(demo: string | null, enabled: boolean, kind: 'staffInbo
 
 export function useStaffCase(caseId: string, demo: string | null, enabled: boolean) {
   const fixture = demo ? fixtureFor(demo, 'staffCase') : null
-  const [view, setView] = useState<StaffCaseView | undefined>(fixture?.view)
-  const [error, setError] = useState<ApiError | null>(null)
+  // The case view belongs to this case id: opening another case never shows the previous guest's details.
+  const scope = scopeOf(caseId, fixture?.name)
+  const scopeRef = useRef(scope)
+  scopeRef.current = scope
+  const [state, setState] = useState<ScopedState<StaffCaseView>>(() => emptyScoped(scope, fixture?.view))
+  const { view: scopedView, error } = readScoped(state, scope)
+  const view = state.scope === scope ? scopedView : fixture?.view
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (fixture) {
-      setView(fixture.view)
+      setState(emptyScoped(scope, fixture.view))
       return
     }
     if (!enabled) return
     let cancelled = false
+    const requested = scope
     const load = () =>
       api.staffCase(caseId).then((result) => {
         if (cancelled) return
-        if (result.ok) {
-          setView(result.data)
-          setError(null)
-        } else setError(result.error)
+        if (result.ok && result.data.caseId !== caseId) return
+        setState((current) => applyResult(current, requested, scopeRef.current, result))
       })
     void load()
     // The case view has no stream of its own; refresh while the page is open.

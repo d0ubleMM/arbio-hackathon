@@ -25,8 +25,10 @@ export function reconnectDelay(attempt: number, random: () => number = Math.rand
  */
 export function useEventStream<T>({ url, event, onView, onFatal }: EventStreamOptions<T>): StreamStatus {
   const [status, setStatus] = useState<StreamStatus>('idle')
-  const handlers = useRef({ onView, onFatal })
-  handlers.current = { onView, onFatal }
+  // The handlers of the latest render, with the URL they were rendered for: once the page moved to another
+  // URL (another guest or case), a frame still arriving on the old connection must not reach the new handlers.
+  const handlers = useRef({ url, onView, onFatal })
+  handlers.current = { url, onView, onFatal }
 
   useEffect(() => {
     if (!url || typeof EventSource === 'undefined') {
@@ -50,6 +52,7 @@ export function useEventStream<T>({ url, event, onView, onFatal }: EventStreamOp
         setStatus('live')
       })
       current.addEventListener(event, (message) => {
+        if (stopped || source !== current || handlers.current.url !== url) return
         try {
           handlers.current.onView(JSON.parse((message as MessageEvent<string>).data) as T)
         } catch {
@@ -61,7 +64,7 @@ export function useEventStream<T>({ url, event, onView, onFatal }: EventStreamOp
         current.close()
         setStatus('reconnecting')
         // After many failures in a row the session is probably gone; let the page re-check once.
-        if (attempt >= 6) handlers.current.onFatal?.()
+        if (attempt >= 6 && handlers.current.url === url) handlers.current.onFatal?.()
         timer = setTimeout(connect, reconnectDelay(attempt++))
       })
     }

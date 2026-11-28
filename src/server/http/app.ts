@@ -8,6 +8,7 @@ import { COST, limit } from './guards'
 import { registerGuestRoutes } from './guest'
 import { responseHeaders } from './headers'
 import { fail } from './respond'
+import { registerPilotProxy } from './pilot-proxy'
 import { on } from './route'
 import { registerStaffRoutes } from './staff'
 import { DEFAULT_WEB_DIST, isApiPath, registerWebClient } from './static'
@@ -108,6 +109,7 @@ export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & H
   app.use('*', apiGuard(deps))
 
   on(app, 'health', (c) => c.json({ ok: true }))
+  registerPilotProxy(app, { publicBaseUrl: deps.config.publicBaseUrl })
   registerGuestRoutes(app, ctx)
   registerStaffRoutes(app, ctx)
   registerWebhookRoutes(app, ctx)

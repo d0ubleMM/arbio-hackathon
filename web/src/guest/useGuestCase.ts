@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import type { GuestAnswerRequest, GuestCaseView, GuestHomeView, GuestMessage, MessageId, VerificationPurpose } from '@core/contracts'
 import { api, urls, type ApiError, type ApiResult } from '../api/client'
+import { applyResult, applyView, emptyScoped, readScoped, scopeOf, type Scope, type ScopedState } from '../api/scope'
 import { newerView, useEventStream, type StreamStatus } from '../api/useEventStream'
 import type { Lang } from '../app/format'
 import type { CaptureResult } from '../capture/devices'
 import { fixtureFor, fixturePath, findFixture, type GuestDemoAction } from '../fixtures'
+import { withFindingAnswer } from './logic'
 
 /** Where the live inspection page is served (same origin, proxied /live). */
 export const LIVE_PAGE = '/live/'
@@ -47,11 +49,33 @@ const demoMessage = (text: string, at: string): GuestMessage => ({
   mediaIds: [],
 })
 
+/** Applies a pushed or returned view, unless it was started for another scope or describes another case. */
+export function applyGuestCaseView(state: ScopedState<GuestCaseView>, from: Scope, current: Scope, caseId: string, next: GuestCaseView): ScopedState<GuestCaseView> {
+  if (next.caseId !== caseId) return state
+  return applyView(state, from, current, next, newerView)
+}
+
+/** Applies the answer of a load, unless it was requested for another scope or describes another case. */
+export function applyGuestCaseLoad(state: ScopedState<GuestCaseView>, requested: Scope, current: Scope, caseId: string, result: ApiResult<GuestCaseView>): ScopedState<GuestCaseView> {
+  if (result.ok && result.data.caseId !== caseId) return state
+  return applyResult(state, requested, current, result, newerView)
+}
+
 export function useGuestCase(token: string, caseId: string, demoName: string | null): GuestCaseData {
   const navigate = useNavigate()
   const fixture = demoName ? fixtureFor(demoName, 'guestCase') : null
-  const [view, setView] = useState<GuestCaseView | undefined>(fixture?.view)
-  const [loadError, setLoadError] = useState<ApiError | null>(null)
+  // Everything private is bound to this scope: a switch to another link or case shows nothing of the old one.
+  const scope = scopeOf(token, caseId, fixture?.name)
+  const scopeRef = useRef(scope)
+  scopeRef.current = scope
+  const [state, setState] = useState<ScopedState<GuestCaseView>>(() => emptyScoped(scope, fixture?.view))
+  // Before the state caught up with a new fixture scope, the fixture itself is the view; live mode shows nothing.
+  const { view: scopedView, error: loadError } = readScoped(state, scope)
+  const view = state.scope === scope ? scopedView : fixture?.view
+  const setView = useCallback(
+    (from: Scope, next: GuestCaseView) => setState((current) => applyGuestCaseView(current, from, scopeRef.current, caseId, next)),
+    [caseId],
+  )
   const [actionError, setActionError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<GuestNotice>(null)
@@ -63,21 +87,29 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
   // Fixture mode: every fixture switch shows that fixture.
   useEffect(() => {
     if (fixture) {
-      setView(fixture.view)
+      setState(emptyScoped(scope, fixture.view))
       setActionError(null)
       setHumanAsked(false)
     }
   }, [fixture?.name])
 
+  // A new scope starts without the old one's errors, notices and flags.
+  useEffect(() => {
+    setActionError(null)
+    setBusy(false)
+    setNotice(null)
+    setHumanAsked(false)
+    setLiveUnavailable(false)
+  }, [scope])
+
   // Live mode: initial load, then the stream keeps it current.
   useEffect(() => {
     if (fixture) return
     let cancelled = false
-    setLoadError(null)
+    const requested = scope
     void api.guestCase(token, caseId).then((result) => {
       if (cancelled) return
-      if (result.ok) setView((current) => newerView(current?.caseId === caseId ? current : undefined, result.data))
-      else setLoadError(result.error)
+      setState((current) => applyGuestCaseLoad(current, requested, scopeRef.current, caseId, result))
     })
     return () => {
       cancelled = true
@@ -87,7 +119,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
   const stream = useEventStream<GuestCaseView>({
     url: fixture ? null : urls.guestCaseStream(token, caseId),
     event: 'view',
-    onView: (next) => setView((current) => newerView(current, next)),
+    onView: (next) => setView(scope, next),
     onFatal: () => setAttempt((n) => n + 1),
   })
 
@@ -113,21 +145,32 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
   }
 
   const run = useCallback(async (call: () => Promise<ApiResult<GuestCaseView>>): Promise<boolean> => {
+    const from = scopeRef.current
     setBusy(true)
     setActionError(null)
     const result = await call()
+    // The guest moved on to another link or case while this was running: its answer belongs to the old one.
+    if (scopeRef.current !== from) return false
     setBusy(false)
     if (result.ok) {
-      setView((current) => newerView(current, result.data))
+      setView(from, result.data)
       return true
     }
     setActionError(result.error)
     return false
-  }, [])
+  }, [setView])
 
   const actions: GuestCaseActions = {
     answer: async (request) => {
-      if (fixture) return demoStep(request.kind === 'fact' ? 'answer' : request.kind)
+      if (fixture) {
+        // "Ist es das?" is answered on the card itself; the fixture remembers it like the server would.
+        if (request.kind === 'finding') {
+          const { mediaId, index, confirmed } = request
+          setState((current) => (current.scope === scope && current.view ? { ...current, view: withFindingAnswer(current.view, mediaId, index, confirmed) } : current))
+          return true
+        }
+        return demoStep(request.kind === 'fact' ? 'answer' : request.kind)
+      }
       return run(() => api.guestAnswer(token, caseId, request))
     },
     confirmPlan: async (answers) => {
@@ -145,7 +188,10 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     message: async (text) => {
       if (fixture) {
         const at = new Date(Date.parse(fixture.now) + 30_000).toISOString()
-        setView((current) => (current ? { ...current, messages: [...current.messages, demoMessage(text, at)] } : current))
+        setState((current) => {
+          const shown = current.scope === scope ? current.view : fixture.view
+          return shown ? { scope, view: { ...shown, messages: [...shown.messages, demoMessage(text, at)] }, error: null } : current
+        })
         return demoStep('message', 900)
       }
       return run(() => api.guestMessage(token, caseId, { text }))
@@ -174,9 +220,11 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     },
     verificationStart: async (purpose) => {
       if (fixture) return true
+      const from = scopeRef.current
       setBusy(true)
       setActionError(null)
       const result = await api.guestVerificationStart(token, caseId, { purpose })
+      if (scopeRef.current !== from) return false
       setBusy(false)
       if (!result.ok) setActionError(result.error)
       return result.ok && result.data.ok
@@ -186,9 +234,11 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
         demoStep('verification_check')
         return code.length >= 4
       }
+      const from = scopeRef.current
       setBusy(true)
       setActionError(null)
       const result = await api.guestVerificationCheck(token, caseId, { purpose, code })
+      if (scopeRef.current !== from) return false
       setBusy(false)
       if (!result.ok) {
         // A wrong code is a normal answer, not an error banner.
@@ -199,8 +249,10 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     },
     startLive: async (lang) => {
       if (fixture) return demoStep('live')
+      const from = scopeRef.current
       setBusy(true)
       const result = await api.guestLiveStart(token, caseId)
+      if (scopeRef.current !== from) return false
       setBusy(false)
       if (!result.ok || !result.data.ok || !result.data.sessionToken) {
         setLiveUnavailable(true)
@@ -250,22 +302,27 @@ export interface GuestHomeData {
 export function useGuestHome(token: string, demoName: string | null): GuestHomeData {
   const navigate = useNavigate()
   const fixture = demoName ? fixtureFor(demoName, 'guestHome') : null
-  const [view, setView] = useState<GuestHomeView | undefined>(fixture?.view)
-  const [loadError, setLoadError] = useState<ApiError | null>(null)
+  // The stay, the flat and the cases belong to this link: another link never shows them, not even briefly.
+  const scope = scopeOf(token, fixture?.name)
+  const scopeRef = useRef(scope)
+  scopeRef.current = scope
+  const [state, setState] = useState<ScopedState<GuestHomeView>>(() => emptyScoped(scope, fixture?.view))
+  const { view: scopedView, error: loadError } = readScoped(state, scope)
+  const view = state.scope === scope ? scopedView : fixture?.view
   const [busy, setBusy] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
+    setBusy(false)
     if (fixture) {
-      setView(fixture.view)
+      setState(emptyScoped(scope, fixture.view))
       return
     }
     let cancelled = false
-    setLoadError(null)
+    const requested = scope
     void api.guestHome(token).then((result) => {
       if (cancelled) return
-      if (result.ok) setView(result.data)
-      else setLoadError(result.error)
+      setState((current) => applyResult(current, requested, scopeRef.current, result))
     })
     return () => {
       cancelled = true
@@ -284,8 +341,10 @@ export function useGuestHome(token: string, demoName: string | null): GuestHomeD
       if (first) navigate(fixturePath(first))
       return null
     }
+    const from = scopeRef.current
     setBusy(true)
     const result = await api.guestOpenCase(token, { text, language: lang })
+    if (scopeRef.current !== from) return null
     setBusy(false)
     if (!result.ok) return result.error
     navigate(`/c/${encodeURIComponent(token)}/case/${encodeURIComponent(result.data.caseId)}`)
@@ -294,14 +353,17 @@ export function useGuestHome(token: string, demoName: string | null): GuestHomeD
 
   const openCaseWithVoice = async (capture: CaptureResult, lang: Lang): Promise<ApiError | null> => {
     if (fixture) return openCase('', lang)
+    const from = scopeRef.current
     setBusy(true)
     const opened = await api.guestOpenCase(token, { language: lang })
+    if (scopeRef.current !== from) return null
     if (!opened.ok) {
       setBusy(false)
       return opened.error
     }
     const caseId = opened.data.caseId
     const uploaded = await api.guestMedia(token, caseId, capture.blob, { kind: 'audio', capturedLive: true, durationSeconds: capture.durationSeconds })
+    if (scopeRef.current !== from) return null
     setBusy(false)
     navigate(`/c/${encodeURIComponent(token)}/case/${encodeURIComponent(caseId)}`)
     return uploaded.ok ? null : uploaded.error

@@ -1,11 +1,63 @@
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 
 const webRoot = fileURLToPath(new URL('.', import.meta.url))
 const contracts = fileURLToPath(new URL('../src/core/contracts/index.ts', import.meta.url))
 const apiTarget = process.env.ARBIO_API_URL ?? 'http://localhost:8787'
 const proxied = ['/api', '/media', '/webhooks', '/live']
+
+/*
+ * Codex's pilot service (scripts/arbio-pilot.ts, PILOT_PORT default 8801 on loopback) serves /workload and
+ * /t/:token through its back-office API /api/pilot/* and the technician API /api/t/*. In production the main
+ * server forwards them (src/server/http/pilot-proxy.ts); in dev this proxy does the same with the same rules:
+ * the pilot's Host and Origin, its staff session under its own cookie name and path (the pilot and the main
+ * server both call their session "arbio_staff"; the main one never goes to the pilot), and the standard
+ * error body with 503 when the pilot is not running. Keep both in step.
+ */
+const pilotTarget = process.env.PILOT_URL ?? 'http://127.0.0.1:8801'
+const pilotPaths = ['/api/pilot/', '/api/t/']
+const PILOT_BROWSER_COOKIE = 'arbio_pilot_staff'
+const PILOT_COOKIE = 'arbio_staff'
+
+function pilotProxy(): ProxyOptions {
+  const pilotOrigin = new URL(pilotTarget).origin
+  return {
+    target: pilotTarget,
+    changeOrigin: true,
+    ws: false,
+    xfwd: false,
+    configure(proxy) {
+      proxy.on('proxyReq', (proxyReq, req) => {
+        const pilotSession = (req.headers.cookie ?? '')
+          .split(';')
+          .map((part) => part.trim())
+          .find((part) => part.startsWith(`${PILOT_BROWSER_COOKIE}=`))
+        proxyReq.removeHeader('cookie')
+        if (pilotSession) proxyReq.setHeader('cookie', `${PILOT_COOKIE}=${pilotSession.slice(PILOT_BROWSER_COOKIE.length + 1)}`)
+        const origin = req.headers.origin
+        const host = req.headers.host
+        if (origin && host && (origin === `http://${host}` || origin === `https://${host}`)) proxyReq.setHeader('origin', pilotOrigin)
+      })
+      proxy.on('proxyRes', (proxyRes) => {
+        const cookies = proxyRes.headers['set-cookie'] ?? []
+        const kept = cookies.flatMap((cookie) => {
+          const [pair = '', ...attributes] = cookie.split(';')
+          if (!pair.trim().startsWith(`${PILOT_COOKIE}=`)) return []
+          const rest = attributes.map((a) => a.trim()).filter((a) => a && !/^(path|domain)\s*(=|$)/i.test(a))
+          return [[`${PILOT_BROWSER_COOKIE}=${pair.trim().slice(PILOT_COOKIE.length + 1)}`, 'Path=/api/pilot', ...rest].join('; ')]
+        })
+        if (kept.length) proxyRes.headers['set-cookie'] = kept
+        else delete proxyRes.headers['set-cookie']
+      })
+      proxy.on('error', (_error, _req, res) => {
+        if (!('writeHead' in res) || res.headersSent) return
+        res.writeHead(503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ error: { code: 'unavailable', message: 'This is not available right now. Please try again later.' } }))
+      })
+    },
+  }
+}
 
 export default defineConfig({
   root: webRoot,
@@ -17,9 +69,11 @@ export default defineConfig({
   server: {
     port: Number(process.env.WEB_PORT ?? 5173),
     strictPort: false,
-    proxy: Object.fromEntries(
-      proxied.map((path) => [path, { target: apiTarget, changeOrigin: false, ws: path === '/live' }]),
-    ),
+    // The pilot paths come first: the proxy takes the first matching prefix, and '/api' would match them too.
+    proxy: Object.fromEntries([
+      ...pilotPaths.map((path) => [path, pilotProxy()] as const),
+      ...proxied.map((path) => [path, { target: apiTarget, changeOrigin: false, ws: path === '/live' }] as const),
+    ]),
   },
   preview: { port: Number(process.env.WEB_PORT ?? 4173) },
   build: {

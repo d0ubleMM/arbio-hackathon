@@ -1,8 +1,22 @@
 import { isoTime } from '@core/contracts'
-import type { Contractor, ContractorChoice, CoreDeps, NewEvent, PolicySubject, PolicyVerdict, QuestionState, Team, TicketState, TimeWindow, WorkRule, WorldState } from '@core/contracts'
-import { contractorPool, earliestContractor, nextWorkingSlot, pickContractor, timeZoneOf } from './contractors'
+import type {
+  Contractor,
+  ContractorChoice,
+  CoreDeps,
+  Money,
+  NewEvent,
+  PolicySubject,
+  PolicyVerdict,
+  QuestionState,
+  Team,
+  TicketState,
+  TimeWindow,
+  WorkRule,
+  WorldState,
+} from '@core/contracts'
+import { contractorPool, earliestContractor, namedContractor, nextWorkingSlot, pickContractor, timeZoneOf, windowInTime } from './contractors'
 import { dispatchEvents, primaryCase } from './dispatch-events'
-import { byAge, CREW_TEAMS } from './keys'
+import { byAge, CREW_TEAMS, RECONCILER } from './keys'
 import {
   afterHoursCostQuestion,
   answered,
@@ -12,10 +26,11 @@ import {
   isBuildingSystemWork,
   keyWasAnswered,
   noContractorQuestion,
+  pinnedContractorId,
   questionsOfTicket,
   ruleLabels,
 } from './questions'
-import { formatWindow } from './time'
+import { formatMoney, formatWindow } from './time'
 import { BACK_OFFICE_LANGUAGE, say, teamWord } from './texts'
 
 const L = BACK_OFFICE_LANGUAGE
@@ -102,19 +117,43 @@ function viaDispatchPolicy(world: WorldState, ticket: TicketState, contractor: C
   }
 }
 
-/** An approval counts for the contractor it named, not for the next one after a decline. */
+/** An approval counts for the contractor it named (pinnedContractorId), not for the next one after a decline. */
 function approvedFor(world: WorldState, ticket: TicketState, kind: 'external_contractor' | 'contractor_cost', contractor: Contractor): boolean {
   const question = answered(world, ticket, kind, 'approve')
-  return question !== undefined && question.text.includes(contractor.name)
+  return question !== undefined && pinnedContractorId(question) === contractor.id
+}
+
+function sameMoney(a: Money | undefined, b: Money | undefined): boolean {
+  return a !== undefined && b !== undefined && a.amountMinor === b.amountMinor && a.currency === b.currency
+}
+
+/** A call-out question approves exactly the contractor and the fee it named. */
+export function callOutHolds(question: QuestionState, contractor: Contractor, fee: Money | undefined): boolean {
+  return pinnedContractorId(question) === contractor.id && sameMoney(question.amount, fee)
+}
+
+function isApproval(question: QuestionState): boolean {
+  return question.status === 'answered' && question.answer?.decision === 'approve'
+}
+
+/**
+ * The back office's approval no longer applies (the contractor it named cannot come, or his fee changed): the
+ * ticket says so, nobody else is sent on it, and reconcile asks about the contractor who applies now.
+ */
+export function approvalLapsed(ticket: TicketState, question: QuestionState, why: string, deps: CoreDeps): NewEvent {
+  const id = pinnedContractorId(question)
+  const name = (id === undefined ? undefined : deps.directory.getContractor(id)?.name) ?? say('theCraftsman', L)
+  const approved = question.amount === undefined ? name : `${name} (${formatMoney(question.amount, L)})`
+  return { actor: RECONCILER, payload: { type: 'ticket.updated', ticketId: ticket.id, changes: {}, reason: say('reasonApprovalLapsed', L, { approved, why }) } }
 }
 
 function afterHours(world: WorldState, ticket: TicketState, contractor: Contractor, deps: CoreDeps): NewEvent[] {
   const fee = contractor.afterHours?.callOutFee
   if (fee === undefined) return viaDispatchPolicy(world, ticket, contractor, undefined, deps)
   const callOuts = callOutQuestions(world, ticket, deps)
-  const approved = callOuts.some((q) => q.status === 'answered' && q.answer?.decision === 'approve' && q.text.includes(contractor.name))
-  if (approved) return dispatchEvents(world, ticket, contractor, deps)
-  if (callOuts.length > 0) return []
+  if (callOuts.some((q) => isApproval(q) && callOutHolds(q, contractor, fee))) return dispatchEvents(world, ticket, contractor, deps, { callOutFee: fee })
+  // Asked once per visit; only an approval of another contractor or another amount is asked again.
+  if (callOuts.some((q) => !(isApproval(q) && !callOutHolds(q, contractor, fee)))) return []
   const verdict = policyVerdict(world, ticket, { kind: 'contractor_cost', ticketId: ticket.id, amount: fee }, deps)
   if (verdict === undefined) return []
   if (verdict.outcome === 'needs_staff_approval') {
@@ -143,20 +182,25 @@ function onceNoContractor(world: WorldState, ticket: TicketState, earliest: Time
 }
 
 /**
- * Dispatch on the back office's say-so (react to an approval of an external firm). Only within working
- * hours: if the approval comes when the contractor could only come after hours, nothing is sent here and
- * reconcile asks about the call-out fee, because approving the firm is not approving its surcharge.
+ * Dispatch on the back office's say-so (react to an approval of an external firm): exactly the firm the
+ * question named, revalidated now. If it can no longer take the job, or someone else could come in time
+ * while it cannot, nobody is sent on this approval and reconcile asks again. Only within working hours: if
+ * the approval comes when the firm could only come after hours, nothing is sent here and reconcile asks
+ * about the call-out fee, because approving the firm is not approving its surcharge.
  */
 export function dispatchApproved(world: WorldState, ticket: TicketState, question: QuestionState, deps: CoreDeps): NewEvent[] {
   if (ticket.status !== 'open' && ticket.status !== 'declined') return []
   const reachable = withoutUnreachable(world, ticket)
+  const contractor = namedContractor(reachable, pinnedContractorId(question), deps)
+  if (contractor === undefined) return [approvalLapsed(ticket, question, say('lapsedUnavailable', L), deps)]
+  if (windowInTime(contractor, reachable, deps) !== undefined) return dispatchEvents(world, ticket, contractor, deps)
   const choice = pickContractor(world, reachable, deps)
-  if (choice.reason === 'available' && choice.contractor !== undefined) return dispatchEvents(world, ticket, choice.contractor, deps)
+  if (choice.reason === 'available') return [approvalLapsed(ticket, question, say('lapsedOther', L), deps)]
   if (choice.contractor?.afterHours?.available === true) return []
   // Nobody before the due time any more: the approved firm still gets its earliest working slot.
   const first = earliestContractor(reachable, deps)
-  if (first === undefined || !question.text.includes(first.contractor.name)) return []
-  return dispatchEvents(world, ticket, first.contractor, deps, { window: first.window, windowReason: say('reasonEarliestAgreed', L) })
+  if (first === undefined || first.contractor.id !== contractor.id) return []
+  return dispatchEvents(world, ticket, contractor, deps, { window: first.window, windowReason: say('reasonEarliestAgreed', L) })
 }
 
 /**

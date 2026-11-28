@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { GuestStep } from '@core/contracts'
-import { guestOnTheWay, guestPlan, guestResolved, guestScheduled, guestWaitingTeam } from '../fixtures/guest'
-import { changedStepIds, currentStep, splitMessages, statusSubline, trackProgress } from './logic'
+import { de, en } from '../app/strings'
+import { guestCleanliness, guestHandedOver, guestHandedOverWaiting, guestOnTheWay, guestPlan, guestResolved, guestScheduled, guestWaitingTeam } from '../fixtures/guest'
+import { changedStepIds, currentStep, splitMessages, statusSubline, trackProgress, whoLine, withFindingAnswer } from './logic'
 
 const now = new Date('2026-11-28T14:58:00.000Z')
 
@@ -40,5 +41,40 @@ describe('guest logic', () => {
   it('computes the filled share of the track', () => {
     expect(trackProgress(guestResolved.steps)).toBe(1)
     expect(trackProgress(guestOnTheWay.steps)).toBeCloseTo(2 / 4)
+  })
+
+  it('says a person took over only once a colleague really has the case', () => {
+    expect(guestHandedOver.teamState).toBe('with_person')
+    expect(whoLine(guestHandedOver)).toEqual({ team: true, name: 'guest.whoTeam', sub: 'guest.whoTeamSub' })
+    expect(guestHandedOverWaiting.teamState).toBe('waiting')
+    expect(whoLine(guestHandedOverWaiting)).toEqual({ team: true, name: 'guest.whoTeamWaiting', sub: 'guest.whoTeamWaitingSub' })
+    // An older server without teamState: never claim that someone took over.
+    const { teamState: _, ...unknown } = guestHandedOver
+    expect(whoLine(unknown).sub).toBe('guest.whoTeamWaitingSub')
+    expect(whoLine(guestOnTheWay)).toEqual({ team: false, name: 'guest.whoAssistant', sub: 'guest.whoAssistantSub' })
+  })
+
+  it('words the waiting state without a takeover, in both languages', () => {
+    for (const strings of [de, en]) {
+      expect(strings['guest.whoTeamWaitingSub']).toBeTruthy()
+      expect(strings['guest.whoTeamWaitingSub']).not.toBe(strings['guest.whoTeamSub'])
+    }
+    expect(de['guest.whoTeamWaitingSub']).not.toMatch(/übernommen/)
+    expect(en['guest.whoTeamWaitingSub']).not.toMatch(/taken over/)
+  })
+
+  it('records a finding answer in fixture mode, only for that finding', () => {
+    const plan = guestCleanliness.plan
+    const first = plan?.findings[0]
+    expect(first).toBeDefined()
+    const next = withFindingAnswer(guestCleanliness, first!.mediaId, first!.index, false)
+    expect(next.plan?.findings[0]?.confirmed).toBe(false)
+    expect(next.plan?.findings.slice(1).every((f) => f.confirmed === undefined)).toBe(true)
+    expect(guestCleanliness.plan?.findings[0]?.confirmed).toBeUndefined()
+    expect(withFindingAnswer(guestCleanliness, 'med-unknown', 0, true)).toEqual(guestCleanliness)
+  })
+
+  it('gives every fixture finding its index in the media analysis', () => {
+    for (const view of [guestPlan, guestCleanliness]) for (const finding of view.plan?.findings ?? []) expect(Number.isInteger(finding.index)).toBe(true)
   })
 })

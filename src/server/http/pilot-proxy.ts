@@ -1,0 +1,218 @@
+import type { Context, Hono } from 'hono'
+import { fail } from './respond'
+import type { AppEnv } from './types'
+
+/*
+ * Reverse proxy from the main server to Codex's pilot service (scripts/arbio-pilot.ts, src/server/pilot), so the
+ * main web client can host the pilot's /workload dashboard and /t/:token technician links on one origin.
+ *
+ * Forwarded: the pilot back office (/api/pilot/*) and the technician links (/api/t/*), the paths
+ * docs/PILOT-HANDOFF.md names. Not forwarded: /api/g/*, the main server's guest namespace, so a main guest link
+ * never reaches the pilot.
+ *
+ * Cookies: the pilot names its staff session "arbio_staff", like the main server's own. The pilot does not share
+ * the main session (nothing in the handoff says so), so the main cookie is never sent to it. In the browser the
+ * pilot session lives under its own name, PILOT_BROWSER_COOKIE, limited to /api/pilot, and is renamed on the
+ * way in and out; a pilot login therefore cannot overwrite the main back-office session either.
+ *
+ * Origin: the pilot accepts only its own Host and Origin. Host follows from PILOT_URL; an Origin header from this
+ * server's own site is rewritten to the pilot origin, any other Origin passes unchanged and the pilot refuses it.
+ */
+
+/** The pilot's documented local address (PILOT_PORT default 8801, loopback bind). */
+export const DEFAULT_PILOT_URL = 'http://127.0.0.1:8801'
+/** The pilot's staff session cookie as the browser keeps it on this origin. */
+export const PILOT_BROWSER_COOKIE = 'arbio_pilot_staff'
+/** The pilot's staff session cookie as the pilot reads and sets it. */
+const PILOT_COOKIE = 'arbio_staff'
+const PILOT_COOKIE_PATH = '/api/pilot'
+/** Above the pilot's own largest upload limit (16 MiB media); the pilot enforces the exact limits. */
+export const MAX_PILOT_BODY_BYTES = 20 * 1024 * 1024
+
+const PREFIXES = ['/api/pilot/', '/api/t/']
+
+export function isPilotApiPath(path: string): boolean {
+  return path === '/api/pilot' || PREFIXES.some((prefix) => path.startsWith(prefix))
+}
+
+/** Request headers the pilot needs. Everything else (addresses, the main cookies, auth headers) stays here. */
+const REQUEST_HEADERS = [
+  'accept',
+  'accept-language',
+  'content-type',
+  'x-requested-with',
+  'sec-fetch-site',
+  'sec-fetch-mode',
+  'sec-fetch-dest',
+  'range',
+  'if-range',
+  'if-none-match',
+  'if-modified-since',
+  'user-agent',
+]
+
+/** Response headers that describe the hop, not the content, or that this proxy rewrites itself. */
+const DROPPED_RESPONSE_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'set-cookie',
+  'location',
+])
+
+function cookieValue(header: string | null, name: string): string | undefined {
+  if (!header) return undefined
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=')
+    if (index > 0 && part.slice(0, index).trim() === name) return part.slice(index + 1).trim()
+  }
+  return undefined
+}
+
+/** The Cookie header for the pilot: its own session only, under the name the pilot reads. */
+export function pilotCookieHeader(browserCookie: string | null | undefined): string | undefined {
+  const value = cookieValue(browserCookie ?? null, PILOT_BROWSER_COOKIE)
+  return value ? `${PILOT_COOKIE}=${value}` : undefined
+}
+
+/**
+ * A Set-Cookie of the pilot as the browser keeps it here: its staff session renamed and limited to /api/pilot,
+ * without a Domain. Any other cookie of the pilot is dropped; it must not overwrite cookies of this origin.
+ */
+export function browserSetCookie(pilotSetCookie: string): string | undefined {
+  const [pair = '', ...attributes] = pilotSetCookie.split(';')
+  const index = pair.indexOf('=')
+  if (index <= 0 || pair.slice(0, index).trim() !== PILOT_COOKIE) return undefined
+  const kept = attributes.map((a) => a.trim()).filter((a) => a && !/^(path|domain)\s*(=|$)/i.test(a))
+  return [`${PILOT_BROWSER_COOKIE}=${pair.slice(index + 1).trim()}`, `Path=${PILOT_COOKIE_PATH}`, ...kept].join('; ')
+}
+
+/** The Origin header for the pilot: this site's own origin becomes the pilot's, a foreign one stays as it is. */
+export function pilotOriginHeader(origin: string | null | undefined, ownOrigins: readonly string[], pilotOrigin: string): string | undefined {
+  if (!origin) return undefined
+  return ownOrigins.includes(origin) ? pilotOrigin : origin
+}
+
+/** A pilot redirect to its own origin is answered with the same path on this origin. */
+function browserLocation(location: string, pilotOrigin: string): string {
+  try {
+    const url = new URL(location, pilotOrigin)
+    return url.origin === pilotOrigin ? `${url.pathname}${url.search}${url.hash}` : location
+  } catch {
+    return location
+  }
+}
+
+function originOf(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  try {
+    return new URL(value).origin
+  } catch {
+    return undefined
+  }
+}
+
+class TooLarge extends Error {}
+
+async function readBody(request: Request, limit: number): Promise<ArrayBuffer | undefined> {
+  if (request.method === 'GET' || request.method === 'HEAD' || !request.body) return undefined
+  const declared = Number(request.headers.get('content-length') ?? '0')
+  if (declared > limit) throw new TooLarge()
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > limit) {
+      await reader.cancel()
+      throw new TooLarge()
+    }
+    chunks.push(value)
+  }
+  const body = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    body.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return body.buffer
+}
+
+export interface PilotProxyOptions {
+  /** The pilot service. Default: the PILOT_URL environment variable, else DEFAULT_PILOT_URL. */
+  pilotUrl?: string
+  /** This server's public base URL; requests from it count as same-site for the pilot. */
+  publicBaseUrl?: string
+  /** For tests. */
+  fetch?: typeof fetch
+  maxBodyBytes?: number
+}
+
+/** Registers the proxy. Call it before the guest routes and the web client fallback. */
+export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions = {}): void {
+  const pilotOrigin = originOf(options.pilotUrl ?? process.env.PILOT_URL ?? DEFAULT_PILOT_URL)
+  const publicOrigin = originOf(options.publicBaseUrl)
+  const send = options.fetch ?? fetch
+  const limit = options.maxBodyBytes ?? MAX_PILOT_BODY_BYTES
+
+  const forward = async (c: Context<AppEnv>): Promise<Response> => {
+    c.set('route', 'mount')
+    if (pilotOrigin === undefined) return fail(c, 'unavailable')
+    const incoming = new URL(c.req.url)
+    const target = new URL(`${incoming.pathname}${incoming.search}`, pilotOrigin)
+
+    const headers = new Headers()
+    for (const name of REQUEST_HEADERS) {
+      const value = c.req.raw.headers.get(name)
+      if (value !== null) headers.set(name, value)
+    }
+    const cookie = pilotCookieHeader(c.req.raw.headers.get('cookie'))
+    if (cookie) headers.set('cookie', cookie)
+    const ownOrigins = [incoming.origin, ...(publicOrigin ? [publicOrigin] : [])]
+    const origin = pilotOriginHeader(c.req.raw.headers.get('origin'), ownOrigins, pilotOrigin)
+    if (origin) headers.set('origin', origin)
+
+    let body: ArrayBuffer | undefined
+    try {
+      body = await readBody(c.req.raw, limit)
+    } catch (error) {
+      if (error instanceof TooLarge) return fail(c, 'too_large')
+      return fail(c, 'invalid_request')
+    }
+
+    let upstream: Response
+    try {
+      upstream = await send(target, { method: c.req.method, headers, body, redirect: 'manual', signal: c.req.raw.signal })
+    } catch {
+      return fail(c, 'unavailable')
+    }
+
+    const out = new Headers()
+    upstream.headers.forEach((value, name) => {
+      if (!DROPPED_RESPONSE_HEADERS.has(name)) out.set(name, value)
+    })
+    // fetch has already decoded a compressed body, so its encoding and length no longer apply.
+    if (upstream.headers.has('content-encoding')) {
+      out.delete('content-encoding')
+      out.delete('content-length')
+    }
+    for (const value of upstream.headers.getSetCookie()) {
+      const rewritten = browserSetCookie(value)
+      if (rewritten) out.append('set-cookie', rewritten)
+    }
+    const location = upstream.headers.get('location')
+    if (location) out.set('location', browserLocation(location, pilotOrigin))
+    const empty = c.req.method === 'HEAD' || upstream.status === 204 || upstream.status === 304
+    return new Response(empty ? null : upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out })
+  }
+
+  app.all('/api/pilot', forward)
+  for (const prefix of PREFIXES) app.all(`${prefix}*`, forward)
+}

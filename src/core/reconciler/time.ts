@@ -41,12 +41,34 @@ function offsetAt(ms: number, timeZone: string): number {
   return wall - Math.floor(ms / MINUTE_MS) * MINUTE_MS
 }
 
-/** The UTC instant of a local wall-clock time. */
+/**
+ * The UTC instant of a local wall-clock time. A time that does not exist because the clocks jump forward
+ * (Berlin 02:00 to 03:00 on the last Sunday of March) is the moment of the jump, so that a later local time
+ * never comes out earlier and a range never reverses. A time that happens twice (the autumn hour) is taken
+ * in the offset after the change.
+ */
 export function localToUtc(year: number, month: number, day: number, minutesOfDay: number, timeZone: string): number {
-  const guess = Date.UTC(year, month - 1, day) + minutesOfDay * MINUTE_MS
-  const first = guess - offsetAt(guess, timeZone)
-  const second = guess - offsetAt(first, timeZone)
-  return second
+  const wall = Date.UTC(year, month - 1, day) + minutesOfDay * MINUTE_MS
+  const firstOffset = offsetAt(wall, timeZone)
+  const first = wall - firstOffset
+  const secondOffset = offsetAt(first, timeZone)
+  const second = wall - secondOffset
+  if (second + offsetAt(second, timeZone) === wall) return second
+  // In the gap: the jump lies between the instants the two offsets give.
+  return transitionBetween(wall - Math.max(firstOffset, secondOffset), wall - Math.min(firstOffset, secondOffset), timeZone)
+}
+
+/** The first minute in (from, to] whose offset differs from the offset at `from`. */
+function transitionBetween(from: number, to: number, timeZone: string): number {
+  const before = offsetAt(from, timeZone)
+  let lo = Math.floor(from / MINUTE_MS)
+  let hi = Math.ceil(to / MINUTE_MS)
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (offsetAt(mid * MINUTE_MS, timeZone) === before) lo = mid
+    else hi = mid
+  }
+  return hi * MINUTE_MS
 }
 
 function parseClock(value: string): number | undefined {
@@ -84,7 +106,8 @@ export function workingIntervals(hours: WeeklyHours, timeZone: string, fromMs: n
       const d = date.getUTCDate()
       const slotFrom = localToUtc(y, m, d, from, timeZone)
       const slotTo = localToUtc(y, m, d, to, timeZone)
-      if (slotTo <= fromMs || slotFrom > toMs) continue
+      // A slot that lies wholly in the spring gap has no real time in it.
+      if (slotTo <= slotFrom || slotTo <= fromMs || slotFrom > toMs) continue
       result.push({ from: Math.max(slotFrom, fromMs), to: slotTo })
     }
   }

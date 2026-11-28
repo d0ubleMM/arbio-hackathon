@@ -24,6 +24,7 @@ const TEXTS = {
   jobConfirmedSpots: { en: 'Marked and confirmed by the guest: {{spots}}', de: 'Markiert und vom Gast bestätigt: {{spots}}' },
   jobAccess: { en: 'Access: {{access}}', de: 'Zugang: {{access}}' },
   jobParts: { en: 'Please bring if possible: {{parts}}', de: 'Wenn möglich mitbringen: {{parts}}' },
+  jobCallOutApproved: { en: 'Call-out fee approved: {{fee}}', de: 'Anfahrtspauschale freigegeben: {{fee}}' },
   jobReply: {
     en: 'Please reply with Accept or Decline. Afterwards you can simply tell us how it went, also as a voice note or a short video.',
     de: 'Bitte mit Annehmen oder Ablehnen antworten. Danach erzählen Sie uns einfach, wie es gelaufen ist, gern auch als Sprachnachricht oder kurzes Video.',
@@ -141,6 +142,22 @@ const TEXTS = {
   reasonReopened: {
     en: 'The guest says the problem is still there after the work was reported done.',
     de: 'Der Gast sagt, das Problem besteht noch, obwohl die Arbeit als erledigt gemeldet wurde.',
+  },
+  reasonApprovalLapsed: {
+    en: 'The approval was for {{approved}}, which no longer applies ({{why}}): nobody else is sent on it, the back office is asked again.',
+    de: 'Die Freigabe galt für {{approved}}, das trifft nicht mehr zu ({{why}}): niemand anderes wird darauf geschickt, das Backoffice wird neu gefragt.',
+  },
+  lapsedUnavailable: { en: 'not available or declined', de: 'nicht verfügbar oder abgelehnt' },
+  lapsedFee: { en: 'the call-out fee is now {{fee}}', de: 'die Anfahrtspauschale beträgt jetzt {{fee}}' },
+  lapsedNoCallOut: { en: 'no after-hours service any more', de: 'kein Notdienst mehr' },
+  lapsedOther: { en: 'someone else can come in time', de: 'jemand anderes kann rechtzeitig kommen' },
+  reasonNewOccurrence: {
+    en: 'Reported again and confirmed after the work was reported done: the done work is not reused, new ticket {{ticket}}.',
+    de: 'Nach der Erledigt-Meldung erneut gemeldet und bestätigt: die erledigte Arbeit wird nicht wiederverwendet, neuer Auftrag {{ticket}}.',
+  },
+  reasonBuildingBrief: {
+    en: 'The job now covers the whole building: no flat’s access arrangement and no pictures from a single flat are on it any more.',
+    de: 'Der Auftrag gilt jetzt für das ganze Haus: Zugang und Bilder einzelner Wohnungen sind nicht mehr darauf.',
   },
   reasonMerged: {
     en: 'The same problem was reported from {{count}} flats of {{building}} ({{flats}}): one incident for the building.',

@@ -4,7 +4,7 @@ import type { StreamStatus } from '../../api/useEventStream'
 import { formatTime } from '../../app/format'
 import { useI18n } from '../../app/i18n'
 import { IconPerson, IconSpark } from '../../app/icons'
-import { statusSubline } from '../logic'
+import { statusSubline, whoLine } from '../logic'
 import { StepTrack } from './StepTrack'
 
 interface Props {
@@ -30,7 +30,8 @@ export function CaseCard({ view, now, stream, humanBusy, humanAsked, onHuman }: 
     }
   }, [view.headline])
 
-  const team = view.handledBy === 'team'
+  const who = whoLine(view)
+  const team = who.team
   // When something is asked of the guest, the card tightens so the "your turn" card starts on the first screen.
   const compact = !!view.pendingAsk && !view.resolved
   return (
@@ -58,8 +59,8 @@ export function CaseCard({ view, now, stream, humanBusy, humanAsked, onHuman }: 
           {team ? <IconPerson size={20} /> : <IconSpark size={20} />}
         </span>
         <div>
-          <p className="who__name">{team ? t('guest.whoTeam') : t('guest.whoAssistant')}</p>
-          <p className="who__sub">{team ? t('guest.whoTeamSub') : t('guest.whoAssistantSub')}</p>
+          <p className="who__name">{t(who.name)}</p>
+          <p className="who__sub">{t(who.sub)}</p>
         </div>
       </div>
 

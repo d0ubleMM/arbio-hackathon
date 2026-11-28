@@ -9,12 +9,13 @@ import type {
   WorldState,
 } from '@core/contracts'
 import { operatingLanguage } from './brief'
-import { pickContractor, nextWorkingSlot, timeZoneOf } from './contractors'
+import { namedContractor, nextWorkingSlot, pickContractor, timeZoneOf, windowInTime } from './contractors'
 import { contractorNote, dispatchEvents, placeLabel } from './dispatch-events'
-import { dispatchApproved, dispatchEarliest, policyVerdict, withoutUnreachable } from './dispatch'
+import { approvalLapsed, callOutHolds, dispatchApproved, dispatchEarliest, policyVerdict, withoutUnreachable } from './dispatch'
 import { referralKey, RECONCILER, REFERRAL_RULE_ID } from './keys'
-import { costEstimateQuestion, isBuildingSystemWork, isCallOutQuestion, noContractorQuestion, questionsOfTicket } from './questions'
+import { costEstimateQuestion, isBuildingSystemWork, isCallOutQuestion, noContractorQuestion, pinnedContractorId, questionsOfTicket } from './questions'
 import { BACK_OFFICE_LANGUAGE, say, shortTitle } from './texts'
+import { formatMoney } from './time'
 
 const L = BACK_OFFICE_LANGUAGE
 
@@ -146,19 +147,30 @@ function onCostAnswer(
 ): NewEvent[] {
   // Either about an after-hours call-out (only while nobody holds the job) or about a craftsman's estimate.
   if (!isCallOutQuestion(question, ticket, deps) || (ticket.status !== 'open' && ticket.status !== 'declined')) return estimateAnswered(world, ticket, payload, said, deps)
-  const choice = pickContractor(world, withoutUnreachable(world, ticket), deps)
-  const contractor = choice.contractor
-  if (contractor === undefined) return [updated(ticket, {}, say('reasonCallOutNobody', L, { said }))]
+  const reachable = withoutUnreachable(world, ticket)
   const option = chosenOption(question, payload)
+  const now = option === 'now' ? payload.decision !== 'reject' : option === undefined && payload.decision === 'approve'
+  // Exactly the contractor the question named, revalidated now: nobody else is sent on this answer.
+  const contractor = namedContractor(reachable, pinnedContractorId(question), deps)
+  if (contractor === undefined) {
+    if (pickContractor(world, reachable, deps).contractor === undefined) return [updated(ticket, {}, say('reasonCallOutNobody', L, { said }))]
+    return option === 'next' || now ? [approvalLapsed(ticket, question, say('lapsedUnavailable', L), deps)] : [updated(ticket, {}, say('reasonCallOutRejected', L, { said }))]
+  }
   if (option === 'next') {
     const slot = nextWorkingSlot(contractor, timeZoneOf(ticket, deps), deps.clock.now().getTime())
     if (slot !== undefined) {
       return dispatchEvents(world, ticket, contractor, deps, { window: slot, windowReason: say('reasonNextSlotChosen', L, { said }) })
     }
   }
-  const now = option === 'now' ? payload.decision !== 'reject' : option === undefined && payload.decision === 'approve'
-  if (now) return dispatchEvents(world, ticket, contractor, deps)
-  return [updated(ticket, {}, say('reasonCallOutRejected', L, { said }))]
+  if (!now) return [updated(ticket, {}, say('reasonCallOutRejected', L, { said }))]
+  // Within his hours by now: he comes at the normal rate. Otherwise only at the fee the question named.
+  if (windowInTime(contractor, reachable, deps) !== undefined) return dispatchEvents(world, ticket, contractor, deps)
+  const fee = contractor.afterHours?.available === true ? contractor.afterHours.callOutFee : undefined
+  if (!callOutHolds(question, contractor, fee)) {
+    const why = fee === undefined ? say('lapsedNoCallOut', L) : say('lapsedFee', L, { fee: formatMoney(fee, L) })
+    return [approvalLapsed(ticket, question, why, deps)]
+  }
+  return dispatchEvents(world, ticket, contractor, deps, { callOutFee: fee })
 }
 
 const NEXT_SLOT_WORDS = ['next working slot', 'normal rate', 'regular rate', 'next slot', 'monday', 'montag', 'regulär', 'normalen tarif', 'nächsten werktag', 'nächster regulärer termin']

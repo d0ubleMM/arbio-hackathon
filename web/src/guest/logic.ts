@@ -1,5 +1,6 @@
 import type { GuestCaseView, GuestMessage, GuestStep } from '@core/contracts'
 import { formatWindow, type Lang } from '../app/format'
+import type { MsgKey } from '../app/strings'
 
 /** The step that is happening now: the first one that is not done. undefined when everything is done. */
 export function currentStep(steps: readonly GuestStep[]): GuestStep | undefined {
@@ -36,4 +37,22 @@ export function trackProgress(steps: readonly GuestStep[]): number {
   if (steps.length <= 1) return steps[0]?.state === 'done' ? 1 : 0
   const lastDone = steps.reduce((index, step, i) => (step.state === 'done' ? i : index), -1)
   return Math.max(0, lastDone) / (steps.length - 1)
+}
+
+/**
+ * Who is on the case, for the card. "A person took over" only once a colleague has the case (teamState
+ * 'with_person'); while it is only handed over, or when the server does not say, the card says that the team has
+ * it and someone will answer. The headline carries the time.
+ */
+export function whoLine(view: Pick<GuestCaseView, 'handledBy' | 'teamState'>): { team: boolean; name: MsgKey; sub: MsgKey } {
+  if (view.handledBy !== 'team') return { team: false, name: 'guest.whoAssistant', sub: 'guest.whoAssistantSub' }
+  if (view.teamState === 'with_person') return { team: true, name: 'guest.whoTeam', sub: 'guest.whoTeamSub' }
+  return { team: true, name: 'guest.whoTeamWaiting', sub: 'guest.whoTeamWaitingSub' }
+}
+
+/** The view with the guest's "Ist es das?" answer on one finding (fixture mode, where no server records it). */
+export function withFindingAnswer(view: GuestCaseView, mediaId: string, index: number, confirmed: boolean): GuestCaseView {
+  const plan = view.plan
+  if (!plan || !plan.findings.some((f) => f.mediaId === mediaId && f.index === index)) return view
+  return { ...view, plan: { ...plan, findings: plan.findings.map((f) => (f.mediaId === mediaId && f.index === index ? { ...f, confirmed } : f)) } }
 }

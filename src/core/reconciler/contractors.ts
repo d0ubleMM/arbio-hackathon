@@ -1,4 +1,4 @@
-import type { Contractor, ContractorChoice, CoreDeps, TicketState, TimeWindow, WorldState } from '@core/contracts'
+import type { Contractor, ContractorChoice, ContractorId, CoreDeps, TicketState, TimeWindow, WorldState } from '@core/contracts'
 import { buildingOf } from './keys'
 import { DAY_HOURS, firstWorkingWindow, HOUR_MS, toMs } from './time'
 
@@ -55,10 +55,9 @@ export function pickContractor(_world: WorldState, ticket: TicketState, deps: Co
 
   const timeZone = timeZoneOf(ticket, deps)
   const now = deps.clock.now().getTime()
-  const due = ticket.dueBy === undefined ? now + DEFAULT_HORIZON_MS : Math.max(now, toMs(ticket.dueBy))
 
   for (const contractor of candidates) {
-    const window = firstWorkingWindow(contractor.workingHours, timeZone, now, due)
+    const window = windowInTime(contractor, ticket, deps)
     if (window !== undefined) return { contractor, reason: 'available', earliest: window }
   }
 
@@ -69,6 +68,22 @@ export function pickContractor(_world: WorldState, ticket: TicketState, deps: Co
     reason: 'none_in_time',
     ...(earliest === undefined ? {} : { earliest }),
   }
+}
+
+/** The contractor's first working window between now and the ticket's due time: available in time. */
+export function windowInTime(contractor: Contractor, ticket: TicketState, deps: CoreDeps): TimeWindow | undefined {
+  const now = deps.clock.now().getTime()
+  const due = ticket.dueBy === undefined ? now + DEFAULT_HORIZON_MS : Math.max(now, toMs(ticket.dueBy))
+  return firstWorkingWindow(contractor.workingHours, timeZoneOf(ticket, deps), now, due)
+}
+
+/**
+ * The contractor an approval question named (see pinnedContractorId), if the ticket can still go to him:
+ * in the ticket's pool and neither declined nor unreachable.
+ */
+export function namedContractor(ticket: TicketState, contractorId: ContractorId | undefined, deps: CoreDeps): Contractor | undefined {
+  if (contractorId === undefined || ticket.declinedBy.includes(contractorId)) return undefined
+  return contractorPool(ticket, deps).find((c) => c.id === contractorId)
 }
 
 /** Who could come first at the normal rate, and when: the contractor behind the "earliest slot" proposal. */

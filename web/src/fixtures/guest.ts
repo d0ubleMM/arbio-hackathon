@@ -191,7 +191,7 @@ export const guestPlan: GuestCaseView = {
         ],
       },
     ],
-    findings: [{ mediaId: media('med-boiler-f28'), label: 'Fehlercode F.28 am Display', box: { x: 0.385, y: 0.565, w: 0.23, h: 0.155 } }],
+    findings: [{ mediaId: media('med-boiler-f28'), index: 0, label: 'Fehlercode F.28 am Display', box: { x: 0.385, y: 0.565, w: 0.23, h: 0.155 } }],
   },
   messages: heatPlan,
   pendingAsk: { kind: 'plan', planId: HEAT_PLAN, version: 1 },
@@ -264,6 +264,7 @@ export const guestResolved: GuestCaseView = {
 export const guestHandedOver: GuestCaseView = {
   ...heatBase,
   handledBy: 'team',
+  teamState: 'with_person',
   canRequestHuman: false,
   headline: 'Eine Kollegin aus unserem Team übernimmt',
   steps: [
@@ -280,6 +281,28 @@ export const guestHandedOver: GuestCaseView = {
     msg('t3', 'team', at(28, 13, 36), 'Hallo Anna, hier ist Lena. Ich schaue gerade, was wir heute Nacht für euch tun können, und melde mich spätestens um 13:50.'),
   ],
   updatedAt: at(28, 13, 36),
+}
+
+/** Handed over, but nobody from the team has taken it yet: the card must not say that a person took over. */
+export const guestHandedOverWaiting: GuestCaseView = {
+  ...heatBase,
+  handledBy: 'team',
+  teamState: 'waiting',
+  canRequestHuman: false,
+  headline: 'Unser Team meldet sich bis spätestens 13:50',
+  steps: [
+    reported,
+    planDone,
+    { id: 'stay', label: 'Lösung für heute Nacht', state: 'current', detail: 'Antwort bis spätestens 13:50' },
+    { id: 'work', label: 'Techniker kommt', state: 'upcoming', window: { from: at(28, 16), to: at(28, 17) } },
+    solvedUpcoming,
+  ],
+  messages: [
+    ...heatScheduled,
+    msg('t1', 'guest', at(28, 13, 30), 'Unser Sohn hat jetzt Schnupfen. Könnt ihr uns ein Hotel für heute Nacht buchen? Sonst zahlen wir es später.'),
+    msg('t2', 'assistant', at(28, 13, 31), 'Das verstehe ich gut. Über eine andere Unterkunft entscheidet bei uns ein Mensch. Ich habe deine Nachricht mit allem, was wir wissen, an unser Team gegeben. Du musst nichts wiederholen.'),
+  ],
+  updatedAt: at(28, 13, 31),
 }
 
 // ---- S02/S04 · night, Lindenhof Studio 11 (English guest) -----------------------------------------------
@@ -392,9 +415,9 @@ export const guestCleanliness: GuestCaseView = {
       },
     ],
     findings: [
-      { mediaId: media('med-kitchen-trash'), label: 'Voller Müllbeutel', room: 'Küche', box: { x: 0.49, y: 0.3, w: 0.24, h: 0.24 } },
-      { mediaId: media('med-bed-unmade'), label: 'Bett nicht bezogen', room: 'Zweites Zimmer', box: { x: 0.15, y: 0.4, w: 0.7, h: 0.36 } },
-      { mediaId: media('med-towels'), label: 'Nur 3 Handtücher', room: 'Bad', box: { x: 0.2, y: 0.26, w: 0.49, h: 0.24 } },
+      { mediaId: media('med-kitchen-trash'), index: 0, label: 'Voller Müllbeutel', room: 'Küche', box: { x: 0.49, y: 0.3, w: 0.24, h: 0.24 } },
+      { mediaId: media('med-bed-unmade'), index: 0, label: 'Bett nicht bezogen', room: 'Zweites Zimmer', box: { x: 0.15, y: 0.4, w: 0.7, h: 0.36 } },
+      { mediaId: media('med-towels'), index: 0, label: 'Nur 3 Handtücher', room: 'Bad', box: { x: 0.2, y: 0.26, w: 0.49, h: 0.24 } },
     ],
   },
   messages: [

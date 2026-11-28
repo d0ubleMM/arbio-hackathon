@@ -32,6 +32,11 @@ const L = BACK_OFFICE_LANGUAGE
  * 3. as the successor of the case's ticket for the same team and target whose own rule no longer applies
  *    (a small child turns "repair the boiler" into "repair the boiler urgently": the craftsman keeps the
  *    job, the ticket changes priority and title instead of being cancelled and created again).
+ *
+ * A ticket whose work was reported done (done_unconfirmed) is not reused for a new occurrence: when a guest
+ * or staff member confirmed a fact of the problem after the done report, the work gets a new ticket with a
+ * fresh due time, and the done ticket says why it was not reused. It keeps waiting for the guest's
+ * confirmation of its own work.
  */
 
 /** Due times closer than this are the same (store time and clock may differ slightly). */
@@ -52,7 +57,9 @@ export function ticketPhase(world: WorldState, deps: CoreDeps): NewEvent[] {
     events.push(...(items === undefined ? closeIfDone(world, ticket, deps) : keepUpToDate(world, ticket, items, deps)))
   }
   for (const group of unmatched) {
-    if (group.items.some((item) => item.create)) events.push(createTicket(world, group, deps))
+    if (!group.items.some((item) => item.create)) continue
+    const created = createTicket(world, group, deps)
+    events.push(created, ...notReusedNotes(open, group, created))
   }
   return events
 }
@@ -74,19 +81,20 @@ function assign(groups: readonly Group[], open: readonly TicketState[]): { assig
   }
   let rest: Group[] = []
   for (const group of groups) {
-    const ticket = open.find((t) => t.dedupeKey === group.key) ?? open.find((t) => continuesKey(t.dedupeKey, group.key))
+    const claimable = open.filter((t) => !isNewOccurrence(t, group))
+    const ticket = claimable.find((t) => t.dedupeKey === group.key) ?? claimable.find((t) => continuesKey(t.dedupeKey, group.key))
     if (ticket === undefined) rest.push(group)
     else add(ticket, group)
   }
   rest = rest.filter((group) => {
-    const ticket = open.find((t) => isIncidentFor(t, group))
+    const ticket = open.find((t) => isIncidentFor(t, group) && !isNewOccurrence(t, group))
     if (ticket !== undefined) add(ticket, group)
     return ticket === undefined
   })
   const rulesByCase = desiredRulesByCase(groups)
   const unmatched: Group[] = []
   for (const group of [...rest].sort((a, b) => leadPriority(b) - leadPriority(a))) {
-    const ticket = open.find((t) => !assigned.has(t.id) && isPredecessorOf(t, group, rulesByCase))
+    const ticket = open.find((t) => !assigned.has(t.id) && !isNewOccurrence(t, group) && isPredecessorOf(t, group, rulesByCase))
     if (ticket === undefined) unmatched.push(group)
     else add(ticket, group)
   }
@@ -113,6 +121,38 @@ function isIncidentFor(ticket: TicketState, group: Group): boolean {
     ticket.category === item.playbook.category &&
     ticket.derivedFrom.workRuleId === item.rule.id
   )
+}
+
+/** When the work on the ticket was last reported done, for a ticket that waits for the guest's confirmation. */
+function reportedDoneAt(ticket: TicketState): number | undefined {
+  if (ticket.status !== 'done_unconfirmed') return undefined
+  const done = ticket.reports.filter((r) => r.outcome === 'done').map((r) => toMs(r.at))
+  return done.length === 0 ? toMs(ticket.updatedAt) : Math.max(...done)
+}
+
+/** Facts that say the problem is there: from the guest or the staff, not from a lookup or a model. */
+const OCCURRENCE_PROVENANCES: ReadonlySet<string> = new Set(['guest_confirmed', 'staff_stated'])
+
+/**
+ * The work was reported done, and since then a guest or staff member confirmed a fact of the problem again
+ * (a new plan card, a new case): a new occurrence, which the done ticket does not cover.
+ */
+function isNewOccurrence(ticket: TicketState, group: Group): boolean {
+  const doneAt = reportedDoneAt(ticket)
+  if (doneAt === undefined) return false
+  return group.items.some((item) => {
+    const keys = new Set(item.playbook.facts.map((spec) => spec.key))
+    return item.case.factHistory.some((a) => keys.has(a.key) && OCCURRENCE_PROVENANCES.has(a.provenance) && toMs(a.at) > doneAt)
+  })
+}
+
+/** The done tickets the new ticket was created instead of: each says why its work is not reused. */
+function notReusedNotes(open: readonly TicketState[], group: Group, created: NewEvent): NewEvent[] {
+  if (created.payload.type !== 'ticket.created') return []
+  const ticketId = created.payload.ticketId
+  return open
+    .filter((t) => isNewOccurrence(t, group) && (continuesKey(t.dedupeKey, group.key) || isIncidentFor(t, group)))
+    .map((t) => ({ actor: RECONCILER, payload: { type: 'ticket.updated', ticketId: t.id, changes: {}, reason: say('reasonNewOccurrence', L, { ticket: ticketId }) } }))
 }
 
 function desiredRulesByCase(groups: readonly Group[]): Map<CaseId, Set<string>> {

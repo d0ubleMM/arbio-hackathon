@@ -5,6 +5,7 @@ import type {
   ContractorId,
   CoreDeps,
   LanguageTag,
+  Money,
   NewEvent,
   OutboundContent,
   TicketState,
@@ -15,7 +16,7 @@ import { accessLine, isMarkedConfirmed, operatingLanguage } from './brief'
 import { timeZoneOf } from './contractors'
 import { RECONCILER, unique, unitOf } from './keys'
 import { BACK_OFFICE_LANGUAGE, priorityWord, say, shortTitle } from './texts'
-import { formatLocal, formatWindow } from './time'
+import { formatLocal, formatMoney, formatWindow } from './time'
 
 /**
  * The events that reach a craftsman: job cards, reminders and cancellations. Recipients are contractor ids;
@@ -51,7 +52,8 @@ function confirmedSpotsLine(brief: TicketState['brief'], language: LanguageTag):
   return spots.length === 0 ? [] : [say('jobConfirmedSpots', language, { spots: unique(spots).join('; ') })]
 }
 
-export function jobCardText(world: WorldState, ticket: TicketState, deps: CoreDeps, window?: TimeWindow): string {
+/** callOutFee: the after-hours call-out fee the back office approved for this visit. */
+export function jobCardText(world: WorldState, ticket: TicketState, deps: CoreDeps, window?: TimeWindow, callOutFee?: Money): string {
   const language = operatingLanguage(ticket.scope, deps)
   const timeZone = timeZoneOf(ticket, deps)
   const building = deps.directory.getBuilding(ticket.scope.buildingId)
@@ -77,6 +79,7 @@ export function jobCardText(world: WorldState, ticket: TicketState, deps: CoreDe
     ...confirmedSpotsLine(brief, language),
     ...(ticket.needsAccess ? [say('jobAccess', language, { access: accessLine(brief.access, timeZone, language) })] : []),
     ...(brief.likelyParts.length === 0 ? [] : [say('jobParts', language, { parts: brief.likelyParts.join(', ') })]),
+    ...(callOutFee === undefined ? [] : [say('jobCallOutApproved', language, { fee: formatMoney(callOutFee, language) })]),
     say('jobReply', language),
     say('jobNoPromises', language),
   ]
@@ -99,14 +102,15 @@ function outbound(contractorId: ContractorId, content: OutboundContent, ticket: 
 
 /**
  * ticket.dispatch_requested and the job card for one contractor. With a window (the slot the back office
- * chose), the ticket gets that window first, with the reason.
+ * chose), the ticket gets that window first, with the reason. With a call-out fee (approved after hours),
+ * the job card names the approved amount.
  */
 export function dispatchEvents(
   world: WorldState,
   ticket: TicketState,
   contractor: Contractor,
   deps: CoreDeps,
-  options: { window?: TimeWindow; windowReason?: string } = {},
+  options: { window?: TimeWindow; windowReason?: string; callOutFee?: Money } = {},
 ): NewEvent[] {
   const language = operatingLanguage(ticket.scope, deps)
   const events: NewEvent[] = []
@@ -129,7 +133,7 @@ export function dispatchEvents(
       content: {
         kind: 'job_card',
         ticketId: ticket.id,
-        text: jobCardText(world, ticket, deps, options.window),
+        text: jobCardText(world, ticket, deps, options.window, options.callOutFee),
         mediaIds: unique(ticket.brief.evidence.map((e) => e.mediaId)),
         quickReplies: [
           { id: `accept:${ticket.id}`, label: say('accept', language) },

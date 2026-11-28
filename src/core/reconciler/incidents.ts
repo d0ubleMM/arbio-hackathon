@@ -1,5 +1,7 @@
-import type { BuildingId, CoreDeps, NewEvent, Playbook, TicketState, WorldState } from '@core/contracts'
-import { cancelJob, placeLabel } from './dispatch-events'
+import type { BuildingId, CaseState, CoreDeps, NewEvent, Playbook, Scope, TicketState, WorldState } from '@core/contracts'
+import { buildBrief } from './brief'
+import { playbookOf, withLookups } from './desired'
+import { cancelJob, entryWithdrawnNote, placeLabel } from './dispatch-events'
 import { byAge, isOpenTicket, RECONCILER, unique, unitOf } from './keys'
 import { BACK_OFFICE_LANGUAGE, say } from './texts'
 import { HOUR_MS, toMs } from './time'
@@ -9,9 +11,16 @@ import { HOUR_MS, toMs } from './time'
  * ticket per flat (playbook.incident). The oldest ticket survives with building scope and takes over the
  * cases of the others; a later ticket for the same work in that building joins the survivor. A merged
  * ticket's craftsman is told that the flat job became part of the building job.
+ *
+ * The survivor's brief was written for one flat (that guest's access, that flat's pictures). The building
+ * brief is therefore emitted with the merge itself, right after ticket.merged, so that nothing later in the
+ * same pass (dispatch, an approval) can send the flat brief out as the building job.
  */
 export function incidentPhase(world: WorldState, deps: CoreDeps): NewEvent[] {
-  const open = Object.values(world.tickets).filter(isOpenTicket).sort(byAge)
+  // Work reported done is neither a survivor nor merged: a new report in the building is a new occurrence.
+  const open = Object.values(world.tickets)
+    .filter((t) => isOpenTicket(t) && t.status !== 'done_unconfirmed')
+    .sort(byAge)
   return deps.playbooks.all.flatMap((playbook) => mergesFor(world, playbook, open, deps))
 }
 
@@ -27,12 +36,33 @@ function mergesFor(world: WorldState, playbook: Playbook, open: readonly TicketS
     )
     const merge = survivor === undefined ? clusterToMerge(tickets, incident.minReports, incident.withinHours) : { survivor, merged: tickets }
     if (merge === undefined || merge.merged.length === 0) continue
+    const scope: Scope = { level: 'building', buildingId }
     events.push(mergeEvent(world, buildingId, merge.survivor, merge.merged, deps))
+    events.push(...buildingBrief(world, merge.survivor, merge.merged, playbook, scope, deps))
     for (const ticket of merge.merged) {
       if (ticket.contractorId !== undefined && ticket.contractorId !== merge.survivor.contractorId) events.push(...cancelJob(world, ticket, deps, 'jobMerged'))
     }
   }
   return events
+}
+
+/** ticket.updated with the brief of the building job: no flat's access, no flat's pictures (see buildBrief). */
+function buildingBrief(world: WorldState, survivor: TicketState, merged: readonly TicketState[], playbook: Playbook, scope: Scope, deps: CoreDeps): NewEvent[] {
+  const own = deps.playbooks.byId[survivor.derivedFrom.playbookId] ?? playbook
+  const rule = own.work.find((r) => r.id === survivor.derivedFrom.workRuleId)
+  if (rule === undefined) return []
+  // The same cases in the same order as the survivor will have after the merge (ticket.merged: union).
+  const caseIds = unique([...survivor.caseIds, ...merged.flatMap((t) => t.caseIds)])
+  const cases = caseIds
+    .map((id) => world.cases[id])
+    .filter((c): c is CaseState => c !== undefined)
+    .map((c) => withLookups(world, c, playbookOf(c, deps) ?? own, deps))
+  const brief = buildBrief(world, { cases, playbook: own, rule, scope }, deps)
+  if (JSON.stringify(brief) === JSON.stringify(survivor.brief)) return []
+  return [
+    { actor: RECONCILER, payload: { type: 'ticket.updated', ticketId: survivor.id, changes: { brief }, reason: say('reasonBuildingBrief', BACK_OFFICE_LANGUAGE) } },
+    ...entryWithdrawnNote(world, survivor, brief.access, deps),
+  ]
 }
 
 function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {

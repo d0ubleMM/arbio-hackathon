@@ -1,6 +1,8 @@
+import { asId } from '@core/contracts'
 import type {
   CaseId,
   Contractor,
+  ContractorId,
   CoreDeps,
   Money,
   NewEvent,
@@ -63,6 +65,22 @@ function bundle(deps: CoreDeps, ticket: TicketState, kind: QuestionAsked['kind']
 }
 
 /**
+ * An approval question names its contractor in the bundle key ("…|contractor:<id>"), so that the answer
+ * approves exactly that contractor (and, for a call-out, the amount of the question) and nobody else.
+ */
+const CONTRACTOR_PIN = '|contractor:'
+
+function pinned(bundleKey: string, contractor: Contractor): string {
+  return `${bundleKey}${CONTRACTOR_PIN}${contractor.id}`
+}
+
+/** The contractor an approval question was asked about; undefined for questions that name none. */
+export function pinnedContractorId(question: QuestionState): ContractorId | undefined {
+  const at = question.bundleKey.lastIndexOf(CONTRACTOR_PIN)
+  return at === -1 ? undefined : asId<ContractorId>(question.bundleKey.slice(at + CONTRACTOR_PIN.length))
+}
+
+/**
  * The after-hours call-out questions for the ticket's next visit: asked since its last dispatch. A cost
  * estimate (same subject, other bundle) or the call-out approved for an earlier visit never approves a new
  * call-out fee; every call-out is approved on its own.
@@ -73,7 +91,8 @@ export function callOutQuestions(world: WorldState, ticket: TicketState, deps: C
 
 /** Whether a contractor_cost question asked about an after-hours call-out (and not about a craftsman's estimate). */
 export function isCallOutQuestion(question: QuestionState, ticket: TicketState, deps: CoreDeps): boolean {
-  return question.bundleKey === bundle(deps, ticket, 'approval', 'contractor_cost_after_hours')
+  const base = bundle(deps, ticket, 'approval', 'contractor_cost_after_hours')
+  return question.bundleKey === base || question.bundleKey.startsWith(`${base}${CONTRACTOR_PIN}`)
 }
 
 /** The work in the back office's language: the rule's own title where the ticket comes from a rule. */
@@ -112,7 +131,7 @@ export function externalApprovalQuestion(world: WorldState, ticket: TicketState,
     why: say('qExternalWhy', L, { rules: '' }),
     proposal: { answer: say('qExternalAnswer', L, { name: contractor.name, when }), basis: say('qExternalBasis', L, { name: contractor.name }) },
     options: [say('optApprove', L), say('optReject', L)],
-    bundleKey: bundle(deps, ticket, 'approval', 'external_contractor'),
+    bundleKey: pinned(bundle(deps, ticket, 'approval', 'external_contractor'), contractor),
   })
 }
 
@@ -153,7 +172,7 @@ export function afterHoursCostQuestion(
     },
     options: options.next === undefined ? [options.now, say('optReject', L)] : [options.now, options.next],
     amount: fee,
-    bundleKey: bundle(deps, ticket, 'approval', 'contractor_cost_after_hours'),
+    bundleKey: pinned(bundle(deps, ticket, 'approval', 'contractor_cost_after_hours'), contractor),
   })
 }
 

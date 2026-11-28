@@ -4,13 +4,16 @@ import { post, useAction, usePoll, type Language, type Text } from '../pilot/api
 import { Feedback, Loading } from '../pilot/Common'
 import { GuestView } from '../pilot/Guest'
 import { Login, StaffWorkspace } from '../pilot/Staff'
+import { TechnicianView } from '../pilot/Technician'
 import '../pilot/pilot.css'
 
 /*
  * The integrated pilot prototype (web/src/pilot, owned by another team) mounted under /pilot/* without
  * changing it. Its own App reads location.pathname from the site root, so this shell mirrors that App
- * (pilot/App.tsx: the same header, login gate, StaffWorkspace and GuestView) under the prefix and rewrites
- * the prototype's root-relative links to stay inside /pilot. Keep it in step with pilot/App.tsx.
+ * (pilot/App.tsx: the same header, login gate, StaffWorkspace, GuestView and TechnicianView) under the prefix
+ * and rewrites the prototype's root-relative links to stay inside /pilot. The pilot's two links that are not
+ * under a prefix, /workload and /t/:token (docs/PILOT-HANDOFF.md), are mounted at the root by PilotWorkload
+ * and PilotTechnician. Keep it in step with pilot/App.tsx.
  */
 
 const PREFERENCE = 'arbio-pilot-language'
@@ -37,7 +40,7 @@ function Locale({ language, choose, t }: { language: Language; choose: (value: L
   )
 }
 
-function Branding({ guest, t }: { guest: boolean; t: Text }) {
+function Branding({ guest, technician, t }: { guest: boolean; technician?: boolean; t: Text }) {
   return (
     <div className="pl-brand">
       <span className="pl-mark" aria-hidden="true">
@@ -47,12 +50,26 @@ function Branding({ guest, t }: { guest: boolean; t: Text }) {
       </span>
       <span className="pl-name">arbio</span>
       <span className="pl-brand-divider" />
-      <span className="pl-brand-role">{guest ? t('Gästeservice', 'Guest service') : 'Service Desk'}</span>
+      <span className="pl-brand-role">
+        {technician ? t('Haustechnik', 'Maintenance') : guest ? t('Gästeservice', 'Guest service') : 'Service Desk'}
+      </span>
     </div>
   )
 }
 
-function StaffArea({ id, t, language, choose }: { id?: string; t: Text; language: Language; choose: (value: Language) => void }) {
+function StaffArea({
+  id,
+  workload,
+  t,
+  language,
+  choose,
+}: {
+  id?: string
+  workload?: boolean
+  t: Text
+  language: Language
+  choose: (value: Language) => void
+}) {
   const auth = usePoll<{ authenticated: boolean }>('/api/pilot/me', 0)
   const logout = useAction()
   const signOut = () =>
@@ -87,7 +104,7 @@ function StaffArea({ id, t, language, choose }: { id?: string; t: Text; language
       ) : !auth.data.authenticated ? (
         <Login t={t} signedIn={() => void auth.refresh()} />
       ) : (
-        <StaffWorkspace id={id} t={t} language={language} login={() => void auth.refresh()} />
+        <StaffWorkspace id={id} workload={workload} t={t} language={language} login={() => void auth.refresh()} />
       )}
     </>
   )
@@ -113,7 +130,23 @@ function GuestRoute({ t, language, choose, prefer }: { t: Text; language: Langua
   )
 }
 
-export default function PilotMount() {
+function TechnicianRoute({ t, language, choose, prefer }: { t: Text; language: Language; choose: (value: Language) => void; prefer: (value: Language) => void }) {
+  const { token = '' } = useParams()
+  return (
+    <>
+      <header className="pl-top">
+        <div className="pl-top-inner">
+          <Branding guest={false} technician t={t} />
+          <Locale t={t} choose={choose} language={language} />
+        </div>
+      </header>
+      <TechnicianView key={token} token={token} language={language} t={t} prefer={prefer} />
+    </>
+  )
+}
+
+/** Language, title and link handling shared by every pilot mount. */
+function usePilotShell(title: (t: Text) => string) {
   const navigate = useNavigate()
   const [manual, setManual] = useState<Language | undefined>(savedLanguage)
   const [fallback, setFallback] = useState<Language>('de')
@@ -130,7 +163,7 @@ export default function PilotMount() {
 
   useEffect(() => {
     document.documentElement.lang = language
-    document.title = 'Arbio · Pilot'
+    document.title = title(t)
   }, [language])
 
   // Keep the prototype's root-relative links ("/", "/staff/:id") inside /pilot.
@@ -143,15 +176,26 @@ export default function PilotMount() {
     if (url.pathname === '/' || url.pathname.startsWith('/staff/') || url.pathname.startsWith('/g/')) {
       event.preventDefault()
       navigate(`/pilot${url.pathname === '/' ? '' : url.pathname}${url.search}`)
+    } else if (url.pathname === '/workload' || url.pathname.startsWith('/t/')) {
+      // Mounted at the root as the pilot links them.
+      event.preventDefault()
+      navigate(`${url.pathname}${url.search}`)
     }
   }
 
+  return { language, t, choose, setFallback, onClickCapture }
+}
+
+export default function PilotMount() {
+  const { language, t, choose, setFallback, onClickCapture } = usePilotShell(() => 'Arbio · Pilot')
   return (
     <div className="pilot-app" onClickCapture={onClickCapture}>
       <Routes>
         <Route index element={<StaffArea t={t} language={language} choose={choose} />} />
         <Route path="staff/:id" element={<StaffDetailRoute t={t} language={language} choose={choose} />} />
         <Route path="g/:token/:id" element={<GuestRoute t={t} language={language} choose={choose} prefer={setFallback} />} />
+        <Route path="workload" element={<StaffArea workload t={t} language={language} choose={choose} />} />
+        <Route path="t/:token" element={<TechnicianRoute t={t} language={language} choose={choose} prefer={setFallback} />} />
         <Route
           path="*"
           element={
@@ -161,6 +205,26 @@ export default function PilotMount() {
           }
         />
       </Routes>
+    </div>
+  )
+}
+
+/** /workload: the pilot's planning dashboard, behind the pilot's own staff sign-in. */
+export function PilotWorkload() {
+  const { language, t, choose, onClickCapture } = usePilotShell(() => 'Arbio · Service Desk')
+  return (
+    <div className="pilot-app" onClickCapture={onClickCapture}>
+      <StaffArea workload t={t} language={language} choose={choose} />
+    </div>
+  )
+}
+
+/** /t/:token: the technician's job link (repair video and report). */
+export function PilotTechnician() {
+  const { language, t, choose, setFallback, onClickCapture } = usePilotShell((t) => t('Reparaturbericht · Arbio', 'Repair report · Arbio'))
+  return (
+    <div className="pilot-app" onClickCapture={onClickCapture}>
+      <TechnicianRoute t={t} language={language} choose={choose} prefer={setFallback} />
     </div>
   )
 }
