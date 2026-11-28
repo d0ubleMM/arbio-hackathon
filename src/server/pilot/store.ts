@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { preparePrivateSqliteFile } from '../store/private-sqlite'
+import { resolve } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Engine } from '../../core/contracts/api'
 import type { CaseOpened, EventEnvelope, NewEvent } from '../../core/contracts/events'
@@ -47,11 +47,7 @@ const tables = `
 
 function openDatabase(path: string) {
   const file = path === ':memory:' ? path : resolve(path)
-  if (file !== ':memory:') {
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-    closeSync(openSync(file, 'a', 0o600))
-    for (const target of [file, file + '-wal', file + '-shm']) if (existsSync(target)) chmodSync(target, 0o600)
-  }
+  if (file !== ':memory:') preparePrivateSqliteFile(file)
   const db = new DatabaseSync(file, { timeout: 5000 })
   try {
     db.exec(tables)

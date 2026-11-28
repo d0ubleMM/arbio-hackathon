@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { preparePrivateSqliteFile } from '../store/private-sqlite'
 import { resolve, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Hono } from 'hono'
@@ -15,8 +15,9 @@ const digest = (value: string) => createHash('sha256').update(value).digest()
 export const wifiStateDir = () => resolve(process.env.WIFI_STATE_DIR || join(process.env.DATA_DIR || 'var','wifi'))
 
 export function openWifiMonitoring(dir: string, pull?: WifiProbe, now = Date.now) {
-  mkdirSync(dir,{recursive:true,mode:0o700})
-  const db = new DatabaseSync(join(dir,'measurements.sqlite'),{timeout:1500})
+  const path = join(dir,'measurements.sqlite')
+  preparePrivateSqliteFile(path)
+  const db = new DatabaseSync(path,{timeout:1500})
   db.exec(`PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS wifi_units(unit TEXT PRIMARY KEY, credential BLOB NOT NULL, measured INTEGER, dns INTEGER, https INTEGER);`)
   const get = db.prepare('SELECT credential,measured,dns,https FROM wifi_units WHERE unit=?')
