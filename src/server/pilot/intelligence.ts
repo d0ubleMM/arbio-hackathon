@@ -5,16 +5,17 @@ import type { GuestTone } from '../../core/contracts/events'
 import type { Directory } from '../../core/contracts/reference'
 import type { Logger, RedactedText, Redactor } from '../../core/contracts/security'
 import type { CaseState } from '../../core/contracts/state'
+import { continuesHeating, heatingReply, legacyClarification, reportsHeatingFault } from './heating'
 import { classifyGuestTurn } from '../voice-handover/interpret'
 import { createPilotPerception, type Feature, type PilotCue, type PilotTransport } from './perception-bridge'
 
-export type PilotKind = 'wifi' | 'tap' | 'hot_water' | 'cleanliness' | 'access' | 'unsupported'
+export type PilotKind = 'wifi' | 'tap' | 'hot_water' | 'heating' | 'cleanliness' | 'access' | 'unsupported'
 export interface PilotAssessment {
   kind: PilotKind
   tone: GuestTone
   escalation: HandoverReason | null
   source: 'local' | 'gemini'
-  action: 'diagnose_wifi' | 'ask_guest' | 'instruct_guest' | 'propose_plan' | 'handover' | 'check_resolution'
+  action: 'request_media' | 'diagnose_wifi' | 'ask_guest' | 'instruct_guest' | 'propose_plan' | 'handover' | 'check_resolution'
   reply: string
   staffTip: string
   stepId?: string
@@ -48,7 +49,7 @@ const credentials = /(?:wi[ -]?fi|wlan|router)[ -]?(?:passwor[dt]|kennwort)|lock
 const protectedMoney = /refund|reimburs|money back|entschädigung|rückerstatt|geld zurück|gutschrift/i
 const hazardDenied = /(?:no|kein(?:en|e)?) (?:smell (?:of )?gas|gasgeruch|smoke|rauch)|(?:do not|don't|cannot|can't) smell gas|riecht (?:es )?nicht nach gas/i
 const immediateHazard = /gasgeruch|smell (?:of )?gas|riecht (?:es )?nach gas|smoke (?:in|coming from)|rauch (?:in|aus)|funken aus|outlet.{0,16}sparking/i
-const kinds: readonly PilotKind[] = ['wifi', 'tap', 'hot_water', 'cleanliness', 'access', 'unsupported']
+const kinds: readonly PilotKind[] = ['wifi', 'tap', 'hot_water', 'heating', 'cleanliness', 'access', 'unsupported']
 
 function topics(evidence: ReadonlySet<Feature>): PilotKind[] {
   const result: PilotKind[] = []
@@ -59,7 +60,7 @@ function topics(evidence: ReadonlySet<Feature>): PilotKind[] {
   return result
 }
 
-const cueKind: Record<PilotCue, PilotKind> = { wifi_lights: 'wifi', wifi_devices: 'wifi', tap_extent: 'tap', tap_room: 'tap', tap_close_once: 'tap', wifi_reconnect: 'wifi',
+const cueKind: Record<PilotCue, Exclude<PilotKind, 'heating'>> = { wifi_lights: 'wifi', wifi_devices: 'wifi', tap_extent: 'tap', tap_room: 'tap', tap_close_once: 'tap', wifi_reconnect: 'wifi',
   hot_water_scope: 'hot_water', clean_area: 'cleanliness', clarify: 'unsupported' }
 
 export function createPilotIntelligence(options: {
@@ -82,6 +83,7 @@ export function createPilotIntelligence(options: {
     }
     const prior = kinds.find(kind => kind === c.category || kind === c.playbookId)
     const candidates = topics(evidence)
+    if (!candidates.length && (reportsHeatingFault(text) || continuesHeating(c, text))) candidates.push('heating')
     if (!candidates.length && prior && (attempted.test(text) || confirmedFixed.test(text) || evidence.has('floor_dry'))) candidates.push(prior)
     let kind: PilotKind = evidence.has('booking_access') ? 'access' : candidates[0] ?? 'unsupported'
     const failed = attempted.test(text) || c.selfHelp.some(step => step.worked === false && prior === kind)
@@ -125,6 +127,8 @@ export function createPilotIntelligence(options: {
       reply: t('Ist das Problem für Sie vollständig gelöst?', 'Is the issue fully resolved for you?'),
       staffTip: t('Bestätigung des Gastes zum Abschluss einholen.', 'Obtain the guest’s confirmation before closing.') }
 
+    if (kind === 'heating') return { ...base, ...heatingReply(c, text), staffTip: t('Anzeige und Meldung des Gastes für die Haustechnik festhalten.', 'Record the guest’s observations for maintenance.') }
+
     const normalizedNetwork = text.replace(/\b[wv][ -]*l[ -]*a[ -]*n\b/gi, 'WLAN')
     if ((candidates.length === 1 && kind === 'wifi' && reportsWifiFault(normalizedNetwork)) || (wifiFollowUp && previous === 'wifi_devices' && no)) {
       return { ...base, kind:'wifi', action:'instruct_guest', stepId:'wifi_reconnect',
@@ -144,7 +148,7 @@ export function createPilotIntelligence(options: {
         staffTip: t('Zustimmung zum Auftrag einholen und die Zutrittsregelung separat klären.', 'Get agreement to the task and confirm access arrangements separately.') }
     }
 
-    const openQuestion = t('Was genau funktioniert in der Wohnung gerade nicht?', 'What exactly isn’t working in the apartment?')
+    const openQuestion = t(legacyClarification.de, legacyClarification.en)
     if (!candidates.length && c.transcript.findLast(m => m.from === 'agent')?.text === openQuestion) {
       return transfer('no_playbook', t('Ich hole unser Team dazu, damit jemand Ihr Anliegen persönlich klären kann.', 'I’ll bring in the team so someone can look into your request personally.'),
         t('Unbekanntes Anliegen persönlich klären.', 'Clarify this unfamiliar request with the guest.'))
@@ -181,7 +185,7 @@ export function createPilotIntelligence(options: {
       clean_area: t('Welcher Bereich muss gereinigt werden? Wenn Sie möchten, können Sie ein Foto ergänzen.', 'Which area needs cleaning? You can add a photo if you’d like.'),
       clarify: openQuestion,
     }
-    const staffTips: Record<PilotKind, string> = {
+    const staffTips: Record<Exclude<PilotKind, 'heating'>, string> = {
       wifi: t('Betroffene Geräte und Routeranzeigen dokumentieren. Nach einem erfolglosen Gegencheck Technik vorschlagen.', 'Record affected devices and router lights. If the check fails, propose a maintenance visit.'),
       tap: t('Wasseraustritt und Ausbreitung klären. Bei Wasser auf dem Boden sofort ans Team geben.', 'Establish where water is escaping. Bring in the team immediately if it reaches the floor.'),
       hot_water: t('Einzelne Armatur vom wohnungsweiten Ausfall unterscheiden. Bei bestätigtem Ausfall Technik vorschlagen.', 'Distinguish a single fixture from an apartment-wide outage. Propose maintenance for a confirmed outage.'),

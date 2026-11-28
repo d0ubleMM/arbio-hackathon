@@ -76,7 +76,7 @@ const orientationFilters = ['', '', 'hflip', 'hflip,vflip', 'vflip', 'transpose=
   'transpose=clock', 'transpose=clock_flip', 'transpose=cclock']
 
 /** Rebuild from decoded picture/sound only. Copying compressed packets could carry EXIF or camera side data. */
-export async function sanitizePilotMedia(bytes: Buffer, mime: string, signal: AbortSignal): Promise<Buffer> {
+export async function sanitizePilotMedia(bytes: Buffer, mime: string, signal: AbortSignal, maxPixels = 50_000_000): Promise<Buffer> {
   if (!Object.hasOwn(formats, mime)) throw new MediaPreparationError(415)
   if (signal.aborted) throw new MediaPreparationError(408)
   const [demuxer, encoder] = formats[mime as keyof typeof formats]
@@ -87,7 +87,7 @@ export async function sanitizePilotMedia(bytes: Buffer, mime: string, signal: Ab
   const filters = (scale?: string) => [orientation, scale, 'sidedata=mode=delete'].filter(Boolean).join(',')
   const args = [
     '-nostdin', '-loglevel', 'error', '-xerror', '-protocol_whitelist', seek ? 'cache,pipe' : 'pipe',
-    '-f', demuxer, '-max_pixels', '50000000', '-threads', '2', ...(mp4 ? ['-enable_drefs', '0', '-use_absolute_path', '0'] : []),
+    '-f', demuxer, '-max_pixels', String(maxPixels), '-threads', '2', ...(mp4 ? ['-enable_drefs', '0', '-use_absolute_path', '0'] : []),
     ...(seek ? ['-read_ahead_limit', String(bytes.length)] : []), ...(video ? [] : ['-noautorotate']), '-i', seek ? 'cache:pipe:0' : 'pipe:0',
     '-map', '0:v:0', ...(video ? ['-map', '0:a:0?'] : []),
     '-map_metadata', '-1', '-map_metadata:s', '-1', '-map_chapters', '-1', '-sn', '-dn',

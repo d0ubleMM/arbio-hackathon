@@ -15,6 +15,7 @@ export function routing(scope: TicketState['scope']) {
 }
 
 const issue = [
+  ['heating', /\bheiz(?:ung(?:en)?|körper\w*)\b|\b(?:heating|radiators?)\b/i],
   ['hot_water', /hot.?water|warmwasser|cold shower|kalte dusche|wasser.{0,16}(?:kalt|nicht warm)/i],
   ['tap', /\b(?:faucet|tap|dripping)\b|wasserhahn|armatur|tropft/i],
   ['wifi', /\bwi[ -]?fi\b|\bwlan\b|router|internet/i],
@@ -41,7 +42,7 @@ export function pilotIssueContext(ticket: JobContext, prior: EventEnvelope[]) {
   const approvedBrief = ticket.brief.problem[0] ?? ''
   const source = [...guestTurns, ...ticket.brief.problem]
   const authorized = ticket.team === 'cleaning' ? (['cleanliness'] as Issue[]) :
-    (['hot_water','tap','wifi'] as Issue[])
+    (['hot_water','heating','tap','wifi'] as Issue[])
   const explicit = issueTopics(approvedBrief).filter(k => authorized.includes(k))
   const observed = [...new Set(source.flatMap(issueTopics).filter(k => authorized.includes(k)))]
   const kind = authorized.find(k => k === ticket.category) ??
@@ -60,7 +61,7 @@ export function buildPilotJobCard(ticket: TicketCreated, prior: EventEnvelope[],
   const location = routing(ticket.scope)
   if (ticket.derivedFrom.workRuleId === WIFI_CHECK && ticket.team === 'central_ops' && !ticket.needsAccess)
     return { ...location, title:'Remote Wi-Fi diagnosis', description:ticket.brief.problem.join('\n'), team:ticket.team, priority:ticket.priority,status:'open' }
-  const titles: Record<Issue,string> = { tap: 'Inspect reported water fixture', hot_water: 'Inspect hot water supply',
+  const titles: Record<Issue,string> = { heating: 'Inspect apartment heating', tap: 'Inspect reported water fixture', hot_water: 'Inspect hot water supply',
     wifi: 'Inspect wireless connection', cleanliness: 'Arrange cleaning' }
   const { kind, room: namedRoom, guestTurns, source } = pilotIssueContext(ticket, prior)
   let title = kind ? titles[kind] : ticket.team === 'maintenance' ? 'Coordinate maintenance' :

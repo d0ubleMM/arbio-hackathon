@@ -1,0 +1,22 @@
+.pl-attachment-editor {
+  box-sizing: border-box;
+  width: 100%;
+  background: #fffefa;
+  border: 1px solid #cedbd3;
+  border-radius: 16px;
+  padding: 12px 16px 16px;
+  color: #193b31;
+}
+.pl-attachment-title { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.pl-attachment-title strong { font-size:1rem }
+.pl-attachment-close { border:0; background:transparent; color:inherit; font-size:1.45rem; line-height:1; min-width:36px; min-height:36px; cursor:pointer }
+.pl-guest-capture { display:grid; gap:10px; min-width:0 }
+.pl-guest-capture .pl-capture-help, .pl-guest-capture .pl-notice, .pl-attachment-editor > .pl-notice { margin:0; font-size:.87rem }
+.pl-guest-capture .pl-actions { display:flex; flex-wrap:wrap; gap:8px; margin:0; align-items:center }
+.pl-guest-capture .pl-button { min-height:42px; padding:8px 12px; font-size:.85rem }
+.pl-guest-capture .pl-repair-video { width:auto; max-width:100%; max-height:min(30dvh,230px); margin:0 auto; border-radius:10px; background:#14251f; object-fit:contain }
+.pl-chat-media-link { display:flex; align-items:center; gap:10px; background:transparent; border:0; text-align:left; color:inherit; cursor:pointer; padding:2px 0; min-height:46px }
+.pl-chat-media-link small, .pl-chat-media-link strong { display:block }
+.pl-chat-media-link small { font-size:.75rem; font-weight:400; margin-top:2px }
+.pl-media-symbol { width:36px; height:36px; border-radius:50%; display:grid; place-items:center; background:rgba(25,87,66,.12); font-size:.92rem }
+.pl-chat-media-preview { display:block; object-fit:contain; max-height:260px; max-width:100%; border-radius:8px; background:#233c32 }

@@ -104,7 +104,16 @@ export interface StaffCase {
   partnerJobs?: { title: string; when: string; status: string }[]
   questions: { id: string; text: string }[]
 }
+export interface GuestAttachment {
+  id: string
+  kind: 'photo' | 'video'
+  at: string
+  seq: number
+  durationSeconds?: number
+}
 export interface GuestCase {
+  resumeHeatingVideo?: true
+  attachments?: GuestAttachment[]
   ownershipUnavailable?: boolean
   routerPhoto?: boolean
   handedToMain?: boolean
@@ -112,7 +121,7 @@ export interface GuestCase {
   entryConsents?: EntryConsent[]
   language: string
   handledBy: CaseHandler
-  messages: (VoiceMessage & { at?: string })[]
+  messages: (VoiceMessage & { at?: string; seq?: number; mediaRequest?: 'video' })[]
   speechAvailable: boolean
   unitLabel: string
   headline: string

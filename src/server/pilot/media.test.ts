@@ -73,6 +73,30 @@ test('genuine PNG, JPEG and WebP create case-scoped evidence and staff can read 
   expect(f.store.engine.eventsOfCase(f.second).some(e=>e.payload.type==='guest.media_received')).toBe(false)
 })
 
+test('guest playback uses only the matching reservation link and existing case receipt', async () => {
+  const f = await fixture()
+  const uploaded = await f.upload(Buffer.from(photos['image/png'], 'base64'))
+  const { mediaId } = evidenceReceipt.parse(await uploaded.json())
+  const path = (token: string, id = f.caseId) => f.uploadUrl(token, id) + '/' + mediaId
+  expect((await f.router.request(path('missing'), { headers: f.cookie })).status).toBe(401)
+  expect((await f.router.request(path(f.guest, f.second))).status).toBe(404)
+  const range = await f.router.request(path(f.guest), { headers: { range: 'bytes=0-3' } })
+  expect(range.status).toBe(206)
+  expect(range.headers.get('cache-control')).toContain('no-store')
+  expect([...new Uint8Array(await range.arrayBuffer())]).toEqual([137,80,78,71])
+  const getMeta = f.media.getMeta.bind(f.media)
+  vi.spyOn(f.media, 'getMeta').mockImplementationOnce(async id => {
+    const result = await getMeta(id)
+    f.store.tokens.revokeGuestToken(f.guest)
+    return result
+  })
+  const revoked = await f.router.request(path(f.guest), { headers: { range: 'bytes=0-3' } })
+  expect(revoked.status).toBe(401)
+  for (const name of ['content-type', 'content-length', 'content-range']) expect(revoked.headers.get(name)).toBeNull()
+  expect(revoked.headers.get('cache-control')).toContain('no-store')
+  expect((await revoked.arrayBuffer()).byteLength).toBe(0)
+})
+
 test('denies wrong audience, cross-origin upload, truncated or mislabeled files and oversized bodies', async () => {
   const f=await fixture(), png=Buffer.from(photos['image/png'],'base64')
   expect((await f.upload(png,'image/png',{},f.uploadUrl('unknown'))).status).toBe(401)
@@ -127,7 +151,9 @@ test.skipIf(!videoTools)('locally validates MP4 and narrated WebM, rejects audio
     expect(meta).toMatchObject({kind:'video',caseId:f.caseId,capturedLive:false})
     expect(meta!.durationSeconds).toBeGreaterThan(0)
     expect(meta!.durationSeconds).toBeLessThan(1.2)
-    const clean = Buffer.from((await f.media.read(asId(receipt.mediaId)))!)
+    const played = await f.router.request(f.uploadUrl() + '/' + receipt.mediaId)
+    expect(played.status).toBe(200)
+    const clean = Buffer.from(await played.arrayBuffer())
     for (const tag of ['+52.297', 'Synthetic private phone', 'Private microphone']) expect(clean.includes(tag)).toBe(false)
     const path = join(f.dir,'clean-'+filename)
     writeFileSync(path,clean)

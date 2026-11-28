@@ -32,6 +32,7 @@ import { routerPhotoReader, type ReadRouterPhoto } from './router-photo'
 import { localWifiKey } from './wifi'
 import { WIFI_CHECK } from '../../core/wifi'
 import type { PilotWifiOptions } from './wifi'
+import { legacyHeatingComplaint, pendingHeatingVideo } from './heating'
 import { createPilotIntelligence } from './intelligence'
 import { createWorkloadService } from './workload-service'
 import { WorkloadOperationError } from './workload-operations'
@@ -40,6 +41,7 @@ import { createMediaRetention } from './media-retention'
 import { createRepairRoutes } from './repair-routes'
 import { createPilotMediaRoutes } from './media'
 import { createPilotInspectionRoutes } from './live'
+import { createRealtimeRoutes, type PilotRealtimeOptions } from './realtime-routes'
 import { externalTicketIntent, createPilotTicketBridge, type PilotTicketConnector } from './ticket-bridge'
 import type { PilotStore } from './store'
 import { AppointmentConflict } from './appointments'
@@ -50,6 +52,7 @@ import { toPcm24k } from '../../adapters/gradium/guest-audio'
 import { transcribeLocally } from '../../adapters/gradium/local-stt'
 
 export interface PilotConfig {
+  realtime?: PilotRealtimeOptions
   origin: string
   localPractice?: boolean
   /** Public main application origin when the pilot is mounted behind the main proxy. */
@@ -190,15 +193,23 @@ export function createPilotApp(config: PilotConfig) {
       callLifecycle(ledger).phase !== 'assistant' ||
       latestReview(ledger)?.status === 'review'
     const ownedJobs = c.ticketIds.map((t) => w.tickets[t]).filter(t => t && !t.mergedInto)
+    const assistantCanReply = !takingOver && !unavailable && !mainCaseFor(c)
+    const request = assistantCanReply ? pendingHeatingVideo(c) : undefined
+    const messageSeq = new Map(ledger.flatMap(({payload, seq}) =>
+      payload.type === 'guest.message_received' || payload.type === 'agent.message_sent' || payload.type === 'staff.message_sent'
+        ? [[payload.messageId, seq] as const] : []))
     const summary = {
       language: c.language,
       handedToMain: Boolean(mainCaseFor(c)),
+      ...(assistantCanReply && legacyHeatingComplaint(c) && {resumeHeatingVideo: true}),
       handledBy: takingOver ? ('team' as const) : ('assistant' as const),
       messages: c.transcript
         .filter((t) => t.from !== 'automation')
         .map((t) => ({
           id: t.id,
           at: t.at,
+          seq: messageSeq.get(t.id),
+          ...(request?.id === t.id && {mediaRequest: 'video' as const}),
           from: t.from === 'agent' ? 'assistant' : t.from === 'guest' ? 'guest' : 'team',
           text: t.text,
         })),
@@ -211,6 +222,12 @@ export function createPilotApp(config: PilotConfig) {
     return {
       ...summary,
       speechAvailable: Boolean(config.speech),
+      attachments: ledger.flatMap(({ payload, at, seq }) =>
+        payload.type === 'guest.media_received' && payload.origin === 'guest' &&
+        (payload.kind === 'photo' || payload.kind === 'video') && !store.repairs.isRetired(payload.mediaId)
+          ? [{ id: payload.mediaId, kind: payload.kind, at, seq, durationSeconds: payload.durationSeconds }]
+          : [],
+      ),
       routerPhoto: Boolean(c.playbookId === 'wifi' && readRouterPhoto && !takingOver && c.status !== 'resolved'),
       appointments: bridge.appointments.view(c, w, ledger),
       entryConsents: entryViews(c, w.tickets),
@@ -662,6 +679,13 @@ export function createPilotApp(config: PilotConfig) {
   })
   app.get('/api/g/:token/cases/:caseId/pilot', (c) => c.json(guestView(c.get('guestCase').id,c.get('ownershipUnavailable'))))
   const guestBase = '/api/g/:token/cases/:caseId'
+  app.post(guestBase + '/pilot/resume', bodyLimit({maxSize: 2048}), async c => {
+    if (c.req.header('origin') !== url.origin) return c.body(null, 403)
+    const cs = c.get('guestCase')
+    if (!rateLimiter.take('guest-resume:' + cs.reservationId).ok) return c.body(null, 429)
+    await cases.resumeHeating(cs.id, c.req.param('token')!)
+    return c.json(guestView(cs.id))
+  })
   const idValue = z.string().min(1).max(160)
   app.post(guestBase + '/appointments/select', bodyLimit({ maxSize: 2048 }), async (c) => {
     const input = z
@@ -720,6 +744,8 @@ export function createPilotApp(config: PilotConfig) {
       }
       return c.json(guestView(cs.id))
     })
+  app.route('/', createRealtimeRoutes({store, origin:url.origin, redactor, realtime:config.realtime,
+    getUnit:directory.getUnit, refreshOwnership:id=>mainYield.refresh(id,true)}))
   app.route('/', createPilotInspectionRoutes({ store, origin: url.origin, rateLimiter }))
   app.route(
     '/',

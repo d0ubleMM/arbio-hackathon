@@ -145,17 +145,14 @@ export function App() {
   if (route.role === 'practice') return <PracticeCall />
   return (
     <div className="pilot-app">
-      {route.role === 'guest' || route.role === 'technician' ? (
+      {route.role === 'guest' ? (
+        <GuestView id={route.id} token={route.token} t={t} language={language} prefer={setDefault} localeControl={<Locale t={t} choose={choose} language={language}/>} />
+      ) : route.role === 'technician' ? (
         <>
-          <header className="pl-top">
-            <div className="pl-top-inner">
-              <Branding guest={route.role === 'guest'} technician={route.role === 'technician'} t={t} />
-              <Locale t={t} choose={choose} language={language} />
-            </div>
-          </header>
-          {route.role === 'guest'
-            ? <GuestView id={route.id} token={route.token} t={t} language={language} prefer={setDefault} />
-            : <TechnicianView key={route.token} token={route.token} language={language} t={t} prefer={setDefault} />}
+          <header className="pl-top"><div className="pl-top-inner">
+            <Branding technician t={t} /><Locale t={t} choose={choose} language={language} />
+          </div></header>
+          <TechnicianView key={route.token} token={route.token} language={language} t={t} prefer={setDefault} />
         </>
       ) : route.role === 'missing' ? (
         <main className="pl-main">

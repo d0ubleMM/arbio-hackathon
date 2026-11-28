@@ -1,0 +1,46 @@
+.gc-live-start { margin-left:auto; display:inline-flex; align-items:center; gap:7px; padding:8px 12px; min-height:44px; border-radius:22px; border:1px solid #819e8d; background:transparent; color:#fffdf4; font:inherit; font-size:.86rem; font-weight:600; cursor:pointer; }
+.gc-live-start + .gc-details { margin-left:0; }
+.gc-live-start:hover { background:#345846; }
+.rt-call { box-sizing:border-box; width:min(410px,calc(100vw - 24px)); max-height:90dvh; overflow:auto; color:#193b31; border:1px solid #bac8b9; background:#fffef8; border-radius:20px; box-shadow:0 20px 80px #102b2340; padding:0 20px 20px; font:450 16px/1.5 Inter,system-ui,sans-serif; overscroll-behavior:contain; }
+.rt-call::backdrop { background:#132c25a8; }
+.rt-call header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 -20px 16px; padding:16px 20px; background:#153e33; color:#fffefa; }
+.rt-wordmark { color:#dce9cf; font-size:15px; line-height:1; font-weight:650; letter-spacing:-.05em; }
+.pilot-app .rt-call h2 { color:inherit; font-size:26px; letter-spacing:-.045em; margin:2px 0 0; }
+.rt-call button { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:44px; padding:8px 13px; border-radius:11px; background:#f4f6ee; color:#214e40; border:1px solid #c5d0c2; font:inherit; font-weight:600; font-size:14px; cursor:pointer; }
+.rt-call button:disabled { opacity:.55; cursor:default; }
+.rt-call button.rt-close { border:0; border-radius:50%; width:44px; padding:0; color:inherit; background:#315548; }
+.rt-call button.rt-main { width:100%; background:#205c47; color:#fffefa; border-color:#205c47; margin-top:8px; }
+.rt-consent { display:grid; gap:13px; }
+.rt-consent > label { display:flex; align-items:center; gap:9px; font-weight:600; }
+.rt-consent > label input { width:18px; height:18px; accent-color:#205c47; }
+.rt-call .rt-note, .rt-call .rt-notice { color:#496252; line-height:1.45; font-size:13px; }
+.rt-preview { display:none; position:relative; background:#14291f; border-radius:13px; overflow:hidden; }
+.rt-preview.visible { display:block; }
+.rt-preview video { display:block; width:100%; height:clamp(132px,23dvh,240px); object-fit:contain; }
+.rt-preview span { position:absolute; bottom:7px; left:8px; color:#fff; background:#142a22dc; border-radius:7px; padding:2px 7px; font-size:11px; }
+.rt-status { display:flex; align-items:center; gap:8px; font-size:15px; font-weight:600; margin:9px 0; }
+.rt-status i { width:9px; height:9px; border-radius:50%; background:#778177; }
+.rt-status i[data-mode="live"], .rt-status i[data-mode="speaking"] { background:#258554; }
+.rt-status i[data-mode="speaking"] { box-shadow:0 0 0 4px #dfeadd; }
+.rt-target { margin-top:10px; padding:10px 13px; border:1px solid #d4dfcf; background:#f3f6ec; border-radius:11px; }
+.rt-target small { color:#48634d; font-size:11px; font-weight:650; }
+.rt-target p { font-size:14px; }
+.rt-call .rt-caption { margin:12px 0; max-height:15dvh; overflow:auto; overflow-wrap:anywhere; font-size:15px; }
+.rt-controls, .rt-secondary, .rt-input { display:flex; align-items:center; gap:5px; margin-top:12px; flex-wrap:wrap; }
+.rt-call .rt-controls button { flex:1; font-size:13px; padding:8px; }
+.rt-call button.rt-end { color:#fff; background:#934034; border-color:#934034; }
+.rt-secondary { justify-content:space-between; }
+.rt-secondary button { border:0; background:transparent; font-size:13px; padding:2px 4px; }
+.rt-call .rt-notice { margin-top:8px; }
+.rt-input input { min-width:0; flex:1; font:inherit; border:1px solid #b7c7b6; border-radius:10px; padding:8px; }
+@media(max-width:420px) {
+  .gc-header { gap:6px; }
+  .gc-live-start { padding:7px 9px; }
+  .gc-live-start span { display:none; }
+  .rt-call { max-height:calc(100dvh - 20px); }
+}
+
+.gc-bubble .rt-invite { background:#245942; color:#fffef7; border-color:#245942; }
+.gc-bubble .rt-invite small { color:#deebdc; }
+.gc-bubble .rt-invite:hover { background:#194e38; }
+.rt-call .rt-reframe { margin:8px 0; padding:8px 10px; color:#634c26; background:#f9f0da; border-radius:8px; font-size:14px; }

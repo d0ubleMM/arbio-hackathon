@@ -1,0 +1,137 @@
+import { randomUUID } from 'node:crypto'
+import { afterEach, expect, test, vi } from 'vitest'
+import { asId, type BuildingId, type ReservationId, type UnitId } from '../../core/contracts/ids'
+import type { RedactedText, Redactor } from '../../core/contracts/security'
+import { openPilotStore } from './store'
+import { createRealtimeRoutes, type PilotRealtimeOptions } from './realtime-routes'
+import type { RealtimeProviderEvent } from './realtime-provider'
+import { SAMPLE_JPEG } from '../../adapters/gemini/media-samples'
+
+const origin='https://pilot.example'
+const cleanup: Array<()=>Promise<void>>=[]
+afterEach(async()=>{ while(cleanup.length) await cleanup.pop()!() })
+
+async function fixture(over: Partial<PilotRealtimeOptions> = {}, refreshOwnership=async()=>{}) {
+  let time=Date.now()
+  const store=openPilotStore(':memory:',{clock:{now:()=>new Date(time)}})
+  const stay={reservationId:asId<ReservationId>('r1'),unitId:asId<UnitId>('u1'),buildingId:asId<BuildingId>('b1'),language:'en'}
+  const id=await store.openCase(stay), token=store.tokens.issueGuestToken(stay.reservationId).token
+  const second=store.tokens.issueGuestToken(stay.reservationId).token
+  const reservationRedact=vi.fn((text:string)=>text.replaceAll('SecretGuest','[GUEST_NAME]') as RedactedText)
+  const redactor: Redactor = {forReservation:()=>reservationRedact,generic:reservationRedact}
+  let emit!: (event:RealtimeProviderEvent)=>void
+  const connection={close:vi.fn(),frame:vi.fn(),text:vi.fn()}
+  const open=vi.fn<PilotRealtimeOptions['open']>(async cfg=>{emit=cfg.onEvent;return connection})
+  const screenFrame=vi.fn(async()=>true), options={open,screenFrame,...over}
+  const app=createRealtimeRoutes({store,origin,redactor,realtime:options,getUnit:()=>undefined,refreshOwnership})
+  const post=(op:string,body:unknown,t=token,source=origin)=>app.request(origin+'/api/g/'+t+'/cases/'+id+'/pilot/realtime/'+op,
+    {method:'POST',headers:{origin:source,'content-type':'application/json'},body:JSON.stringify(body)})
+  const key=randomUUID()
+  let sessionId:string
+  const start=async()=>{const res=await post('start',{key,consent:true}); expect(res.status).toBe(200);const reply=await res.json() as {sessionId:string;target:string};sessionId=reply.sessionId;return reply}
+  const send=(data:Record<string,unknown>)=>post('send',{sessionId,...data})
+  const poll=async(after=0)=>{const res=await post('poll',{sessionId,after});expect(res.status).toBe(200);return (await res.json() as {events:Array<{type:string; seq:number; text?:string}>}).events}
+  cleanup.push(async()=>{if(sessionId) await post('end',{sessionId});store.close()})
+  return {store,id,token,second,post,start,send,poll,options,open,connection,screenFrame,emit:(e:RealtimeProviderEvent)=>emit(e),now:(delta:number)=>{time+=delta}, key,get sessionId(){return sessionId}}
+}
+
+test('a consented guest opens one provider session, bound to the exact case grant and an approved diagnostic target',async()=>{
+  const f=await fixture()
+  expect((await f.post('start',{consent:false,key:f.key})).status).toBe(400)
+  expect((await f.post('start',{consent:true,key:f.key},f.token,'https://other.example')).status).toBe(403)
+  const [s1,s2]=await Promise.all([f.start(),f.start()])
+  expect(s1).toEqual(s2)
+  expect(f.open).toHaveBeenCalledTimes(1)
+  expect(s1.target).toBeTruthy()
+  expect((await f.post('send',{sessionId:s1.sessionId,kind:'text',text:'hi'},f.second)).status).toBe(410)
+  expect((await f.post('start',{key:randomUUID(),consent:true})).status).toBe(409)
+})
+
+test('locally transcribes before sending redacted text, streams audio, saves whole redacted assistant sentences',async()=>{
+  const transcribe=vi.fn(async()=> 'SecretGuest sees a small dot.')
+  const f=await fixture({transcribe})
+  await f.start()
+  const wave=Buffer.alloc(48);wave.write('RIFF');wave.write('WAVE',8)
+  expect((await f.send({kind:'audio',data:wave.toString('base64')})).status).toBe(204)
+  expect(transcribe).toHaveBeenCalledOnce()
+  expect(f.connection.text).toHaveBeenCalledWith('[GUEST_NAME] sees a small dot.')
+  f.emit({type:'audio',data:'AQACAA=='})
+  f.emit({type:'caption',text:'Secret'})
+  f.emit({type:'caption',text:'Guest, I see the control.'})
+  f.emit({type:'turn_end'})
+  const events=await f.poll()
+  expect(events.map((x:{type:string})=>x.type)).toEqual(['audio','text','turn_end'])
+  expect(events[0]).toMatchObject({data:'AQACAA==',rate:24000})
+  expect(events[1].text).toBe('[GUEST_NAME], I see the control.')
+  expect(f.store.engine.world().cases[f.id].transcript.map(x=>x.text)).toEqual(['[GUEST_NAME] sees a small dot.','[GUEST_NAME], I see the control.'])
+  expect(f.store.engine.world().cases[f.id].media).toEqual([])
+})
+
+test('normalized consecutive video frames reach one connection without saving a recording; held frames request reframing',async()=>{
+  let allow=false
+  const f=await fixture({screenFrame:async()=>allow})
+  await f.start()
+  const frame={kind:'frame',data:Buffer.from(SAMPLE_JPEG).toString('base64')}
+  expect((await f.send(frame)).status).toBe(204)
+  expect(f.connection.frame).not.toHaveBeenCalled()
+  const [hold]=await f.poll();expect(hold.type).toBe('reframe')
+  allow=true;f.now(1_000)
+  expect((await f.send(frame)).status).toBe(204)
+  expect((await f.poll(hold.seq))[0].type).toBe('frame_clear')
+  f.now(1_000)
+  expect((await f.send(frame)).status).toBe(204)
+  expect(f.connection.frame).toHaveBeenCalledTimes(2)
+  expect(f.open).toHaveBeenCalledTimes(1)
+  expect(f.store.engine.world().cases[f.id].media).toHaveLength(0)
+})
+
+test.each(['direct','spoken','provider'])('%s escalation rings staff in the same case and stops further audio capture',async branch=>{
+  const f=await fixture();await f.start()
+  if (branch==='direct') expect((await f.send({kind:'handoff'})).status).toBe(204)
+  else if (branch==='spoken') expect((await f.send({kind:'text',text:'I want to speak to a human.'})).status).toBe(204)
+  else f.emit({type:'handoff'})
+  await vi.waitFor(()=>expect(f.connection.close).toHaveBeenCalledTimes(1))
+  expect((await f.poll()).at(-1)?.type).toBe('handoff')
+  expect((await f.send({kind:'text',text:'More'})).status).toBe(410)
+  const cs=f.store.engine.world().cases[f.id]
+  expect(cs.status).toBe('handed_over')
+  expect(cs.transcript.at(-1)?.text).toContain('join this call')
+  expect(f.store.engine.eventsOfCase(f.id).filter(e=>e.payload.type==='case.handed_over')).toHaveLength(1)
+})
+
+test('stopping during local transcription discards late results and frees the provider',async()=>{
+  let finish!: (value:string)=>void
+  const transcribe=vi.fn(()=>new Promise<string>(resolve=>{finish=resolve}))
+  const f=await fixture({transcribe});await f.start()
+  const wave=Buffer.alloc(48);wave.write('RIFF');wave.write('WAVE',8)
+  const work=f.send({kind:'audio',data:wave.toString('base64')})
+  await vi.waitFor(()=>expect(transcribe).toHaveBeenCalled())
+  expect((await f.post('end',{sessionId:f.sessionId})).status).toBe(204)
+  finish('Late remark')
+  expect((await work).status).toBe(410)
+  expect(f.connection.text).not.toHaveBeenCalled()
+  expect(f.connection.close).toHaveBeenCalledOnce()
+})
+
+test('expired calls return to idle even when the browser never posts end',async()=>{
+  const f=await fixture();await f.start(); f.now(9*60_000)
+  expect((await f.send({kind:'text',text:'late'})).status).toBe(410)
+  expect(f.connection.close).toHaveBeenCalledOnce()
+})
+
+
+test('hanging up during an accepted handoff stops local media without cancelling the request for staff',async()=>{
+  let release!:()=>void
+  const refresh=vi.fn(()=>new Promise<void>(r=>{release=r}))
+  const f=await fixture({},refresh)
+  await f.start()
+  f.emit({type:'audio',data:'AQACAA=='})
+  const transferring=f.send({kind:'handoff'})
+  await vi.waitFor(()=>expect(refresh).toHaveBeenCalled())
+  expect((await f.send({kind:'text',text:'late turn'})).status).toBe(429)
+  expect((await f.post('end',{sessionId:f.sessionId})).status).toBe(204)
+  expect((await f.poll()).map(x=>x.type)).toEqual(['interrupted'])
+  release()
+  expect((await transferring).status).toBe(204)
+  expect(f.store.engine.world().cases[f.id].status).toBe('handed_over')
+})
