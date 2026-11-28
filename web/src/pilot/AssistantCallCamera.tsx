@@ -165,7 +165,7 @@ function CameraSession({ caseApiBase, language, onResult }: Omit<Props, 'active'
         method: 'POST', body: shot.blob,
         headers: { 'content-type': 'image/jpeg', 'idempotency-key': shot.key },
         credentials: 'omit', redirect: 'error', cache: 'no-store',
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)]),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(100_000)]),
       })
       if (controller.signal.aborted || document.hidden) return
       if (!response.ok) {

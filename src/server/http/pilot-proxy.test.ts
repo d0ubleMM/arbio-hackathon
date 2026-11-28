@@ -352,6 +352,23 @@ describe('pilot assistant camera uploads', () => {
     expect((await Promise.all(pending.slice(1).map(p => p.done))).every(r => r.status === 204)).toBe(true)
     expect((await extra()).status).toBe(204)
   })
+
+  it('gives the Pilot its own processing deadline after the mobile upload finishes', async () => {
+    const uploadDeadline = new AbortController()
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const timer = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => ms === 45_000 ? uploadDeadline.signal : timeout(ms))
+    try {
+      const upstream = vi.fn<typeof fetch>(async (_target, init) => {
+        uploadDeadline.abort()
+        expect(init?.signal?.aborted).toBe(false)
+        return new Response(null,{status:204})
+      })
+      const app = new Hono<AppEnv>()
+      registerPilotProxy(app,{pilotUrl:'http://127.0.0.1:8801',fetch:upstream})
+      expect((await app.request(origin+path,{method:'POST',body:'frame'})).status).toBe(204)
+      expect(upstream).toHaveBeenCalledTimes(1)
+    } finally { timer.mockRestore() }
+  })
 })
 
 describe('pilot proxy helpers', () => {

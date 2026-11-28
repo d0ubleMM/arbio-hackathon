@@ -214,7 +214,7 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
   const limit = options.maxBodyBytes ?? MAX_PILOT_BODY_BYTES
   let pendingFrames = 0
 
-  const forward = async (c: Context<AppEnv>, bodyLimit: number, frameSignal?: AbortSignal): Promise<Response> => {
+  const forward = async (c: Context<AppEnv>, bodyLimit: number, bodySignal?: AbortSignal): Promise<Response> => {
     c.set('route', 'mount')
     if (pilotOrigin === undefined) return fail(c, 'unavailable')
     const incoming = new URL(c.req.url)
@@ -244,16 +244,18 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
 
     let body: ArrayBuffer | undefined
     try {
-      body = await readBody(c.req.raw, bodyLimit, frameSignal)
+      body = await readBody(c.req.raw, bodyLimit, bodySignal)
     } catch (error) {
       if (error instanceof TooLarge) return fail(c, 'too_large')
-      if (frameSignal?.aborted) return fail(c, 'invalid_request', 408)
+      if (bodySignal?.aborted) return fail(c, 'invalid_request', 408)
       return fail(c, 'invalid_request')
     }
 
     let upstream: Response
     try {
-      upstream = await send(target, { method: c.req.method, headers, body, redirect: 'manual', signal: frameSignal ?? c.req.raw.signal })
+      // A slow mobile upload must not consume the Pilot's separate 45-second processing window.
+      const signal = bodySignal ? AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(50_000)]) : c.req.raw.signal
+      upstream = await send(target, { method: c.req.method, headers, body, redirect: 'manual', signal })
     } catch {
       return fail(c, 'unavailable')
     }
