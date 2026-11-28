@@ -92,7 +92,7 @@ function ownerExited(pid: number): boolean {
 }
 
 async function fileStat(path: string) {
-  try { return await lstat(path) }
+  try { return await lstat(path, { bigint: true }) }
   catch (error) { if (errorCode(error) !== 'ENOENT') throw error }
 }
 
@@ -105,7 +105,7 @@ async function recoverInterruptedWrites(dir: string) {
     const [, , nonce, id, extension] = match
     const stage = resolve(dir, name)
     const original = await fileStat(stage)
-    if (!original?.isFile() || (original.mode & 0o077) !== 0 || (process.getuid && original.uid !== process.getuid())) continue
+    if (!original?.isFile() || (original.mode & 0o077n) !== 0n || (process.getuid && original.uid !== BigInt(process.getuid()))) continue
     const claimed = resolve(dir, `.publish-${process.pid}-${nonce}-${id}.${extension}`)
     try { await rename(stage, claimed) }
     catch (error) { if (errorCode(error) === 'ENOENT') continue; throw error }
