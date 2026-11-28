@@ -101,7 +101,7 @@ export function createGradiumVoiceIn(cfg: GradiumConfig, log: Logger): VoiceIn {
               if (m.flush_id === awaiting) finalize()
               break
             case 'error':
-              h.onError(new ProviderError(`gradium stt ${String((m as { code?: unknown }).code ?? 'error').replace(/[^a-z0-9_]/gi, '').slice(0, 40)}`))
+              h.onError(new ProviderError('gradium stt provider error'))
               break
           }
         })
@@ -218,7 +218,7 @@ export function createGradiumVoiceOut(cfg: GradiumConfig, log: Logger): VoiceOut
             settle()
             break
           case 'error':
-            settle(new ProviderError(`gradium tts ${String((m as { code?: unknown }).code ?? 'error').replace(/[^a-z0-9_]/gi, '').slice(0, 40)}`))
+            settle(new ProviderError('gradium tts provider error'))
             break
         }
       })

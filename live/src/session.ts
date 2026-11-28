@@ -311,7 +311,7 @@ export class LiveSession {
     if (!this.allow('message')) return
     const parsed = parseClientMessage(raw, this.schema)
     if (!parsed.ok) {
-      this.log.warn('invalid client message dropped', { sessionId: this.id, reason: parsed.reason })
+      this.log.warn('invalid client message dropped', { sessionId: this.id })
       this.send({ type: 'error', code: 'bad_message', message: 'Message rejected' })
       return
     }
@@ -771,7 +771,7 @@ export class LiveSession {
           if (this.ended || this.finishing) break
           const check = checkToolCall(r, { brief: this.brief, instructedSteps: this.instructed })
           if (!check.ok) {
-            this.log.warn('tool call dropped', { sessionId: this.id, tool: check.tool, reason: check.reason })
+            this.log.warn('tool call dropped', { sessionId: this.id })
             continue
           }
           await this.apply(check.call, { frameTs })
@@ -789,7 +789,7 @@ export class LiveSession {
       if (this.ended || this.finishing) return
       const check = checkToolCall(r, { brief: this.brief, instructedSteps: this.instructed })
       if (!check.ok) {
-        this.log.warn('late tool call dropped', { sessionId: this.id, tool: check.tool, reason: check.reason })
+        this.log.warn('late tool call dropped', { sessionId: this.id })
         continue
       }
       if (check.call.tool === 'finish') continue // only the main loop may end a session

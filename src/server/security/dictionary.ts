@@ -116,7 +116,8 @@ const MIN_NATIONAL_DIGITS = 6
 export function phoneRules(phone: string | undefined): Rule[] {
   const digits = (phone ?? '').replace(/\D/g, '')
   if (digits.length < MIN_PHONE_DIGITS) return []
-  const spaced = (part: string): string => [...part].join(SEPARATORS)
+  const separator = `(?:${SEPARATORS}|[xX])`
+  const spaced = (part: string): string => [...part].join(separator)
   const trunkZero = `(?:${SEPARATORS}0)?`
   const international = [...digits]
     .map((digit, index) => (index === 0 ? digit : `${index <= 3 ? trunkZero : ''}${SEPARATORS}${digit}`))
@@ -124,7 +125,8 @@ export function phoneRules(phone: string | undefined): Rule[] {
   const national = [1, 2, 3]
     .filter((countryCodeLength) => digits.length - countryCodeLength >= MIN_NATIONAL_DIGITS)
     .map((countryCodeLength) => `(?:\\(?0${SEPARATORS})?${spaced(digits.slice(countryCodeLength))}`)
-  return ruleFor([`(?:\\(?(?:\\+|00)${SEPARATORS})?${international}`, ...national], PLACEHOLDER.phone)
+  const dictated = (part: string) => [...part].map(digit => `(?:${digit}|${SPOKEN_DIGITS.get(digit)})`).join('[\\s.,-]{1,3}')
+  return ruleFor([`(?:\\(?(?:\\+|00)${SEPARATORS})?${international}`, spaced(digits), dictated(digits), ...national], PLACEHOLDER.phone)
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -139,11 +141,12 @@ interface Glyph {
 }
 
 const LETTER_CLASSES = new Map<string, string>([
-  ['a', '[aæ]'],
-  ['o', '[oøœ]'],
+  ['a', '[aæа]'],
+  ['o', '[oøœоο]'],
   ['l', '[lł]'],
   ['d', '[dđð]'],
-  ['i', '[iı]'],
+  ['i', '[iıі]'],
+  ['e', '[eе]'], ['c', '[cс]'], ['p', '[pр]'], ['x', '[xх]'], ['j', '[jј]'], ['s', '[sѕ]'],
 ])
 /** Letters that do not decompose into a base letter and a mark. */
 const TRANSLITERATED = new Map<string, string>([
