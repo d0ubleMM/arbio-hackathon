@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Feedback, Loading } from './Common'
 import { RepairLessons, RepairHistory, repairFields, repairResults } from './RepairReport'
 import { RepairVideo } from './RepairVideo'
+import { RepairEvidence } from './RepairEvidence'
 import { ScopedVideo } from './ScopedVideo'
 import {
   HttpError,
@@ -25,10 +26,14 @@ function mediaError(error: unknown, t: Text) {
       'Dieses Video wurde bereits für einen Bericht bestätigt. Nimm für diesen Auftrag ein neues Video auf oder wähle eine andere Aufnahme.',
       'This video was already used in a confirmed report. Record a new video for this job or choose a different clip.',
     )
+  if (error.status === 408)
+    return t('Die Verarbeitung hat zu lange gedauert. Wähle einen kürzeren Videoausschnitt.', 'Processing timed out. Choose a shorter clip.')
+  if (error.status === 429)
+    return t('Die Verarbeitung ist gerade ausgelastet. Versuche es in einem Moment erneut.', 'Processing is busy. Try again in a moment.')
   if ([400, 413, 415, 422].includes(error.status))
     return t(
-      'Das Video konnte nicht verarbeitet werden. Wähle ein MP4- oder WebM-Video bis 30 Sekunden und 16 MB.',
-      'This video could not be processed. Choose an MP4 or WebM clip up to 30 seconds and 16 MB.',
+      'Das Video konnte nicht verarbeitet werden. Wähle eine MP4-, MOV- oder WebM-Datei bis 3 Minuten und 64 MB.',
+      'This video could not be processed. Choose an MP4, MOV or WebM file up to 3 minutes and 64 MB.',
     )
   if ([401, 403, 404, 410].includes(error.status))
     return t(
@@ -39,7 +44,6 @@ function mediaError(error: unknown, t: Text) {
 
 function Review({
   draft,
-  clip,
   t,
   api,
   saved,
@@ -50,7 +54,6 @@ function Review({
   fields: RepairFields
   setFields: (fields: RepairFields) => void
   draft: RepairDraft
-  clip?: Blob
   t: Text
   api: string
   saved: () => void
@@ -74,35 +77,16 @@ function Review({
     })
     saved()
   }
-  const narration = {
-    extracted: t(
-      'Prüfe die Angaben aus der Aufnahme und ergänze fehlende Details.',
-      'Review the details from the recording and fill in anything missing.',
-    ),
-    no_audio: t(
-      'Das Video hat keine Tonspur. Trage die Angaben von Hand ein.',
-      'The video has no audio track. Enter the repair details manually.',
-    ),
-    unavailable: t(
-      'Die Sprachauswertung ist gerade nicht verfügbar. Trage die Angaben von Hand ein.',
-      'Voice processing is unavailable. Enter the repair details manually.',
-    ),
-    unrecognized: t(
-      'Bitte ergänze die Reparaturdetails von Hand.',
-      'Please enter the repair details manually.',
-    ),
-  }
   return (
     <section className="pl-panel pl-repair-review">
       <h2>{t('Bericht prüfen', 'Review report')}</h2>
-      <p>{narration[draft.narration]}</p>
+      <RepairEvidence analysis={draft} t={t} />
       <details className="pl-review-clip" onToggle={(e) => setWatch(e.currentTarget.open)}>
         <summary>
           {t('Video ansehen', 'Watch video')} <small>· {Math.ceil(draft.durationSeconds)} s</small>
         </summary>
         {watch && (
           <ScopedVideo
-            blob={clip}
             url={draft.videoUrl ?? api + '/media/' + encodeURIComponent(draft.mediaId)}
             t={t}
           />
@@ -192,7 +176,7 @@ function ScopedTechnicianView({
   const job = usePoll<TechnicianJob>(api, 0, 'omit')
   const upload = useAction()
   const submission = useRef<{ blob: Blob; key: string } | undefined>(undefined)
-  const [uploaded, setUploaded] = useState<{ draft: RepairDraft; clip: Blob }>()
+  const [uploaded, setUploaded] = useState<RepairDraft>()
   const [replacing, setReplacing] = useState(false)
   const [finished, setFinished] = useState('')
   const [edit, setEdit] = useState<{ mediaId: string; fields: RepairFields }>()
@@ -200,7 +184,7 @@ function ScopedTechnicianView({
   useEffect(() => {
     if (data?.language === 'de' || data?.language === 'en') prefer(data.language)
   }, [data?.language, prefer])
-  const draft = uploaded?.draft ?? data?.pending
+  const draft = uploaded ?? data?.pending
   const unavailable = job.error instanceof HttpError && [401, 403, 404, 410].includes(job.error.status)
   const failure = mediaError(upload.error, t)
   async function prepare(blob: Blob) {
@@ -222,7 +206,8 @@ function ScopedTechnicianView({
       void job.refresh()
       return
     }
-    setUploaded({ draft: next, clip: blob })
+    setUploaded(next)
+    submission.current = undefined
     setReplacing(false)
     setFinished('')
   }
@@ -286,7 +271,6 @@ function ScopedTechnicianView({
                     <Review
                       key={draft.mediaId}
                       draft={draft}
-                      clip={uploaded?.clip}
                       api={api}
                       t={t}
                       fields={edit?.mediaId === draft.mediaId ? edit.fields : draft.draft}

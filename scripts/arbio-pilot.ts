@@ -111,11 +111,13 @@ const paidLookup = env.TAVILY_API_KEY && env.FEATURE_EXTERNAL_LOOKUP === '1'
   ? createTavilyLookup({apiKey:env.TAVILY_API_KEY},{logger:createLogger({level:'warn'})}) : undefined
 const localPractice = env.PILOT_LOCAL_PRACTICE === '1' && !shareOrigin &&
   ['localhost','127.0.0.1','::1'].includes(host) && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname)
+const frameScreen = localFrameScreen(env.PILOT_VISION_GUARD_BIN?.trim() || join(root, 'var', 'pilot-realtime-vision'))
 const pilot = createPilotApp({
+  repairFrameScreen: env.CREW_REPAIR_VISUAL_ENABLED === '0' ? undefined : frameScreen,
   localPractice,
   realtime: realtimeKey && env.PILOT_REALTIME_ENABLED !== '0' ? {
     open: options => openRealtimeProvider({ ...options, apiKey: realtimeKey, model: env.GEMINI_MODEL_REALTIME?.trim() || undefined }),
-    screenFrame: localFrameScreen(env.PILOT_VISION_GUARD_BIN?.trim() || join(root, 'var', 'pilot-realtime-vision')),
+    screenFrame: frameScreen,
     transcribe: whisperModel ? createRealtimeTranscriber(whisperModel) : undefined,
   } : undefined,
   origin: origin.origin,

@@ -16,6 +16,7 @@ import { GradiumError } from './errors'
 export interface FfmpegLimits {
   timeoutMs: number
   maxOutputBytes: number
+  signal?: AbortSignal
 }
 
 export interface FfmpegResult {
@@ -42,6 +43,8 @@ export function createFfmpegRunner(options: { binary?: string } = {}): FfmpegRun
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' },
         windowsHide: true,
+        signal: limits.signal,
+        killSignal: 'SIGKILL',
       })
       const chunks: Buffer[] = []
       let outputBytes = 0

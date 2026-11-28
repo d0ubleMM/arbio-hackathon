@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { encodeWav } from '../../adapters/gradium/audio'
 import { convert, createFfmpegRunner, pcmArgs, type InputMode } from '../../adapters/gradium/ffmpeg'
+import { repairImportMaxSeconds } from '../../shared/repair-import'
+import type { RepairVisualContext, RepairVisualReader } from './repair-visual'
 import { createUploadValidator } from '../security/upload-validator'
 import { clipDuration, InvalidMedia } from './media'
 
@@ -20,6 +22,7 @@ export interface RepairVideoAnalysis {
   durationSeconds: number
   narration: 'extracted' | 'no_audio' | 'unavailable' | 'unrecognized'
   draft: RepairVideoDraft
+  visual?: RepairVisualContext
 }
 
 export class RepairVideoError extends Error {
@@ -192,6 +195,21 @@ function checkAbort(signal: AbortSignal) {
   if (signal.aborted) throw new RepairVideoError(408)
 }
 
+/** Whisper can skip speech after minutes of silence. Keep a full second of every digitally silent pause. */
+function shortenDigitalSilence(pcm: Uint8Array): Uint8Array {
+  const quarterSecond = 8_000 // bytes at 16 kHz, mono, signed 16-bit
+  let silentBlocks = 0
+  let written = 0
+  for (let pos = 0; pos < pcm.length; pos += quarterSecond) {
+    const block = pcm.subarray(pos, pos + quarterSecond)
+    silentBlocks = block.every(byte => byte === 0) ? silentBlocks + 1 : 0
+    if (silentBlocks > 4) continue
+    if (written !== pos) pcm.copyWithin(written, pos, pos + block.length)
+    written += block.length
+  }
+  return pcm.subarray(0, written)
+}
+
 /** The CLI prints the transcript only to this process' stdout. No Whisper output-file flags. */
 async function transcribePcm(pcm: Uint8Array, language: string | undefined, signal: AbortSignal) {
   const model = process.env.LOCAL_WHISPER_MODEL?.trim()
@@ -213,7 +231,42 @@ async function transcribePcm(pcm: Uint8Array, language: string | undefined, sign
   }
 }
 
-export async function processRepairVideo(input: { bytes: Uint8Array; mime: string; language?: string; signal?: AbortSignal }): Promise<RepairVideoAnalysis> {
+interface RepairVideoInput {
+  bytes: Uint8Array
+  mime: string
+  language?: string
+  signal?: AbortSignal
+  /** Only the duration measured by the server's repair importer. */
+  durationSeconds?: number
+  visual?: RepairVisualReader
+  mayAnalyzeFrame?: () => boolean | Promise<boolean>
+}
+
+async function analyzeNarration(input: RepairVideoInput, durationSeconds: number, signal: AbortSignal): Promise<Pick<RepairVideoAnalysis, 'narration' | 'draft'>> {
+  let pcm: Uint8Array | undefined
+  try {
+    checkAbort(signal)
+    // Phone MP4s put their index after the media. Cache seeks on stdin otherwise stop after 64 KiB.
+    function audioArgs(mode: InputMode) {
+      const args = pcmArgs(mode, 16_000, durationSeconds)
+      return mode === 'cache' ? ['-read_ahead_limit', String(input.bytes.byteLength), ...args] : args
+    }
+    const decoded = await convert(ffmpeg, input.bytes, audioArgs, { timeoutMs: 15_000, maxOutputBytes: 32_000 * Math.ceil(durationSeconds + 1), signal })
+    pcm = decoded.output
+    checkAbort(signal)
+    if (!decoded.hasAudioTrack || !pcm.length || !pcm.some(sample => sample !== 0)) return { narration: 'no_audio', draft: emptyDraft() }
+    const text = await transcribePcm(durationSeconds > 30 ? shortenDigitalSilence(pcm) : pcm, input.language, signal)
+    checkAbort(signal)
+    const draft = extractRepairDraft(text, input.language)
+    const recognized = draft.result !== 'unknown' || Boolean(draft.workPerformed || draft.failureReason || draft.part || draft.nextAction)
+    return { narration: recognized ? 'extracted' : 'unrecognized', draft }
+  } catch {
+    checkAbort(signal)
+    return { narration: 'unavailable', draft: emptyDraft() }
+  } finally { pcm?.fill(0) }
+}
+
+export async function processRepairVideo(input: RepairVideoInput): Promise<RepairVideoAnalysis> {
   const signal = input.signal ?? new AbortController().signal
   checkAbort(signal)
   const mime = input.mime.split(';')[0].trim().toLowerCase()
@@ -222,30 +275,20 @@ export async function processRepairVideo(input: { bytes: Uint8Array; mime: strin
   if (checked.mime !== mime || (mime !== 'video/mp4' && mime !== 'video/webm')) throw new RepairVideoError(415)
   let durationSeconds: number
   try {
-    durationSeconds = await clipDuration(Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength), mime, signal)
+    durationSeconds = input.durationSeconds ?? await clipDuration(Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength), mime, signal)
   } catch (error) {
     checkAbort(signal)
     throw new RepairVideoError(error instanceof InvalidMedia && error.status === 503 ? 503 : 415)
   }
-  let pcm: Uint8Array | undefined
-  try {
-    checkAbort(signal)
-    // Phone MP4s put their index after the media. Cache seeks on stdin otherwise stop after 64 KiB.
-    function audioArgs(mode: InputMode) {
-      const args = pcmArgs(mode, 16_000, 31)
-      return mode === 'cache' ? ['-read_ahead_limit', String(input.bytes.byteLength), ...args] : args
-    }
-    const decoded = await convert(ffmpeg, input.bytes, audioArgs, { timeoutMs: 6_000, maxOutputBytes: 32_000 * 32 })
-    pcm = decoded.output
-    checkAbort(signal)
-    if (!decoded.hasAudioTrack || !pcm.length || !pcm.some(sample => sample !== 0)) return { durationSeconds, narration: 'no_audio', draft: emptyDraft() }
-    const text = await transcribePcm(pcm, input.language, signal)
-    checkAbort(signal)
-    const draft = extractRepairDraft(text, input.language)
-    const recognized = draft.result !== 'unknown' || Boolean(draft.workPerformed || draft.failureReason || draft.part || draft.nextAction)
-    return { durationSeconds, narration: recognized ? 'extracted' : 'unrecognized', draft }
-  } catch {
-    checkAbort(signal)
-    return { durationSeconds, narration: 'unavailable', draft: emptyDraft() }
-  } finally { pcm?.fill(0) }
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > repairImportMaxSeconds) throw new RepairVideoError(415)
+  const unavailable: RepairVisualContext = { status: 'unavailable', observations: [] }
+  const reader = input.visual
+  const [narration, visual] = await Promise.all([
+    analyzeNarration(input, durationSeconds, signal),
+    reader
+      ? Promise.resolve().then(() => reader({ bytes: input.bytes, mime, durationSeconds, language: input.language, signal, mayAnalyzeFrame: input.mayAnalyzeFrame })).catch(() => unavailable)
+      : unavailable,
+  ])
+  checkAbort(signal)
+  return { durationSeconds, ...narration, visual }
 }

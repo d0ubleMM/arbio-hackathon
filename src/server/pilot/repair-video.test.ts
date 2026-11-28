@@ -143,3 +143,13 @@ test.skipIf(!asrAvailable).each([
   expect(repairWorkIds(analysis.draft.workPerformed)).toContain(work)
   expect(fetch).not.toHaveBeenCalled()
 }, 120_000)
+
+test.skipIf(!asrAvailable)('reads a real spoken report from the end of a three-minute camera recording', async () => {
+  const path = join(workspace(), 'last-words.aiff')
+  execFileSync('say', ['-v', 'Samantha', '-r', '145', '-o', path, 'I restarted the router. I tested it. It works again.'])
+  const bytes = render('long.mp4', ['-f', 'lavfi', '-i', 'color=c=gray:s=96x64:r=4:d=180', '-i', path,
+    '-af', 'adelay=173000:all=1,apad=whole_dur=180', '-c:v', 'libx264', '-c:a', 'aac', '-t', '180'])
+  const result = await processRepairVideo({ bytes, mime: 'video/mp4', durationSeconds: 180, language: 'en' })
+  expect(result).toMatchObject({ durationSeconds: 180, narration: 'extracted', draft: { result: 'fixed', part: 'Router' } })
+  expect(repairWorkIds(result.draft.workPerformed)).toContain('restart_router')
+}, 120_000)

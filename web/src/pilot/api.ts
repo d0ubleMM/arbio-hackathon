@@ -36,6 +36,7 @@ export interface RepairReport extends RepairFields {
   at: string
   mediaId: string
   videoUrl?: string
+  visual?: RepairAnalysis['visual']
 }
 export type RepairLesson = { de: string; en: string }
 export interface TechnicianJob {
@@ -47,14 +48,20 @@ export interface TechnicianJob {
   reports: RepairReport[]
   lessons: RepairLesson[]
 }
-export interface RepairDraft {
+export interface RepairAnalysis {
+  durationSeconds: number
+  narration: 'extracted' | 'no_audio' | 'unavailable' | 'unrecognized'
+  draft: RepairFields
+  visual?: {
+    status: 'observed' | 'unclear' | 'unavailable'
+    observations: { atSeconds: number; label: string }[]
+  }
+}
+export interface RepairDraft extends RepairAnalysis {
   reviewed?: boolean
   outcomeCheck?: boolean
   videoUrl?: string
   mediaId: string
-  durationSeconds: number
-  narration: 'extracted' | 'no_audio' | 'unavailable' | 'unrecognized'
-  draft: RepairFields
 }
 export interface Job {
   wifiDiagnostics?: string[]

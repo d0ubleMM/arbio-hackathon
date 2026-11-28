@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Text } from './api'
 
 /** Playback uses only the job link, including when a staff session also exists on this browser. */
-export function ScopedVideo({ blob, url, t }: { blob?: Blob; url: string; t: Text }) {
+export function ScopedVideo({ url, t }: { url: string; t: Text }) {
   const [src, setSrc] = useState('')
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -15,17 +15,14 @@ export function ScopedVideo({ blob, url, t }: { blob?: Blob; url: string; t: Tex
       const endpoint = new URL(url, location.href)
       if (endpoint.origin !== location.origin || !endpoint.pathname.startsWith('/api/t/'))
         throw new Error('Invalid video URL')
-      let clip = blob
-      if (!clip) {
-        const response = await fetch(endpoint, {
-          credentials: 'omit',
-          redirect: 'error',
-          cache: 'no-store',
-          signal: controller.signal,
-        })
-        if (!response.ok) throw new Error('Unavailable')
-        clip = await response.blob()
-      }
+      const response = await fetch(endpoint, {
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      if (!response.ok) throw new Error('Unavailable')
+      const clip = await response.blob()
       if (controller.signal.aborted) return
       objectUrl = URL.createObjectURL(clip)
       setSrc(objectUrl)
@@ -37,7 +34,7 @@ export function ScopedVideo({ blob, url, t }: { blob?: Blob; url: string; t: Tex
       controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [blob, url, attempt])
+  }, [url, attempt])
   return failed ? (
     <p className="pl-notice" role="alert">
       {t('Das Video konnte nicht geladen werden.', 'The video could not be loaded.')}{' '}

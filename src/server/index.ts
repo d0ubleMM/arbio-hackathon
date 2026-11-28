@@ -1,3 +1,5 @@
+import { createGeminiRepairVisualReader } from './pilot/repair-visual'
+import { localFrameScreen } from './pilot/realtime-privacy'
 import { inactiveRetentionDays } from './engine/retention'
 import { demoResetJournal } from './demo-reset'
 import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monitoring'
@@ -407,7 +409,9 @@ async function main(): Promise<void> {
     mount: mounts(runtime),
     ...(runtime.simDeps === undefined ? {} : { demo: demoHelpers(runtime, runtime.simDeps) }),
   }
-  const app = createApp(httpDeps)
+  const repairVisual = config.gemini && process.env.CREW_REPAIR_VISUAL_ENABLED !== '0' ? createGeminiRepairVisualReader(config.gemini, { logger, clock: httpDeps.clock },
+    localFrameScreen(process.env.PILOT_VISION_GUARD_BIN?.trim() || resolve('var/pilot-realtime-vision'))) : undefined
+  const app = createApp(httpDeps, { repairVisual })
   // Loopback unless HOST says otherwise: the tunnel and the dev proxy connect from this machine, and nothing
   // else should reach the server over plain HTTP.
   const bind = listenHost(process.env.HOST)

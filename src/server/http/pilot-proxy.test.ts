@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createServer, request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createAdaptorServer } from '@hono/node-server'
 import { Hono } from 'hono'
@@ -6,7 +7,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { verifyLoginAttestation } from '../pilot/login-transport'
 import type { ErrorResponse } from '@core/contracts'
 import * as devRules from '../../../web/src/app/pilotProxyRules'
-import { browserSetCookie, isPilotApiPath, PILOT_BROWSER_COOKIE, PILOT_REQUEST_HEADERS, pilotAuthorizationAllowed, pilotCookieHeader, pilotOriginHeader } from './pilot-proxy'
+import { browserSetCookie, isPilotApiPath, MAX_PILOT_BODY_BYTES, PILOT_BROWSER_COOKIE, PILOT_REQUEST_HEADERS, pilotAuthorizationAllowed, pilotCookieHeader, pilotOriginHeader, registerPilotProxy } from './pilot-proxy'
+import { repairImportMaxBytes } from '../../shared/repair-import'
+import type { AppEnv } from './types'
 import { body, createHarness } from './test-support'
 
 interface Seen {
@@ -277,6 +280,122 @@ describe('pilot proxy', () => {
     const response = await h.app.fetch(request('POST', '/api/pilot/cases', { 'content-type': 'application/json', 'content-length': String(64 * 1024 * 1024) }, 'x'))
     expect(response.status).toBe(413)
     expect(pilot.seen).toEqual([])
+  })
+})
+
+describe('technician recording proxy', () => {
+  const path = '/api/t/' + 'a'.repeat(43) + '/video'
+  const headers = { 'content-type': 'video/quicktime', origin: 'http://localhost' }
+
+  it('checks the declared repair limit before contacting the pilot and keeps the default for other routes and methods', async () => {
+    const h = harness()
+    for (const [method, target, max] of [
+      ['POST', path, repairImportMaxBytes],
+      ['PUT', path, MAX_PILOT_BODY_BYTES],
+      ['POST', path + '/extra', MAX_PILOT_BODY_BYTES],
+      ['POST', path.replace('aaaa', 'ab.c'), MAX_PILOT_BODY_BYTES],
+      ['POST', '/api/pilot/g/guest/cases/one/video', MAX_PILOT_BODY_BYTES],
+    ] as const) {
+      const response = await h.app.fetch(request(method, target, { ...headers, 'content-length': String(max + 1) }, 'x'))
+      expect(response.status).toBe(413)
+    }
+    expect(pilot.seen).toEqual([])
+  })
+
+  it('stops an unknown-length stream at the byte cap and cancels the source', async () => {
+    const app = new Hono<AppEnv>()
+    const received: number[] = []
+    const cancelled = vi.fn()
+    const send: typeof fetch = async (_url, init) => {
+      const reader = (init?.body as ReadableStream<Uint8Array>).getReader()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) return new Response(null, { status: 201 })
+        received.push(value.byteLength)
+      }
+    }
+    registerPilotProxy(app, { fetch: send, maxBodyBytes: 16 })
+    const source = new ReadableStream<Uint8Array>({ pull(c) { c.enqueue(new Uint8Array(8)) }, cancel: cancelled })
+    const response = await app.request(path, { method: 'POST', headers, body: source, duplex: 'half' })
+    expect(response.status).toBe(413)
+    expect(received).toEqual([8, 8])
+    expect(cancelled).toHaveBeenCalledOnce()
+  })
+
+  it('streams large camera uploads between real servers and delivers size or grant errors while the caller is sending', async () => {
+    let bytes = 0
+    let upstreamInterrupted = false
+    let forwarded: import('node:http').IncomingHttpHeaders = {}
+    const upstream = createServer(async (req, res) => {
+      if (req.url?.endsWith('?rejected')) { res.writeHead(401).end('expired'); return }
+      if (req.url?.endsWith('?cancel')) req.once('close', () => { upstreamInterrupted = !req.complete })
+      forwarded = req.headers
+      try { for await (const chunk of req) bytes += chunk.length }
+      catch { return } // The proxy closes an incomplete upload when the size cap is reached.
+      res.writeHead(201).end(String(bytes))
+    })
+    const main = new Hono<AppEnv>()
+    const server = createAdaptorServer({ fetch: main.fetch })
+    const listen = async (s: typeof upstream | typeof server) => {
+      await new Promise<void>(resolve => s.listen(0, '127.0.0.1', resolve))
+      return `http://127.0.0.1:${(s.address() as AddressInfo).port}`
+    }
+    const pilotOrigin = await listen(upstream)
+    registerPilotProxy(main, { pilotUrl: pilotOrigin })
+    const mainOrigin = await listen(server)
+    try {
+      const open = (suffix: string) => {
+        const req = httpRequest(mainOrigin + path + suffix, { method: 'POST', headers: {
+          ...headers, origin: mainOrigin, authorization: 'Bearer main-only', cookie: 'arbio_staff=main-only',
+        } })
+        const response = new Promise<{ status?: number; body: string }>((resolve, reject) => {
+          req.on('error', reject)
+          req.on('response', async res => {
+            try {
+              const chunks = []
+              for await (const chunk of res) chunks.push(chunk)
+              resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString() })
+            } catch (error) { reject(error) }
+          })
+        })
+        req.write(Buffer.from([1]))
+        return { req, response }
+      }
+      const upload = open('')
+      await vi.waitFor(() => expect(bytes).toBe(1), { timeout: 4000 })
+      upload.req.end(Buffer.alloc(MAX_PILOT_BODY_BYTES))
+      expect(await upload.response).toEqual({ status: 201, body: String(MAX_PILOT_BODY_BYTES + 1) })
+      expect(forwarded).toMatchObject({ origin: pilotOrigin, 'content-type': 'video/quicktime' })
+      expect(forwarded.cookie).toBeUndefined()
+      expect(forwarded.authorization).toBeUndefined()
+
+      bytes = 0
+      const excessive = open('?large')
+      const block = Buffer.alloc(1024 * 1024)
+      for (let offset = 0; offset < repairImportMaxBytes; offset += block.length) excessive.req.write(block)
+      excessive.req.end()
+      const overLimit = await excessive.response
+      expect(overLimit.status).toBe(413)
+      expect(JSON.parse(overLimit.body).error.code).toBe('too_large')
+      expect(bytes).toBeLessThanOrEqual(repairImportMaxBytes)
+
+      const rejected = open('?rejected')
+      try { expect(await rejected.response).toEqual({ status: 401, body: 'expired' }) }
+      finally { rejected.req.destroy() }
+
+      bytes = 0
+      const interrupted = open('?cancel')
+      await vi.waitFor(() => expect(bytes).toBe(1), { timeout: 4000 })
+      const clientFailure = interrupted.response.catch(error => error)
+      interrupted.req.destroy()
+      expect(await clientFailure).toBeInstanceOf(Error)
+      await vi.waitFor(() => expect(upstreamInterrupted).toBe(true), { timeout: 4000 })
+    } finally {
+      for (const s of [server, upstream]) {
+        if ('closeAllConnections' in s) s.closeAllConnections()
+        await new Promise<void>(resolve => s.close(() => resolve()))
+      }
+    }
   })
 })
 
