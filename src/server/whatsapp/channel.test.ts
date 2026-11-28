@@ -16,6 +16,9 @@ import { compareTicketUrgency } from '../../core/ticket-urgency'
 import { ticketRow } from '../../core/visibility/staff-rows'
 import { viewDeps } from '../http/guards'
 import { visibilityApi } from '@core/visibility'
+import { reconcilerApi } from '@core/reconciler'
+import { knowledgeApi } from '@core/knowledge'
+import { selectAdapters } from '../http/wiring/adapters'
 import { decisionApi } from '@core/decision'
 import { createEngine, createIdGenerator } from '../engine'
 import { fakeCore, testDeps } from '../engine/test-support'
@@ -38,6 +41,7 @@ async function service(
   existing?: string,
   override?: Partial<WhatsAppConfig>,
   attempt?: (phone: string, body: string, ref: string) => Promise<string>,
+  realDispatch=false,
 ) {
   const dir = existing ?? mkdtempSync(join(tmpdir(), 'arbio-whatsapp-'))
   if (!existing) cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -49,16 +53,18 @@ async function service(
         event.payload.type === 'ticket.work_reported' ? decisionApi.react(world, event, deps) : [],
     }),
     visibility: visibilityApi,
+    ...(realDispatch ? {reconciler:reconcilerApi,knowledge:knowledgeApi} : {}),
   }
   const { deps, clock } = testDeps({ core, store })
   deps.ids = ids
+  const harness = createHarness({ demo: false, env: { DATA_DIR: dir, PUBLIC_BASE_URL: 'https://arbio.test' } })
+  if(realDispatch) deps.channels.contractor=selectAdapters(harness.deps.config,{clock,logger:deps.logger},{ticketDesk:true}).contractor
   delete deps.sinks.tickets
   const engine = createEngine(deps)
   await engine.start()
   const stay = deps.directory
     .listReservations()
     .find((r) => r.status === 'in_house' && Date.parse(r.checkOut) > +deps.clock.now())!
-  const harness = createHarness({ demo: false, env: { DATA_DIR: dir, PUBLIC_BASE_URL: 'https://arbio.test' } })
   const http: HttpDeps = {
     ...harness.deps,
     clock: deps.clock,
@@ -689,4 +695,147 @@ it('uses guest concern and overdue promises within operational priority while ke
     worried,
     plain,
   ])
+})
+
+it('asks for clarification before a receipt arrives for a second case instead of assigning the answer to the earlier visit', async () => {
+  let windows = 0
+  const messages: { id: string; ref: string; text: string }[] = []
+  const h = await openHeatingVisit(async (_phone, text, ref) => {
+    const id = randomUUID()
+    messages.push({ id, text, ref })
+    if (text.includes('rechnet mit der Ankunft') && ++windows === 2) throw new SendError('unknown')
+    return id
+  })
+  const window = () => ({
+    requestId: randomUUID(),
+    previousRevision: null,
+    plan: { kind: 'window', earliest: 10, latest: 20 },
+  })
+  await h.send(window())
+  await h.channel.flush()
+  const actor = { kind: 'system', component: 'fixture-dispatch' } as const
+  await h.engine.submit([{ actor, payload: { type: 'case.resolved', caseId: h.c.id, confirmedBy: 'staff' } }])
+  await h.callback('inbound', h.incoming('Die Waschmaschine geht nicht.'))
+  const b = Object.values(h.engine.world().cases).find((c) => c.id !== h.c.id)!
+  await h.engine.submit([
+    { actor, payload: { type: 'case.reopened', caseId: h.c.id, reason: 'staff' } },
+    {
+      actor,
+      payload: {
+        type: 'ticket.dispatched',
+        ticketId: b.ticketIds[0]!,
+        contractorId: h.engine.world().tickets[h.id]!.contractorId!,
+        channelMessageId: 'second-approval',
+      },
+    },
+  ])
+  await h.post('/api/crew/jobs/' + b.ticketIds[0] + '/arrival', window(), h.crew)
+  await h.channel.flush()
+  const pending = messages.findLast((s) => s.text.includes('rechnet mit der Ankunft'))!
+  await h.callback('inbound', h.incoming('Ja'))
+  expect(messages.at(-1)!.text).toContain('Antwortfunktion')
+  expect(h.engine.world().tickets[h.id]?.arrival?.guests[0]?.answer).toBe('pending')
+  expect(h.engine.world().tickets[b.ticketIds[0]!]!.arrival?.guests[0]?.answer).toBe('pending')
+  await h.callback('status', {
+    channel: 'whatsapp',
+    from: sender,
+    to: handset,
+    message_uuid: pending.id,
+    client_ref: pending.ref,
+    status: 'delivered',
+  })
+  await h.callback('inbound', h.incoming('Ja', randomUUID(), { context: { message_uuid: pending.id } }))
+  expect(h.engine.world().tickets[h.id]?.arrival?.guests[0]?.answer).toBe('pending')
+  expect(h.engine.world().tickets[b.ticketIds[0]!]!.arrival?.guests[0]?.answer).toBe('fits')
+})
+
+it('routes a WhatsApp service request through the real dispatch policy and staff approvals into an authenticated crew inbox', async () => {
+  const h = await service(undefined, undefined, undefined, true)
+  await h.callback('inbound', h.incoming('Bitte die Reinigung der Wohnung nachholen.'))
+  const c = Object.values(h.engine.world().cases)[0]!,
+    id = c.ticketIds[0]!
+  const post = (url: string, data: unknown, headers: Record<string, string>) =>
+    h.app.request(url, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(data),
+    })
+  const transfer = await post(
+    '/api/staff/ticket-desk/' + id + '/actions',
+    {
+      requestId: randomUUID(),
+      revision: h.engine.world().cases[c.id]!.lastSeq,
+      note: 'Reinigung vor Ort organisieren.',
+      action: { kind: 'transfer', team: 'cleaning' },
+    },
+    h.headers,
+  )
+  expect(transfer.status).toBe(200)
+  for (const q of Object.values(h.engine.world().questions).filter((q) => q.ticketId === id && q.status === 'open')) {
+    if (q.subject.kind !== 'external_contractor' && q.subject.kind !== 'contractor_cost') continue
+    const answer = {
+      via: 'tap',
+      answerText: 'Einsatz freigegeben',
+      understoodAs: 'Einsatz freigegeben',
+      decision: 'approve',
+      ...(q.amount ? { amount: q.amount } : {}),
+      store: { as: 'none', scope: { level: 'case' } },
+    }
+    expect((await post('/api/staff/questions/' + q.id + '/answer', answer, h.headers)).status).toBe(200)
+  }
+  const ticket = h.engine.world().tickets[id]!
+  expect(ticket.status).toBe('dispatched')
+  const r = await post('/api/staff/crew/' + ticket.contractorId + '/invite', {}, h.headers)
+  const login = await post('/api/crew/login', await r.json(), { 'x-requested-with': 'crew' })
+  const crew = { cookie: login.headers.get('set-cookie')!.split(';')[0]!, 'x-requested-with': 'crew' }
+  expect(
+    (
+      await post(
+        '/api/crew/jobs/' + id + '/arrival',
+        { requestId: randomUUID(), previousRevision: null, plan: { kind: 'window', earliest: 10, latest: 25 } },
+        crew,
+      )
+    ).status,
+  ).toBe(200)
+  await h.channel.flush()
+  expect(h.sent.filter((s) => s.text.includes('rechnet mit der Ankunft'))).toHaveLength(1)
+})
+
+it('does not approve a later plan when the guest quotes an earlier self-help instruction from an outbox backlog', async () => {
+  const h = await service()
+  await h.callback('inbound', h.incoming('Die Heizung bleibt kalt.'))
+  const c = Object.values(h.engine.world().cases)[0]!,
+    actor = { kind: 'system', component: 'fixture' } as const
+  await h.engine.submit([
+    { actor, payload: { type: 'self_help.attempted', caseId: c.id, stepId: 'thermostat', attempt: 1, via: 'chat' } },
+    {
+      actor,
+      payload: {
+        type: 'agent.message_sent',
+        caseId: c.id,
+        messageId: h.http.ids.next('message'),
+        kind: 'instruction',
+        text: 'Ist das Thermostat jetzt aufgedreht?',
+        relatesTo: { stepId: 'thermostat' },
+      },
+    },
+    {
+      actor,
+      payload: {
+        type: 'plan.proposed',
+        caseId: c.id,
+        planId: h.http.ids.next('plan'),
+        version: 1,
+        understanding: [],
+        steps: [],
+        asks: [],
+        basedOnFacts: [],
+        findingMediaIds: [],
+      },
+    },
+  ])
+  await h.channel.flush()
+  const instruction = h.sent.find((s) => s.text.includes('Thermostat jetzt'))!
+  await h.callback('inbound', h.incoming('Ja', randomUUID(), { context: { message_uuid: instruction.id } }))
+  expect(h.engine.world().cases[c.id]?.plan?.status).toBe('proposed')
 })

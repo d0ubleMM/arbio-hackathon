@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="de">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Arbio · Gasttraining</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f1f2ee;
+      color: #142e2b;
+      font:
+        16px/1.5 system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 42rem;
+      margin: auto;
+      padding: clamp(1rem, 4vw, 2rem);
+    }
+    h1 {
+      font-size: clamp(1.65rem, 5vw, 2.25rem);
+      letter-spacing: -0.04em;
+      margin: 0;
+    }
+    p {
+      margin: 0.35rem 0 0.85rem;
+    }
+    .roles {
+      display: flex;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+    .roles form {
+      margin: 0;
+    }
+    button,
+    input {
+      font: inherit;
+    }
+    button {
+      padding: 0.52rem 0.85rem;
+      border: 1px solid #b1c3bd;
+      border-radius: 0.6rem;
+      background: white;
+      color: #163d35;
+      cursor: pointer;
+    }
+    button:focus-visible,
+    input:focus-visible {
+      outline: 3px solid #276c9e;
+    }
+    section {
+      background: #fff;
+      border: 1px solid #b9c9c3;
+      border-radius: 1rem;
+      margin-top: 1rem;
+      overflow: hidden;
+    }
+    h2 {
+      font-size: 1rem;
+      padding: 1rem;
+      margin: 0;
+      background: #11463c;
+      color: #fff;
+    }
+    ol {
+      list-style: none;
+      margin: 0;
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      max-height: 47vh;
+      overflow: auto;
+    }
+    li {
+      background: #eef1ee;
+      max-width: 88%;
+      padding: 0.55rem 0.75rem;
+      border-radius: 0.65rem;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    li.own {
+      background: #d7eddc;
+      align-self: flex-end;
+    }
+    small {
+      display: block;
+      color: #426358;
+      font-size: 0.75rem;
+    }
+    li button {
+      font-size: 0.73rem;
+      padding: 0.05rem 0.3rem;
+      float: right;
+      margin-left: 0.5rem;
+      background: transparent;
+      border: 0;
+      text-decoration: underline;
+    }
+    .compose {
+      padding: 0.8rem;
+      display: flex;
+      gap: 0.5rem;
+      border-top: 1px solid #dee5e0;
+    }
+    input {
+      width: 0;
+      min-width: 0;
+      flex: 1;
+      border: 1px solid #a9bab4;
+      padding: 0.55rem;
+      border-radius: 0.6rem;
+    }
+    .compose button {
+      background: #11463c;
+      color: white;
+    }
+    .quote {
+      margin: 0;
+      padding: 0 0.9rem;
+      font-size: 0.82rem;
+    }
+    .below {
+      display: flex;
+      align-items: center;
+      gap: 0.7rem;
+      margin-top: 0.9rem;
+    }
+    .below span {
+      font-size: 0.83rem;
+    }
+    #error {
+      color: #9d302a;
+    }
+  </style>
+  <main>
+    <h1>Heizungsbesuch durchspielen</h1>
+    <p>
+      Du bist der Gast. Öffne das Crew-Portal in einem zweiten Tab, um den Auftrag zu übernehmen und eine Ankunftszeit
+      zu melden.
+    </p>
+    <div class="roles">
+      <form method="post" target="_blank" action="/training/crew"><button>Crew-Portal öffnen ↗</button></form>
+      <form method="post" target="_blank" action="/training/staff"><button>Ticketdesk öffnen ↗</button></form>
+    </div>
+    <section>
+      <h2>Testhandy · WhatsApp mit Arbio</h2>
+      <ol id="chat" aria-label="Nachrichten"></ol>
+      <p class="quote" id="quote"></p>
+      <form class="compose" id="send">
+        <input
+          id="text"
+          aria-label="Gastnachricht"
+          placeholder="Als Gast schreiben …"
+          maxlength="2000"
+          required
+        /><button>Senden</button>
+      </form>
+    </section>
+    <div class="below"><button id="advance">15 Minuten vorspulen</button><span id="now"></span></div>
+    <p id="error" role="alert"></p>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id),
+      clock = (t) =>
+        new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' }).format(
+          new Date(t),
+        )
+    let quote = null,
+      shown = -1
+    async function refresh() {
+      const r = await fetch('/training/chat')
+      if (!r.ok) throw Error()
+      const d = await r.json()
+      el('now').textContent = 'Fallzeit ' + clock(d.now) + ' Uhr (Berlin)'
+      if (d.messages.length === shown) return
+      shown = d.messages.length
+      const list = el('chat'),
+        wasAtEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40
+      list.replaceChildren()
+      for (const m of d.messages) {
+        const li = document.createElement('li'),
+          meta = document.createElement('small')
+        li.className = m.from === 'guest' ? 'own' : ''
+        meta.textContent = (m.from === 'guest' ? 'Du' : 'Arbio') + ' · ' + clock(m.at)
+        if (m.from === 'team') {
+          const b = document.createElement('button')
+          b.textContent = 'Zitieren'
+          b.onclick = () => {
+            quote = m.id
+            el('quote').textContent = 'Antwort auf „' + m.text.slice(0, 65) + '…“'
+            el('text').focus()
+          }
+          meta.append(b)
+        }
+        li.append(meta, document.createTextNode(m.text))
+        list.append(li)
+      }
+      if (wasAtEnd) list.scrollTop = list.scrollHeight
+    }
+    async function post(url, data) {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+      if (!r.ok) throw Error()
+      await refresh()
+    }
+    el('send').onsubmit = async (e) => {
+      e.preventDefault()
+      const b = e.submitter
+      b.disabled = true
+      try {
+        await post('/training/chat', { text: el('text').value, quote })
+        el('text').value = ''
+        quote = null
+        el('quote').textContent = ''
+        el('error').textContent = ''
+      } catch {
+        el('error').textContent = 'Senden fehlgeschlagen. Bitte erneut versuchen.'
+      } finally {
+        b.disabled = false
+      }
+    }
+    el('advance').onclick = async (e) => {
+      const b = e.target
+      b.disabled = true
+      try {
+        await post('/training/advance', {})
+      } catch {
+        el('error').textContent = 'Die Fallzeit konnte nicht geändert werden.'
+      } finally {
+        b.disabled = false
+      }
+    }
+    setInterval(
+      () =>
+        refresh().catch(() => {
+          el('error').textContent = 'Trainingsserver nicht erreichbar.'
+        }),
+      1800,
+    )
+    refresh()
+  </script>
+</html>

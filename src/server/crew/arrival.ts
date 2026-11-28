@@ -295,6 +295,10 @@ function timeConstraint(text: string) {
 }
 
 /** Interpret timing only against the actual WhatsApp prompt that reached this conversation. */
+export function looksLikeVisitReply(text: string) {
+  return affirmation.test(text) || negative.test(text) || availabilityWording.test(text) || !!timeConstraint(text)
+}
+
 export async function arrivalReply(deps: HttpDeps, c: CaseState, tag: Notice, text: string, messageId: MessageId) {
   const yes = affirmation.test(text)
   const constraint = timeConstraint(text)

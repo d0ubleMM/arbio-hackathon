@@ -14,7 +14,7 @@ import {
 } from '@core/contracts'
 import { DESK_PLAYBOOK, fieldWorkComplete } from '@core/ticket-desk'
 import { compensationRequestTurn, currentCompensationEntry, requestReference } from '@core/compensation-request'
-import { arrivalReply, currentArrivalNotice, reviewVisitDelivery } from '../crew/arrival'
+import { arrivalReply, currentArrivalNotice, reviewVisitDelivery, looksLikeVisitReply } from '../crew/arrival'
 import { viewDeps } from '../http/guards'
 import { fingerprint, type Peer, type WhatsAppStore } from './store'
 import { SendError, type WhatsAppConfig } from './provider'
@@ -182,6 +182,11 @@ export function createGuestWhatsApp(
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
     if (!previous && active && original && !call && !video) {
+      if(lastPrompt?.ambiguous && !m.context?.message_uuid && looksLikeVisitReply(original)) {
+        reply(de ? 'Damit wir den richtigen Einsatz aktualisieren: Bitte antworte über die WhatsApp-Antwortfunktion direkt auf die Nachricht mit der Zeitangabe.' :
+          'To update the right visit, please use WhatsApp Reply on the message that contains the arrival time.',peer)
+        return
+      }
       const tag = prompted && lastPrompt?.tag
       if (tag && await arrivalReply(deps,active,tag,original.slice(0,4000),messageId)) return
       // A quote which cannot be tied to this booking must never answer a different case's question.
@@ -415,10 +420,15 @@ export function createGuestWhatsApp(
       text = prompt(deps.core.visibility.guestCase(engine.world(), cs.id, viewDeps(deps)), cs)
     }
     if (text) {
-      const key=p.type==='plan.proposed' ? 'plan/'+p.planId+'/'+p.version :
-        p.type==='agent.message_sent' && p.kind==='check' ? 'resolution/'+engine.eventsOfCase(cs.id).findLast(x=>x.seq<=e.seq && x.payload.type==='resolution.check_sent')?.at :
-        p.type==='agent.message_sent' && p.kind==='instruction' && p.relatesTo?.stepId===cs.selfHelp.at(-1)?.stepId ?
-          askKey(deps.core.visibility.guestCase(engine.world(),cs.id,viewDeps(deps)).pendingAsk,cs) : undefined
+      let key:string|undefined
+      if (p.type==='plan.proposed') key='plan/'+p.planId+'/'+p.version
+      if (p.type==='agent.message_sent' && (p.kind==='check' || p.kind==='instruction')) {
+        const source=engine.eventsOfCase(cs.id).findLast(x=>x.seq<=e.seq &&
+          (p.kind==='check' ? x.payload.type==='resolution.check_sent' :
+           x.payload.type==='self_help.attempted' && x.payload.stepId===p.relatesTo?.stepId))
+        if (source?.payload.type==='resolution.check_sent') key='resolution/'+source.at
+        if (source?.payload.type==='self_help.attempted') key='self-help/'+source.payload.stepId+'/'+source.payload.attempt+'/'+source.at
+      }
       db.enqueue('event:'+e.id,peer.phone,peer.stay,text,cs.id,claim,p.type==='agent.message_sent'?p.arrivalNotice:undefined,key)
     }
   }
@@ -491,6 +501,12 @@ export function createGuestWhatsApp(
       }
       for (const row of db.failedVisits()) {
         if (await reviewVisitDelivery(deps,row.caseId,JSON.parse(row.arrival),row.ref)) db.reviewed(row.ref)
+      }
+      for(const {ref} of db.recoveredVisits()) {
+        const task=Object.values(engine.world().questions).find(q=>q.bundleKey==='visit-delivery/'+ref && q.status==='open')
+        if(task) await engine.submit([{actor:{kind:'system',component:'visit-coordination'},payload:{
+          type:'question.withdrawn',questionId:task.id,reason:'no_longer_needed'}}],w=>w.questions[task.id]?.status==='open',{atomic:true})
+        db.reconciled(ref)
       }
     })().finally(() => {
       pending = undefined
