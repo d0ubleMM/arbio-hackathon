@@ -1,0 +1,146 @@
+import { Link } from 'react-router'
+import type { IssueRow, StaffNotice, TicketRow } from '@core/contracts'
+import { lastChangeOf } from '../../api/extensions'
+import { formatTime, formatWhen, formatWindow } from '../../app/format'
+import { useI18n } from '../../app/i18n'
+import { groupTickets, type OwnerGroup } from '../logic'
+import { PriorityChip, ScopeChip } from './Chips'
+
+export function useOwnerLabel() {
+  const { t } = useI18n()
+  return (group: OwnerGroup): string => {
+    if (group === 'agent') return t('owner.agent')
+    if (group === 'technician') return t('owner.technician')
+    if (group === 'cleaning') return t('owner.cleaning')
+    if (group === 'guest') return t('owner.guest')
+    return t(`team.${group.slice(5) as 'local_ops'}`)
+  }
+}
+
+interface TicketItemProps {
+  ticket: TicketRow
+  now: Date
+  caseHref: (caseId: string) => string
+  /** Staff see contractor names; the board shows them, the compact panel too. */
+  showContractor?: boolean
+}
+
+export function TicketItem({ ticket, now, caseHref, showContractor = true }: TicketItemProps) {
+  const { t, lang } = useI18n()
+  const change = lastChangeOf(ticket)
+  const overdue = ticket.dueBy ? Date.parse(ticket.dueBy) < now.getTime() : false
+  return (
+    <article className={['ticket', `ticket--${ticket.priority}`].join(' ')}>
+      <header className="ticket__head">
+        <h3 className="ticket__title">{ticket.title}</h3>
+        <PriorityChip priority={ticket.priority} />
+      </header>
+      <p className="ticket__chips">
+        <ScopeChip level={ticket.scope.level} label={ticket.scopeLabel} />
+        {ticket.window ? (
+          <span className="ticket__due num">{t('staff.window', { window: formatWindow(ticket.window, now, lang) })}</span>
+        ) : ticket.dueBy ? (
+          <span className={['ticket__due', 'num', overdue && 'is-overdue'].filter(Boolean).join(' ')}>{t('staff.due', { time: formatWhen(ticket.dueBy, now, lang) })}</span>
+        ) : null}
+      </p>
+      <p className="ticket__next">{ticket.nextStep}</p>
+      {showContractor && ticket.contractorName && <p className="ticket__contractor quiet">{ticket.contractorName}</p>}
+      {change && (
+        <p className="ticket__change">
+          <span className="num">{t('staff.changed', { time: formatTime(change.at, lang) })}</span> {change.reason ?? change.text}
+        </p>
+      )}
+      {ticket.caseIds.length > 0 && (
+        <p className="ticket__links">
+          {ticket.caseIds.length === 1 ? (
+            <Link className="link" to={caseHref(ticket.caseIds[0]!)}>
+              {t('staff.openCase')}
+            </Link>
+          ) : (
+            <Link className="link" to={caseHref(ticket.caseIds[0]!)}>
+              {t('staff.cases', { n: ticket.caseIds.length })}
+            </Link>
+          )}
+        </p>
+      )}
+    </article>
+  )
+}
+
+interface RunningProps {
+  tickets: TicketRow[]
+  issues: IssueRow[]
+  notices: StaffNotice[]
+  now: Date
+  caseHref: (caseId: string) => string
+}
+
+/** Right column: tickets grouped by who acts next, then what the system noticed before anyone asked. */
+export function RunningPanel({ tickets, issues, notices, now, caseHref }: RunningProps) {
+  const { t, lang } = useI18n()
+  const ownerLabel = useOwnerLabel()
+  const groups = groupTickets(tickets)
+  const openIssues = issues.filter((issue) => issue.status === 'open')
+  return (
+    <aside className="running" aria-labelledby="running-title">
+      <h2 id="running-title" className="column-title">
+        {t('staff.running')}
+      </h2>
+      {groups.length === 0 && <p className="quiet">{t('staff.runningEmpty')}</p>}
+      {groups.map(({ group, tickets: items }) => (
+        <section key={group} className="running__group" aria-label={ownerLabel(group)}>
+          <h3 className="running__owner">
+            {ownerLabel(group)} <span className="num quiet">{items.length}</span>
+          </h3>
+          <ul className="running__list">
+            {items.map((ticket) => (
+              <li key={ticket.ticketId}>
+                <TicketItem ticket={ticket} now={now} caseHref={caseHref} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+
+      {openIssues.length > 0 && (
+        <section className="running__group running__group--issues" aria-labelledby="issues-title">
+          <h2 id="issues-title" className="column-title column-title--small">
+            {t('staff.proactive')}
+          </h2>
+          <ul className="running__list">
+            {openIssues.map((issue) => (
+              <li key={issue.issueKey} className="issue">
+                <p className="issue__summary">{issue.summary}</p>
+                <p className="ticket__chips">
+                  <PriorityChip priority={issue.priority} />
+                  {issue.unitLabel && <span className="quiet">{issue.unitLabel}</span>}
+                  {issue.actBy && <span className="ticket__due num">{t('staff.actBy', { time: formatWhen(issue.actBy, now, lang) })}</span>}
+                  {issue.caseIds[0] && (
+                    <Link className="link" to={caseHref(issue.caseIds[0])}>
+                      {t('staff.openCase')}
+                    </Link>
+                  )}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {notices.length > 0 && (
+        <section className="running__group" aria-labelledby="notices-title">
+          <h2 id="notices-title" className="column-title column-title--small">
+            {t('staff.notices')}
+          </h2>
+          <ul className="notices">
+            {notices.map((notice) => (
+              <li key={notice.id} className={`notice notice--${notice.kind}`}>
+                <span className="num quiet">{formatTime(notice.at, lang)}</span> {notice.text}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </aside>
+  )
+}

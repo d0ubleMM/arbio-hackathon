@@ -81,4 +81,9 @@ export interface MediaFinding {
   box?: NormalizedBox
   /** Whether the same thing is visible in the reference pictures. null = no reference to compare with. */
   alsoInReference: boolean | null
+  /**
+   * The guest's answer to "Ist es das?" for this finding: true confirmed, false rejected, undefined not asked
+   * yet. Rejected findings never become evidence on a ticket; confirmed ones are preferred.
+   */
+  confirmedByGuest?: boolean
 }

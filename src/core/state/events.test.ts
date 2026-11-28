@@ -149,6 +149,13 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
     })
   },
 
+  // Applied to the base world, whose media M1 has no analysis yet: nothing changes. The rules tests cover the
+  // confirmation on an analysed picture.
+  'finding.confirmed': ({ before, next }) => {
+    expect(next.cases[C1].media).toStrictEqual(before.cases[C1].media)
+    expect(next.cases[C1].status).toBe(before.cases[C1].status)
+  },
+
   'decision.recorded': ({ before, next, at }) => {
     expect(next.cases[C1].lastDecision).toStrictEqual({ decisionId: D1, chosen: { type: 'propose_plan' }, executed: true, at })
     expect(next.cases[C1].status).toBe(before.cases[C1].status)
@@ -770,8 +777,8 @@ describe('the base world of these tests', () => {
     expect(world.cases[C2].notes).toHaveLength(1)
   })
 
-  it('has a sample for each of the 74 event types', () => {
-    expect(EVENT_TYPES).toHaveLength(74)
+  it('has a sample for each of the 75 event types', () => {
+    expect(EVENT_TYPES).toHaveLength(75)
     for (const type of EVENT_TYPES) expect(SAMPLES[type].type).toBe(type)
   })
 })

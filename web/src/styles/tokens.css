@@ -1,0 +1,76 @@
+/*
+ * Design tokens. One sans family, a calm warm white, white surfaces, near-black ink, one muted grey.
+ * One accent (pink) for the primary action and the live call only. Status colours only for status.
+ */
+:root {
+  color-scheme: light dark;
+  --font: Inter, 'Inter Variable', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --bg: #f6f4f0;
+  --surface: #ffffff;
+  --surface-2: #f9f8f5;
+  --surface-3: #efece6;
+  --ink: #17161a;
+  --ink-2: #3b393f;
+  --muted: #67636c;
+  --line: #e7e3dc;
+  --line-strong: #d3cec5;
+
+  --accent: #d81b6a;
+  --accent-press: #b8125a;
+  --accent-ink: #ffffff;
+  --accent-soft: #fde8f1;
+
+  --done: #17703f;
+  --done-dot: #1f8a4f;
+  --done-soft: #e4f3ea;
+  --wait: #8f5a00;
+  --wait-dot: #d08a14;
+  --wait-soft: #fbf1dc;
+  --urgent: #b23a0a;
+  --urgent-dot: #e0561b;
+  --urgent-soft: #fdeadf;
+
+  --focus: #17161a;
+  --overlay: rgba(23, 22, 26, 0.5);
+
+  --radius-card: 24px;
+  --radius-btn: 16px;
+  --radius-md: 12px;
+  --radius-sm: 8px;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f0f11;
+    --surface: #18181b;
+    --surface-2: #1d1d21;
+    --surface-3: #26262b;
+    --ink: #f3f1ee;
+    --ink-2: #d5d2cd;
+    --muted: #a39ea8;
+    --line: #2a292f;
+    --line-strong: #3b3a41;
+
+    --accent: #d81b6a;
+    --accent-press: #ee3a84;
+    --accent-ink: #ffffff;
+    --accent-soft: #3a1527;
+
+    --done: #5fcf92;
+    --done-dot: #3fb877;
+    --done-soft: #13291d;
+    --wait: #f0b55a;
+    --wait-dot: #e09a2a;
+    --wait-soft: #2f2412;
+    --urgent: #ff8a57;
+    --urgent-dot: #f06a32;
+    --urgent-soft: #35190e;
+
+    --focus: #f3f1ee;
+    --overlay: rgba(0, 0, 0, 0.6);
+  }
+}

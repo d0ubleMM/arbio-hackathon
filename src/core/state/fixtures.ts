@@ -439,6 +439,7 @@ export const SAMPLES: { [T in EventType]: PayloadOf<T> } = {
     openPoints: ['model of the tap not visible'],
     model: MODEL,
   },
+  'finding.confirmed': { type: 'finding.confirmed', caseId: C1, mediaId: M1, index: 0, confirmed: true },
   'decision.recorded': {
     type: 'decision.recorded',
     caseId: C1,

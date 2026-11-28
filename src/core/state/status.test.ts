@@ -353,8 +353,8 @@ function baseWorldWithCaseIn(status: CaseStatus): WorldState {
 }
 
 describe('events that are not in the case status table', () => {
-  it('are the other 43 event types', () => {
-    expect(NOT_IN_CASE_TABLE).toHaveLength(43)
+  it('are the other 44 event types', () => {
+    expect(NOT_IN_CASE_TABLE).toHaveLength(44)
   })
 
   describe.each(NOT_IN_CASE_TABLE)('%s', (type) => {

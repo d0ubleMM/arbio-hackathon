@@ -32,10 +32,14 @@ export interface GuestStep {
 
 export interface GuestFinding {
   mediaId: MediaId
+  /** Index into the media's findings; sent back with the guest's "Ist es das?" answer. */
+  index: number
   label: string
   room?: string
   atSeconds?: number
   box?: NormalizedBox
+  /** The guest's answer so far, if any. */
+  confirmed?: boolean
 }
 
 export interface GuestPlanCard {
@@ -80,6 +84,11 @@ export interface GuestCaseView {
   headline: string
   /** Who is handling the case at this moment. */
   handledBy: 'assistant' | 'team'
+  /**
+   * Who is physically on it right now, when that is not the assistant or the team: a technician on the way,
+   * the cleaning team. One short line in the guest's language, never a name ("Der Techniker ist unterwegs").
+   */
+  onIt?: { kind: 'technician' | 'cleaning'; line: string }
   steps: GuestStep[]
   plan?: GuestPlanCard
   messages: GuestMessage[]
@@ -124,6 +133,8 @@ export interface QuestionCard {
   ticketId?: TicketId
   scopeHint: KnowledgeScope
   scopeLabel: string
+  /** For cleanliness and damage questions: the reference picture and the guest's picture side by side. */
+  media?: { referenceMediaId?: MediaId; guestMediaId?: MediaId; box?: NormalizedBox; label?: string }
 }
 
 export interface StaffCaseRow {
@@ -174,6 +185,8 @@ export interface TicketRow {
   window?: TimeWindow
   caseIds: CaseId[]
   externalId?: string
+  /** The latest change of the ticket and why, for the line "10:42 geändert: ...". */
+  lastChange?: { at: IsoTime; text: string; reason?: string }
 }
 
 /** Something the system noticed before anyone reported it. */
@@ -235,7 +248,8 @@ export interface StaffCaseView {
   category: string | null
   handledBy: 'assistant' | 'team'
   summary: string[]
-  facts: { key: string; value: FactValue; provenance: FactProvenance; at: IsoTime }[]
+  /** label: plain words for the fact (from the playbook), value already readable. */
+  facts: { key: string; label?: string; value: FactValue; provenance: FactProvenance; at: IsoTime }[]
   messages: {
     id: MessageId
     from: 'guest' | 'agent' | 'staff' | 'automation'

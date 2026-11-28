@@ -50,6 +50,7 @@ const EXPECTED_REFS: Record<EventType, EventRefs> = {
   'case.classified': refs([C1]),
   'facts.asserted': refs([C1]),
   'media.analyzed': refs([C1]),
+  'finding.confirmed': refs([C1]),
   'decision.recorded': refs([C1]),
   // Names the ticket it is about, without reaching for the other cases of that ticket.
   'agent.message_sent': refs([C1], [T1]),

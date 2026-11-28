@@ -177,6 +177,16 @@ export interface GuestMessageReceived {
   structured?: { factKey: string; value: FactValue }
 }
 
+/** The guest answered "Ist es das?" for one finding of an analysed picture or video. */
+export interface FindingConfirmed {
+  type: 'finding.confirmed'
+  caseId: CaseId
+  mediaId: MediaId
+  /** Index into the media analysis' findings. */
+  index: number
+  confirmed: boolean
+}
+
 export interface GuestMediaReceived {
   type: 'guest.media_received'
   caseId: CaseId
@@ -1007,6 +1017,7 @@ export type EventPayload =
   | ReservationUpserted
   | StayChanged
   | JobUpdated
+  | FindingConfirmed
 
 export type EventType = EventPayload['type']
 export type PayloadOf<T extends EventType> = Extract<EventPayload, { type: T }>

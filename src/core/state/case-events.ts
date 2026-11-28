@@ -252,6 +252,21 @@ export const caseHandlers = {
     return media === c.media ? c : { ...c, media }
   }),
 
+  // The guest's "Ist es das?" for one finding. Unknown media, a media without analysis or an index out of
+  // range change nothing.
+  'finding.confirmed': onCase((c, p) => {
+    const position = c.media.findIndex((m) => m.mediaId === p.mediaId)
+    const target = position === -1 ? undefined : c.media[position]
+    const analysis = target?.analysis
+    if (target === undefined || analysis === undefined) return c
+    if (!Number.isInteger(p.index) || p.index < 0 || p.index >= analysis.findings.length) return c
+    const finding = analysis.findings[p.index]
+    if (finding === undefined || finding.confirmedByGuest === p.confirmed) return c
+    const findings = analysis.findings.map((f, i) => (i === p.index ? { ...f, confirmedByGuest: p.confirmed } : f))
+    const updated: CaseMedia = { ...target, analysis: { ...analysis, findings } }
+    return { ...c, media: c.media.map((m, i) => (i === position ? updated : m)) }
+  }),
+
   'decision.recorded': onCase((c, p, at) => ({
     ...c,
     lastDecision: { decisionId: p.decisionId, chosen: p.chosen, executed: p.executed, at },

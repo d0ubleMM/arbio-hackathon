@@ -998,3 +998,16 @@ describe('lastSeq', () => {
     expect(next.cases[C1]).toStrictEqual({ ...world.cases[C1], lastSeq: 3 })
   })
 })
+
+describe('"Ist es das?" answers on findings', () => {
+  it('records the guest answer on the right finding and changes nothing for a wrong index', () => {
+    const analyzed = after(baseWorld(), SAMPLES['media.analyzed'])
+    const confirmed = after(analyzed, { type: 'finding.confirmed', caseId: C1, mediaId: M1, index: 0, confirmed: true })
+    expect(confirmed.cases[C1].media[0].analysis?.findings[0].confirmedByGuest).toBe(true)
+    const rejected = after(confirmed, { type: 'finding.confirmed', caseId: C1, mediaId: M1, index: 0, confirmed: false })
+    expect(rejected.cases[C1].media[0].analysis?.findings[0].confirmedByGuest).toBe(false)
+    const outOfRange = after(rejected, { type: 'finding.confirmed', caseId: C1, mediaId: M1, index: 7, confirmed: true })
+    // Every event about a case moves its lastSeq, so compare what the answer could have changed.
+    expect(outOfRange.cases[C1].media).toStrictEqual(rejected.cases[C1].media)
+  })
+})

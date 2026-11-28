@@ -1,0 +1,84 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { GuestCaseView } from '@core/contracts'
+import type { StreamStatus } from '../../api/useEventStream'
+import { formatTime } from '../../app/format'
+import { useI18n } from '../../app/i18n'
+import { IconPerson, IconSpark } from '../../app/icons'
+import { statusSubline } from '../logic'
+import { StepTrack } from './StepTrack'
+
+interface Props {
+  view: GuestCaseView
+  now: Date
+  stream: StreamStatus
+  humanBusy: boolean
+  humanAsked: boolean
+  onHuman: () => void
+}
+
+/** The object the guest holds: what is happening, who is on it, and the steps. */
+export function CaseCard({ view, now, stream, humanBusy, humanAsked, onHuman }: Props) {
+  const { t, lang } = useI18n()
+  const sub = statusSubline(view, now, lang)
+  const previous = useRef(view.headline)
+  const [settling, setSettling] = useState(false)
+
+  useLayoutEffect(() => {
+    if (previous.current !== view.headline) {
+      previous.current = view.headline
+      setSettling(true)
+    }
+  }, [view.headline])
+
+  const team = view.handledBy === 'team'
+  // When something is asked of the guest, the card tightens so the "your turn" card starts on the first screen.
+  const compact = !!view.pendingAsk && !view.resolved
+  return (
+    <section className={['case-card', view.resolved && 'is-resolved', compact && 'case-card--compact'].filter(Boolean).join(' ')} aria-labelledby="case-status">
+      <div className="case-card__meta">
+        {view.resolved ? <span className="tag tag--done">{t('guest.resolved')}</span> : <span />}
+        <span className={['case-card__updated', 'num', stream === 'reconnecting' && 'is-warning'].filter(Boolean).join(' ')} role="status">
+          {stream === 'reconnecting' ? t('common.reconnecting') : t('guest.updated', { time: formatTime(view.updatedAt, lang) })}
+        </span>
+      </div>
+
+      <h1 id="case-status" className={['status', settling && 'is-settling'].filter(Boolean).join(' ')} onAnimationEnd={() => setSettling(false)}>
+        {view.headline}
+      </h1>
+      {sub && <p className="status__sub num">{sub}</p>}
+
+      {view.safetyNote && (
+        <p className="safety" role="alert">
+          {view.safetyNote}
+        </p>
+      )}
+
+      <div className="who">
+        <span className={['who__avatar', team && 'is-team'].filter(Boolean).join(' ')} aria-hidden="true">
+          {team ? <IconPerson size={20} /> : <IconSpark size={20} />}
+        </span>
+        <div>
+          <p className="who__name">{team ? t('guest.whoTeam') : t('guest.whoAssistant')}</p>
+          <p className="who__sub">{team ? t('guest.whoTeamSub') : t('guest.whoAssistantSub')}</p>
+        </div>
+      </div>
+
+      <StepTrack steps={view.steps} now={now} compact={compact} />
+
+      {view.canRequestHuman && !view.resolved && (
+        <div className="case-card__human">
+          {humanAsked ? (
+            <p className="quiet" role="status">
+              {t('guest.humanAsked')}
+            </p>
+          ) : (
+            <button type="button" className="link-button" onClick={onHuman} disabled={humanBusy}>
+              <IconPerson size={18} />
+              {t('guest.talkToHuman')}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}

@@ -140,6 +140,8 @@ export type GuestAnswerRequest =
   | { kind: 'resolution'; worked: boolean; note?: string }
   | { kind: 'human_offer'; accepted: boolean }
   | { kind: 'compensation'; ruleId: string; accepted: boolean }
+  /** "Ist es das?" for one finding. Appends finding.confirmed. */
+  | { kind: 'finding'; mediaId: string; index: number; confirmed: boolean }
 
 export interface GuestPlanConfirmRequest {
   planId: PlanId
@@ -167,6 +169,8 @@ export interface GuestLiveStartResponse {
   sessionToken?: string
   /** WebSocket path of the live engine. */
   socketPath?: string
+  /** Where the live inspection page is served, e.g. /live/. */
+  pagePath?: string
   reason?: string
 }
 
