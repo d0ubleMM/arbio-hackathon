@@ -11,7 +11,7 @@ import { createFsMediaStore } from '../store/fs-media-store'
 import { createUploadValidator } from '../security/upload-validator'
 import { createPilotMediaRoutes } from './media'
 import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
-import { mainCaseFact } from './main-ownership'
+import { mainCaseFact, pilotTicketActor } from './main-ownership'
 import type { ReadRouterPhoto } from './router-photo'
 import { openPilotStore } from './store'
 
@@ -437,7 +437,7 @@ test('a guest cannot replay an accepted receipt after the main system takes owne
   const f = await fixture(), headers = {'Idempotency-Key':randomUUID()}
   const bytes = Buffer.from(photos['image/png'],'base64')
   expect((await f.upload(bytes,'image/png',headers)).status).toBe(201)
-  await f.store.transact(() => [{actor:{kind:'system',component:'test'},payload:{type:'facts.asserted',caseId:f.caseId,
+  await f.store.transact(() => [{actor:pilotTicketActor,payload:{type:'facts.asserted',caseId:f.caseId,
     source:'lookup',assertions:[{key:mainCaseFact,value:'main-case',provenance:'system',at:isoTime(f.store.clock.now())}]}}])
   expect((await f.upload(bytes,'image/png',headers)).status).toBe(409)
   expect((await f.upload(bytes,'image/png',{'Idempotency-Key':randomUUID()})).status).toBe(409)
