@@ -1,3 +1,7 @@
+import { WhatsAppInvite } from './components/WhatsAppInvite'
+import { useState } from 'react'
+import type { TicketRow } from '@core/contracts'
+import { TicketDesk } from './components/TicketDesk'
 import { Link } from 'react-router'
 import { NowProvider, useDemoName, useNow } from '../app/context'
 import { categoryLabel, formatSince } from '../app/format'
@@ -30,6 +34,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const { t, lang } = useI18n()
   const now = useNow()
   const ownerLabel = useOwnerLabel()
+  const [manage,setManage] = useState<'new'|'archive'|'guest'|TicketRow|null>(null)
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, inbox.demo)
   if (!inbox.view) {
     return (
@@ -50,6 +55,9 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
         <h1 className="page-title">{t('board.title')}</h1>
         <p className="quiet">{t('board.intro')}</p>
       </header>
+      {!inbox.demo && <WhatsAppInvite/>}
+      {!inbox.demo && <TicketDesk mode={typeof manage === 'object' && manage ? inbox.view.tickets.find(row=>row.ticketId===manage.ticketId) ?? manage : manage}
+        select={setManage} cases={inbox.view.cases} refresh={inbox.reload} now={now} caseHref={caseHref}/>}
       {inbox.error && (
         <p className="banner banner--wait" role="alert">
           {errorText(t, inbox.error)}{' '}
@@ -71,6 +79,8 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
                 {tickets.map((ticket) => (
                   <li key={ticket.ticketId}>
                     <TicketItem ticket={ticket} now={now} caseHref={caseHref} />
+                    {!inbox.demo && <button className="link-button desk-manage" onClick={()=>{setManage(ticket);document.querySelector('.desk-tools')?.scrollIntoView({block:'start'})}}>
+                      {lang === 'de' ? 'Ticket bearbeiten' : 'Manage ticket'}</button>}
                   </li>
                 ))}
               </ul>

@@ -10,7 +10,6 @@ import type {
   PerceptionModel,
   SpeechToText,
   TextToSpeech,
-  TicketSystem,
   VerificationService,
 } from '@core/contracts'
 import {
@@ -23,7 +22,6 @@ import {
   createMockTextToSpeech,
   createMockVerification,
   createRuleBasedDecisionModel,
-  createSimulatedTicketSystem,
   type MockMessaging,
 } from '@adapters/mock'
 import { createGeminiDecisionModel, createGeminiPerception } from '@adapters/gemini'
@@ -60,7 +58,6 @@ export interface Adapters {
   verification: VerificationService
   analyticsSink: EventSink & { clear(): Promise<boolean> }
   analytics: Analytics
-  tickets: TicketSystem
   lookup?: ExternalLookup
   authenticity?: MediaAuthenticity
   /** The mock channel the day replayer's technicians write through; the contractor channel itself in pure demo mode. */
@@ -69,6 +66,7 @@ export interface Adapters {
 }
 
 export interface AdapterOptions {
+  ticketDesk?: boolean
   /**
    * Where the mock verification shows a one-time code to the person running the demo. Default: the terminal of
    * this process. Must stay a place only a person at this machine can read.
@@ -84,7 +82,7 @@ export class MockRefusedError extends Error {
   override readonly name = 'MockRefusedError'
 }
 
-/** Ports whose mock would mean "the system pretends" outside a demo. Tickets are always the simulated system. */
+/** Ports whose mock would mean "the system pretends" outside a demo. */
 const REQUIRED_REAL = ['perception', 'speech', 'messaging', 'analytics'] as const
 
 function models(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]) {
@@ -177,10 +175,30 @@ export function selectAdapters(config: AppConfig, deps: AdapterDeps, options: Ad
     ...channels(config, deps, report, options),
     ...analytics(config, deps, report),
     ...extensions(config, deps, report),
-    tickets: createSimulatedTicketSystem(),
   }
-  report.push({ port: 'tickets', adapter: 'simulated ticket system', real: false })
-  if (!config.demoMode) {
+  report.push({ port: 'tickets', adapter: 'Arbio case ledger', real: true })
+  if (options.ticketDesk && !config.demoMode) {
+    const unavailable = async (): Promise<never> => { throw new Error('This provider is unavailable') }
+    if (!config.gemini) {
+      chosen.perception = {...chosen.perception,ref:{provider:'local',model:'playbook-text-rules'},analyzeMedia:unavailable}
+      if (!config.localModel) chosen.decision = {...chosen.decision,ref:{provider:'local',model:'playbook-actions'}}
+    }
+    if (!config.gradium) {
+      const ref = {provider:'unavailable',model:'unconfigured'}
+      if (!config.localWhisper) chosen.speechToText = {ref,transcribe:unavailable}
+      chosen.textToSpeech = {ref,synthesize:unavailable}
+    }
+    if (!config.vonageVerify) chosen.verification = {start:unavailable,check:unavailable,cancel:unavailable}
+    // A ticket desk can operate with recorded text, a human inbox and the case ledger.
+    if (!config.tavily) delete chosen.lookup
+    if (!config.gemini) {
+      const text = report.find(row => row.port === 'perception')!
+      Object.assign(text,{adapter:'local playbook text rules',real:true})
+    }
+    for (const row of report) {
+      if (!row.real && ['speech','verification','lookup'].includes(row.port)) row.adapter = 'unconfigured'
+    }
+  } else if (!config.demoMode) {
     const mustBeReal = new Set<string>([...REQUIRED_REAL, 'lookup'])
     const missing = report.filter((choice) => !choice.real && mustBeReal.has(choice.port))
     if (missing.length > 0) {

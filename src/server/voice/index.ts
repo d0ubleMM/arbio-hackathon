@@ -1,3 +1,4 @@
+import { guestOwnsCase } from '../../core/guest-access'
 import { createHash } from 'node:crypto'
 import { createReplyCache } from './reply-cache'
 import { takeSpeechBudget } from './speech-budget'
@@ -15,6 +16,7 @@ type VoiceDeps = Pick<HttpDeps,
 
 type Reply = { id: string; from: string; text: string }
 type ReplyDeps = Pick<HttpDeps, 'logger' | 'rateLimiter'> & {
+  directory?: Pick<HttpDeps['directory'],'getReservation'>
   engine: Pick<HttpDeps['engine'], 'world' | 'eventsOfCase'>
   tokens: Pick<HttpDeps['tokens'], 'verifyGuestToken'>
   config: Pick<HttpDeps['config'], 'gradium'>
@@ -39,7 +41,7 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
     const caseId = asId<CaseId>(c.req.param('caseId'))
     function currentReply(reservationId: ReservationId) {
       const cs = deps.engine.world().cases[caseId]
-      if (cs?.reservationId !== reservationId) return 404
+      if (!cs || cs.reservationId !== reservationId || (deps.directory ? !guestOwnsCase(cs,deps.directory.getReservation(reservationId)) : cs.guestId !== undefined)) return 404
       const view = getView(caseId)
       const call = callLifecycle(deps.engine.eventsOfCase(caseId))
       if (view.handedToMain || view.handledBy === 'team' || cs.status === 'handed_over' || call.phase !== 'assistant') return 409

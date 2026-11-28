@@ -1,3 +1,4 @@
+import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation } from '../../core/compensation-request'
 import type { Context, Hono } from 'hono'
 import type {
   Actor,
@@ -16,6 +17,7 @@ import type { z } from 'zod'
 import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
 import { COST, guestCaseGrant, guestGrant, limit, own, viewDeps } from './guards'
+import { guestOwnsCase } from '@core/guest-access'
 import { caseReleases } from '@core/visibility/guest-releases'
 import { grantRelease, registerGuestRelease } from './guest-release'
 import { serveMedia } from './media'
@@ -50,10 +52,16 @@ function guestCaseJson(c: Context<AppEnv>, deps: HttpDeps, caseId: CaseId): Resp
 }
 
 /** Appends the guest's events and answers with the guest's view of the case after the loop went quiet. */
-async function submitAndView(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, payloads: EventPayload[]): Promise<Response> {
+async function submitAndView(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, payloads: EventPayload[], when?: (world: WorldState) => boolean): Promise<Response> {
   const actor = guestActor(reservationId)
   const events: NewEvent[] = payloads.map((payload) => ({ actor, payload }))
-  await deps.engine.submit(events)
+  const token = c.req.param('token') ?? ''
+  const current = (world:WorldState) => deps.tokens.verifyGuestToken(token)?.reservationId === reservationId &&
+    guestOwnsCase(own(world.cases,caseId),deps.directory.getReservation(reservationId)) && (!when || when(world))
+  const written = await deps.engine.submit(events,current)
+  if (!guestOwnsCase(own(deps.engine.world().cases,caseId),deps.directory.getReservation(reservationId))) return fail(c,'not_found')
+  if (deps.tokens.verifyGuestToken(token)?.reservationId !== reservationId) return fail(c,'unauthorized')
+  if (written.length === 0) return conflict(c)
   return guestCaseJson(c, deps, caseId)
 }
 
@@ -84,7 +92,7 @@ const NOT_ASKED: AnswerOutcome = { ok: false, refusal: 'conflict' }
  */
 function findingOutcome(answer: FindingAnswer, caseState: CaseState, world: WorldState, deps: HttpDeps): AnswerOutcome {
   const media = caseState.media.find((item) => item.mediaId === answer.mediaId)
-  if (media === undefined || !deps.core.visibility.guestMayReadMedia(world, caseState.reservationId, answer.mediaId)) {
+  if (media === undefined || !deps.core.visibility.guestMayReadMedia(world, caseState.reservationId, answer.mediaId, deps.directory.getReservation(caseState.reservationId)?.guestId)) {
     return { ok: false, refusal: 'not_found' }
   }
   if (answer.index >= (media.analysis?.findings.length ?? 0)) return NOT_ASKED
@@ -122,7 +130,8 @@ function answerOutcome(answer: Answer, caseState: CaseState, world: WorldState, 
       if (caseState.humanOffer === undefined) return NOT_ASKED
       return accept({ type: 'human.offer_answered', caseId, accepted: answer.accepted })
     case 'compensation':
-      if (!caseState.compensation.some((item) => item.ruleId === answer.ruleId && item.status === 'offered')) return NOT_ASKED
+      if (!caseState.compensation.some(item => item.ruleId === answer.ruleId && item.status === 'offered' &&
+        (!answer.accepted || currentCompensationEntry(caseState, item)))) return NOT_ASKED
       return accept({ type: 'compensation.answered', caseId, ruleId: answer.ruleId, accepted: answer.accepted })
     case 'finding':
       return findingOutcome(answer, caseState, world, deps)
@@ -144,12 +153,19 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!grant.ok) return grant.response
     const body = await readJson(c, schema.guestOpenCase)
     if (!body.ok) return body.response
+    const token = c.req.param('token') ?? ''
+    const expectedGuestId = deps.directory.getReservation(grant.reservationId)?.guestId
+    if (!expectedGuestId || deps.tokens.verifyGuestToken(token)?.reservationId !== grant.reservationId) return fail(c,'unauthorized')
     const caseId = await deps.engine.openCase({
-      reservationId: grant.reservationId,
+      expectedGuestId, reservationId: grant.reservationId,
       channel: 'web',
       source: 'guest',
       ...(body.data.language === undefined ? {} : { language: body.data.language }),
+    }).catch(error => {
+      if (deps.tokens.verifyGuestToken(token)?.reservationId !== grant.reservationId || deps.directory.getReservation(grant.reservationId)?.guestId !== expectedGuestId) return undefined
+      throw error
     })
+    if (!caseId || deps.tokens.verifyGuestToken(token)?.reservationId !== grant.reservationId) return fail(c,'unauthorized')
     if (body.data.text === undefined) return guestCaseJson(c, deps, caseId)
     return submitAndView(c, deps, grant.reservationId, caseId, [
       { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text: body.data.text, via: 'chat', mediaIds: [] },
@@ -173,7 +189,7 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
       event: 'view',
       pingMs: ctx.options.pingMs,
       render: (world) => {
-        if (own(world.cases, caseId)?.reservationId !== reservationId) throw new Error('case gone')
+        if (!guestOwnsCase(own(world.cases, caseId),deps.directory.getReservation(reservationId))) throw new Error('case gone')
         return deps.core.visibility.guestCase(world, caseId, viewDeps(deps))
       },
       touches: (_batch, world) => {
@@ -183,7 +199,7 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
         return touched
       },
       // A link that stops being valid (stay over, link revoked) ends an open stream too.
-      stillAllowed: () => deps.tokens.verifyGuestToken(token)?.reservationId === reservationId,
+      stillAllowed: () => deps.tokens.verifyGuestToken(token)?.reservationId === reservationId && guestOwnsCase(own(deps.engine.world().cases,caseId),deps.directory.getReservation(reservationId)),
       slot: { slots: streams, key: reservationId },
     })
   })
@@ -205,7 +221,13 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!body.ok) return body.response
     const outcome = answerOutcome(body.data, grant.caseState, deps.engine.world(), deps)
     if (!outcome.ok) return outcome.refusal === 'not_found' ? fail(c, 'not_found') : conflict(c)
-    return submitAndView(c, deps, grant.reservationId, grant.caseId, [outcome.payload])
+    const answer = body.data
+    // A withdrawal or a second acceptance can arrive while another command holds the engine.
+    const when = answer.kind === 'compensation' ? (world: WorldState) => {
+      const current = world.cases[grant.caseId]
+      return current !== undefined && answerOutcome(answer, current, world, deps).ok
+    } : undefined
+    return submitAndView(c, deps, grant.reservationId, grant.caseId, [outcome.payload], when)
   })
 
   on(app, 'guestPlanConfirm', async (c) => {
@@ -217,6 +239,8 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     const askIds = new Set(plan?.asks.map((ask) => ask.id) ?? [])
     const current = plan !== undefined && plan.planId === body.data.planId && plan.version === body.data.version && plan.status === 'proposed'
     if (!current || !Object.keys(body.data.answers).every((key) => askIds.has(key))) return conflict(c)
+    const playbook = grant.caseState.playbookId ? deps.playbooks.byId[grant.caseState.playbookId] : undefined
+    if (plan.steps.length && !guestPlanSteps(grant.caseState, playbook).length) return conflict(c)
     return submitAndView(c, deps, grant.reservationId, grant.caseId, [
       { type: 'plan.confirmed', caseId: grant.caseId, planId: body.data.planId, version: body.data.version, answers: body.data.answers },
     ])
@@ -252,6 +276,7 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     const body = await readJson(c, schema.guestVerificationStart)
     if (!body.ok) return body.response
     const { purpose } = body.data
+    if (purpose === 'accept_compensation' && !guestRequestedCompensation(grant.caseState)) return conflict(c)
     // A code is sent only where the case asks for one: a check for this purpose that is open, or that failed and
     // may be tried again. A link holder cannot start checks nobody asked for (each one is an event in the log
     // and a message to the phone on the booking).
@@ -271,6 +296,7 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     if (!grant.ok) return grant.response
     const body = await readJson(c, schema.guestVerificationCheck)
     if (!body.ok) return body.response
+    if (body.data.purpose === 'accept_compensation' && !guestRequestedCompensation(grant.caseState)) return conflict(c)
     const result = await deps.engine.checkVerification({ caseId: grant.caseId, purpose: body.data.purpose, code: body.data.code })
     if (result.ok && body.data.purpose === 'reveal_access_secret') await grantRelease(c, deps, grant)
     return c.json<OkResponse>(result.reason === undefined ? { ok: result.ok } : { ok: result.ok, reason: result.reason })
@@ -359,7 +385,7 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
       }, world => {
         const current = own(world.cases, grant.caseId)
         return deps.tokens.verifyGuestToken(c.req.param('token') ?? '')?.reservationId === grant.reservationId &&
-          current?.reservationId === grant.reservationId && current.status !== 'resolved' &&
+          !!current && guestOwnsCase(current,deps.directory.getReservation(grant.reservationId)) && current.status !== 'resolved' &&
           current.resolution.reopenCount === grant.caseState.resolution.reopenCount
       })
       if (!result.ok && result.reason === 'processing_busy') return rateLimited(c, 5)
@@ -373,10 +399,12 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
     const grant = guestGrant(c, deps, COST.read)
     if (!grant.ok) return grant.response
     const mediaId = schema.parseId(schema.ids.media, c.req.param('mediaId'))
-    if (mediaId === undefined || !deps.core.visibility.guestMayReadMedia(deps.engine.world(), grant.reservationId, mediaId)) {
+    const booking = deps.directory.getReservation(grant.reservationId)
+    if (!booking || mediaId === undefined || !deps.core.visibility.guestMayReadMedia(deps.engine.world(), grant.reservationId, mediaId,booking.guestId)) {
       return fail(c, 'not_found')
     }
-    return serveMedia(c, deps.media, mediaId)
+    const response = await serveMedia(c, deps.media, mediaId)
+    return deps.tokens.verifyGuestToken(c.req.param('token') ?? '')?.reservationId === grant.reservationId ? response : fail(c,'unauthorized')
   })
 }
 

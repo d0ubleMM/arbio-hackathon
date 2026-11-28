@@ -2,6 +2,7 @@ import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLOutputValue } from 'node:sqlite'
+import { asId, type GuestId } from '@core/contracts'
 import type { EventEnvelope, EventStore, IdGenerator, IsoTime, NewEvent } from '@core/contracts'
 import { decodeRow, duplicateEventId, encodeBatch, normaliseRange, toRows } from './event-codec'
 import type { EventRow } from './event-codec'
@@ -39,6 +40,7 @@ const SETUP = `
     payload TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS events_type ON events (type);
+  CREATE TABLE IF NOT EXISTS legacy_case_guests (open_event TEXT PRIMARY KEY, guest TEXT NOT NULL) WITHOUT ROWID;
 `
 
 function openDatabase(path: string): DatabaseSync {
@@ -120,6 +122,8 @@ export function createSqliteEventStore(options: { path: string; ids: IdGenerator
   const selectLast = db.prepare('SELECT COALESCE(MAX(seq), 0) AS last FROM events')
   const selectById = db.prepare('SELECT 1 AS found FROM events WHERE id = ?')
   const deleteAll = db.prepare('DELETE FROM events')
+  const caseGuest = db.prepare('SELECT guest FROM legacy_case_guests WHERE open_event=?')
+  const pinGuest = db.prepare('INSERT OR IGNORE INTO legacy_case_guests(open_event,guest) VALUES(?,?)')
 
   function readLastSeq(): number {
     const last = selectLast.get()?.last
@@ -134,6 +138,14 @@ export function createSqliteEventStore(options: { path: string; ids: IdGenerator
   }
 
   return {
+    legacyCaseGuest(openEvent, evidence) {
+      const existing = caseGuest.get(openEvent)?.guest
+      // Empty permanently marks an unproved owner. A later export cannot assign its current guest to old personal data.
+      if (typeof existing === 'string') return existing ? asId<GuestId>(existing) : undefined
+      pinGuest.run(openEvent,evidence ?? '')
+      const stored = caseGuest.get(openEvent)?.guest
+      return typeof stored === 'string' && stored ? asId<GuestId>(stored) : undefined
+    },
     async append(events: NewEvent[], at: IsoTime): Promise<EventEnvelope[]> {
       const pending = encodeBatch(events, at)
       if (pending.length === 0) return []
@@ -152,7 +164,7 @@ export function createSqliteEventStore(options: { path: string; ids: IdGenerator
 
     async clear(): Promise<void> {
       // seq is always the highest stored seq plus one, so an empty table starts again at 1.
-      inTransaction(db, () => deleteAll.run())
+      inTransaction(db, () => { deleteAll.run(); db.exec('DELETE FROM legacy_case_guests') })
       // The log holds what guests wrote. secure_delete has overwritten the freed pages; emptying the
       // write-ahead log as well means that a reset leaves none of it in any of the files.
       emptyWriteAheadLog(db)

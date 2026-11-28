@@ -11,7 +11,7 @@ const render = (hasOtherJobs: boolean, listing?: RepairListing) =>
 it('shows an assigned repair when the other ticket system has no jobs', () => {
   const view = render(false, {available:true, jobs:[job]})
   expect(view).toContain('Wasserhahn prüfen')
-  expect(view).toContain('Reparaturvideo und Bericht öffnen')
+  expect(view).toContain('Auftrag öffnen')
   expect(view).not.toContain(empty)
 })
 

@@ -13,6 +13,7 @@ import { classifyGuestTurn, interpretStaffSteps, type CallTaskKind } from './int
 import { projectCallFollowUpFromEngine, type CallConversationEvent, type CallWorkBinding } from './tasks'
 
 type Dependencies = {
+  turnNamespace?: (caseId:CaseId)=>string
   ticketActor?: Actor
   engine: Pick<Engine, 'world' | 'submit' | 'eventsOfCase'>
   directory: DeskDirectory
@@ -195,7 +196,7 @@ export function createVoiceHandover(deps: Dependencies) {
         ? buildLiveCopilot(c, ledger, deps.directory, redact, phase, { world, eventsOfCase: id => engine.eventsOfCase(id) }, isoTime(clock.now())) : { situation: [], sources: [], listening: false } }
   }
 
-  return { view,
+  return { view, followUpEvents:actions,
     lookup(id: CaseId, staffId: StaffId, expected: string, group: RecordGroup) {
       const {c, owner, phase, callId, redact} = current(id)
       if (phase !== 'staff' || !owner || owner !== staffId || callId !== expected) throw new CallConflict()
@@ -245,7 +246,7 @@ export function createVoiceHandover(deps: Dependencies) {
         c.playbookId === 'wifi' && reportsWifiFault(text)
       if (c.status === 'resolved' && !wifiRecurrence) throw new CallConflict()
       if (!text.trim()) throw new CallConflict()
-      const messageId = asId<MessageId>('call-' + digest([id, staffId ?? 'guest', input.key].join('/')))
+      const messageId = asId<MessageId>((deps.turnNamespace?.(id) ?? 'call-') + digest([id, staffId ?? 'guest', input.key].join('/')))
       if (ledger.some(e => 'messageId' in e.payload && e.payload.messageId === messageId)) return
       if (input.questionId) {
         if (!staffId || (callId && (owner !== staffId || input.callId !== callId))) throw new CallConflict()

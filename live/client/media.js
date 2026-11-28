@@ -80,6 +80,73 @@ function canvasJpeg(canvas, quality) {
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/jpeg', quality))
 }
 
+// Autoexposure shifts most pixels in the same direction. A lit indicator affects only a few pixels.
+function medianBrightnessChange(before, after) {
+  const brightness = new Uint32Array(511)
+  for (let i = 0; i < after.length; i += 4) {
+    const red = after[i] - before[i]
+    const green = after[i + 1] - before[i + 1]
+    const blue = after[i + 2] - before[i + 2]
+    const delta = (red + 2 * green + blue) / 4
+    brightness[255 + Math.round(delta)]++
+  }
+  let cumulative = 0
+  for (let bin = 0; bin < brightness.length; bin++) {
+    cumulative += brightness[bin]
+    if (cumulative >= after.length / 8) return bin - 255
+  }
+  return 0
+}
+
+// Neighbouring pixels that get redder together belong to one physical change. One hot sensor pixel
+// is excluded. The same rule catches a small digit changing brightness on a grey display.
+function strongestDirection(red, green, blue) {
+  const strongest = Math.max(Math.abs(red), Math.abs(green), Math.abs(blue))
+  if (strongest === Math.abs(red)) return red > 0 ? 1 : 2
+  if (strongest === Math.abs(green)) return green > 0 ? 3 : 4
+  return blue > 0 ? 5 : 6
+}
+
+export function cameraChange(before, after, width) {
+  if (!before || before.length !== after.length) return { changed: true }
+  const count = after.length / 4
+  const height = count / width
+  const median = medianBrightnessChange(before, after)
+  let changed = 0
+  let left = width, right = -1, top = height, bottom = -1
+  const directions = new Uint8Array(count)
+  for (let p = 0; p < count; p++) {
+    const i = p * 4
+    const red = after[i] - before[i] - median
+    const green = after[i + 1] - before[i + 1] - median
+    const blue = after[i + 2] - before[i + 2] - median
+    const energy = Math.abs(red) + Math.abs(green) + Math.abs(blue)
+    if (energy < 65) continue
+    changed++
+    if (energy < 120) continue
+    const direction = strongestDirection(red, green, blue)
+    directions[p] = direction
+    const x = p % width
+    const y = Math.floor(p / width)
+    const beside = x > 0 && directions[p - 1] === direction
+    const above = y > 0 && directions[p - width] === direction
+    if ((beside && above) || (beside && x > 1 && directions[p - 2] === direction) || (above && y > 1 && directions[p - 2 * width] === direction)) {
+      left = Math.min(left, Math.max(0, x - 2))
+      right = Math.max(right, x)
+      top = Math.min(top, Math.max(0, y - 2))
+      bottom = Math.max(bottom, y)
+    }
+  }
+  if (changed >= count * 0.075) return { changed: true }
+  if (right < 0) return { changed: false }
+  // Include the indicator's bezel and nearby label so vision can identify the component in context.
+  const x = Math.max(0, (left - 3) / width)
+  const y = Math.max(0, (top - 3) / height)
+  const w = Math.min(1, (right + 4) / width) - x
+  const h = Math.min(1, (bottom + 4) / height) - y
+  return w * h <= 0.25 ? { changed: true, box: { x, y, w, h } } : { changed: true }
+}
+
 /**
  * Camera with a low-rate JPEG frame stream (for the brain) and a ring buffer of recent frames so a
  * highlight can be drawn on exactly the frame the assistant looked at (freeze-frame highlight).
@@ -93,6 +160,14 @@ export class Camera {
     this.ring = [] // { ts, url }
     this.small = document.createElement('canvas')
     this.markCanvas = document.createElement('canvas')
+    this.detail = document.createElement('canvas')
+    this.sample = document.createElement('canvas')
+    this.sample.width = 96
+    this.sample.height = 72
+    this.sampleContext = this.sample.getContext('2d', { willReadFrequently: true })
+    this.previousScene = null
+    this.lastFrameAt = 0
+    this.sending = false
     this.torchOn = false
   }
   get on() {
@@ -121,7 +196,7 @@ export class Camera {
     })
     this.video.srcObject = this.stream
     await this.video.play().catch(() => {})
-    this.timer = setInterval(() => void this.sendFrame(), 1000)
+    this.timer = setInterval(() => void this.sendFrame(), 350)
   }
   stop() {
     clearInterval(this.timer)
@@ -129,6 +204,8 @@ export class Camera {
     this.stream?.getTracks().forEach((t) => t.stop())
     this.stream = null
     this.torchOn = false
+    this.previousScene = null
+    this.lastFrameAt = 0
     this.video.srcObject = null
     for (const f of this.ring) URL.revokeObjectURL(f.url)
     this.ring = []
@@ -140,19 +217,46 @@ export class Camera {
   }
   async sendFrame() {
     const v = this.video
-    if (!v.videoWidth || !this.usable) return
+    if (!v.videoWidth || !this.usable || this.sending || !this.sampleContext) return
+    const source = this.stream
+    this.sending = true
+    try {
+      this.sampleContext.drawImage(v, 0, 0, this.sample.width, this.sample.height)
+      const sample = this.sampleContext.getImageData(0, 0, this.sample.width, this.sample.height).data
+      const change = cameraChange(this.previousScene, sample, this.sample.width)
+      if (!change.changed && Date.now() - this.lastFrameAt < 1200) return
+      if (change.changed) this.previousScene = sample
+      await this.sendImage(source, change)
+    } finally { this.sending = false }
+  }
+  async sendImage(source, change) {
+    const v = this.video
     const scale = Math.min(1, 640 / v.videoWidth)
     const w = Math.round(v.videoWidth * scale)
     const h = Math.round(v.videoHeight * scale)
     this.small.width = w
     this.small.height = h
     this.small.getContext('2d').drawImage(v, 0, 0, w, h)
+    let detail
+    if (change.box) {
+      const box = change.box
+      const cropWidth = box.w * w
+      const cropHeight = box.h * h
+      const detailScale = 192 / Math.max(cropWidth, cropHeight)
+      this.detail.width = Math.max(1, Math.round(cropWidth * detailScale))
+      this.detail.height = Math.max(1, Math.round(cropHeight * detailScale))
+      this.detail.getContext('2d').drawImage(this.small, box.x * w, box.y * h, cropWidth, cropHeight, 0, 0, this.detail.width, this.detail.height)
+      detail = { box, jpegBase64: this.detail.toDataURL('image/jpeg', 0.8).split(',')[1] }
+    }
     const blob = await canvasJpeg(this.small, 0.6)
-    if (!blob || !this.stream) return
+    if (!blob || this.stream !== source || !this.usable) return
+    const jpegBase64 = await blobToBase64(blob)
+    if (this.stream !== source || !this.usable) return
     const ts = Date.now()
+    this.lastFrameAt = ts
     this.ring.push({ ts, url: URL.createObjectURL(blob) })
     while (this.ring.length > 12) URL.revokeObjectURL(this.ring.shift().url)
-    this.onFrame({ ts, width: w, height: h, jpegBase64: await blobToBase64(blob) })
+    this.onFrame({ ts, width: w, height: h, jpegBase64, sceneChanged: change.changed, ...(detail ? { detail } : {}) })
   }
   /**
    * Captures a 640px frame right when the guest points or circles, stores a clean copy in the ring buffer for

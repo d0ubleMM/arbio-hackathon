@@ -553,11 +553,11 @@ describe('compensation', () => {
   it('keeps money that was decided or offered without a recorded proposal', () => {
     const decided = after(worldOf(opened()), { type: 'compensation.decided', caseId: C1, ruleId: COMP, approved: true, amount: eur(2500), by: 'policy' })
     expect(decided.cases[C1].compensation).toStrictEqual([
-      { ruleId: COMP, kind: 'refund', requested: eur(2500), amount: eur(2500), status: 'approved', decidedBy: 'policy', at: time(2) },
+      { ruleId: COMP, kind: 'refund', requestReference: null, requested: eur(2500), amount: eur(2500), status: 'approved', decidedBy: 'policy', at: time(2) },
     ])
 
     const offered = after(worldOf(opened()), { type: 'compensation.offered', caseId: C1, ruleId: COMP, amount: eur(2500) })
-    expect(offered.cases[C1].compensation).toStrictEqual([{ ruleId: COMP, kind: 'refund', requested: eur(2500), amount: eur(2500), status: 'offered', at: time(2) }])
+    expect(offered.cases[C1].compensation).toStrictEqual([{ ruleId: COMP, kind: 'refund', requestReference: null, requested: eur(2500), amount: eur(2500), status: 'offered', at: time(2) }])
   })
 
   it('an answer about a rule nobody proposed creates nothing', () => {
@@ -575,8 +575,8 @@ describe('compensation', () => {
     ).cases[C1]
 
     expect(c.compensation).toStrictEqual([
-      { ruleId: COMP, kind: 'discount', requested: eur(6000), status: 'proposed', at: time(5) },
-      { ruleId: 'comp_other', kind: 'voucher', requested: eur(1000), status: 'proposed', at: time(3) },
+      { ruleId: COMP, kind: 'discount', requestReference: null, requested: eur(6000), status: 'proposed', at: time(5) },
+      { ruleId: 'comp_other', kind: 'voucher', requestReference: null, requested: eur(1000), status: 'proposed', at: time(3) },
     ])
   })
 

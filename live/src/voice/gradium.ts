@@ -157,13 +157,48 @@ export function createGradiumVoiceIn(cfg: GradiumConfig, log: Logger): VoiceIn {
 
 export function createGradiumVoiceOut(cfg: GradiumConfig, log: Logger): VoiceOut {
   const sampleRate = 24000
+  type Options = { language: string; sampleRate?: number }
+  function voiceFor(opts: Options) {
+    return cfg.voiceId || DEFAULT_VOICE[opts.language.slice(0, 2)] || DEFAULT_VOICE.de!
+  }
+  function open(opts: Options) {
+    const ws = new WebSocket(cfg.ttsUrl, { headers: { 'x-api-key': cfg.apiKey } })
+    const ready = new Promise<void>((resolve, reject) => {
+      function onSetup(data: WebSocket.RawData) {
+        let msg
+        try { msg = JSON.parse(data.toString()) } catch { return }
+        if (msg.type === 'ready') { ws.off('message', onSetup); resolve() }
+        if (msg.type === 'error') reject(new ProviderError('gradium tts setup rejected'))
+      }
+      ws.on('open', () => ws.send(JSON.stringify({ type: 'setup', model_name: cfg.ttsModel, voice_id: voiceFor(opts), output_format: `pcm_${opts.sampleRate ?? sampleRate}` })))
+      ws.on('message', onSetup)
+      ws.on('error', () => reject(new ProviderError('gradium tts connection failed')))
+      ws.on('close', () => reject(new ProviderError('gradium tts connection closed')))
+    })
+    void ready.catch(() => {}) // A prepared socket can expire before anybody needs a sentence.
+    return { ws, ready }
+  }
+  // Each socket can serve exactly one utterance. Only empty sockets can be shared by voice and sample rate.
+  const idle = new Map<string, ReturnType<typeof open> & { timer: ReturnType<typeof setTimeout> }>()
+  const key = (opts: Options) => `${voiceFor(opts)}:${opts.sampleRate ?? sampleRate}`
   return {
     name: 'gradium',
     sampleRate,
     // output_format pcm_16000 (media room) and pcm_24000 (device), per the TTS reference
     supportedRates: [16000, 24000],
-    speak(text, { language, sampleRate: rate }, onAudio): VoiceOutStream {
-      const voiceId = cfg.voiceId || DEFAULT_VOICE[language.slice(0, 2)] || DEFAULT_VOICE.de!
+    prepare(opts) {
+      const k = key(opts)
+      if (idle.has(k) || idle.size >= 4) return
+      const connection = open(opts)
+      const timer = setTimeout(() => connection.ws.terminate(), 8_000)
+      timer.unref?.()
+      idle.set(k, { ...connection, timer })
+      connection.ws.once('close', () => {
+        if (idle.get(k)?.ws === connection.ws) idle.delete(k)
+        clearTimeout(timer)
+      })
+    },
+    speak(text, opts, onAudio): VoiceOutStream {
       let settled = false
       let cancelled = false
       let resolve!: () => void
@@ -174,7 +209,11 @@ export function createGradiumVoiceOut(cfg: GradiumConfig, log: Logger): VoiceOut
       })
       const t0 = Date.now()
       let firstAudio = 0
-      const ws = new WebSocket(cfg.ttsUrl, { headers: { 'x-api-key': cfg.apiKey } })
+      const k = key(opts)
+      const prepared = idle.get(k)
+      if (prepared) { clearTimeout(prepared.timer); idle.delete(k) }
+      const connection = prepared && prepared.ws.readyState < WebSocket.CLOSING ? prepared : open(opts)
+      const { ws } = connection
       const settle = (err?: Error) => {
         if (settled) return
         settled = true
@@ -188,9 +227,11 @@ export function createGradiumVoiceOut(cfg: GradiumConfig, log: Logger): VoiceOut
         else resolve()
       }
       const guard = setTimeout(() => settle(new ProviderError('gradium tts timeout')), 30_000)
-      ws.on('open', () => {
-        ws.send(JSON.stringify({ type: 'setup', model_name: cfg.ttsModel, voice_id: voiceId, output_format: `pcm_${rate ?? sampleRate}` }))
-      })
+      void connection.ready.then(() => {
+        if (settled || ws.readyState !== WebSocket.OPEN) return
+        ws.send(JSON.stringify({ type: 'text', text }))
+        ws.send(JSON.stringify({ type: 'end_of_stream' }))
+      }).catch(error => settle(error))
       ws.on('message', (data) => {
         let m: any
         try {
@@ -200,10 +241,6 @@ export function createGradiumVoiceOut(cfg: GradiumConfig, log: Logger): VoiceOut
         }
         if (cancelled) return
         switch (m.type) {
-          case 'ready':
-            ws.send(JSON.stringify({ type: 'text', text }))
-            ws.send(JSON.stringify({ type: 'end_of_stream' }))
-            break
           case 'audio': {
             if (typeof m.audio !== 'string') break
             const buf = Buffer.from(m.audio, 'base64')
@@ -231,6 +268,13 @@ export function createGradiumVoiceOut(cfg: GradiumConfig, log: Logger): VoiceOut
           settle()
         },
       }
+    },
+    close() {
+      for (const { ws, timer } of idle.values()) {
+        clearTimeout(timer)
+        ws.terminate()
+      }
+      idle.clear()
     },
   }
 }

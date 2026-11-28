@@ -1,3 +1,4 @@
+import { guestRequestedCompensation, isCompensationWork } from '../compensation-request'
 import { failedWifiCheck, WIFI_CHECK } from '../wifi'
 import type { CaseState, CoreDeps, DueRule, FactSet, FactValue, IsoTime, Playbook, Scope, WorkRule, WorldState } from '@core/contracts'
 import { isoTime } from '@core/contracts'
@@ -81,7 +82,8 @@ export function desiredForCase(world: WorldState, stored: CaseState, deps: CoreD
       equipment: [], evidence: [], blockOnMissingEquipment: false,
     } })
   }
-  return [...rules.values()].map(({ rule, create }) => {
+  const requested = guestRequestedCompensation(c)
+  return [...rules.values()].filter(({ rule }) => requested || !isCompensationWork(rule)).map(({ rule, create }) => {
     const scope = scopeFor(rule.scopeLevel, c)
     return { case: c, playbook, rule, scope, key: dedupeKey({ workRuleId: rule.id, category: playbook.category, scope }), create }
   })

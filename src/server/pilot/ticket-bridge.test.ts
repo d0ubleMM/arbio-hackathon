@@ -68,7 +68,7 @@ describe('external ticket bridge', () => {
     const noElectrician = await getJob(vienna, 'Electrical check.', 'electrical')
     const unknown = await getJob(berlin, 'Please send help.')
     const unapproved = await add(store, 'none', {building:berlin,unit:'fixture-unit',text:'Der Wasserhahn tropft.'})
-    const bridge = createPilotTicketBridge({store, directory:roster})
+    const bridge = createPilotTicketBridge({mode:'simulated',store, directory:roster})
     await bridge.sync()
     const get = (job: typeof local) => store.engine.world().tickets[job.ticketId]
     expect(roster.getContractor(get(local).contractorId!)?.name).toBe('Haustechnik Kowalczyk')
@@ -88,8 +88,8 @@ describe('external ticket bridge', () => {
     const evidence = {building,unit:'fixture-unit',text:'Der Wasserhahn tropft.'}
     const store = database()
     const legacy = await add(store, 'staff', evidence)
-    await createPilotTicketBridge({store,directory}).sync()
-    await createPilotTicketBridge({store,directory:roster}).sync()
+    await createPilotTicketBridge({mode:'simulated',store,directory}).sync()
+    await createPilotTicketBridge({mode:'simulated',store,directory:roster}).sync()
     expect(store.engine.world().tickets[legacy.ticketId].contractorId).toBe('pilot-simulated-queue-maintenance')
     const real = await add(store, 'staff', evidence)
     const connector = {name:'test',create:vi.fn(async () => ({externalId:'REAL-1'})),update:vi.fn(),close:vi.fn()}
@@ -107,7 +107,7 @@ describe('external ticket bridge', () => {
     const db = join(dir, 'pilot.sqlite')
     let s = database(db, () => now)
     const { ticketId, caseId, reservationId } = await add(s)
-    const b = createPilotTicketBridge({ store: s, directory })
+    const b = createPilotTicketBridge({mode:'simulated', store: s, directory })
     await Promise.all([b.sync(), b.sync()])
     const scheduled = s.engine.world().tickets[ticketId]
     expect(scheduled).toMatchObject({ status: 'scheduled', window: { from: '2026-11-28T12:20:00.000Z' } })
@@ -116,7 +116,7 @@ describe('external ticket bridge', () => {
     expect(s.engine.world().cases[caseId].transcript.at(-1)?.text).toContain('about 20 min')
     s.close()
     s = database(db, () => now)
-    const restored = createPilotTicketBridge({ store: s, directory })
+    const restored = createPilotTicketBridge({mode:'simulated', store: s, directory })
     now.setUTCMinutes(19, 59, 999)
     await restored.sync()
     expect(s.engine.world().tickets[ticketId].status).toBe('scheduled')
@@ -249,7 +249,7 @@ describe('external ticket bridge', () => {
     const s = database()
     const { ticketId } = await add(s, 'staff')
     const connector = { name: 'unused', create: vi.fn(), update: vi.fn(), close: vi.fn() }
-    const b = createPilotTicketBridge({ store: s, directory, connector })
+    const b = createPilotTicketBridge({mode:'simulated', store: s, directory, connector })
     await b.sync()
     expect(s.engine.world().tickets[ticketId].status).toBe('scheduled')
     expect(connector.create).not.toHaveBeenCalled()

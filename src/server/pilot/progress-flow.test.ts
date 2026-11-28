@@ -31,7 +31,7 @@ it('hands an internal call back to the agent, posts timed and immediate updates,
     close: vi.fn(async () => {}),
   }
   try {
-    const pilot = createPilotApp({
+    const pilot = createPilotApp({simulateJobs:true,
       origin, store, mediaDir: join(dir, 'media'), passcode: 'local-test-operator',
       external: { connector, webhookToken },
     })

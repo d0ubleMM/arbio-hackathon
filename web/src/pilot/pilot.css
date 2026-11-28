@@ -1089,3 +1089,14 @@ a.pl-button:hover,
   color: #604932;
   font-size: 14px;
 }
+
+.pl-field-job { display: grid; gap: .65rem; margin: .8rem 0; }
+.pl-field-job p { margin: 0; }
+.pl-field-job form { display: grid; gap: .55rem; padding: .45rem 0; }
+.pl-field-job :is(label, select, input, textarea) { display: block; width: 100%; min-width: 0; }
+.pl-field-job :is(select, input, textarea) { margin-top: .25rem; font: inherit; padding: .5rem; }
+.pl-field-job summary { cursor: pointer; font-weight: 600; }
+.pl-field-job button { justify-self: start; }
+
+.pl-field-job label.pl-team-confirm { display: flex; align-items: start; gap: .55rem; }
+.pl-team-confirm input[type=checkbox] { width: 1rem; flex: none; margin: .2rem 0 0; }

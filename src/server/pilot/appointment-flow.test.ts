@@ -61,7 +61,7 @@ it.each([
   const webhookToken = 'test-partner-secret-for-webhooks'
   const partner = { authorization: 'Bearer ' + webhookToken }
   try {
-    const pilot = createPilotApp({ origin, store, mediaDir: join(dir, 'media'), passcode:'local-test-operator',
+    const pilot = createPilotApp({simulateJobs:true, origin, store, mediaDir: join(dir, 'media'), passcode:'local-test-operator',
       external:{connector,webhookToken}, verifyProvider:{mode:'vonage', verification, recipient:()=>samplePhone} })
     const get = (path: string, headers: Record<string,string> = {}) => pilot.app.request(origin + path, {headers})
     const post = (path: string, body: unknown, headers: Record<string,string> = {}) => pilot.app.request(origin + path, {

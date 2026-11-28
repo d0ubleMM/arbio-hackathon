@@ -230,9 +230,10 @@ it('acknowledges historical imports during a main-store outage and scopes retrie
   const dir=mkdtempSync(join(tmpdir(),'meeting-ack-')),store=openPilotStore(':memory:')
   const secret='local-scoped-meeting-credential', origin='http://127.0.0.1:8801'
   try {
+    const existing=await queuedJob(store,'maintenance','normal')
     const guard=vi.fn(()=>{throw Error('main unavailable')})
     const {app,workload}=createPilotApp({origin,store,mediaDir:dir,passcode:'operator-test-code',meetingImportToken:secret,mainOwnsReservation:guard})
-    const existing=await queuedJob(store,'maintenance','normal'), before=store.engine.world().seq
+    const before=store.engine.world().seq
     const refresh=vi.spyOn(workload,'refresh').mockRejectedValue(Error('worker not available'))
     const body={kind:'meeting',requestId:randomUUID(),meetingId:'team-standup',startedAt:store.clock.now().toISOString(),
       participants:[{team:'local_ops'}],actions:[{taskKind:'follow_up',team:'local_ops'}]}

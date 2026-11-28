@@ -1,3 +1,5 @@
+import { chosenOption } from '../call-out-choice'
+export { chosenOption } from '../call-out-choice'
 import type {
   CaseId,
   Contractor,
@@ -6,7 +8,6 @@ import type {
   Money,
   NewEvent,
   PolicyVerdict,
-  QuestionAnswered,
   QuestionAsked,
   QuestionState,
   QuestionSubject,
@@ -60,7 +61,9 @@ function ask(ticket: TicketState, deps: CoreDeps, fields: Omit<QuestionAsked, 't
   }
 }
 
-function bundle(deps: CoreDeps, ticket: TicketState, kind: QuestionAsked['kind'], topic: string): string {
+type BundleDeps = { knowledge: Pick<CoreDeps['knowledge'], 'bundleKey'> }
+
+function bundle(deps: BundleDeps, ticket: TicketState, kind: QuestionAsked['kind'], topic: string): string {
   return deps.knowledge.bundleKey({ kind, topic: `${topic}:${ticket.id}`, scope: knowledgeScopeOf(ticket.scope) })
 }
 
@@ -90,39 +93,9 @@ export function callOutQuestions(world: WorldState, ticket: TicketState, deps: C
 }
 
 /** Whether a contractor_cost question asked about an after-hours call-out (and not about a craftsman's estimate). */
-export function isCallOutQuestion(question: QuestionState, ticket: TicketState, deps: CoreDeps): boolean {
+export function isCallOutQuestion(question: QuestionState, ticket: TicketState, deps: BundleDeps): boolean {
   const base = bundle(deps, ticket, 'approval', 'contractor_cost_after_hours')
   return question.bundleKey === base || question.bundleKey.startsWith(`${base}${LEGACY_CONTRACTOR_SUFFIX}`)
-}
-
-/** What a staff member answered: the fields of question.answered that say which option was meant. */
-export type AnswerWords = Pick<QuestionAnswered, 'value' | 'understoodAs' | 'answerText' | 'decision'>
-
-const NEXT_SLOT_WORDS = ['next working slot', 'normal rate', 'regular rate', 'next slot', 'monday', 'montag', 'regulär', 'normalen tarif', 'nächsten werktag', 'nächster regulärer termin']
-const NOW_WORDS = /\b(now|right away|immediately|today|tonight|surcharge|call-out fee)\b|sofort|jetzt|heute|zuschlag|anfahrtspauschale/
-
-/**
- * Which option of the after-hours question an answer picked: 'now' (the call-out with its fee) or 'next' (the
- * next working slot at the normal rate). The option the staff member tapped (value) or restated word for word
- * counts first. Free words count only for an approval: they pick the next slot only when they name it without
- * also naming "now" ("now, do not wait until Monday" is the surcharge). A plain approval ("ja") accepts the
- * question's own proposal. Otherwise a rejection picks nothing. Read from the stored answer as well, so that a rebuilt
- * world authorizes exactly what the answer authorized.
- */
-export function chosenOption(question: QuestionState, answer: AnswerWords): 'now' | 'next' | undefined {
-  const [nowLabel, nextLabel] = (question.options ?? []).map((o) => o.trim().toLowerCase())
-  const said = [answer.value, answer.understoodAs, answer.answerText].filter((s): s is string => typeof s === 'string').map((s) => s.trim().toLowerCase())
-  const hasNext = question.options !== undefined && question.options.length === 2 && nextLabel !== undefined && !nextLabel.startsWith('reject') && nextLabel !== 'ablehnen'
-  // Naming the next slot word for word picks it, also as "no" to the fee ("reject the fee, Monday is fine").
-  if (hasNext && said.includes(nextLabel)) return 'next'
-  if (answer.decision === 'reject') return undefined
-  if (nowLabel !== undefined && said.includes(nowLabel)) return 'now'
-  if (answer.decision !== 'approve') return undefined
-  if (!hasNext) return 'now'
-  const text = said.join(' ')
-  if (NOW_WORDS.test(text)) return 'now'
-  if (NEXT_SLOT_WORDS.some((word) => text.includes(word))) return 'next'
-  return question.proposal?.answer.trim().toLowerCase() === nextLabel ? 'next' : 'now'
 }
 
 /** Only the answer that chose "now" authorizes the call-out fee; "next" authorizes the regular slot and nothing else. */

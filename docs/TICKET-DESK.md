@@ -1,0 +1,56 @@
+# Arbio ticket desk
+
+Guests start a conversation in WhatsApp. An inbound report creates a case and a reservation-level service ticket in the same event store used by the desk and the crew. Later messages and attachments use the open case for that booking. Rules can create more specific cleaning, maintenance or local operations work with reservation, apartment or building scope.
+
+## Run locally
+
+Use Node.js 24 or later. The checkout includes a fictional apartment and reservation pack. To use another pack in the supported format, set `ARBIO_PACK_DIR`.
+
+```sh
+npm ci
+npm --prefix live ci
+npm --prefix sim ci
+npm run build:web
+npm run tickets
+```
+
+Open `/staff/tickets` on the address printed at startup. The default local service listens on port 8827 and the additional field service listens on 8828. Staff can open the case from a ticket, take over the conversation, route work to a team, set priority, add a note and track changes. In `/staff/crew` an operator can issue a scoped crew invitation. The crew accepts its work, reports a visit window and records the outcome. Guest-facing visits and status updates appear on the original conversation. A guest confirmation can close completed reservation work. Apartment and building work can continue beyond one stay.
+
+Secrets and SQLite files for this mode live under `var/ticket-desk/` by default. The generated staff passcode is in `staff-passcode` inside that directory. Preserve the directory and the application secret across restarts. Set `PUBLIC_BASE_URL` to the service's public HTTPS origin for phone testing. The proxy must support WebSockets. A temporary tunnel works while its process and host remain online. A stable deployment needs a persistent HTTPS origin, data volume and backups.
+
+## Connect WhatsApp
+
+Set `ARBIO_WHATSAPP=1` and `VONAGE_WHATSAPP_NUMBER` to the sender associated with the account. Use international digits. Production uses the Vonage application ID, private key and signature secret. The provider signs the raw callback body. Configure these URLs on the messaging application.
+
+```
+POST /webhooks/whatsapp/inbound
+POST /webhooks/whatsapp/status
+```
+
+For the Vonage sandbox set `VONAGE_WHATSAPP_SANDBOX=1`. The sandbox supports the account API key and API secret. Copy the sandbox's own sender and join phrase from the Vonage dashboard. Send that phrase from the handset once. When sandbox callbacks are unsigned, use the above paths with the private callback key appended as the last path segment. The local runner stores its generated key in `var/ticket-desk/whatsapp-webhook-key`. Give those two complete URLs only to the sandbox dashboard. [Vonage sandbox](https://developer.vonage.com/en/messages/concepts/messages-api-sandbox)
+
+In the desk, **Guest WhatsApp** creates a private booking invitation. Sending its prefilled START message pairs the recipient’s WhatsApp number with that stay. A new invitation can move that stay to another handset. To test with a single designated handset and fictional booking, configure both `ARBIO_WHATSAPP_TEST_PHONE` and `ARBIO_WHATSAPP_TEST_STAY` in sandbox mode. Set `ARBIO_WHATSAPP_TEST_LANGUAGE=de` to use German with an English-language sample booking. `VONAGE_WHATSAPP_SANDBOX_JOIN` optionally identifies the provider’s enrollment phrase.
+
+Both sides of delivery have durable receipts. A successful callback means the inbound message is safely queued. The first issue opens one native ticket, including on a retry. When an optionally attached photo, video or voice note cannot be read, the guest gets a private case upload link. An uncertain outbound submission remains visible for operator review. A provider delivery or read callback reconciles it. The desk checks active booking access and the guest’s WhatsApp service window before sending updates.
+
+## Keeping a guest updated during a visit
+
+Run `npm run demo:guest-visit` to open a fresh local heating exercise on [the training handset](http://127.0.0.1:18841/). Open the crew and desk tabs from the handset. All roles use the same temporary ticket database. The phone simulates WhatsApp locally. The clock button advances the case fifteen minutes so you can try a missed promise. Stop the process with Ctrl+C to end the exercise.
+
+In the crew portal, open an assigned WhatsApp job and choose **Übernehmen und Gast informieren**. Enter the earliest and latest arrival in minutes, promise a time for the next update, or report that you are on site. The guest sees property-local times in their booking language (German or English). An arrival estimate is separate from a booked appointment and entry permission.
+
+For a heating visit, try **30–45 minutes** and reply from the guest conversation with **Ich muss um 15 Uhr los.** The crew sees the availability constraint on the job. Guest communications receives a task to coordinate a revised time. The acknowledgment promises a reply within 15 minutes or by the previously promised deadline, whichever comes first. Once the crew revises the time, the guest gets the replacement. A missed deadline raises a staff task and sends a holding update. An uncertain or rejected delivery also raises a task to check the status and contact the guest through their booking if needed.
+
+The ticket board retains its operational priority order. Within a priority, missed guest updates come first, followed by availability conflicts and then guest concern. A completed field report asks the guest whether the issue is fixed.
+
+Run the offline scenarios with `npm run test:guest-visit`. They exercise the production WhatsApp handlers, SQLite stores, crew login and staff desk with a simulated handset. The heating fixture supplies an approved assignment. A separate cleaning scenario runs the dispatch policy from a WhatsApp report through an assigned crew inbox and guest update.
+
+## Test one case
+
+1. Send a message about the apartment from a paired WhatsApp handset. Open the new WhatsApp ticket in the desk. Reply under the case and check the handset for delivery.
+2. Send `VIDEO` in that chat. The private case link opens the camera invitation. After the guest enables the camera and audio, change something visible while staying silent. The assistant can react to a new observation and will ignore a repeated view. The hosted camera uses Gemini and Gradium. Configure `FEATURE_LIVE_INSPECTION=1`, `GEMINI_API_KEY` and `GRADIUM_API_KEY`. `GEMINI_MODEL_LIVE_VISION` can override the visual model. The provider probe uses generated color panels. Run it from `live/` using `node --env-file-if-exists=../.env dev/visual-response.ts`.
+3. Send `ANRUF` or `CALL` in the same conversation. The operator sees the request in the case and can join a normal audio conversation. The scoped browser room sends audio through the same authenticated HTTPS origin. The relay discards its short audio buffer when the call ends. Each participant controls consent to transcription. For browser speech capture, install `ffmpeg` and `whisper-cli` and set `LOCAL_WHISPER_MODEL` to the local model file. For a telephone-network bridge, configure a voice-enabled Vonage number in `ARBIO_VOICE_NUMBER`, the actual desk destination in `ARBIO_BACKOFFICE_PHONE`, and the signed Vonage Voice application hooks. Assign the public answer URL `/api/phone/answer` and event URL `/api/phone/events` to that application.
+4. Agree on concrete work during the call. After hangup the assistant files supported, mutually confirmed work on the same case or reuses the relevant open ticket. Ambiguous commitments create an operator question. The crew sees its assigned task. The guest receives a short service update.
+5. Confirm the visit or follow-up through the crew portal. Internal notes and spoken call transcripts stay within the case. An explicit guest request is required before the system can offer financial compensation. A withdrawn request no longer authorizes a queued offer.
+
+For production, connect the actual PMS pack, WhatsApp business sender and voice number. The included data describes fictional stays. Use your operator's access, retention and backup arrangements for real guest data.

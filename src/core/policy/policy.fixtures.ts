@@ -128,7 +128,7 @@ export function caseFixture(overrides: Partial<CaseState> = {}): CaseState {
     guestSummary: [],
     tone: 'calm',
     wantsHuman: false,
-    transcript: [],
+    transcript: [{ id: asId('message_claim'), from: 'guest', text: 'I would like a refund.', at: T0, mediaIds: [] }],
     notes: [],
     issueKeys: [],
     media: [],
@@ -150,7 +150,7 @@ export function caseFixture(overrides: Partial<CaseState> = {}): CaseState {
 
 /** A compensation entry as the state fold leaves it once decided. */
 export function compensationEntry(amountMinor: number, status: CompensationState['status'] = 'accepted', ruleId = 'comp_rule'): CompensationState {
-  return { ruleId, kind: 'refund', requested: eur(amountMinor), amount: eur(amountMinor), status, decidedBy: 'policy', at: T0 }
+  return { ruleId, kind: 'refund', requestReference: 'message_claim', requested: eur(amountMinor), amount: eur(amountMinor), status, decidedBy: 'policy', at: T0 }
 }
 
 export function verificationEntry(purpose: VerificationPurpose, status: VerificationState['status'], at: IsoTime, attempts = 1): VerificationState {

@@ -37,6 +37,26 @@ function setup() {
   return { ...f, post, app, call, guest, staff, staffHeaders, transcribe }
 }
 describe('A human-led call and the approved work after it', () => {
+  it('keeps the call authenticated when consent is withdrawn during transcription', async () => {
+    const f = setup()
+    const started = deferred(), finish = deferred()
+    let allowed = true
+    const app = createVoiceCallRoutes(f, f.redactor, {
+      captureAllowed: () => allowed,
+      transcribe: async () => { started.resolve(); await finish.promise; return 'This must not be recorded.' },
+    })
+    const before = f.engine.world().seq
+    const pending = app.request(f.guest + '/turn', {method: 'POST',
+      headers: {'x-turn-id': randomUUID(), 'content-type': 'audio/wav'}, body: Uint8Array.of(1, 2)})
+    await started.promise
+    allowed = false
+    finish.resolve()
+    const response = await pending
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({error: 'transcription_disabled'})
+    expect(f.engine.world().seq).toBe(before)
+    expect((await app.request(f.guest)).status).toBe(200)
+  })
   it('submits a guest handover and a staff-approved plan as atomic commands', async () => {
     const f = setup(), writes = vi.spyOn(f.engine,'submit')
     const callId = await f.call()

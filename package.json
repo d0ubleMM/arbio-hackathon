@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
     "start": "tsx src/server/index.ts",
+    "tickets": "node --env-file-if-exists=.env scripts/arbio-desk.mjs",
     "room:recover-archives": "node --env-file-if-exists=.env scripts/recover-room-archives.ts",
     "room:archives": "node --env-file-if-exists=.env scripts/room-archives.ts",
     "wifi:pair": "node --env-file-if-exists=.env --import tsx scripts/wifi-pair.ts",
@@ -19,6 +20,9 @@
     "dev:web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "test": "vitest run",
+    "predemo:guest-visit": "npm run build:web",
+    "demo:guest-visit": "node --import tsx scripts/guest-visit-demo.ts",
+    "test:guest-visit": "vitest run src/server/whatsapp/channel.test.ts src/server/ticketing/desk.test.ts",
     "test:coach": "vitest run src/server/pilot/live-coach-situations.test.ts src/server/voice-handover",
     "test:pilot": "vitest run src/server/pilot src/server/voice-handover src/server/voice tests/voice",
     "test:watch": "vitest",

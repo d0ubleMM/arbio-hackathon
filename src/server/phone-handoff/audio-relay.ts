@@ -1,0 +1,163 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { CaseId } from '@core/contracts'
+
+export const AUDIO_TYPE = 'audio/l16;rate=24000;channels=1'
+export const MAX_AUDIO_PACKET = 15_360 // 320 ms of mono 24 kHz signed, network-order PCM.
+const packetTtl = 800
+const peerTtl = 3_000
+const maxRooms = 256
+const counter = z
+  .string()
+  .regex(/^\d{1,10}$/)
+  .transform(Number)
+const headers = z.object({ connection: z.uuid(), sequence: counter, cursor: counter })
+type Side = 'guest' | 'staff'
+type Frame = { sequence: number; at: number; bytes: Uint8Array }
+type Participant = { id: string; generation: string; lastSeen: number; sequence: number; frames: Frame[] }
+type Room = { call: string; guest?: Participant; staff?: Participant }
+
+/** Authenticated routes supply the case, call generation and participant role. Raw audio only exists in transit. */
+export function createCallAudioRelay(now = Date.now) {
+  const rooms = new Map<CaseId, Room>()
+  let timer: ReturnType<typeof setInterval> | undefined
+  function discard(seat?: Participant) {
+    if (!seat) return
+    for (const frame of seat.frames) frame.bytes.fill(0)
+    seat.frames.length = 0
+  }
+  function clear(id: CaseId) {
+    const room = rooms.get(id)
+    discard(room?.guest)
+    discard(room?.staff)
+    rooms.delete(id)
+  }
+  function sweep() {
+    const cutoff = now()
+    for (const [id, room] of rooms) {
+      for (const side of ['guest', 'staff'] as const) {
+        const seat = room[side]
+        if (!seat) continue
+        if (cutoff - seat.lastSeen >= peerTtl) {
+          // A replacement participant cannot hear speech from the previous connection.
+          discard(room.guest)
+          discard(room.staff)
+          delete room[side]
+        } else {
+          while (seat.frames[0] && cutoff - seat.frames[0].at >= packetTtl) seat.frames.shift()!.bytes.fill(0)
+        }
+      }
+      if (!room.guest && !room.staff) clear(id)
+    }
+    if (!rooms.size && timer) {
+      clearInterval(timer)
+      timer = undefined
+    }
+  }
+  function exchange(
+    caseId: CaseId,
+    call: string,
+    side: Side,
+    req: Headers,
+    bytes: Uint8Array,
+    leave = false,
+  ): Response {
+    const parsed = headers.safeParse({
+      connection: req.get('x-audio-connection'),
+      sequence: req.get('x-audio-sequence'),
+      cursor: req.get('x-audio-cursor'),
+    })
+    if (!parsed.success || bytes.byteLength % 2 || bytes.byteLength > MAX_AUDIO_PACKET)
+      return new Response(null, { status: 400 })
+    const { connection, sequence, cursor } = parsed.data
+    let room = rooms.get(caseId)
+    if (room && room.call !== call) {
+      clear(caseId)
+      room = undefined
+    }
+    if (!room) {
+      if (leave) return new Response(null, { status: 204 })
+      if (rooms.size >= maxRooms) return new Response(null, { status: 503 })
+      rooms.set(caseId, (room = { call }))
+      if (!timer) {
+        timer = setInterval(sweep, 200)
+        timer.unref()
+      }
+    }
+    let seat = room[side]
+    const opposite = side === 'guest' ? 'staff' : 'guest',
+      time = now()
+    if (seat && seat.id !== connection) {
+      if (time - seat.lastSeen < peerTtl) return new Response(null, { status: 409 })
+      discard(room.guest)
+      discard(room.staff)
+      delete room[side]
+      seat = undefined
+    }
+    if (leave) {
+      if (seat) {
+        discard(room.guest)
+        discard(room.staff)
+        delete room[side]
+      }
+      return new Response(null, { status: 204 })
+    }
+    if (!seat)
+      room[side] = seat = {
+        id: connection,
+        generation: randomUUID(),
+        sequence: 0,
+        lastSeen: time - 100,
+        frames: [],
+      }
+    if (time - seat.lastSeen < 30) return new Response(null, { status: 429 })
+    seat.lastSeen = time
+    const other = room[opposite]
+    if (other && time - other.lastSeen >= peerTtl) {
+      discard(room.guest)
+      discard(room.staff)
+      delete room[opposite]
+    }
+    const peer = room[opposite]
+    const response = new Headers({
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+      'x-audio-peer': peer ? '1' : '0',
+    })
+    if (!peer) return new Response(null, { status: 204, headers: response })
+    if (sequence > seat.sequence) {
+      seat.sequence = sequence
+      if (bytes.byteLength) {
+        if (seat.frames.length >= 8) seat.frames.shift()!.bytes.fill(0)
+        seat.frames.push({ sequence, at: time, bytes })
+      }
+    }
+    response.set('x-audio-stream', peer.generation)
+    const acknowledged = req.get('x-audio-stream') === peer.generation ? cursor : 0
+    // The cursor acknowledges receipt. Discard immediately and omit speech older than the jitter buffer.
+    while (
+      peer.frames[0] &&
+      (peer.frames[0].sequence <= acknowledged || time - peer.frames[0].at >= packetTtl)
+    )
+      peer.frames.shift()!.bytes.fill(0)
+    if (!peer.frames.length) return new Response(null, { status: 204, headers: response })
+    response.set('content-type', AUDIO_TYPE)
+    response.set('x-audio-cursor', String(peer.frames.at(-1)!.sequence))
+    return new Response(Buffer.concat(peer.frames.map((frame) => frame.bytes)), { headers: response })
+  }
+  function connection(id: CaseId, call: string, side: Side) {
+    const room = rooms.get(id),
+      seat = room?.[side]
+    return room?.call === call && seat && now() - seat.lastSeen < peerTtl ? seat.id : undefined
+  }
+  return {
+    exchange,
+    clear,
+    connection,
+    close() {
+      if (timer) clearInterval(timer)
+      timer = undefined
+      for (const id of rooms.keys()) clear(id)
+    },
+  }
+}

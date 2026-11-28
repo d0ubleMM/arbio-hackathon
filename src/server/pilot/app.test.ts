@@ -18,7 +18,7 @@ it('persists a real guest link, dispatches through the external simulator and wa
   let time=new Date('2026-11-28T14:00:00Z')
   const clock={now:()=>time}
   let store=openPilotStore(join(dir,'case.sqlite'),{clock})
-  const start=()=>createPilotApp({origin,store,mediaDir:join(dir,'media'),passcode:'test-staff-access-code'})
+  const start=()=>createPilotApp({simulateJobs:true,origin,store,mediaDir:join(dir,'media'),passcode:'test-staff-access-code'})
   let pilot=start()
   const staff={...auth}
   const post=(url:string,b:unknown,headers:Record<string,string>={'content-type':'application/json',origin})=>pilot.app.request(origin+url,{

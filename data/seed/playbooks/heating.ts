@@ -454,7 +454,7 @@ export const heatingPlaybook: Playbook = {
       when: allOf(is(STATUS, 'all_cold'), is(RESTORED, false)),
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 25, nightsFact: NIGHTS_AFFECTED },
-      offer: 'proactive',
+      offer: 'on_request',
     },
     {
       id: 'comp_heating_partial',

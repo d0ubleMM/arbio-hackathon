@@ -1,3 +1,4 @@
+import { guestRequestedCompensation, isCompensationWork } from '../compensation-request'
 import type { CompensationRule, FactSet, FactValue, Playbook, PlanState, SystemActionRule, WorkRule } from '@core/contracts'
 import type { CaseView } from './case-view'
 import { conditionFacts, knownValue } from './facts'
@@ -12,8 +13,9 @@ export interface PlanBasis {
 
 export function planBasis(view: CaseView, playbook: Playbook, facts: FactSet): PlanBasis {
   const api = view.deps.playbook
-  const work = api.applicableWork(playbook, facts, { confirmedOnly: false })
-  const compensation = api.applicableCompensation(playbook, facts).filter(rule => rule.offer === 'proactive')
+  const requested = guestRequestedCompensation(view.case)
+  const work = api.applicableWork(playbook, facts, { confirmedOnly: false }).filter(rule => requested || !isCompensationWork(rule))
+  const compensation = requested ? api.applicableCompensation(playbook, facts).filter(rule => rule.offer === 'proactive') : []
   const done = new Set(view.case.systemActions.map(entry => entry.ruleId))
   const systemActions = api.applicableSystemActions(playbook, facts).filter(rule => !done.has(rule.id))
   const keys: string[] = []

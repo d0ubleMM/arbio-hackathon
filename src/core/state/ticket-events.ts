@@ -58,6 +58,9 @@ function withWindow(ticket: TicketState, window: TimeWindow | null | undefined):
 function withChanges(ticket: TicketState, changes: TicketUpdated['changes']): TicketState {
   const described: TicketState = {
     ...ticket,
+    ...optional('team', changes.team),
+    ...optional('deskProgress', changes.deskProgress),
+    ...optional('arrival', changes.arrival),
     ...optional('priority', changes.priority),
     ...optional('title', changes.title),
     ...optional('guestLabel', changes.guestLabel),
@@ -68,8 +71,13 @@ function withChanges(ticket: TicketState, changes: TicketUpdated['changes']): Ti
 }
 
 /** Nobody holds the job any more. */
+function withoutArrival(ticket: TicketState): TicketState {
+  const { arrival: _arrival, ...rest } = ticket
+  return rest
+}
+
 function unassigned(ticket: TicketState): TicketState {
-  const { contractorId: _previous, ...rest } = ticket
+  const { contractorId: _previous, arrival: _arrival, ...rest } = ticket
   return rest
 }
 
@@ -107,6 +115,8 @@ export const ticketHandlers = {
 
   'ticket.updated': onTicket((t, p, at) => ({
     ...withChanges(t, p.changes),
+    ...(p.deskRequest && p.changes.priority ? {deskPriority:p.changes.priority} : {}),
+    ...(p.deskRequest && p.changes.dueBy !== undefined ? {deskDueBy:p.changes.dueBy} : {}),
     changes: [...t.changes, { at, reason: p.reason }],
     updatedAt: at,
   })),
@@ -119,7 +129,7 @@ export const ticketHandlers = {
   },
 
   'ticket.dispatch_requested': onTicket((t, p, at) => ({
-    ...t,
+    ...withoutArrival(t),
     status: TICKET_STATUS_AFTER['ticket.dispatch_requested'],
     contractorId: p.contractorId,
     updatedAt: at,
@@ -127,7 +137,7 @@ export const ticketHandlers = {
 
   'ticket.dispatched': onTicket(
     (t, p, at) => ({
-      ...t,
+      ...(t.contractorId===p.contractorId ? t : withoutArrival(t)),
       status: TICKET_STATUS_AFTER['ticket.dispatched'],
       contractorId: p.contractorId,
       channelMessageIds: union(t.channelMessageIds, [p.channelMessageId]),
@@ -144,7 +154,7 @@ export const ticketHandlers = {
 
   'ticket.accepted': onTicket(
     (t, p, at) => ({
-      ...t,
+      ...(t.contractorId===p.contractorId ? t : withoutArrival(t)),
       status: TICKET_STATUS_AFTER['ticket.accepted'],
       contractorId: p.contractorId,
       acceptedAt: at,
@@ -164,7 +174,7 @@ export const ticketHandlers = {
   ),
 
   'ticket.scheduled': onTicket(
-    (t, p, at) => ({ ...t, status: TICKET_STATUS_AFTER['ticket.scheduled'], window: p.window, updatedAt: at }),
+    (t, p, at) => ({ ...withoutArrival(t), status: TICKET_STATUS_AFTER['ticket.scheduled'], window: p.window, updatedAt: at }),
     'ticket.scheduled',
   ),
 
@@ -173,7 +183,7 @@ export const ticketHandlers = {
 
   'ticket.work_reported': onTicket(
     (t, p, at) => ({
-      ...t,
+      ...withoutArrival(t),
       status: lookup(TICKET_STATUS_AFTER_REPORT, p.outcome) ?? t.status,
       reports: [...t.reports, { at, contractorId: p.contractorId, outcome: p.outcome, details: p.details }],
       ...optional('window', p.details.followUpWindow),
@@ -195,7 +205,7 @@ export const ticketHandlers = {
     )
     const tickets = { ...world.tickets }
     for (const t of merged) {
-      tickets[t.id] = { ...t, status: TICKET_STATUS_WHEN_MERGED, mergedInto: survivor.id, closedReason: 'merged', closedAt: at, updatedAt: at }
+      tickets[t.id] = { ...withoutArrival(t), status: TICKET_STATUS_WHEN_MERGED, mergedInto: survivor.id, closedReason: 'merged', closedAt: at, updatedAt: at }
     }
     // The new scope is a change of the ticket with a reason, so it is recorded like one from ticket.updated.
     tickets[survivor.id] = { ...survivor, scope: p.scope, caseIds, changes: [...survivor.changes, { at, reason: p.reason }], updatedAt: at }
@@ -203,15 +213,20 @@ export const ticketHandlers = {
   },
 
   'ticket.closed': onTicket((t, p, at) => ({
-    ...t,
+    ...withoutArrival(t),
     status: TICKET_STATUS_AFTER['ticket.closed'],
     closedReason: p.reason,
+    ...optional('handledContacts', p.handledContacts),
     closedAt: at,
     updatedAt: at,
   })),
 
   'ticket.reopened': onTicket((t, _p, at) => {
-    const { closedAt: _closedAt, closedReason: _closedReason, mergedInto: _mergedInto, ...open } = t
+    const { handledContacts: _contacts, closedAt: _closedAt, closedReason: _closedReason, mergedInto: _mergedInto, ...open } = t
+    if (t.closedReason === 'staff_closed') {
+      const { window: _cancelled, dispatchedAt: _dispatched, acceptedAt: _accepted, ...fresh } = unassigned(open)
+      return { ...fresh, deskProgress:'queued', declinedBy:[], channelMessageIds:[], remindersSent:0, status:TICKET_STATUS_AFTER['ticket.reopened'], updatedAt:at }
+    }
     return { ...open, status: TICKET_STATUS_AFTER['ticket.reopened'], updatedAt: at }
   }),
 

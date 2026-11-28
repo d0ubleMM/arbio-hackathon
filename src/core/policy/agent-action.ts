@@ -1,3 +1,4 @@
+import { guestRequestedCompensation } from '../compensation-request'
 import type { AgentAction, AgentActionType, PolicyInput, PolicyVerdict } from '@core/contracts'
 import { alwaysHumanFinding, isAlwaysHuman } from './categories'
 import { fixFirstFinding } from './fix-first'
@@ -41,6 +42,7 @@ export function evaluateAgentAction(input: PolicyInput, action: AgentAction): Po
     return denyFor(alwaysHumanFinding(category, `${action.type} is closed to the agent`))
   }
   if (action.type === 'propose_compensation') {
+    if (!guestRequestedCompensation(input.case)) return deny(POLICY_RULE.moneyGuestRequest, 'the guest has not requested compensation for this case')
     const blocked = fixFirstFinding(input)
     if (blocked !== undefined) return denyFor(blocked)
   }

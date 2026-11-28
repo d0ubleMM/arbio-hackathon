@@ -3,7 +3,7 @@ import {
   acceptsMoveFact,
   allOf,
   anyOf,
-  cancelWithFullRefund,
+  unavailableStayWork,
   carryOutMove,
   fact,
   freeCancellationFact,
@@ -23,7 +23,7 @@ import {
  * It only counts when both guests paid. Central Ops checks whether a move is really needed, then holds ONE
  * replacement before anyone says anything to the guest, in Arbio's order. The guest gets that one option,
  * an honest apology and any downgrade said clearly. Yes: the booking moves and the new instructions go out
- * by hand. No, or nothing fits: cancellation and refund. The case closes only when the guest confirms; no
+ * by hand. Guest Experience takes over a declined or unavailable move and reviews requested compensation. The case closes only when the guest confirms; no
  * answer is not a yes. Cancelling within 48 hours of arrival is punished by the platforms.
  */
 
@@ -175,7 +175,7 @@ export const doubleBookingPlaybook: Playbook = {
       evidence: [],
     },
     carryOutMove({ id: 'carry_out_move', when: allOf(is(HELD, true), is(ACCEPTS, true)) }),
-    cancelWithFullRefund({
+    ...unavailableStayWork({
       id: 'cancel_and_refund',
       when: moveDeclinedOrImpossible,
       reason: { en: 'Double booking: the guest declined the move or no replacement fits', de: 'Doppelbuchung: Gast lehnt den Umzug ab oder kein Ersatz passt' },
@@ -207,14 +207,14 @@ export const doubleBookingPlaybook: Playbook = {
       when: moveDeclinedOrImpossible,
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 100, nightsFact: fact('stay.nights_remaining') },
-      offer: 'proactive',
+      offer: 'on_request',
     },
     {
       id: 'downgrade_discount',
       when: allOf(is(ACCEPTS, true), is(DOWNGRADE, true)),
       kind: 'discount',
       basis: { type: 'percent_of_nightly_rate', percent: 20, nightsFact: fact('stay.nights_remaining') },
-      offer: 'proactive',
+      offer: 'on_request',
     },
   ],
 

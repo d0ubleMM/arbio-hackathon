@@ -9,6 +9,10 @@ type Phase = 'assistant' | 'waiting' | 'staff'
 export interface VoiceHandoverProps {
   guestChat?: { attach: () => void; attachmentOpen: boolean; delivered: () => void }
   compact?: boolean
+  transcriptionAllowed?: boolean
+  automaticFollowUp?: boolean
+  httpsAudio?: boolean
+  onGuestHangup?: () => Promise<void>
   caseId: string
   token?: string
   language: string
@@ -33,9 +37,13 @@ interface CallView {
   }
 }
 interface Turn { key: string; body: string | Blob; callId?: string; questionId?: string }
+class TranscriptionDisabled extends Error {}
 
 const strings = {
   de: {
+    audioOnly: 'Audiogespräch ohne Mitschrift.',
+    capturePaused: 'Die Mitschrift ist unterbrochen.', resumeCapture: 'Mitschrift fortsetzen',
+    discardAndEnd: 'Ungesendete Beiträge verwerfen und auflegen',
     staffSession: 'Teamsitzung', claimReview: 'Prüfung übernehmen', reviewElsewhere: 'Eine andere Teamsitzung prüft diesen Vorschlag.',
     guestTitle: 'Gästeservice', staffTitle: 'Servicegespräch', noCall: 'Derzeit ist kein Teamgespräch aktiv.', postCall: 'Das Gespräch ist beendet.', approveQuestion: 'Soll ich diese Schritte jetzt übernehmen?', assistant: 'Du sprichst mit dem Assistenten.', waiting: 'Das Team wurde angefragt.',
     staff: 'Eine Person aus dem Team hat übernommen.', join: 'Anruf übernehmen', handback: 'Gespräch beenden und Vorschlag prüfen',
@@ -58,6 +66,9 @@ const strings = {
     maintenance: 'Haustechnik', cleaning: 'Reinigung', local_ops: 'Team vor Ort', guest_comms: 'Gästeservice', finance: 'Finanzen',
   },
   en: {
+    audioOnly: 'Audio only. Transcription is off.',
+    capturePaused: 'Transcription paused.', resumeCapture: 'Resume transcription',
+    discardAndEnd: 'Discard unsent contributions and end call',
     staffSession: 'Staff session', claimReview: 'Take over review', reviewElsewhere: 'Another staff session is reviewing this proposal.',
     guestTitle: 'Guest service', staffTitle: 'Service call', noCall: 'There is no active team call.', postCall: 'The call has ended.', approveQuestion: 'Should I carry out these steps now?', assistant: 'You are speaking with the assistant.', waiting: 'The team has been asked to join.',
     staff: 'A team member has taken over.', join: 'Take this call', handback: 'End call and review follow-up',
@@ -101,17 +112,28 @@ export function VoiceHandover(props: VoiceHandoverProps) {
   const base = props.basePath ?? (role === 'staff'
     ? '/api/staff/cases/' + encodeURIComponent(props.caseId) + '/call'
     : '/api/g/' + encodeURIComponent(props.token!) + '/cases/' + encodeURIComponent(props.caseId) + '/call')
-  return <CallControls key={role + base} base={base} role={role} guestChat={props.guestChat} compact={props.compact} language={props.language} onPhaseChange={props.onPhaseChange} />
+  return <CallControls key={role + base} base={base} role={role} guestChat={props.guestChat}
+    compact={props.compact} language={props.language} onPhaseChange={props.onPhaseChange}
+    transcriptionAllowed={props.transcriptionAllowed} automaticFollowUp={props.automaticFollowUp}
+    httpsAudio={props.httpsAudio} onGuestHangup={props.onGuestHangup} />
 }
 
-function CallControls({ base, role, compact, language, onPhaseChange, guestChat }: {
-  base: string; role: 'guest' | 'staff'; guestChat?: VoiceHandoverProps['guestChat']; compact?: boolean; language: string; onPhaseChange?: VoiceHandoverProps['onPhaseChange']
-}) {
+type CallControlsProps = Omit<VoiceHandoverProps, 'caseId' | 'token' | 'basePath'> & {
+  base: string
+  role: 'guest' | 'staff'
+}
+
+function CallControls({
+  base, role, compact, language, onPhaseChange, guestChat, onGuestHangup,
+  transcriptionAllowed = true, automaticFollowUp = false, httpsAudio = false,
+}: CallControlsProps) {
   const t = language.toLowerCase().startsWith('de') ? strings.de : strings.en
   const [view, setView] = useState<CallView>()
   const latest = useRef<CallView | undefined>(undefined)
   const active = useRef(true)
   const sequence = useRef(0)
+  const captureEnabled=useRef(transcriptionAllowed)
+  captureEnabled.current=transcriptionAllowed
   const [statusError, setStatusError] = useState(false)
   const [commandError, setCommandError] = useState(false)
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -121,6 +143,7 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
   const micGeneration = useRef(0)
   const micStopping = useRef<Promise<void> | undefined>(undefined)
   const [stream, setStream] = useState<MediaStream>()
+  const [captureInterrupted, setCaptureInterrupted] = useState(false)
   const [opening, setOpening] = useState(false)
   const [micError, setMicError] = useState(false)
   const audio = useRef<HTMLAudioElement>(null)
@@ -128,6 +151,7 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
   const [peerState, setPeerState] = useState<HandoverAudioState>()
   const [peerAttempt, setPeerAttempt] = useState(0)
   const pending = useRef<Turn[]>([])
+  const turnRequest = useRef<AbortController | undefined>(undefined)
   const inFlight = useRef<Promise<boolean> | undefined>(undefined)
   const [sendError, setSendError] = useState(false)
   const [count, setCount] = useState(0)
@@ -137,6 +161,20 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
   const phase = view?.phase
   const credentials = role === 'guest' && base.startsWith('/api/pilot/g/') ? 'omit' : 'same-origin'
   useEffect(() => { if (phase) onPhaseChange?.(phase) }, [phase, onPhaseChange])
+
+  function discardTurns() {
+    turnRequest.current?.abort()
+    pending.current = []
+    setCount(0)
+    setSendError(false)
+    setQueuePaused(false)
+  }
+  useEffect(() => {
+    if (!transcriptionAllowed) {
+      discardTurns()
+      setMessage('')
+    }
+  }, [transcriptionAllowed])
 
   async function request(path: string, init: RequestInit = {}) {
     const url = new URL(base + path, location.href)
@@ -155,6 +193,10 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
       setMessage('')
       setStatusError(true)
       void stopMic(false)
+    }
+    if (path === '/turn' && response.status === 403) {
+      const error = await response.json().catch(() => null)
+      if (error?.error === 'transcription_disabled') throw new TranscriptionDisabled()
     }
     if (!response.ok) throw new Error(String(response.status))
     return response
@@ -197,17 +239,27 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
         if (turn.questionId) headers.set('x-question-id', turn.questionId)
         const audioTurn = turn.body instanceof Blob
         headers.set('content-type', audioTurn ? 'audio/wav' : 'application/json')
+        const controller = new AbortController()
+        turnRequest.current = controller
         try {
-          const response = await request('/turn', { method: 'POST', headers, body: audioTurn ? turn.body : JSON.stringify({
+          const response = await request('/turn', { method: 'POST', headers, signal: controller.signal, body: audioTurn ? turn.body : JSON.stringify({
             key: turn.key, text: turn.body, callId: turn.callId, questionId: turn.questionId,
           }) })
+          if (pending.current[0] !== turn) continue
           await applyResponse(response)
           if (active.current) guestChat?.delivered()
-        } catch {
+        } catch (error) {
+          if (pending.current[0] !== turn) continue
+          if (error instanceof TranscriptionDisabled) {
+            discardTurns()
+            return true
+          }
           if (active.current) setSendError(true)
           return false
+        } finally {
+          turnRequest.current = undefined
         }
-        pending.current.shift()
+        if (pending.current[0] === turn) pending.current.shift()
         if (active.current) { setCount(pending.current.length); setSendError(false) }
       }
       return true
@@ -217,7 +269,7 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
   }
 
   function enqueue(body: string | Blob, questionId?: string) {
-    if (!active.current || pending.current.length >= 6) return
+    if (!active.current || !captureEnabled.current || pending.current.length >= 6) return false
     pending.current.push({ body, key: crypto.randomUUID(), callId: latest.current?.callId, questionId })
     setCount(pending.current.length)
     if (pending.current.length === 6) {
@@ -225,6 +277,7 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
       void stopMic(false)
     }
     void drain()
+    return true
   }
 
   async function stopMic(flush = true) {
@@ -239,6 +292,26 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
     } else await micStopping.current
   }
 
+  async function finishTurns(discardUnsent = false) {
+    if (discardUnsent) {
+      discardTurns()
+      await stopMic(false)
+      return true
+    }
+    await stopMic(captureEnabled.current)
+    return !captureEnabled.current || drain()
+  }
+
+  async function retryAudio() {
+    try {
+      const context = mic.current?.context
+      if (context && context.state !== 'running') await context.resume()
+      setPeerAttempt(value => value + 1)
+    } catch {
+      setMicError(true)
+    }
+  }
+
   const maySpeak = role === 'guest' || (view?.phase === 'staff' && view.ownsCall === true && !!view.callId)
   const callId = view?.callId
   // The guest's offer starts when a human is requested, using the microphone they already enabled.
@@ -249,10 +322,10 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
     const attempt = ++micGeneration.current
     setOpening(true); setMicError(false); setQueuePaused(false)
     try {
-      const device = await openCallMicrophone(blob => enqueue(blob), () => {
+      const device = await openCallMicrophone(blob => {if (captureEnabled.current) enqueue(blob)}, () => {
         if (!active.current) return
         setMicError(true); void stopMic()
-      })
+      }, undefined, () => captureEnabled.current)
       if (!active.current || attempt !== micGeneration.current) { await device.stop(false); return }
       mic.current = device; setStream(device.stream)
     } catch {
@@ -279,6 +352,7 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
       clearInterval(timer)
       window.removeEventListener('pagehide', onExit)
       pending.current = []
+      turnRequest.current?.abort()
       void stopMic(false)
     }
   }, [base, role])
@@ -286,6 +360,14 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
   useEffect(() => {
     if (guestChat?.attachmentOpen) void stopMic()
   }, [guestChat?.attachmentOpen])
+
+  useEffect(() => {
+    const context = stream && mic.current?.context
+    const observe = () => setCaptureInterrupted(!!context && context.state !== 'running')
+    observe()
+    context?.addEventListener('statechange', observe)
+    return () => context?.removeEventListener('statechange', observe)
+  }, [stream])
 
   useEffect(() => {
     if (role === 'staff' && !maySpeak) {
@@ -301,7 +383,8 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
     setPeerState('connecting'); setAutoplayBlocked(false)
     const endpoint = base + '/signal'
     void connectHandoverAudio({
-      role, endpoint, stream, signal: controller.signal, iceServers: latest.current?.iceServers,
+      role, endpoint, stream, signal: controller.signal, iceServers: latest.current?.iceServers, httpsAudio, audioContext:mic.current?.context,
+      flushRemoteTurns: finishTurns,
       fetch: (url, init = {}) => {
         const headers = new Headers(init.headers)
         headers.set('x-call-id', callId)
@@ -320,16 +403,13 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
       current = false; controller.abort()
       if (el) { el.pause(); el.srcObject = null }
     }
-  }, [base, role, callId, enterRoom, stream, peerAttempt])
+  }, [base, role, callId, enterRoom, stream, peerAttempt, httpsAudio])
 
-  async function command(which: 'join' | 'return', expected = callId) {
+  async function command(which: 'join' | 'return', expected = callId, discardUnsent = false) {
     if (!expected || busyRef.current) return
     busyRef.current = true; setBusy(true); setCommandError(false)
     try {
-      if (which === 'return') {
-        await stopMic()
-        if (!await drain()) return
-      }
+      if (which === 'return' && !await finishTurns(discardUnsent)) return
       const response = await request('/' + which, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ callId: expected }) })
       await applyResponse(response)
     } catch {
@@ -362,7 +442,7 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
     e.preventDefault()
     const value = (questionId ? answers[questionId] ?? '' : message).trim()
     if (!value || busyRef.current || pending.current.length >= 6) return
-    enqueue(value, questionId)
+    if (!enqueue(value, questionId)) return
     if (questionId) setAnswers(old => ({ ...old, [questionId]: '' }))
     else setMessage('')
   }
@@ -373,6 +453,7 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
   const staffSession = role === 'staff' && responsible?.startsWith('session-') ? t.staffSession + ' ' + responsible.slice(8, 16) : undefined
   const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && t[view.phase]
   const chat = role === 'guest' ? guestChat : undefined
+  const endingDropsTurns = sendError && count > 0
   return <section className={chat ? 'gc-controls' : 'voice-handover'} aria-label={title}>
     {chat ? <GuestChatComposer humanCall={view?.phase === 'waiting' || view?.phase === 'staff' ? view.phase : undefined} t={(de, en) => t === strings.de ? de : en}
       message={message} change={setMessage} send={e => sendText(e)} attach={chat.attach}
@@ -411,16 +492,19 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
     {role === 'staff' && !!view?.context?.length && <details open={view.phase === 'waiting'}><summary>{t.review}</summary><ul>{view.context.map((line, i) => <li key={i}>{line}</li>)}</ul></details>}
     {role === 'staff' && callId && view?.mayJoin !== false && !maySpeak && <button type="button" disabled={busy} onClick={() => void command('join')}>{t.join}</button>}
     {maySpeak && view && <>
-      {!chat && <><p>{stream ? t.listening : t.hint}</p>
+      {!chat && <><p>{transcriptionAllowed ? (stream ? (captureInterrupted ? t.capturePaused : t.listening) : t.hint) : t.audioOnly}</p>
       {stream || opening
         ? <button type="button" onClick={() => void stopMic()}>{opening ? t.opening + ' · ' + t.stop : t.stop}</button>
         : <button type="button" disabled={busy || count >= 6} onClick={() => void startMic()}>{t.mic}</button>}</>}
       {queuePaused && <p role="status">{t.paused}</p>}
       {micError && <p role="alert">{t.micFailed}</p>}
+      {captureInterrupted && transcriptionAllowed && !httpsAudio && <button type="button" onClick={() => {
+        void mic.current?.context.resume().catch(() => setMicError(true))
+      }}>{t.resumeCapture}</button>}
       {peerState === 'connecting' && <span role="status">{t.connecting}</span>}
       {peerState === 'connected' && <span role="status">{t.connected}</span>}
-      {peerState && ['closed', 'disconnected', 'failed'].includes(peerState) && <span role="status">{t.offline} {peerState !== 'disconnected' && <button type="button" onClick={() => setPeerAttempt(value => value + 1)}>{t.retryAudio}</button>}</span>}
-      {!chat && !(compact && role === 'guest') && <form onSubmit={e => sendText(e)}>
+      {peerState && ['closed', 'disconnected', 'failed'].includes(peerState) && <span role="status">{t.offline} {peerState !== 'disconnected' && <button type="button" onClick={() => void retryAudio()}>{t.retryAudio}</button>}</span>}
+      {!chat && transcriptionAllowed && !(compact && role === 'guest') && <form onSubmit={e => sendText(e)}>
         <label>{t.text}<textarea ref={composer} maxLength={2000} value={message} onChange={e => setMessage(e.target.value)} /></label>
         <button disabled={busy || count >= 6 || !message.trim()}>{t.send}</button>
       </form>}
@@ -431,11 +515,19 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
     {role === 'staff' && (!view?.callId || maySpeak) && !!view?.questions?.length && <section><h3>{t.prompts}</h3>
       {view.questions.map(q => <form key={q.id} onSubmit={e => sendText(e, q.id)}>
         <p>{q.question}</p><blockquote>{q.instruction}</blockquote>
-        <label>{t.answer}<input maxLength={2000} value={answers[q.id] ?? ''} onChange={e => setAnswers(old => ({ ...old, [q.id]: e.target.value }))} /></label>
-        <button disabled={busy || count >= 6 || !answers[q.id]?.trim()}>{t.send}</button>
+        <label>{t.answer}<input disabled={!transcriptionAllowed} maxLength={2000} value={answers[q.id] ?? ''} onChange={e => setAnswers(old => ({ ...old, [q.id]: e.target.value }))} /></label>
+        <button disabled={!transcriptionAllowed || busy || count >= 6 || !answers[q.id]?.trim()}>{t.send}</button>
       </form>)}
     </section>}
-    {role === 'staff' && maySpeak && <button type="button" disabled={busy} onClick={() => void command('return')}>{t.handback}</button>}
+    {role === 'guest' && onGuestHangup && <button type="button" disabled={busy} onClick={async()=>{
+      if (busyRef.current) return
+      busyRef.current=true;setBusy(true)
+      try { if (await finishTurns(endingDropsTurns)) await onGuestHangup() }
+      finally { busyRef.current=false; if (active.current) setBusy(false) }
+    }}>{endingDropsTurns ? t.discardAndEnd : (language.startsWith('de')?'Auflegen':'Hang up')}</button>}
+    {role === 'staff' && maySpeak && <button type="button" disabled={busy} onClick={() => void command('return', callId, endingDropsTurns)}>
+      {endingDropsTurns ? t.discardAndEnd : automaticFollowUp ? (language.startsWith('de')?'Gespräch beenden':'End call') : t.handback}
+    </button>}
     {count > 0 && (sendError
       ? <p role="alert">{t.sendFailed} <button type="button" onClick={() => void drain()}>{t.retry}</button>
         <button type="button" onClick={() => { if (!inFlight.current) { pending.current = []; setCount(0); setSendError(false) } }}>{t.discard}</button></p>

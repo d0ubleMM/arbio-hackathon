@@ -7,7 +7,7 @@ import { NowProvider, useDemoName, useMediaUrl, useNow } from '../app/context'
 import { formatDateTime, formatPercent, formatTime, formatWhen, type Lang } from '../app/format'
 import { errorText, useI18n, type Translate } from '../app/i18n'
 import { IconArrowLeft } from '../app/icons'
-import { VoiceHandover } from '../voice/VoiceHandover'
+import { StaffPhone } from '../voice/PhoneHandoff'
 import { PolicyChip, ProvenanceChip } from './components/Chips'
 import { TicketItem } from './components/Running'
 import { waitingText } from './components/QuestionQueue'
@@ -267,7 +267,7 @@ function CaseScreen({ view, demo, busy, notice, error, onTakeover, onReturn, onM
             <h2 id="call-title" className="panel__title">
               {t('case.call')}
             </h2>
-            {demo ? <p className="quiet">{t('case.callDemo')}</p> : <VoiceHandover caseId={view.caseId} language={lang} />}
+            {demo ? <p className="quiet">{t('case.callDemo')}</p> : <StaffPhone key={view.caseId} caseId={view.caseId} language={lang} />}
           </section>
 
           {view.questions.length > 0 && (

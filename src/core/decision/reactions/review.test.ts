@@ -65,6 +65,7 @@ describe('review: a staff approval never lifts the money limits of the policy', 
   function s01AwaitingApproval(requested: Money): Harness {
     return new Harness().at('2026-11-28T16:30:00.000Z').given(
       ...openCase({ caseId: ANNA, ...S01, language: 'en', playbookId: 'heating' }),
+      { type: 'guest.message_received', caseId: ANNA, messageId: asId('message_claim'), via: 'chat', text: 'I would like a refund for last night.', mediaIds: [] },
       boilerTicket(),
       { type: 'ticket.dispatched', ticketId: BOILER, contractorId: KOWALCZYK, channelMessageId: 'wa-1' },
       {
@@ -119,6 +120,7 @@ describe('review: a staff approval never lifts the money limits of the policy', 
   it('S01: without a dispatched fix (fix first) a staff approval offers nothing', () => {
     const h = new Harness().given(
       ...openCase({ caseId: ANNA, ...S01, language: 'en', playbookId: 'heating' }),
+      { type: 'guest.message_received', caseId: ANNA, messageId: asId('message_claim'), via: 'chat', text: 'I would like a refund for last night.', mediaIds: [] },
       {
         type: 'compensation.proposed',
         caseId: ANNA,

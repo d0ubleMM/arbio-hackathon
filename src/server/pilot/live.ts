@@ -52,7 +52,7 @@ export function createPilotInspectionRoutes(deps: { store: PilotStore; origin: s
     const grant = store.tokens.verifyGuestToken(ctx.req.param('token') ?? '')
     if (!grant) return ctx.body(null,401)
     const caseId = asId<CaseId>(ctx.req.param('caseId') ?? '')
-    if (store.engine.world().cases[caseId]?.reservationId !== grant.reservationId) return ctx.body(null,404)
+    if (!store.guestCanAccessCase(store.engine.world().cases[caseId],grant.reservationId)) return ctx.body(null,404)
     if (!deps.rateLimiter.take('pilot-inspection/' + grant.reservationId).ok) return ctx.body(null,429)
     if (ctx.req.header('content-type')?.split(';')[0].trim() !== 'application/json') return ctx.body(null,415)
     ctx.set('caseId',caseId); ctx.set('reservation',grant.reservationId)
@@ -65,7 +65,7 @@ export function createPilotInspectionRoutes(deps: { store: PilotStore; origin: s
     let reply: {sessionId: string; mode: Mode} | undefined
     await store.transact(w => {
       const c = w.cases[caseId]
-      if (!c || c.reservationId !== reservationId || !available(c)) throw new InspectionConflict()
+      if (!store.guestCanAccessCase(c,reservationId) || !available(c)) throw new InspectionConflict()
       const activeId = c.liveSession?.status === 'started' && c.liveSession.sessionId
       const events: NewEvent[] = []
       const actor = { kind:'guest', reservationId } as const
@@ -95,7 +95,7 @@ export function createPilotInspectionRoutes(deps: { store: PilotStore; origin: s
     const p = parsed.data, caseId = ctx.get('caseId'), reservationId = ctx.get('reservation')
     await store.transact(w => {
       const c = w.cases[caseId], mode = modeOf(p.sessionId)
-      if (!mode || !c || c.reservationId !== reservationId || c.liveSession?.status !== 'started' || c.liveSession.sessionId !== p.sessionId)
+      if (!mode || !store.guestCanAccessCase(c,reservationId) || c.liveSession?.status !== 'started' || c.liveSession.sessionId !== p.sessionId)
         throw new InspectionConflict()
       if (p.observation !== 'cancel' && !available(c)) throw new InspectionConflict()
       const ledger = store.engine.eventsOfCase(caseId)

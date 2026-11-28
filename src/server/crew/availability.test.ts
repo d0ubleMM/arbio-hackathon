@@ -45,6 +45,8 @@ it('collects one availability reply only from the invited contractor, without gr
     expect(desk.jobs).toEqual([])
     expect(desk.notices).toHaveLength(1)
     expect(desk.notices[0]).toMatchObject({id:effectId,availability:'open'})
+    expect(desk.notices[0].text).toContain('Heizungsausfall')
+    expect(desk.notices[0].text).toContain(deps.directory.getBuilding(unit.buildingId)!.address.city)
     expect(JSON.stringify(desk)).not.toContain('PRIVATE-')
     expect((await list(foreign)).notices).toEqual([])
     expect((await send({'x-requested-with':'crew'},'10 Uhr')).status).toBe(401)

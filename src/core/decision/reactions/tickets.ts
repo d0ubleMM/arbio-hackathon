@@ -12,6 +12,7 @@ import type {
   TicketWorkReported,
   TimeWindow,
 } from '@core/contracts'
+import { fieldWorkComplete } from '@core/ticket-desk'
 import { agentMaySpeak, alreadySaid, caseOf, emit, guestMessage, nowOf, timeZoneOf, type ReactionInput } from './context'
 import { asLead, local, say, type MessageKey } from './messages'
 import { describeDeadline, describeWindow, isValidWindow, replyBy, type OutOfHours } from './time'
@@ -42,7 +43,10 @@ function labelFor(input: ReactionInput, ticket: TicketState, c: CaseState): stri
 }
 
 function casesOf(input: ReactionInput, ticket: TicketState): CaseState[] {
-  return ticket.caseIds.map((id) => caseOf(input.world, id)).filter((c): c is CaseState => c !== undefined && agentMaySpeak(c))
+  // A confirmed appointment or field report is also visible during a WhatsApp handover.
+  const operationalUpdate = ['ticket.scheduled','ticket.accepted','ticket.work_reported'].includes(input.event.payload.type)
+  return ticket.caseIds.map(id => caseOf(input.world,id)).filter((c): c is CaseState =>
+    !!c && (agentMaySpeak(c) || operationalUpdate && c.channel === 'whatsapp' && c.status !== 'resolved' && (c.owner.kind === 'staff' || c.status === 'handed_over')))
 }
 
 interface WordingResult {
@@ -85,6 +89,7 @@ export function onTicketScheduled(input: ReactionInput<TicketScheduled>): NewEve
 }
 
 export function onTicketAccepted(input: ReactionInput<TicketAccepted>): NewEvent[] {
+  if (input.event.payload.includesArrival) return []
   const ticket = ticketOf(input, input.event.payload.ticketId)
   return ticket?.window === undefined ? [] : announceWindow(input, ticket, ticket.window)
 }
@@ -113,7 +118,24 @@ function nextVisit(input: ReactionInput<TicketWorkReported>, ticket: TicketState
 export function onTicketWorkReported(input: ReactionInput<TicketWorkReported>): NewEvent[] {
   const outcome = input.event.payload.outcome
   const ticket = ticketOf(input, input.event.payload.ticketId)
-  if (ticket === undefined || !isReportOutcome(outcome)) return []
+  if (!ticket) return []
+  if (outcome === 'done') {
+    const payloads:EventPayload[]=[]
+    for (const c of casesOf(input,ticket)) {
+      if (c.channel!=='whatsapp' || agentMaySpeak(c)) continue
+      const de=c.language.startsWith('de')
+      if (fieldWorkComplete(input.world,c)) {
+        if (c.resolution.checkSentAt && c.resolution.reportedWorked===undefined) continue
+        payloads.push({type:'resolution.check_sent',caseId:c.id,ticketIds:c.ticketIds.filter(id=>input.world.tickets[id]?.status==='done_unconfirmed')},
+          guestMessage(input.deps,c,'check',de?'Das Team meldet die Arbeiten als erledigt. Ist das Problem bei dir behoben?':'The team has finished the work. Has that fixed the problem for you?',{ticketId:ticket.id}))
+      } else {
+        const line=de?'Ein Auftrag ist erledigt. Das Team kümmert sich weiter um die offenen Punkte.':'The team has finished one job and is following up on the remaining work.'
+        if (!alreadySaid(c,line,ticket.id)) payloads.push(guestMessage(input.deps,c,'status',line,{ticketId:ticket.id}))
+      }
+    }
+    return emit(input,payloads)
+  }
+  if (!isReportOutcome(outcome)) return []
   const wording = REPORT_WORDING[outcome]
   const window = nextVisit(input, ticket)
   const wordingFor = (c: CaseState): WordingResult => {

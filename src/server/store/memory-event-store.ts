@@ -1,4 +1,4 @@
-import type { EventEnvelope, EventStore, IdGenerator, IsoTime, NewEvent } from '@core/contracts'
+import type { EventEnvelope, EventId, EventStore, GuestId, IdGenerator, IsoTime, NewEvent } from '@core/contracts'
 import { decodeRow, duplicateEventId, encodeBatch, normaliseRange, toRows } from './event-codec'
 import type { EventRow } from './event-codec'
 
@@ -19,8 +19,13 @@ export function createMemoryEventStore(options: { ids: IdGenerator }): EventStor
   // Gapless from 1, so the row with seq n sits at index n - 1 and the last seq is the length.
   const rows: EventRow[] = []
   const storedIds = new Set<string>()
+  const owners = new Map<EventId,GuestId | null>()
 
   return {
+    legacyCaseGuest(openEvent,evidence) {
+      if (!owners.has(openEvent)) owners.set(openEvent,evidence ?? null)
+      return owners.get(openEvent) ?? undefined
+    },
     async append(events: NewEvent[], at: IsoTime): Promise<EventEnvelope[]> {
       const pending = encodeBatch(events, at)
       if (pending.length === 0) return []
@@ -48,6 +53,7 @@ export function createMemoryEventStore(options: { ids: IdGenerator }): EventStor
     async clear(): Promise<void> {
       rows.length = 0
       storedIds.clear()
+      owners.clear()
     },
   }
 }

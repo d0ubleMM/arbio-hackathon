@@ -41,7 +41,7 @@ async function perceive(ctx: IoContext, event: EventEnvelope, world: WorldState)
     const ticket = world.tickets[event.payload.ticketId]
     return ticket ? checkWifiTicket(ticket, world, ctx.deps) : []
   }
-  if (is(event, 'guest.message_received')) return perceiveGuestMessage(ctx, event, world)
+  if (is(event, 'guest.message_received')) return event.payload.arrivalReply ? [] : perceiveGuestMessage(ctx, event, world)
   if (is(event, 'case.history_imported')) return perceiveHistory(ctx, event, world)
   if (is(event, 'plan.correction_requested')) return perceiveCorrection(ctx, event, event.payload.caseId, event.payload.text, world)
   if (is(event, 'guest.media_received')) return perceiveGuestMedia(ctx, event, world)

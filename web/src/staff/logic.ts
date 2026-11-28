@@ -1,6 +1,7 @@
-import type { KnowledgeScope, QuestionCard, StaffAnswerRequest, Team, TicketPriority, TicketRow } from '@core/contracts'
+import { compareTicketUrgency } from '../../../src/core/ticket-urgency'
+import { chosenOption, type AnswerWords } from '../../../src/core/call-out-choice'
+import type { KnowledgeScope, Money, QuestionCard, StaffAnswerRequest, Team, TicketRow } from '@core/contracts'
 
-const PRIORITY_RANK: Record<TicketPriority, number> = { emergency: 0, high: 1, normal: 2, low: 3 }
 
 /** Questions in the order a person should answer them: most guests waiting first, then "now", then oldest. */
 export function sortQuestions<Q extends QuestionCard>(questions: readonly Q[]): Q[] {
@@ -48,11 +49,7 @@ export const OWNER_ORDER: readonly OwnerGroup[] = [
 ]
 
 function byUrgency(a: TicketRow, b: TicketRow): number {
-  return (
-    PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] ||
-    (a.dueBy ?? '9999').localeCompare(b.dueBy ?? '9999') ||
-    a.title.localeCompare(b.title)
-  )
+  return compareTicketUrgency(a,b) || a.title.localeCompare(b.title)
 }
 
 /** Tickets grouped by who acts next, in a fixed column order, most urgent first. */
@@ -94,4 +91,10 @@ export function storeFor(question: Pick<QuestionCard, 'kind' | 'scopeHint'>, cho
   if (choice === 'case') return { as: 'none', scope }
   const as = suggested && suggested !== 'none' ? suggested : question.kind === 'knowledge' ? 'fact' : 'precedent'
   return { as, scope }
+}
+
+/** Only a selected emergency call-out incurs the quoted surcharge. */
+export function approvalAmount(question:Pick<QuestionCard,'afterHoursCallOut'|'options'|'proposal'>, draft:AnswerWords & {amount?:Money}):Money | undefined {
+  if (draft.decision === 'reject' || (question.afterHoursCallOut && chosenOption(question,draft) !== 'now')) return undefined
+  return draft.amount
 }

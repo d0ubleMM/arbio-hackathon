@@ -1,3 +1,4 @@
+import { currentCompensationEntry, guestRequestedCompensation } from '../compensation-request'
 import { failedWifiCheck, reportsFailedWifiStep, stillBroken, wifiInfoOnly, reportsWifiFault, WIFI_CHECK, WIFI_FIRST_STEP } from '../wifi'
 import { RESERVED_FACTS, isoTime } from '@core/contracts'
 import type {
@@ -5,7 +6,6 @@ import type {
   AllowedAction,
   CaseId,
   CaseState,
-  CompensationRule,
   CoreDeps,
   FactSet,
   HandoverReason,
@@ -51,7 +51,7 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
     const checking = ticketsOf(view).some(t => t.derivedFrom.workRuleId === WIFI_CHECK && t.status !== 'closed')
     if (!checking && step?.stepId === WIFI_FIRST_STEP && step.worked === undefined &&
         latest?.from === 'agent' && latest.kind === 'info' && latest.relatesTo?.factKey === 'wifi.router_light') return []
-    if (checking && failedWifiCheck(c) && !c.facts['guest.requests_compensation']?.value) {
+    if (checking && failedWifiCheck(c) && !guestRequestedCompensation(c)) {
       if (latest?.from !== 'guest') return []
       if (reportsWifiFault(report) || stillBroken.test(report) || reportsFailedWifiStep(report))
         return [entry(view, {type:'wait', on:'staff'})]
@@ -303,19 +303,14 @@ function resolutionMoves(view: CaseView): AgentAction[] {
 // 10. Compensation
 // ---------------------------------------------------------------------------------------------------
 
-function compensationWanted(view: CaseView, rule: CompensationRule, facts: FactSet): boolean {
-  if (rule.offer === 'proactive') return view.case.plan?.status === 'confirmed'
-  return knownValue(facts, RESERVED_FACTS.requestsCompensation) === true
-}
-
 function compensationMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
   const reservation = view.reservation
-  if (reservation === undefined) return []
-  const proposed = new Set(view.case.compensation.map(item => item.ruleId))
+  if (reservation === undefined || !guestRequestedCompensation(view.case)) return []
+  const proposed = new Set(view.case.compensation.filter(item => item.status === 'accepted' || currentCompensationEntry(view.case, item)).map(item => item.ruleId))
   const { playbook: api, policy } = view.deps
   return api
     .applicableCompensation(playbook, facts, { confirmedOnly: true })
-    .filter(rule => !proposed.has(rule.id) && compensationWanted(view, rule, facts))
+    .filter(rule => !proposed.has(rule.id))
     .filter(rule => policy.computeCompensation(rule, reservation, facts, { confirmedOnly: true }).amountMinor > 0)
     .filter(rule => {
       const action: AgentAction = { type: 'propose_compensation', ruleId: rule.id }

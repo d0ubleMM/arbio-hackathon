@@ -299,9 +299,10 @@ test.each(['ownership lookup', 'case operation'] as const)('withholds the guest 
   const dir = mkdtempSync(join(tmpdir(), 'pilot-guest-view-')), store = openPilotStore(':memory:')
   const origin = 'http://127.0.0.1:8801'
   try {
-    const { app, mainYield } = createPilotApp({store, origin, mediaDir:dir, passcode:randomUUID()})
-    const reservationId = asId<ReservationId>('local-stay')
-    const caseId = await store.openCase({reservationId, unitId:asId('unit'), buildingId:asId('building'), language:'en'})
+    const { app, mainYield, reference } = createPilotApp({store, origin, mediaDir:dir, passcode:randomUUID()})
+    const { id: reservationId, unitId } = reference.reservations[0]
+    const { buildingId } = reference.units.find(unit => unit.id === unitId)!
+    const caseId = await store.openCase({reservationId, unitId, buildingId, language:'en'})
     const {token} = store.tokens.issueGuestToken(reservationId)
     const base = origin + '/api/pilot/g/' + token + '/cases/' + caseId + '/pilot'
     let response: Response

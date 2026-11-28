@@ -86,6 +86,7 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
     case 'case.classified':
       return onClassifiedLookup(input(payload))
     case 'guest.message_received':
+      if (payload.arrivalReply) return []
       return [...onGuestMessage(input(payload)), ...onGuestMessageLookup(input(payload))]
     case 'stay.changed':
       return onStayChangedLookup(input(payload))
