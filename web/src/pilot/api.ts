@@ -47,6 +47,7 @@ export interface FieldJob {
   queue: boolean
   canAccept: boolean
   canReport: boolean
+  requireCompletionVideo?: boolean
   window?: {from:string; to:string}
   candidates?: {id:string; name:string}[]
   latestReport?: string

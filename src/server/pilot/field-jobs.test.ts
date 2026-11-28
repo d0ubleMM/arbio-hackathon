@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -99,6 +100,9 @@ async function desk() {
     )
   }
   return {
+    upload: (path: string, bytes: Uint8Array<ArrayBuffer>) => pilot.app.request(origin + path, {
+      method: 'POST', headers: { origin, 'content-type': 'video/mp4' }, body: bytes,
+    }),
     open,
     json,
     post,
@@ -316,6 +320,37 @@ it('holds an outside maintenance assignment for staff, validates trade and terri
   f.restart({ simulateJobs: true })
   expect((await f.get(tech)).status).toBe(401)
 })
+
+const canPrepareVideo = ['ffmpeg', 'ffprobe'].every(bin => spawnSync(bin, ['-version'], {stdio: 'ignore'}).status === 0)
+it.skipIf(!canPrepareVideo)('requires an accepted job and a reviewed video for technician completion through the job link', async () => {
+  const f = await desk(), cs = await f.open()
+  await maintenance(f, cs)
+  const job = await cs.job(), member = job.fieldJob.candidates![0]
+  await f.json(f.post(cs.staffCase + '/jobs/' + job.id + '/actions', {
+    action: 'assign', revision: job.fieldJob.revision, contractorId: member.id,
+  }, {...f.staff, 'idempotency-key': randomUUID()}))
+  const tech = '/api' + (await f.json<{path: string}>(f.crew(member.id, job.id))).path
+  const read = () => f.json<{canReport: boolean; fieldJob: FieldJob}>(f.get(tech))
+  const current = await read()
+  expect(current).toMatchObject({canReport: false, fieldJob: {requireCompletionVideo: true}})
+  const bytes = execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=32x32:d=0.5',
+    '-c:v', 'libx264', '-threads', '1', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
+  const video = await f.json<{mediaId: string}>(f.upload(tech + '/video', Uint8Array.from(bytes)))
+  const report = {mediaId: video.mediaId, workPerformed: 'Dichtung geprüft.', failureReason: '', part: '', nextAction: '', result: 'fixed'}
+  expect((await f.post(tech + '/report', report)).status).toBe(409)
+  const update = (action: string, revision: number) => f.post(tech + '/actions', {action, revision}, {'idempotency-key': randomUUID()})
+  await f.json(update('accepted', current.fieldJob.revision))
+  const accepted = await read()
+  expect(accepted.canReport).toBe(true)
+  expect((await update('done', accepted.fieldJob.revision)).status).toBe(409)
+  expect((await cs.job()).status).toBe('accepted')
+  await f.json(f.post(tech + '/report', report))
+  await f.json(f.post(tech + '/report', report))
+  const reports = f.world().tickets[asId<TicketId>(job.id)].reports
+  expect(reports).toHaveLength(1)
+  expect(reports[0].details.proofMediaIds).toEqual([video.mediaId])
+  expect((await cs.job()).status).toBe('done_unconfirmed')
+}, 20_000)
 
 it('lets the responsible team queue accept and report with the staff actor recorded', async () => {
   const f = await desk(),

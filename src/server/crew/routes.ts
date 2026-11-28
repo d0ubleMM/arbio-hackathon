@@ -10,6 +10,7 @@ import { processRepairVideo } from '../pilot/repair-video'
 import type { RepairVisualReader } from '../pilot/repair-visual'
 import { createRateLimiter } from '../security/rate-limiter'
 import { arrivalCommand, crewArrival, reportArrival } from './arrival'
+import { requiresCompletionVideo } from '../../core/ticket-desk'
 import { pilotRepairs } from './repair-bridge'
 import { availabilityNotice, registerAvailabilityReply, type CrewNotice } from './availability'
 import { createHash } from 'node:crypto'
@@ -31,7 +32,6 @@ const actionSchema = z.discriminatedUnion('kind', [
   z.strictObject({kind:z.literal('report'),outcome:z.enum(['done','partial','needs_part','no_access','wrong_team','not_done']),note:z.string().trim().min(1).max(1500)}),
 ])
 const reportable = (job: TicketState) => ['accepted','scheduled','awaiting_follow_up'].includes(job.status)
-const requireCompletionVideo = (job: TicketState) => job.team === 'maintenance' && job.caseIds.length === 1
 
 function validVisit(deps:HttpDeps, world:WorldState, job:TicketState, window:{from:string;to:string}):boolean {
   const from = Date.parse(window.from), to = Date.parse(window.to)
@@ -136,7 +136,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:Rep
         return cs && deps.redactor ? String(deps.redactor.forReservation(cs.reservationId)(text)) : ''
       },line)
       return {id:t.id,title:scrub(v.title),unit:v.unitLabel,street:v.address.street,priority:t.priority,status:t.status,
-        arrival:crewArrival(deps,world,t),allowVideo:t.caseIds.length===1,requireCompletionVideo:requireCompletionVideo(t),details:v.brief.problem.map(scrub).filter(Boolean),access:v.brief.access.mode,accessWindow:v.brief.access.window,asOf:deps.clock.now().toISOString(),window:v.window,dueBy:v.dueBy}
+        arrival:crewArrival(deps,world,t),allowVideo:t.caseIds.length===1,requireCompletionVideo:requiresCompletionVideo(t),details:v.brief.problem.map(scrub).filter(Boolean),access:v.brief.access.mode,accessWindow:v.brief.access.window,asOf:deps.clock.now().toISOString(),window:v.window,dueBy:v.dueBy}
     })
     const notices = Object.values(world.effects).reverse().flatMap<CrewNotice>(effect => {
       if (effect.request.purpose === 'availability_enquiry') {
@@ -252,7 +252,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:Rep
       }
       if (action.kind === 'schedule' && !validVisit(deps,deps.engine.world(),t,action.window)) return conflict(c)
       const crewAction:CrewAction=action.kind==='schedule' ? {kind:'schedule',window:{from:isoTime(new Date(action.window.from)),to:isoTime(new Date(action.window.to))}} : action
-      if (action.kind === 'report' && action.outcome === 'done' && requireCompletionVideo(t) && !upload && !previewId)
+      if (action.kind === 'report' && action.outcome === 'done' && requiresCompletionVideo(t) && !upload && !previewId)
         return fail(c,'invalid_request')
       const hasVideo = Boolean(upload || previewId)
       if (hasVideo && (t.caseIds.length !== 1 || !reportable(t))) return conflict(c)
@@ -270,7 +270,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:Rep
           const job = own(world.tickets,id)
           return currentSession() && job?.contractorId === member.id &&
             (action.kind !== 'schedule' || validVisit(deps,world,job,action.window)) &&
-            (action.kind !== 'report' || action.outcome !== 'done' || !requireCompletionVideo(job) || Boolean(video)) &&
+            (action.kind !== 'report' || action.outcome !== 'done' || !requiresCompletionVideo(job) || Boolean(video)) &&
             (!video || (reportable(job) && job.caseIds.length === 1 && job.caseIds[0] === t.caseIds[0]))
         })
         if (!currentSession()) return fail(c,'unauthorized')

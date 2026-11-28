@@ -328,7 +328,7 @@ export function createRepairRoutes(deps: {
       language: scope.groupKey ? 'de' : cs.language,
       fieldJob,
       mayEnter: fieldJob && deps.mayEnter(cs,job),
-      canReport: true,
+      canReport: !fieldJob?.requireCompletionVideo || fieldJob.canReport,
       lessons: scope.groupKey ? [] : lessons(job),
       reports: reports(
         job,
@@ -454,6 +454,8 @@ export function createRepairRoutes(deps: {
       (world) => {
         const current = access(token, world)
         if (!current) throw new RepairReportConflict()
+        const field = deps.fieldJobs.view(current.job)
+        if (field?.requireCompletionVideo && !field.canReport) throw new RepairReportConflict()
         if (!repairs.confirm(current.scope, mediaId)) {
           if (repairs.recordingAlreadyUsed(current.scope, mediaId)) throw new RecordingAlreadyUsed()
           throw new RepairReportConflict()

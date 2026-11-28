@@ -239,7 +239,7 @@ function ScopedTechnicianView({
           )}
           <div className="pl-column">
             {finished && (
-              <section className="pl-panel callout pl-repair-receipt" role="status">
+              <section id="repair-report" className="pl-panel callout pl-repair-receipt" role="status">
                 <h2>{t('Bericht gespeichert', 'Report saved')}</h2>
                 <p>
                   {t(
@@ -275,9 +275,8 @@ function ScopedTechnicianView({
                     <RepairLessons lessons={data.lessons} t={t} />
                   </section>
                 )}
-                {data.canReport &&
-                  !finished &&
-                  (draft && !replacing ? (
+                {data.canReport && !finished && <div id="repair-report">
+                  {draft && !replacing ? (
                     <Review
                       key={draft.mediaId}
                       draft={draft}
@@ -317,10 +316,11 @@ function ScopedTechnicianView({
                         </button>
                       )}
                     </>
-                  ))}
+                  )}
+                </div>}
                 {!data.canReport && !finished && (
                   <p className="pl-muted">
-                    {t(
+                    {data.fieldJob?.canAccept ? t('Übernimm den Auftrag, um den Einsatz zu dokumentieren.', 'Accept the job to document the work.') : t(
                       'Für diesen Auftrag können keine weiteren Berichte eingereicht werden.',
                       'This job is no longer accepting reports.',
                     )}
