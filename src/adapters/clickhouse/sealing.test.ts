@@ -86,7 +86,7 @@ describe('payload sealing', () => {
   })
 
   it('does not open with a key derived from another secret', () => {
-    const other = createPayloadSealer(`${SECRET.slice(0, -1)}b`)
+    const other = createPayloadSealer(`${SECRET}-other`)
     expect(() => other.open(sealer.seal(PLAINTEXT, CONTEXT), CONTEXT)).toThrow(SealError)
   })
 
