@@ -136,7 +136,12 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const result = rooms.exchange({ caseId: auth.caseId, callId, role, participantId: auth.participant }, signal)
       return ctx.json(result.body, result.status as 200 | 400 | 403 | 404 | 409 | 410 | 413 | 503)
     })
-    sub.use('/turn',async(ctx,next)=> {const a=ctx.get('callAuth');if(options.captureAllowed && !options.captureAllowed(a.caseId,a.staffId))return ctx.body(null,403);await next()})
+    sub.use('/turn', async (ctx, next) => {
+      const auth = ctx.get('callAuth')
+      if (options.captureAllowed && !options.captureAllowed(auth.caseId, auth.staffId))
+        return ctx.json({ error: 'transcription_disabled' }, 403)
+      await next()
+    })
     sub.post('/turn', async ctx => {
       const auth = ctx.get('callAuth')
       const phaseRevision = current(auth).phaseRevision

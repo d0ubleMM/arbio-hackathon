@@ -113,6 +113,10 @@ export async function openCallMicrophone(
     }
     const microphone = stream
     const track = microphone.getAudioTracks()[0]
+    const discardInterruptedSpeech = () => {
+      if (context.state !== 'running') segments.discard()
+    }
+    context.addEventListener('statechange', discardInterruptedSpeech)
     track.addEventListener('ended', onLost)
     worklet.addEventListener('processorerror', onLost)
     return {
@@ -121,6 +125,7 @@ export async function openCallMicrophone(
         if (stopping) return stopping
         stopping = (async () => {
           accepting = flush
+          context.removeEventListener('statechange', discardInterruptedSpeech)
           track.removeEventListener('ended', onLost)
           worklet.removeEventListener('processorerror', onLost)
           microphone.getTracks().forEach(t => t.stop())

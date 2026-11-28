@@ -254,7 +254,9 @@ it('uses a case-scoped audio link with independent opt-in, two authenticated aud
         body: Buffer.from(text),
       })
     }
-    expect((await turn(guest, 'This is private')).status).toBe(403)
+    const audioOnly = await turn(guest, 'This is private')
+    expect(audioOnly.status).toBe(403)
+    expect(await audioOnly.json()).toEqual({error: 'transcription_disabled'})
     expect(f.stt).not.toHaveBeenCalled()
     await f.parse(f.post(guest + '/consent', { transcription: true }))
     expect(await f.parse(f.get(guest))).toMatchObject({ notes: true })

@@ -313,7 +313,10 @@ export async function arrivalReply(deps: HttpDeps, c: CaseState, tag: Notice, te
   const answer = yes ? 'fits' : 'change'
   if (tag.kind !== 'plan' && (!timing || !a || a.plan.kind === 'arrived')) {
     if (!yes && !negative.test(text)) return false
-    // Acknowledging a status update belongs in the transcript; it grants no other permission.
+    // A short reply to an update belongs to this visit even when another question is open.
+    const followUp = de
+      ? 'Was stimmt an der Einsatzmeldung für dich nicht? Schreib uns bitte kurz, was wir mit dem Team klären sollen.'
+      : 'What is wrong with the visit update? Please tell us what you would like us to check with the team.'
     const stored = await deps.engine.submit(
       [
         {
@@ -328,6 +331,10 @@ export async function arrivalReply(deps: HttpDeps, c: CaseState, tag: Notice, te
             arrivalReply: tag.ticketId,
           },
         },
+        ...(!yes ? [event({
+          type: 'agent.message_sent', caseId: c.id, kind: 'info',
+          messageId: deps.ids.next('message'), text: followUp,
+        })] : []),
       ],
       (w) => w.cases[c.id] === c,
       { atomic: true },

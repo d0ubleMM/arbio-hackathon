@@ -343,6 +343,51 @@ it('drops a queued discount after withdrawal and never sends it for a later unre
   expect(delivered.join(' ')).not.toContain('Nachlass')
 })
 
+it('resumes a staff update and only the current plan when the same guest reopens the service window', async () => {
+  const h = await service()
+  const yesterday = new Date(+h.clock.now() - 23.5 * 3_600_000).toISOString()
+  await h.callback('inbound', h.incoming('Die Heizung bleibt kalt.', randomUUID(), {timestamp: yesterday}))
+  const cs = Object.values(h.engine.world().cases)[0]!
+  h.clock.set(new Date(+h.clock.now() + 3_600_000))
+  await h.staff(cs.id, 'Wir prüfen die Heizung.')
+  const actor = {kind: 'system', component: 'fixture'} as const
+  const planId = h.http.ids.next('plan')
+  async function propose(version: number, label: string) {
+    await h.engine.submit([{actor, payload: {
+      type: 'plan.proposed', caseId: cs.id, planId, version, understanding: [], asks: [],
+      steps: [{id: 'visit', kind: 'dispatch', label}], basedOnFacts: [], findingMediaIds: [],
+    }}])
+    await h.channel.flush()
+  }
+  await propose(1, 'Erstes Zeitfenster')
+  await propose(2, 'Aktuelles Zeitfenster')
+  expect(h.sent.some(m => /Zeitfenster|Wir prüfen/.test(m.text))).toBe(false)
+  const back = h.incoming('Ich bin wieder erreichbar.')
+  await h.callback('inbound', back)
+  await h.callback('inbound', back)
+  expect(h.sent.filter(m => m.text === 'Wir prüfen die Heizung.')).toHaveLength(1)
+  expect(h.sent.filter(m => m.text.includes('Aktuelles Zeitfenster'))).toHaveLength(1)
+  expect(h.sent.some(m => m.text.includes('Erstes Zeitfenster'))).toBe(false)
+})
+
+it('keeps a withdrawn compensation-only plan out of a WhatsApp confirmation', async () => {
+  const h = await service()
+  await h.callback('inbound', h.incoming('Ich möchte eine Erstattung.'))
+  const cs = Object.values(h.engine.world().cases)[0]!
+  const actor = {kind: 'system', component: 'fixture'} as const
+  await h.engine.submit([{actor, payload: {
+    type: 'plan.proposed', caseId: cs.id, planId: h.http.ids.next('plan'), version: 1,
+    understanding: [], asks: [], steps: [{id: 'refund', kind: 'compensation', label: 'Erstattung prüfen'}],
+    basedOnFacts: [], findingMediaIds: [],
+  }}])
+  await h.channel.flush()
+  const offer = h.sent.find(m => m.text.includes('Erstattung prüfen'))!
+  expect(offer).toBeDefined()
+  await h.callback('inbound', h.incoming('Ich möchte keine Erstattung mehr.'))
+  await h.callback('inbound', h.incoming('Ja', randomUUID(), {context: {message_uuid: offer.id}}))
+  expect(h.engine.eventsOfCase(cs.id).some(e => e.payload.type === 'plan.confirmed')).toBe(false)
+})
+
 it('files the first attachment even when a readable copy cannot be obtained, and returns the private upload route', async () => {
   const h = await service()
   const m = h.incoming('', randomUUID(), {
@@ -559,6 +604,19 @@ it('keeps an unknown ETA honest, supersedes queued estimates and rejects stale o
   await resumed.channel.flush()
   expect(resumed.sent.filter((s) => s.text.includes('keine neue Bestätigung'))).toHaveLength(1)
   expect(resumed.sent.some((s) => s.text.includes('noch nicht fest'))).toBe(false)
+})
+
+it('asks what the guest disputes when they reply no to an on-site status', async () => {
+  const h = await openHeatingVisit()
+  expect((await h.send({requestId: randomUUID(), previousRevision: null, plan: {kind: 'arrived'}})).status).toBe(200)
+  await h.channel.flush()
+  const arrival = h.sent.find(m => m.text.includes('jetzt vor Ort'))!
+  const reply = h.incoming('Nein', randomUUID(), {context: {message_uuid: arrival.id}})
+  await h.callback('inbound', reply)
+  await h.callback('inbound', reply)
+  expect(h.sent.filter(m => m.text.includes('Was stimmt an der Einsatzmeldung'))).toHaveLength(1)
+  expect(h.engine.world().tickets[h.id]?.status).toBe('accepted')
+  expect(h.engine.world().cases[h.c.id]?.resolution.reportedWorked).toBeUndefined()
 })
 
 it('preserves unrelated issue intake and sends an explicit correction if an announced visit is cancelled', async () => {

@@ -37,6 +37,7 @@ interface CallView {
   }
 }
 interface Turn { key: string; body: string | Blob; callId?: string; questionId?: string }
+class TranscriptionDisabled extends Error {}
 
 const strings = {
   de: {
@@ -145,6 +146,7 @@ function CallControls({
   const [peerState, setPeerState] = useState<HandoverAudioState>()
   const [peerAttempt, setPeerAttempt] = useState(0)
   const pending = useRef<Turn[]>([])
+  const turnRequest = useRef<AbortController | undefined>(undefined)
   const inFlight = useRef<Promise<boolean> | undefined>(undefined)
   const [sendError, setSendError] = useState(false)
   const [count, setCount] = useState(0)
@@ -154,6 +156,20 @@ function CallControls({
   const phase = view?.phase
   const credentials = role === 'guest' && base.startsWith('/api/pilot/g/') ? 'omit' : 'same-origin'
   useEffect(() => { if (phase) onPhaseChange?.(phase) }, [phase, onPhaseChange])
+
+  function discardTurns() {
+    turnRequest.current?.abort()
+    pending.current = []
+    setCount(0)
+    setSendError(false)
+    setQueuePaused(false)
+  }
+  useEffect(() => {
+    if (!transcriptionAllowed) {
+      discardTurns()
+      setMessage('')
+    }
+  }, [transcriptionAllowed])
 
   async function request(path: string, init: RequestInit = {}) {
     const url = new URL(base + path, location.href)
@@ -172,6 +188,10 @@ function CallControls({
       setMessage('')
       setStatusError(true)
       void stopMic(false)
+    }
+    if (path === '/turn' && response.status === 403) {
+      const error = await response.json().catch(() => null)
+      if (error?.error === 'transcription_disabled') throw new TranscriptionDisabled()
     }
     if (!response.ok) throw new Error(String(response.status))
     return response
@@ -214,17 +234,27 @@ function CallControls({
         if (turn.questionId) headers.set('x-question-id', turn.questionId)
         const audioTurn = turn.body instanceof Blob
         headers.set('content-type', audioTurn ? 'audio/wav' : 'application/json')
+        const controller = new AbortController()
+        turnRequest.current = controller
         try {
-          const response = await request('/turn', { method: 'POST', headers, body: audioTurn ? turn.body : JSON.stringify({
+          const response = await request('/turn', { method: 'POST', headers, signal: controller.signal, body: audioTurn ? turn.body : JSON.stringify({
             key: turn.key, text: turn.body, callId: turn.callId, questionId: turn.questionId,
           }) })
+          if (pending.current[0] !== turn) continue
           await applyResponse(response)
           if (active.current) guestChat?.delivered()
-        } catch {
+        } catch (error) {
+          if (pending.current[0] !== turn) continue
+          if (error instanceof TranscriptionDisabled) {
+            discardTurns()
+            return true
+          }
           if (active.current) setSendError(true)
           return false
+        } finally {
+          turnRequest.current = undefined
         }
-        pending.current.shift()
+        if (pending.current[0] === turn) pending.current.shift()
         if (active.current) { setCount(pending.current.length); setSendError(false) }
       }
       return true
@@ -234,7 +264,7 @@ function CallControls({
   }
 
   function enqueue(body: string | Blob, questionId?: string) {
-    if (!active.current || pending.current.length >= 6) return
+    if (!active.current || !captureEnabled.current || pending.current.length >= 6) return
     pending.current.push({ body, key: crypto.randomUUID(), callId: latest.current?.callId, questionId })
     setCount(pending.current.length)
     if (pending.current.length === 6) {
@@ -254,6 +284,21 @@ function CallControls({
       micStopping.current = stopped
       try { await stopped } finally { if (micStopping.current === stopped) micStopping.current = undefined }
     } else await micStopping.current
+  }
+
+  async function finishTurns() {
+    await stopMic(captureEnabled.current)
+    return !captureEnabled.current || drain()
+  }
+
+  async function retryAudio() {
+    try {
+      const context = mic.current?.context
+      if (context && context.state !== 'running') await context.resume()
+      setPeerAttempt(value => value + 1)
+    } catch {
+      setMicError(true)
+    }
   }
 
   const maySpeak = role === 'guest' || (view?.phase === 'staff' && view.ownsCall === true && !!view.callId)
@@ -296,6 +341,7 @@ function CallControls({
       clearInterval(timer)
       window.removeEventListener('pagehide', onExit)
       pending.current = []
+      turnRequest.current?.abort()
       void stopMic(false)
     }
   }, [base, role])
@@ -319,7 +365,7 @@ function CallControls({
     const endpoint = base + '/signal'
     void connectHandoverAudio({
       role, endpoint, stream, signal: controller.signal, iceServers: latest.current?.iceServers, httpsAudio, audioContext:mic.current?.context,
-      flushRemoteTurns: async () => { await stopMic(); return drain() },
+      flushRemoteTurns: finishTurns,
       fetch: (url, init = {}) => {
         const headers = new Headers(init.headers)
         headers.set('x-call-id', callId)
@@ -344,10 +390,7 @@ function CallControls({
     if (!expected || busyRef.current) return
     busyRef.current = true; setBusy(true); setCommandError(false)
     try {
-      if (which === 'return') {
-        await stopMic()
-        if (!await drain()) return
-      }
+      if (which === 'return' && !await finishTurns()) return
       const response = await request('/' + which, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ callId: expected }) })
       await applyResponse(response)
     } catch {
@@ -437,7 +480,7 @@ function CallControls({
       {micError && <p role="alert">{t.micFailed}</p>}
       {peerState === 'connecting' && <span role="status">{t.connecting}</span>}
       {peerState === 'connected' && <span role="status">{t.connected}</span>}
-      {peerState && ['closed', 'disconnected', 'failed'].includes(peerState) && <span role="status">{t.offline} {peerState !== 'disconnected' && <button type="button" onClick={() => setPeerAttempt(value => value + 1)}>{t.retryAudio}</button>}</span>}
+      {peerState && ['closed', 'disconnected', 'failed'].includes(peerState) && <span role="status">{t.offline} {peerState !== 'disconnected' && <button type="button" onClick={() => void retryAudio()}>{t.retryAudio}</button>}</span>}
       {!chat && transcriptionAllowed && !(compact && role === 'guest') && <form onSubmit={e => sendText(e)}>
         <label>{t.text}<textarea ref={composer} maxLength={2000} value={message} onChange={e => setMessage(e.target.value)} /></label>
         <button disabled={busy || count >= 6 || !message.trim()}>{t.send}</button>
@@ -456,7 +499,7 @@ function CallControls({
     {role === 'guest' && onGuestHangup && <button type="button" disabled={busy} onClick={async()=>{
       if (busyRef.current) return
       busyRef.current=true;setBusy(true)
-      try { await stopMic(); if (await drain()) await onGuestHangup() }
+      try { if (await finishTurns()) await onGuestHangup() }
       finally { busyRef.current=false; if (active.current) setBusy(false) }
     }}>{language.startsWith('de')?'Auflegen':'Hang up'}</button>}
     {role === 'staff' && maySpeak && <button type="button" disabled={busy} onClick={() => void command('return')}>{automaticFollowUp ? (language.startsWith('de')?'Gespräch beenden':'End call') : t.handback}</button>}

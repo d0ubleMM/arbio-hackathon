@@ -59,6 +59,7 @@ export async function connectHttpsAudio(options: HandoverAudioOptions) {
     clearTimeout(timer)
     options.signal?.removeEventListener('abort', leave)
     window.removeEventListener('pagehide', leave)
+    context.removeEventListener('statechange', checkAudio)
     capture.port.close()
     capture.disconnect()
     source.disconnect()
@@ -84,6 +85,9 @@ export async function connectHttpsAudio(options: HandoverAudioOptions) {
   }
   function leave() {
     close()
+  }
+  function checkAudio() {
+    if (context.state !== 'running') close('failed')
   }
   function encode() {
     const frames = outgoing.splice(0)
@@ -196,6 +200,8 @@ export async function connectHttpsAudio(options: HandoverAudioOptions) {
   }
   options.signal?.addEventListener('abort', leave, { once: true })
   window.addEventListener('pagehide', leave)
+  context.addEventListener('statechange', checkAudio)
+  checkAudio()
   void tick()
   return { close: leave }
 }

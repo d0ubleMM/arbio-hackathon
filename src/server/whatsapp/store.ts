@@ -14,6 +14,8 @@ type Row = {
   attempt: number
   claim: string | null
   arrival: string | null
+  askKey: string | null
+  reason: string | null
 }
 export function openWhatsAppStore(path: string) {
   if (path !== ':memory:') preparePrivateSqliteFile(path)
@@ -112,7 +114,8 @@ export function openWhatsAppStore(path: string) {
           (!r.used || (peer(phone)?.stay === r.stay && peer(phone)?.guest === r.guest))
         if (ok) {
           db.prepare(
-            `UPDATE outbound SET state='cancelled' WHERE state='queued' AND stay<>'' AND EXISTS (
+            `UPDATE outbound SET state='cancelled',reason='handset_changed'
+            WHERE (state='queued' OR (state='held' AND reason='window')) AND stay<>'' AND EXISTS (
             SELECT 1 FROM peers p WHERE p.phone=outbound.phone AND p.stay=outbound.stay
             AND (p.phone=? OR p.stay=?) AND NOT (p.phone=? AND p.stay=? AND p.guest=?))`,
           ).run(phone, r.stay, phone, r.stay, r.guest)
@@ -194,6 +197,12 @@ export function openWhatsAppStore(path: string) {
     },
     cursor: () => Number(db.prepare('SELECT seq FROM cursor').get()!.seq),
     advance: (seq: number) => db.prepare('UPDATE cursor SET seq=max(seq,?)').run(seq),
+    reopenWindows(cutoff: number) {
+      db.prepare(`UPDATE outbound SET state='queued'
+        WHERE state='held' AND reason='window' AND EXISTS (
+          SELECT 1 FROM peers p WHERE p.phone=outbound.phone AND p.stay=outbound.stay AND p.seen>?
+        )`).run(cutoff)
+    },
     ready(now: number) {
       return db
         .prepare(
@@ -219,7 +228,9 @@ export function openWhatsAppStore(path: string) {
       db.prepare("UPDATE outbound SET state='held',reason=? WHERE ref=?").run(reason, ref)
     },
     failedVisits() {
-      return db.prepare("SELECT ref,caseId,arrival FROM outbound WHERE reviewed=0 AND arrival IS NOT NULL AND state IN ('held','failed','uncertain') ORDER BY rowid LIMIT 32").all() as {ref:string;caseId:CaseId;arrival:string}[]
+      return db.prepare(`SELECT ref,caseId,arrival FROM outbound WHERE reviewed=0 AND arrival IS NOT NULL
+        AND (state IN ('held','failed','uncertain') OR (state='cancelled' AND reason='handset_changed'))
+        ORDER BY rowid LIMIT 32`).all() as {ref:string;caseId:CaseId;arrival:string}[]
     },
     reviewed(ref:string) { db.prepare('UPDATE outbound SET reviewed=1 WHERE ref=?').run(ref) },
     recoveredVisits() {

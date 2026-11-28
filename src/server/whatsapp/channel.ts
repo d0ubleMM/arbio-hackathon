@@ -473,6 +473,7 @@ export function createGuestWhatsApp(
           db.advance(e.seq)
         }
       }
+      db.reopenWindows(now() - day)
       for (;;) {
         const rows = db.ready(now())
         if (!rows.length) break
@@ -504,9 +505,30 @@ export function createGuestWhatsApp(
               continue
             }
           }
+          let body = r.body
+          if (r.reason === 'window' && r.caseId) {
+            const cs = engine.world().cases[r.caseId]
+            if (!cs) { db.cancel(r.ref); continue }
+            if (r.askKey) {
+              const view = deps.core.visibility.guestCase(engine.world(), cs.id, viewDeps(deps))
+              if (cs.status === 'resolved' || askKey(view.pendingAsk, cs) !== r.askKey) {
+                db.cancel(r.ref)
+                continue
+              }
+              body = prompt(view, cs) ?? body
+            } else if (/^(?:Öffnen Sie diesen privaten Link für das Audiogespräch|Open this private link for an audio call)/u.test(body)) {
+              body = cs.language.startsWith('de')
+                ? 'Sende ANRUF, wenn du jetzt mit dem Serviceteam sprechen möchtest.'
+                : 'Send CALL if you would like to speak to guest services now.'
+            } else {
+              // Refresh generated case links after an outage or a change of the public origin.
+              body = body.replace(/https?:\/\/[^\s/]+\/c\/[\w-]+\/case\/([\w-]+)(\?live=1)?/gu,
+                (link, id: string, live: string | undefined) => id === cs.id ? web(cs.reservationId, cs.id, !!live) : link)
+            }
+          }
           if (!db.sending(r.ref,now())) continue
           try {
-            db.sent(r.ref, await send(r.phone, r.body, r.ref), now())
+            db.sent(r.ref, await send(r.phone, body, r.ref), now())
           } catch (e) {
             if (e instanceof SendError && e.certainty === 'retry')
               db.retry(r.ref, now() + Math.min(300_000, 2000 * 2 ** Math.min(r.attempt, 7)))
