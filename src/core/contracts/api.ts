@@ -246,8 +246,8 @@ export interface Engine {
   /** Replays the store into the world and resumes pending side effects. */
   start(): Promise<void>
   stop(): Promise<void>
-  /** Appends externally caused events (guest, staff, webhook) and runs the loop until it is quiet. */
-  submit(events: NewEvent[], when?: (world: WorldState) => boolean): Promise<EventEnvelope[]>
+  /** Runs external events until quiet. An atomic input batch rejects together if a member is invalid. */
+  submit(events: NewEvent[], when?: (world: WorldState) => boolean, options?: { atomic?: boolean }): Promise<EventEnvelope[]>
   world(): WorldState
   /** All stored events touching one case, oldest first. */
   eventsOfCase(caseId: CaseId): EventEnvelope[]

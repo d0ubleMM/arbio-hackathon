@@ -171,6 +171,17 @@ function gradium(env: Env): GradiumConfig | undefined {
   })
 }
 
+export function clickHouseDatabase(env: Env): string | undefined {
+  const primary = read(env, 'CLICKHOUSE_DATABASE') ?? 'default'
+  if (!flag(env, 'DEMO_MODE')) return primary
+  const demo = read(env, 'CLICKHOUSE_DEMO_DATABASE')
+  if (!demo) return
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(demo) || ['default', 'system', 'information_schema', primary.toLowerCase()].includes(demo.toLowerCase()))
+    throw new ConfigError('CLICKHOUSE_DEMO_DATABASE must name a separate, dedicated demo database.')
+  if ((read(env, 'PSEUDONYM_SECRET')?.length ?? 0) < 32) return
+  return demo
+}
+
 function clickhouse(env: Env): ClickHouseConfig | undefined {
   const url = read(env, 'CLICKHOUSE_URL')
   const username = read(env, 'CLICKHOUSE_USER')
@@ -185,7 +196,8 @@ function clickhouse(env: Env): ClickHouseConfig | undefined {
   }
   const plainLocal = parsed.protocol === 'http:' && isLocalHost(parsed.hostname)
   if (parsed.protocol !== 'https:' && !plainLocal) throw new ConfigError('CLICKHOUSE_URL must start with https:// (plain http:// is allowed for localhost only).')
-  return { url, username, password, database: read(env, 'CLICKHOUSE_DATABASE') ?? 'default' }
+  const database = clickHouseDatabase(env)
+  return database ? { url, username, password, database } : undefined
 }
 
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i

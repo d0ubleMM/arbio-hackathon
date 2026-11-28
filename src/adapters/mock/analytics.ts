@@ -37,6 +37,11 @@ export function createMemorySink(): MemoryEventSink {
         stored.push(copyRow(event))
       }
     },
+    async clear() {
+      stored.length = 0
+      seen.clear()
+      return true
+    },
     async flush() {},
     async close() {},
     rows() {

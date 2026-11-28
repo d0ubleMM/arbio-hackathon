@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ClickHouseSettings } from '@clickhouse/client'
-import { asId, isoTime } from '@core/contracts'
+import { asId, EventStoreRecoveryError, isoTime } from '@core/contracts'
 import type {
   Actor,
   AdapterDeps,
@@ -16,6 +16,7 @@ import type {
 } from '@core/contracts'
 import {
   ACKNOWLEDGED_INSERT,
+  clickHouseStreamKey,
   createClickHouseClient,
   describeError,
   failureMessage,
@@ -27,6 +28,7 @@ import {
   toSafeInteger,
 } from './client'
 import type { ClickHouseClientLike, LogFields } from './client'
+import { openCheckpoint } from './checkpoint'
 import { createPayloadSealer, SealError } from './sealing'
 import type { PayloadSealer } from './sealing'
 
@@ -46,6 +48,8 @@ import type { PayloadSealer } from './sealing'
 export interface ClickHouseEventStoreOptions {
   /** Use this client instead of creating one. The caller keeps ownership and closes it. */
   client?: ClickHouseClientLike
+  /** Independent local integrity state for this event database. */
+  checkpointPath?: string
   /** Rows fetched per round trip by readFrom. */
   pageSize?: number
   /**
@@ -62,7 +66,7 @@ export interface ClickHouseEventStore extends EventStore {
 }
 
 /** The log in ClickHouse is not what this server wrote: a row was changed, moved, removed or added. */
-export class EventLogIntegrityError extends Error {
+export class EventLogIntegrityError extends EventStoreRecoveryError {
   readonly seq: number
 
   constructor(seq: number, problem: string) {
@@ -117,6 +121,9 @@ export function createClickHouseEventStore(
 ): ClickHouseEventStore {
   const events = qualify(config.database, 'events')
   const sealer = createPayloadSealer(deps.payloadKey)
+  const checkpoint = options.checkpointPath
+    ? openCheckpoint(options.checkpointPath, clickHouseStreamKey(config))
+    : undefined
   const client = options.client ?? createClickHouseClient(config)
   const pageSize = positiveInteger(options.pageSize) ?? DEFAULT_PAGE_SIZE
   const insertSettings = options.insertSettings ?? ACKNOWLEDGED_INSERT
@@ -143,7 +150,7 @@ export function createClickHouseEventStore(
       return await task()
     } catch (error) {
       logger.error(`clickhouse event store: ${operation} failed`, { ...fields, ...describeError(error), unreachable: isConnectionFailure(error) })
-      throw new Error(failureMessage(`ClickHouse event store: ${operation}`, error), { cause: error })
+      throw new EventStoreRecoveryError(failureMessage(`ClickHouse event store: ${operation}`, error), { cause: error })
     }
   }
 
@@ -159,9 +166,46 @@ export function createClickHouseEventStore(
     return lastSeq
   }
 
+  /** Establish a baseline once, or reconcile the last acknowledged or explicitly staged write. */
+  async function reconcile(lastSeq: number) {
+    if (!checkpoint) return
+    const state = checkpoint.state()
+    if (state) {
+      const intended = state.op === 'reset' ? 0 : checkpoint.end()
+      if (lastSeq !== state.ack && lastSeq !== intended)
+        throw integrityViolation(logger, lastSeq, 'the remote log position differs from the independent checkpoint')
+    } else {
+      // A process that stopped during initial adoption left only uncommitted baseline pages.
+      checkpoint.discardBootstrap()
+    }
+    // Recheck the previous anchor and all staged rows when recovering an ambiguous append.
+    let cursor = state ? Math.max(0, Math.min(lastSeq, state.ack) - 1) : 0
+    while (cursor < lastSeq) {
+      const params = { after_seq: cursor, page_size: Math.min(lastSeq - cursor, pageSize) }
+      const page = await guarded('checking log continuity', {}, () => selectRows(client, selectAfter(events), params, readSettings))
+      if (page.length !== params.page_size) throw integrityViolation(logger, cursor + 1, 'incomplete checkpoint page')
+      const rows = page.map(raw => {
+        const parsed = storedRow.safeParse(raw)
+        if (!parsed.success) throw integrityViolation(logger, cursor + 1, 'the checkpoint row is malformed')
+        const row = parsed.data
+        openRow(sealer, logger, row, ++cursor)
+        if (state && !checkpoint.matches(row)) throw integrityViolation(logger, cursor, 'row differs from the independent checkpoint')
+        return row
+      })
+      if (!state) checkpoint.bootstrapPage(rows)
+    }
+    checkpoint.settle(lastSeq)
+  }
+
   async function currentLastSeq(): Promise<number> {
     if (knownLastSeq === undefined) {
-      knownLastSeq = await loadLastSeq()
+      const remote = await loadLastSeq()
+      try { await reconcile(remote) }
+      catch (error) {
+        if (error instanceof EventStoreRecoveryError) throw error
+        throw new EventStoreRecoveryError('Could not reconcile the local ClickHouse checkpoint', { cause: error })
+      }
+      knownLastSeq = remote
       logger.info('clickhouse event store: log position loaded', { lastSeq: knownLastSeq })
     }
     return knownLastSeq
@@ -173,6 +217,8 @@ export function createClickHouseEventStore(
     const sealed = newEvents.map((event, index) => sealEvent(sealer, event, ids.next('event'), lastSeq + index + 1, time))
     // Unknown until the server has answered: if the insert fails, it may still have reached the table,
     // and the next operation has to ask the server instead of reusing seqs that might be taken.
+    try { checkpoint?.stage(lastSeq, sealed.map(entry => entry.row)) }
+    catch (error) { throw new EventStoreRecoveryError('Could not stage the ClickHouse checkpoint', { cause: error }) }
     knownLastSeq = undefined
     try {
       await client.insert({
@@ -186,13 +232,12 @@ export function createClickHouseEventStore(
       // A timeout or a dropped connection after the server wrote the rows looks like a failure here.
       // Telling the engine "failed" would leave events in the log that the engine never folded and would
       // probably write again. So the server is asked what it holds after lastSeq.
-      if ((await landedRows(lastSeq, sealed.map(entry => entry.row))) === 'all') {
-        knownLastSeq = lastSeq + sealed.length
-        logger.warn('clickhouse event store: append confirmed by reading it back after a failed answer', { events: sealed.length })
-        return sealed.map(entry => entry.envelope)
-      }
-      throw new Error(failureMessage('ClickHouse event store: append', error), { cause: error })
+      if ((await landedRows(lastSeq, sealed.map(entry => entry.row))) !== 'all')
+        throw new EventStoreRecoveryError(failureMessage('ClickHouse event store: append', error), { cause: error })
+      logger.warn('clickhouse event store: append confirmed by reading it back after a failed answer', { events: sealed.length })
     }
+    try { checkpoint?.settle(lastSeq + sealed.length) }
+    catch (error) { throw new EventStoreRecoveryError('Could not acknowledge the local ClickHouse checkpoint', { cause: error }) }
     knownLastSeq = lastSeq + sealed.length
     return sealed.map(entry => entry.envelope)
   }
@@ -222,7 +267,7 @@ export function createClickHouseEventStore(
     assertCount('afterSeq', afterSeq)
     if (limit !== undefined) assertCount('limit', limit)
     // Taken before the first query: everything acknowledged by now has to be visible to this read.
-    const acknowledged = knownLastSeq
+    const acknowledged = checkpoint ? await currentLastSeq() : knownLastSeq
     const startedIn = generation
     const envelopes: EventEnvelope[] = []
     let cursor = afterSeq
@@ -234,6 +279,8 @@ export function createClickHouseEventStore(
       const rows = await guarded('read', { afterSeq: cursor }, () => selectRows(client, selectAfter(events), params, readSettings))
       for (const raw of rows) {
         const envelope = openRow(sealer, logger, raw, cursor + 1)
+        if (checkpoint && !checkpoint.matches(storedRow.parse(raw)))
+          throw integrityViolation(logger, envelope.seq, 'row differs from the independent checkpoint')
         envelopes.push(envelope)
         cursor = envelope.seq
       }
@@ -247,21 +294,24 @@ export function createClickHouseEventStore(
   }
 
   async function clear(): Promise<void> {
+    if (checkpoint) checkpoint.startReset(await currentLastSeq())
     knownLastSeq = undefined
     generation += 1
     await guarded('clearing the log', {}, () => client.command({ query: `TRUNCATE TABLE ${events}` }))
+    checkpoint?.settle(0)
     knownLastSeq = 0
     logger.warn('clickhouse event store: log cleared')
   }
 
   return {
     append: (newEvents, at) => (newEvents.length === 0 ? Promise.resolve([]) : serialised(() => append(newEvents, at))),
-    readFrom,
+    readFrom: (after, limit) => checkpoint ? serialised(() => readFrom(after, limit)) : readFrom(after, limit),
     lastSeq: () => serialised(currentLastSeq),
     clear: () => serialised(clear),
     close: async () => {
       // An append on its way must get its answer before the connection goes.
       await tail
+      checkpoint?.close()
       if (options.client === undefined) await client.close()
     },
   }
@@ -286,7 +336,7 @@ function sealEvent(
   id: EventId,
   seq: number,
   time: EventTime,
-): { envelope: EventEnvelope; row: Record<string, unknown> } {
+) {
   const json = JSON.stringify({ at: time.iso, actor: event.actor, causedBy: event.causedBy, payload: event.payload })
   const body: unknown = JSON.parse(json)
   if (!isStoredBody(body)) throw new TypeError('ClickHouse event store: an event needs an actor kind and a payload type')

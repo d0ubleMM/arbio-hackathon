@@ -16,7 +16,7 @@ export type { ClickHouseEventStore, ClickHouseEventStoreOptions } from './event-
 
 export { clickHouseSchema } from './schema'
 
-export { CLOUD_IDLE_HINT, createClickHouseClient, isConnectionFailure } from './client'
+export { CLOUD_IDLE_HINT, clickHouseStreamKey, createClickHouseClient, isConnectionFailure } from './client'
 export type { ClickHouseClientLike } from './client'
 
 export { ANALYTICS_LABEL_KEYS, ANALYTICS_NUMBER_KEYS } from './convention'

@@ -23,7 +23,7 @@ import { asEvents, describeError, guarded } from './util'
 /** The engine as the composition root holds it: the contract plus the demo reset and the live hand-back. */
 export interface EngineHandle extends Engine {
   /** Waits for the queue, forgets everything in memory and replays the store (after the demo cleared it). */
-  reset(): Promise<void>
+  reset(clearDemoState?: () => Promise<void>, finishReset?: () => void): Promise<void>
   /** Takes over the result of a finished live session (called by the live sink). */
   completeLiveSession(result: LiveInspectionResult): Promise<void>
   /**
@@ -94,11 +94,20 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
   const loop = createLoop(deps, io, coreDeps)
   const queue = createSerialQueue()
   let stopped = false
+  let resetIncomplete = false
   let recordings: RoomRecordingNote[] = []
 
-  function serial<T>(job: () => Promise<T>): Promise<T> {
+  function serial<T>(job: () => Promise<T>, retryReset = false): Promise<T> {
     if (stopped) return Promise.reject(new Error('the engine has been stopped'))
-    return queue.run(job)
+    return queue.run(async () => {
+      if (resetIncomplete && !retryReset) throw Error('Demo reset is incomplete')
+      if (loop.needsReplay() && !retryReset) await loop.recover()
+      return job()
+    })
+  }
+
+  function assertReadable() {
+    if (resetIncomplete || loop.needsReplay()) throw Error('Event state is being recovered')
   }
 
   function caseOf(caseId: CaseId) {
@@ -345,10 +354,16 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
   return {
     start: () => serial(replay),
     stop,
-    reset: () => serial(replay),
-    submit: (events, when): Promise<EventEnvelope[]> => serial(async () => when && !when(loop.world()) ? [] : loop.run(events)),
-    world: () => loop.world(),
-    eventsOfCase: (caseId) => loop.eventsOfCase(caseId),
+    reset: (clearDemoState, finishReset) => serial(async () => {
+      if (clearDemoState) resetIncomplete = true
+      await clearDemoState?.()
+      await replay()
+      finishReset?.()
+      resetIncomplete = false
+    }, !!clearDemoState),
+    submit: (events, when, options): Promise<EventEnvelope[]> => serial(async () => when && !when(loop.world()) ? [] : loop.run(events, options)),
+    world: () => { assertReadable(); return loop.world() },
+    eventsOfCase: (caseId) => { assertReadable(); return loop.eventsOfCase(caseId) },
     subscribe: (listener) => loop.subscribe(listener),
     tick,
     openCase,

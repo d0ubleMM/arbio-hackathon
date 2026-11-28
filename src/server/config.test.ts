@@ -162,6 +162,8 @@ describe('partner blocks', () => {
     expect(partial.localModel).toBeUndefined()
     const full = loadConfig({
       DEMO_MODE: '1',
+      CLICKHOUSE_DEMO_DATABASE: 'case_demo',
+      PSEUDONYM_SECRET: SECRETS.PSEUDONYM_SECRET,
       CLICKHOUSE_URL: 'https://ch.example',
       CLICKHOUSE_USER: 'u',
       CLICKHOUSE_PASSWORD: 'p',
@@ -170,7 +172,7 @@ describe('partner blocks', () => {
       GRADIUM_API_KEY: 'g',
       TAVILY_API_KEY: 't',
     })
-    expect(full.clickhouse).toEqual({ url: 'https://ch.example', username: 'u', password: 'p', database: 'default' })
+    expect(full.clickhouse).toEqual({ url: 'https://ch.example', username: 'u', password: 'p', database: 'case_demo' })
     expect(full.localModel).toEqual({ url: 'http://127.0.0.1:11434', model: 'qwen' })
     expect(full.gradium).toEqual({ apiKey: 'g' })
     expect(full.tavily).toEqual({ apiKey: 't' })
@@ -183,9 +185,20 @@ describe('partner blocks', () => {
     expect(config.vonage).toBeUndefined()
   })
 
+  it('keeps simulation rows local until both a dedicated database and a persistent pseudonym key are configured', () => {
+    const remote = { CLICKHOUSE_URL: 'https://ch.example', CLICKHOUSE_USER: 'u', CLICKHOUSE_PASSWORD: 'p', CLICKHOUSE_DATABASE: 'arbio' }
+    const demo = { ...remote, DEMO_MODE: '1', CLICKHOUSE_DEMO_DATABASE: 'fixture_only' }
+    expect(loadConfig({ ...remote, ...SECRETS }).clickhouse?.database).toBe('arbio')
+    expect(loadConfig({ ...remote, ...SECRETS, DEMO_MODE: '1' }).clickhouse).toBeUndefined()
+    expect(loadConfig(demo).clickhouse).toBeUndefined()
+    expect(loadConfig({ ...demo, ...SECRETS }).clickhouse?.database).toBe('fixture_only')
+    for (const shared of ['default', 'Arbio', 'system', 'information_schema'])
+      expect(() => loadConfig({ ...demo, ...SECRETS, CLICKHOUSE_DEMO_DATABASE: shared })).toThrow(/dedicated/)
+  })
+
   it('send the ClickHouse password over https only, except to this machine', () => {
     // Security audit storage-10.
-    const clickhouse = { DEMO_MODE: '1', CLICKHOUSE_USER: 'u', CLICKHOUSE_PASSWORD: 'p' }
+    const clickhouse = { DEMO_MODE: '1', CLICKHOUSE_DEMO_DATABASE: 'case_demo', PSEUDONYM_SECRET: SECRETS.PSEUDONYM_SECRET, CLICKHOUSE_USER: 'u', CLICKHOUSE_PASSWORD: 'p' }
     expect(() => loadConfig({ ...clickhouse, CLICKHOUSE_URL: 'http://ch.example:8123' })).toThrow(/CLICKHOUSE_URL/)
     expect(() => loadConfig({ ...SECRETS, ...clickhouse, DEMO_MODE: '0', CLICKHOUSE_URL: 'http://10.0.0.5:8123' })).toThrow(/CLICKHOUSE_URL/)
     expect(() => loadConfig({ ...clickhouse, CLICKHOUSE_URL: 'ch.example:8443' })).toThrow(/CLICKHOUSE_URL/)

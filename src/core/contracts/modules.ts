@@ -230,6 +230,7 @@ export interface MockVerificationService extends VerificationService {
 }
 
 export interface MemoryEventSink extends EventSink {
+  clear(): Promise<boolean>
   rows(): AnalyticsEvent[]
 }
 

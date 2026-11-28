@@ -245,6 +245,17 @@ describe('memory analytics', () => {
     row({ type: 'case.opened', at: '2026-11-30T08:00:00.000Z', caseId: 'c3', unitId: 'uB', category: 'wifi' }),
   ]
 
+  it('resets reports and accepts event IDs reused by a new simulation', async () => {
+    const sink = mock.createMemorySink()
+    const reports = mock.createMemoryAnalytics(sink)
+    await sink.write(rows)
+    expect(await reports.questionRate(week)).not.toEqual([])
+    await sink.clear()
+    expect(await reports.questionRate(week)).toEqual([])
+    await sink.write(rows)
+    expect(sink.rows()).toEqual(rows)
+  })
+
   it('computes the five reports from the rows', async () => {
     const sink = mock.createMemorySink()
     await sink.write(rows)

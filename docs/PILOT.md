@@ -13,6 +13,20 @@ Start the guest service and operator inbox together with `npm ci` and `npm run p
 
 Use a dedicated service-account directory for `DATA_DIR` and `PILOT_DATA_DIR` on an encrypted volume. The SQLite event history contains guest messages, and the media directory contains guest and technician recordings. New main data directories are owner-only. On an existing installation, check directory permissions and include the database, media files and backups in the volume encryption policy.
 
+### Retiring a demonstration or pilot
+
+For a fictional run, assign an owner and a disposal date when provisioning the environment. Keep the entire run in dedicated data directories and, if enabled, a dedicated ClickHouse database. Guest messages, notes, transcriptions and facts can remain in the event history after the media retention period. The automatic 30-day rule covers media on resolved cases. Text history has no automatic per-case expiry.
+
+At the disposal date, the owner checks which installations, exports, recordings and backups belong to the run, stops its writers, then retires those dedicated data sets under the host's deletion procedure. Include the SQLite database and sidecars, pilot data, media, remote event and analytics tables, retained provider archives and backup copies. Record which copies were deleted and the expiry date for each retained backup. Check a subsequent restore in isolation so that expired data cannot re-enter service. The simulator reset clears the current main simulation. The pilot database and backups have separate lifecycles.
+
+For real stays, the property operator sets retention periods for messages, structured facts, media and backups, including how holds and deletion requests will be handled. A deployment with mixed live cases needs a selective erasure process that preserves other guests' records and replay consistency. Verify volume and backup encryption on each deployment before storing guest data.
+
+### ClickHouse for a simulation
+
+Demo analytics use memory by default. For remote reports, configure a persistent `PSEUDONYM_SECRET` of at least 32 characters and a distinct `CLICKHOUSE_DEMO_DATABASE` for each independently resettable simulation. Grant the demo account access only to its own database. The schema initializer selects the same database when `DEMO_MODE=1`. Reset clears its analytics and event state before accepting the next queued guest action.
+
+When ClickHouse is the event store, the main server keeps `clickhouse-checkpoint.sqlite` in `DATA_DIR`. It records the acknowledged sequence and fingerprints of the sealed rows. The first startup verifies the existing contiguous log and adopts that baseline. Use a trusted snapshot for this migration. Subsequent starts verify continuity against the local checkpoint. Keep the checkpoint on a persistent volume independent of the remote database. Stop the writer before taking a paired backup. For recovery, restore a matching pair and keep the checkpoint when diagnosing a mismatch. A simultaneous rollback of both stores requires an independent backup or off-host audit record to detect.
+
 ## Keeping the guest informed
 
 The guest thread records dispatch, acceptance, a confirmed or moved appointment, a missing part, an access issue and completion as soon as the connector confirms each change. The operator sees the same time-stamped messages. Open pages refresh automatically, and messages are available when someone returns to the case.

@@ -371,6 +371,9 @@ export interface TicketSystem {
 // Storage
 // ---------------------------------------------------------------------------------------------------
 
+/** A storage failure that requires replay before more events can be written. */
+export class EventStoreRecoveryError extends Error {}
+
 /**
  * Append-only, totally ordered log: the system of record. There is exactly one writer (the engine), so the
  * store assigns seq as lastSeq + 1 without gaps. Implementations: SQLite (default, zero set-up), memory

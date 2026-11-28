@@ -58,7 +58,7 @@ export interface Adapters {
   textToSpeech: TextToSpeech
   contractor: MessagingChannel
   verification: VerificationService
-  analyticsSink: EventSink
+  analyticsSink: EventSink & { clear(): Promise<boolean> }
   analytics: Analytics
   tickets: TicketSystem
   lookup?: ExternalLookup

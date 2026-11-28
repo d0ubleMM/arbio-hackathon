@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asId } from '@core/contracts'
+import { asId, EventStoreRecoveryError } from '@core/contracts'
 import type { CaseId, EffectId, EngineDeps, EventEnvelope, LiveDirectory, MessageId, NewEvent, ReservationId } from '@core/contracts'
 import { createMemoryEventStore } from '@server/store'
 import { createEngineWithIo } from './engine'
@@ -489,6 +489,113 @@ describe('engine: start, reset, stop', () => {
     await again.start()
     expect(again.world().seq).toBe(2)
     expect(again.eventsOfCase(caseId).length).toBe(2)
+  })
+
+  it('guards and commits an opt-in command as a single batch, preserving ordinary submission behavior', async () => {
+    const { engine, deps, reservation, io } = setup()
+    const id = await engine.openCase({ reservationId: reservation.id, channel: 'web' })
+    const pair = [guestMessage(id, reservation.id, 'first', 1), guestMessage(id, reservation.id, 'second', 2)]
+    const storeAppend = deps.store.append.bind(deps.store)
+    const calls: number[] = []
+    deps.store.append = async (events, at) => {
+      calls.push(events.length)
+      if (events.length === 2) throw Error('Fixture transaction rejected')
+      return storeAppend(events, at)
+    }
+    expect(await engine.submit(pair, () => false, { atomic: true })).toEqual([])
+    expect(calls).toEqual([])
+    await expect(engine.submit(pair, () => true, { atomic: true })).rejects.toThrow(/atomic event batch/)
+    expect(calls).toEqual([2])
+    expect(await deps.store.lastSeq()).toBe(1)
+    expect(io.performed).toEqual([])
+    await engine.submit(pair)
+    expect(calls).toEqual([2, 2, 1, 1])
+    expect(await deps.store.lastSeq()).toBe(3)
+  })
+
+  it('recovers a committed batch before the next command without splitting or duplicating it', async () => {
+    const io = fakeIo({ perform: async event => delivered(event) })
+    const { engine, deps, reservation } = setup({
+      decisionReact: (_world, event) => event.payload.type === 'guest.message_received' && event.payload.text === 'one'
+        ? [guestOutbound(event.payload.caseId, reservation.id, 'eff_recovered_guest')] : [],
+    }, io)
+    await engine.start()
+    const id = await engine.openCase({ reservationId: reservation.id, channel: 'web' })
+    const append = deps.store.append.bind(deps.store)
+    let calls = 0
+    deps.store.append = async (batch, at) => {
+      const events = await append(batch, at)
+      if (++calls === 1) throw new EventStoreRecoveryError('Ambiguous acknowledgement')
+      return events
+    }
+    await expect(engine.submit([guestMessage(id, reservation.id, 'one', 1), guestMessage(id, reservation.id, 'two', 2)])).rejects.toThrow(EventStoreRecoveryError)
+    expect(calls).toBe(1)
+    expect(() => engine.world()).toThrow(/recover/)
+    await engine.submit([guestMessage(id, reservation.id, 'three', 3)])
+    const log = engine.eventsOfCase(id)
+    expect(log.filter(e => e.payload.type === 'guest.message_received')).toHaveLength(3)
+    expect(log.filter(e => e.payload.type === 'outbound.requested')).toHaveLength(1)
+    expect(io.performed).toHaveLength(1)
+    const acknowledged = log.find(e => e.payload.type === 'guest.message_received')!
+    expect(io.mirrored.flat().filter(e => e.id === acknowledged.id)).toHaveLength(1)
+    expect(io.calls.filter(c => c.method === 'perceive' && c.seq === acknowledged.seq)).toHaveLength(1)
+    expect(await deps.store.lastSeq()).toBe(6)
+  })
+
+  it('continues a partially acknowledged ordinary split with its prefix and suffix exactly once', async () => {
+    const { engine, deps, reservation, io } = setup()
+    const id = await engine.openCase({ reservationId: reservation.id, channel: 'web' })
+    const append = deps.store.append.bind(deps.store)
+    let lost = 0
+    deps.store.append = async (batch, at) => {
+      if (batch.length > 1) throw Error('Split required by fixture')
+      const result = await append(batch, at)
+      const payload = batch[0]?.payload
+      if (payload?.type === 'guest.message_received' && ['two', 'three'].includes(payload.text) && lost < 2) {
+        lost++
+        throw new EventStoreRecoveryError('Lost single acknowledgement')
+      }
+      return result
+    }
+    const messages = ['one', 'two', 'three', 'four'].map((text, n) => guestMessage(id, reservation.id, text, n))
+    await expect(engine.submit(messages)).rejects.toThrow(EventStoreRecoveryError)
+    await expect(engine.tick()).rejects.toThrow(EventStoreRecoveryError)
+    await engine.tick()
+    const entries = engine.eventsOfCase(id).filter(e => e.payload.type === 'guest.message_received')
+    expect(entries.map(e => e.seq)).toEqual([2, 3, 4, 5])
+    for (const entry of entries) expect(io.mirrored.flat().filter(row => row.id === entry.id)).toHaveLength(1)
+  })
+
+  it('blocks queued writes and stale reads after partial reset until a reset succeeds', async () => {
+    const { engine, deps, reservation } = setup()
+    await engine.start()
+    await engine.openCase({ reservationId: reservation.id, channel: 'web' })
+    const reset = engine.reset(async () => {
+      await deps.store.clear()
+      throw Error('Media unavailable')
+    })
+    const next = engine.openCase({ reservationId: reservation.id, channel: 'web' })
+    const errors = await Promise.allSettled([reset, next])
+    expect(errors.map(r => r.status)).toEqual(['rejected', 'rejected'])
+    expect(() => engine.world()).toThrow()
+    await expect(engine.reset()).rejects.toThrow(/incomplete/)
+    await engine.reset(() => deps.store.clear())
+    expect(engine.world().seq).toBe(0)
+    await expect(engine.openCase({ reservationId: reservation.id, channel: 'web' })).resolves.toBeDefined()
+  })
+
+  it('serializes clearing demo storage with queued guest activity before replay', async () => {
+    const { engine, reservation, deps } = setup()
+    await engine.start()
+    const first = engine.openCase({ reservationId: reservation.id, channel: 'web' })
+    const reset = engine.reset(async () => {
+      expect(await deps.store.lastSeq()).toBeGreaterThan(0)
+      await deps.store.clear()
+    })
+    const second = engine.openCase({ reservationId: reservation.id, channel: 'web' })
+    const [before, , after] = await Promise.all([first, reset, second])
+    expect(engine.world().cases[before]).toBeUndefined()
+    expect(engine.world().cases[after]).toBeDefined()
   })
 
   it('reset forgets the world, the index and the performed effects, then replays the store', async () => {

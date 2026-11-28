@@ -1,6 +1,12 @@
+import { createHash } from 'node:crypto'
 import { ClickHouseLogLevel, createClient } from '@clickhouse/client'
 import type { ClickHouseSettings } from '@clickhouse/client'
 import type { ClickHouseConfig } from '@core/contracts'
+
+export function clickHouseStreamKey(config: ClickHouseConfig): string {
+  const url = new URL(config.url)
+  return createHash('sha256').update(JSON.stringify([url.origin, url.pathname, config.database])).digest('hex')
+}
 
 /**
  * The slice of the official @clickhouse/client that this adapter uses. The official client satisfies it
