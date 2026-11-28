@@ -92,6 +92,7 @@ export class Camera {
     this.timer = null
     this.ring = [] // { ts, url }
     this.small = document.createElement('canvas')
+    this.markCanvas = document.createElement('canvas')
   }
   get on() {
     return !!this.stream
@@ -132,8 +133,35 @@ export class Camera {
     if (!blob || !this.stream) return
     const ts = Date.now()
     this.ring.push({ ts, url: URL.createObjectURL(blob) })
-    while (this.ring.length > 10) URL.revokeObjectURL(this.ring.shift().url)
+    while (this.ring.length > 12) URL.revokeObjectURL(this.ring.shift().url)
     this.onFrame({ ts, width: w, height: h, jpegBase64: await blobToBase64(blob) })
+  }
+  /**
+   * Captures a 640px frame right when the guest points or circles, stores a clean copy in the ring buffer for
+   * freeze-frame highlights, and returns a marked JPEG for Gemini. Full-res evidence stills remain untouched.
+   */
+  async captureMarkedFrame(mark, drawMark, frozenImg = null) {
+    const useFrozen = !!(frozenImg && !frozenImg.hidden && frozenImg.naturalWidth)
+    const src = useFrozen ? frozenImg : this.video
+    const sw = useFrozen ? frozenImg.naturalWidth : this.video.videoWidth
+    const sh = useFrozen ? frozenImg.naturalHeight : this.video.videoHeight
+    if (!sw || !sh || (!useFrozen && !this.usable)) return null
+    const scale = Math.min(1, 640 / sw)
+    const w = Math.round(sw * scale)
+    const h = Math.round(sh * scale)
+    this.markCanvas.width = w
+    this.markCanvas.height = h
+    const c2d = this.markCanvas.getContext('2d')
+    c2d.drawImage(src, 0, 0, w, h)
+    const cleanBlob = await canvasJpeg(this.markCanvas, 0.72)
+    if (!cleanBlob || !this.stream) return null
+    const ts = Date.now()
+    this.ring.push({ ts, url: URL.createObjectURL(cleanBlob) })
+    while (this.ring.length > 12) URL.revokeObjectURL(this.ring.shift().url)
+    drawMark(c2d, w, h, mark)
+    const markedBlob = await canvasJpeg(this.markCanvas, 0.72)
+    if (!markedBlob || !this.stream) return null
+    return { ts, width: w, height: h, jpegBase64: await blobToBase64(markedBlob) }
   }
   /** Picture the assistant referred to; falls back to a fresh grab. */
   frameUrl(ts) {

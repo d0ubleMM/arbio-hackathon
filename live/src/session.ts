@@ -320,6 +320,9 @@ export class LiveSession {
         if (Math.ceil((m.jpegBase64.length * 3) / 4) > this.deps.config.limits.maxFrameBytes) return
         this.frame = { jpegBase64: m.jpegBase64, ts: m.ts, width: m.width, height: m.height, at: this.now() }
         break
+      case 'point':
+        this.onPoint(m)
+        break
       case 'camera':
         this.setCamera(m.on, true)
         break
@@ -560,6 +563,27 @@ export class LiveSession {
     this.enqueue({ kind: 'utterance', text })
   }
 
+  private onPoint(m: Extract<LiveClientMessage, { type: 'point' }>): void {
+    if (!this.state.cameraOn) return
+    if (!this.allow('frame')) return
+    if (Math.ceil((m.jpegBase64.length * 3) / 4) > this.deps.config.limits.maxFrameBytes) return
+    this.watchUntil = this.now() + this.deps.config.watchWindowMs
+    if (this.listenOnly) return
+    const pct = (n: number) => `${Math.round(n * 100)}%`
+    const via = m.source === 'hand' ? 'with their hand' : 'on screen'
+    const desc = m.mode === 'circle' ? `Guest circled an area around (${pct(m.x)}, ${pct(m.y)}) ${via}.` : `Guest pointed at (${pct(m.x)}, ${pct(m.y)}) ${via}.`
+    this.history.push({ role: 'event', text: desc })
+    this.enqueue({
+      kind: 'point',
+      mode: m.mode,
+      source: m.source,
+      x: m.x,
+      y: m.y,
+      ...(m.box ? { box: m.box } : {}),
+      frame: { jpegBase64: m.jpegBase64, ts: m.ts, width: m.width, height: m.height, ageMs: 0 },
+    })
+  }
+
   // -------------------------------------------------------------------------------------------
   // Brain loop
   // -------------------------------------------------------------------------------------------
@@ -568,6 +592,14 @@ export class LiveSession {
     if (this.ended || this.finishing) return
     if (this.listenOnly && event.kind !== 'captured') return
     if (event.kind === 'observe' && this.events.some((e) => e.kind === 'observe')) return
+    if (event.kind === 'point') {
+      const existing = this.events.findIndex((e) => e.kind === 'point')
+      if (existing >= 0) {
+        this.events[existing] = event
+        void this.runBrain()
+        return
+      }
+    }
     this.events.push(event)
     void this.runBrain()
   }
@@ -583,7 +615,8 @@ export class LiveSession {
         const event = idx >= 0 ? this.events.splice(idx, 1)[0]! : this.events.shift()!
         if (idx >= 0) this.events = this.events.filter((e) => e.kind !== 'observe')
         if (event.kind === 'observe') this.lastObservedFrameAt = this.frame?.at ?? 0
-        const ctx = this.brainContext()
+        const baseCtx = this.brainContext()
+        const ctx = event.kind === 'point' ? { ...baseCtx, frame: event.frame } : baseCtx
         const frameTs = ctx.frame?.ts
         this.brainAbort = new AbortController()
         const timer = setTimeout(() => this.brainAbort?.abort(), this.deps.config.brainTimeoutMs)

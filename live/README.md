@@ -6,7 +6,7 @@ while watching, records stills and clips for the craftsman (only with consent, r
 and hands a `LiveInspectionResult` back to the case engine. It never creates tickets and never promises times,
 money or visits.
 
-Self-contained sub-project: own `package.json`, own `node_modules` (`ws`, `zod`; dev: `typescript`, types).
+Self-contained sub-project: own `package.json`, own `node_modules` (`ws`, `zod`, `@mediapipe/tasks-vision`; dev: `typescript`, types).
 Runs on Node 24+ with native TypeScript type stripping, no build step.
 
 ## Start
@@ -72,7 +72,22 @@ const { sessionToken } = await live.create(brief)   // put the token into the gu
 
 The guest page (`client/`) connects to `/live/ws` on its own origin and reads `?token=`.
 It is plain ES modules with no build step: `store.js` (state), `view.js` (rendering only), `connection.js`,
-`media.js`, `mic-worklet.js`, `app.js` (wiring), `i18n.js` (German and English).
+`media.js`, `mic-worklet.js`, `gesture.js`, `hand.js`, `app.js` (wiring), `i18n.js` (German and English).
+
+### Natural hand pointing & air-circling
+
+While the camera is on, guests can indicate objects directly in the video without any extra UI chrome:
+
+- **In-video hand tracking (`client/hand.js`, `client/gesture.js`)**: lazily loads self-hosted MediaPipe
+  `HandLandmarker` (`/client/vendor/mediapipe/*` and `/client/models/hand_landmarker.task`, cached on first
+  request in `live/var/models/` or overridden via `LIVE_HAND_MODEL_PATH`). Hold an index finger steady to
+  point, or trace a circle in the air (index finger or thumb-index pinch) to circle an area.
+- **Direct tap / circle on the video**: tapping/clicking points; dragging/drawing circles an area (also works
+  on frozen highlight frames and whenever client-side hand tracking is unavailable).
+- **Raw video fallback (e.g. phone / WhatsApp / Vonage video)**: Gemini's system and observation prompts also
+  watch raw camera frames for a guest physically pointing at or circling an object with their hand, and anchor
+  `highlight` (`locateBox`) onto the object itself rather than the hand. Full-resolution evidence stills
+  (`camera.still()`) remain completely clean.
 
 ## How it works
 
