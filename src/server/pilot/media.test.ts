@@ -165,6 +165,11 @@ test.skipIf(!videoTools)('locally validates MP4 and narrated WebM, rejects audio
   }
   const audio=render('sound.webm',[...mic,'-t','1','-c:a','libopus'])
   expect((await f.upload(audio,'video/webm')).status).toBe(415)
+  const wide = render('camera-wide.mp4', ['-f','lavfi','-i','color=c=blue:s=1600x900:r=1','-frames:v','1','-c:v','libx264'])
+  const preview = await sanitizePilotMedia(wide, 'video/mp4', new AbortController().signal)
+  const dimensions = spawnSync('ffprobe', ['-v','error','-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0','pipe:0'], { input: preview, encoding: 'utf8' })
+  expect(dimensions.status).toBe(0)
+  expect(dimensions.stdout.trim()).toBe('1280,720')
   const long=render('long.mp4',[...color,'-t','31','-c:v','libx264'])
   expect((await f.upload(long,'video/mp4')).status).toBe(415)
 })
