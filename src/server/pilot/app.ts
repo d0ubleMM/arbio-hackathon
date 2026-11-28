@@ -41,6 +41,7 @@ import { createMediaRetention } from './media-retention'
 import { createRepairRoutes } from './repair-routes'
 import { createPilotMediaRoutes } from './media'
 import { createPilotInspectionRoutes } from './live'
+import { createAssistantCameraRoutes, type CameraVisionFactory } from './assistant-camera'
 import { externalTicketIntent, createPilotTicketBridge, type PilotTicketConnector } from './ticket-bridge'
 import type { PilotStore } from './store'
 import { AppointmentConflict } from './appointments'
@@ -58,6 +59,7 @@ export interface PilotConfig {
   mainOwnsReservation?: MainCaseOwnership
   store: PilotStore
   readRouterPhoto?: ReadRouterPhoto
+  cameraVision?: CameraVisionFactory
   wifi?: PilotWifiOptions
   mediaDir: string
   inactiveMediaRetentionDays?: number
@@ -108,7 +110,17 @@ export function createPilotApp(config: PilotConfig) {
   const loginLimit = createRateLimiter({ capacity: 10, refillPerSecond: 1 / 15, clock })
   const media = createFsMediaStore({ dir: config.mediaDir, ids: store.ids, clock })
   const pruneClosedMedia = createMediaRetention(store, media, config.mediaRetentionDays, config.inactiveMediaRetentionDays)
-  const readRouterPhoto = config.readRouterPhoto ?? (config.gemini ? routerPhotoReader(createGeminiPerception(config.gemini,{logger,clock})) : undefined)
+  const perception = config.gemini ? createGeminiPerception(config.gemini,{logger,clock}) : undefined
+  const readRouterPhoto = config.readRouterPhoto ?? (perception ? routerPhotoReader(perception) : undefined)
+  const gemini = config.gemini
+  const cameraVision: CameraVisionFactory | undefined = config.cameraVision ?? (gemini ? (checkAccess, signal) =>
+    createGeminiPerception(gemini, {logger, clock, fetch:async (input, init) => {
+      // The SDK can retry a transient failure. Recheck the grant and call owner on every outbound attempt.
+      await checkAccess()
+      const signals = [signal, init?.signal, input instanceof Request ? input.signal : undefined]
+        .filter((s): s is AbortSignal => !!s)
+      return fetch(input, {...init, signal:AbortSignal.any(signals)})
+    }}) : undefined)
   const cases = createPilotCases(
     store,
     { ...directory, conversationHistory },
@@ -743,6 +755,9 @@ export function createPilotApp(config: PilotConfig) {
       return c.json(guestView(cs.id))
     })
   app.route('/', createPilotInspectionRoutes({ store, origin: url.origin, rateLimiter }))
+  app.route('/', createAssistantCameraRoutes({
+    store, origin: url.origin, rateLimiter, vision:cameraVision, refreshOwnership:id => mainYield.refresh(id,true),
+  }))
   app.route(
     '/',
     createPilotMediaRoutes({
