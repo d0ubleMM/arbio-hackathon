@@ -1,6 +1,7 @@
+import { endedArrivalEvents } from '@core/arrival-ended'
 import { isDeepStrictEqual } from 'node:util'
 import { EventStoreRecoveryError, isoTime } from '@core/contracts'
-import type { CaseId, CoreDeps, EngineDeps, EngineIo, EventEnvelope, EventId, NewEvent, WorldState } from '@core/contracts'
+import type { CaseId, CoreDeps, EngineDeps, EngineIo, EventEnvelope, EventId, GuestId, NewEvent, ReservationId, WorldState } from '@core/contracts'
 import { pendingEffects } from './pending-effects'
 import { caseIdList, causedBy, describeError, guarded, isEffectRequest } from './util'
 
@@ -26,6 +27,10 @@ const NOT_A_REASON_TO_STEP: ReadonlySet<string> = new Set(['decision.recorded', 
 function givesReasonToStep(event: EventEnvelope): boolean {
   const { actor, payload } = event
   if (actor.kind === 'agent' && actor.component === 'decision') return false
+  if ((actor.kind === 'system' && actor.component === 'visit-coordination') ||
+      (payload.type === 'guest.message_received' && payload.arrivalReply) ||
+      (payload.type === 'ticket.updated' && payload.changes.arrival) ||
+      (payload.type === 'ticket.accepted' && payload.includesArrival)) return false
   if (NOT_A_REASON_TO_STEP.has(payload.type)) return false
   if (payload.type === 'case.opened') return payload.source === 'proactive'
   return true
@@ -75,6 +80,7 @@ export interface Loop {
 
 export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): Loop {
   const { core, logger } = deps
+  const recordedGuests = new Map<ReservationId, GuestId>()
   let needsReplay = false
   let interrupted: { run: Run; write: WriteBatch; fromMirror: boolean } | undefined
   let world = core.state.empty()
@@ -110,7 +116,15 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
     } catch (error) {
       logger.error('engine: directory rejected an event', { type: event.payload.type, seq: event.seq, error: describeError(error) })
     }
-    world = core.state.apply(world, event)
+    const p = event.payload
+    if (p.type === 'reservation.upserted') recordedGuests.set(p.reservation.id,p.reservation.guestId)
+    // Legacy opens are resolved at their original position, before a later occupant update is applied.
+    if (p.type === 'case.opened' && p.guestId === undefined) {
+      const ledgerGuest = recordedGuests.get(p.reservationId)
+      const evidence = ledgerGuest ?? deps.directory.snapshotGuestAt?.(p.reservationId,event.at)
+      const guestId = (deps.store.legacyCaseGuest ? deps.store.legacyCaseGuest(event.id,evidence) : ledgerGuest) ?? null
+      world = core.state.apply(world,{...event,payload:{...p,guestId}})
+    } else world = core.state.apply(world, event)
     return { after: world, caseIds: index(event, world) }
   }
 
@@ -186,8 +200,11 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
   async function reactToStored(run: Run, stored: EventEnvelope[], fromMirror: boolean) {
     const batch: { event: EventEnvelope; after: WorldState }[] = []
     const batchCases = new Set<CaseId>()
+    const visitEvents:NewEvent[]=[]
     for (const event of stored) {
+      const before=world
       const { after, caseIds } = fold(event)
+      visitEvents.push(...causedBy(endedArrivalEvents(before,after,event,deps.ids),event.id))
       batch.push({ event, after })
       run.stored.push(event)
       if (isEffectRequest(event)) unperformed.push(event)
@@ -199,7 +216,7 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
         if (reason) run.dueForStep.add(caseId)
       }
     }
-    return reactTo(batch, batchCases)
+    return [...visitEvents,...await reactTo(batch, batchCases)]
   }
 
   /** Step 5: the agent's turn on every case that has something new. */
@@ -335,6 +352,7 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
   async function load(): Promise<void> {
     needsReplay = true
     interrupted = undefined
+    recordedGuests.clear()
     world = core.state.empty()
     byCase = new Map()
     performed = new Set()

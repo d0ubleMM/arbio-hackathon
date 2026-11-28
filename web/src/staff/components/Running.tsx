@@ -36,6 +36,7 @@ export function TicketItem({ ticket, now, caseHref, showContractor = true }: Tic
         <PriorityChip priority={ticket.priority} />
       </header>
       <p className="ticket__chips">
+        {ticket.sourceChannel === 'whatsapp' && <span className="quiet">WhatsApp</span>}
         <ScopeChip level={ticket.scope.level} label={ticket.scopeLabel} />
         {ticket.window ? (
           <span className="ticket__due num">{t('staff.window', { window: formatWindow(ticket.window, now, lang) })}</span>
@@ -43,6 +44,10 @@ export function TicketItem({ ticket, now, caseHref, showContractor = true }: Tic
           <span className={['ticket__due', 'num', overdue && 'is-overdue'].filter(Boolean).join(' ')}>{t('staff.due', { time: formatWhen(ticket.dueBy, now, lang) })}</span>
         ) : null}
       </p>
+      {ticket.attention && <p className="ticket__next"><strong>{(lang==='de' ?
+        {missed_update:'Rückmeldung überfällig',timing_conflict:'Gast bittet um eine andere Zeit',guest_concern:'Gast zeigt sich besorgt'} :
+        {missed_update:'Guest update overdue',timing_conflict:'Guest needs a different time',guest_concern:'Guest expresses concern'})[ticket.attention.reason]}</strong>
+        {ticket.attention.by && ' · '+formatWhen(ticket.attention.by,now,lang)}</p>}
       {ticket.wifiDiagnostics?.length ? <ul>{ticket.wifiDiagnostics.map(line => <li key={line}>{line}</li>)}</ul> : null}
       <p className="ticket__next">{ticket.nextStep}</p>
       {showContractor && ticket.contractorName && <p className="ticket__contractor quiet">{ticket.contractorName}</p>}

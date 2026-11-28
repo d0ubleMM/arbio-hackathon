@@ -68,6 +68,7 @@ export async function importSnapshot(deps: SimDeps): Promise<{ casesOpened: numb
       type: 'case.opened',
       caseId,
       reservationId: reservation.id,
+      guestId: reservation.guestId,
       unitId: unit.id,
       buildingId: unit.buildingId,
       channel: 'channel_manager',

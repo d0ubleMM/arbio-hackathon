@@ -330,7 +330,7 @@ describe('Arbio situations against the technical playbooks', () => {
     expect(monday).toEqual(['call_building_management_heating', 'escalate_building_heating'])
   })
 
-  it('S05: washing machine out of order on record, guests were promised one – chase, correct the listing, laundromat, proactive offer', () => {
+  it('S05: washing machine out of order on record, guests were promised one – chase, correct the listing, laundromat, compensation on request', () => {
     const s05 = { 'appliance.kind': 'washing_machine', 'appliance.symptom': 'marked_defect', 'appliance.washing_machine_status': 'out_of_order', 'appliance.promised_to_guest': true }
     expect(workIds('appliance', s05)).toEqual(['chase_washing_machine_repair', 'correct_listing_washing_machine', 'find_laundry_alternative'])
     expect(stepIds('appliance', s05)).toEqual(['use_laundromat'])
@@ -338,7 +338,7 @@ describe('Arbio situations against the technical playbooks', () => {
     expect(playbook('appliance').selfHelp.find(step => step.id === 'use_laundromat')?.requiresAttributes).toEqual(['laundry.nearby_laundromat'])
     expect(playbook('appliance').work.find(rule => rule.id === 'find_laundry_alternative')).toMatchObject({ team: 'guest_comms', scopeLevel: 'reservation' })
     const offers = playbookApi.applicableCompensation(playbook('appliance'), factsOf(s05), { confirmedOnly: true })
-    expect(offers.map(rule => [rule.id, rule.offer])).toContainEqual(['comp_promised_washing_machine', 'proactive'])
+    expect(offers.map(rule => [rule.id, rule.offer])).toContainEqual(['comp_promised_washing_machine', 'on_request'])
   })
 
   it('another appliance in the S05 loft still gets its self-help while the washing machine is out of order', () => {

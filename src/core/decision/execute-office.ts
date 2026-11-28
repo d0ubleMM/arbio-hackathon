@@ -1,3 +1,4 @@
+import { guestRequestedCompensation } from '../compensation-request'
 import { isoTime } from '@core/contracts'
 import type {
   HandoverReason,
@@ -240,6 +241,7 @@ export function runSystemAction(view: CaseView, ruleId: string): NewEvent[] {
 
 /** The amount comes from the rule and the booking only: what a guest threatens or demands changes nothing. */
 export function proposeCompensation(view: CaseView, ruleId: string): NewEvent[] {
+  if (!guestRequestedCompensation(view.case)) return []
   const playbook = view.playbook
   const rule = playbook?.compensation.find(item => item.id === ruleId)
   const reservation = view.reservation
@@ -259,7 +261,7 @@ export function proposeCompensation(view: CaseView, ruleId: string): NewEvent[] 
         proposed,
         emit({ type: 'compensation.decided', caseId, ruleId, approved: true, amount: granted, by: 'policy' }),
         emit({ type: 'compensation.offered', caseId, ruleId, amount: granted }),
-        guestMessage(view, 'offer', compensationOffer(rule.kind, granted, view.case.language)),
+        guestMessage(view, 'offer', compensationOffer(rule.kind, granted, view.case.language),{compensationRuleId:ruleId}),
       ]
     }
     case 'needs_staff_approval': {

@@ -139,3 +139,51 @@ test('grants survive restart, expire and revoke only within their own audience',
   expect(() => s.tokens.issueGuestToken(booking.reservationId, ends)).toThrow('expiration')
   expect(s.engine.world().seq).toBe(0)
 })
+
+test('keeps case owners and guest grants separated across an amended PMS import and field-database restart', async () => {
+  const {seedReference} = await import('@data/seed')
+  const {createDirectory} = await import('../directory')
+  const filePath = file()
+  const now = () => new Date(Date.parse(seedReference.snapshotAt) + 60_000)
+  const initial = createDirectory(seedReference)
+  const stay = initial.listReservations()[0], other = initial.listReservations().find(r => r.guestId !== stay.guestId)!
+  const unit = initial.getUnit(stay.unitId)!
+  const ref = {reservationId:stay.id,unitId:unit.id,buildingId:unit.buildingId,language:'de'}
+  let s = connect(filePath,now)
+  // The old format had no guest on either the persisted case or personal link.
+  const history = await s.openCase(ref)
+  const oldFormat = s.tokens.issueGuestToken(stay.id)
+  s.bindGuestDirectory(initial)
+  const revision = s.revision()
+  await expect(s.openCase({...ref, reservationId: asId('missing-stay')})).rejects.toMatchObject({status:409})
+  expect(s.revision()).toBe(revision)
+  expect(s.tokens.verifyGuestToken(oldFormat.token)).toBeUndefined()
+  expect(s.guestCanAccessCase(s.engine.world().cases[history],stay.id)).toBe(true)
+  const appended = s.ids.next('case')
+  await s.engine.submit([event({type:'case.opened',...ref,caseId:appended,channel:'web'})])
+  const olderWorker = connect(filePath,now)
+  const elsewhere = await olderWorker.openCase(ref)
+  expect(s.engine.world().cases[appended]?.guestId).toBe(stay.guestId)
+  expect(s.engine.world().cases[elsewhere]?.guestId).toBe(stay.guestId)
+  olderWorker.close()
+  const first = await s.openCase({...ref, requestId:'original-request'})
+  const originalLink = s.tokens.issueGuestToken(stay.id)
+  expect(s.tokens.verifyGuestToken(originalLink.token)?.reservationId).toBe(stay.id)
+  expect(s.engine.eventsOfCase(first)[0].payload).toMatchObject({guestId:stay.guestId})
+  s.close()
+  const corrected = createDirectory({...seedReference,reservations:seedReference.reservations.map(r =>
+    r.id === stay.id ? {...r,guestId:other.guestId} : r)})
+  s = connect(filePath,now)
+  s.bindGuestDirectory(corrected)
+  expect(s.tokens.verifyGuestToken(originalLink.token)).toBeUndefined()
+  const currentLink = s.tokens.issueGuestToken(stay.id)
+  expect(s.tokens.verifyGuestToken(currentLink.token)?.reservationId).toBe(stay.id)
+  for (const id of [history,appended,elsewhere,first]) {
+    const previous = s.engine.world().cases[id]
+    expect(previous?.guestId).toBe(stay.guestId)
+    expect(s.guestCanAccessCase(previous,stay.id)).toBe(false)
+  }
+  await expect(s.openCase({...ref,requestId:'original-request'})).rejects.toMatchObject({status:409})
+  const fresh = await s.openCase(ref)
+  expect(s.guestCanAccessCase(s.engine.world().cases[fresh],stay.id)).toBe(true)
+})

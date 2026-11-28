@@ -21,6 +21,7 @@ const kindOf = (story: Story, caseId: CaseId): GuestAsk['kind'] | undefined =>
 describe('pending ask priority (S01)', () => {
   it('S01: verification > plan > compensation > human > live session > self-help > resolution > open question', () => {
     const { story, caseId } = base()
+    story.add('2026-11-28T09:06:00.000Z', { type: 'guest.message_received', caseId, messageId: story.ids.next('message'), text: 'I want a refund for last night.', via: 'chat', mediaIds: [] }, guestActor(S01))
     const plan = story.ids.next('plan')
     const t = (minute: number) => `2026-11-28T09:${String(10 + minute).padStart(2, '0')}:00.000Z`
     const open: EventPayload[] = [

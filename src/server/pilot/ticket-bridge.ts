@@ -1,3 +1,4 @@
+import { createFieldJobs } from './field-jobs'
 import { localWifiKey } from './wifi'
 import { WIFI_CHECK } from '../../core/wifi'
 import { createHash } from 'node:crypto'
@@ -33,7 +34,7 @@ const receipt = z.discriminatedUnion('status', [
 ])
 type Receipt = z.infer<typeof receipt>
 type ReportResult = 'applied' | 'duplicate' | 'invalid' | 'unavailable'
-type Mode = 'external' | 'simulated'
+type Mode = 'external' | 'simulated' | 'operational'
 
 function approved(t: Pick<TicketState,'team'|'caseIds'|'scope'|'derivedFrom'>, prior: EventEnvelope[], world: WorldState) {
   if (!Object.values(fieldTeams).some(team => team === t.team) || t.caseIds.length !== 1) return false
@@ -129,7 +130,7 @@ function latestPlanning(ledger: EventEnvelope[], ticket: TicketState) {
   }
 }
 
-export function createPilotTicketBridge({ store, directory, mode = 'simulated', connector, mainOwnsReservation, mainYield, simulatedDelayMs = 20 * 60_000, simulatedGuestUpdateMs }: {
+export function createPilotTicketBridge({ store, directory, mode = 'operational', connector, mainOwnsReservation, mainYield, simulatedDelayMs = 20 * 60_000, simulatedGuestUpdateMs }: {
   store: PilotStore; directory: Pick<Directory, 'listContractors'> & Partial<Pick<Directory, 'getBuilding' | 'getReservation'>>; mode?: Mode; connector?: PilotTicketConnector; mainOwnsReservation?: MainCaseOwnership; mainYield?: ReturnType<typeof createMainYield>; simulatedDelayMs?: number; simulatedGuestUpdateMs?: number
 }) {
   if (mode === 'external' && !connector) throw new Error('External ticket connector is required')
@@ -145,23 +146,36 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     ({ actor, causedBy, payload: { type: 'ticket.external_synced', ticketId: t.id, operation, externalId, system } })
   function assigned(t: TicketState): ContractorId {
     if (t.contractorId) return t.contractorId
-    if (mode === 'simulated' && t.team !== 'maintenance') {
+    const original = store.engine.eventsOfCase(t.caseIds[0]).find(({payload:p}) =>
+      p.type === 'ticket.external_synced' && p.ticketId === t.id && p.operation === 'create' && p.externalId === t.externalId)?.payload
+    const createdBy = original?.type === 'ticket.external_synced' ? original.system : system
+    if (createdBy === 'pilot-simulated' && t.team !== 'maintenance') {
       const known = directory.listContractors({ team: t.team, buildingId: t.scope.buildingId }).find(c => !c.external)
       if (known) return known.id
     }
     // A provider receipt identifies its team queue; it does not prove that a particular person wrote it.
-    return asId<ContractorId>(system + '-queue-' + t.team)
+    return asId<ContractorId>(createdBy + '-queue-' + t.team)
   }
-  function simulatedTechnician(ticket: TicketCreated, prior: EventEnvelope[]) {
+  function candidates(ticket: TicketCreated, prior: EventEnvelope[]) {
+    if (ticket.team !== 'maintenance') {
+      return directory.listContractors({team:ticket.team,buildingId:ticket.scope.buildingId,skill:ticket.skill})
+        .filter(c => !c.external).sort((a,b) => Number(b.kind === 'cleaning_partner') - Number(a.kind === 'cleaning_partner'))
+    }
     const issue = pilotIssueContext(ticket, prior).kind
     // A hot-water complaint alone does not distinguish a heating fault from a faulty mixer.
     const skills = ticket.skill?.trim() ? [ticket.skill.trim()] : issue === 'tap' ? ['plumbing'] :
       issue === 'hot_water' ? ['heating', 'plumbing'] : issue === 'heating' ? ['heating'] : []
-    if (!skills.length) return
+    if (!skills.length) return []
     const roster = directory.listContractors({ team: 'maintenance', buildingId: ticket.scope.buildingId, skill: skills[0] })
-    return roster.find(c => skills.every(skill => c.skills.includes(skill)) &&
+    return roster.filter(c => skills.every(skill => c.skills.includes(skill)) &&
       (!c.external || c.kind === 'technician' && c.serviceBuildingIds !== 'all' && c.serviceBuildingIds.includes(ticket.scope.buildingId)))
   }
+  const fieldJobs = createFieldJobs({store,directory,enabled:mode !== 'simulated', reportEvents:eventsForReport,
+    candidates:(t,ledger) => {
+      const created = ledger.find(({payload:p}) => p.type === 'ticket.created' && p.ticketId === t.id)
+      return created?.payload.type === 'ticket.created' ? candidates(created.payload,ledger.filter(e=>e.seq < created.seq)) : []
+    },
+  })
   function receiptMessageId(r: Receipt) { return asId<MessageId>('job-' + key(system, r.externalId, r.receiptId)) }
   function guestUpdates(
     ticket: TicketState,
@@ -344,7 +358,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
       if (world.cases[caseId]?.facts[marker]?.value === true) return
       // Previous releases sent local Wi-Fi jobs through the simulator. Adopt open local jobs,
       // including jobs created just before a restart. Preserve every real submission intent.
-      if (mode === 'simulated' && t.status !== 'closed' && !t.mergedInto) {
+      if (mode !== 'external' && t.status !== 'closed' && !t.mergedInto) {
         const externalIntent = externalTicketIntent(t.id)
         await store.transact(current => {
           const cs = current.cases[caseId], job = current.tickets[t.id]
@@ -367,7 +381,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     const makeKey = command(t, 'create')
     let externalId = t.externalId
     if (!creation) {
-      if (externalId) return
+      if (externalId || (mode !== 'external' && world.cases[created.payload.caseIds[0]]?.facts[externalTicketIntent(t.id)]?.value === true)) return
       const intent = 'pilot.ticket_submit.' + key(system, t.id)
       const originalCaseId = created.payload.caseIds[0]
       const priorIntent = world.cases[originalCaseId]?.facts[intent]?.value === true
@@ -385,7 +399,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
         const lessonKey = intent + '.repair_instructions', buildingKey = intent + '.building'
         await store.transact(current => {
           const active = current.tickets[t.id]
-          if (current.cases[caseId]?.facts[intent]?.value === true || current.cases[caseId]?.facts[localWifiKey(t.id)]?.value === true || !active || active.status === 'closed' || active.mergedInto ||
+          if (current.cases[caseId]?.facts[intent]?.value === true || current.cases[caseId]?.facts[localWifiKey(t.id)]?.value === true || !active || active.externalId || active.status === 'closed' || active.mergedInto ||
               active.caseIds.some(id => mainCaseFor(current.cases[id]))) return []
           const building = active.caseIds.length > 1
           if (building && !approvedShared(active,current,store)) return []
@@ -405,7 +419,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
           buildPilotJobCard(original, store.engine.eventsOfCase(originalCaseId).filter(e => e.seq < created.seq), Array.isArray(frozen) ? frozen : [])
         externalId = opaqueExternalId.parse((await connector!.create(card, makeKey)).externalId)
       } else {
-        externalId = 'SIM-' + makeKey.idempotencyKey.slice(0, 24)
+        externalId = (mode === 'operational' ? 'ARB-' : 'SIM-') + makeKey.idempotencyKey.slice(0, 24)
       }
       const assignedId = externalId
       let checked = true
@@ -415,6 +429,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
       await store.transact(latest => {
         if (Object.values(latest.tickets).some(other => other.id !== t.id && other.externalId === assignedId)) throw new Error('Ambiguous external reference')
         const active = latest.tickets[t.id]
+        if (mode !== 'external' && (!active || active.externalId || latest.cases[originalCaseId]?.facts[externalTicketIntent(t.id)]?.value === true)) return []
         const notice = !remoteWifi && checked && active && !active.caseIds.some(id => mainCaseFor(latest.cases[id])) && active.status !== 'closed' && active.status !== 'done_unconfirmed' &&
           (active.caseIds.length === 1 || approvedShared(active,latest,store))
           ? guestUpdates(active, latest, (de, team) => team + (de
@@ -422,14 +437,24 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
             : ' has a new job in the ticket system. We’re waiting for the team to acknowledge it.'))
           : []
         const events = [synced(t, assignedId, 'create', created.id), ...notice]
-        // Bind the portal identity once, alongside the simulated creation receipt. Existing job links
-        // and provider receipts keep their original scope; a preview or roster change cannot assign work.
+        if (mode === 'operational' && checked && active?.status === 'open' && !active.contractorId && !active.mergedInto &&
+            !active.caseIds.some(id => mainCaseFor(latest.cases[id])) &&
+            latest.cases[originalCaseId]?.facts[externalTicketIntent(t.id)]?.value !== true) {
+          const prior = ledger.filter(e => e.seq < created.seq)
+          if (active.caseIds.length > 1 ? approvedShared(active,latest,store) : approved(active,prior,latest)) {
+            // Outside firms require a named staff assignment. The responsible team owns the queue in the meantime.
+            const member = candidates(created.payload as TicketCreated,prior).find(c => !c.external)
+            events.push({actor,causedBy:created.id,payload:{type:'ticket.dispatched',ticketId:t.id,
+              contractorId:member?.id ?? asId<ContractorId>(system+'-queue-'+active.team),channelMessageId:assignedId}})
+          }
+        }
+        // Historic rehearsals keep their original assignment policy.
         if (mode === 'simulated' && checked && active?.team === 'maintenance' && active.status === 'open' &&
             !active.contractorId && !active.mergedInto && active.caseIds.length === 1 &&
             !mainCaseFor(latest.cases[originalCaseId]) && latest.cases[originalCaseId]?.facts[externalTicketIntent(t.id)]?.value !== true) {
           const prior = ledger.filter(e => e.seq < created.seq)
           if (approved(active, prior, latest)) {
-            const technician = simulatedTechnician(created.payload as TicketCreated, prior)
+            const technician = candidates(created.payload as TicketCreated, prior)[0]
             if (technician) events.push({ actor, causedBy: created.id, payload: {
               type: 'ticket.dispatched', ticketId: t.id, contractorId: technician.id, channelMessageId: assignedId,
             } })
@@ -560,7 +585,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     if (completeRead) await publishDueGuestProgress(store.engine.world())
     if (failed.length) throw new Error('External ticket synchronization needs retry')
   }
-  return { source: mode, appointments, assignee: assigned,
+  return { source: mode, appointments, fieldJobs, assignee: assigned,
     async simulateOffer(externalId: string, receiptId: string, windows: TimeWindow[]): Promise<ReportResult> {
       if (mode !== 'simulated') return 'unavailable'
       const parsed = receipt.safeParse({ externalId,receiptId,windows,status:'offered' })

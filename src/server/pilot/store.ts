@@ -5,8 +5,10 @@ import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Engine } from '../../core/contracts/api'
 import type { CaseOpened, EventEnvelope, NewEvent } from '../../core/contracts/events'
 import { asId, isoTime, type CaseId, type Clock, type IdGenerator, type IdKinds, type IsoTime,
-  type ReservationId, type StaffId, } from '../../core/contracts/ids'
-import type { WorldState } from '../../core/contracts/state'
+  type GuestId, type ReservationId, type StaffId, } from '../../core/contracts/ids'
+import { guestOwnsCase } from '../../core/guest-access'
+import type { Directory } from '../../core/contracts/reference'
+import type { CaseState, WorldState } from '../../core/contracts/state'
 import { stateApi } from '../../core/state'
 import { mainCaseFact, mainCaseFor, MainOwnershipError, pilotTicketActor } from './main-ownership'
 import { createWorkloadJournal } from './workload-operations'
@@ -39,7 +41,10 @@ const tables = `
   ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS pilot_grants (
     role TEXT NOT NULL CHECK(role IN ('guest','staff')), hash BLOB NOT NULL, subject TEXT NOT NULL,
-    expires INTEGER NOT NULL, PRIMARY KEY(role, hash)
+    expires INTEGER NOT NULL, guest TEXT, PRIMARY KEY(role, hash)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS pilot_legacy_case_guests (
+    open_event TEXT PRIMARY KEY, guest TEXT NOT NULL
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS pilot_grants_expiry ON pilot_grants(expires);
   CREATE INDEX IF NOT EXISTS pilot_staff_sessions ON pilot_grants(subject,expires) WHERE role='staff';
@@ -50,6 +55,11 @@ function openDatabase(path: string) {
   const db = file === ':memory:' ? new DatabaseSync(file, { timeout: 5000 }) : new PrivateSqliteDatabase(file, { timeout: 5000 })
   try {
     db.exec(tables)
+    db.exec('BEGIN IMMEDIATE')
+    if (!db.prepare('PRAGMA table_info(pilot_grants)').all().some(column => column.name === 'guest')) {
+      db.exec('ALTER TABLE pilot_grants ADD COLUMN guest TEXT')
+    }
+    db.exec('COMMIT')
     return db
   } catch (error) { db.close(); throw error }
 }
@@ -71,11 +81,15 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
   const repairs = createRepairStorage(db, clock)
   const workloadJournal = createWorkloadJournal(db)
   const rows = db.prepare('SELECT seq,id,at,type,actor,caused_by AS causedBy,payload FROM events WHERE seq > ? AND seq <= ? ORDER BY seq')
+  const lastSeq = db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM events')
   const insert = db.prepare('INSERT INTO events(seq,id,at,type,actor,caused_by,payload) VALUES (?,?,?,?,?,?,?)')
   const receipt = db.prepare('SELECT first_seq,last_seq FROM pilot_commands WHERE key = ?')
   const remember = db.prepare('INSERT INTO pilot_commands(key,first_seq,last_seq) VALUES(?,?,?)')
-  const addGrant = db.prepare('INSERT INTO pilot_grants(role,hash,subject,expires) VALUES(?,?,?,?)')
-  const lookup = db.prepare('SELECT subject,expires FROM pilot_grants WHERE role=? AND hash=? AND expires>?')
+  const legacyOwner = db.prepare('SELECT guest FROM pilot_legacy_case_guests WHERE open_event=?')
+  const recordLegacyOwner = db.prepare('INSERT OR IGNORE INTO pilot_legacy_case_guests(open_event,guest) VALUES(?,?)')
+  let guestDirectory: Pick<Directory, 'getReservation' | 'snapshotGuestAt'> | undefined
+  const addGrant = db.prepare('INSERT INTO pilot_grants(role,hash,subject,expires,guest) VALUES(?,?,?,?,?)')
+  const lookup = db.prepare('SELECT subject,expires,guest FROM pilot_grants WHERE role=? AND hash=? AND expires>?')
   const remove = db.prepare('DELETE FROM pilot_grants WHERE role=? AND hash=?')
   const prune = db.prepare('DELETE FROM pilot_grants WHERE expires <= ?')
 
@@ -83,7 +97,16 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
   const caseLedger = new Map<CaseId, EventEnvelope[]>()
   function apply(entry: EventEnvelope) {
     if (entry.seq !== projection.seq + 1) throw new Error('Gap in the case event ledger')
-    projection = stateApi.apply(projection, entry)
+    const p = entry.payload
+    if (p.type === 'case.opened' && p.guestId === undefined && guestDirectory) {
+      let owner = legacyOwner.get(entry.id)?.guest
+      if (typeof owner !== 'string') {
+        recordLegacyOwner.run(entry.id,guestDirectory.snapshotGuestAt?.(p.reservationId,entry.at) ?? '')
+        owner = legacyOwner.get(entry.id)?.guest
+      }
+      const guestId = typeof owner === 'string' && owner ? asId<GuestId>(owner) : null
+      projection = stateApi.apply(projection,{...entry,payload:{...p,guestId}})
+    } else projection = stateApi.apply(projection, entry)
     for (const caseId of stateApi.refsOf(entry.payload, projection).caseIds) {
       const list = caseLedger.get(caseId)
       if (list) list.push(entry)
@@ -91,8 +114,25 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     }
   }
   function refresh() {
-    // A single SELECT has one snapshot, including when another process commits during the scan.
-    for (const row of rows.iterate(projection.seq, Number.MAX_SAFE_INTEGER)) apply(fromDatabase(row))
+    // Read one immutable prefix. Materialize each page before a legacy fold may write its original owner.
+    const end = Number(lastSeq.get()?.seq)
+    while (projection.seq < end) {
+      const page = rows.all(projection.seq, Math.min(end,projection.seq + 256))
+      if (!page.length) throw new Error('Gap in the case event ledger')
+      for (const row of page) apply(fromDatabase(row))
+    }
+  }
+
+  function bindGuestDirectory(directory: Pick<Directory, 'getReservation' | 'snapshotGuestAt'>) {
+    guestDirectory = directory
+    write(() => {
+      projection = stateApi.empty()
+      caseLedger.clear()
+      refresh()
+    })
+  }
+  function guestCanAccessCase(cs: CaseState | undefined, reservationId: ReservationId): cs is CaseState {
+    return !!cs && (guestDirectory ? guestOwnsCase(cs,guestDirectory.getReservation(reservationId)) : cs.reservationId === reservationId)
   }
 
   function write<T>(fn: () => T): T {
@@ -171,13 +211,15 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
   }
   async function openCase(input: OpenCase, beforeCreate?: () => void): Promise<CaseId> {
     const channel = input.channel ?? 'voice'
+    const guestId = guestDirectory?.getReservation(input.reservationId)?.guestId
+    if (guestDirectory && !guestId) throw new MainOwnershipError(409)
     const requestId = input.requestId && JSON.stringify(['openCase', input.reservationId, input.requestId])
     const batch = append(() => {
       beforeCreate?.()
       return [{
         actor: { kind: 'guest', reservationId: input.reservationId },
         payload: { type: 'case.opened', caseId: ids.next('case'), reservationId: input.reservationId,
-          unitId: input.unitId, buildingId: input.buildingId, language: input.language, channel },
+          unitId: input.unitId, buildingId: input.buildingId, language: input.language, channel, ...(guestDirectory && {guestId:guestId ?? null}) },
       }]
     }, requestId)
     const event = batch[0]?.payload
@@ -185,6 +227,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
         event.buildingId !== input.buildingId || event.channel !== channel || event.language !== input.language) {
       throw new Error('Case operation ID was already used for another request')
     }
+    if (guestDirectory && !guestCanAccessCase(projection.cases[event.caseId],input.reservationId)) throw new MainOwnershipError(409)
     return event.caseId
   }
 
@@ -192,11 +235,13 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     const now = clock.now().getTime()
     const expires = expiresAt === undefined ? now + (role === 'staff' ? 8 : 24) * hour : Date.parse(expiresAt)
     if (!subject.trim() || !Number.isFinite(expires) || expires <= now) throw new Error('Invalid grant or expiration')
+    const guest = role === 'guest' && guestDirectory ? guestDirectory.getReservation(asId<ReservationId>(subject))?.guestId : undefined
+    if (role === 'guest' && guestDirectory && !guest) throw new Error('Unknown booking guest')
     const token = randomBytes(32).toString('base64url')
     write(() => {
       prune.run(now)
       if (role === 'staff') callPresence.prune()
-      addGrant.run(role, hash(token), subject, expires)
+      addGrant.run(role, hash(token), subject, expires, guest ?? null)
     })
     return { token, expiresAt: isoTime(new Date(expires)) }
   }
@@ -204,6 +249,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     if (typeof token !== 'string' || !tokenShape.test(token)) return
     const row = lookup.get(role, hash(token), clock.now().getTime())
     if (!row || typeof row.subject !== 'string' || typeof row.expires !== 'number') return
+    if (role === 'guest' && guestDirectory && (!row.guest || row.guest !== guestDirectory.getReservation(asId<ReservationId>(row.subject))?.guestId)) return
     return { subject: row.subject, expiresAt: isoTime(new Date(row.expires)) }
   }
   function revoke(role: GrantRole, token: string) {
@@ -233,7 +279,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     revokeStaffSession: (token: string) => revoke('staff', token),
   }
   try { refresh() } catch (error) { db.close(); throw error }
-  return { engine, ids, clock, tokens, callPresence, repairs, workloadJournal, openCase, transact, revision() { refresh(); return projection.seq }, close() { if (db.isOpen) db.close() } }
+  return { engine, ids, clock, tokens, bindGuestDirectory, guestCanAccessCase, callPresence, repairs, workloadJournal, openCase, transact, revision() { refresh(); return projection.seq }, close() { if (db.isOpen) db.close() } }
 }
 
 export type PilotStore = ReturnType<typeof openPilotStore>

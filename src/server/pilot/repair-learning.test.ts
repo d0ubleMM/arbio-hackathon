@@ -65,7 +65,7 @@ describe('reviewed repair evidence', () => {
     const path = join(dir, 'pilot.db')
     let store = open(path, () => new Date(now))
     const j = await job(store)
-    const bridge = createPilotTicketBridge({ store, directory })
+    const bridge = createPilotTicketBridge({mode:'simulated', store, directory })
     await bridge.sync()
     const contractorId = bridge.assignee(store.engine.world().tickets[j.ticketId])
     const draft = { ...defaultDraft, failureReason: '', result }
@@ -80,7 +80,7 @@ describe('reviewed repair evidence', () => {
     store.close()
     now += 2 * 3_600_000
     store = open(path, () => new Date(now))
-    await createPilotTicketBridge({ store, directory }).sync()
+    await createPilotTicketBridge({mode:'simulated', store, directory }).sync()
     expect(store.engine.world().tickets[j.ticketId].status).toBe(status)
     expect(store.engine.world().tickets[j.ticketId].reports).toHaveLength(1)
     expect(store.engine.world().cases[j.caseId].status).not.toBe('resolved')
@@ -145,7 +145,7 @@ describe('reviewed repair evidence', () => {
   })
 
   it('records the guest rejection of a reviewed fix as a separate, sourced, unit-scoped precedent', async () => {
-    const store = open(), bridge = createPilotTicketBridge({ store, directory, simulatedDelayMs: 0 })
+    const store = open(), bridge = createPilotTicketBridge({mode:'simulated', store, directory, simulatedDelayMs: 0 })
     const first = await job(store)
     await bridge.sync()
     expect(store.engine.world().tickets[first.ticketId].status).toBe('done_unconfirmed')
@@ -161,7 +161,7 @@ describe('reviewed repair evidence', () => {
   })
 
   it('withholds only a matching new success prediction after the extracted video outcome was explicitly corrected', async () => {
-    const store = open(), bridge = createPilotTicketBridge({ store, directory })
+    const store = open(), bridge = createPilotTicketBridge({mode:'simulated', store, directory })
     const predicted: RepairVideoDraft = { ...defaultDraft, result: 'fixed', failureReason: '' }
     const first = await job(store), concurrent = await job(store)
     await bridge.sync()
@@ -190,7 +190,7 @@ describe('reviewed repair evidence', () => {
   })
 
   it('rejects unreviewable input and keeps generically needed parts from becoming a failed repair', async () => {
-    const store = open(), bridge = createPilotTicketBridge({ store, directory })
+    const store = open(), bridge = createPilotTicketBridge({mode:'simulated', store, directory })
     const first = await job(store), second = await job(store)
     await bridge.sync()
     const id = bridge.assignee(store.engine.world().tickets[first.ticketId])

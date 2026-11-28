@@ -1,3 +1,7 @@
+import { compareTicketUrgency, guestAttention } from '../ticket-urgency'
+import { bundleKey } from '../knowledge/bundle'
+import { isCallOutQuestion } from '../reconciler/questions'
+import { deskRevision } from '../ticket-desk'
 import { WIFI_CHECK } from '../wifi'
 import type {
   CaseState,
@@ -112,6 +116,7 @@ function sideBySide(c: CaseState, directory: Directory): QuestionCard['media'] {
 
 export function questionCard(world: WorldState, q: QuestionState, directory: Directory): QuestionCard {
   const first = q.caseIds.map((id) => lookup(world.cases, id)).find((c): c is CaseState => c !== undefined)
+  const ticket = q.ticketId && lookup(world.tickets, q.ticketId)
   const context = first === undefined ? [] : caseContext(first, directory)
   if (q.caseIds.length > 1) context.push(`${q.caseIds.length} cases share this question`)
   const media = first === undefined ? undefined : sideBySide(first, directory)
@@ -126,6 +131,7 @@ export function questionCard(world: WorldState, q: QuestionState, directory: Dir
     context,
     ...(q.proposal === undefined ? {} : { proposal: { ...q.proposal } }),
     ...(q.options === undefined ? {} : { options: [...q.options] }),
+    ...(ticket && q.subject.kind === 'contractor_cost' && isCallOutQuestion(q,ticket,{knowledge:{bundleKey}}) ? {afterHoursCallOut:true as const} : {}),
     ...(q.amount === undefined ? {} : { amount: { ...q.amount } }),
     waitingGuests: waitingGuests(world, q),
     waitingSince: q.askedAt,
@@ -211,6 +217,11 @@ interface NextStep {
 function nextStep(world: WorldState, t: TicketState, directory: Directory, rules: PolicyRules, now: Date): NextStep {
   const question = Object.values(world.questions).find((q) => q.ticketId === t.id && q.status === 'open')
   if (question !== undefined) return { owner: 'staff', text: `${teamLabel(question.team, L)}: ${oneLine(question.text, 120)}` }
+  if (t.status === 'open' && (t.deskProgress || ['guest_comms','central_ops','guest_experience','finance'].includes(t.team))) {
+    const team = teamLabel(t.team,L)
+    const next = t.deskProgress === 'working' ? 'is working on this ticket' : t.deskProgress === 'blocked' ? 'is waiting for a follow-up' : 'has the next action'
+    return {owner:'staff',text:team + ' ' + next}
+  }
   const who = contractorName(directory, t.contractorId) ?? 'The contractor'
   const tz = directory.getBuilding(t.scope.buildingId)?.timezone ?? rules.backOffice.timezone
   switch (t.status) {
@@ -307,10 +318,15 @@ function lastChange(world: WorldState, t: TicketState, deps: ViewDeps, events: r
 /** events: the log or part of it; with it the latest change says exactly what changed. */
 export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, events: readonly EventEnvelope[] = []): TicketRow {
   const step = nextStep(world, t, deps.directory, deps.policyRules, deps.clock.now())
+  const attention = guestAttention(world,t,deps.clock.now())
   const name = contractorName(deps.directory, t.contractorId)
   const change = lastChange(world, t, deps, events)
   return {
     ticketId: t.id,
+    ...(attention ? {attention} : {}),
+    revision:deskRevision(world,t),
+    ...(t.caseIds.some(id=>world.cases[id]?.channel==='whatsapp') ? {sourceChannel:'whatsapp' as const} : {}),
+    ...(t.deskProgress ? {deskProgress:t.deskProgress} : {}),
     title: t.title,
     ...(t.derivedFrom.workRuleId === WIFI_CHECK ? { wifiDiagnostics: t.brief.problem } : {}),
     team: t.team,
@@ -330,9 +346,4 @@ export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, eve
   }
 }
 
-const PRIORITY_ORDER: Record<TicketState['priority'], number> = { emergency: 0, high: 1, normal: 2, low: 3 }
-
-export function compareTicketRows(a: TicketRow, b: TicketRow): number {
-  const due = (row: TicketRow): number => (row.dueBy === undefined ? Number.POSITIVE_INFINITY : Date.parse(row.dueBy))
-  return PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || due(a) - due(b)
-}
+export const compareTicketRows = compareTicketUrgency

@@ -126,7 +126,7 @@ describe('menu at each stage of S01 (Lindenhof Loft 31, Vaillant boiler shows F.
     expect(actions(builder, deps)).toContainEqual({ type: 'propose_plan' })
   })
 
-  it('S01: plan confirmed and the technician dispatched: proactive compensation (fix first is met)', () => {
+  it('S01: the technician is dispatched and the guest then requests compensation', () => {
     const deps = makeDeps()
     const builder = s01Imported().facts(S01_FACTS_AT_TEN)
     builder.addAll(execute(builder.world(), CASE_1, { type: 'propose_plan' }, deps))
@@ -140,6 +140,8 @@ describe('menu at each stage of S01 (Lindenhof Loft 31, Vaillant boiler shows F.
     // A dispatched ticket puts the case in waiting_contractor; the guest's next message gives the turn back.
     expect(actions(builder, deps)).toEqual([])
     builder.guestSays('Thank you.', S01.reservationId)
+    expect(actions(builder, deps).map(action => action.type)).not.toContain('propose_compensation')
+    builder.guestSays('Can I get a refund for last night?', S01.reservationId)
     expect(actions(builder, deps)).toContainEqual({ type: 'propose_compensation', ruleId: 'comp_heating_per_night' })
   })
 

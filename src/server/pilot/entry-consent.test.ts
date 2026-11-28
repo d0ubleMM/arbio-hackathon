@@ -46,7 +46,7 @@ async function setup(mode: 'vonage' | 'demo' | 'disabled' = 'vonage', simulatedJ
   const provider: EntryConsentProvider | undefined = mode === 'disabled' ? undefined : { mode, verification: service }
   const consent = createPilotEntryConsent({ store, directory, provider })
   const submit = (...payloads: EventPayload[]) => store.engine.submit(payloads.map(payload =>
-    ({ actor: {kind:'system', component:'partner'}, payload })))
+    ({ actor: {kind:'system', component:payload.type === 'ticket.external_synced' ? payload.system : 'partner'}, payload })))
   const window = { from: iso(30), to: iso(60) }
   async function addJob(needsAccess = true, scopedUnit = unitId) {
     const ticketId = store.ids.next('ticket')

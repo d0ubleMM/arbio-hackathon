@@ -1,3 +1,4 @@
+import { compensationRequest } from '../../core/compensation-request'
 import { RESERVED_FACTS, type FactSpec, type FactValue } from '@core/contracts'
 import { analyze, evidenceOf, keysOf, sameKey, sentenceText, type Analysis, type MentionKind } from './analysis'
 import { topicWeight } from './lexicon'
@@ -268,8 +269,8 @@ function evaluateClause(text: string, analysis: Analysis): ClauseMatch {
 }
 
 function extractCompensationRequest(analysis: Analysis): Found | undefined {
-  const evidence = evidenceOf(analysis, 'c:refund')
-  return evidence.present ? { value: evidence.affirmed, confidence: 0.8 } : undefined
+  const value = compensationRequest(analysis.original)
+  return value === undefined ? undefined : { value, confidence: 0.9 }
 }
 
 function extractBoolean(spec: FactSpecLike, analysis: Analysis): Found | undefined {

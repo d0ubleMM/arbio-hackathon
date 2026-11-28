@@ -1,0 +1,461 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { bodyLimit } from 'hono/body-limit'
+import { z } from 'zod'
+import { asId, isoTime, type CaseId, type HttpDeps, type StaffId } from '@core/contracts'
+import { phoneDigits } from '../../adapters/vonage/phone'
+import { readLimited } from '../http/body'
+import { AUDIO_TYPE, createCallAudioRelay, MAX_AUDIO_PACKET } from './audio-relay'
+import { own, staffGrant, STAFF_COOKIE } from '../http/guards'
+import type { AppEnv } from '../http/types'
+import { callLifecycle, CallConflict } from '../voice-handover/coordinator'
+import { createVoiceCallRoutes } from '../voice-handover/routes'
+import { fileAgreedTurns, type CallTurn } from './filing'
+
+type Row = {
+  id: string
+  case_id: CaseId
+  sender: string
+  expires: number
+  staff_id: StaffId | null
+  guest_ok: number | null
+  staff_ok: number | null
+  state: string
+  call_id: string | null
+}
+export function createBrowserCalls({
+  deps,
+  db,
+  boundSender,
+  transcribe,
+}: {
+  deps: HttpDeps
+  db: DatabaseSync
+  boundSender: (id: CaseId) => string | undefined
+  transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
+}) {
+  db.exec(`CREATE TABLE IF NOT EXISTS phone_web_sessions(id TEXT PRIMARY KEY,case_id TEXT NOT NULL,sender TEXT NOT NULL,expires INTEGER NOT NULL,
+    staff_id TEXT,guest_ok INTEGER,staff_ok INTEGER,state TEXT NOT NULL DEFAULT 'waiting',call_id TEXT);
+    CREATE INDEX IF NOT EXISTS phone_web_case ON phone_web_sessions(case_id,expires);`)
+  const relay = createCallAudioRelay()
+  type Closing = {
+    session: string
+    call: string
+    owner: StaffId
+    side: 'guest' | 'staff'
+    peer: string
+    acknowledge: (ok: boolean) => void
+    finished: Promise<void>
+  }
+  const closing = new Map<CaseId, Closing>()
+  let transfers = 0
+  const unsubscribe = deps.engine.subscribe((events) => {
+    for (const { payload } of events) {
+      if (
+        payload.type === 'case.returned_to_agent' ||
+        payload.type === 'case.resolved' ||
+        payload.type === 'case.taken_over'
+      ) {
+        relay.clear(payload.caseId)
+        closing.get(payload.caseId)?.acknowledge(false)
+      }
+    }
+  })
+  const now = () => deps.clock.now().valueOf()
+  const mac = (purpose: string, id: string) =>
+    createHmac('sha256', deps.config.secrets.app)
+      .update(purpose + '/' + id)
+      .digest('base64url')
+  const current = (id: CaseId) =>
+    db.prepare('SELECT * FROM phone_web_sessions WHERE case_id=? ORDER BY rowid DESC LIMIT 1').get(id) as
+      | Row
+      | undefined
+  function available(r: Row | undefined): r is Row {
+    const number = r && boundSender(r.case_id)
+    return !!r && r.expires > now() && !!number && mac('sender', number) === r.sender
+  }
+  function tokenRow(token: string, receipt = false) {
+    if (!/^[0-9a-f-]{36}\.[\w-]{43}$/.test(token)) return
+    const [id, proof] = token.split('.')
+    if (!timingSafeEqual(Buffer.from(proof), Buffer.from(mac('web', id)))) return
+    const r = db.prepare('SELECT * FROM phone_web_sessions WHERE id=?').get(id) as Row | undefined
+    if (!available(r)) return
+    if (r.state === 'waiting') return current(r.case_id)?.id === r.id ? r : undefined
+    return receipt ? r : undefined
+  }
+  function granted(id: CaseId, staffId?: StaffId) {
+    const r = current(id)
+    return (
+      available(r) &&
+      r.state === 'waiting' &&
+      r.guest_ok === 1 &&
+      r.staff_ok === 1 &&
+      !!r.staff_id &&
+      deps.tokens.hasActiveStaffSession?.(r.staff_id) !== false &&
+      callLifecycle(deps.engine.eventsOfCase(id)).owner === r.staff_id &&
+      (!staffId || r.staff_id === staffId)
+    )
+  }
+  async function finish(id: CaseId, who: StaffId, expected: string, guestHangup = false) {
+    const side = guestHangup ? 'guest' : 'staff',
+      row = current(id),
+      prior = closing.get(id)
+    if (!available(row) || row.staff_id !== who || row.call_id !== expected) throw new CallConflict()
+    if (prior) {
+      if (prior.owner !== who || prior.call !== expected || prior.session !== row.id) throw new CallConflict()
+      if (side !== prior.side) prior.acknowledge(true)
+      return prior.finished
+    }
+    const peer = relay.connection(id, row.id, guestHangup ? 'staff' : 'guest')
+    if (!peer || row.guest_ok !== 1 || row.staff_ok !== 1)
+      return complete(id, who, expected, guestHangup, true)
+    let acknowledge!: (ok: boolean) => void
+    const gate = new Promise<boolean>((resolve) => {
+      acknowledge = resolve
+    })
+    const timer = setTimeout(() => acknowledge(false), 12_000)
+    const finished = gate
+      .then((completeEvidence) => complete(id, who, expected, guestHangup, completeEvidence))
+      .finally(() => {
+        clearTimeout(timer)
+        closing.delete(id)
+      })
+    closing.set(id, { session: row.id, call: expected, owner: who, side, peer, acknowledge, finished })
+    return finished
+  }
+  async function complete(
+    id: CaseId,
+    who: StaffId,
+    expected: string,
+    guestHangup: boolean,
+    completeEvidence: boolean,
+  ) {
+    const r = current(id),
+      ledger = deps.engine.eventsOfCase(id),
+      state = callLifecycle(ledger)
+    if (!r || r.call_id !== expected || r.staff_id !== who) throw new CallConflict()
+    if (r.state !== 'waiting') return
+    if (!available(r) || state.owner !== who || state.callId !== expected) throw new CallConflict()
+    const joined = ledger.findLast(
+      (e) => e.payload.type === 'case.taken_over' && e.payload.staffId === who,
+    )?.seq
+    const turns: CallTurn[] =
+      completeEvidence && r.guest_ok === 1 && r.staff_ok === 1 && joined
+        ? ledger.flatMap<CallTurn>((e) => {
+            const p = e.payload
+            if (e.seq <= joined || !('messageId' in p) || !p.messageId.startsWith('call-web-' + r.id + '-'))
+              return []
+            if (p.type === 'guest.message_received' && e.actor.kind === 'guest' && p.via === 'voice')
+              return [{ speaker: 'guest' as const, text: p.text, at: e.seq, reliable: true }]
+            if (
+              p.type === 'staff.message_sent' &&
+              p.staffId === who &&
+              e.actor.kind === 'staff' &&
+              e.actor.staffId === who
+            )
+              return [{ speaker: 'staff' as const, text: p.text, at: e.seq, reliable: true }]
+            return []
+          })
+        : []
+    relay.clear(id)
+    const result = await fileAgreedTurns(deps, id, who, r.id, turns)
+    const recent = callLifecycle(deps.engine.eventsOfCase(id))
+    if (recent.callId === expected && recent.owner === who) {
+      await deps.engine.submit(
+        [
+          {
+            actor: guestHangup
+              ? { kind: 'system', component: 'case-phone' }
+              : { kind: 'staff', staffId: who },
+            payload: { type: 'case.returned_to_agent', caseId: id, staffId: who, note: 'Audio call ended.' },
+          },
+        ],
+        () => {
+          const s = callLifecycle(deps.engine.eventsOfCase(id))
+          return s.owner === who && s.callId === expected
+        },
+        { atomic: true },
+      )
+    }
+    db.prepare("UPDATE phone_web_sessions SET state=? WHERE id=? AND state='waiting'").run(result.state, r.id)
+  }
+  const rooms =
+    deps.redactor &&
+    createVoiceCallRoutes(
+      {
+        ...deps,
+        tokens: {
+          ...deps.tokens,
+          verifyGuestToken(token) {
+            const r = tokenRow(token),
+              c = r && own(deps.engine.world().cases, r.case_id)
+            return r && c
+              ? { reservationId: c.reservationId, expiresAt: isoTime(new Date(r.expires)) }
+              : undefined
+          },
+        },
+      },
+      deps.redactor,
+      {
+        captureAllowed: granted,
+        turnNamespace: (id) => 'call-web-' + current(id)!.id + '-',
+        finishCall: finish,
+        transcribe,
+        ...(process.env.PILOT_TURN_SECRET &&
+          process.env.PILOT_TURN_URLS && {
+            ice: {
+              urls: process.env.PILOT_TURN_URLS.split(',').map((s) => s.trim()),
+              secret: process.env.PILOT_TURN_SECRET,
+            },
+          }),
+      },
+    )
+  async function invite(id: CaseId, sender: string) {
+    const c = own(deps.engine.world().cases, id),
+      number = boundSender(id)
+    if (!rooms || !c || !number || number !== phoneDigits(sender)) return
+    let row = current(id)
+    if (!available(row) || row.state !== 'waiting') {
+      const ref = randomUUID()
+      db.prepare('INSERT INTO phone_web_sessions(id,case_id,sender,expires) VALUES(?,?,?,?)').run(
+        ref,
+        id,
+        mac('sender', number),
+        now() + 2 * 3600000,
+      )
+      row = current(id)!
+    }
+    let state = callLifecycle(deps.engine.eventsOfCase(id))
+    if (!state.callId) {
+      await deps.engine.submit(
+        [
+          {
+            actor: { kind: 'agent', component: 'signals' },
+            payload: {
+              type: 'case.handed_over',
+              caseId: id,
+              reason: 'guest_requested',
+              summary: [
+                c.language.startsWith('de')
+                  ? 'Audiogespräch über WhatsApp angefragt.'
+                  : 'Audio call requested from WhatsApp.',
+              ],
+            },
+          },
+        ],
+        () =>
+          !callLifecycle(deps.engine.eventsOfCase(id)).callId &&
+          deps.engine.world().cases[id]?.status !== 'resolved',
+        { atomic: true },
+      )
+      state = callLifecycle(deps.engine.eventsOfCase(id))
+    }
+    if (!state.callId) return
+    db.prepare('UPDATE phone_web_sessions SET call_id=? WHERE id=?').run(state.callId, row.id)
+    const link = new URL('/phone/' + row.id + '.' + mac('web', row.id), deps.config.publicBaseUrl).href
+    return (
+      (c.language.startsWith('de')
+        ? 'Öffnen Sie diesen privaten Link für das Audiogespräch mit unserem Team: '
+        : 'Open this private link for an audio call with our team: ') + link
+    )
+  }
+  const entry = '/api/phone/web/:token',
+    staff = '/api/staff/cases/:id/phone/browser'
+  const app = new Hono<AppEnv>()
+  function view(r: Row, staffView = false) {
+    const cs = own(deps.engine.world().cases, r.case_id)
+    return {
+      configured: false,
+      mode: 'browser',
+      caseId: r.case_id,
+      language: cs?.language ?? 'en',
+      state: r.state,
+      guestConsent: r.guest_ok === null ? null : !!r.guest_ok,
+      staffConsent: r.staff_ok === null ? null : !!r.staff_ok,
+      notes: r.guest_ok === 1 && r.staff_ok === 1,
+      ...(staffView && { tickets: cs?.facts['phone.followup.' + r.id]?.value }),
+    }
+  }
+  function staffView(id: CaseId, who: StaffId) {
+    const r = current(id)
+    if (!available(r)) return { configured: false, mode: 'browser' }
+    const mine = r.staff_id === who,
+      canClaim = !r.staff_id || mine || deps.tokens.hasActiveStaffSession?.(r.staff_id) === false
+    return { ...view(r, true), mine, canClaim, ...(!mine && { staffConsent: null, notes: false }) }
+  }
+  app.use(entry + '/*', async (c, next) => {
+    c.header('cache-control', 'no-store')
+    c.header('referrer-policy', 'no-referrer')
+    if (
+      c.req.header('sec-fetch-site') === 'cross-site' ||
+      (c.req.header('origin') && c.req.header('origin') !== new URL(c.req.url).origin)
+    )
+      return c.body(null, 403)
+    const receipt = c.req.method === 'GET' && c.req.path === '/api/phone/web/' + c.req.param('token')
+    if (!tokenRow(c.req.param('token') ?? '', receipt)) return c.body(null, 401)
+    await next()
+  })
+  app.get(entry, (c) => {
+    const r = tokenRow(c.req.param('token'), true)
+    return r ? c.json(view(r)) : c.body(null, 401)
+  })
+  const consents = z.strictObject({ transcription: z.boolean() })
+  app.post(entry + '/consent', bodyLimit({ maxSize: 512 }), async (c) => {
+    const p = consents.safeParse(await c.req.json().catch(() => null)),
+      r = tokenRow(c.req.param('token')!)
+    if (!r || !p.success) return c.body(null, 400)
+    db.prepare('UPDATE phone_web_sessions SET guest_ok=? WHERE id=?').run(Number(p.data.transcription), r.id)
+    return c.json(view(current(r.case_id)!))
+  })
+  app.post(staff + '/consent', bodyLimit({ maxSize: 512 }), async (c) => {
+    const actor = staffGrant(c, deps, { mutating: true })
+    if (!actor.ok) return actor.response
+    const who = asId<StaffId>(actor.sessionRef ?? actor.staffId)
+    const p = consents.safeParse(await c.req.json().catch(() => null))
+    if (!p.success) return c.body(null, 400)
+    if (actor.sessionRef && deps.tokens.hasActiveStaffSession?.(actor.sessionRef) === false)
+      return c.body(null, 401)
+    const r = current(asId<CaseId>(c.req.param('id')!))
+    if (!available(r) || r.state !== 'waiting') return c.body(null, 404)
+    const replacing = !!r.staff_id && r.staff_id !== who
+    if (replacing && deps.tokens.hasActiveStaffSession?.(r.staff_id!) !== false) return c.body(null, 409)
+    const changed = db
+      .prepare(
+        `UPDATE phone_web_sessions SET staff_id=?, staff_ok=?, guest_ok=CASE WHEN ? THEN NULL ELSE guest_ok END
+      WHERE id=? AND state='waiting' AND staff_id IS ?`,
+      )
+      .run(who, Number(p.data.transcription), Number(replacing), r.id, r.staff_id)
+    if (changed.changes && replacing) {
+      relay.clear(r.case_id)
+      closing.get(r.case_id)?.acknowledge(false)
+    }
+    return changed.changes ? c.json(view(current(r.case_id)!, true)) : c.body(null, 409)
+  })
+  app.post(entry + '/end', async (c) => {
+    const r = tokenRow(c.req.param('token')!)
+    if (!r?.call_id || !r.staff_id) return c.body(null, 409)
+    await finish(r.case_id, r.staff_id, r.call_id, true)
+    return c.body(null, 204)
+  })
+  async function forward(req: Request, path: string) {
+    if (!rooms) return new Response(null, { status: 503 })
+    const target = new URL(req.url)
+    target.pathname = path
+    return rooms.fetch(new Request(target, req))
+  }
+  for (const side of ['guest', 'staff'] as const) {
+    const base = side === 'guest' ? entry + '/call' : staff + '/call'
+    app.post(base + '/audio', async (c) => {
+      const origin = c.req.header('origin')
+      if (
+        c.req.header('x-requested-with') !== 'backoffice' ||
+        c.req.header('sec-fetch-site') === 'cross-site' ||
+        (origin && origin !== new URL(c.req.url).origin)
+      )
+        return c.body(null, 403)
+      if ((c.req.header('content-type') ?? '').toLowerCase() !== AUDIO_TYPE) return c.body(null, 415)
+      const callId = c.req.header('x-call-id')
+      const authorize = () => {
+        const r =
+          side === 'guest'
+            ? tokenRow(c.req.param('token') ?? '')
+            : current(asId<CaseId>(c.req.param('id') ?? ''))
+        if (!available(r) || r.state !== 'waiting' || !callId || r.call_id !== callId) return
+        if (side === 'staff') {
+          const session = deps.tokens.verifyStaffSession(getCookie(c, STAFF_COOKIE) ?? '')
+          if (!session || r.staff_id !== (session.sessionRef ?? session.staffId)) return
+        }
+        return r
+      }
+      const r = authorize()
+      if (!r) return c.body(null, 401)
+      const ownsCall = (row: Row) => {
+        const state = callLifecycle(deps.engine.eventsOfCase(row.case_id))
+        return (
+          !!row.staff_id &&
+          row.staff_ok !== null &&
+          row.guest_ok !== null &&
+          state.callId === row.call_id &&
+          state.owner === row.staff_id &&
+          deps.tokens.hasActiveStaffSession?.(row.staff_id) !== false
+        )
+      }
+      if (!ownsCall(r)) {
+        relay.clear(r.case_id)
+        c.header('x-audio-peer', '0')
+        return c.body(null, 204)
+      }
+      const finish = closing.get(r.case_id)
+      if (
+        finish &&
+        finish.session === r.id &&
+        finish.side !== side &&
+        c.req.header('x-audio-connection') === finish.peer
+      ) {
+        if (c.req.query('flushed') === '1') {
+          finish.acknowledge(true)
+          return c.body(null, 204)
+        }
+        if (!c.req.query('leave')) {
+          c.header('x-audio-finish', '1')
+          return c.body(null, 202)
+        }
+      }
+      if (c.req.query('flushed')) return c.body(null, 409)
+      if (transfers >= 96) return c.body(null, 429)
+      transfers++
+      try {
+        const body = await readLimited(c.req.raw, MAX_AUDIO_PACKET)
+        if (!body.ok) return c.body(null, body.reason === 'too_large' ? 413 : 400)
+        const latest = authorize()
+        if (!latest || !ownsCall(latest)) {
+          relay.clear(r.case_id)
+          return c.body(null, 401)
+        }
+        return relay.exchange(
+          r.case_id,
+          r.id,
+          side,
+          c.req.raw.headers,
+          body.bytes,
+          c.req.query('leave') === '1',
+        )
+      } finally {
+        transfers--
+      }
+    })
+    for (const path of [base, base + '/*'])
+      app.all(path, async (c) => {
+        const r =
+          side === 'guest' ? tokenRow(c.req.param('token')!) : current(asId<CaseId>(c.req.param('id')!))
+        if (!available(r) || r.state !== 'waiting') return c.body(null, 404)
+        if (side === 'staff') {
+          const auth = staffGrant(c, deps, { mutating: c.req.method !== 'GET' })
+          if (!auth.ok) return auth.response
+          if (r.staff_id !== (auth.sessionRef ?? auth.staffId)) return c.body(null, 403)
+        }
+        const segment = c.req.path.split('/call').at(-1) ?? ''
+        if (!['', '/join', '/return', '/turn', '/signal', '/lookup'].includes(segment))
+          return c.body(null, 404)
+        const to =
+          side === 'guest'
+            ? '/api/g/' + c.req.param('token') + '/cases/' + r.case_id + '/call'
+            : '/api/staff/cases/' + r.case_id + '/call'
+        return forward(c.req.raw, to + segment)
+      })
+  }
+  return {
+    invite,
+    staffView,
+    app,
+    async close() {
+      unsubscribe()
+      const calls = [...closing.values()]
+      for (const pending of calls) pending.acknowledge(false)
+      relay.close()
+      await Promise.allSettled(calls.map((call) => call.finished))
+    },
+  }
+}

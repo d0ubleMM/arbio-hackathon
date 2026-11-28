@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrivalForm, type Arrival } from './Arrival'
 import { Link, useParams } from 'react-router'
 import { StaffPage } from '../staff/StaffPage'
 import { enableCrewPush, disableCrewPush, getCrewPushState, type CrewPushState } from './push-client'
@@ -6,7 +7,7 @@ import { RepairInbox, type RepairListing } from './RepairInbox'
 import './crew.css'
 
 type Role = 'maintenance' | 'cleaning'
-type Job = {id:string; title:string; unit:string; street:string; priority:string; status:string; details:string[]; access:string; allowVideo?:boolean; asOf:string; accessWindow?:{from:string;to:string}; window?:{from:string;to:string}; dueBy?:string}
+type Job = {arrival?:Arrival; id:string; title:string; unit:string; street:string; priority:string; status:string; details:string[]; access:string; allowVideo?:boolean; asOf:string; accessWindow?:{from:string;to:string}; window?:{from:string;to:string}; dueBy?:string}
 type Notice = {id:string;at:string;text:string;availability?:'open'|'replied'|'closed'}
 type Desk = {name:string;role:Role;jobs:Job[];notices?:Notice[];pushKey:string}
 const roles:Record<Role,string>={maintenance:'Haustechnik',cleaning:'Reinigung'}
@@ -52,7 +53,10 @@ function JobCard({job,refresh}:{job:Job;refresh:()=>Promise<void>}){
     (job.window && (job.window.from < consent.from || job.window.to > consent.to)))
   const offered=['dispatched','dispatching'].includes(job.status)
   return <article className="crew-job"><div className="crew-meta"><strong>{states[job.status]}</strong>{['emergency','high'].includes(job.priority)&&<span>Dringend</span>}</div><h2>{job.unit}</h2><p>{job.street}</p><h3>{job.title}</h3>{job.details.length>0&&<ul>{job.details.map((line,i)=><li key={i}>{line}</li>)}</ul>}<p>{job.access==='entry_consented' && consent ? 'Vom Gast freigegeben · '+date(consent.from)+' bis '+date(consent.to) : access[job.access]??'Zutritt mit dem Team abstimmen'}</p>{reconfirm&&<p><strong>Vor Betreten eine neue Zutrittsfreigabe einholen.</strong></p>}{job.window?<p>Termin · {date(job.window.from)} bis {date(job.window.to)}</p>:job.dueBy&&<p>Fällig · {date(job.dueBy)}</p>}
-  {offered?<div className="crew-actions"><button disabled={busy} onClick={()=>void act({kind:'accept'})}>Annehmen</button><button disabled={busy} onClick={()=>void act({kind:'decline'})}>Ablehnen</button></div>:job.status!=='done_unconfirmed'&&<div className="crew-actions"><button onClick={()=>setForm('report')}>Bericht schreiben</button><button onClick={()=>setForm('schedule')}>Termin eintragen</button></div>}
+  {job.arrival && <ArrivalForm arrival={job.arrival} offered={offered} save={async body=>{
+    try {await request('/api/crew/jobs/'+encodeURIComponent(job.id)+'/arrival',body)} finally {await refresh()}
+  }}/>}
+  {offered?<div className="crew-actions">{!job.arrival&&<button disabled={busy} onClick={()=>void act({kind:'accept'})}>Annehmen</button>}<button disabled={busy} onClick={()=>void act({kind:'decline'})}>Ablehnen</button></div>:job.status!=='done_unconfirmed'&&<div className="crew-actions"><button onClick={()=>setForm('report')}>Bericht schreiben</button><button onClick={()=>setForm('schedule')}>Termin eintragen</button></div>}
   {form&&<form className="crew-form" onSubmit={submit}>{form==='schedule'?<><label>Beginn<input name="from" type="datetime-local" required/></label><label>Ende<input name="to" type="datetime-local" required/></label></>:<><label>Ergebnis<select name="outcome">{Object.entries(outcomes).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>Was hast du vor Ort festgestellt?<textarea name="note" required maxLength={1500}/></label>{job.allowVideo&&<label>Reparaturvideo (optional, bis 16 MB)<input type="file" name="video" accept="video/mp4,video/webm"/></label>}</>}<div className="crew-actions"><button disabled={busy}>Speichern</button><button type="button" onClick={()=>setForm(null)}>Abbrechen</button></div></form>}{error&&<p role="alert">{error}</p>}</article>
 }
 function RepairJobs({hasOtherJobs}:{hasOtherJobs:boolean}) {

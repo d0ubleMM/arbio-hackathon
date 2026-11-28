@@ -1,3 +1,4 @@
+import { compensationRequest } from '../../core/compensation-request'
 import type { TimeWindow } from '../../core/contracts/common'
 import type { EventEnvelope } from '../../core/contracts/events'
 import type { IsoTime, TicketId } from '../../core/contracts/ids'
@@ -138,8 +139,9 @@ export function buildLiveCopilot(
     // A guest can explicitly withdraw an earlier diagnosis or request in the same turn.
     const withdrawal = /\b(?:i (?:do not|don['’]t) (?:want|need)|it(?: is|['’]s) not|ich (?:will|brauche) kein(?:e|en)?|es ist kein(?:e|en)?)\s+(?:a |an )?(refund|compensation|mould|mold|erstattung|schimmel)\b/i
     const withdrawn = speaker === 'guest' && full.match(withdrawal)
-    if (withdrawn) {
-      const dismissed = /mould|mold|schimmel/i.test(withdrawn[1]) ? 'mould' : 'refund'
+    const moneyStance = speaker === 'guest' ? compensationRequest(full) : undefined
+    if (withdrawn || moneyStance === false) {
+      const dismissed = withdrawn && /mould|mold|schimmel/i.test(withdrawn[1]) ? 'mould' : 'refund'
       if (focus === dismissed || previousGuestFocus === dismissed) {
         focus = undefined
         previousGuestFocus = undefined
@@ -148,7 +150,7 @@ export function buildLiveCopilot(
       if (cue === 'refund' && dismissed === 'refund') cue = topic
     }
     const clean = withdrawn ? redact(full.replace(withdrawal, '').trim()) : full
-    const motive = cues.find(([, pattern]) => pattern.test(clean))?.[0]
+    const motive = cues.find(([id, pattern]) => id === 'refund' && speaker === 'guest' ? moneyStance === true : pattern.test(clean))?.[0]
     if (speaker === 'staff') {
       const commitment = /get in touch|will contact you|sich.{0,16}melden|will come back to you|about a gesture/i.test(clean)
       if (commitment && (focus === 'refund' || motive === 'refund' || /about a gesture|kulanz/i.test(clean))) priorPromise = clean

@@ -73,6 +73,8 @@ function fixture(refreshOwnership?: (caseId: CaseId) => Promise<void>) {
     crewKey,
     origin,
     media,
+    fieldJobs:{view:()=>undefined, apply:async ()=>'unavailable'},
+    mayEnter:()=>undefined,
     assignee: (t) => t.contractorId ?? contractor,
     unitLabel: (c) => 'Private apartment ' + c.unitId,
     limiter: { take: () => ({ ok: true }) },

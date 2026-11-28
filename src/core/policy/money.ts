@@ -1,3 +1,4 @@
+import { currentCompensationEntry, guestRequestedCompensation } from '../compensation-request'
 import type { CaseState, CompensationState, PolicyInput, PolicyRules, PolicySubject, PolicyVerdict, RuleEffect, Team } from '@core/contracts'
 import { alwaysHumanFinding, isAlwaysHuman } from './categories'
 import { fixFirstFinding } from './fix-first'
@@ -31,10 +32,11 @@ interface Budget {
  * Money already granted in one case. An entry whose amount cannot be read counts as unbounded, so that
  * damaged state leaves nothing to grant instead of resetting the limits.
  */
-function grantedIn(caseState: CaseState): number {
+function grantedIn(caseState: CaseState, replacement?: string): number {
   let sum = 0
   for (const entry of caseState.compensation) {
     if (!GRANTED.has(entry.status)) continue
+    if (entry.ruleId === replacement && entry.status !== 'accepted' && !currentCompensationEntry(caseState, entry)) continue
     const amount = (entry.amount ?? entry.requested)?.amountMinor
     sum += isMinor(amount) ? amount : Number.POSITIVE_INFINITY
   }
@@ -47,11 +49,13 @@ function grantedIn(caseState: CaseState): number {
  */
 function grantedAmounts(input: PolicyInput): { inCase: number; onReservation: number } {
   const own = input.case
-  let inCase = grantedIn(own)
+  // Reassessing an expired offer reuses its provisional allocation. Completed grants still count.
+  const replacement = input.subject.kind === 'compensation' ? input.subject.ruleId : undefined
+  let inCase = grantedIn(own, replacement)
   let inOtherCases = 0
   for (const other of Object.values(input.world.cases)) {
     if (other.reservationId !== own.reservationId) continue
-    if (other.id === own.id) inCase = Math.max(inCase, grantedIn(other))
+    if (other.id === own.id) inCase = Math.max(inCase, grantedIn(other, replacement))
     else inOtherCases += grantedIn(other)
   }
   return { inCase, onReservation: inCase + inOtherCases }
@@ -124,6 +128,7 @@ function refusal(input: PolicyInput, subject: CompensationSubject): Finding | un
       reason: 'the case was already granted compensation under this rule; a new proposal would replace that grant in the case record, so a person decides about more',
     }
   }
+  if (!guestRequestedCompensation(input.case)) return { ruleId: POLICY_RULE.moneyGuestRequest, reason: 'the guest has not requested compensation for this case' }
   return undefined
 }
 
@@ -131,7 +136,8 @@ function refusal(input: PolicyInput, subject: CompensationSubject): Finding | un
 function grantedUnderRule(input: PolicyInput, ruleId: string): boolean {
   const cases = input.world.cases
   const stored = Object.hasOwn(cases, input.case.id) ? cases[input.case.id] : undefined
-  return [input.case, stored].some((copy) => copy?.compensation.some((entry) => entry.ruleId === ruleId && GRANTED.has(entry.status)) === true)
+  return [input.case, stored].some(copy => copy?.compensation.some(entry => entry.ruleId === ruleId && GRANTED.has(entry.status) &&
+    (entry.status === 'accepted' || !guestRequestedCompensation(copy) || currentCompensationEntry(copy, entry))) === true)
 }
 
 /** What shaped the amount and its limit in the case before the auto limits are applied. */

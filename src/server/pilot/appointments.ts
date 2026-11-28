@@ -64,7 +64,7 @@ function currentOffer(t: TicketState, ledger: EventEnvelope[]): OfferState | und
 export function createPilotAppointments(
   store: PilotStore,
   directory: JobDirectory,
-  mode: 'external' | 'simulated',
+  mode: 'external' | 'simulated' | 'operational',
   connector?: PilotTicketConnector,
 ) {
   const now = () => store.clock.now()

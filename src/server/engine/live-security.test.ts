@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { CaseId, LiveEndReason, LiveInspectionResult, LiveInspectionService, LiveSessionId } from '@core/contracts'
 import { createEngineWithIo } from './engine'
 import type { EngineHandle } from './engine'
-import { fakeCore, fakeIo, someReservation, testDeps } from './test-support'
+import { fakeCore, fakeIo, inHouseReservation, testDeps } from './test-support'
 
 /**
  * Regression tests for the security audit's findings on live sessions (live-voice-8: sessions per case,
@@ -62,14 +62,28 @@ function liveSetup() {
   })
   const test = testDeps({ core, live, liveFeature: true })
   engine = createEngineWithIo(test.deps, fakeIo())
-  return { engine, running, ended, deps: test.deps, logger: test.logger }
+  return { engine, running, ended, deps: test.deps, clock: test.clock, logger: test.logger }
 }
 
 describe('live-voice-8: one live session per case', () => {
+  it('refuses to mint a new token when the case closes or the stay reaches checkout', async () => {
+    const { engine, deps, clock, running } = liveSetup()
+    await engine.start()
+    const stay = inHouseReservation(deps)
+    const closed = await engine.openCase({ reservationId: stay.id, channel: 'whatsapp' })
+    const open = await engine.openCase({ reservationId: stay.id, channel: 'web' })
+    await engine.submit([{actor: {kind: 'guest', reservationId: stay.id}, payload: {type: 'case.resolved', caseId: closed, confirmedBy: 'guest'}}])
+    expect(await engine.startLiveSession({ caseId: closed })).toEqual({ok: false, reason: 'not_available'})
+    clock.set(new Date(stay.checkOut))
+    expect(await engine.startLiveSession({ caseId: open })).toEqual({ok: false, reason: 'not_available'})
+    expect(running.size).toBe(0)
+    await engine.stop()
+  })
+
   it('starting a second session ends the first, and the case knows the new one', async () => {
     const { engine, running, ended, deps } = liveSetup()
     await engine.start()
-    const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
+    const caseId = await engine.openCase({ reservationId: inHouseReservation(deps).id, channel: 'web' })
     const first = await engine.startLiveSession({ caseId })
     const second = await engine.startLiveSession({ caseId })
     if (!first.ok || !second.ok) throw new Error('start refused')
@@ -86,7 +100,7 @@ describe('live-voice-8: one live session per case', () => {
   it('many starts at once leave exactly one session running', async () => {
     const { engine, running, deps } = liveSetup()
     await engine.start()
-    const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
+    const caseId = await engine.openCase({ reservationId: inHouseReservation(deps).id, channel: 'web' })
     const results = await Promise.all(Array.from({ length: 25 }, () => engine.startLiveSession({ caseId })))
     expect(results.every(started => started.ok)).toBe(true)
     // Ends that were not waited for (starts that raced) finish through the queue.
@@ -101,7 +115,7 @@ describe('live-voice-8: one live session per case', () => {
   it('a session of another case is left alone', async () => {
     const { engine, running, deps } = liveSetup()
     await engine.start()
-    const reservation = someReservation(deps)
+    const reservation = inHouseReservation(deps)
     const a = await engine.openCase({ reservationId: reservation.id, channel: 'web' })
     const b = await engine.openCase({ reservationId: reservation.id, channel: 'web' })
     await engine.startLiveSession({ caseId: a })
@@ -115,7 +129,7 @@ describe('live-voice-x1: the room recording id stays with the case', () => {
   it('keeps the recording id of a finished session for the case and out of application logs', async () => {
     const { engine, deps, logger } = liveSetup()
     await engine.start()
-    const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
+    const caseId = await engine.openCase({ reservationId: inHouseReservation(deps).id, channel: 'web' })
     const started = await engine.startLiveSession({ caseId })
     if (!started.ok) throw new Error('start refused')
     await engine.completeLiveSession(result(started.sessionId, caseId, { endReason: 'complete', roomRecording: { recordingId: 'ARCHIVE-PROBE-ID', durationSeconds: 120 } }))
@@ -127,7 +141,7 @@ describe('live-voice-x1: the room recording id stays with the case', () => {
   it('keeps the recording of a superseded session too, once, and nothing for a case it does not know', async () => {
     const { engine, deps } = liveSetup()
     await engine.start()
-    const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
+    const caseId = await engine.openCase({ reservationId: inHouseReservation(deps).id, channel: 'web' })
     const started = await engine.startLiveSession({ caseId })
     if (!started.ok) throw new Error('start refused')
     const late = result('live_superseded', caseId, { roomRecording: { recordingId: 'ARCHIVE-LATE' } })

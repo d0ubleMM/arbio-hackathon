@@ -248,6 +248,15 @@ export function someReservation(deps: EngineDeps): Reservation {
   return found
 }
 
+/** A guest who can still demonstrate an issue in their apartment at the test clock's instant. */
+export function inHouseReservation(deps: EngineDeps): Reservation {
+  const now = deps.clock.now().getTime()
+  const stay = deps.directory.listReservations().find(r => r.status === 'in_house' &&
+    Date.parse(r.checkIn) <= now && now < Date.parse(r.checkOut) && deps.directory.getUnit(r.unitId))
+  if (!stay) throw Error('The reference data has no current stay')
+  return stay
+}
+
 export function cancelledReservation(deps: EngineDeps): Reservation | undefined {
   return deps.directory.listReservations().find((reservation) => reservation.status === 'cancelled')
 }

@@ -88,6 +88,7 @@ describe('compensation.answered', () => {
   function s01Offered(): Harness {
     return new Harness().given(
       ...openCase({ caseId: ANNA, ...S01, language: 'en', playbookId: 'heating' }),
+      { type: 'guest.message_received', caseId: ANNA, messageId: asId('message_claim'), via: 'chat', text: 'I would like a refund for last night.', mediaIds: [] },
       {
         type: 'compensation.proposed',
         caseId: ANNA,

@@ -1,4 +1,4 @@
-import type { CaseId, ContractorId, EffectId, EventId, IsoTime, MediaId, TicketId, UnitId } from './ids'
+import type { CaseId, ContractorId, EffectId, EventId, GuestId, IsoTime, MediaId, TicketId, UnitId } from './ids'
 import type { CaseCategory, LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
 import type { DecisionContext, ModelDecision, QuestionKind } from './actions'
 import type { FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
@@ -380,6 +380,8 @@ export class EventStoreRecoveryError extends Error {}
  * (tests) and ClickHouse (payload encrypted before it leaves the server).
  */
 export interface EventStore {
+  /** Pins an older case's first known owner, or its lack of evidence, across later changes to the reference snapshot. */
+  legacyCaseGuest?(openEvent: EventId, evidence?: GuestId): GuestId | undefined
   /** Atomically appends the batch and assigns id and seq. */
   append(events: NewEvent[], at: IsoTime): Promise<EventEnvelope[]>
   /** Events with seq greater than afterSeq, in order. */

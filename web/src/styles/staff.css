@@ -1229,3 +1229,18 @@
     padding: 16px;
   }
 }
+
+.desk-tools { margin: 0 0 1.2rem; scroll-margin-top: 1rem; }
+.desk-tools__bar, .desk-panel > header { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; }
+.desk-panel { max-width: 48rem; margin: 1rem 0 0; }
+.desk-panel > header { justify-content: space-between; }
+.desk-panel h2 { font-size: 1.25rem; margin: 0; }
+.desk-panel form, .desk-field { display: grid; gap: .45rem; }
+.desk-panel form { gap: .9rem; margin-top: 1rem; }
+.desk-field { min-width: 0; }
+.desk-field > span { font-weight: 600; }
+.desk-field .input { width: 100%; min-width: 0; }
+.desk-field textarea { min-height: 4rem; }
+.desk-grid, .desk-archive { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); }
+.desk-archive { list-style: none; padding: 0; }
+.desk-manage { margin: .3rem 0 .8rem; }
