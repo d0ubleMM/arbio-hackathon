@@ -1,5 +1,6 @@
 import { confirmedEntry } from '@core/decision/reactions/plan'
 import { isoTime } from '@core/contracts'
+import { PhotoPreparationBusy } from './io/photo-capacity'
 import { stillBroken } from '../../core/wifi'
 import { checkWifiTicket, wifiCheckDue } from '../wifi/ticket'
 import type {
@@ -162,7 +163,8 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
           if (preparedSize < 0) return { ok: false, reason: 'type_not_allowed' }
           bytesToStore = preparedSize
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof PhotoPreparationBusy) return { ok: false, reason: 'processing_busy' }
         if (input.kind === 'photo') return { ok: false, reason: 'type_not_allowed' }
         logger.warn('engine: media preparation failed', { caseId: input.caseId })
       }

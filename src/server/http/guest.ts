@@ -362,6 +362,7 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
           current?.reservationId === grant.reservationId && current.status !== 'resolved' &&
           current.resolution.reopenCount === grant.caseState.resolution.reopenCount
       })
+      if (!result.ok && result.reason === 'processing_busy') return rateLimited(c, 5)
       return c.json<GuestMediaResponse>(result.ok ? { ok: true, mediaId: result.mediaId } : { ok: false, reason: result.reason })
     } finally {
       release()

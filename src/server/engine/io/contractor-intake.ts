@@ -27,6 +27,7 @@ import { attempt, newEvent, PERCEPTION_ACTOR, type IoContext } from './context'
 import { flag } from './flags'
 import { transcribeRecording } from './guest-media'
 import { attributeVocabulary, operatingLanguageOf, timezoneOf } from './lookup'
+import { PhotoPreparationBusy } from './photo-capacity'
 import { prepareStoredPhoto } from './photo-metadata'
 import { redactOutside, staysOfCases } from './redact'
 import { contractorCostQuestionText, contractorQuestionText, lateDeclineQuestionText } from './texts'
@@ -201,12 +202,16 @@ function checkDetails(raw: unknown, vocabulary: ReadonlySet<string>, mediaIds: M
   }
 }
 
-function questionForPerson(ctx: IoContext, intake: Intake): NewEvent<QuestionAsked> {
+function questionForPerson(ctx: IoContext, intake: Intake, photoBusy = false): NewEvent<QuestionAsked> {
   const { deps } = ctx
   const { ticket, contractor } = intake
   const buildingId = ticket?.scope.buildingId ?? (contractor.serviceBuildingIds === 'all' ? undefined : contractor.serviceBuildingIds[0])
   const language = operatingLanguageOf(deps.directory, buildingId)
-  const { text, why } = contractorQuestionText(language, { name: contractor.name, ...(ticket === undefined ? {} : { title: ticket.title }) })
+  const { text, why } = photoBusy
+    ? language.startsWith('de')
+      ? { text:'Bitte das Technikerfoto erneut anfordern.', why:'Die Bildverarbeitung war ausgelastet. Der Abschlussbeleg fehlt.' }
+      : { text:'Please ask the technician to resend the photo.', why:'Image processing was busy. Proof of completion is still missing.' }
+    : contractorQuestionText(language, { name: contractor.name, ...(ticket === undefined ? {} : { title: ticket.title }) })
   const scopeHint = buildingId === undefined ? ({ level: 'global' } as const) : ({ level: 'building', buildingId } as const)
   const payload: QuestionAsked = {
     type: 'question.asked',
@@ -466,7 +471,12 @@ async function intakeOne(ctx: IoContext, message: InboundChannelMessage, world: 
           (accepted && (action.kind === 'schedule' || action.kind === 'report')))) return []
   }
   if (message.crewVideoId && (!message.contractorId || action?.kind !== 'report' || ticket?.caseIds.length !== 1)) return []
-  const media = await downloadMedia(ctx, message, ticket)
+  let photoBusy = false
+  const media = await downloadMedia(ctx, message, ticket).catch(error => {
+    if (!(error instanceof PhotoPreparationBusy)) throw error
+    photoBusy = true
+    return undefined
+  })
   const language = operatingLanguageOf(deps.directory, ticket?.scope.buildingId)
   const transcript =
     media !== undefined && (media.kind === 'audio' || media.kind === 'video')
@@ -490,7 +500,8 @@ async function intakeOne(ctx: IoContext, message: InboundChannelMessage, world: 
     ...(message.replyToProviderMessageId === undefined ? {} : { replyToChannelMessageId: message.replyToProviderMessageId }),
     ...(message.quickReplyId === undefined ? {} : { quickReplyId: message.quickReplyId }),
   }
-  return [newEvent(contractorActor(contractor), received), ...(await meaning(ctx, intake, viaButton, world))]
+  const events = photoBusy ? [questionForPerson(ctx, intake, true)] : await meaning(ctx, intake, viaButton, world)
+  return [newEvent(contractorActor(contractor), received), ...events]
 }
 
 /** A tapped button means exactly what it says; no model reads it. A repeated tap changes nothing. */

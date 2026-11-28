@@ -27,6 +27,7 @@ import {
   type ProbeRunner,
 } from './media-tools'
 import { prepareStoredPhoto } from './photo-metadata'
+import { withPhotoDecoder } from './photo-capacity'
 import { createHarness, emptyBrief, Log, opened, S01, ticketCreated, type Harness } from './test-support'
 import { cleanText } from './validate'
 
@@ -434,6 +435,27 @@ describe('media-3: photos are stored and handed out without camera metadata', ()
     const content = harness.messaging.sent()[0]?.content
     expect(content?.kind).toBe('interactive')
     expect(JSON.stringify(content)).not.toContain('/media/')
+  })
+
+  it('gives an overloaded guest a retry and sends missing technician proof to a person before completion', async () => {
+    const gate = deferred()
+    const active = [withPhotoDecoder(() => gate.promise), withPhotoDecoder(() => gate.promise)]
+    try {
+      const { harness, log } = ioSetup()
+      log.add(ticketCreated(TICKET, CASE))
+      log.add({type:'ticket.dispatch_requested', ticketId:TICKET, contractorId:S01.kowalczyk, effectId:asId<EffectId>('effect_busy')})
+      log.add({type:'ticket.dispatched', ticketId:TICKET, contractorId:S01.kowalczyk, channelMessageId:'wamid-busy'})
+      const io = createEngineIoWith(harness.deps, {mediaTools:harness.tools})
+      harness.messaging.registerMedia('https://media.example/busy', SAMPLE_HEIC, 'image/heic')
+      const events = await io.intakeContractorMessages([{providerMessageId:'in-busy', fromE164:S01.kowalczykPhone, at:AT, text:'Erledigt.',
+        media:{kind:'image', url:'https://media.example/busy', mime:'image/heic'}}], log.world)
+      expect(events.map(event => event.payload.type)).toEqual(['contractor.message_received','question.asked'])
+      const engine = createEngineWithIo(harness.deps, io)
+      await engine.start()
+      const caseId = await engine.openCase({reservationId:someReservation(harness.deps).id, channel:'web'})
+      expect(await engine.ingestGuestMedia({caseId,bytes:SAMPLE_HEIC,declaredMime:'image/heic',kind:'photo',capturedLive:false})).toEqual({ok:false, reason:'processing_busy'})
+      await engine.stop()
+    } finally { gate.resolve(); await Promise.all(active) }
   })
 
   it("stores a craftsman's proof photo without its metadata as well", async () => {

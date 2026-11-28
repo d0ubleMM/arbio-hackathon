@@ -5,6 +5,7 @@ import type { MediaId, MediaStore } from '@core/contracts'
 import type { AppEnv } from './types'
 import { fail, rateLimited } from './respond'
 import { isVerifiedPhotoDigest, prepareStoredPhoto } from '../engine/io/photo-metadata'
+import { PhotoPreparationBusy } from '../engine/io/photo-capacity'
 
 /**
  * Serves stored media bytes. Always as an attachment with the stored (validated) type, nosniff and a sandbox
@@ -66,6 +67,9 @@ export async function serveMedia(
       if (!original) return fail(c, 'not_found')
       derivative = await prepareStoredPhoto(original, meta.mime)
       if (!derivative) return fail(c, 'unavailable')
+    } catch (error) {
+      if (error instanceof PhotoPreparationBusy) return rateLimited(c, 5)
+      throw error
     } finally { convertingLegacyPhotos-- }
   }
   const size = derivative?.bytes.length ?? meta.bytes
