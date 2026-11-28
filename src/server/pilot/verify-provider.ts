@@ -169,7 +169,7 @@ export function createPilotVerifyProvider({
       const phone = raw && normalizeE164(raw)
       return phone && !sampleNumbers.has(phone) ? phone : undefined
     }
-  } else if (allowDemo) {
+  } else if (allowDemo && !intendedLive) {
     return localHandset((id) => (stay(id) ? 'demo:' + id : undefined), now)
   } else return
 

@@ -109,7 +109,10 @@ export function GuestEntryConsent({
       {granted ? (
         <>
           <p>
-            {entry.status === 'demo_granted'
+            {entry.status === 'demo_granted' && entry.verifiedByVonage
+              ? t('Vonage hat deine Telefonnummer bestätigt. Deine Freigabe gilt für diesen Demo-Termin.',
+                  'Vonage verified your phone number. Your permission applies to this demo visit.')
+              : entry.status === 'demo_granted'
               ? t(
                   'Demo-Freigabe bestätigt. Sie gilt ausschließlich in der Simulation.',
                   'Demo permission confirmed. It applies only in the simulation.',
@@ -261,6 +264,9 @@ export function StaffEntryStatus({ entry, api, t }: { entry: EntryConsent; api: 
       <p>
         {entry.status === 'granted'
           ? t('Zutritt im bestätigten Zeitfenster erlaubt.', 'Entry permitted during the confirmed window.')
+          : entry.status === 'demo_granted' && entry.verifiedByVonage
+            ? t('Telefonnummer über Vonage bestätigt. Der Gast hat den Demo-Termin freigegeben.',
+                'Vonage verified the phone number. The guest authorised this demo visit.')
           : entry.status === 'demo_granted'
             ? t('Demo-Zutritt im Simulator bestätigt.', 'Demo entry confirmed in the simulator.')
             : t(

@@ -73,7 +73,7 @@ describe('case- and visit-bound entry consent', () => {
     await expect(f.consent.confirm({...f.intent,...first,code:'111111'})).rejects.toMatchObject({code:'wrong_code'})
     expect(f.consent.view(f.intent.caseId,f.intent.ticketId)?.status).toBe('required')
     const approved = await f.consent.confirm({...f.intent,...first,code:'361750'})
-    expect(approved).toEqual({mode:'vonage',status:'granted',visitId:f.intent.visitId,window:f.window})
+    expect(approved).toEqual({mode:'vonage',status:'granted',verifiedByVonage:true,visitId:f.intent.visitId,window:f.window})
     const offline = createPilotEntryConsent({store:f.store,directory:f.directory})
     expect(offline.view(f.intent.caseId,f.intent.ticketId)?.status).toBe('unavailable')
     const ledger = f.store.engine.eventsOfCase(f.intent.caseId)
@@ -177,7 +177,13 @@ describe('case- and visit-bound entry consent', () => {
     expect(real.start).not.toHaveBeenCalled()
     for (const fixture of [await setup('demo'), await setup('vonage',true)]) {
       const issued = await fixture.consent.start(fixture.intent)
-      expect((await fixture.consent.confirm({...fixture.intent,...issued,code:'361750'})).status).toBe('demo_granted')
+      const view = await fixture.consent.confirm({...fixture.intent,...issued,code:'361750'})
+      expect(view.status).toBe('demo_granted')
+      expect(view.verifiedByVonage).toBe(fixture.provider?.mode === 'vonage' ? true : undefined)
+      const live = createPilotEntryConsent({store:fixture.open(),directory:fixture.directory,
+        provider:{...fixture.provider!,mode:'vonage'}})
+      expect(live.view(fixture.intent.caseId,fixture.intent.ticketId)?.status)
+        .toBe(fixture.provider?.mode === 'vonage' ? 'demo_granted' : 'required')
     }
   })
 

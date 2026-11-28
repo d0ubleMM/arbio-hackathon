@@ -20,6 +20,7 @@ export interface EntryConsentProvider {
 export interface EntryConsentView {
   mode: 'vonage' | 'demo' | 'disabled'
   status: 'required' | 'granted' | 'demo_granted' | 'unavailable'
+  verifiedByVonage?: true
   visitId: string
   window: TimeWindow
 }
@@ -190,15 +191,18 @@ export function createPilotEntryConsent({
       t.window.to,
     )
     const flag = ledger.findLast((e) => readFact(e, consentKey(ticketId))?.[0] === id)
-    const decision = flag && readFact(flag, consentKey(ticketId))?.[1]
+    const receipt = flag && readFact(flag, consentKey(ticketId))
+    const decision = receipt?.[1]
     const recipient = phone(r)
     let status: EntryConsentView['status'] = provider && recipient ? 'required' : 'unavailable'
     if (decision === 'granted' && provider?.mode === 'vonage' && incarnation.external === 'pilot-external')
       status = 'granted'
-    if (decision === 'demo_granted') status = 'demo_granted'
+    const verifiedByVonage = receipt?.[2] === 'vonage'
+    if (decision === 'demo_granted' && (verifiedByVonage || provider?.mode === 'demo')) status = 'demo_granted'
     const view: EntryConsentView = {
       mode: provider?.mode ?? 'disabled',
       status,
+      ...(verifiedByVonage && (status === 'granted' || status === 'demo_granted') && { verifiedByVonage: true }),
       visitId: id,
       window: { ...t.window },
     }
@@ -382,7 +386,7 @@ export function createPilotEntryConsent({
             serviceFact(
               input.caseId,
               consentKey(input.ticketId),
-              [input.visitId, decision],
+              [input.visitId, decision, provider.mode],
               isoTime(store.clock.now()),
             ),
           ]

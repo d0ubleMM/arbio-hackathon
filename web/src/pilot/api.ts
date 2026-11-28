@@ -20,6 +20,7 @@ export interface EntryConsent {
   source?: 'simulated' | 'external'
   mode: 'vonage' | 'demo' | 'disabled'
   status: 'required' | 'granted' | 'demo_granted' | 'unavailable'
+  verifiedByVonage?: true
   window: { from: string; to: string }
   timezone: string
 }
