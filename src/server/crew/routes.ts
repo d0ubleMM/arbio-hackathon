@@ -160,12 +160,14 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:Rep
     const member=contractor(c)
     if (!member) return fail(c,'unauthorized')
     const result=await pilotRepairs(member.id).catch(()=>undefined)
+    if (store().identity(session(c)) !== member.id) return fail(c,'unauthorized')
     return c.json({jobs:result?.jobs ?? [],available:!!result})
   })
   app.post('/api/crew/repairs/:id/open',async c=>{
     const member=contractor(c)
     if (!member) return fail(c,'unauthorized')
     const result=await pilotRepairs(member.id,c.req.param('id')).catch(()=>undefined)
+    if (store().identity(session(c)) !== member.id) return fail(c,'unauthorized')
     return result?.path && /^\/t\/[a-zA-Z0-9_-]+$/.test(result.path) ? c.json({path:result.path}) : fail(c,'not_found')
   })
   app.post('/api/crew/jobs/:id/report-preview', async c => {

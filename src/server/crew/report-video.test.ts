@@ -11,6 +11,7 @@ import { testDeps, someReservation } from '../engine/test-support'
 import { createApp } from '../http/app'
 import { createHarness, json } from '../http/test-support'
 import { prepareRepairImport, repairImportMime } from '../pilot/repair-import'
+import * as repairBridge from './repair-bridge'
 import { createReportPreviews } from './report-video'
 import { processRepairVideo } from '../pilot/repair-video'
 
@@ -183,4 +184,22 @@ it('keeps small reviewed drafts for several technicians within the shared byte b
   expect(drafts.get(scopes[0],ids[0])).toBeUndefined()
   expect(drafts.get(scopes[1],ids[1])).toBe(clip)
   for (const scope of scopes) drafts.logout(scope.session)
+})
+
+
+it.each(['list','open'] as const)('withholds the pilot repair %s response if its crew session ended during lookup', async kind => {
+  const {app, signIn} = await fixture()
+  const headers = {cookie:await signIn(), 'x-requested-with':'crew'}
+  const bridge = vi.spyOn(repairBridge,'pilotRepairs').mockImplementationOnce(async () => {
+    await app.fetch(json('POST','/api/crew/logout',{},headers))
+    return {jobs:[{id:'fixture-job',title:'Private repair',unit:'Fixture flat'}],path:'/t/fixture-access'}
+  })
+  try {
+    const result = kind === 'list'
+      ? await app.request('/api/crew/repairs',{headers})
+      : await app.fetch(json('POST','/api/crew/repairs/fixture-job/open',{},headers))
+    expect(bridge).toHaveBeenCalledOnce()
+    expect(result.status).toBe(401)
+    expect(await result.text()).not.toMatch(/Private repair|fixture-access/)
+  } finally { bridge.mockRestore() }
 })

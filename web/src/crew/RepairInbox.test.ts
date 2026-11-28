@@ -24,3 +24,12 @@ it('shows the empty inbox only after both sources have confirmed it', () => {
   expect(unavailable).not.toContain(job.unit)
   expect(unavailable).not.toContain(empty)
 })
+
+it('renders pilot jobs as crew cards including status and urgency, without a separate portal link', () => {
+  const view = render(true, {available:true, jobs:[{...job, status:'accepted', priority:'high'}]})
+  expect(view).toContain('class="crew-job"')
+  expect(view).toContain('Angenommen')
+  expect(view).toContain('Dringend')
+  expect(view).not.toContain('Zugewiesene Einsätze')
+  expect(view).not.toContain('href=')
+})

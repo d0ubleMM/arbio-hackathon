@@ -22,5 +22,5 @@ export async function pilotRepairs(partner:string, ticket='') {
   const response = await fetch(new URL(repairServicePath,url.origin), {method:'POST',redirect:'error',signal:AbortSignal.timeout(1800),
     headers:{'content-type':'application/json','x-crew-proof':repairProof(key,partner,ticket,at)},body:JSON.stringify({partner,ticket,at})})
   if (!response.ok) return undefined
-  return response.json() as Promise<{jobs?:{id:string;title:string;unit:string}[];path?:string}>
+  return response.json() as Promise<{jobs?:{id:string;title:string;unit:string;status?:string;priority?:string}[];path?:string}>
 }
