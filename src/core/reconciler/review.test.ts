@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type { ContractorId, EventEnvelope, NewEvent, PayloadOf, QuestionAnswered, QuestionState, ReservationId, StaffId, TicketState } from '@core/contracts'
 import { reconcilerApi } from './index'
-import { ARBIO, Log, assertFacts, confirmPlan, openCase, s01, testDeps, type TestDeps } from './test-support'
+import { ARBIO, Log, legacyRosterEvents, assertFacts, confirmPlan, openCase, s01, testDeps, type TestDeps } from './test-support'
 
 function ofType<T extends NewEvent['payload']['type']>(events: readonly NewEvent[], type: T): PayloadOf<T>[] {
   return events.map((e) => e.payload).filter((p): p is PayloadOf<T> => p.type === type)
@@ -34,10 +34,10 @@ function ticketByRule(log: Log, ruleId: string): TicketState {
   return ticket
 }
 
-describe('review: the after-hours answer is read by the option it names (S01)', () => {
+describe('review: the stored legacy after-hours answer is read by the option it names (S01)', () => {
   it('S01: "now, do not wait until Monday" sends Kowalczyk now, not on Monday', () => {
     const { deps, log } = s01()
-    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const question = questionOf(log, 'contractor_cost')
     const events = store(log, deps, log.add(answer(question, { decision: 'approve', answerText: 'Ja, sofort schicken, nicht bis Montag warten', understoodAs: 'Approve the call-out now; do not wait until Monday' })))
     expect(ofType(events, 'ticket.dispatch_requested').map((d) => d.contractorId)).toEqual([KOWALCZYK])
@@ -46,7 +46,7 @@ describe('review: the after-hours answer is read by the option it names (S01)', 
 
   it('S01: the tapped option (value) picks the next working slot', () => {
     const { deps, log } = s01()
-    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const question = questionOf(log, 'contractor_cost')
     const events = store(log, deps, log.add(answer(question, { via: 'tap', value: question.options?.[1] ?? null, answerText: 'ok', understoodAs: 'ok' })))
     expect(ofType(events, 'ticket.updated')[0]?.changes.window).toEqual({ from: '2026-11-30T06:00:00.000Z', to: '2026-11-30T15:00:00.000Z' })
@@ -55,7 +55,7 @@ describe('review: the after-hours answer is read by the option it names (S01)', 
 
   it('S01: a rejection that mentions Monday does not book anyone', () => {
     const { deps, log } = s01()
-    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const question = questionOf(log, 'contractor_cost')
     const events = store(log, deps, log.add(answer(question, { decision: 'reject', answerText: 'Nein, ich kläre das am Montag mit der Eigentümerin', understoodAs: 'Not approved; will talk to the owner on Monday' })))
     expect(ofType(events, 'ticket.dispatch_requested')).toEqual([])

@@ -11,6 +11,7 @@ import type {
 import { operatingLanguage, ticketCleaner } from './brief'
 import { namedContractor, nextWorkingSlot, pickContractor, timeZoneOf, windowInTime } from './contractors'
 import { contractorNote, dispatchEvents, placeLabel } from './dispatch-events'
+import { approveContractorQuote, receiveContractorQuote, currentContractorQuote } from './contractor-quotes'
 import { approvalLapsed, callOutHolds, dispatchApproved, dispatchEarliest, policyVerdict, withoutUnreachable } from './dispatch'
 import { referralKey, RECONCILER, REFERRAL_RULE_ID } from './keys'
 import { chosenOption, costEstimateQuestion, isBuildingSystemWork, isCallOutQuestion, isOnCallAlert, noContractorQuestion, pinnedContractorId, questionsOfTicket } from './questions'
@@ -32,6 +33,8 @@ export function react(world: WorldState, event: EventEnvelope, deps: CoreDeps): 
 function reactTo(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewEvent[] {
   const payload = event.payload
   switch (payload.type) {
+    case 'external.message_interpreted':
+      return receiveContractorQuote(world, payload, deps)
     case 'ticket.work_reported':
       return onWorkReported(world, payload, deps)
     case 'resolution.reported':
@@ -124,6 +127,16 @@ function onAnswer(world: WorldState, payload: PayloadOf<'question.answered'>, de
   const question = world.questions[payload.questionId]
   const ticket = question?.ticketId === undefined ? undefined : world.tickets[question.ticketId]
   if (question === undefined || ticket === undefined || ticket.status === 'closed') return []
+  // The reducer ignores answers to withdrawn questions and later answers to an already answered question.
+  if (question.status !== 'answered' || question.answer?.staffId !== payload.staffId || question.answer.answerText !== payload.answerText ||
+      question.answer.decision !== payload.decision) return []
+  const quote = currentContractorQuote(world, ticket)
+  if (quote && (question.subject.kind === 'external_contractor' || question.subject.kind === 'no_contractor' || isCallOutQuestion(question, ticket, deps))) {
+    return quote.id === question.id ? approveContractorQuote(world, ticket, question, payload, deps) : []
+  }
+  if (question.subject.kind === 'contractor_cost' && question.subject.awaitingOffer) {
+    return [updated(ticket, {}, 'Rückmeldung aus dem Backoffice erfasst. Ein konkretes Angebot des Betriebs steht noch aus.')]
+  }
   // The answer is quoted in the ticket's timeline: free text, so it passes the cleaner first.
   const said = ticketCleaner(world, ticket, deps, L)(payload.understoodAs.trim() === '' ? payload.answerText.trim() : payload.understoodAs.trim())
   switch (question.subject.kind) {

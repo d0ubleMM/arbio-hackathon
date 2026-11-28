@@ -151,6 +151,16 @@ export function testDeps(iso: string = SNAPSHOT): TestDeps {
 
 const GUEST_SYSTEM: Actor = { kind: 'system', component: 'test' }
 
+/** Reconstructs a stored after-hours approval from before the availability-enquiry workflow existed. */
+export function legacyRosterEvents(events: NewEvent[]): NewEvent[] {
+  return events.filter(({ payload }) => !(payload.type === 'outbound.requested' && payload.purpose === 'availability_enquiry')).map((event) => {
+    const p = event.payload
+    if (p.type !== 'question.asked' || p.subject.kind !== 'contractor_cost' || !p.subject.awaitingOffer) return event
+    const { awaitingOffer: _flag, ...subject } = p.subject
+    return { ...event, payload: { ...p, subject } }
+  })
+}
+
 /** An event log folded through the real state; the directory sees every event, as in the engine. */
 export class Log {
   readonly events: EventEnvelope[] = []

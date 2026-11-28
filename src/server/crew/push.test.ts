@@ -88,6 +88,19 @@ it('validates operator-supported public push providers, endpoint form, and actua
   expect(crewPushSubscription.safeParse({...sub,keys:{...sub.keys,p256dh:Buffer.alloc(65,1).toString('base64url')}}).success).toBe(false)
 })
 
+it('notifies the requested partner when an availability enquiry reaches their inbox before assignment', () => {
+  const world = (purpose?: string, ticketId = 'job') => ({tickets:{job:{id:'job',caseIds:['case']}},effects:{e:{status:'delivered',request:{
+    purpose,channel:'web',content:{kind:'text',text:'Availability?'},to:{kind:'contractor',contractorId:'partner'},relatesTo:{ticketId},
+  }}}}) as unknown as WorldState
+  const batch = (type: string) => [{id:'revision',payload:{type,effectId:'e'}}] as unknown as EventEnvelope[]
+  const select = crewPushRecipients(world(),() => false)
+  expect([...select(batch('outbound.requested'),world('availability_enquiry'))]).toEqual([])
+  expect([...select(batch('outbound.failed'),world('availability_enquiry'))]).toEqual([])
+  expect([...select(batch('outbound.delivered'),world())]).toEqual([])
+  expect([...select(batch('outbound.delivered'),world('availability_enquiry','missing'))]).toEqual([])
+  expect([...select(batch('outbound.delivered'),world('availability_enquiry'))]).toEqual([['partner','revision']])
+})
+
 it('refreshes both crew queues when a job is reassigned and removes a closed job from the previous owner', () => {
   const state = (contractorId:string,status:string) => ({tickets:{job:{id:'job',contractorId,status}}}) as unknown as WorldState
   const event = (type:string,id:string) => ([{id,payload:{type,ticketId:'job'}}]) as unknown as EventEnvelope[]

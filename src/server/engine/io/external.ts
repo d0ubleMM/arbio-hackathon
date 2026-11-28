@@ -1,3 +1,4 @@
+import { readOffers } from '@adapters/mock/offers'
 import type {
   BuildingId,
   CaseCategory,
@@ -80,6 +81,17 @@ export async function perceiveExternal(ctx: IoContext, event: EventEnvelope<Exte
   const sender = FIRM_ROLES.includes(payload.party.role) ? [] : [payload.party.name]
   const text = redactOutside(raw, { directory: deps.directory, redactor: deps.security.redactor }, stays, sender)
   const openCategories = [...new Set(cases.map(caseState => checkCategory(caseState.category)).filter((category): category is CaseCategory => category !== undefined))]
+  if (payload.availabilityEnquiry) {
+    // For a cost approval use only the windows/prices explicitly present in the contractor's reply.
+    // Unstructured replies remain attached to the ticket for a person to read. No model can add a price.
+    const parsed = readOffers(text, localNow(event.at, timezone), timezone, /\b(?:today|tomorrow|monday|at|pm)\b/i.test(text), true)
+    const options = checkOptions(parsed)
+    const interpreted: ExternalMessageInterpreted = { type: 'external.message_interpreted', messageId: payload.messageId,
+      availabilityEnquiry: payload.availabilityEnquiry, intent: 'availability_offer', options, requiresDecision: true,
+      summary: 'The contractor replied to the availability enquiry. The original wording is in the ticket.',
+      confidence: options.length ? 1 : 0, model: { provider: 'engine', model: 'explicit_contractor_offer' } }
+    return [newEvent(PERCEPTION_ACTOR, interpreted, event)]
+  }
   const result = await attempt(
     ctx,
     'external interpretation',
