@@ -9,6 +9,8 @@ import type { PilotStore } from './store'
 import { openPilotStore } from './store'
 import { createHttpPilotTicketConnector, createPilotTicketBridge } from './ticket-bridge'
 import { reviewRecord } from '../voice-handover/proposal'
+import { createDirectory } from '../directory'
+import { loadPilotReference } from './reference'
 
 const directory = { listContractors: () => [] }
 const cleanup: (() => void)[] = []
@@ -18,7 +20,7 @@ function database(file = ':memory:', time = () => new Date('2026-11-28T12:00:00Z
   cleanup.push(s.close)
   return s
 }
-async function add(s: PilotStore, approval: 'guest' | 'staff' | 'none' | 'wrong-team' = 'guest', evidence?: { text: string; unit: string; building: string }, language = 'en') {
+async function add(s: PilotStore, approval: 'guest' | 'staff' | 'none' | 'wrong-team' = 'guest', evidence?: { text: string; unit: string; building: string; category?: string; skill?: string }, language = 'en') {
   const reservationId = asId<ReservationId>('stay-private')
   const staffId = asId<StaffId>('staff-private')
   const unitId = asId<UnitId>(evidence?.unit ?? 'UNIT-private')
@@ -40,7 +42,8 @@ async function add(s: PilotStore, approval: 'guest' | 'staff' | 'none' | 'wrong-
       basedOnFacts: [], asks: [], findingMediaIds: [] }))
     if (approval !== 'none') batch.push({ actor: { kind: 'guest', reservationId }, payload: { type: 'plan.confirmed', caseId, planId, version: 1, answers: {} } })
   }
-  batch.push(event({ type: 'ticket.created', ticketId, caseIds: [caseId], scope: { level: 'unit', unitId, buildingId }, category: 'tap',
+  batch.push(event({ type: 'ticket.created', ticketId, caseIds: [caseId], scope: { level: 'unit', unitId, buildingId },
+    category: evidence?.category ?? 'tap', skill: evidence?.skill,
     team: 'maintenance', title: 'private Jane', guestLabel: 'private Jane', priority: 'normal', needsAccess: true,
     brief: { problem: ['private Jane GPS 52.25 13.26'], tried: [], equipment: [], missingEquipment: [],
       evidence: [], access: { mode: 'entry_consented' }, likelyParts: ['private'] },
@@ -51,6 +54,52 @@ async function add(s: PilotStore, approval: 'guest' | 'staff' | 'none' | 'wrong-
 }
 
 describe('external ticket bridge', () => {
+  it('puts approved simulated voice work in the local qualified technician’s inbox exactly once', async () => {
+    const { reference } = loadPilotReference()
+    const roster = createDirectory(reference)
+    const store = database()
+    const berlin = reference.buildings.find(b => b.city === 'Berlin')!.id
+    const vienna = reference.buildings.find(b => b.city === 'Wien')!.id
+    const getJob = (building: BuildingId, text: string, skill?: string) => add(store, 'staff', {
+      building, unit: 'fixture-unit', text, category: 'staff_voice_follow_up', skill,
+    })
+    const local = await getJob(berlin, 'Der Wasserhahn tropft.')
+    const away = await getJob(vienna, 'The tap is dripping.')
+    const noElectrician = await getJob(vienna, 'Electrical check.', 'electrical')
+    const unknown = await getJob(berlin, 'Please send help.')
+    const unapproved = await add(store, 'none', {building:berlin,unit:'fixture-unit',text:'Der Wasserhahn tropft.'})
+    const bridge = createPilotTicketBridge({store, directory:roster})
+    await bridge.sync()
+    const get = (job: typeof local) => store.engine.world().tickets[job.ticketId]
+    expect(roster.getContractor(get(local).contractorId!)?.name).toBe('Haustechnik Kowalczyk')
+    expect(roster.getContractor(get(away).contractorId!)?.name).toBe('Installateur Wagner')
+    expect(get(unknown).contractorId).toBe('pilot-simulated-queue-maintenance')
+    expect(get(noElectrician).contractorId).toBe('pilot-simulated-queue-maintenance')
+    expect(get(unapproved).contractorId).toBeUndefined()
+    await bridge.sync()
+    const dispatch = store.engine.eventsOfCase(local.caseId).filter(e => e.payload.type === 'ticket.dispatched')
+    expect(dispatch).toMatchObject([{actor:{kind:'system',component:'pilot-simulated'},payload:{contractorId:get(local).contractorId}}])
+  })
+
+  it('keeps an existing simulation queue and a real provider receipt scoped to their original team', async () => {
+    const { reference } = loadPilotReference()
+    const roster = createDirectory(reference)
+    const building = reference.buildings.find(b => b.city === 'Berlin')!.id
+    const evidence = {building,unit:'fixture-unit',text:'Der Wasserhahn tropft.'}
+    const store = database()
+    const legacy = await add(store, 'staff', evidence)
+    await createPilotTicketBridge({store,directory}).sync()
+    await createPilotTicketBridge({store,directory:roster}).sync()
+    expect(store.engine.world().tickets[legacy.ticketId].contractorId).toBe('pilot-simulated-queue-maintenance')
+    const real = await add(store, 'staff', evidence)
+    const connector = {name:'test',create:vi.fn(async () => ({externalId:'REAL-1'})),update:vi.fn(),close:vi.fn()}
+    const actual = createPilotTicketBridge({store,directory:roster,mode:'external',connector})
+    await actual.sync()
+    expect(await actual.report({externalId:'REAL-1',receiptId:'receipt-1',status:'accepted'})).toBe('applied')
+    expect(store.engine.world().tickets[real.ticketId].contractorId).toBe('pilot-external-queue-maintenance')
+    expect(store.engine.eventsOfCase(real.caseId).some(e => e.payload.type === 'ticket.dispatched')).toBe(false)
+  })
+
   it('simulates a genuine timed receipt, persists across restarts, and waits for explicit guest confirmation', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pilot-ticket-'))
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }))

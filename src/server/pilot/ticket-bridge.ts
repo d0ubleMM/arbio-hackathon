@@ -2,7 +2,7 @@ import { localWifiKey } from './wifi'
 import { WIFI_CHECK } from '../../core/wifi'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import type { EventEnvelope, NewEvent, TicketUpdated } from '../../core/contracts/events'
+import type { EventEnvelope, NewEvent, TicketCreated, TicketUpdated } from '../../core/contracts/events'
 import type { TimeWindow } from '../../core/contracts/common'
 import type { ContractorId, EventId, MessageId, TicketId } from '../../core/contracts/ids'
 import { asId, isoTime } from '../../core/contracts/ids'
@@ -12,7 +12,7 @@ import { latestReview } from '../voice-handover/proposal'
 import { TICKET_STATUS_AFTER_REPORT } from '../../core/state/status'
 import { pilotTicketActor, createMainYield, mainCaseFor, mainRoutingQuestion, MainStoreUnavailable, type MainCaseOwnership } from './main-ownership'
 import { isReviewedRepair, priorRepairInstructions } from './repair-learning'
-import { buildPilotJobCard, routing } from './ticket-card'
+import { buildPilotJobCard, pilotIssueContext, routing } from './ticket-card'
 import { createGuestProgress, visitTimeFormat } from './guest-progress'
 import { createPilotAppointments, offeredWindows } from './appointments'
 import { guestAvailability } from './appointment-times'
@@ -145,12 +145,22 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     ({ actor, causedBy, payload: { type: 'ticket.external_synced', ticketId: t.id, operation, externalId, system } })
   function assigned(t: TicketState): ContractorId {
     if (t.contractorId) return t.contractorId
-    if (mode === 'simulated') {
+    if (mode === 'simulated' && t.team !== 'maintenance') {
       const known = directory.listContractors({ team: t.team, buildingId: t.scope.buildingId }).find(c => !c.external)
       if (known) return known.id
     }
     // A provider receipt identifies its team queue; it does not prove that a particular person wrote it.
     return asId<ContractorId>(system + '-queue-' + t.team)
+  }
+  function simulatedTechnician(ticket: TicketCreated, prior: EventEnvelope[]) {
+    const issue = pilotIssueContext(ticket, prior).kind
+    // A hot-water complaint alone does not distinguish a heating fault from a faulty mixer.
+    const skills = ticket.skill?.trim() ? [ticket.skill.trim()] : issue === 'tap' ? ['plumbing'] :
+      issue === 'hot_water' ? ['heating', 'plumbing'] : []
+    if (!skills.length) return
+    const roster = directory.listContractors({ team: 'maintenance', buildingId: ticket.scope.buildingId, skill: skills[0] })
+    return roster.find(c => skills.every(skill => c.skills.includes(skill)) &&
+      (!c.external || c.kind === 'technician' && c.serviceBuildingIds !== 'all' && c.serviceBuildingIds.includes(ticket.scope.buildingId)))
   }
   function receiptMessageId(r: Receipt) { return asId<MessageId>('job-' + key(system, r.externalId, r.receiptId)) }
   function guestUpdates(
@@ -411,7 +421,21 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
             ? ' hat einen neuen Auftrag im Ticketsystem. Wir warten auf die Bestätigung des Teams.'
             : ' has a new job in the ticket system. We’re waiting for the team to acknowledge it.'))
           : []
-        return [synced(t, assignedId, 'create', created.id), ...notice]
+        const events = [synced(t, assignedId, 'create', created.id), ...notice]
+        // Bind the portal identity once, alongside the simulated creation receipt. Existing job links
+        // and provider receipts keep their original scope; a preview or roster change cannot assign work.
+        if (mode === 'simulated' && checked && active?.team === 'maintenance' && active.status === 'open' &&
+            !active.contractorId && !active.mergedInto && active.caseIds.length === 1 &&
+            !mainCaseFor(latest.cases[originalCaseId]) && latest.cases[originalCaseId]?.facts[externalTicketIntent(t.id)]?.value !== true) {
+          const prior = ledger.filter(e => e.seq < created.seq)
+          if (approved(active, prior, latest)) {
+            const technician = simulatedTechnician(created.payload as TicketCreated, prior)
+            if (technician) events.push({ actor, causedBy: created.id, payload: {
+              type: 'ticket.dispatched', ticketId: t.id, contractorId: technician.id, channelMessageId: assignedId,
+            } })
+          }
+        }
+        return events
       }, makeKey.idempotencyKey)
       const after = store.engine.world()
       if (!checked) return
