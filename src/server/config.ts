@@ -294,7 +294,12 @@ export function loadConfigWithReport(env: Env): ConfigReport {
   else if (flag(env, 'VONAGE_VERIFY_ONLY') || read(env, 'PILOT_VERIFY_TEST_PHONE') || read(env, 'PILOT_VERIFY_TEST_RESERVATION')) {
     throw new ConfigError('Vonage Verify requires its API key and secret or its application ID and private key file.')
   }
-  if (blocks.clickhouse) config.clickhouse = blocks.clickhouse
+  if (blocks.clickhouse) {
+    if (read(env, 'CLICKHOUSE_EVENT_STORE') === '1' && config.secrets.app.length < MIN_SECRET_LENGTH) {
+      throw new ConfigError('ClickHouse event storage requires APP_SECRET to have at least 32 characters.')
+    }
+    config.clickhouse = blocks.clickhouse
+  }
   if (blocks.tavily) config.tavily = blocks.tavily
   if (blocks.localModel) config.localModel = blocks.localModel
   if (blocks.localWhisper) config.localWhisper = blocks.localWhisper

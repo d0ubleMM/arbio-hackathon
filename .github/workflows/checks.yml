@@ -28,6 +28,8 @@ jobs:
       - name: Install live package dependencies
         working-directory: live
         run: npm ci
+      - name: Audit dependencies in all three lockfiles
+        run: npm run audit
       - run: npm run typecheck
       - run: npm test
       - name: Check web types

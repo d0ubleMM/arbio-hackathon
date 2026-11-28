@@ -21,7 +21,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:web": "tsc --noEmit -p web/tsconfig.json",
-    "audit": "npm audit --omit=dev"
+    "audit": "npm audit --include=dev --audit-level=low && npm --prefix live audit --include=dev --audit-level=low && npm --prefix sim audit --include=dev --audit-level=low"
   },
   "dependencies": {
     "@clickhouse/client": "1.25.0",

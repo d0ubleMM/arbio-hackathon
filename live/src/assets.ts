@@ -8,7 +8,8 @@
  *   'vendor/vonage-joiner.js'         -> the Vonage Video join helper, only when a Vonage room is used
  * Anything else, any path leaving these folders, and any other file type is not served (null).
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Logger } from './types.ts'
@@ -32,6 +33,8 @@ export interface LiveAssetsOptions {
   handModelFile?: string
   /** Where to fetch the hand model when the file is missing; null = never fetch. */
   handModelUrl?: string | null
+  /** Trusted digest of an explicitly supplied alternate model. */
+  handModelSha256?: string
   logger?: Logger
   fetchImpl?: typeof fetch
 }
@@ -51,6 +54,7 @@ export const HAND_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/h
 const LIVE_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLIENT_DIR = join(LIVE_ROOT, 'client')
 const JOINER_FILE = join(LIVE_ROOT, '..', 'src', 'adapters', 'vonage-video', 'browser', 'vonage-joiner.js')
+const HAND_MODEL_SHA256 = 'fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1'
 const MAX_MODEL_BYTES = 50 * 1024 * 1024
 
 function mediapipeDir(): string | null {
@@ -81,20 +85,44 @@ export function createLiveAssets(opts: LiveAssetsOptions = {}) {
   }
 
   async function handModel(): Promise<LiveAsset | null> {
+    const expected = opts.handModelSha256 ?? HAND_MODEL_SHA256
+    const matches = (body: Uint8Array) => createHash('sha256').update(body).digest('hex') === expected
     try {
-      return { body: await readFile(modelFile), type: TYPES['.task']! }
+      const file = await open(modelFile, 'r')
+      try {
+        const stat = await file.stat()
+        if (stat.isFile() && stat.size > 0 && stat.size <= MAX_MODEL_BYTES) {
+          const cached = await file.readFile()
+          if (matches(cached)) return { body: cached, type: TYPES['.task']! }
+        }
+      } finally {
+        await file.close()
+      }
     } catch {
-      // not cached yet
+      // Fetch the approved asset when the local copy is absent or unreadable.
     }
     if (!modelUrl) return null
     modelFetch ??= (async () => {
       try {
-        const r = await doFetch(modelUrl, { signal: AbortSignal.timeout(20_000) })
-        if (!r.ok) return null
-        const buf = new Uint8Array(await r.arrayBuffer())
-        if (buf.byteLength === 0 || buf.byteLength > MAX_MODEL_BYTES) return null
+        const r = await doFetch(modelUrl, { redirect: 'error', signal: AbortSignal.timeout(20_000) })
+        if (!r.ok || !r.body) return null
+        const reader = r.body.getReader()
+        const chunks: Uint8Array[] = []
+        let size = 0
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          size += value.byteLength
+          if (size > MAX_MODEL_BYTES) {
+            await reader.cancel()
+            return null
+          }
+          chunks.push(value)
+        }
+        const buf = Buffer.concat(chunks, size)
+        if (!size || !matches(buf)) return null
         await mkdir(dirname(modelFile), { recursive: true })
-        const tmp = `${modelFile}.${process.pid}.tmp`
+        const tmp = `${modelFile}.${randomUUID()}.tmp`
         await writeFile(tmp, buf)
         await rename(tmp, modelFile)
         opts.logger?.info('cached MediaPipe hand model', { bytes: buf.byteLength })
