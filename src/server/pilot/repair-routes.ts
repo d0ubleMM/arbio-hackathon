@@ -225,15 +225,20 @@ export function createRepairRoutes(deps: {
     const {partner,ticket,at} = parsed.data
     if (!authorizedRepair(deps.crewKey,partner,ticket,at,c.req.header('x-crew-proof') ?? '')) return c.body(null,403)
     if (!deps.limiter.take('crew-repairs:'+partner).ok) return c.body(null,429)
+    const candidates = Object.values(store.engine.world().tickets).filter(job =>
+      job.contractorId === partner && (!ticket || job.id === ticket))
+    for (const job of candidates) await refreshOwnership(job)
+    // Recheck the whole inbox after all asynchronous lookups, including previous rows.
+    const world = store.engine.world()
     const jobs = []
-    for (const current of Object.values(store.engine.world().tickets)) {
-      if (current.contractorId!==partner || (ticket && current.id!==ticket)) continue
-      await refreshOwnership(current)
-      const world=store.engine.world(), job=world.tickets[current.id], cs=job?.caseIds.map(id=>world.cases[id]).find(c=>c && c.status!=='resolved')
-      const scope=job && cs && cs.status!=='resolved' && scopeFor(cs,job,world)
-      if (!scope || job.contractorId!==partner || scope.contractorId!==partner) continue
+    for (const candidate of candidates) {
+      const job = world.tickets[candidate.id]
+      if (!job || job.contractorId !== partner || repairGroupKey(job.caseIds) !== repairGroupKey(candidate.caseIds)) continue
+      const cs = job.caseIds.map(id => world.cases[id]).find(c => c && c.status !== 'resolved')
+      const scope = cs && scopeFor(cs,job,world)
+      if (!scope || scope.contractorId !== partner) continue
       if (ticket) return c.json({path:'/t/'+store.repairs.issue(scope,'crew').token})
-      jobs.push({id:job.id,title:String(deps.redactor.forReservation(cs.reservationId)(jobCard(cs,job).title)),unit:scope.groupKey ? '' : deps.unitLabel(cs)})
+      jobs.push({id:job.id,status:job.status,priority:job.priority,title:String(deps.redactor.forReservation(cs.reservationId)(jobCard(cs,job).title)),unit:scope.groupKey ? '' : deps.unitLabel(cs)})
     }
     return ticket ? c.body(null,404) : c.json({jobs})
   })

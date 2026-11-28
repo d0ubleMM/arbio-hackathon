@@ -7,9 +7,9 @@ const formats = ['video/webm;codecs=vp8,opus', 'video/mp4;codecs=avc1,mp4a.40.2'
 type Mode = 'idle' | 'opening' | 'ready' | 'recording'
 type Notice = 'camera' | 'file' | 'interrupted'
 
-type Props = { t: Text; busy: boolean; upload: (blob: Blob) => void; guest?: boolean; openCamera?: boolean; routerPhoto?: boolean; selectionChanged?: () => void }
+type Props = { t: Text; busy: boolean; allowUpload?: boolean; upload: (blob: Blob) => void; guest?: boolean; openCamera?: boolean; routerPhoto?: boolean; selectionChanged?: () => void }
 
-export function NarratedVideoCapture({ t, busy, upload, guest = false, openCamera = false, routerPhoto = false, selectionChanged }: Props) {
+export function NarratedVideoCapture({ t, busy, allowUpload = true, upload, guest = false, openCamera = false, routerPhoto = false, selectionChanged }: Props) {
   const limit = guest ? guestLimit : repairImportMaxBytes
   const maxSeconds = guest ? 30 : repairImportMaxSeconds
   const [mode, setMode] = useState<Mode>('idle')
@@ -241,7 +241,7 @@ export function NarratedVideoCapture({ t, busy, upload, guest = false, openCamer
       <div className="pl-actions">
         {take ? (
           <>
-            <button className="pl-button solid" disabled={busy} onClick={() => upload(take)}>
+            <button className="pl-button solid" disabled={busy || !allowUpload} onClick={() => upload(take)}>
               {guest
                 ? busy ? t('Wird gesendet …', 'Sending …') : photo && routerPhoto ? t('Routerfoto senden und auswerten', 'Send and analyze router photo') : photo ? t('Foto senden', 'Send photo') : t('Video senden', 'Send video')
                 : busy ? t('Entwurf wird erstellt …', 'Preparing draft …') : t('Bericht aus Video erstellen', 'Draft report from video')}
