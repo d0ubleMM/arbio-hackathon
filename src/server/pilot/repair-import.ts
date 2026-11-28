@@ -2,7 +2,7 @@ import { createFfmpegRunner, mp4IndexAtEnd } from '../../adapters/gradium/ffmpeg
 import { repairImportMaxBytes, repairImportMaxSeconds } from '../../shared/repair-import'
 import { createUploadValidator } from '../security/upload-validator'
 import { inspectClip, InvalidMedia } from './media'
-import { MediaPreparationError } from './media-sanitize'
+import { maxPilotVideoPixels, MediaPreparationError, withPilotVideoEncoder } from './media-sanitize'
 
 export { repairImportMaxBytes, repairImportMaxSeconds }
 type SourceMime = 'video/mp4' | 'video/quicktime' | 'video/webm'
@@ -10,7 +10,6 @@ type SourceMime = 'video/mp4' | 'video/quicktime' | 'video/webm'
 const runFfmpeg = createFfmpegRunner()
 const validator = createUploadValidator({ maxUploadBytes: repairImportMaxBytes })
 const maxStoredBytes = 16 * 1024 * 1024
-const maxPixels = 4096 * 2304
 
 export function repairImportMime(bytes: Buffer, declaredMime: string): SourceMime {
   const supplied = declaredMime.split(';')[0].trim().toLowerCase()
@@ -52,7 +51,7 @@ export async function prepareRepairImport(bytes: Buffer, declaredMime: string, s
   const videoBitrate = Math.min(2_000_000, Math.floor(maxStoredBytes * 8 * 0.82 / durationSeconds) - audioBitrate)
   const args = [
     '-nostdin', '-loglevel', 'error', '-xerror', '-protocol_whitelist', seek ? 'cache,pipe' : 'pipe',
-    '-f', mov ? 'mov' : 'matroska', '-max_pixels', String(maxPixels), '-threads', '2',
+    '-f', mov ? 'mov' : 'matroska', '-max_pixels', String(maxPilotVideoPixels), '-threads', '2',
     ...(mov ? ['-enable_drefs', '0', '-use_absolute_path', '0'] : []),
     ...(seek ? ['-read_ahead_limit', String(bytes.length)] : []), '-i', seek ? 'cache:pipe:0' : 'pipe:0',
     '-map', `0:${videoStreamIndex}`, ...(audioStreamIndex === undefined ? [] : ['-map', `0:${audioStreamIndex}`]),
@@ -64,9 +63,9 @@ export async function prepareRepairImport(bytes: Buffer, declaredMime: string, s
     '-af', 'asidedata=mode=delete', '-c:a', 'aac', '-ac', '1', '-ar', '44100', '-b:a', String(audioBitrate),
     '-fflags', '+bitexact', '-movflags', '+frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1',
   ]
-  const result = await runFfmpeg(args, bytes, { timeoutMs: 75_000, maxOutputBytes: maxStoredBytes, signal }).catch(() => {
+  const result = await withPilotVideoEncoder(signal, () => runFfmpeg(args, bytes, { timeoutMs: 75_000, maxOutputBytes: maxStoredBytes, signal }).catch(() => {
     throw new MediaPreparationError(signal.aborted ? 408 : 503)
-  })
+  }))
   if (signal.aborted || result.timedOut) throw new MediaPreparationError(408)
   if (result.overflow) throw new MediaPreparationError(413)
   if (/Unknown encoder|No such filter/.test(result.stderr)) throw new MediaPreparationError(503)

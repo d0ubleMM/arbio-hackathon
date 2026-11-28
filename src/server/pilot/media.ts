@@ -15,14 +15,14 @@ import { asId, isoTime, type CaseId, type MediaId } from '../../core/contracts/i
 import type { MediaStore, StoredMedia } from '../../core/contracts/ports'
 import type { RateLimiter, UploadValidator } from '../../core/contracts/security'
 import type { PilotStore } from './store'
-import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
+import { maxPilotVideoPixels, MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
 
 const probeVideo = createFfmpegRunner({ binary: 'ffprobe' })
 const photoLimit = 8 * 1024 * 1024
 const clipLimit = 16 * 1024 * 1024
 const photos = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const clips = new Set(['video/mp4', 'video/webm'])
-const pixels = (w: number, h: number) => w > 0 && h > 0 && w * h <= 50_000_000
+const pixels = (w: number, h: number, limit = 50_000_000) => w > 0 && h > 0 && w * h <= limit
 
 export class InvalidMedia extends Error {
   constructor(readonly status: 400 | 408 | 409 | 413 | 415 | 429 | 503) { super('Media request rejected') }
@@ -111,6 +111,7 @@ export async function inspectClip(
     const mp4 = mime === 'video/mp4' || mime === 'video/quicktime'
     const seek = mp4 && mp4IndexAtEnd(bytes)
     const result = await probeVideo(['-v','error','-protocol_whitelist',seek ? 'cache,pipe' : 'pipe','-max_streams','8',
+      '-max_pixels',String(maxPilotVideoPixels),'-threads','1',
       '-f',mp4 ? 'mov' : 'matroska', ...(mp4 ? ['-enable_drefs','0','-use_absolute_path','0'] : []),
       ...(seek ? ['-read_ahead_limit',String(bytes.length)] : []), '-show_entries',
       'stream=index,codec_type,codec_name,width,height,start_time,duration:stream_disposition=attached_pic,timed_thumbnails,still_image:packet=stream_index,pts_time,duration_time:format=duration',
@@ -126,7 +127,7 @@ export async function inspectClip(
       (stream.disposition?.attached_pic || stream.disposition?.timed_thumbnails || stream.disposition?.still_image)))
     const codecs = repairImport ? ['h264','hevc','vp8','vp9','av1','prores','mjpeg','mpeg4'] : ['h264','hevc','vp8','vp9','av1']
     if (video.length !== 1 || video[0].disposition?.attached_pic || !codecs.includes(video[0].codec_name) ||
-        !pixels(video[0].width ?? 0, video[0].height ?? 0) || streams.some(s => !kinds.includes(s.codec_type)) ||
+        !pixels(video[0].width ?? 0, video[0].height ?? 0, maxPilotVideoPixels) || streams.some(s => !kinds.includes(s.codec_type)) ||
         streams.length > (repairImport ? 8 : 2) || !packets.some(p => p.stream_index === video[0].index)) throw new InvalidMedia(415)
     const audio = streams.find(s => s.codec_type === 'audio')
     const selected = repairImport ? [...video, ...(audio ? [audio] : [])] : streams
