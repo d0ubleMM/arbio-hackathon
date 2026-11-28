@@ -18,6 +18,7 @@ import { CaseCard } from './components/CaseCard'
 import { Composer } from './components/Composer'
 import { Conversation } from './components/Conversation'
 import { GuestHeader } from './components/GuestHeader'
+import { ReleasedCode } from './components/ReleasedCode'
 import { YourTurn } from './components/YourTurn'
 import { useGuestCase, type GuestCaseData } from './useGuestCase'
 
@@ -141,6 +142,7 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
             onVerificationCheck={actions.verificationCheck}
           />
         )}
+        {!data.demo && view.releases?.map(item => <ReleasedCode key={JSON.stringify([token,view.caseId,item.id])} token={token} caseId={view.caseId} item={item} />)}
         <Conversation messages={view.messages} now={now} />
         <VoiceToggle token={token} view={view} demo={!!data.demo} />
       </main>

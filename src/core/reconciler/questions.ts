@@ -252,7 +252,7 @@ export function noContractorQuestion(
     why,
     ...(earliest === undefined
       ? {}
-      : { proposal: { answer: say('qNobodyAnswer', L, { window: formatWindow(earliest, timeZone, L) }), basis: say('qNobodyBasis', L) } }),
+      : { proposal: { answer: say('qNobodyAnswer', L, { contractor: (contractorId && deps.directory.getContractor(contractorId)?.name) || say('theContractor', L), window: formatWindow(earliest, timeZone, L) }), basis: say('qNobodyBasis', L) } }),
     bundleKey: bundle(deps, ticket, 'exception', 'no_contractor'),
   })
 }

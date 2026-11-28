@@ -272,6 +272,10 @@ async function secretToGuest(ctx: IoContext, event: EventEnvelope<OutboundReques
   if (secret.unitId !== guest.unitId || (secret.reservationId !== undefined && secret.reservationId !== reservationId)) return [failed(event, 'secret_not_for_recipient', false)]
   if (!GUEST_SECRETS[content.template].includes(secret.name)) return [failed(event, 'secret_not_for_recipient', false)]
   if (guest.cancelled || (guest.checkOut !== undefined && guest.checkOut <= ctx.now())) return [failed(event, 'stay_not_active', false)]
+  if (ctx.deps.channels.contractor.channel === 'web') {
+    const value = ctx.deps.security.secrets.resolve({ ...secret, reservationId }, secretInstant(ctx.now(), guest.checkIn))
+    return value ? [delivered(event, 'page:' + event.payload.effectId)] : [failed(event, 'no_secret', false)]
+  }
   if (guest.phone === undefined) return [failed(event, 'no_guest_phone', false)]
   const text = secretText(ctx, secret, content.template, { reservationId, language: guest.language, ...(guest.checkIn === undefined ? {} : { checkIn: guest.checkIn }) })
   if (text === undefined) return [failed(event, 'no_secret', false)]
@@ -292,13 +296,22 @@ export async function performOutbound(ctx: IoContext, event: EventEnvelope<Outbo
   const effect = world.effects[event.payload.effectId]
   if (effect !== undefined && effect.status === 'delivered') return []
   const { to, content, channel } = event.payload
+  const onPage = ctx.deps.channels.contractor.channel === 'web'
+  if (to.kind === 'contractor' && onPage) {
+    if (!ctx.deps.directory.getContractor(to.contractorId)) return [failed(event, 'no_address', false)]
+    if (content.kind === 'secret') return [failed(event, 'secret_not_for_recipient', false)]
+    if (content.kind !== 'job_card') return [delivered(event)]
+    const ticket = world.tickets[content.ticketId]
+    if (!ticket || ticket.contractorId !== to.contractorId) return dispatchOutcome(event, content.ticketId, to.contractorId, undefined, 'unknown_ticket')
+    return dispatchOutcome(event, ticket.id, to.contractorId, 'page:' + event.payload.effectId, 'send_failed')
+  }
   if (content.kind === 'secret') {
     return to.kind === 'guest' ? secretToGuest(ctx, event, content, to.reservationId) : [failed(event, 'secret_not_for_recipient', false)]
   }
   // A guest only ever gets plain text: a job card or a reminder is internal and written for a craftsman.
   if (to.kind === 'guest' && content.kind !== 'text') return [failed(event, 'content_not_for_recipient', false)]
   // The web client reads the conversation from the event log: the message is there already.
-  if (channel === 'web') return [delivered(event)]
+  if (channel === 'web' && to.kind !== 'contractor') return [delivered(event)]
   if (to.kind === 'contractor') return toContractor(ctx, event, to.contractorId, world)
   if (to.kind === 'guest') return textToGuest(ctx, event, content.text, to.reservationId)
   return [failed(event, 'no_channel_for_staff', false)]

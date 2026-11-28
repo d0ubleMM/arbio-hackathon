@@ -15,7 +15,9 @@ import type {
   UnitId,
   WorldState,
 } from '@core/contracts'
+import { addDays, localParts, zonedInstant } from '../time'
 import { emit, factsAsserted, nowIso, nowOf, playbookOf, type ReactionInput } from './context'
+import { onManagementRecording } from './heating-notice'
 import { declares, hasValue } from './facts'
 import { dayWord, describeWindowForStaff, isValidWindow } from './time'
 
@@ -31,7 +33,7 @@ import { dayWord, describeWindowForStaff, isValidWindow } from './time'
 /** The cases that carry the note of this outside message (the reducer routed it there). */
 function notedCases(world: WorldState, messageId: string): { cases: CaseState[]; note?: CaseNote } {
   const cases = Object.values(world.cases).filter((c) => c.notes.some((n) => n.kind === 'external' && n.refId === messageId))
-  const note = cases.flatMap((c) => c.notes).find((n) => n.kind === 'external' && n.refId === messageId && n.partyRole !== undefined)
+  const note = cases.flatMap((c) => c.notes).find((n) => n.kind === 'external' && n.refId === messageId && n.partyRole !== undefined && /^(email|phone|web|review|other): /.test(n.text))
   return { cases, ...(note === undefined ? {} : { note }) }
 }
 
@@ -133,68 +135,103 @@ export function outageNews(texts: readonly string[]): OutageNews | undefined {
   return news.includes('ongoing') ? 'ongoing' : undefined
 }
 
-/** within_3_hours, later_today or not_today, from the first window the status update names. */
-function expectedFix(p: ExternalMessageInterpreted, now: Date, timeZone: string): string | undefined {
-  const window = p.options.map((o) => o.window).find(isValidWindow)
-  if (window === undefined) return undefined
-  const at = new Date(window.from)
-  if (at.getTime() - now.getTime() <= THREE_HOURS_MS) return 'within_3_hours'
+/** A narrow ETA the attributed message states itself. Ambiguous dates or an elapsed estimate remain unknown. */
+const FIX_CLOCK = /\b(?:expected fix|estimated (?:fix|restoration)|expected to be restored|eta|voraussichtliche (?:behebung|entstörung)|wird voraussichtlich)\s*:?\s*(?:(today|heute|tomorrow|morgen)\s+)?(?:(?:by|at|bis|um)\s+)?([01]?\d|2[0-3])(?::([0-5]\d)|(?=\s+Uhr))\s*(?:Uhr\s*)?(?:(today|heute|tomorrow|morgen)\s*)?(?:behoben\s*)?(?=[.!;]|$)/i
+
+function expectedFix(note: CaseNote, now: Date, timeZone: string): string | undefined {
+  const match = FIX_CLOCK.exec(note.text)
+  if (!match) return undefined
+  const reported = localParts(new Date(note.at), timeZone)
+  const tomorrow = /^(tomorrow|morgen)$/i.test(match[1] ?? match[4] ?? '')
+  const day = tomorrow ? addDays(reported, 1) : reported
+  const at = zonedInstant(day, Number(match[2]) * 60 + Number(match[3] ?? 0), timeZone)
+  const remaining = at.getTime() - now.getTime()
+  if (remaining <= 0) return undefined
+  if (remaining <= THREE_HOURS_MS) return 'within_3_hours'
   return dayWord(at, now, timeZone) === 'today' ? 'later_today' : 'not_today'
 }
 
-function outageAssertions(input: ReactionInput, c: CaseState, key: string, fix: string | undefined): FactAssertion[] {
-  const at = nowIso(input.deps)
-  const sourceEventId = input.event.id
-  const playbook = playbookOf(c, input.deps)
-  const assertions: FactAssertion[] = []
-  if (c.facts[key]?.value !== true) assertions.push({ key, value: true, provenance: 'system', at, sourceEventId })
-  if (fix !== undefined && declares(playbook, EXPECTED_FIX) && c.facts[EXPECTED_FIX]?.value !== fix) {
-    assertions.push({ key: EXPECTED_FIX, value: fix, provenance: 'system', at, sourceEventId })
-  }
-  return assertions
+type OutageProvenance = 'system' | 'inferred'
+
+function outageChange(current: FactAssertion | undefined, value: FactAssertion['value'], provenance: OutageProvenance) {
+  if (!hasValue(current)) return 'update'
+  if (current.value === value) return current.provenance === 'inferred' && provenance === 'system' ? 'update' : 'same'
+  if (current.provenance === 'inferred' || (current.provenance === 'system' && provenance === 'system')) return 'update'
+  return 'conflict'
 }
 
-/**
- * The outage is over (or there is none): an outage the system or a model's reading put into the case is taken
- * back, so that a flat still without service gets its technician; the expected fix of that outage goes with it.
- * What a person stated stays.
- */
-function clearingAssertions(input: ReactionInput, c: CaseState, key: string): FactAssertion[] {
-  const current = c.facts[key]
-  if (!hasValue(current) || current.value !== true || (current.provenance !== 'system' && current.provenance !== 'inferred')) return []
-  const at = nowIso(input.deps)
-  const sourceEventId = input.event.id
-  const fix = c.facts[EXPECTED_FIX]
-  return [
-    { key, value: false, provenance: 'system', at, sourceEventId },
-    ...(hasValue(fix) && fix.provenance === 'system' ? [{ key: EXPECTED_FIX, value: null, provenance: 'system' as const, at, sourceEventId }] : []),
-  ]
+function outageConflictQuestion(input: ReactionInput<ExternalMessageInterpreted>, buildingId: BuildingId, conflicts: CaseState[]): QuestionAsked | undefined {
+  const scope = { level: 'building', buildingId } as const
+  const bundleKey = input.deps.knowledge.bundleKey({ kind: 'exception', topic: `outage_conflict:${input.event.payload.category}`, scope })
+  if (input.deps.knowledge.findOpenQuestion(input.world, bundleKey)) return undefined
+  const german = (input.deps.directory.getBuilding(buildingId)?.operatingLanguage ?? 'de').startsWith('de')
+  return {
+    type: 'question.asked',
+    questionId: input.deps.ids.next('question'),
+    caseIds: conflicts.map((c) => c.id),
+    kind: 'exception',
+    subject: { kind: 'free' },
+    team: 'local_ops',
+    urgency: conflicts.some((c) => guestBlocked(input.world, c, input.deps)) ? 'now' : 'next_shift',
+    text: german ? 'Gilt die neue Störungsmeldung für die betroffenen Wohnungen?' : 'Does the new outage report apply to these apartments?',
+    why: german ? 'Sie weicht vom bestätigten Störungsstatus oder Reparaturzeitpunkt ab.' : 'It differs from the confirmed outage status or repair time.',
+    bundleKey,
+    scopeHint: scope,
+  }
 }
 
 function outageFacts(input: ReactionInput<ExternalMessageInterpreted>): NewEvent[] {
   const p = input.event.payload
   const { cases, note } = notedCases(input.world, p.messageId)
-  // A guest neither declares an outage that keeps technicians away nor ends one.
-  if (p.category === undefined || note?.partyRole === 'guest') return []
-  const news = outageNews([p.summary, note?.text ?? ''])
+  const role = note?.partyRole
+  if (note === undefined || p.category === undefined || (role !== 'system' && role !== 'building_management' && role !== 'staff' && role !== 'team')) return []
+  const provenance = role === 'system' ? 'system' : 'inferred'
+  const news = outageNews([note.text])
   const key = OUTAGE_FACT[p.category]
   if (news === undefined || key === undefined) return []
+  const ongoing = news === 'ongoing'
+  const now = nowOf(input.deps)
+  const at = note.at
+  const payloads: (ReturnType<typeof factsAsserted> | QuestionAsked)[] = []
   const buildings = new Set<BuildingId>(cases.map((c) => c.buildingId))
-  const fix = news === 'ongoing' ? expectedFix(p, nowOf(input.deps), input.deps.policyRules.backOffice.timezone) : undefined
-  const affected = Object.values(input.world.cases).filter(
-    (c) => c.status !== 'resolved' && buildings.has(c.buildingId) && c.category === p.category && declares(playbookOf(c, input.deps), key),
-  )
-  const payloads = affected
-    .map((c) => ({ c, assertions: news === 'ongoing' ? outageAssertions(input, c, key, fix) : clearingAssertions(input, c, key) }))
-    .filter(({ assertions }) => assertions.length > 0)
-    .map(({ c, assertions }) => factsAsserted(c.id, 'lookup', assertions))
+  const conflicts = new Map<BuildingId, CaseState[]>()
+  for (const c of Object.values(input.world.cases)) {
+    const playbook = playbookOf(c, input.deps)
+    if (!buildings.has(c.buildingId) || c.category !== p.category || c.status === 'resolved' || !declares(playbook, key)) continue
+    const current = c.facts[key]
+    if (current && Date.parse(current.at) > Date.parse(at)) continue // An older receipt may be interpreted after a more recent one.
+    if (!ongoing && current?.value !== true) continue // A denial or recovery without an active outage changes nothing.
+    const statusChange = outageChange(current, ongoing, provenance)
+    const timeZone = input.deps.directory.getBuilding(c.buildingId)?.timezone ?? input.deps.policyRules.backOffice.timezone
+    const proposedFix = ongoing ? expectedFix(note, now, timeZone) : null
+    const fix = c.facts[EXPECTED_FIX]
+    const currentFix = !fix || Date.parse(fix.at) <= Date.parse(at)
+    const compareFix = currentFix && statusChange !== 'conflict' && proposedFix !== undefined && declares(playbook, EXPECTED_FIX) && (ongoing || hasValue(fix))
+    const fixChange = compareFix ? outageChange(fix, proposedFix, provenance) : 'same'
+    const assertions: FactAssertion[] = []
+    if (statusChange === 'update') assertions.push({ key, value: ongoing, provenance, at, sourceEventId: input.event.id })
+    if (fixChange === 'update' && proposedFix !== undefined) assertions.push({ key: EXPECTED_FIX, value: proposedFix, provenance, at, sourceEventId: input.event.id })
+    if (assertions.length > 0) payloads.push(factsAsserted(c.id, 'lookup', assertions))
+    if (statusChange === 'conflict' || fixChange === 'conflict') {
+      const group = conflicts.get(c.buildingId) ?? []
+      group.push(c)
+      conflicts.set(c.buildingId, group)
+    }
+  }
+  for (const [buildingId, group] of conflicts) {
+    const question = outageConflictQuestion(input, buildingId, group)
+    if (question) payloads.push(question)
+  }
   return emit(input, payloads)
 }
 
 export function onExternalMessageInterpreted(input: ReactionInput<ExternalMessageInterpreted>): NewEvent[] {
   const p = input.event.payload
   // The reducer has already noted the absence; nobody will act on the message before they are back.
-  if (p.intent === 'out_of_office') return []
+  if (p.intent === 'out_of_office') {
+    const { cases, note } = notedCases(input.world, p.messageId)
+    return onManagementRecording(input, cases, note)
+  }
   if (p.requiresDecision) return decisionQuestion(input)
   if (p.intent === 'status_update') return outageFacts(input)
   return []

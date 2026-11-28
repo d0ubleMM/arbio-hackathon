@@ -67,7 +67,7 @@ describe('react: the back office answers the after-hours question (S01)', () => 
     expect(ofType(events, 'ticket.dispatch_requested')).toEqual([{ type: 'ticket.dispatch_requested', ticketId: ticket.id, contractorId: KOWALCZYK, effectId: expect.any(String) }])
     const [card] = ofType(events, 'outbound.requested')
     expect(card?.to).toEqual({ kind: 'contractor', contractorId: KOWALCZYK })
-    expect(card?.channel).toBe('whatsapp')
+    expect(card?.channel).toBe('web')
     if (card?.content.kind !== 'job_card') throw new Error('expected a job card')
     expect(card.content.ticketId).toBe(ticket.id)
     expect(card.content.mediaIds).toEqual(['media_display'])

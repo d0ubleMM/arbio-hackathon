@@ -121,7 +121,7 @@ describe('pilot proxy', () => {
     ])
   })
 
-  it('attests only the socket peer of pilot login and scopes a public browser cookie to HTTPS', async () => {
+  it('attests the tunnel client or the direct socket peer of pilot login and scopes a public browser cookie to HTTPS', async () => {
     const key = 'proxy-fixture-independent-credential'
     vi.stubEnv('PILOT_URL', pilotUrl)
     vi.stubEnv('PILOT_LOGIN_PROXY_KEY', key)
@@ -138,10 +138,14 @@ describe('pilot proxy', () => {
     expect(original).toMatchObject({secure:true})
     headers['x-forwarded-for'] = '203.0.113.22'
     await login()
-    expect(peer()?.bucket).toBe(original!.bucket)
+    expect(peer()?.bucket).not.toBe(original!.bucket)
     environment.incoming.socket.remoteAddress = '192.0.2.25'
     await login()
     expect(peer()?.bucket).not.toBe(original!.bucket)
+    const direct = peer()
+    headers['x-forwarded-for'] = '203.0.113.99'
+    await login()
+    expect(peer()?.bucket).toBe(direct!.bucket)
     await app.fetch(request('POST','/api/pilot/logout',headers,'{}'),environment)
     expect(pilot.seen.at(-1)?.headers['x-arbio-login-peer']).toBeUndefined()
     vi.stubEnv('PILOT_LOGIN_PROXY_KEY',undefined)

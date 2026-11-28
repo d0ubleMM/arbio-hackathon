@@ -250,7 +250,10 @@ export function buildLiveCopilot(
   const next = nextStayNeeded ? directory.nextCheckIn(c.unitId, asOf) : undefined
   function date(instant: IsoTime | undefined) {
     if (!instant || !Number.isFinite(Date.parse(instant))) return unknown
-    return new Intl.DateTimeFormat(de ? 'de-DE' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(instant)) + ' UTC'
+    const zone = directory.getBuilding?.(c.buildingId)?.timezone ?? 'UTC'
+    return new Intl.DateTimeFormat(de ? 'de-DE' : 'en-GB', {
+      day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit', timeZone:zone, timeZoneName:'short',
+    }).format(new Date(instant))
   }
   function attribute(key: string, label: string) {
     const raw = unit?.attributes[key]

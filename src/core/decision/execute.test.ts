@@ -302,14 +302,14 @@ describe('back-office questions: team, urgency, holding time', () => {
     return { builder, deps: makeDeps({ now }) }
   }
 
-  it('Hofgarten Top 7 by day: Guest Communication, now, and "within about 10 minutes"', () => {
+  it('Hofgarten Top 7 by day: Guest Communication, now, and the low-priority response deadline', () => {
     const { builder, deps } = quietCase(DAY)
     const events = run(builder, { type: 'ask_backoffice', kind: 'other' }, deps, 'Is the cleaning\nplanned before 14:00?')
     const question = only(events, 'question.asked')
     expect(question).toMatchObject({ team: 'guest_comms', urgency: 'now', kind: 'other', subject: { kind: 'free' } })
-    expect(question.text).toBe('Fall late_checkout in Hofgarten Family 7: Is the cleaning planned before 14:00?')
+    expect(question.text).toBe('Fall Späterer Check-out in Hofgarten Family 7: Is the cleaning planned before 14:00?')
     expect(question.scopeHint).toEqual({ level: 'unit', unitId: HOFGARTEN_7.unitId, buildingId: HOFGARTEN_7.buildingId })
-    expect(only(events, 'agent.message_sent').text).toContain('within about 10 minutes')
+    expect(only(events, 'agent.message_sent').text).toContain('by 10:00 tomorrow')
   })
 
   it('Hofgarten Top 7 at 02:00: next shift, and the guest hears "today from 07:00"', () => {
@@ -328,7 +328,7 @@ describe('back-office questions: team, urgency, holding time', () => {
   it('S01 at 02:00: a small child in a cold flat makes the question urgent even at night', () => {
     const events = run(s01(), { type: 'ask_backoffice', kind: 'other' }, makeDeps({ now: EARLY_NIGHT }))
     expect(only(events, 'question.asked').urgency).toBe('now')
-    expect(only(events, 'agent.message_sent').text).toContain('within about 10 minutes')
+    expect(only(events, 'agent.message_sent').text).toContain('urgent help now')
   })
 
   it('S01: the fuse box is a question for the local team; the thermostat for Guest Communication; precedents become a proposal', () => {
@@ -377,13 +377,13 @@ describe('handover', () => {
     expect(handedOver.summary.join('\n')).toContain('heating.scope=unit')
     expect(handedOver.summary.join('\n')).toContain('heating.error_code=F.28')
     expect(handedOver.summary.join('\n')).toContain('Why: the agent is not sure enough what to do next')
-    expect(only(events, 'agent.message_sent').text).toMatch(/colleague from our guest team .* within about 10 minutes/)
+    expect(only(events, 'agent.message_sent').text).toMatch(/colleague from our guest team .* urgent request now/)
   })
 
   it('gas or fire: the playbook’s safety note comes first', () => {
     const builder = new WorldBuilder().openCase({ ref: S01 }).guestSays('I smell gas', S01.reservationId).classify('gas_or_fire')
     const text = only(run(builder, { type: 'handover', reason: 'safety' }), 'agent.message_sent').text
-    expect(text).toMatch(/within about 10 minutes/)
+    expect(text).toMatch(/urgent request now/)
     expect(text.indexOf('colleague')).toBeGreaterThan(20)
   })
 
@@ -406,9 +406,9 @@ describe('handover', () => {
     // The guest taps "confirm" on the card: no typed message, but they know now.
     builder.add({ type: 'plan.confirmed', caseId: CASE_1, planId: plan.planId, version: plan.version, answers: {} })
     expect(guestTexts(run(builder, { type: 'handover', reason: 'low_confidence' }, deps))).toEqual([
-      expect.stringMatching(/within about 10 minutes/),
+      expect.stringMatching(/by 12:00/),
     ])
-    expect(guestTexts(run(builder, { type: 'ask_backoffice', kind: 'other' }, deps))).toEqual([expect.stringMatching(/within about 10 minutes/)])
+    expect(guestTexts(run(builder, { type: 'ask_backoffice', kind: 'other' }, deps))).toEqual([expect.stringMatching(/by 12:00/)])
   })
 
   it('wait produces no events', () => {

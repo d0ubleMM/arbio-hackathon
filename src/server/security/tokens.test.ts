@@ -104,9 +104,9 @@ describe('staff sessions', () => {
     const { sessionId, expiresAt } = tokens.issueStaffSession(STAFF)
     expect(sessionId).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(expiresAt).toBe('2026-11-28T20:00:00.000Z')
-    expect(tokens.verifyStaffSession(sessionId)).toEqual({ staffId: STAFF })
+    expect(tokens.verifyStaffSession(sessionId)).toEqual({ staffId: STAFF, sessionRef: expect.any(String) })
     clock.advance(8 * HOUR_MS - 1)
-    expect(tokens.verifyStaffSession(sessionId)).toEqual({ staffId: STAFF })
+    expect(tokens.verifyStaffSession(sessionId)).toEqual({ staffId: STAFF, sessionRef: expect.any(String) })
     clock.advance(1)
     expect(tokens.verifyStaffSession(sessionId)).toBeUndefined()
   })
@@ -118,8 +118,20 @@ describe('staff sessions', () => {
     expect(second.sessionId).not.toBe(first.sessionId)
     tokens.revokeStaffSession(first.sessionId)
     expect(tokens.verifyStaffSession(first.sessionId)).toBeUndefined()
-    expect(tokens.verifyStaffSession(second.sessionId)).toEqual({ staffId: STAFF })
+    expect(tokens.verifyStaffSession(second.sessionId)).toEqual({ staffId: STAFF, sessionRef: expect.any(String) })
     expect(() => tokens.revokeStaffSession('not a session')).not.toThrow()
+  })
+
+  it('binds each staff login to its own revocable reference', () => {
+    const { tokens } = setup()
+    const a = tokens.issueStaffSession(STAFF), b = tokens.issueStaffSession(STAFF)
+    const ref = tokens.verifyStaffSession(a.sessionId)!.sessionRef!
+    expect(ref).not.toBe(tokens.verifyStaffSession(b.sessionId)!.sessionRef)
+    expect(tokens.verifyStaffSession(ref)).toBeUndefined()
+    expect(tokens.hasActiveStaffSession!(ref)).toBe(true)
+    tokens.revokeStaffSession(a.sessionId)
+    expect(tokens.hasActiveStaffSession!(ref)).toBe(false)
+    expect(tokens.hasActiveStaffSession!(tokens.verifyStaffSession(b.sessionId)!.sessionRef!)).toBe(true)
   })
 
   it('rejects tampered and malformed session ids', () => {

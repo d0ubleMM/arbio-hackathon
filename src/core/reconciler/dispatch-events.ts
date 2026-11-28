@@ -102,7 +102,7 @@ function outbound(contractorId: ContractorId, content: OutboundContent, ticket: 
       type: 'outbound.requested',
       effectId: deps.ids.next('effect'),
       to: { kind: 'contractor', contractorId },
-      channel: 'whatsapp',
+      channel: 'web',
       content,
       relatesTo: { ticketId: ticket.id, ...(caseId === undefined ? {} : { caseId }) },
     },
@@ -138,7 +138,7 @@ export function dispatchEvents(
       type: 'outbound.requested',
       effectId,
       to: { kind: 'contractor', contractorId: contractor.id },
-      channel: 'whatsapp',
+      channel: 'web',
       content: {
         kind: 'job_card',
         ticketId: ticket.id,

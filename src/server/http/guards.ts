@@ -82,7 +82,7 @@ export function guestCaseGrant(c: Context<AppEnv>, deps: HttpDeps, cost: number)
   return { ok: true, reservationId: grant.reservationId, caseId, caseState }
 }
 
-export type StaffGrant = { ok: true; staffId: StaffId } | { ok: false; response: Response }
+export type StaffGrant = { ok: true; staffId: StaffId; sessionRef?: string } | { ok: false; response: Response }
 
 /** A valid session cookie, and for anything that changes state the header the back-office client sets. */
 export function staffGrant(c: Context<AppEnv>, deps: HttpDeps, options: { mutating: boolean }): StaffGrant {
@@ -92,5 +92,5 @@ export function staffGrant(c: Context<AppEnv>, deps: HttpDeps, options: { mutati
   if (session === undefined) return { ok: false, response: fail(c, 'unauthorized') }
   const limited = limit(c, deps, `staff:${session.staffId}`, options.mutating ? COST.write : COST.read)
   if (limited !== undefined) return { ok: false, response: limited }
-  return { ok: true, staffId: session.staffId }
+  return { ok: true, ...session }
 }

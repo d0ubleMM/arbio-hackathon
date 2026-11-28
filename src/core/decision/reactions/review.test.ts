@@ -246,7 +246,7 @@ describe('review: S09 end to end with the mock interpreter', () => {
       {
         type: 'external.message_received',
         messageId: asId<MessageId>('sim-s09-status'),
-        party: { name: 'Status page', role: 'other' },
+        party: { name: 'Status page', role: 'system' },
         channel: 'web',
         text: "The provider's status page shows a fiber outage in 12047 Berlin Neukölln, expected fix 13:00.",
         relatesTo: { unitId: S09.unitId, buildingId: S09.buildingId },
@@ -255,7 +255,7 @@ describe('review: S09 end to end with the mock interpreter', () => {
     )
     const read = interpretExternalText({
       text: "The provider's status page shows a fiber outage in 12047 Berlin Neukölln, expected fix 13:00.",
-      partyRole: 'other',
+      partyRole: 'system',
       nowLocal: '2026-11-28T10:50:00',
       timezone: 'Europe/Berlin',
       openCategories: ['wifi'],

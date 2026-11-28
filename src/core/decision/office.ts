@@ -4,7 +4,8 @@ import { guestUnaware, higherPriority, isUrgentPriority, ticketsOf } from './cas
 import { effectiveFacts } from './facts'
 import { GUEST_TEXT, say } from './messages'
 import { guestMessage } from './say'
-import { formatClock, nextShiftStart, withinBackOfficeHours } from './time'
+import { describeDeadline } from './reactions/time'
+import { formatClock, minutesOf, localParts, zonedInstant, nextShiftStart, withinBackOfficeHours } from './time'
 
 export type Urgency = QuestionAsked['urgency']
 
@@ -50,18 +51,28 @@ export function questionUrgency(view: CaseView, guestBlocked: boolean): Urgency 
   return withinBackOfficeHours(view.deps.clock.now(), view.deps.policyRules) ? 'now' : 'next_shift'
 }
 
-/** Until when the guest hears from us: minutes during the back office's hours or when urgent, else the next shift. */
-export function untilWhen(view: CaseView, urgency: Urgency): { soon: true; minutes: number } | { soon: false; day: string; time: string } {
+/** A waiting threshold triggers a staff alert. The published response target sets the guest's deadline. */
+function holdingText(view: CaseView, urgency: Urgency, kind: 'office' | 'handover'): string {
   const rules = view.deps.policyRules
   const now = view.deps.clock.now()
-  if (urgency === 'now' || withinBackOfficeHours(now, rules)) return { soon: true, minutes: rules.signals.longWaitMinutes }
-  const next = nextShiftStart(now, rules)
   const language = view.case.language
-  return {
-    soon: false,
-    day: say(next.today ? GUEST_TEXT.dayToday : GUEST_TEXT.dayTomorrow, language),
-    time: formatClock(new Date(next.at), rules.backOffice.timezone),
+  const zone = rules.backOffice.timezone
+  if (urgency !== 'now' && !withinBackOfficeHours(now, rules)) {
+    const next = nextShiftStart(now, rules)
+    return say(kind === 'office' ? GUEST_TEXT.holdingNextShift : GUEST_TEXT.handoverNextShift, language, {
+      day: say(next.today ? GUEST_TEXT.dayToday : GUEST_TEXT.dayTomorrow, language),
+      time: formatClock(new Date(next.at), zone),
+    })
   }
+  const target = rules.responseTargets[casePriority(view)]
+  if ('withinMinutes' in target && target.withinMinutes === 0) {
+    return say(kind === 'office' ? GUEST_TEXT.holdingUrgent : GUEST_TEXT.handoverUrgent, language)
+  }
+  const deadline = 'withinMinutes' in target
+    ? new Date(now.getTime() + target.withinMinutes * 60_000)
+    : zonedInstant(localParts(now, zone), minutesOf(rules.backOffice.to), zone)
+  const by = describeDeadline(deadline, now, zone, language)
+  return say(kind === 'office' ? GUEST_TEXT.holdingSoon : GUEST_TEXT.handoverSoon, language, { by })
 }
 
 /**
@@ -70,10 +81,6 @@ export function untilWhen(view: CaseView, urgency: Urgency): { soon: true; minut
  */
 export function holdingMessage(view: CaseView, urgency: Urgency, kind: 'office' | 'handover', prefix?: string): NewEvent[] {
   if (guestUnaware(view.case)) return []
-  const when = untilWhen(view, urgency)
-  const language = view.case.language
-  const text = when.soon
-    ? say(kind === 'office' ? GUEST_TEXT.holdingSoon : GUEST_TEXT.handoverSoon, language, { minutes: when.minutes })
-    : say(kind === 'office' ? GUEST_TEXT.holdingNextShift : GUEST_TEXT.handoverNextShift, language, { day: when.day, time: when.time })
+  const text = holdingText(view, urgency, kind)
   return [guestMessage(view, 'holding', prefix === undefined ? text : `${prefix} ${text}`)]
 }

@@ -182,8 +182,8 @@ const CATALOGUE = {
   'job.window': { de: 'Termin: {{window}}', en: 'Appointment: {{window}}' },
   'job.due': { de: 'Bis spätestens: {{day}}{{time}}', en: 'By: {{day}}{{time}}' },
   'job.reply': {
-    de: 'Bitte antworten Sie kurz mit Text, Sprachnachricht oder Video: Annehmen, Ablehnen oder wann Sie kommen.',
-    en: 'Please reply briefly by text, voice note or video: accept, decline or when you can come.',
+    de: 'Öffne den Auftrag, um ihn anzunehmen, abzulehnen oder einen Termin einzutragen.',
+    en: 'Open the job to accept, decline or enter a visit time.',
   },
   'job.outcome.worked': { de: 'hat geholfen', en: 'worked' },
   'job.outcome.did_not_work': { de: 'hat nicht geholfen', en: 'did not work' },

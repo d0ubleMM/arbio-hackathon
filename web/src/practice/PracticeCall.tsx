@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { LiveDeskCoach, type Coaching } from '../voice/LiveDeskCoach'
 import { openCallMicrophone, type CallMicrophone } from '../voice/turnCapture'
+import { useStaffSession } from '../staff/useStaff'
+import { StaffShell } from '../staff/StaffShell'
 import './practice.css'
 
 const profiles = {
@@ -15,7 +17,7 @@ type Phase = 'ringing'|'live'|'ended'
 const clips = import.meta.glob('./audio/*.mp3',{eager:true,query:'?url',import:'default'}) as Record<string,string>
 const clock = (seconds:number) => [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':')
 const local = () => document.getElementById('app')?.dataset.localPractice === 'true'
-function endpoint(path:string) { return (local() ? '/api/local-practice/' : '/api/pilot/practice/') + path }
+function endpoint(path:string) { return (document.getElementById('root') ? '/api/staff/practice/' : local() ? '/api/local-practice/' : '/api/pilot/practice/') + path }
 async function request<T,>(path:string,body:Blob|string,signal:AbortSignal):Promise<T> {
   const response = await fetch(endpoint(path),{method:'POST',signal,body,headers:{
     'content-type':typeof body === 'string' ? 'application/json' : 'audio/wav','x-requested-with':'backoffice'}})
@@ -40,6 +42,14 @@ function Icon({name}:{name:keyof typeof marks}) {
   return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={marks[name]}/></svg>
 }
 export default function PracticeCall() {
+  return document.getElementById('root') ? <MainPractice/> : <PracticeDesk/>
+}
+function MainPractice() {
+  const session = useStaffSession(null)
+  return session.state.status === 'signed_in' ? <PracticeDesk/> :
+    <StaffShell demo={null} session={session.state} onLogin={session.login} onLogout={session.logout} onRetry={session.recheck}>{null}</StaffShell>
+}
+function PracticeDesk() {
   const [scenario,choose] = useState<Scenario>('S05')
   const [run,restart] = useState(0)
   useEffect(()=>{
@@ -191,7 +201,7 @@ function Call({scenario,choose,again}:{scenario:Scenario;choose:(s:Scenario)=>vo
               <button className="pc-end" onClick={end}><Icon name="hang"/>End call</button></>}
           </div>
         </div>
-        {error && <div role="alert" className="pc-error">{error} {!view && (error.startsWith('Sign in')?<a href={document.getElementById('app')?'/':'/pilot'}>Open pilot desk</a>:<button onClick={()=>{setError('');reload(n=>n+1)}}>Retry</button>)}</div>}
+        {error && <div role="alert" className="pc-error">{error} {!view && (error.startsWith('Sign in')?<a href={document.getElementById('app')?'/':'/practice'}>Sign in</a>:<button onClick={()=>{setError('');reload(n=>n+1)}}>Retry</button>)}</div>}
         {phase!=='ringing' && view && <section className="pc-transcript"><header><h3><Icon name="transcript"/>Call transcript</h3>
           {phase==='live' && <button disabled={mic!=='off'||busy} onClick={()=>{enabled.current=true;setSound(true);play(view)}}>Replay guest</button>}</header>
           <div className="pc-scroll" role="log" aria-label="Conversation" ref={history}>{view.turns.map((turn,i)=><div key={i} className={'pc-msg '+turn.speaker}>

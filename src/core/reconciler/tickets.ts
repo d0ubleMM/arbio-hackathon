@@ -216,7 +216,7 @@ function desiredRulesByCase(groups: readonly Group[]): Map<CaseId, Set<string>> 
 
 function isPredecessorOf(ticket: TicketState, group: Group, rulesByCase: Map<CaseId, Set<string>>): boolean {
   const item = first(group)
-  if (isReferral(ticket) || ticket.category !== item.playbook.category || ticket.team !== item.rule.team) return false
+  if (ticket.derivedFrom.playbookId === 'staff_voice_follow_up' || isReferral(ticket) || ticket.category !== item.playbook.category || ticket.team !== item.rule.team) return false
   if (!sameScope(ticket.scope, item.scope)) return false
   const shared = group.items.filter((i) => ticket.caseIds.includes(i.case.id))
   return shared.length > 0 && shared.every((i) => rulesByCase.get(i.case.id)?.has(ticket.derivedFrom.workRuleId) !== true)
@@ -405,7 +405,8 @@ function closeIfDone(world: WorldState, ticket: TicketState, deps: CoreDeps): Ne
     const closable = ticket.scope.level === 'reservation' || workReportedDone(ticket) || OFFICE_TEAMS.has(ticket.team)
     return closable ? [close(ticket, 'guest_confirmed')] : []
   }
-  if (isReferral(ticket) || ticket.status === 'done_unconfirmed') return []
+  // Operator-approved call follow-ups stay open until the assigned team or guest completes them.
+  if (ticket.derivedFrom.playbookId === 'staff_voice_follow_up' || isReferral(ticket) || ticket.status === 'done_unconfirmed') return []
   return [close(ticket, 'no_longer_needed'), ...cancelJob(world, ticket, deps)]
 }
 

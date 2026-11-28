@@ -16,7 +16,7 @@ describe('main guest Verify v2', () => {
     const { logger } = testDeps()
     const adapters = selectAdapters(loadConfig(auth), {logger})
     expect(adapters.report.find(a => a.port === 'verification')).toMatchObject({real:true})
-    expect(adapters.contractor).toBe(adapters.replayChannel)
+    expect(adapters.contractor.channel).toBe('web')
     expect(loadConfig({...auth, VONAGE_APPLICATION_ID:'jwt-app', VONAGE_PRIVATE_KEY_PATH:'/unused'}).vonage).toBeUndefined()
     expect(() => loadConfig({DEMO_MODE:'1', PILOT_VERIFY_TEST_PHONE:phone})).toThrow(/Verify requires/)
   })
@@ -34,7 +34,7 @@ describe('main guest Verify v2', () => {
     const remote = vi.fn<typeof fetch>(async (url, options) => {
       const data = JSON.parse(String(options?.body))
       if (String(url).endsWith('/v2/verify')) {
-        expect(data.workflow).toEqual([{channel:'sms',to:phone.slice(1)},{channel:'voice',to:phone.slice(1)}])
+        expect(data.workflow).toEqual([{channel:'sms',to:phone.slice(1)}])
         return Response.json(blocked ? {title:'Disabled'} : {request_id:requestId}, {status:blocked ? 403 : 202})
       }
       expect(String(url)).toMatch(new RegExp(requestId + '$'))

@@ -28,7 +28,7 @@ import {
 } from '@adapters/mock'
 import { createGeminiDecisionModel, createGeminiPerception } from '@adapters/gemini'
 import { createGradiumSpeechToText, createGradiumTextToSpeech, createLocalSpeechToText } from '@adapters/gradium'
-import { createVonageMessaging, createVonageVerification } from '@adapters/vonage'
+import { createVonageVerification } from '@adapters/vonage'
 import { createClickHouseAnalytics, createClickHouseSink } from '@adapters/clickhouse'
 import { createTavilyLookup } from '@adapters/tavily'
 import { createLocalDecisionModel } from '@adapters/local-model'
@@ -111,8 +111,8 @@ function models(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]) {
 function speech(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]): { speechToText: SpeechToText; textToSpeech: TextToSpeech } {
   const { gradium, localWhisper } = config
   if (gradium) {
-    report.push({ port: 'speech', adapter: 'gradium', real: true })
-    return { speechToText: createGradiumSpeechToText(gradium, deps), textToSpeech: createGradiumTextToSpeech(gradium, deps) }
+    report.push({ port: 'speech', adapter: localWhisper ? 'local whisper.cpp + gradium' : 'gradium', real: true })
+    return { speechToText: localWhisper ? createLocalSpeechToText(localWhisper, deps) : createGradiumSpeechToText(gradium, deps), textToSpeech: createGradiumTextToSpeech(gradium, deps) }
   }
   report.push({ port: 'speech', adapter: localWhisper ? 'local whisper.cpp (voice output mocked)' : 'mock', real: false })
   return {
@@ -131,13 +131,20 @@ function mockVerification(deps: AdapterDeps, show: (line: string) => void): Veri
 
 function channels(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[], options: AdapterOptions) {
   const replayChannel = createMockMessaging(deps.clock === undefined ? {} : { clock: deps.clock })
-  const vonage = config.vonage
-  const verify = config.vonageVerify ?? vonage
-  report.push({ port: 'messaging', adapter: vonage ? `vonage whatsapp${vonage.sandbox ? ' (sandbox)' : ''}` : 'mock', real: vonage !== undefined })
+  const verify = config.vonageVerify
+  const page: MessagingChannel = {
+    channel: 'web',
+    async send() { throw new Error('Page deliveries must be addressed by case or contractor ID') },
+    verifyWebhook: () => false,
+    parseInbound: () => [],
+    parseStatus: () => [],
+    async downloadMedia() { throw new Error('Unsupported page media reference') },
+  }
+  report.push({ port: 'messaging', adapter: 'crew page', real: true })
   report.push({ port: 'verification', adapter: verify ? 'vonage verify v2' : 'mock', real: !!verify })
   return {
     replayChannel,
-    contractor: vonage ? createVonageMessaging(vonage, deps) : replayChannel,
+    contractor: page,
     verification: verify ? createVonageVerification(verify, deps) : mockVerification(deps, options.showMockCode ?? toTerminal),
   }
 }

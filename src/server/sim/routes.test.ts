@@ -143,7 +143,7 @@ describe('event: outside parties', () => {
     await deliver(app, packEvent('S09#1'))
     expect(lastPayload(rig, 'external.message_received')).toMatchObject({
       channel: 'web',
-      party: { role: 'other', name: 'Status page' },
+      party: { role: 'system', name: 'Status page' },
       relatesTo: { reservationId: 'rsv-c3c3c18f9dec', unitId: 'unt-467bd4d4d64f' },
     })
   })

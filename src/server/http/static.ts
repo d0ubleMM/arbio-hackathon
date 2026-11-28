@@ -17,7 +17,7 @@ export function isApiPath(path: string): boolean {
 /** The last path segment has a file extension (an asset request that must not fall back to index.html). */
 function looksLikeFile(path: string): boolean {
   const last = path.split('/').at(-1) ?? ''
-  return /\.[A-Za-z0-9]{1,8}$/.test(last)
+  return /\.(?:[A-Za-z0-9]{1,8}|webmanifest)$/i.test(last)
 }
 
 /**

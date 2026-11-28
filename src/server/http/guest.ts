@@ -16,6 +16,8 @@ import type { z } from 'zod'
 import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
 import { COST, guestCaseGrant, guestGrant, limit, own, viewDeps } from './guards'
+import { caseReleases } from '@core/visibility/guest-releases'
+import { grantRelease, registerGuestRelease } from './guest-release'
 import { serveMedia } from './media'
 import { conflict, fail, rateLimited } from './respond'
 import { on } from './route'
@@ -38,7 +40,8 @@ export const MAX_STREAMS_PER_RESERVATION = 16
  */
 export const MAX_UPLOADS_IN_FLIGHT = { perReservation: 6, overall: 12 } as const
 /** Photos, videos and voice messages a guest can add to one case. Stills of a live session do not count. */
-export const MAX_GUEST_MEDIA_PER_CASE = 120
+export { MAX_GUEST_MEDIA_PER_CASE } from '../engine/media-budget'
+import { MAX_GUEST_MEDIA_PER_CASE } from '../engine/media-budget'
 
 const guestActor = (reservationId: ReservationId): Actor => ({ kind: 'guest', reservationId })
 
@@ -253,7 +256,9 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     // may be tried again. A link holder cannot start checks nobody asked for (each one is an event in the log
     // and a message to the phone on the booking).
     const asked = grant.caseState.verifications.some((item) => item.purpose === purpose && item.status !== 'passed')
-    if (!asked) return conflict(c)
+    const canRefresh = purpose === 'reveal_access_secret' && caseReleases(deps.engine.world(), grant.caseState, deps.directory, deps.clock.now())
+      .some(item => item.name !== 'wifi_password' || !!deps.policyRules.systemActions.share_wifi_credentials.verification)
+    if (!asked && !canRefresh) return conflict(c)
     // "Send again" is allowed, but not as fast as a script can ask: per case and purpose.
     const limited = limit(c, deps, `verify:${grant.caseId}:${purpose}`, COST.verificationStart)
     if (limited !== undefined) return limited
@@ -267,6 +272,7 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     const body = await readJson(c, schema.guestVerificationCheck)
     if (!body.ok) return body.response
     const result = await deps.engine.checkVerification({ caseId: grant.caseId, purpose: body.data.purpose, code: body.data.code })
+    if (result.ok && body.data.purpose === 'reveal_access_secret') await grantRelease(c, deps, grant)
     return c.json<OkResponse>(result.reason === undefined ? { ok: result.ok } : { ok: result.ok, reason: result.reason })
   })
 
@@ -369,7 +375,16 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
 }
 
 export function registerGuestRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
+  registerGuestRelease(app, ctx.deps)
   registerCaseRoutes(app, ctx)
   registerVerificationAndLive(app, ctx)
   registerMedia(app, ctx)
+  const { deps } = ctx
+  on(app, 'mediaSigned', async (c) => {
+    const mediaId = schema.parseId(schema.ids.media, c.req.param('mediaId'))
+    const query = c.req.query()
+    const access = mediaId === undefined ? undefined : deps.tokens.verifyMediaAccess(mediaId, { exp: query.exp, aud: query.aud, sig: query.sig })
+    if (mediaId === undefined || access === undefined) return fail(c, 'not_found')
+    return serveMedia(c, deps.media, mediaId, 'short')
+  })
 }

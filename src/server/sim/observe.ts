@@ -94,6 +94,7 @@ export function ticketKind(ticket: Pick<TicketState, 'team' | 'category' | 'skil
   if (skill === 'relocation' || /relocat|move_guest|rebook/.test(rule) || ticket.category === 'double_booking') return 'relocation'
   if (ticket.category === 'pests' && ticket.team === 'maintenance') return 'pest_control'
   if (skill === 'pest_control') return 'pest_control'
+  if (skill === 'building_management' || skill === 'on_call_lead') return 'information'
   if (ticket.team === 'cleaning') return 'cleaning'
   if (ticket.team === 'guest_experience' || ticket.team === 'finance' || ['compensation', 'refunds', 'payments'].includes(skill)) return 'compensation'
   if (ticket.category === 'access' || ['smart_lock', 'locksmith', 'key_handover', 'key_check'].includes(skill)) return 'access'

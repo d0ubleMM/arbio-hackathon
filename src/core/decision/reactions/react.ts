@@ -1,6 +1,11 @@
+import { viewOf } from '../case-view'
+import { keyBoxUnavailable } from '../execute-office'
+import { instructGuest } from '../execute-guest'
+import { effectiveFacts } from '../facts'
 import { explainRouterLight, shortWifiAnswer, wifiRestoredText, WIFI_CHECK, WIFI_FIRST_STEP } from '../../wifi'
 import type { CaseReopened, CoreDeps, EventEnvelope, EventPayload, GuestMessageReceived, NewEvent, ResolutionReported, WorldState } from '@core/contracts'
 import { agentMaySpeak, caseOf, emit, guestMessage, type ReactionInput } from './context'
+import { notifyOtherStaysOfOverrun } from './heating-notice'
 import { onDeviceEvent, onExternalMessageInterpreted } from './external'
 import { onFactsAssertedHandover, onHumanOfferAnswered, onHumanRequested, onMediaAnalyzedHandover, onSignalRaised } from './handover'
 import {
@@ -26,6 +31,19 @@ import { onCompensationAnswered, onVerificationCompleted } from './verification'
 
 function onGuestMessage(input: ReactionInput<GuestMessageReceived>): NewEvent[] {
   const c = caseOf(input.world, input.event.payload.caseId)
+  if (c?.playbookId === 'access' && c.status !== 'resolved' && c.facts['access.inside']?.value !== true &&
+      (c.selfHelp.some(s => s.stepId === 'go_to_backup_key') || c.systemActions.some(s => s.ruleId === 'send_backup_key_directions'))) {
+    const text = input.event.payload.text
+    const atBox = /(?:^|[.!?]\s*)(?:i (?:have )?found (?:the |it,? the )?(?:key ?box|box)|i(?:'m| am) (?:standing )?at the (?:key ?box|box)|ich (?:habe die (?:schlüssel)?box gefunden|(?:bin|stehe) (?:jetzt )?(?:an|vor) der (?:schlüssel)?box))\b/i.test(text)
+    if (atBox && c.facts['access.at_backup_key']?.value !== true) return emit(input, [{type:'facts.asserted',caseId:c.id,
+      source:'guest_answer',assertions:[{key:'access.at_backup_key',value:true,provenance:'guest_confirmed',at:input.event.at}]}])
+    if (agentMaySpeak(c) && /(?:my phone|mein (?:handy|akku)).{0,24}?(?:[0-9]|10)\s*%/i.test(text)) {
+      const de = c.language.startsWith('de'), phone = input.deps.guestHelpPhone
+      const line = de ? 'Bleib bitte bei der Schlüsselbox. ' + (phone ? 'Du erreichst den Gästeservice unter '+phone+'.' : 'Falls der Chat abbricht, nutze die Gästeservice-Nummer in deiner Buchungsbestätigung.'):
+        'Please stay by the key box. ' + (phone ? 'You can reach guest support on '+phone+'.' : 'If the chat drops, use the guest support contact in your booking confirmation.')
+      return emit(input, [guestMessage(input.deps, c, 'info', line)])
+    }
+  }
   if (c?.playbookId === 'wifi' && agentMaySpeak(c) && (c.selfHelp.length || c.ticketIds.length)) {
     const reply = input.event.payload
     const step = c.selfHelp.at(-1)
@@ -82,6 +100,23 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
     case 'facts.asserted': {
       const handover = onFactsAssertedHandover(input(payload))
       const c = world.cases[payload.caseId]
+      if (!handover.length && c?.playbookId === 'access' && c.status !== 'resolved' && c.facts['access.inside']?.value !== true &&
+          payload.assertions.some(a => a.key === 'access.at_backup_key' && a.value === true && a.provenance === 'guest_confirmed') &&
+          !deps.directory.getUnit(c.unitId)?.secrets.includes('lockbox_code')) {
+        const view = viewOf(world, c.id, deps)
+        if (view) return keyBoxUnavailable(view)
+      }
+      if (!handover.length && payload.assertions.some(a => a.key === 'building.heating_notice_overrun' && a.value === true && a.provenance === 'system')) {
+        return notifyOtherStaysOfOverrun(input(payload))
+      }
+      if (!handover.length && c?.playbookId === 'access' && agentMaySpeak(c) && payload.source === 'lookup' &&
+          payload.assertions.some(a => a.key === 'access.guest_at_door' && a.value === true && a.provenance === 'system') &&
+          c.facts['access.inside']?.value !== true && !c.selfHelp.some(a => a.stepId === 'go_to_backup_key')) {
+        const view = viewOf(world, c.id, deps)
+        if (view?.playbook && deps.playbook.applicableSelfHelp(view.playbook, effectiveFacts(view), c.selfHelp).some(step => step.id === 'go_to_backup_key')) {
+          return instructGuest(view, 'go_to_backup_key').events
+        }
+      }
       if (handover.length || c?.playbookId !== 'wifi' || !agentMaySpeak(c) || !['media_analysis','live_session'].includes(payload.source)) return handover
       const light = payload.assertions.find(a => a.key === 'wifi.router_light' && (a.confidence ?? 0) >= 0.65)
       const text = explainRouterLight(light?.value, c.language)

@@ -18,6 +18,7 @@ import { guestMessageCount, guestUnaware, isAgentsTurn, ticketsOf, unitScope, vi
 import { attributeAbsent, effectiveFacts, knownValue } from './facts'
 import { planBasis, planIsCurrent } from './plan-basis'
 import { selfHelpAttempts, stepAttributes } from './selfhelp'
+import { heatingNotice } from './reactions/heating-notice'
 import { describe } from './describe'
 
 /**
@@ -32,6 +33,15 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   const playbook = view.playbook
   if (playbook === null) return noPlaybookMenu(view)
   const facts = effectiveFacts(view)
+  if (view.case.facts['building.heating_notice']?.provenance === 'system' && heatingNotice(view.case, deps)) {
+    const ongoing = [...resolutionMoves(view), ...compensationMoves(view, playbook, facts), { type: 'wait', on: 'staff' } as const]
+    return ongoing.map(action => entry(view, action))
+  }
+  if (playbook.id === 'access' && facts['access.at_backup_key']?.value === true && facts['access.inside']?.value !== true) {
+    const move = systemActionMoves(view,playbook,facts).find(action => action.type === 'run_system_action' && action.ruleId === 'send_backup_key_code')
+    if (move && deps.directory.getUnit(view.case.unitId)?.secrets.includes('lockbox_code') &&
+        !view.case.verifications.some(v => v.purpose === 'reveal_access_secret' && v.status === 'requested')) return [entry(view,move)]
+  }
   if (playbook.id === 'wifi') {
     const c = view.case
     const latest = c.transcript.at(-1)

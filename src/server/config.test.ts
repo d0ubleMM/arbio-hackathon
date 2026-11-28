@@ -169,38 +169,11 @@ describe('partner blocks', () => {
     expect(full.tavily).toEqual({ apiKey: 't' })
   })
 
-  it('build the Vonage block with the sandbox number by default', () => {
-    expect(loadConfig({ DEMO_MODE: '1', VONAGE_APPLICATION_ID: 'app' }).vonage).toBeUndefined()
-    const sandbox = loadConfig({ DEMO_MODE: '1', VONAGE_APPLICATION_ID: 'app', VONAGE_PRIVATE_KEY_PATH: '/k.pem', VONAGE_SIGNATURE_SECRET: 'sig' })
-    expect(sandbox.vonage).toEqual({ applicationId: 'app', privateKeyPath: '/k.pem', whatsappNumber: '14157386102', sandbox: true, signatureSecret: 'sig' })
-    const own = loadConfig({ DEMO_MODE: '1', VONAGE_APPLICATION_ID: 'app', VONAGE_PRIVATE_KEY_PATH: '/k.pem', VONAGE_SANDBOX: '0' })
-    expect(own.vonage).toBeUndefined()
-  })
-
-  it('require the webhook signature secret for Vonage outside demo mode', () => {
-    const vonage = { VONAGE_APPLICATION_ID: 'app', VONAGE_PRIVATE_KEY_PATH: '/k.pem' }
-    // Without the secret no webhook can be verified, so craftsmen could never answer: that must never reach production.
-    expect(() => loadConfig({ ...SECRETS, ...vonage })).toThrow(/VONAGE_SIGNATURE_SECRET/)
-    expect(loadConfig({ ...SECRETS, ...vonage, VONAGE_SIGNATURE_SECRET: 'sig' }).vonage?.signatureSecret).toBe('sig')
-    // On this machine alone a demo may start without it; the adapter then refuses every webhook.
-    expect(loadConfig({ DEMO_MODE: '1', ...vonage }).vonage?.signatureSecret).toBeUndefined()
-  })
-
-  it('require the webhook signature secret for Vonage in demo mode as soon as the server is reachable from outside', () => {
-    // Security audit storage-1 / inbound-2: a demo behind a tunnel accepted unsigned craftsman messages.
-    const vonage = { DEMO_MODE: '1', VONAGE_APPLICATION_ID: 'app', VONAGE_PRIVATE_KEY_PATH: '/k.pem' }
-    for (const PUBLIC_BASE_URL of ['https://demo.example.org', 'https://quick-fox.trycloudflare.com', 'https://192.168.1.20:8787']) {
-      expect(() => loadConfig({ ...vonage, PUBLIC_BASE_URL })).toThrow(ConfigError)
-      expect(() => loadConfig({ ...vonage, PUBLIC_BASE_URL })).toThrow(/VONAGE_SIGNATURE_SECRET/)
-      expect(() => loadConfig({ ...vonage, PUBLIC_BASE_URL, VONAGE_SANDBOX: '1' })).toThrow(/VONAGE_SIGNATURE_SECRET/)
-      expect(() => loadConfig({ ...vonage, PUBLIC_BASE_URL, VONAGE_SIGNATURE_SECRET: '  ' })).toThrow(/VONAGE_SIGNATURE_SECRET/)
-      expect(loadConfig({ ...vonage, PUBLIC_BASE_URL, VONAGE_SIGNATURE_SECRET: 'sig' }).vonage?.signatureSecret).toBe('sig')
-    }
-    // The way out for a demo that needs the Vonage application for something else (the video room) only.
-    expect(loadConfig({ ...vonage, PUBLIC_BASE_URL: 'https://demo.example.org', VONAGE_SANDBOX: '0' }).vonage).toBeUndefined()
-    // Without a Vonage block there is nothing to demand: the mock channel refuses webhooks by itself.
-    expect(loadConfig({ DEMO_MODE: '1', PUBLIC_BASE_URL: 'https://demo.example.org' }).vonage).toBeUndefined()
-    expect(loadConfig({ DEMO_MODE: '1', PUBLIC_BASE_URL: 'https://demo.example.org', VONAGE_API_KEY: 'k' }).vonage).toBeUndefined()
+  it('keeps Verify SMS independent of the former Messages settings on the public demo', () => {
+    const config=loadConfig({...SECRETS, DEMO_MODE:'1', PUBLIC_BASE_URL:'https://demo.example.org',
+      VONAGE_API_KEY:'fixture', VONAGE_API_SECRET:'fixture-secret'})
+    expect(config.vonageVerify?.apiKey).toBe('fixture')
+    expect(config.vonage).toBeUndefined()
   })
 
   it('send the ClickHouse password over https only, except to this machine', () => {

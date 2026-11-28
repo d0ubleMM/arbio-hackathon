@@ -9,7 +9,9 @@ import type {
   SystemActionRule,
   WorldState,
 } from '@core/contracts'
-import { caseOf, emit, evaluatePolicy, guestMessage, playbookOf, requestVerification, type ReactionInput } from './context'
+import { agentMaySpeak as agentFacingCase, caseOf, emit, evaluatePolicy, guestMessage, playbookOf, requestVerification, type ReactionInput } from './context'
+import { viewOf } from '../case-view'
+import { keyBoxUnavailable } from '../execute-office'
 import { local, say } from './messages'
 
 /**
@@ -108,6 +110,10 @@ export function onSystemActionCompleted(input: ReactionInput<SystemActionComplet
   const rule = ruleOf(input, c, p.ruleId)
   if (p.ok) {
     return rule === undefined ? [] : emit(input, [guestMessage(input.deps, c, 'info', local(rule.confirmation, c.language))])
+  }
+  if (p.ruleId === 'send_backup_key_code' && p.detail === 'no_secret' && agentFacingCase(c)) {
+    const view = viewOf(input.world,c.id,input.deps)
+    if (view) return keyBoxUnavailable(view)
   }
   if (p.detail === 'precondition_failed' && rule?.refusal !== undefined) {
     return emit(input, [guestMessage(input.deps, c, 'info', local(rule.refusal, c.language))])

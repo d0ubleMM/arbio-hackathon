@@ -1,5 +1,5 @@
 import { isoTime } from '@core/contracts'
-import type {
+import type { SecretRef,
   CaseState,
   EventEnvelope,
   IsoTime,
@@ -75,19 +75,28 @@ function deliverSecret(ctx: IoContext, event: EventEnvelope<SystemActionRequeste
   const { directory, security } = ctx.deps
   const reservation = directory.getReservation(caseState.reservationId)
   if (reservation === undefined) return [completed(event, false, 'no_reservation')]
-  if (directory.getGuest(reservation.guestId)?.phoneE164 === undefined) return [completed(event, false, 'no_contact')]
-  const secret = { unitId: reservation.unitId, name: wifi ? ('wifi_password' as const) : ('door_code' as const), reservationId: reservation.id }
+  if (ctx.deps.channels.contractor.channel !== 'web' && directory.getGuest(reservation.guestId)?.phoneE164 === undefined) return [completed(event, false, 'no_contact')]
+  const name = wifi ? 'wifi_password' : event.payload.ruleId === 'send_backup_key_code' ? 'lockbox_code' : 'door_code'
+  const secret: SecretRef = { unitId: reservation.unitId, name, reservationId: reservation.id }
   // Only whether a value exists is looked at here; the value itself is resolved again at delivery.
   if (security.secrets.resolve(secret, secretInstant(ctx.now(), reservation.checkIn)) === undefined) return [completed(event, false, 'no_secret')]
   const request: OutboundRequested = {
     type: 'outbound.requested',
     effectId: ctx.deps.ids.next('effect'),
     to: { kind: 'guest', reservationId: reservation.id },
-    channel: 'whatsapp',
+    channel: 'web',
     content: { kind: 'secret', secret, template: wifi ? 'wifi' : 'access_code' },
     relatesTo: { caseId: caseState.id },
   }
-  return [newEvent(EFFECTS_ACTOR, request, event), completed(event, true, 'delivery_requested')]
+  const results:NewEvent[] = [newEvent(EFFECTS_ACTOR, request, event)]
+  if (name === 'door_code' && ctx.deps.channels.contractor.channel === 'web') {
+    const entrance:SecretRef = {...secret,name:'building_code'}
+    if (security.secrets.resolve(entrance,secretInstant(ctx.now(),reservation.checkIn))) {
+      results.push(newEvent(EFFECTS_ACTOR, {...request,effectId:ctx.deps.ids.next('effect'),
+        content:{kind:'secret',secret:entrance,template:'access_code'}}, event))
+    }
+  }
+  return [...results, completed(event, true, 'delivery_requested')]
 }
 
 // ---------------------------------------------------------------------------------------------------

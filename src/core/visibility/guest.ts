@@ -18,6 +18,7 @@ import type {
   WorldState,
 } from '@core/contracts'
 import { pick } from '@shared/i18n'
+import { caseReleases } from './guest-releases'
 import { pendingAsk } from './guest-asks'
 import { headline } from './guest-headline'
 import { text, ticketStatusText } from './labels'
@@ -204,9 +205,11 @@ export function guestCase(world: WorldState, caseId: CaseId, deps: ViewDeps): Gu
   const team = teamState !== undefined
   const plan = planCard(c)
   const note = safetyNote(c, playbook, language)
+  const releases = caseReleases(world, c, deps.directory, now)
   const physically = c.status === 'resolved' ? undefined : onIt(tickets, { now, timeZone, language })
   return {
     caseId: c.id,
+    ...(releases.length ? {releases} : {}),
     language,
     headline: headline({ world, case: c, tickets, ask, playbook, rules: deps.policyRules, now, timeZone, language }),
     handledBy: team ? 'team' : 'assistant',

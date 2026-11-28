@@ -1,6 +1,7 @@
 import type { Condition, Playbook } from '@core/contracts'
 import {
   allOf,
+  anyOf,
   BOILER_EQUIPMENT,
   boilerDisplayFact,
   boilerEvidence,
@@ -10,6 +11,7 @@ import {
   bookedOwnStayFact,
   buildingEscalation,
   callBuildingManagement,
+  heatingNoticeFacts,
   errorCodeFact,
   EXPECTED_FIX,
   expectedFixFact,
@@ -73,6 +75,7 @@ export const hotWaterPlaybook: Playbook = {
   safety: { emergency: false, alwaysHuman: false },
 
   facts: [
+    ...heatingNoticeFacts,
     {
       key: STATUS,
       type: 'enum',
@@ -270,13 +273,13 @@ export const hotWaterPlaybook: Playbook = {
     },
     callBuildingManagement({
       id: 'call_building_management_hot_water',
-      when: allOf(missing, everywhere, buildingSystem),
+      when: anyOf(allOf(missing, everywhere, buildingSystem), allOf({ fact: 'building.heating_notice', op: 'known' }, not(is(RESTORED, true)))),
       what: { en: 'Central hot water of the building is out', de: 'Zentrales Warmwasser des Hauses ausgefallen' },
       guestLabel: { en: 'We are in contact with the building management about the hot water', de: 'Wir sind wegen des Warmwassers mit der Hausverwaltung in Kontakt' },
     }),
     buildingEscalation({
       id: 'escalate_building_hot_water',
-      when: allOf(missing, everywhere, buildingSystem, is(EXPECTED_FIX, 'not_today')),
+      when: anyOf(allOf(missing, everywhere, buildingSystem, is(EXPECTED_FIX, 'not_today')), allOf(is('building.heating_notice_overrun', true), not(is(RESTORED, true)))),
       what: { en: 'Central hot water of the building is out', de: 'Zentrales Warmwasser des Hauses ausgefallen' },
     }),
   ],

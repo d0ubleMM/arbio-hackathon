@@ -1,8 +1,9 @@
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
-import { isoTime } from '@core/contracts'
+import { asId, isoTime } from '@core/contracts'
 import type {
   Analytics,
+  CaseId,
   EventPayload,
   HttpDeps,
   KnowledgeId,
@@ -33,7 +34,7 @@ export const MAX_STREAMS_PER_SESSION = 8
 /** At most one log line per minute says that wrong passcodes keep coming in. */
 const GUESSING_LOG_MS = 60_000
 
-type StaffHandler = (c: Context<AppEnv>, staffId: StaffId) => Response | Promise<Response>
+type StaffHandler = (c: Context<AppEnv>, staffId: StaffId, owner: StaffId) => Response | Promise<Response>
 
 /** A staff route: session first, and the back-office header on everything that is not a GET. */
 function staffOnly(deps: HttpDeps, handler: StaffHandler): Handler {
@@ -41,7 +42,7 @@ function staffOnly(deps: HttpDeps, handler: StaffHandler): Handler {
     const grant = staffGrant(c, deps, { mutating: c.req.method !== 'GET' })
     if (!grant.ok) return grant.response
     c.set('staffId', grant.staffId)
-    return handler(c, grant.staffId)
+    return handler(c, grant.staffId, grant.sessionRef ? asId<StaffId>(grant.sessionRef) : grant.staffId)
   }
 }
 
@@ -238,29 +239,40 @@ function registerCaseActions(app: Hono<AppEnv>, ctx: RouteContext): void {
     return own(deps.engine.world().cases, caseId) === undefined ? undefined : caseId
   }
 
-  on(app, 'staffTakeover', staffOnly(deps, async (c, staffId) => {
+  async function submitOwned(c: Context<AppEnv>, id: CaseId, staffId: StaffId, ownerId: StaffId, payload: EventPayload) {
+    const permitted = (world: WorldState) => {
+      const owner = own(world.cases, id)?.owner
+      if (!owner) return false
+      if (owner.kind === 'staff' && owner.staffId === ownerId) return true
+      return payload.type === 'case.taken_over' && (owner.kind === 'agent' || deps.tokens.hasActiveStaffSession?.(owner.staffId) === false)
+    }
+    const saved = await deps.engine.submit([{ actor: {kind: 'staff', staffId}, payload }], permitted)
+    return saved.length ? c.json<OkResponse>({ok:true}) : conflict(c)
+  }
+
+  on(app, 'staffTakeover', staffOnly(deps, async (c, staffId, owner) => {
     const caseId = caseOf(c)
     if (caseId === undefined) return fail(c, 'not_found')
     const body = await readJson(c, schema.empty)
     if (!body.ok) return body.response
-    return submitOk(c, deps, staffId, { type: 'case.taken_over', caseId, staffId })
+    return submitOwned(c, caseId, staffId, owner, { type: 'case.taken_over', caseId, staffId: owner })
   }))
 
-  on(app, 'staffReturn', staffOnly(deps, async (c, staffId) => {
+  on(app, 'staffReturn', staffOnly(deps, async (c, staffId, owner) => {
     const caseId = caseOf(c)
     if (caseId === undefined) return fail(c, 'not_found')
     const body = await readJson(c, schema.staffReturn)
     if (!body.ok) return body.response
     const note = body.data.note
-    return submitOk(c, deps, staffId, note === undefined || note === '' ? { type: 'case.returned_to_agent', caseId, staffId } : { type: 'case.returned_to_agent', caseId, staffId, note })
+    return submitOwned(c, caseId, staffId, owner, note === undefined || note === '' ? { type: 'case.returned_to_agent', caseId, staffId } : { type: 'case.returned_to_agent', caseId, staffId, note })
   }))
 
-  on(app, 'staffMessage', staffOnly(deps, async (c, staffId) => {
+  on(app, 'staffMessage', staffOnly(deps, async (c, staffId, owner) => {
     const caseId = caseOf(c)
     if (caseId === undefined) return fail(c, 'not_found')
     const body = await readJson(c, schema.staffMessage)
     if (!body.ok) return body.response
-    return submitOk(c, deps, staffId, { type: 'staff.message_sent', caseId, staffId, messageId: deps.ids.next('message'), text: body.data.text })
+    return submitOwned(c, caseId, staffId, owner, { type: 'staff.message_sent', caseId, staffId, messageId: deps.ids.next('message'), text: body.data.text })
   }))
 }
 

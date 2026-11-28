@@ -519,7 +519,7 @@ describe('G5: "book the earliest slot" books the slot the question proposed, or 
     confirmPlan(log, caseId, { 'electricity.extent': 'some_rooms', 'electricity.restored': false, 'building.others_affected': false })
     log.addAll(reconcilerApi.reconcile(log.world, deps))
     const question = openQuestionOf(log, 'no_contractor')
-    expect(question.proposal?.answer).toBe('Den frühesten Termin buchen: Mo., 30. Nov., 08:00 bis 17:00.')
+    expect(question.proposal?.answer).toMatch(/ElektroBlitz.*Mo., 30. Nov., 08:00 bis 17:00 buchen/)
     return { deps, log, question }
   }
 
@@ -538,7 +538,7 @@ describe('G5: "book the earliest slot" books the slot the question proposed, or 
       kind: 'no_contractor', ticketId: question.ticketId, contractorId: SUNDAY_ELECTRICIAN,
       window: { from: '2026-11-29T08:00:00.000Z', to: '2026-11-29T12:00:00.000Z' },
     })
-    expect(again?.proposal?.answer).toBe('Den frühesten Termin buchen: So., 29. Nov., 09:00 bis 13:00.')
+    expect(again?.proposal?.answer).toBe('Strom Sonntag für So., 29. Nov., 09:00 bis 13:00 buchen.')
     // The open question holds the ticket; the answer to it books exactly the slot it proposed.
     expect(reconcilerApi.reconcile(log.world, deps)).toEqual([])
     const booked = approve(log, deps, openQuestionOf(log, 'no_contractor'))

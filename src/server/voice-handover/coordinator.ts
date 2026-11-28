@@ -89,8 +89,12 @@ export function createVoiceHandover(deps: Dependencies) {
     return { c, world, ledger, ...callLifecycle(ledger), redact: deps.redactor.forReservation(c.reservationId) }
   }
 
-  function staffWrite(id: CaseId, ledger: EventEnvelope[], events: NewEvent[], claiming?: { callId: string; from: StaffId }) {
-    return deps.submitStaffCall ? deps.submitStaffCall(id, ledger.at(-1)?.seq ?? 0, events, claiming) : engine.submit(events)
+  async function staffWrite(id: CaseId, ledger: EventEnvelope[], events: NewEvent[], claiming?: { callId: string; from: StaffId }) {
+    const last = ledger.at(-1)?.seq ?? 0
+    if (deps.submitStaffCall) return deps.submitStaffCall(id, last, events, claiming)
+    const saved = await engine.submit(events, () => (engine.eventsOfCase(id).at(-1)?.seq ?? 0) === last)
+    if (!saved.length) throw new CallConflict()
+    return saved
   }
 
   function actions(c: CaseState, steps: ProposedStep[], callId: string, ledger: EventEnvelope[]) {

@@ -1,3 +1,4 @@
+import { authorizedRepair, repairServicePath } from '../crew/repair-bridge'
 import { createHash } from 'node:crypto'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -46,6 +47,7 @@ export function createRepairRoutes(deps: {
   media: MediaStore
   origin: string
   shareOrigin?: string
+  crewKey?: string
   limiter: RateLimiter
   validator: UploadValidator
   redactor: Redactor
@@ -189,6 +191,24 @@ export function createRepairRoutes(deps: {
       ),
     }
   }
+  router.post(repairServicePath, bodyLimit({maxSize:2048}), async c => {
+    const parsed=z.strictObject({partner:z.string().min(1).max(150),ticket:z.string().max(150),at:z.number().int()}).safeParse(await c.req.json().catch(()=>null))
+    if (!parsed.success) return c.body(null,400)
+    const {partner,ticket,at} = parsed.data
+    if (!authorizedRepair(deps.crewKey,partner,ticket,at,c.req.header('x-crew-proof') ?? '')) return c.body(null,403)
+    if (!deps.limiter.take('crew-repairs:'+partner).ok) return c.body(null,429)
+    const jobs = []
+    for (const current of Object.values(store.engine.world().tickets)) {
+      if (current.contractorId!==partner || (ticket && current.id!==ticket)) continue
+      await refreshOwnership(current)
+      const world=store.engine.world(), job=world.tickets[current.id], cs=job?.caseIds.map(id=>world.cases[id]).find(c=>c && c.status!=='resolved')
+      const scope=job && cs && cs.status!=='resolved' && scopeFor(cs,job,world)
+      if (!scope || job.contractorId!==partner || scope.contractorId!==partner) continue
+      if (ticket) return c.json({path:'/t/'+store.repairs.issue(scope,'crew').token})
+      jobs.push({id:job.id,title:String(deps.redactor.forReservation(cs.reservationId)(jobTitle(cs,job))),unit:deps.unitLabel(cs)})
+    }
+    return ticket ? c.body(null,404) : c.json({jobs})
+  })
   // These two routes are mounted AFTER the shared back-office session and write protections.
   router.post(`${staffBase}/technician-link`, async (c) => {
     const w = store.engine.world(),

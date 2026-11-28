@@ -477,7 +477,7 @@ export function createPilotApp(config: PilotConfig) {
     const cs = store.engine.world().cases[asId<CaseId>(c.req.param('id'))]
     return cs ? c.json(invite(cs.id, cs.reservationId)) : c.body(null, 404)
   })
-  const repair = createRepairRoutes({store, media, origin: url.origin, shareOrigin: shared?.origin, limiter: rateLimiter,
+  const repair = createRepairRoutes({store, media, crewKey:config.loginProxyKey, origin: url.origin, shareOrigin: shared?.origin, limiter: rateLimiter,
     validator: createUploadValidator({maxUploadBytes: 16 * 1024 * 1024}), redactor, assignee: bridge.assignee,
     refreshOwnership: config.mainOwnsReservation ? id => mainYield.refresh(id,true) : undefined,
     unitLabel: cs => directory.getUnit(cs.unitId)?.label ?? '',

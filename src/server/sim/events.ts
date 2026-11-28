@@ -104,7 +104,7 @@ function route(ctx: SimContext, event: SimWorldEvent): Promise<Outcome> {
     case 'automation':
       return external(ctx, event, 'other', { name: 'System', role: 'system' })
     case 'outside_world':
-      return external(ctx, event, 'web', { name: isSystem(event.by) ? 'Status page' : event.by, role: 'other' })
+      return external(ctx, event, 'web', isSystem(event.by) ? { name: 'Status page', role: 'system' } : { name: event.by, role: 'other' })
     case 'review':
       return external(ctx, event, 'review', { name: 'Guest', role: 'guest' })
   }

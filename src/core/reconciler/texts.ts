@@ -26,8 +26,8 @@ const TEXTS = {
   jobParts: { en: 'Please bring if possible: {{parts}}', de: 'Wenn möglich mitbringen: {{parts}}' },
   jobCallOutApproved: { en: 'Call-out fee approved: {{fee}}', de: 'Anfahrtspauschale freigegeben: {{fee}}' },
   jobReply: {
-    en: 'Please reply with Accept or Decline. Afterwards you can simply tell us how it went, also as a voice note or a short video.',
-    de: 'Bitte mit Annehmen oder Ablehnen antworten. Danach erzählen Sie uns einfach, wie es gelaufen ist, gern auch als Sprachnachricht oder kurzes Video.',
+    en: 'Open the job to accept or decline it. Add your visit time and report on the same page.',
+    de: 'Öffne den Auftrag, um ihn anzunehmen oder abzulehnen. Dort kannst du auch den Besuch eintragen und berichten.',
   },
   jobNoPromises: {
     en: 'Please do not promise the guest any dates or money; our team takes care of that.',
@@ -52,12 +52,12 @@ const TEXTS = {
 
   // Reminders and other notes for craftsmen.
   reminderAccept: {
-    en: 'Reminder: can you take the job "{{title}}" in {{unit}}? Please reply with Accept or Decline.',
-    de: 'Erinnerung: Können Sie den Auftrag „{{title}}“ in {{unit}} übernehmen? Bitte mit Annehmen oder Ablehnen antworten.',
+    en: 'Reminder: can you take the job "{{title}}" in {{unit}}? Please accept or decline it on your jobs page.',
+    de: 'Erinnerung: Können Sie den Auftrag „{{title}}“ in {{unit}} übernehmen? Bitte auf der Auftragsseite annehmen oder ablehnen.',
   },
   reminderReport: {
-    en: 'How did the visit in {{unit}} go ({{window}})? Please tell us briefly, also as a voice note or a short video.',
-    de: 'Wie ist der Termin in {{unit}} gelaufen ({{window}})? Bitte kurz Bescheid geben, gern als Sprachnachricht oder kurzes Video.',
+    en: 'How did the visit in {{unit}} go ({{window}})? Please add a report to the job.',
+    de: 'Wie ist der Termin in {{unit}} gelaufen ({{window}})? Bitte trage einen Bericht auf der Auftragsseite ein.',
   },
   jobCancelled: {
     en: 'The job "{{title}}" in {{unit}} is no longer needed. Thank you!',
@@ -246,7 +246,7 @@ const TEXTS = {
     de: 'Niemand aus dem Team kann „{{work}}“ in {{place}} übernehmen{{due}}. Wer soll es machen?',
   },
   qNobodyDue: { en: ' before {{due}}', de: ' (fällig bis {{due}})' },
-  qNobodyAnswer: { en: 'Book the earliest slot: {{window}}.', de: 'Den frühesten Termin buchen: {{window}}.' },
+  qNobodyAnswer: { en: 'Book {{contractor}} for {{window}}.', de: '{{contractor}} für {{window}} buchen.' },
   qNobodyBasis: { en: 'The earliest working hours of the contractors for this work.', de: 'Die frühesten Arbeitszeiten der Handwerker für diese Arbeit.' },
   whyNoneForTeam: {
     en: 'None of the {{team}} with the skill "{{skill}}" serves this building.',

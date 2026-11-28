@@ -45,6 +45,7 @@ import type { LiveInspectionResult, LiveSessionBrief } from './live'
  */
 
 export interface CoreDeps {
+  guestHelpPhone?: string
   directory: Directory
   playbooks: PlaybookSet
   policyRules: PolicyRules
@@ -246,7 +247,7 @@ export interface Engine {
   start(): Promise<void>
   stop(): Promise<void>
   /** Appends externally caused events (guest, staff, webhook) and runs the loop until it is quiet. */
-  submit(events: NewEvent[]): Promise<EventEnvelope[]>
+  submit(events: NewEvent[], when?: (world: WorldState) => boolean): Promise<EventEnvelope[]>
   world(): WorldState
   /** All stored events touching one case, oldest first. */
   eventsOfCase(caseId: CaseId): EventEnvelope[]

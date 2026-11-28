@@ -9,7 +9,6 @@ import type {
   LocalModelConfig,
   LocalWhisperConfig,
   TavilyConfig,
-  VonageConfig,
 } from '@core/contracts'
 
 /**
@@ -172,33 +171,6 @@ function gradium(env: Env): GradiumConfig | undefined {
   })
 }
 
-/** The WhatsApp sandbox sender, used when VONAGE_SANDBOX is on and no own number is set. */
-const VONAGE_SANDBOX_NUMBER = '14157386102'
-
-function vonage(env: Env, strict: boolean): VonageConfig | undefined {
-  if (flag(env, 'VONAGE_VERIFY_ONLY')) return undefined
-  const applicationId = read(env, 'VONAGE_APPLICATION_ID')
-  const privateKeyPath = read(env, 'VONAGE_PRIVATE_KEY_PATH')
-  const sandbox = flag(env, 'VONAGE_SANDBOX', true)
-  const whatsappNumber = read(env, 'VONAGE_WHATSAPP_NUMBER') ?? (sandbox ? VONAGE_SANDBOX_NUMBER : undefined)
-  if (applicationId === undefined || privateKeyPath === undefined || whatsappNumber === undefined) return undefined
-  const signatureSecret = read(env, 'VONAGE_SIGNATURE_SECRET')
-  // Without it no webhook can be verified. The adapter then refuses every one of them, which is harmless on this
-  // machine alone; a server others can reach must not start in a state where craftsmen cannot answer and where
-  // the only thing between a forged message and a ticket is that refusal.
-  if (strict && signatureSecret === undefined) {
-    throw new ConfigError(
-      'VONAGE_SIGNATURE_SECRET is required with Vonage messaging outside demo mode and whenever PUBLIC_BASE_URL is not a localhost address. ' +
-        'In demo mode, VONAGE_SANDBOX=0 without VONAGE_WHATSAPP_NUMBER keeps messages and codes on the mock.',
-    )
-  }
-  return withOptional<VonageConfig>({ applicationId, privateKeyPath, whatsappNumber, sandbox }, {
-    apiKey: read(env, 'VONAGE_API_KEY'),
-    apiSecret: read(env, 'VONAGE_API_SECRET'),
-    signatureSecret,
-  })
-}
-
 function clickhouse(env: Env): ClickHouseConfig | undefined {
   const url = read(env, 'CLICKHOUSE_URL')
   const username = read(env, 'CLICKHOUSE_USER')
@@ -307,15 +279,16 @@ export function loadConfigWithReport(env: Env): ConfigReport {
   const blocks = {
     gemini: gemini(env),
     gradium: gradium(env),
-    vonage: vonage(env, strict),
     clickhouse: clickhouse(env),
     tavily: tavily(env),
     localModel: localModel(env),
     localWhisper: localWhisper(env),
   }
+  const guestLine = read(env, 'GUEST_HELP_PHONE')
+  if (guestLine && !/^\+[1-9]\d{6,14}$/.test(guestLine)) throw new ConfigError('GUEST_HELP_PHONE must use E.164 format.')
+  if (guestLine) config.guestHelpPhone = guestLine
   if (blocks.gemini) config.gemini = blocks.gemini
   if (blocks.gradium) config.gradium = blocks.gradium
-  if (blocks.vonage) config.vonage = blocks.vonage
   const verify = verifyCredentials(env)
   if (verify) config.vonageVerify = verify
   else if (flag(env, 'VONAGE_VERIFY_ONLY') || read(env, 'PILOT_VERIFY_TEST_PHONE') || read(env, 'PILOT_VERIFY_TEST_RESERVATION')) {

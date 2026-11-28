@@ -13,6 +13,7 @@ import {
   bookedOwnStayFact,
   buildingEscalation,
   callBuildingManagement,
+  heatingNoticeFacts,
   ERROR_CODE,
   errorCodeFact,
   EXPECTED_FIX,
@@ -97,6 +98,7 @@ export const heatingPlaybook: Playbook = {
   safety: { emergency: false, alwaysHuman: false },
 
   facts: [
+    ...heatingNoticeFacts,
     {
       key: STATUS,
       type: 'enum',
@@ -311,7 +313,7 @@ export const heatingPlaybook: Playbook = {
       priority: 'emergency',
       due: { kind: 'asap' },
       needsAccess: true,
-      actFirst: false,
+      actFirst: true,
       equipment: BOILER_EQUIPMENT,
       blockOnMissingEquipment: false,
       evidence: ['boiler_display', 'pressure_gauge', 'boiler_type_plate'],
@@ -408,13 +410,13 @@ export const heatingPlaybook: Playbook = {
     },
     callBuildingManagement({
       id: 'call_building_management_heating',
-      when: allOf(stillCold, buildingSystem),
+      when: anyOf(allOf(stillCold, buildingSystem), allOf({ fact: 'building.heating_notice', op: 'known' }, not(is(RESTORED, true)))),
       what: { en: 'Central heating of the building is out', de: 'Zentralheizung des Hauses ausgefallen' },
       guestLabel: { en: 'We are in contact with the building management about the heating', de: 'Wir sind wegen der Heizung mit der Hausverwaltung in Kontakt' },
     }),
     buildingEscalation({
       id: 'escalate_building_heating',
-      when: allOf(stillCold, buildingSystem, is(EXPECTED_FIX, 'not_today')),
+      when: anyOf(allOf(stillCold, buildingSystem, is(EXPECTED_FIX, 'not_today')), allOf(is('building.heating_notice_overrun', true), not(is(RESTORED, true)))),
       what: { en: 'Central heating of the building is out', de: 'Zentralheizung des Hauses ausgefallen' },
     }),
     {

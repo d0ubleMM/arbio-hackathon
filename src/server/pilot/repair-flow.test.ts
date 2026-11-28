@@ -1,3 +1,4 @@
+import { repairProof, repairServicePath } from '../crew/repair-bridge'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,8 +32,9 @@ it('binds repair evidence, retries, guest updates and reviewed lessons to the au
   const now = new Date('2026-11-28T14:00:00Z'),
     clock = { now: () => now }
   let store = openPilotStore(path, { clock })
+  const crewKey = 'crew-test-bridge-key-for-local-fixture-only'
   const boot = () =>
-    createPilotApp({ store, origin, mediaDir: join(dir, 'media'), passcode: 'repair-flow-test-access' })
+    createPilotApp({ store, origin, loginProxyKey:crewKey, mediaDir: join(dir, 'media'), passcode: 'repair-flow-test-access' })
   let pilot = boot()
   const headers = { origin, 'content-type': 'application/json' }
   const staff = { ...headers, cookie: '', 'x-requested-with': 'backoffice' }
@@ -78,6 +80,21 @@ it('binds repair evidence, retries, guest updates and reviewed lessons to the au
     }
     const a = await openJob(),
       b = await openJob()
+    const assigned = pilot.bridge.assignee(store.engine.world().tickets[a.ticketId])
+    const crewRequest = (partner:string,ticket:string) => {
+      const at = Date.now()
+      return post(repairServicePath,{partner,ticket,at},{...headers,'x-crew-proof':repairProof(crewKey,partner,ticket,at)})
+    }
+    expect((await post(repairServicePath,{partner:assigned,ticket:a.ticketId,at:Date.now()})).status).toBe(403)
+    expect((await crewRequest('other-partner',a.ticketId)).status).toBe(404)
+    if (!store.engine.world().tickets[a.ticketId].contractorId) {
+      expect((await crewRequest(assigned,a.ticketId)).status).toBe(404)
+      await store.engine.submit([{actor:{kind:'contractor',contractorId:assigned},payload:{type:'ticket.accepted',ticketId:a.ticketId,contractorId:assigned}}])
+    }
+    expect(((await (await crewRequest(assigned,'')).json()) as {jobs:{id:string}[]}).jobs).toEqual(expect.arrayContaining([expect.objectContaining({id:a.ticketId})]))
+    const crewReport = await (await crewRequest(assigned,a.ticketId)).json() as {path:string}
+    expect(crewReport.path).toMatch(/^\/t\/[a-zA-Z0-9_-]+$/)
+    expect((await get('/api'+crewReport.path)).status).toBe(200)
     const bytes = Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex')
     const upload = (tech: string, bytes_: Uint8Array) =>
       pilot.app.request(origin + tech + '/video', {

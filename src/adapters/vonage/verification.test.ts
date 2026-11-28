@@ -37,7 +37,7 @@ async function failure(promise: Promise<unknown>): Promise<VonageError> {
 const startSms = { toE164: PHONE, channel: 'sms', locale: 'de', brand: 'Arbio' } as const
 
 describe('verification start', () => {
-  it('starts an SMS verification with a voice fallback, six digits, brand and locale', async () => {
+  it('starts an SMS verification with a single SMS, six digits, brand and locale', async () => {
     const { service, http } = setup()
     expect(await service.start(startSms)).toEqual({ requestId: REQUEST_ID })
     expect(http.calls).toHaveLength(1)
@@ -46,7 +46,6 @@ describe('verification start', () => {
       brand: 'Arbio',
       workflow: [
         { channel: 'sms', to: '4915112345678' },
-        { channel: 'voice', to: '4915112345678' },
       ],
       code_length: 6,
       channel_timeout: 120,
@@ -322,4 +321,10 @@ describe('verification secrecy', () => {
     await service.start(startSms)
     expect(reader.paths).toEqual(['/keys/private.key'])
   })
+})
+
+
+it('treats a 410 invalid-code response as exhausted attempts', async () => {
+  const { service } = setup(() => problem(410, VERIFY_ERRORS+'#invalid-code','Invalid Code'))
+  expect(await service.check({requestId:REQUEST_ID,code:CODE})).toEqual({ok:false,reason:'too_many_attempts'})
 })

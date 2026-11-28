@@ -45,6 +45,7 @@ export const ROUTES = {
   /** GuestVerificationCheckRequest -> OkResponse */
   guestVerificationCheck: { method: 'POST', path: '/api/g/:token/cases/:caseId/verification/check' },
   /** -> GuestLiveStartResponse. Only when the live feature is on. */
+  guestReveal: { method: 'POST', path: '/api/g/:token/cases/:caseId/releases/:effectId' },
   guestLiveStart: { method: 'POST', path: '/api/g/:token/cases/:caseId/live' },
   /** -> the media bytes. Only media of the guest's own cases that the guest view refers to. */
   guestMediaRead: { method: 'GET', path: '/api/g/:token/media/:mediaId' },
@@ -89,8 +90,6 @@ export const ROUTES = {
 
   // ---- providers --------------------------------------------------------------------------------
   /** Incoming contractor messages. Signature verified before anything is parsed. */
-  webhookVonageInbound: { method: 'POST', path: '/webhooks/vonage/inbound' },
-  webhookVonageStatus: { method: 'POST', path: '/webhooks/vonage/status' },
   /** Media for providers and contractors, authorised only by a signed, short-lived query string. */
   mediaSigned: { method: 'GET', path: '/media/:mediaId' },
 

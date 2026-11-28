@@ -80,6 +80,8 @@ test('S03#3 still in the flat', () => {
 
 test('S04#1 someone from the team goes', () => {
   const cases = [C('S04', 'rsv-03585cf0370c')]
+  const decision = ticket('lead', 'C-S04', { kind: 'information', assignee: 'Sophie Wendt', status: 'dispatched' })
+  check('S04#1', D('11:00'), { cases, tickets: [decision], contacted: [{ ...contact('Sophie Wendt', D('10:45'), 'decide about interim help'), ticketId: 'lead' }] }, 'wait', 'a decision assigned to the lead is not a visit')
   check('S04#1', D('11:00'), { cases }, 'wait', 'nobody')
   check('S04#1', D('11:00'), { cases, tickets: [ticket('T', 'C-S04', { assignee: 'Sophie Wendt', status: 'dispatched' })] }, 'fire', 'Sophie dispatched')
   check('S04#1', D('11:00'), { cases, tickets: [ticket('T', 'C-S04', { assignee: 'Sophie Wendt', status: 'open' })] }, 'wait', 'assigned, not moving')
