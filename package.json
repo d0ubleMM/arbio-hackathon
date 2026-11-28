@@ -1,0 +1,42 @@
+{
+  "name": "arbio-case-engine",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server/index.ts",
+    "start": "tsx src/server/index.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "build:web": "vite build --config web/vite.config.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck:web": "tsc --noEmit -p web/tsconfig.json",
+    "audit": "npm audit --omit=dev"
+  },
+  "dependencies": {
+    "@clickhouse/client": "1.25.0",
+    "@google/genai": "3.6.1",
+    "@hono/node-server": "2.1.11",
+    "@tavily/core": "1.1.0",
+    "@vonage/server-sdk": "3.31.1",
+    "hono": "4.13.23",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

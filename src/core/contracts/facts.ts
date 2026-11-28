@@ -1,0 +1,66 @@
+import type { EventId, IsoTime, MediaId } from './ids'
+import type { NormalizedBox } from './common'
+
+export type FactValue = string | number | boolean | string[] | null
+
+/**
+ * Where a fact comes from.
+ * - inferred: a model read it out of text, speech, a picture or a video. Not yet confirmed by anyone.
+ * - guest_confirmed: the guest confirmed it (plan card, direct yes/no answer).
+ * - contractor_reported: a registered contractor reported it.
+ * - staff_stated: the back office said so.
+ * - system: looked up in reference data or stored knowledge.
+ */
+export type FactProvenance = 'inferred' | 'guest_confirmed' | 'contractor_reported' | 'staff_stated' | 'system'
+
+export interface FactAssertion {
+  /** Namespaced key, e.g. "hot_water.status" or "tap.drips_after_closing". */
+  key: string
+  value: FactValue
+  provenance: FactProvenance
+  /** 0..1, only meaningful for inferred facts. */
+  confidence?: number
+  at: IsoTime
+  sourceEventId?: EventId
+}
+
+/** Current facts of a case: the latest assertion per key. */
+export type FactSet = Record<string, FactAssertion>
+
+/** Tickets and money decisions may only build on facts with one of these provenances. */
+export const CONFIRMED_PROVENANCES: readonly FactProvenance[] = [
+  'guest_confirmed',
+  'contractor_reported',
+  'staff_stated',
+  'system',
+]
+
+export function isConfirmed(assertion: FactAssertion | undefined): boolean {
+  return assertion !== undefined && CONFIRMED_PROVENANCES.includes(assertion.provenance)
+}
+
+export type MediaKind = 'photo' | 'video' | 'audio'
+export type MediaPurpose = 'cleanliness' | 'damage' | 'device_error' | 'general'
+export type MediaOrigin = 'guest' | 'contractor' | 'reference' | 'live_session' | 'derived'
+
+/**
+ * Result of looking at guest media, compared with reference pictures where available.
+ * - significant: clearly not as it should be, someone has to act.
+ * - minor: a small deviation.
+ * - normal: matches the expected state (possibly normal wear that is also visible in the reference).
+ * - unclear: cannot tell; a closer look or a live session is needed.
+ * - suspicious: the media does not look like a fresh recording of this apartment; a person decides.
+ */
+export type MediaVerdict = 'significant' | 'minor' | 'normal' | 'unclear' | 'suspicious'
+
+export interface MediaFinding {
+  label: string
+  room?: string
+  severity: 'hygiene' | 'defect' | 'minor' | 'normal'
+  mediaId: MediaId
+  /** Position in a video, in seconds. */
+  atSeconds?: number
+  box?: NormalizedBox
+  /** Whether the same thing is visible in the reference pictures. null = no reference to compare with. */
+  alsoInReference: boolean | null
+}

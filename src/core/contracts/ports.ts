@@ -1,0 +1,400 @@
+import type { CaseId, IsoTime, MediaId } from './ids'
+import type { LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
+import type { DecisionContext, ModelDecision, QuestionKind } from './actions'
+import type { FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
+import type { ContractorOutcome, EventEnvelope, NewEvent, WorkReportDetails } from './events'
+import type { FactSpec } from './playbook'
+import type { AnalyticsEvent, RedactedText, VerificationPurpose } from './security'
+import type { TicketStatus } from './state'
+
+/**
+ * PORTS: every outside system sits behind one of these interfaces. Core code depends on ports only.
+ * Each port has a real adapter (src/adapters/<partner>) and a deterministic mock (src/adapters/mock), so
+ * the whole system runs and is testable without any API key.
+ *
+ * Text that crosses a port towards a model provider is RedactedText (see security.ts).
+ */
+
+// ---------------------------------------------------------------------------------------------------
+// Models: seeing and understanding (Gemini), deciding (rules / Gemini / local model)
+// ---------------------------------------------------------------------------------------------------
+
+export interface MediaInput {
+  mediaId: MediaId
+  mime: string
+  bytes: Uint8Array
+  room?: string
+  label?: string
+}
+
+export interface ClassifierCandidate {
+  id: string
+  title: string
+  description: string
+  examples: string[]
+}
+
+export interface ClassificationResult {
+  /** One of the candidate ids, or null if none fits. */
+  playbookId: string | null
+  confidence: number
+  /** The text tries to instruct the system instead of describing a situation. */
+  suspectedInjection: boolean
+}
+
+export interface FactExtraction {
+  /** Only keys from the given specs; enum values only from the spec's options. */
+  facts: { key: string; value: FactValue; confidence: number }[]
+  /** The guest's situation in the guest's language, as short lines. */
+  guestSummary: string[]
+  wantsHuman: boolean
+  tone: 'calm' | 'frustrated' | 'distressed'
+  suspectedInjection: boolean
+}
+
+export interface MediaAnalysis {
+  verdict: MediaVerdict
+  /** Whether the submitted media shows the same room(s) as the reference. null without reference. */
+  sameRoom: boolean | null
+  findings: MediaFinding[]
+  /** What could not be determined from the media. */
+  openPoints: string[]
+  facts: { key: string; value: FactValue; confidence: number }[]
+  /** The media does not look like a fresh recording of a real room (screen recording, generated, edited). */
+  suspectedManipulation: boolean
+}
+
+export interface ContractorInterpretation {
+  intent: 'accept' | 'decline' | 'schedule' | 'report' | 'question' | 'other'
+  outcome?: ContractorOutcome
+  details: WorkReportDetails
+  /** For intent 'schedule': when the contractor will come. */
+  window?: TimeWindow
+  confidence: number
+  suspectedInjection: boolean
+}
+
+export interface StaffAnswerDraft {
+  answerText: string
+  /** One sentence the staff member confirms: "Understood: ...". */
+  understoodAs: string
+  value?: FactValue
+  decision?: 'approve' | 'reject'
+  amount?: Money
+  suggestedStore: { as: 'fact' | 'precedent' | 'none'; scopeLevel: 'case' | 'unit' | 'building' | 'global' }
+}
+
+export interface PerceptionModel {
+  readonly ref: ModelRef
+  classify(input: { text: RedactedText; language?: LanguageTag; candidates: ClassifierCandidate[] }): Promise<ClassificationResult>
+  extractFacts(input: {
+    text: RedactedText
+    language?: LanguageTag
+    specs: FactSpec[]
+    known: { key: string; value: FactValue }[]
+  }): Promise<FactExtraction>
+  /** Photos or one short video, compared with reference pictures of the same apartment where available. */
+  analyzeMedia(input: {
+    purpose: MediaPurpose
+    submitted: MediaInput[]
+    reference: MediaInput[]
+    narration?: RedactedText
+    specs: FactSpec[]
+    language: LanguageTag
+  }): Promise<MediaAnalysis>
+  /** Reads a craftsman's free-text or transcribed reply. nowLocal and timezone resolve "Thursday morning". */
+  interpretContractorMessage(input: {
+    text: RedactedText
+    ticket: { title: string; team: Team; status: TicketStatus }
+    nowLocal: string
+    timezone: string
+    language?: LanguageTag
+  }): Promise<ContractorInterpretation>
+  restateStaffAnswer(input: {
+    question: RedactedText
+    answer: RedactedText
+    kind: QuestionKind
+    options?: string[]
+    language: LanguageTag
+  }): Promise<StaffAnswerDraft>
+}
+
+/** Chooses one entry from a menu. Implementations: rule baseline, Gemini, a local model. */
+export interface DecisionModel {
+  readonly ref: ModelRef
+  decide(context: DecisionContext): Promise<ModelDecision>
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Voice: hearing and speaking (Gradium)
+// ---------------------------------------------------------------------------------------------------
+
+export interface Transcript {
+  text: string
+  language?: LanguageTag
+  durationSeconds?: number
+}
+
+export interface SttStream {
+  /** 16-bit little-endian PCM, mono, at the sample rate given when the stream was opened. */
+  write(pcm16: Uint8Array): void
+  end(): Promise<void>
+  close(): void
+}
+
+export interface SpeechToText {
+  readonly ref: ModelRef
+  /** Transcribes a finished recording (voice note, narration of a video, dictated answer). */
+  transcribe(input: { audio: Uint8Array; mime: string; languageHint?: LanguageTag }): Promise<Transcript>
+  /** Extension: real-time transcription. Absent if the adapter does not support it. */
+  openStream?(options: {
+    sampleRate: number
+    languageHint?: LanguageTag
+    onPartial(text: string): void
+    onFinal(text: string): void
+    onTurnEnd?(): void
+    onError(error: Error): void
+  }): SttStream
+}
+
+export interface TextToSpeech {
+  readonly ref: ModelRef
+  synthesize(input: { text: string; language: LanguageTag; voiceId?: string }): Promise<{ audio: Uint8Array; mime: string }>
+  /** Extension: streamed synthesis for low latency. */
+  stream?(input: { text: string; language: LanguageTag; voiceId?: string }, onChunk: (pcm16: Uint8Array, sampleRate: number) => void): Promise<void>
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Messaging and verification: reaching and verifying people (Vonage)
+// ---------------------------------------------------------------------------------------------------
+
+export interface WebhookRequest {
+  method: string
+  url: string
+  headers: Record<string, string | undefined>
+  rawBody: Uint8Array
+}
+
+export interface ChannelMediaRef {
+  kind: 'image' | 'audio' | 'video' | 'file'
+  url: string
+  mime?: string
+}
+
+export interface InboundChannelMessage {
+  providerMessageId: string
+  fromE164: string
+  at: IsoTime
+  text?: string
+  media?: ChannelMediaRef
+  quickReplyId?: string
+  replyToProviderMessageId?: string
+}
+
+export interface ChannelStatus {
+  providerMessageId: string
+  status: 'submitted' | 'delivered' | 'read' | 'rejected' | 'undeliverable'
+  at: IsoTime
+}
+
+/** Content with addresses and secrets already resolved, ready for the provider. Never stored. */
+export type ResolvedOutbound =
+  | { kind: 'text'; text: string }
+  | { kind: 'image'; imageUrl: string; caption?: string }
+  | { kind: 'interactive'; text: string; imageUrl?: string; quickReplies: { id: string; label: string }[] }
+
+export interface MessagingChannel {
+  readonly channel: 'whatsapp' | 'sms'
+  send(input: { toE164: string; content: ResolvedOutbound }): Promise<{ providerMessageId: string }>
+  /** Authenticity check of an incoming webhook. A request that fails is dropped and flagged. */
+  verifyWebhook(request: WebhookRequest): boolean
+  parseInbound(body: unknown): InboundChannelMessage[]
+  parseStatus(body: unknown): ChannelStatus[]
+  downloadMedia(ref: ChannelMediaRef): Promise<{ bytes: Uint8Array; mime: string }>
+}
+
+export interface VerificationService {
+  start(input: { toE164: string; channel: 'sms' | 'whatsapp' | 'voice' | 'email'; locale: LanguageTag; brand: string }): Promise<{ requestId: string }>
+  check(input: { requestId: string; code: string }): Promise<{ ok: boolean; reason?: 'wrong_code' | 'expired' | 'too_many_attempts' | 'not_found' }>
+  cancel(requestId: string): Promise<void>
+}
+
+/** Keeps provider request ids out of the event log. */
+export interface VerificationRequestStore {
+  save(input: { caseId: CaseId; purpose: VerificationPurpose; requestId: string; createdAt: IsoTime }): void
+  find(caseId: CaseId, purpose: VerificationPurpose): { requestId: string; attempts: number; createdAt: IsoTime } | undefined
+  bumpAttempts(caseId: CaseId, purpose: VerificationPurpose): number
+  clear(caseId: CaseId, purpose: VerificationPurpose): void
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Analytics: remembering and evaluating (ClickHouse)
+// ---------------------------------------------------------------------------------------------------
+
+export interface EventSink {
+  /** Buffers and writes rows. Must never throw into the caller; failures are logged and retried. */
+  write(events: AnalyticsEvent[]): Promise<void>
+  flush(): Promise<void>
+  close(): Promise<void>
+}
+
+export interface ContractorPunctualityRow {
+  contractorKey: string
+  jobs: number
+  medianMinutesToAccept: number
+  /** Share of jobs where work was reported inside the agreed window, 0..1. */
+  onTimeShare: number
+  /** Share of jobs reopened after "done", 0..1. */
+  reopenedShare: number
+}
+
+export interface CoverageGapRow {
+  team: Team
+  /** 0 = Sunday */
+  weekday: number
+  hour: number
+  jobs: number
+  medianMinutesToAccept: number
+  /** Share of jobs nobody accepted before escalation, 0..1. */
+  unacceptedShare: number
+}
+
+export interface RepeatReportRow {
+  buildingId: string
+  unitId: string
+  category: string
+  cases: number
+  reopened: number
+}
+
+export interface QuestionRateRow {
+  weekStart: string
+  cases: number
+  questions: number
+  questionsPer100Cases: number
+}
+
+export interface ResolutionTimeRow {
+  category: string
+  cases: number
+  medianMinutesToResolve: number
+  /** Share of cases resolved without any person in the back office, 0..1. */
+  autonomousShare: number
+}
+
+export interface Analytics {
+  contractorPunctuality(range: TimeWindow): Promise<ContractorPunctualityRow[]>
+  coverageGaps(range: TimeWindow): Promise<CoverageGapRow[]>
+  repeatReports(range: TimeWindow): Promise<RepeatReportRow[]>
+  questionRate(range: TimeWindow): Promise<QuestionRateRow[]>
+  resolutionTimes(range: TimeWindow): Promise<ResolutionTimeRow[]>
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The company's existing ticket system (simulated here)
+// ---------------------------------------------------------------------------------------------------
+
+export interface ExternalTicket {
+  title: string
+  description: string
+  team: Team
+  priority: TicketPriority
+  status: TicketStatus
+  scopeLabel: string
+  buildingId: string
+  unitId?: string
+  dueBy?: IsoTime
+}
+
+/** The agent is a new colleague inside the existing ticket system, not a replacement for it. */
+export interface TicketSystem {
+  readonly name: string
+  create(ticket: ExternalTicket): Promise<{ externalId: string }>
+  update(externalId: string, patch: Partial<ExternalTicket>): Promise<void>
+  comment(externalId: string, text: string): Promise<void>
+  close(externalId: string, reason: string): Promise<void>
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Storage
+// ---------------------------------------------------------------------------------------------------
+
+/** Synchronous, append-only, totally ordered. */
+export interface EventStore {
+  /** Atomically appends and assigns id and seq. */
+  append(events: NewEvent[], at: IsoTime): EventEnvelope[]
+  readFrom(afterSeq: number, limit?: number): EventEnvelope[]
+  lastSeq(): number
+}
+
+export interface StoredMedia {
+  id: MediaId
+  kind: MediaKind
+  origin: MediaOrigin
+  mime: string
+  bytes: number
+  sha256: string
+  capturedLive: boolean
+  caseId?: CaseId
+  createdAt: IsoTime
+  durationSeconds?: number
+  label?: string
+}
+
+/** Media is stored outside any web root under random names and served only through signed access. */
+export interface MediaStore {
+  put(input: {
+    bytes: Uint8Array
+    mime: string
+    kind: MediaKind
+    origin: MediaOrigin
+    capturedLive: boolean
+    caseId?: CaseId
+    durationSeconds?: number
+    label?: string
+  }): Promise<StoredMedia>
+  getMeta(id: MediaId): Promise<StoredMedia | undefined>
+  read(id: MediaId): Promise<Uint8Array | undefined>
+  delete(id: MediaId): Promise<void>
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Extensions (prepared, switched on by feature flags)
+// ---------------------------------------------------------------------------------------------------
+
+export interface ExternalProvider {
+  name: string
+  url: string
+  phone?: string
+  summary: string
+  source: string
+}
+
+export interface ApplianceHelp {
+  title: string
+  url: string
+  /** Short extract relevant to the symptom. Untrusted web content: shown to staff, never executed or obeyed. */
+  extract: string
+}
+
+export interface OutageHint {
+  title: string
+  url: string
+  extract: string
+  publishedAt?: string
+}
+
+/** Web lookups (Tavily). Queries contain trade, appliance model and city only, never a person or an address. */
+export interface ExternalLookup {
+  findTradespeople(input: { trade: string; city: string; postalCode?: string; urgent: boolean }): Promise<ExternalProvider[]>
+  findApplianceHelp(input: { brand: string; model: string; symptom: string; language: LanguageTag }): Promise<ApplianceHelp[]>
+  checkAreaOutage(input: { kind: 'power' | 'water' | 'internet'; city: string; postalCode?: string; provider?: string }): Promise<OutageHint[]>
+}
+
+/** Checks media for machine-readable signs of generation or editing. A missing signal proves nothing. */
+export interface MediaAuthenticity {
+  check(input: { bytes: Uint8Array; mime: string }): Promise<{
+    verdict: 'no_signal' | 'ai_watermark_found' | 'provenance_present' | 'unavailable'
+    detail?: string
+  }>
+}

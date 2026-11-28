@@ -1,0 +1,26 @@
+# dependencies and build output
+node_modules/
+dist/
+web/dist/
+coverage/
+
+# secrets: never commit real values
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+private.key
+
+# runtime data: event log, uploaded media, sessions
+var/
+live/var/
+live/node_modules/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# logs and OS files
+*.log
+.DS_Store

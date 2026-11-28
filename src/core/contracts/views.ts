@@ -1,0 +1,256 @@
+import type { CaseId, ContractorId, IsoTime, KnowledgeId, MediaId, MessageId, PlanId, QuestionId, RuleProposalId, TicketId, UnitId, BuildingId } from './ids'
+import type { KnowledgeScope, LanguageTag, Money, NormalizedBox, Scope, Team, TicketPriority, TimeWindow } from './common'
+import type { AgentAction, CaseStatus, HandoverReason, QuestionKind, SignalKind } from './actions'
+import type { FactProvenance, FactValue, MediaKind, MediaPurpose, MediaVerdict } from './facts'
+import type { Actor, CraftsmanBrief, EventType, PlanAsk } from './events'
+import type { PolicyVerdict } from './policy'
+import type { Address } from './reference'
+import type { VerificationPurpose } from './security'
+import type { TicketStatus } from './state'
+
+/**
+ * AUDIENCE VIEWS: the only shapes that may be sent to a client.
+ *
+ * - GuestCaseView: what one guest sees about their own case. No internal titles, no contractor identities,
+ *   no costs, no policy reasons, no other guests, no model rationale.
+ * - Staff views: everything, for the back office.
+ * - ContractorJobView: what a craftsman needs for one job. No guest contact data, no money.
+ */
+
+// ---------------------------------------------------------------------------------------------------
+// Guest
+// ---------------------------------------------------------------------------------------------------
+
+export interface GuestStep {
+  id: string
+  label: string
+  /** 'changed': something about this step changed since the guest last saw it (new time, new team). */
+  state: 'done' | 'current' | 'upcoming' | 'changed'
+  detail?: string
+  window?: TimeWindow
+}
+
+export interface GuestFinding {
+  mediaId: MediaId
+  label: string
+  room?: string
+  atSeconds?: number
+  box?: NormalizedBox
+}
+
+export interface GuestPlanCard {
+  planId: PlanId
+  version: number
+  status: 'awaiting_confirmation' | 'confirmed' | 'superseded'
+  /** "This is what I understood." */
+  understanding: string[]
+  /** "This is what happens now." */
+  steps: { label: string; window?: TimeWindow }[]
+  /** "This is what I need from you." */
+  asks: PlanAsk[]
+  findings: GuestFinding[]
+}
+
+export interface GuestMessage {
+  id: MessageId
+  from: 'guest' | 'assistant' | 'team'
+  text: string
+  at: IsoTime
+  mediaIds: MediaId[]
+}
+
+/** The one thing we are waiting for from the guest right now, if anything. */
+export type GuestAsk =
+  | { kind: 'answer'; factKey: string; question: string; options?: { id: string; label: string }[] }
+  | { kind: 'media'; purpose: MediaPurpose; prompt: string; maxVideoSeconds: number }
+  | { kind: 'live_session'; prompt: string; openPoints: string[] }
+  | { kind: 'self_help_result'; stepId: string; question: string }
+  | { kind: 'resolution'; question: string }
+  | { kind: 'plan'; planId: PlanId; version: number }
+  | { kind: 'human_offer'; prompt: string }
+  | { kind: 'compensation'; ruleId: string; amount: Money; prompt: string }
+  | { kind: 'verification'; purpose: VerificationPurpose; prompt: string }
+
+export interface GuestCaseView {
+  caseId: CaseId
+  language: LanguageTag
+  /** One sentence: what is happening right now. */
+  headline: string
+  /** Who is handling the case at this moment. */
+  handledBy: 'assistant' | 'team'
+  steps: GuestStep[]
+  plan?: GuestPlanCard
+  messages: GuestMessage[]
+  pendingAsk?: GuestAsk
+  safetyNote?: string
+  canRequestHuman: boolean
+  canStartLiveSession: boolean
+  resolved: boolean
+  updatedAt: IsoTime
+}
+
+export interface GuestHomeView {
+  unitLabel: string
+  buildingName: string
+  checkIn: IsoTime
+  checkOut: IsoTime
+  language: LanguageTag
+  cases: GuestCaseView[]
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Back office
+// ---------------------------------------------------------------------------------------------------
+
+export interface QuestionCard {
+  questionId: QuestionId
+  kind: QuestionKind
+  text: string
+  why: string
+  /** A few lines of context so that nobody has to open the case. */
+  context: string[]
+  proposal?: { answer: string; basis: string }
+  options?: string[]
+  amount?: Money
+  /** Number of guests currently blocked by this question. */
+  waitingGuests: number
+  waitingSince: IsoTime
+  caseIds: CaseId[]
+  ticketId?: TicketId
+  scopeHint: KnowledgeScope
+  scopeLabel: string
+}
+
+export interface StaffCaseRow {
+  caseId: CaseId
+  unitLabel: string
+  buildingName: string
+  category: string | null
+  status: CaseStatus
+  headline: string
+  handledBy: 'assistant' | 'team'
+  signals: SignalKind[]
+  openedAt: IsoTime
+  waitingSince?: IsoTime
+  handoverReason?: HandoverReason
+}
+
+export interface StaffNotice {
+  id: string
+  kind: 'incident' | 'handover' | 'security' | 'contractor_silent' | 'knowledge_conflict' | 'long_wait'
+  text: string
+  at: IsoTime
+  caseId?: CaseId
+  ticketId?: TicketId
+}
+
+export interface RuleProposalCard {
+  ruleProposalId: RuleProposalId
+  text: string
+  basedOnCount: number
+  proposedAt: IsoTime
+}
+
+export interface TicketRow {
+  ticketId: TicketId
+  title: string
+  team: Team
+  scope: Scope
+  scopeLabel: string
+  priority: TicketPriority
+  status: TicketStatus
+  /** Who has to do something next, in one line. */
+  nextStep: string
+  owner: 'agent' | 'contractor' | 'staff' | 'guest'
+  contractorId?: ContractorId
+  contractorName?: string
+  dueBy?: IsoTime
+  window?: TimeWindow
+  caseIds: CaseId[]
+  externalId?: string
+}
+
+export interface StaffInboxView {
+  questions: QuestionCard[]
+  cases: StaffCaseRow[]
+  tickets: TicketRow[]
+  notices: StaffNotice[]
+  ruleProposals: RuleProposalCard[]
+  counts: { openCases: number; waitingGuests: number; openTickets: number; questionsOpen: number }
+  updatedAt: IsoTime
+}
+
+export interface TimelineEntry {
+  seq: number
+  at: IsoTime
+  type: EventType
+  actor: Actor['kind']
+  /** One readable line. */
+  text: string
+  /** Why it happened, where the event carries a reason (ticket changes, decisions, policy). */
+  reason?: string
+}
+
+export interface DecisionRow {
+  at: IsoTime
+  chosen: AgentAction
+  allowedCount: number
+  confidence: number
+  rationale: string
+  model: string
+  policy: PolicyVerdict
+  executed: boolean
+}
+
+export interface StaffCaseView {
+  caseId: CaseId
+  unitId: UnitId
+  buildingId: BuildingId
+  unitLabel: string
+  buildingName: string
+  guestName: string
+  language: LanguageTag
+  status: CaseStatus
+  category: string | null
+  handledBy: 'assistant' | 'team'
+  summary: string[]
+  facts: { key: string; value: FactValue; provenance: FactProvenance; at: IsoTime }[]
+  messages: { id: MessageId; from: 'guest' | 'agent' | 'staff'; text: string; at: IsoTime; mediaIds: MediaId[] }[]
+  media: { mediaId: MediaId; kind: MediaKind; capturedLive: boolean; verdict?: MediaVerdict; at: IsoTime }[]
+  tickets: TicketRow[]
+  questions: QuestionCard[]
+  decisions: DecisionRow[]
+  timeline: TimelineEntry[]
+  signals: { kind: SignalKind; level: 1 | 2; at: IsoTime; evidence: string }[]
+}
+
+export interface KnowledgeRow {
+  knowledgeId: KnowledgeId
+  kind: 'fact' | 'precedent' | 'rule'
+  key: string
+  value: FactValue
+  scope: KnowledgeScope
+  scopeLabel: string
+  at: IsoTime
+  note?: string
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Contractor
+// ---------------------------------------------------------------------------------------------------
+
+export interface ContractorJobView {
+  ticketId: TicketId
+  title: string
+  priority: TicketPriority
+  address: Address
+  unitLabel: string
+  floor?: string
+  brief: CraftsmanBrief
+  dueBy?: IsoTime
+  window?: TimeWindow
+  /** Rendered job message in the building's operating language. */
+  messageText: string
+  quickReplies: { id: string; label: string }[]
+  mediaIds: MediaId[]
+}
