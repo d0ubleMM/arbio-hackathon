@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
-import { FakeSocket, TINY_JPEG_B64, hello, makeManager, sleep } from './helpers.ts'
+import { FakeSocket, TINY_JPEG_B64, hello, makeManager, sleep, testConfig } from './helpers.ts'
 import type { LiveServerMessage } from '../src/types.ts'
 
 /** A fake phone that answers capture requests and streams frames while the camera is on. */
@@ -178,4 +178,64 @@ test('a client flooding messages is cut off', async (t) => {
   assert.ok(sock.json().some((m) => m.type === 'error' && m.code === 'rate_limited'))
   assert.equal(sock.closedWith, 4429)
   void sink
+})
+
+test('an evidence still that does not show the object is not kept', async (t) => {
+  const { createMockBrain } = await import('../src/brain/mock.ts')
+  const checked: string[] = []
+  const { manager, logger } = makeManager({
+    config: testConfig({ verifyEvidence: true }),
+    brainFactory: (b) => {
+      const brain = createMockBrain(b)
+      return { name: brain.name, decide: (...a: Parameters<typeof brain.decide>) => brain.decide(...a), verifyEvidence: async (_jpeg: string, what: string) => (checked.push(what), false) }
+    },
+  })
+  t.after(() => manager.close())
+  const { sessionToken } = await manager.create(drippingTapBrief('de'))
+  const sock = new FakeSocket()
+  const phone = fakePhone(sock)
+  t.after(() => phone.stop())
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, true))
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+  sock.deliver({ type: 'text', text: 'Der Wasserhahn im Bad tropft.' })
+  await sock.waitFor('state', (m) => m.state.cameraRequested)
+  phone.cameraOn()
+  await sock.waitFor('capture', (m) => m.kind === 'still')
+  await sleep(300)
+  assert.ok(checked.length >= 1, 'the brain was asked to check the picture')
+  assert.equal(sock.json().filter((m) => m.type === 'still_captured').length, 0)
+  assert.ok(logger.lines.some((l) => l.msg === 'evidence still rejected: not visible'))
+})
+
+test('a slow brain gets a short "one moment" first; it stays out of the transcript', async (t) => {
+  const { createMockBrain } = await import('../src/brain/mock.ts')
+  const { manager, sink } = makeManager({
+    config: testConfig({ fillerAfterMs: 80 }),
+    brainFactory: (b) => {
+      const brain = createMockBrain(b)
+      return {
+        name: 'slow',
+        decide: async (...a: Parameters<typeof brain.decide>) => {
+          if (a[0].kind === 'utterance') await sleep(300)
+          return brain.decide(...a)
+        },
+      }
+    },
+  })
+  t.after(() => manager.close())
+  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'))
+  const sock = new FakeSocket()
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, true))
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+  sock.deliver({ type: 'text', text: 'Der Wasserhahn im Bad tropft.' })
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Moment|kurz/.test(m.text), 1000)
+  await sock.waitFor('state', (m) => m.state.cameraRequested, 2000)
+  const captions = sock.json().filter((m) => m.type === 'caption' && m.speaker === 'assistant').map((m) => (m as { text: string }).text)
+  const fillerAt = captions.findIndex((x) => /Moment|kurz/.test(x))
+  assert.ok(fillerAt > 0 && fillerAt < captions.length - 1, 'filler between the question and the answer')
+  await manager.end(sessionId, 'guest_ended')
+  const r = await sink.done
+  assert.ok(!r.transcript.some((x) => /Moment\.|kurz\./.test(x.text)), 'not in the transcript')
 })

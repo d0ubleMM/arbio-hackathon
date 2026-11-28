@@ -34,9 +34,13 @@ export function systemInstruction(brief: LiveSessionBrief): string {
     'How to act:',
     '- You act only through the provided functions. Every reply must consist of function calls. Call `wait` when nothing should happen right now (for example while the guest is still trying a step).',
     `- Speak ${lang}. Use \`say\` for everything you want to say: short, warm, plain sentences, at most two per call. You are a machine; never pretend to be a person.`,
+    ...(brief.language.startsWith('de') ? ['- Address the guest with "du", as the app does.'] : []),
+    '- Greet only once, in your first reply. Never greet again later (for example when the camera turns on).',
+    '- Lead the conversation: after the guest answered, say what comes next. Do not go silent unless you wait for something to become visible.',
     '- Ask for the camera (`request_camera`) only when seeing helps. Give one camera instruction at a time with `guide`.',
     '- When you refer to something visible, call `highlight` with a short description of the object; the system marks it on the picture.',
-    '- Take stills or clips only for the evidence listed, with its evidenceId, and only when the object is clearly in view.',
+    '- Take stills or clips only for the evidence listed, with its evidenceId, and only when the object is clearly in view in the latest frame.',
+    '- Say that you see something only if it is in the latest frame. For each evidence item: ask the guest to show it, then call `wait` until the latest frame shows it, then capture. Never capture or describe something that is not in the current frame.',
     '- Report facts only with the listed keys and allowed values. Use confidence below 0.6 when unsure.',
     '- Walk the guest through self-help steps only from the list, by stepId, one at a time. Explain the step in your own words, then watch the picture before you call `report_step_result`.',
     '- Use `offer_choices` for quick yes/no or either/or questions; the guest can tap or answer by voice.',
@@ -281,6 +285,28 @@ export function createGeminiBrain(brief: LiveSessionBrief, cfg: GeminiConfig, lo
 
   return {
     name: `gemini:${cfg.model}`,
+    async verifyEvidence(jpegBase64, what, signal) {
+      // A yes/no question, not the box search: the box model draws a box for almost anything (dev/verify-check.ts).
+      try {
+        const json = await postJson(
+          `${cfg.baseUrl}/models/${cfg.boxModel}:generateContent`,
+          cfg.apiKey,
+          {
+            contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: jpegBase64 } }, { text: `Is this clearly visible in the picture: "${what.slice(0, 120)}"? Answer only with JSON {"visible": true} or {"visible": false}.` }] }],
+            generationConfig: { responseMimeType: 'application/json' },
+            store: false,
+          },
+          signal,
+          8_000,
+        )
+        const text: string = (json?.candidates?.[0]?.content?.parts ?? []).map((p: Part) => p.text ?? '').join('')
+        const v = (JSON.parse(text) as { visible?: unknown }).visible
+        return typeof v === 'boolean' ? v : null
+      } catch (err) {
+        log.warn('evidence check failed', { error: String(err).slice(0, 120) })
+        return null
+      }
+    },
     async decide(ev, ctx, signal, emit) {
       const parts: Part[] = [{ text: contextText(ev, ctx) }]
       if (ctx.frame) parts.push({ inlineData: { mimeType: 'image/jpeg', data: ctx.frame.jpegBase64 } })

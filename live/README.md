@@ -111,8 +111,40 @@ Without one nothing changes. With one:
 - Device: `client/room.js` is the join interface (`join(creds, { micTrack, micEnabled, videoTrack, onError })` →
   `setVideo`, `setMicEnabled`, `renew`, `leave`). It holds a stub until the Vonage helper is registered with
   `setRoomJoiner(...)`. Frames, stills and clips for the assistant still go over the socket.
+- Real Vonage: `LIVE_ROOM=vonage npm run dev` with `VONAGE_APPLICATION_ID`, `VONAGE_PRIVATE_KEY_PATH` and a public
+  `LIVE_ROOM_AUDIO_URL` (or `PUBLIC_BASE_URL`) in `../.env`; the audio endpoint is `attachRoomAudioWebSocket` on
+  `/live/room-audio`, the page loads `/vendor/vonage-joiner.js`. Adapter: `src/adapters/vonage-video/` (own README).
+- Team page: `/dev/staff` lists the running calls; "Beitreten" joins as staff (Vonage: camera and microphone,
+  the guest's video big; test room: counted as a colleague without media) and the assistant goes listen-only
+  until the colleague leaves. The page's API answers only requests straight from localhost; through a tunnel it
+  needs `LIVE_DEV_PASSCODE` (8+ characters, asked on the page, 20 wrong tries per minute). `/dev/results` and
+  `/dev/room/staff` sit behind the same check.
 - Try it without Vonage: `LIVE_ROOM=fake npm run dev`, then `curl -X POST 'localhost:8796/dev/room/staff?present=1'`
   (and `present=0`). `dev/fake-room.ts` is the fake used by the tests.
+
+## Measured latency (real adapters, 2026-11-28, `node --env-file-if-exists=../.env dev/latency.ts photo.jpg 3`)
+
+| Stage | gemini-4-hydrogen (default) | gemini-3.5-flash-lite |
+|---|---|---|
+| Gradium STT: end of speech to final text | 0.47 s | same |
+| Brain: answer to a guest sentence | 3.3 s (once 8.6 s) | 0.96 s |
+| Brain: opening | 2.8 s | 0.97 s |
+| Box on a photo | 2.6 s | 0.87 s (same box) |
+| Gradium TTS: first audio (24 kHz / 16 kHz) | 0.33 s / 0.37 s | same |
+
+End of the guest's sentence to the first audio of the answer: about 4.2 s with the default, about 1.8 s with
+flash-lite. Switch with `GEMINI_MODEL_LIVE_BRAIN` and `GEMINI_MODEL_BOXES`.
+
+Box calls use gemini-3.5-flash-lite by default (same boxes, three times faster). The brain stays on
+gemini-4-hydrogen: on whole scenarios (`dev/compare.ts`, tap, S01, S05, S03 with drawn camera views and a
+simulated guest) flash-lite took 5 of 14 evidence stills of the wrong view (it captures before the guest has
+turned the camera) and got a fact wrong in 3 of 4 scenarios; gemini-4-hydrogen took 0 of 13 wrong and got
+everything but one size estimate right. `LOW` is the lowest thinking level gemini-4-hydrogen accepts.
+To keep the call from going silent, the session says a short "Okay, einen Moment." when the brain has not
+answered 0.8 s after the guest spoke (`LIVE_FILLER_MS`, 0 = off): the guest hears something about 1.6 s after
+the end of the sentence, the answer follows. `LIVE_VERIFY_EVIDENCE=1` asks the box model whether an evidence
+still shows what it should before keeping it; off by default because on the drawn test views it rejected half
+of the correct stills (`dev/verify-check.ts`), to be checked on real photos.
 
 ## Security and privacy
 

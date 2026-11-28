@@ -89,7 +89,8 @@ async function joinRoom(m) {
   if (roomJoining) return
   roomJoining = true
   try {
-    room = await roomJoiner().join(m, {
+    const joiner = await roomJoiner()
+    room = await joiner.join(m, {
       micTrack: mic?.track ?? null,
       micEnabled: store.get().micMode === 'open' ? store.get().micOpen : false,
       videoTrack: camera?.stream?.getVideoTracks()[0] ?? null,

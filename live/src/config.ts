@@ -13,6 +13,8 @@ export function defaultConfig(overrides: Partial<LiveConfig> = {}): LiveConfig {
     watchWindowMs: 25_000,
     captureTimeoutMs: 12_000,
     roomConnectTimeoutMs: 45_000,
+    verifyEvidence: false,
+    fillerAfterMs: 800,
     tickMs: 1_000,
     mockMsPerChar: 55,
     limits: {
@@ -51,6 +53,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env, overrides: P
   return defaultConfig({
     brain,
     voice,
+    verifyEvidence: pick(env, 'LIVE_VERIFY_EVIDENCE') === '1',
+    ...(pick(env, 'LIVE_FILLER_MS') ? { fillerAfterMs: Math.max(0, Number(pick(env, 'LIVE_FILLER_MS')) || 0) } : {}),
     gemini: geminiKey
       ? {
           apiKey: geminiKey,
@@ -59,7 +63,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env, overrides: P
           // Faster and cheaper alternative: GEMINI_MODEL_LIVE_BRAIN=gemini-3.5-flash-lite (MINIMAL thinking).
           model: pick(env, 'GEMINI_MODEL_LIVE_BRAIN') || 'gemini-4-hydrogen',
           // Bounding boxes (box_2d, 0..1000) are documented on gemini-4-hydrogen.
-          boxModel: pick(env, 'GEMINI_MODEL_BOXES') || 'gemini-4-hydrogen',
+          boxModel: pick(env, 'GEMINI_MODEL_BOXES') || 'gemini-3.5-flash-lite', // same boxes, 3x faster (dev/latency.ts, 28.11.)
           thinkingLevel: pick(env, 'GEMINI_THINKING_LEVEL') || (/^gemini-4/.test(pick(env, 'GEMINI_MODEL_LIVE_BRAIN') || 'gemini-4') ? 'LOW' : ''),
           baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
           timeoutMs: 12_000,

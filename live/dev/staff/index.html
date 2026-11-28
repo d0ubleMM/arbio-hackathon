@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team: Live-Begehungen</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/dev/staff/staff.css">
+</head>
+<body>
+  <header>
+    <h1 id="title">Live-Begehungen</h1>
+    <span id="mode" class="pill"></span>
+  </header>
+
+  <form id="pass" hidden>
+    <label for="pass-input" id="pass-label">Zugangscode</label>
+    <input id="pass-input" type="password" autocomplete="off">
+    <button id="pass-ok">OK</button>
+  </form>
+
+  <main>
+    <section id="list-box">
+      <h2 id="list-title">Laufende Gespräche</h2>
+      <ul id="rooms"></ul>
+      <p id="empty" class="muted">Gerade läuft keine Begehung.</p>
+    </section>
+
+    <section id="call" hidden>
+      <div class="call-head">
+        <h2 id="call-title"></h2>
+        <span id="call-state" class="pill"></span>
+        <button id="leave" class="danger">Verlassen</button>
+      </div>
+      <div class="stage">
+        <div id="guest-video" class="guest"><p id="no-video" class="muted">Noch kein Kamerabild vom Gast.</p></div>
+        <video id="own" class="own" muted playsinline autoplay></video>
+      </div>
+      <p id="hint" class="muted"></p>
+    </section>
+  </main>
+  <div id="subs" hidden></div>
+  <script type="module" src="/dev/staff/staff.js"></script>
+</body>
+</html>

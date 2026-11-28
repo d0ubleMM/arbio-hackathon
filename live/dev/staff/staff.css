@@ -1,0 +1,28 @@
+:root { color-scheme: dark; --bg: #0f1115; --panel: #1a1d24; --text: #eef0f4; --muted: #9aa3b2; --ok: #34c759; --warn: #ffb020; --danger: #ff453a; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 16px/1.45 -apple-system, system-ui, sans-serif; background: var(--bg); color: var(--text); }
+header { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-bottom: 1px solid #262a33; }
+h1 { font-size: 1.2rem; margin: 0; }
+h2 { font-size: 1rem; margin: 0 0 12px; }
+main { padding: 20px; display: grid; gap: 20px; max-width: 1100px; }
+.pill { background: var(--panel); border-radius: 999px; padding: 3px 10px; font-size: .85rem; }
+.pill.ok { background: rgba(52, 199, 89, .2); }
+.pill.warn { background: rgba(255, 176, 32, .2); }
+.muted { color: var(--muted); }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+li { background: var(--panel); border-radius: 12px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+li .case { font-weight: 600; }
+li .grow { flex: 1; }
+button { font: inherit; border: 0; border-radius: 10px; padding: 8px 14px; background: #3a7afe; color: #fff; cursor: pointer; }
+button.danger { background: var(--danger); }
+button:disabled { opacity: .5; cursor: default; }
+form { padding: 20px; display: flex; gap: 10px; align-items: center; }
+input { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid #333; background: #111; color: var(--text); }
+.call-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.call-head h2 { margin: 0; }
+.call-head button { margin-left: auto; }
+.stage { position: relative; background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 16 / 9; }
+.guest { position: absolute; inset: 0; display: grid; place-items: center; }
+.guest video, .guest > div { width: 100% !important; height: 100% !important; object-fit: contain; }
+.own { position: absolute; right: 12px; bottom: 12px; width: 22%; border-radius: 10px; background: #222; }

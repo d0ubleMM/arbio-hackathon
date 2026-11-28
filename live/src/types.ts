@@ -81,6 +81,11 @@ export interface Brain {
    * call on the frozen frame); they are validated the same way and ignored once the session has ended.
    */
   decide(event: BrainEvent, ctx: BrainContext, signal: AbortSignal, emit: (calls: unknown[]) => void): Promise<unknown[]>
+  /**
+   * Optional check before an evidence still is kept: is `what` visible in the picture?
+   * false = not visible (the still is dropped), null = could not check (the still is kept).
+   */
+  verifyEvidence?(jpegBase64: string, what: string, signal: AbortSignal): Promise<boolean | null>
   close?(): void
 }
 
@@ -171,6 +176,16 @@ export interface LiveConfig {
   /** How long after a visual request the brain keeps looking. */
   watchWindowMs: number
   captureTimeoutMs: number
+  /**
+   * Ask the brain whether an evidence still shows what it should before keeping it (Brain.verifyEvidence).
+   * Off by default: on drawn test pictures it rejected half of the correct stills (dev/verify-check.ts, 28.11.).
+   */
+  verifyEvidence: boolean
+  /**
+   * When the guest has spoken and the brain has not answered after this many ms, say a short "one moment"
+   * (0 = never). Gemini 4 takes 2.5 to 3.5 s per turn; this keeps the call from going silent.
+   */
+  fillerAfterMs: number
   /** Media room only: how long to wait for the room's audio bridge (the guest has to join and publish). */
   roomConnectTimeoutMs: number
   tickMs: number

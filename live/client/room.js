@@ -24,13 +24,31 @@ export const stubJoiner = {
   },
 }
 
-let current = stubJoiner
+let current = null
 
-/** The page registers the real joiner here, e.g. setRoomJoiner(vonageJoiner). */
+/** The page can register a joiner itself, e.g. setRoomJoiner(createVonageJoiner()). */
 export function setRoomJoiner(joiner) {
   current = joiner
 }
 
-export function roomJoiner() {
+/**
+ * The registered joiner; otherwise the Vonage helper if the server offers it at /vendor/vonage-joiner.js,
+ * otherwise the stub (dev with LIVE_ROOM=fake).
+ */
+export async function roomJoiner() {
+  if (current) return current
+  try {
+    const m = await import('/vendor/vonage-joiner.js')
+    const pip = document.getElementById('colleague-video')
+    current = m.createVonageJoiner({
+      onColleagueVideo: (el) => {
+        if (!pip) return
+        pip.replaceChildren(...(el ? [el] : []))
+        pip.hidden = !el
+      },
+    })
+  } catch {
+    current = stubJoiner
+  }
   return current
 }

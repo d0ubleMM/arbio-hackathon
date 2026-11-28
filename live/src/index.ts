@@ -16,6 +16,7 @@ import { createGradiumVoiceIn, createGradiumVoiceOut } from './voice/gradium.ts'
 
 export type * from './types.ts'
 export { attachLiveWebSocket, originAllowed } from './ws.ts'
+export { attachRoomAudioWebSocket } from './room-socket.ts'
 export { configFromEnv, defaultConfig } from './config.ts'
 export { LiveInspectionManager } from './service.ts'
 export { createMockBrain } from './brain/mock.ts'

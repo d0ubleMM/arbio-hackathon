@@ -120,7 +120,10 @@ export class LiveSession {
   private clip: ActiveClip | null = null
 
   private voiceIn: VoiceInSession | null = null
-  private speechQueue: string[] = []
+  private speechQueue: { text: string; filler: boolean }[] = []
+  /** Count of real sentences queued, to tell whether the brain already answered. */
+  private saysQueued = 0
+  private fillerIndex = -1
   private speaking: VoiceOutStream | null = null
   private speechLoop: Promise<void> | null = null
 
@@ -390,9 +393,7 @@ export class LiveSession {
       await this.connectRoomAudio()
     } catch (err) {
       this.log.warn('media room unavailable, using the device socket', { sessionId: this.id, error: String(err).slice(0, 200) })
-      this.roomFailed = true
-      this.roomAudio = null
-      this.send({ type: 'error', code: 'room_unavailable', message: 'Using the direct connection' })
+      this.fallBackFromRoom()
     }
     // The conversation starts once the guest can hear the assistant (room bridge up, or fallback).
     this.maybeOpen()
@@ -415,10 +416,35 @@ export class LiveSession {
     }
   }
 
+  /** The room cannot carry the call: back to the device socket, and close the room so nothing keeps running. */
+  private fallBackFromRoom(): void {
+    if (this.roomFailed) return
+    this.roomFailed = true
+    this.roomAudio = null
+    this.listenOnly = false
+    this.roomUnsub?.()
+    this.roomUnsub = null
+    const roomId = this.roomId
+    if (roomId && this.deps.room && !this.roomRecording?.active) {
+      this.roomId = null
+      this.deps.room.close(roomId).catch(() => {})
+    }
+    this.send({ type: 'error', code: 'room_unavailable', message: 'Using the direct connection' })
+    this.maybeOpen()
+  }
+
   private async connectRoomAudio(): Promise<void> {
     const room = this.deps.room!
-    const audio = await withTimeout(room.connectAudio({ roomId: this.roomId!, sampleRate: ROOM_RATE, include: 'guest' }), this.deps.config.roomConnectTimeoutMs, 'room audio did not connect')
-    if (this.ended) return audio.close()
+    const pending = room.connectAudio({ roomId: this.roomId!, sampleRate: ROOM_RATE, include: 'guest' })
+    let audio: LiveRoomAudio
+    try {
+      audio = await withTimeout(pending, this.deps.config.roomConnectTimeoutMs, 'room audio did not connect')
+    } catch (err) {
+      // If it still comes up later, nobody uses it: close it right away.
+      pending.then((late) => late.close(), () => {})
+      throw err
+    }
+    if (this.ended || this.roomFailed) return audio.close()
     this.roomAudio = audio
     audio.onAudio((pcm) => this.voiceIn?.push(pcm))
     audio.onClose(() => {
@@ -429,8 +455,7 @@ export class LiveSession {
       this.log.info('room audio closed, reconnecting', { sessionId: this.id })
       void this.connectRoomAudio().catch((err) => {
         this.log.warn('room audio reconnect failed', { sessionId: this.id, error: String(err).slice(0, 200) })
-        this.roomFailed = true
-        this.send({ type: 'error', code: 'room_unavailable', message: 'Using the direct connection' })
+        this.fallBackFromRoom()
       })
     })
   }
@@ -564,6 +589,14 @@ export class LiveSession {
         const timer = setTimeout(() => this.brainAbort?.abort(), this.deps.config.brainTimeoutMs)
         let raw: unknown[] = []
         const t0 = this.now()
+        // The guest is waiting for an answer: if the brain is slow, say a short "one moment" first.
+        const saysBefore = this.saysQueued
+        const filler =
+          this.deps.config.fillerAfterMs > 0 && (event.kind === 'utterance' || event.kind === 'choice')
+            ? setTimeout(() => {
+                if (this.saysQueued === saysBefore && !this.speaking && !this.listenOnly && !this.ended) this.sayFiller()
+              }, this.deps.config.fillerAfterMs)
+            : null
         try {
           raw = await this.deps.brain.decide(event, ctx, this.brainAbort.signal, (late) => void this.applyLate(late, frameTs))
           this.brainFailures = 0
@@ -579,6 +612,7 @@ export class LiveSession {
           }
         } finally {
           clearTimeout(timer)
+          if (filler) clearTimeout(filler)
           this.brainAbort = null
         }
         this.log.debug('brain decided', { sessionId: this.id, event: event.kind, ms: this.now() - t0, calls: raw.length })
@@ -718,17 +752,27 @@ export class LiveSession {
     }
   }
 
+  /** A short acknowledgement while the brain thinks; spoken and shown, but not part of history or transcript. */
+  private sayFiller(): void {
+    const de = !this.brief.language.startsWith('en')
+    const phrases = de ? ['Okay, einen Moment.', 'Verstehe, Moment.', 'Alles klar, kurz.'] : ['Okay, one moment.', 'Got it, one moment.', 'Alright, just a second.']
+    this.fillerIndex = (this.fillerIndex + 1) % phrases.length
+    this.speechQueue.push({ text: phrases[this.fillerIndex]!, filler: true })
+    if (!this.speechLoop) this.speechLoop = this.runSpeech().finally(() => (this.speechLoop = null))
+  }
+
   private queueSay(text: string): void {
-    this.speechQueue.push(text)
+    this.saysQueued++
+    this.speechQueue.push({ text, filler: false })
     this.history.push({ role: 'assistant', text })
     if (!this.speechLoop) this.speechLoop = this.runSpeech().finally(() => (this.speechLoop = null))
   }
 
   private async runSpeech(): Promise<void> {
     while (this.speechQueue.length && !this.ended) {
-      const text = this.speechQueue.shift()!
+      const { text, filler } = this.speechQueue.shift()!
       this.send({ type: 'caption', speaker: 'assistant', text, final: true })
-      this.transcript.push({ speaker: 'assistant', text, at: iso(this.now()) })
+      if (!filler) this.transcript.push({ speaker: 'assistant', text, at: iso(this.now()) })
       const room = this.roomAudio
       if (!this.socket && !room) continue
       let stream: VoiceOutStream
@@ -870,6 +914,22 @@ export class LiveSession {
       this.setRecording(this.recordingActive())
       this.enqueue({ kind: 'captured', what: 'still', label: p.label, evidenceId: p.evidenceId, ok: false, reason: 'invalid image' })
       return
+    }
+    // Keep an evidence still only if it shows what it claims to show (any brain can mislabel a picture).
+    const wanted = p.evidenceId ? this.brief.wantedEvidence.find((e) => e.id === p.evidenceId) : undefined
+    if (wanted && this.deps.config.verifyEvidence && this.deps.brain.verifyEvidence) {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), 8_000)
+      const visible = await this.deps.brain.verifyEvidence(m.jpegBase64, wanted.description, ctrl.signal).catch(() => null)
+      clearTimeout(timer)
+      if (this.ended) return
+      if (visible === false) {
+        this.log.info('evidence still rejected: not visible', { sessionId: this.id, evidenceId: p.evidenceId })
+        this.history.push({ role: 'event', text: `Still for ${p.evidenceId} not kept: "${wanted.description}" is not visible in the picture.` })
+        this.setRecording(this.recordingActive())
+        this.enqueue({ kind: 'captured', what: 'still', label: p.label, evidenceId: p.evidenceId, ok: false, reason: `not visible in the picture: ${wanted.description}` })
+        return
+      }
     }
     try {
       const { mediaRef } = await this.deps.sink.storeMedia({ caseRef: this.brief.caseRef, bytes: new Uint8Array(bytes), mime: 'image/jpeg', kind: 'photo' })
