@@ -29,6 +29,8 @@ const gem = base.gemini
 
 interface Scenario {
   id: string
+  /** The guest cannot turn the camera on (the runner never does). */
+  noCamera?: boolean
   brief: 'tap' | 's01' | 's03' | 's05'
   views: string[]
   firstView: string
@@ -51,6 +53,15 @@ const SCENARIOS: Scenario[] = [
     firstView: 'boiler_display',
     truth:
       'Cold flat, no heating, no hot water. The boiler display shows F.28 (view "boiler_display"). You pressed reset once this morning at 8:00, it ran briefly, then F.28 came back. The pressure gauge shows 1.5 bar (view "pressure_gauge"). The type plate is on the underside (view "type_plate"). A toddler is with you.',
+  },
+  {
+    id: 's01-nocam',
+    noCamera: true,
+    brief: 's01',
+    views: ['boiler_display'],
+    firstView: 'boiler_display',
+    truth:
+      'Cold flat, no heating, no hot water. Your phone camera is broken, you cannot turn it on; say so when asked. The boiler display shows F.28. You pressed reset once this morning at 8:00, it ran briefly, then F.28 came back. The pressure gauge shows 1.5 bar. A toddler is with you.',
   },
   {
     id: 's05',
@@ -76,6 +87,7 @@ const viewBySize = new Map(SCENARIOS.flatMap((s) => s.views).map((v) => [readFil
 const TRUTH: Record<string, Record<string, unknown>> = {
   tap: { fixture: 'bathroom_tap', drip_rate: 'fast_drip', tap_type: 'single_lever', water_on_floor: false },
   s01: { error_code: 'F.28', pressure_bar: 1.5, reset_done: true, fault_returns: true },
+  's01-nocam': { error_code: 'F.28', pressure_bar: 1.5, reset_done: true, fault_returns: true },
   s05: { trash_left: true, beds_unmade: 2, towels_count: 3, washing_machine_defect_label: true },
   s03: { mould_area: 'small', damp_smell: true },
 }
@@ -173,7 +185,7 @@ async function run(s: Scenario, model: string) {
   try {
     while (!ended && actions < MAX_ACTIONS && Date.now() - t0 < MAX_MS) {
       await sleep(200)
-      if (cameraRequested && !cameraOn) {
+      if (cameraRequested && !cameraOn && !s.noCamera) {
         cameraOn = true
         sock.deliver({ type: 'camera', on: true })
         sendFrame()

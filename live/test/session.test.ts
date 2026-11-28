@@ -230,14 +230,14 @@ test('a slow brain gets a short "one moment" first; it stays out of the transcri
   sock.deliver(hello(sessionToken, true))
   await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
   sock.deliver({ type: 'text', text: 'Der Wasserhahn im Bad tropft.' })
-  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Moment|kurz/.test(m.text), 1000)
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Moment|Augenblick/.test(m.text), 1000)
   await sock.waitFor('state', (m) => m.state.cameraRequested, 2000)
   const captions = sock.json().filter((m) => m.type === 'caption' && m.speaker === 'assistant').map((m) => (m as { text: string }).text)
-  const fillerAt = captions.findIndex((x) => /Moment|kurz/.test(x))
+  const fillerAt = captions.findIndex((x) => /Moment|Augenblick/.test(x))
   assert.ok(fillerAt > 0 && fillerAt < captions.length - 1, 'filler between the question and the answer')
   await manager.end(sessionId, 'guest_ended')
   const r = await sink.done
-  assert.ok(!r.transcript.some((x) => /Moment\.|kurz\./.test(x.text)), 'not in the transcript')
+  assert.ok(!r.transcript.some((x) => /Moment\.|Augenblick\./.test(x.text)), 'not in the transcript')
 })
 
 test('hand pointing and circling pass the exact pointed frame to the brain and highlight it', async (t) => {

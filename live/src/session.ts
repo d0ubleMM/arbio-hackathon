@@ -842,7 +842,7 @@ export class LiveSession {
   /** A short acknowledgement while the brain thinks; spoken and shown, but not part of history or transcript. */
   private sayFiller(): void {
     const de = !this.brief.language.startsWith('en')
-    const phrases = de ? ['Okay, einen Moment.', 'Verstehe, Moment.', 'Alles klar, kurz.'] : ['Okay, one moment.', 'Got it, one moment.', 'Alright, just a second.']
+    const phrases = de ? ['Okay, einen Moment.', 'Verstehe, Moment.', 'Gut, einen Augenblick.'] : ['Okay, one moment.', 'Got it, one moment.', 'Alright, just a second.']
     this.fillerIndex = (this.fillerIndex + 1) % phrases.length
     this.speechQueue.push({ text: phrases[this.fillerIndex]!, filler: true })
     if (!this.speechLoop) this.speechLoop = this.runSpeech().finally(() => (this.speechLoop = null))
