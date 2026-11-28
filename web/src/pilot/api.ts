@@ -79,6 +79,7 @@ export interface Desk {
   reservations: { id: string; unitLabel: string; buildingLabel: string }[]
   cases: {
     mainCaseId?: string
+    claimable?: boolean
     id: string
     headline: string
     unitLabel: string

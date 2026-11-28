@@ -401,6 +401,13 @@ export function createPilotApp(config: PilotConfig) {
   })
   function deskRow(c: CaseState) {
     const mainCaseId = mainCaseFor(c)
+    const ledger = store.engine.eventsOfCase(c.id)
+    const call = callLifecycle(ledger)
+    const review = !call.callId && latestReview(ledger)
+    const owned = call.callId && call.owner ? { id: call.callId, owner: call.owner } :
+      review && review.status === 'review' ? { id: review.callId, owner: review.staffId } : undefined
+    const claimable = !mainCaseId && owned && (!store.tokens.hasActiveStaffSession(owned.owner) ||
+      !store.callPresence.present(c.id, owned.id, owned.owner))
     return {
       id: c.id,
       mainCaseId,
@@ -408,7 +415,8 @@ export function createPilotApp(config: PilotConfig) {
       headline: shortHeadline(c),
       unitLabel: directory.getUnit(c.unitId)?.label ?? '',
       language: c.language,
-      phase: callLifecycle(store.engine.eventsOfCase(c.id)).phase,
+      phase: call.phase,
+      claimable: claimable || undefined,
       status: c.status,
     }
   }

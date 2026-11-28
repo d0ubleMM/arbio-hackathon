@@ -81,16 +81,25 @@ it('allows explicit takeover after an abandoned call while heartbeats protect th
   const staff = '/api/pilot/cases/'+opened.caseId+'/call'
   const {callId} = await (await post(guest+'/turn',{key:randomUUID(),text:'I want to speak to a human.'})).json() as {callId:string}
   expect((await post(staff+'/join',{callId},one)).status).toBe(200)
+  async function claimable() {
+    const desk = await (await app.request(local+'/api/pilot/desk',{headers:{cookie:two}})).json() as {cases:{id:string;claimable?:boolean}[]}
+    return Boolean(desk.cases.find(item=>item.id===opened.caseId)?.claimable)
+  }
+  expect(await claimable()).toBe(false)
   advance(150000)
   expect((await app.request(local+staff,{headers:{cookie:one}})).status).toBe(200)
   advance(60000)
   expect((await post(staff+'/join',{callId},two)).status).toBe(409)
   advance(121000)
+  expect(await claimable()).toBe(true)
   expect((await post(staff+'/join',{callId},two)).status).toBe(200)
+  expect(await claimable()).toBe(false)
   expect((await post(staff+'/return',{callId},one)).status).toBe(409)
   expect((await post(staff+'/return',{callId},two)).status).toBe(200)
   advance(181000)
+  expect(await claimable()).toBe(true)
   expect((await post(staff+'/join',{callId},one)).status).toBe(200)
+  expect(await claimable()).toBe(false)
 })
 
 it('limits each directly connected or attested client independently and scopes Secure to the login transport', async () => {

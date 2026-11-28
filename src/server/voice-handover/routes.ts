@@ -19,7 +19,7 @@ import { recordGroups } from './desk-records'
 
 type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
   engine: Pick<HttpDeps['engine'], 'world' | 'submit' | 'eventsOfCase'>
-  tokens: Pick<HttpDeps['tokens'], 'verifyStaffSession' | 'verifyGuestToken'>
+  tokens: Pick<HttpDeps['tokens'], 'verifyGuestToken' | 'verifyStaffSession' | 'hasActiveStaffSession'>
   directory: Pick<HttpDeps['directory'], 'nextCheckIn' | 'getUnit' | 'getReservation'>
 }
 interface Options {
@@ -44,11 +44,16 @@ type Auth = { caseId: CaseId; participant: string; staffId?: StaffId }
 
 export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, options: Options = {}) {
   const app = new Hono()
+  const hasActiveStaffSession = options.hasActiveStaffSession ?? deps.tokens.hasActiveStaffSession
+  function authenticatedOwner(ctx: Context) {
+    const session = deps.tokens.verifyStaffSession(getCookie(ctx, options.staffCookie ?? 'arbio_staff') ?? '')
+    return session?.sessionRef ? asId<StaffId>(session.sessionRef) : session?.staffId
+  }
   const calls = createVoiceHandover({
     ...deps, redactor, ticketActor: options.ticketActor, callPresence: options.callPresence,
-    hasActiveStaffSession: options.hasActiveStaffSession, submitStaffCall: options.submitStaffCall,
+    hasActiveStaffSession, submitStaffCall: options.submitStaffCall,
   })
-  const rooms = createCallRooms()
+  const rooms = createCallRooms({ staffRelayOnly: options.ice?.urls.some(url => /^turns?:/i.test(url)) })
   function responseView(auth: Auth, role: 'guest' | 'staff') {
     const v = calls.view(auth.caseId, role, auth.staffId)
     if ('proposal' in v && v.proposal) return { ...v, proposal: { ...v.proposal, speechAvailable: Boolean(options.speech && options.logger) } }
@@ -82,11 +87,11 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       if (req.header('sec-fetch-site') === 'cross-site' || (origin && origin !== (options.origin ?? new URL(req.url).origin))) return ctx.body(null, 403)
       const caseId = asId<CaseId>(req.param('caseId')!)
       if (role === 'staff') {
-        const session = deps.tokens.verifyStaffSession(getCookie(ctx, options.staffCookie ?? 'arbio_staff') ?? '')
-        if (!session) return ctx.body(null, 401)
+        const staffId = authenticatedOwner(ctx)
+        if (!staffId) return ctx.body(null, 401)
         if (req.method !== 'GET' && req.header('x-requested-with') !== 'backoffice') return ctx.body(null, 403)
         if (!deps.engine.world().cases[caseId]) return ctx.body(null, 404)
-        ctx.set('callAuth', { caseId, participant: session.staffId, staffId: session.staffId })
+        ctx.set('callAuth', { caseId, participant: staffId, staffId })
       } else {
         const access = deps.tokens.verifyGuestToken(req.param('token')!)
         if (!access) return ctx.body(null, 401)
@@ -110,10 +115,14 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const auth = ctx.get('callAuth')
       const callId = ctx.req.header('x-call-id')
       const signal = await json(ctx, 64 * 1024)
-      if (role === 'staff' && deps.tokens.verifyStaffSession(getCookie(ctx, options.staffCookie ?? 'arbio_staff') ?? '')?.staffId !== auth.staffId)
+      if (role === 'staff' && authenticatedOwner(ctx) !== auth.staffId)
         return ctx.body(null, 401)
       const state = current(auth)
       if (!callId || state.callId !== callId || (role === 'staff' && state.owner !== auth.staffId)) return ctx.body(null, 409)
+      if (role === 'guest' && state.owner && (hasActiveStaffSession?.(state.owner) === false ||
+          options.callPresence?.present(auth.caseId, callId, state.owner) === false)) {
+        rooms.releaseStaff(auth.caseId, callId, state.owner)
+      }
       const result = rooms.exchange({ caseId: auth.caseId, callId, role, participantId: auth.participant }, signal)
       return ctx.json(result.body, result.status as 200 | 400 | 403 | 404 | 409 | 410 | 413 | 503)
     })

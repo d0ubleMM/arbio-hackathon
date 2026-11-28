@@ -162,7 +162,7 @@ export function StaffWorkspace({
 }) {
   const desk = usePoll<Desk>('/api/pilot/desk')
   if (desk.error instanceof HttpError && desk.error.status === 401) return <Login t={t} signedIn={login} />
-  const calls = desk.data?.ownershipUnavailable ? [] : desk.data?.cases.filter((c) => !c.mainCaseId && c.phase === 'waiting' && c.id !== id) ?? []
+  const calls = desk.data?.ownershipUnavailable ? [] : desk.data?.cases.filter((c) => !c.mainCaseId && (c.phase === 'waiting' || c.claimable) && c.id !== id) ?? []
   const inCall = desk.data?.cases.some((c) => c.id === id && c.phase === 'staff')
   return (
     <>
@@ -172,7 +172,10 @@ export function StaffWorkspace({
             {calls.map((c) => (
               <li key={c.id}>
                 <span>
-                  <strong>{t('Eingehender Gästeanruf', 'Incoming guest call')}</strong>
+                  <strong>{c.claimable
+                    ? c.phase === 'staff' ? t('Anruf braucht eine neue Ansprechperson', 'Call needs a new operator') :
+                      t('Gesprächsnachbereitung übernehmen', 'Call review needs an operator')
+                    : t('Eingehender Gästeanruf', 'Incoming guest call')}</strong>
                   <small>{c.unitLabel} · {c.headline}</small>
                 </span>
                 <a
@@ -222,7 +225,7 @@ function DeskInbox({
   const needle = term.trim().toLocaleLowerCase(language)
   const teamCases =
     data?.cases.filter(
-      (c) => ['waiting', 'staff'].includes(c.phase) || ['waiting_staff', 'handed_over'].includes(c.status),
+      (c) => c.claimable || ['waiting', 'staff'].includes(c.phase) || ['waiting_staff', 'handed_over'].includes(c.status),
     ) ?? []
   const cases = (tab === 'team' ? teamCases : (data?.cases ?? [])).filter((c) =>
     [c.headline, c.unitLabel, word(c.status, t), word(c.phase, t)].some((x) =>

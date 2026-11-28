@@ -48,8 +48,33 @@ interface Room {
   ended: boolean
 }
 
+/** Older browsers may also include candidates in the answer SDP. Only share TURN relay addresses. */
+function relayCandidate(candidate: string) {
+  const parts = candidate.trim().split(/\s+/)
+  if (parts[6] !== 'typ' || parts[7] !== 'relay') return
+  return candidate.replace(/\s+raddr\s+\S+|\s+rport\s+\d+/gi, '')
+}
+
+function staffRelaySignal(input: CallSignal): CallSignal | undefined {
+  if (input.type === 'ice') {
+    const candidate = relayCandidate(input.candidate.candidate)
+    return candidate ? { ...input, candidate: { ...input.candidate, candidate } } : undefined
+  }
+  const lines = input.sdp.split(/\r?\n/).flatMap(line => {
+    if (line.startsWith('a=candidate:')) {
+      const candidate = relayCandidate(line.slice(2))
+      return candidate ? ['a=' + candidate] : []
+    }
+    if (line.startsWith('a=remote-candidates:')) return []
+    // ICE selects the actual relay address. The fallback SDP addresses need not identify the device.
+    if (/^(?:c=|o=)/.test(line)) return [line.replace(/IN IP4 \S+$/, 'IN IP4 0.0.0.0').replace(/IN IP6 \S+$/, 'IN IP6 ::')]
+    return [line]
+  })
+  return { ...input, sdp: lines.join('\r\n') }
+}
+
 /** Only ephemeral signaling data. Neither SDP/ICE nor raw audio enters case events or logs. */
-export function createCallRooms(options: { now?: () => number; ttlMs?: number; maxRooms?: number; leaseMs?: number } = {}) {
+export function createCallRooms(options: { staffRelayOnly?: boolean; now?: () => number; ttlMs?: number; maxRooms?: number; leaseMs?: number } = {}) {
   const now = options.now ?? Date.now
   const ttlMs = options.ttlMs ?? 120_000
   const maxRooms = options.maxRooms ?? 512
@@ -135,7 +160,8 @@ export function createCallRooms(options: { now?: () => number; ttlMs?: number; m
       }
       if (room.signals.length + fresh.length > 96) return error(429, 'signal_limit')
       for (const write of fresh) {
-        room.signals.push({ sender: peer.role, signal: write.signal })
+        const signal = peer.role === 'staff' && options.staffRelayOnly ? staffRelaySignal(write.signal) : write.signal
+        if (signal) room.signals.push({ sender: peer.role, signal })
         slot.written = write.id
       }
       const inbound = room.signals.slice(msg.cursor).filter(entry => entry.sender !== peer.role)
