@@ -1,3 +1,4 @@
+import { compensationRequest } from '../../core/compensation-request'
 import type { CaseState } from '../../core/contracts/state'
 import type { RedactedText } from '../../core/contracts/security'
 import { bookingConflict, lookupRecords, type DeskDirectory, type DeskRecord, type RecordGroup } from './desk-records'
@@ -130,7 +131,7 @@ export function deskIntent(text: string): DeskIntent | undefined {
     .replace(/\b(?:dishwasher|washer|washing machine|dryer|oven|fridge)(?:'s)? door\b/gi, '')
     .replace(/\bdoor (?:of|on) (?:my |the |our )?(?:dishwasher|washer|washing machine|dryer|oven|fridge)\b/gi, '')
     .replace(/\b(?:waschmaschinen|spülmaschinen|backofen|kühlschrank)tür\b/gi, '')
-  return (Object.keys(rules) as (keyof typeof rules)[]).find(id => rules[id].match.test(id === 'lock' ? entrance : normalized))
+  return (Object.keys(rules) as (keyof typeof rules)[]).find(id => id === 'refund' ? compensationRequest(text) === true : rules[id].match.test(id === 'lock' ? entrance : normalized))
 }
 
 export function guestGuidance(intent: DeskIntent, c: CaseState, directory: DeskDirectory,

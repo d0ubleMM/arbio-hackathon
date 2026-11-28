@@ -149,7 +149,7 @@ export interface EngineDeps {
   }
   sinks: {
     analytics: EventSink
-    tickets: TicketSystem
+    tickets?: TicketSystem
   }
   security: {
     redactor: Redactor

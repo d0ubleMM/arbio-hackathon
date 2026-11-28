@@ -3,7 +3,7 @@ import { asId } from '@core/contracts'
 import type { MessageId } from '@core/contracts'
 import { visibilityApi } from './index'
 import { S01_TICKET_CHANGE_REASON, S01_TICKET_TITLE, s01Until } from './s01-story'
-import { AGENT, LENA, S01, S02, TOMAS, Story, fixedClock, viewDeps } from './test-support'
+import { AGENT, LENA, S01, S02, TOMAS, Story, fixedClock, guestActor, viewDeps } from './test-support'
 
 /**
  * S01 with everything internal piled on: a back-office question about the weekend surcharge, a compensation
@@ -38,6 +38,7 @@ function richStory(): { story: Story; caseId: ReturnType<typeof s01Until>['ids']
     amount: { amountMinor: 18000, currency: 'EUR' },
     scopeHint: { level: 'unit', unitId: S01.unitId, buildingId: S01.buildingId },
   }, AGENT)
+  story.add('2026-11-28T09:20:50.000Z', { type: 'guest.message_received', caseId, messageId: story.ids.next('message'), text: 'I want a refund for last night.', via: 'chat', mediaIds: [] }, guestActor(S01))
   story.add('2026-11-28T09:21:00.000Z', {
     type: 'compensation.proposed',
     caseId,

@@ -61,6 +61,7 @@ function openCase(log: Log, caseId: CaseId, category: string): void {
     T0,
     { type: 'case.opened', caseId, reservationId: RESERVATION_ID, unitId: UNIT, buildingId: BUILDING, channel: 'web', language: 'de', source: 'guest' },
     { type: 'case.classified', caseId, playbookId: category, category, confidence: 0.9, model: { provider: 'mock', model: 'mock' } },
+    { type: 'guest.message_received', caseId, messageId: asId('message_' + caseId), via: 'chat', text: 'Ich möchte eine Erstattung.', mediaIds: [] },
   )
 }
 

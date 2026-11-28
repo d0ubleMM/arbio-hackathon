@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import type { GuestCaseView } from '@core/contracts'
 import { api, urls } from '../api/client'
 import { scopeOf, type Scope } from '../api/scope'
@@ -73,6 +73,8 @@ function usePlace(token: string, demo: string | null): string | undefined {
 function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCaseData; lang: Lang }) {
   const { t } = useI18n()
   const now = useNow()
+  const [params, setParams] = useSearchParams()
+  const askedForVideo = params.get('live') === '1'
   const [capture, setCapture] = useState<{ mode: CaptureMode; maxVideoSeconds: number } | null>(null)
   const { view, actions } = data
   const maxVideoSeconds = view?.pendingAsk?.kind === 'media' ? view.pendingAsk.maxVideoSeconds : DEFAULT_VIDEO_SECONDS
@@ -98,6 +100,24 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
   }
 
   const startLive = () => void actions.startLive(lang)
+
+  if (askedForVideo && view.canStartLiveSession && !view.resolved) {
+    return (
+      <main className="guest guest--case">
+        <section className="case-card live-invite" aria-labelledby="live-invite-heading">
+          <h1 id="live-invite-heading">{lang === 'de' ? 'Das Problem live zeigen' : 'Show us the problem live'}</h1>
+          <p>{lang === 'de' ? 'Der Sprachassistent kann sehen, was du zeigst, und direkt antworten. Im nächsten Schritt entscheidest du über Kamera und Aufnahme.' : 'The voice assistant can see what you show and respond. On the next screen, you choose whether to turn on the camera and allow recording.'}</p>
+          <button className="btn btn--live" type="button" onClick={startLive} disabled={data.liveState === 'starting'}>
+            {data.liveState === 'starting' ? t('guest.liveStarting') : lang === 'de' ? 'Zum Videoanruf' : 'Continue to video call'}
+          </button>
+          {data.liveState === 'unavailable' && <p role="status">{t('guest.liveUnavailable')}</p>}
+          <button className="link-button" type="button" onClick={() => { const next = new URLSearchParams(params); next.delete('live'); setParams(next, { replace: true }) }}>
+            {lang === 'de' ? 'Im Chat bleiben' : 'Stay in chat'}
+          </button>
+        </section>
+      </main>
+    )
+  }
 
   const uploadWithMessage = async (result: CaptureResult): Promise<string | null> => {
     const problem = await actions.upload(result)

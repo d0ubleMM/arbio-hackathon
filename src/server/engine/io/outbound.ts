@@ -19,6 +19,7 @@ import type {
   VerificationRequested,
   WorldState,
 } from '@core/contracts'
+import { guestOwnsCase } from '@core/guest-access'
 import { confirmedEntry } from '@core/decision/reactions/plan'
 import { attempt, EFFECTS_ACTOR, errorKind, newEvent, type IoContext } from './context'
 import { operatingLanguageOf } from './lookup'
@@ -37,6 +38,7 @@ const GUEST_SECRETS: Record<'access_code' | 'wifi', readonly SecretName[]> = {
 }
 
 type FailureReason =
+  | 'guest_changed'
   | 'no_address'
   | 'no_guest_phone'
   | 'unknown_ticket'
@@ -296,7 +298,10 @@ async function textToGuest(ctx: IoContext, event: EventEnvelope<OutboundRequeste
 export async function performOutbound(ctx: IoContext, event: EventEnvelope<OutboundRequested>, world: WorldState): Promise<NewEvent[]> {
   const effect = world.effects[event.payload.effectId]
   if (effect !== undefined && effect.status === 'delivered') return []
-  const { to, content, channel } = event.payload
+  const { to, content, channel, relatesTo } = event.payload
+  if (to.kind === 'guest' && relatesTo.caseId && !guestOwnsCase(world.cases[relatesTo.caseId],ctx.deps.directory.getReservation(to.reservationId))) {
+    return [failed(event,'guest_changed',false)]
+  }
   const onPage = ctx.deps.channels.contractor.channel === 'web'
   if (to.kind === 'contractor' && onPage) {
     if (!ctx.deps.directory.getContractor(to.contractorId)) return [failed(event, 'no_address', false)]
@@ -334,7 +339,7 @@ export async function performVerification(ctx: IoContext, event: EventEnvelope<V
   const phone = caseState && deps.verificationRecipient
     ? deps.verificationRecipient(caseState.reservationId)
     : guest?.phone
-  if (!phone || !guest || !caseState) return fail()
+  if (!phone || !guest || !caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId))) return fail()
   const entry = purpose === 'entry_consent' ? confirmedEntry(caseState, ctx.now()) : undefined
   if (purpose === 'entry_consent' && (!entry || entry.confirmationId !== event.causedBy)) return fail()
   // A code by e-mail would need the guest's address; the port only takes a phone number, so it goes by SMS.

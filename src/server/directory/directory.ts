@@ -414,6 +414,8 @@ function applyToLive(live: Live, event: EventEnvelope): void {
  */
 export function createDirectory(reference: SeedReference | ReferenceSnapshot): LiveDirectory {
   const base = normalize(reference)
+  const originalReservations = byId<ReservationId, Reservation>(base.reservations)
+  const datedSnapshot = isSnapshot(reference)
   const buildings = byId<BuildingId, Building>(base.buildings)
   const units = byId<UnitId, Unit>(base.units)
   const contractors = byId<ContractorId, Contractor>(base.contractors)
@@ -512,7 +514,7 @@ export function createDirectory(reference: SeedReference | ReferenceSnapshot): L
       return chain === undefined ? [] : articlesFor(articles, chain)
     },
 
-    conversationHistory: (reservationId) => [...(base.history[reservationId] ?? [])],
+    conversationHistory: (id) => originalReservations.get(id)?.guestId === live.reservations.get(id)?.guestId ? [...(base.history[id] ?? [])] : [],
 
     listJobs(filter: { unitId?: UnitId; reservationId?: ReservationId; status?: PlannedJob['status'] }): PlannedJob[] {
       return [...live.jobs.values()]
@@ -541,6 +543,7 @@ export function createDirectory(reference: SeedReference | ReferenceSnapshot): L
     getLockDevice: (id) => live.devices.get(id),
 
     snapshotAt: () => base.snapshotAt,
+    snapshotGuestAt: (id, at) => datedSnapshot && Date.parse(base.snapshotAt) <= Date.parse(at) ? originalReservations.get(id)?.guestId : undefined,
 
     applyEvent(event: EventEnvelope): void {
       applyToLive(live, event)

@@ -1,3 +1,4 @@
+import type { VisitArrival } from './arrival'
 import type {
   BuildingId,
   CaseId,
@@ -164,6 +165,8 @@ export type QuestionSubject =
 // ---------------------------------------------------------------------------------------------------
 
 export interface CaseOpened {
+  /** Bound at opening. Older logs are reconstructed from time-ordered reservation evidence. */
+  guestId?: GuestId | null
   type: 'case.opened'
   caseId: CaseId
   reservationId: ReservationId
@@ -178,6 +181,7 @@ export interface CaseOpened {
 }
 
 export interface GuestMessageReceived {
+  arrivalReply?: TicketId
   type: 'guest.message_received'
   caseId: CaseId
   messageId: MessageId
@@ -204,6 +208,7 @@ export interface FindingConfirmed {
 export interface GuestMediaReceived {
   type: 'guest.media_received'
   caseId: CaseId
+  sourceMessageId?: MessageId
   mediaId: MediaId
   kind: MediaKind
   origin: MediaOrigin
@@ -276,13 +281,14 @@ export interface DecisionRecorded {
 }
 
 export interface AgentMessageSent {
+  arrivalNotice?: { ticketId: TicketId; revision: string; kind: 'plan' | 'info' | 'reply' | 'overdue' }
   type: 'agent.message_sent'
   caseId: CaseId
   messageId: MessageId
   kind: AgentMessageKind
   /** Guest-facing text in the guest's language. Never contains secrets or internal reasons. */
   text: string
-  relatesTo?: { factKey?: string; stepId?: string; ticketId?: TicketId; planId?: PlanId; mediaPurpose?: MediaPurpose }
+  relatesTo?: { factKey?: string; stepId?: string; ticketId?: TicketId; planId?: PlanId; mediaPurpose?: MediaPurpose; compensationRuleId?:string }
 }
 
 export interface SelfHelpAttempted {
@@ -466,10 +472,16 @@ export interface TicketCreated {
   dedupeKey: string
 }
 
+export interface DeskRequest { id: string; signature: string }
+
 export interface TicketUpdated {
+  deskRequest?: DeskRequest
   type: 'ticket.updated'
   ticketId: TicketId
   changes: {
+    arrival?: VisitArrival
+    team?: Team
+    deskProgress?: 'working' | 'blocked' | 'queued'
     priority?: TicketPriority
     dueBy?: IsoTime | null
     title?: string
@@ -511,6 +523,7 @@ export interface TicketDispatchFailed {
 }
 
 export interface TicketAccepted {
+  includesArrival?: boolean
   type: 'ticket.accepted'
   ticketId: TicketId
   contractorId: ContractorId
@@ -565,6 +578,7 @@ export interface TicketMerged {
 }
 
 export interface TicketClosed {
+  handledContacts?: { caseId: CaseId; count: number }[]
   type: 'ticket.closed'
   ticketId: TicketId
   reason: 'guest_confirmed' | 'merged' | 'superseded' | 'cancelled' | 'staff_closed' | 'no_longer_needed'

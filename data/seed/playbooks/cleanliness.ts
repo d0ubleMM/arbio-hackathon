@@ -3,7 +3,7 @@ import {
   acceptsMoveFact,
   allOf,
   anyOf,
-  cancelWithFullRefund,
+  unavailableStayWork,
   carryOutMove,
   fact,
   holdReplacementFlat,
@@ -23,8 +23,8 @@ import {
  * Apologise and ask for photos or a short video; they are compared with the cleaning reference pictures and
  * only count within a window after check-in. The cleaning partner decides which of three cases it is:
  * a quick clean (the guest gets a time when the flat is ready, can leave the luggage and gets a café tip),
- * a move (closest flat, same building first; a refused move means cancellation with a full refund), or
- * neither (cancellation with a full refund, and the case goes to Guest Experience). Never ask a guest to
+ * a move (closest flat, same building first), or
+ * neither. Guest Experience takes over an unavailable stay and reviews a refund if the guest requests it. Never ask a guest to
  * wait without saying until when.
  */
 
@@ -219,7 +219,7 @@ export const cleanlinessPlaybook: Playbook = {
       reason: { en: 'flat not clean and no quick clean possible', de: 'Wohnung nicht sauber und keine schnelle Nachreinigung möglich' },
     }),
     carryOutMove({ id: 'move_to_clean_flat', when: allOf(is(OUTCOME, 'move_possible'), is(ACCEPTS_MOVE, true)) }),
-    cancelWithFullRefund({
+    ...unavailableStayWork({
       id: 'cancel_not_clean',
       when: noFixNoMove,
       reason: { en: 'Flat not clean, no quick clean, and no move possible or the move was declined', de: 'Wohnung nicht sauber, keine Nachreinigung, und kein Umzug möglich oder Umzug abgelehnt' },
@@ -289,7 +289,7 @@ export const cleanlinessPlaybook: Playbook = {
       when: noFixNoMove,
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 100, nightsFact: fact('stay.nights_remaining') },
-      offer: 'proactive',
+      offer: 'on_request',
     },
   ],
 

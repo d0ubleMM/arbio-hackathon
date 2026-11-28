@@ -60,6 +60,11 @@ test('client messages are schema-checked', () => {
   const schema = clientMessageSchema(defaultConfig().limits)
   assert.equal(parseClientMessage({ type: 'hello', sessionToken: 'x'.repeat(40), consent: { recording: true }, capabilities: { camera: true, microphone: true } }, schema).ok, true)
   assert.equal(parseClientMessage({ type: 'frame', ts: 1, width: 640, height: 480, jpegBase64: 'not base64!' }, schema).ok, false)
+  const frame = { type:'frame', ts:1, width:640, height:480, jpegBase64:'AAAA' }
+  const box = {x:.7,y:.3,w:.1,h:.1}
+  assert.equal(parseClientMessage({...frame, detail:{box,jpegBase64:'AAAA'}}, schema).ok, true)
+  assert.equal(parseClientMessage({...frame, detail:{box:{...box,x:1},jpegBase64:'AAAA'}}, schema).ok, false)
+  assert.equal(parseClientMessage({...frame, detail:{box,jpegBase64:'A'.repeat(70_000)}}, schema).ok, false)
   assert.equal(parseClientMessage({ type: 'text', text: 'x'.repeat(600) }, schema).ok, false)
   assert.equal(parseClientMessage({ type: 'set_tools', tools: [] }, schema).ok, false)
   assert.equal(parseClientMessage({ type: 'end', extra: 1 }, schema).ok, false)

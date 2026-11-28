@@ -18,7 +18,7 @@ import { localFrameScreen } from '../src/server/pilot/realtime-privacy'
 import { openRealtimeProvider } from '../src/server/pilot/realtime-provider'
 import { createRealtimeTranscriber } from '../src/server/pilot/realtime-transcribe'
 import { openPilotStore } from '../src/server/pilot/store'
-import { createHttpPilotTicketConnector } from '../src/server/pilot/ticket-bridge'
+import { createHttpPilotTicketConnector, readTicketIntegration } from '../src/server/pilot/ticket-connector'
 
 const env = process.env
 const port = Number(env.PILOT_PORT || 8801)
@@ -45,17 +45,12 @@ const apiKey = env.GEMINI_API_KEY?.trim()
 const realtimeKey = env.PILOT_REALTIME_GEMINI_API_KEY?.trim() || apiKey
 const whisperModel = env.LOCAL_WHISPER_MODEL?.trim()
 const speechKey = env.GRADIUM_API_KEY?.trim()
-const externalVars = [env.PILOT_TICKET_URL, env.PILOT_TICKET_TOKEN, env.PILOT_TICKET_WEBHOOK_TOKEN]
-if (externalVars.some(Boolean) && !externalVars.every(Boolean))
-  throw new Error('External job connector requires URL, token and independent webhook token')
-if (externalVars[1] && (externalVars[1] === externalVars[2] || externalVars[2]!.length < 24))
-  throw new Error('Use a separate webhook token of at least 24 characters')
-const external = externalVars.every(Boolean)
-  ? {
-      connector: createHttpPilotTicketConnector({ endpoint: externalVars[0]!, token: externalVars[1]! }),
-      webhookToken: externalVars[2]!,
-    }
-  : undefined
+const partner = readTicketIntegration(env)
+const external = partner && {
+  connector: createHttpPilotTicketConnector(partner),
+  webhookToken: partner.webhookToken,
+}
+const simulateJobs = env.PILOT_SIMULATED_JOBS === '1'
 const delaySeconds = Number(env.PILOT_SIMULATED_DELAY_SECONDS || 1200)
 if (!Number.isFinite(delaySeconds) || delaySeconds < 1 || delaySeconds > 86400)
   throw new Error('Invalid simulated job delay')
@@ -105,7 +100,7 @@ const bundles = await build({
   },
 })
 const store = openPilotStore(join(data, 'cases.sqlite'))
-const verifyProvider = createPilotVerifyProvider({ env, origin: origin.origin, shareOrigin: shareOrigin?.origin, bind: host, external: Boolean(external) })
+const verifyProvider = createPilotVerifyProvider({ env, origin: origin.origin, shareOrigin: shareOrigin?.origin, bind: host, external: Boolean(external) || !simulateJobs })
 const wifi = openWifiMonitoring(wifiStateDir(),configuredWifiProbe(env.WIFI_PROBES))
 const paidLookup = env.TAVILY_API_KEY && env.FEATURE_EXTERNAL_LOOKUP === '1'
   ? createTavilyLookup({apiKey:env.TAVILY_API_KEY},{logger:createLogger({level:'warn'})}) : undefined
@@ -144,6 +139,7 @@ const pilot = createPilotApp({
     : undefined,
   speech: speechKey ? { apiKey: speechKey, voiceId: env.GRADIUM_VOICE_ID || undefined } : undefined,
   external,
+  simulateJobs,
   simulatedDelayMs: delaySeconds * 1000,
   forecastUpdateMinutes: Number(env.PILOT_FORECAST_UPDATE_MINUTES || 30),
   meetingImportToken: env.PILOT_MEETING_IMPORT_TOKEN?.trim() || undefined,
@@ -215,7 +211,7 @@ server.on('error', () => {
 server.listen(port, host, () => {
   if (verifyProvider?.testReservationId) console.log('Test handset booking: ' + verifyProvider.testReservationId)
   console.log(
-    'Arbio · ' + origin.origin + ' · ' + (external ? 'external job connector' : 'simulated job connector'),
+    'Arbio · ' + origin.origin + ' · ' + (external ? 'external job connector' : simulateJobs ? 'simulated job connector' : 'Arbio field jobs'),
   )
   console.log(
     env.PILOT_STAFF_PASSCODE ? 'Staff login uses PILOT_STAFF_PASSCODE.' : 'Local staff password: ' + passfile,

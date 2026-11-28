@@ -58,6 +58,10 @@ export class VoiceSegments {
 
   flush() {
     if (this.active?.length) this.emit(pcmWave(this.active, this.rate))
+    this.discard()
+  }
+
+  discard() {
     this.active = null
     this.before = []
     this.speech = 0
@@ -66,12 +70,18 @@ export class VoiceSegments {
 }
 
 export interface CallMicrophone {
+  context: AudioContext
   stream: MediaStream
   stop(flush: boolean): Promise<void>
 }
 
 /** Call from a user gesture. The caller owns the microphone and both peer and transcript use this same stream. */
-export async function openCallMicrophone(onTurn: (blob: Blob) => void, onLost: () => void, onSpeechStarted?: () => void): Promise<CallMicrophone> {
+export async function openCallMicrophone(
+  onTurn: (blob: Blob) => void,
+  onLost: () => void,
+  onSpeechStarted?: () => void,
+  captureAllowed = () => true,
+): Promise<CallMicrophone> {
   const context = new AudioContext({ sampleRate: RATE })
   let stream: MediaStream | undefined
   let source: MediaStreamAudioSourceNode | undefined
@@ -96,14 +106,17 @@ export async function openCallMicrophone(onTurn: (blob: Blob) => void, onLost: (
     let accepting = true
     worklet.port.onmessage = event => {
       if (event.data === 'flushed') done?.()
-      else if (accepting && event.data instanceof Float32Array) segments.push(event.data)
+      else if (accepting && event.data instanceof Float32Array) {
+        if (captureAllowed()) segments.push(event.data)
+        else segments.discard()
+      }
     }
     const microphone = stream
     const track = microphone.getAudioTracks()[0]
     track.addEventListener('ended', onLost)
     worklet.addEventListener('processorerror', onLost)
     return {
-      stream: microphone,
+      stream: microphone, context,
       stop(flush) {
         if (stopping) return stopping
         stopping = (async () => {
@@ -118,7 +131,8 @@ export async function openCallMicrophone(onTurn: (blob: Blob) => void, onLost: (
               done = () => { clearTimeout(timer); resolve() }
               worklet.port.postMessage('flush')
             })
-            segments.flush()
+            if (captureAllowed()) segments.flush()
+            else segments.discard()
           }
           accepting = false
           worklet.port.close()

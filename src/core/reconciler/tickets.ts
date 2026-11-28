@@ -1,3 +1,5 @@
+import { DESK_PLAYBOOK, validDeskRefund } from '../ticket-desk'
+import { isCompensationWork } from '../compensation-request'
 import type {
   CaseId,
   CaseState,
@@ -51,7 +53,14 @@ interface Group {
 }
 
 export function ticketPhase(world: WorldState, deps: CoreDeps): NewEvent[] {
-  const groups = groupByKey(desiredWork(world, deps))
+  const completed = Object.values(world.tickets).filter(t => t.status === 'closed' && t.closedReason === 'staff_closed' && t.handledContacts?.length)
+  const desired = desiredWork(world, deps)
+  const rulesByCase = desiredRulesByCase(groupByKey(desired))
+  const groups = groupByKey(desired.filter(item => !completed.some(t => {
+    const handled = t.handledContacts?.some(r => r.caseId === item.case.id && r.count === item.case.guestContactCount)
+    const group = {key:item.key,items:[item]}
+    return handled && (continuesKey(t.dedupeKey,item.key) || isIncidentFor(t,group) || isPredecessorOf(t,group,rulesByCase,deps))
+  })))
   const open = Object.values(world.tickets).filter(isOpenTicket).sort(byAge)
   const { assigned, unmatched } = assign(groups, open, deps)
   const events: NewEvent[] = []
@@ -120,7 +129,7 @@ function assign(groups: readonly Group[], open: readonly TicketState[], deps: Co
   const rulesByCase = desiredRulesByCase(groups)
   const unmatched: Group[] = []
   for (const group of [...rest].sort((a, b) => leadPriority(b) - leadPriority(a))) {
-    const ticket = open.find((t) => !assigned.has(t.id) && isPredecessorOf(t, group, rulesByCase) && group.items.some((item) => claims(t, item, deps)))
+    const ticket = open.find((t) => !assigned.has(t.id) && isPredecessorOf(t, group, rulesByCase, deps) && group.items.some((item) => claims(t, item, deps)))
     const left = ticket === undefined ? group.items : claimFrom([ticket], group.items, deps, add)
     if (left.length > 0) unmatched.push({ key: group.key, items: left })
   }
@@ -214,9 +223,12 @@ function desiredRulesByCase(groups: readonly Group[]): Map<CaseId, Set<string>> 
   return result
 }
 
-function isPredecessorOf(ticket: TicketState, group: Group, rulesByCase: Map<CaseId, Set<string>>): boolean {
+function isPredecessorOf(ticket: TicketState, group: Group, rulesByCase: Map<CaseId, Set<string>>, deps: CoreDeps): boolean {
   const item = first(group)
-  if (ticket.derivedFrom.playbookId === 'staff_voice_follow_up' || isReferral(ticket) || ticket.category !== item.playbook.category || ticket.team !== item.rule.team) return false
+  if (ticket.derivedFrom.playbookId === DESK_PLAYBOOK || ticket.derivedFrom.playbookId === 'staff_voice_follow_up' || isReferral(ticket) || ticket.category !== item.playbook.category) return false
+  // A staff transfer changes who handles the job. Its originating rule still identifies successor work.
+  const rule = deps.playbooks.byId[ticket.derivedFrom.playbookId]?.work.find(r => r.id === ticket.derivedFrom.workRuleId)
+  if ((rule?.team ?? ticket.team) !== item.rule.team) return false
   if (!sameScope(ticket.scope, item.scope)) return false
   const shared = group.items.filter((i) => ticket.caseIds.includes(i.case.id))
   return shared.length > 0 && shared.every((i) => rulesByCase.get(i.case.id)?.has(ticket.derivedFrom.workRuleId) !== true)
@@ -332,11 +344,12 @@ function keepUpToDate(world: WorldState, ticket: TicketState, items: readonly De
 function differences(ticket: TicketState, shape: Shape, deps: CoreDeps): { changes: TicketUpdated['changes']; reasons: string[] } {
   const changes: TicketUpdated['changes'] = {}
   const reasons: string[] = []
-  if (ticket.priority !== shape.priority) {
-    changes.priority = shape.priority
-    reasons.push(say('reasonPriority', L, { to: priorityWord(shape.priority, L), from: priorityWord(ticket.priority, L) }))
+  const priority = shape.priority === 'emergency' ? 'emergency' : ticket.deskPriority ?? shape.priority
+  if (ticket.priority !== priority) {
+    changes.priority = priority
+    reasons.push(say('reasonPriority', L, { to: priorityWord(priority, L), from: priorityWord(ticket.priority, L) }))
   }
-  if (ticket.dueBy === undefined || Math.abs(toMs(ticket.dueBy) - toMs(shape.dueBy)) > DUE_TOLERANCE_MS) {
+  if (ticket.deskDueBy === undefined && (ticket.dueBy === undefined || Math.abs(toMs(ticket.dueBy) - toMs(shape.dueBy)) > DUE_TOLERANCE_MS)) {
     changes.dueBy = shape.dueBy
     const timeZone = timeZoneOf(ticket, deps)
     const due = formatLocal(shape.dueBy, timeZone, L)
@@ -399,14 +412,18 @@ function workReportedDone(ticket: TicketState): boolean {
  */
 function closeIfDone(world: WorldState, ticket: TicketState, deps: CoreDeps): NewEvent[] {
   const linked = ticket.caseIds.map((id) => world.cases[id]).filter((c): c is CaseState => c !== undefined)
+  if (ticket.derivedFrom.playbookId === DESK_PLAYBOOK && isCompensationWork(ticket) && !validDeskRefund(ticket, ticket.caseIds.map(id => world.cases[id]))) {
+    return [close(ticket, 'no_longer_needed'), ...cancelJob(world, ticket, deps)]
+  }
   if (linked.length === 0) return []
   const unresolved = linked.filter((c) => c.status !== 'resolved')
+  if (ticket.derivedFrom.playbookId === DESK_PLAYBOOK && ticket.scope.level !== 'reservation' && !workReportedDone(ticket)) return []
   if (unresolved.length === 0) {
     const closable = ticket.scope.level === 'reservation' || workReportedDone(ticket) || OFFICE_TEAMS.has(ticket.team)
     return closable ? [close(ticket, 'guest_confirmed')] : []
   }
   // Operator-approved call follow-ups stay open until the assigned team or guest completes them.
-  if (ticket.derivedFrom.playbookId === 'staff_voice_follow_up' || isReferral(ticket) || ticket.status === 'done_unconfirmed') return []
+  if (ticket.derivedFrom.playbookId === DESK_PLAYBOOK || ticket.derivedFrom.playbookId === 'staff_voice_follow_up' || isReferral(ticket) || ticket.status === 'done_unconfirmed') return []
   return [close(ticket, 'no_longer_needed'), ...cancelJob(world, ticket, deps)]
 }
 

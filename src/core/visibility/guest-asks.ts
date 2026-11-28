@@ -1,3 +1,4 @@
+import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation } from '../compensation-request'
 import type { CaseState, FactSpec, GuestAsk, LanguageTag, Playbook, PolicyRules, TranscriptEntry } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import { text } from './labels'
@@ -19,16 +20,16 @@ interface AskContext {
 }
 
 const verificationAsk: AskFinder = (c, { language }) => {
-  const pending = c.verifications.find((v) => v.status === 'requested')
+  const pending = c.verifications.find(v => v.status === 'requested' && (v.purpose !== 'accept_compensation' || guestRequestedCompensation(c)))
   if (pending === undefined) return undefined
   return { kind: 'verification', purpose: pending.purpose, prompt: text(`ask.verification.${pending.purpose}`, language) }
 }
 
-const planAsk: AskFinder = (c) =>
-  c.plan?.status === 'proposed' ? { kind: 'plan', planId: c.plan.planId, version: c.plan.version } : undefined
+const planAsk: AskFinder = (c, { playbook }) =>
+  c.plan?.status === 'proposed' && (!c.plan.steps.length || guestPlanSteps(c, playbook).length > 0) ? { kind: 'plan', planId: c.plan.planId, version: c.plan.version } : undefined
 
 const compensationAsk: AskFinder = (c, { language }) => {
-  const offered = c.compensation.findLast((entry) => entry.status === 'offered' && entry.amount !== undefined)
+  const offered = c.compensation.findLast(entry => entry.status === 'offered' && entry.amount !== undefined && currentCompensationEntry(c, entry))
   if (offered?.amount === undefined) return undefined
   return {
     kind: 'compensation',

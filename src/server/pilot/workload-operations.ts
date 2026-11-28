@@ -382,7 +382,7 @@ const closedTicket = (t: TicketState) =>
   t.status === 'closed' || t.status === 'declined' || t.status === 'done_unconfirmed' || Boolean(t.mergedInto)
 function concreteWorker(ticket: TicketState) {
   const id = ticket.contractorId
-  if (id !== 'pilot-external-queue-' + ticket.team && id !== 'pilot-simulated-queue-' + ticket.team) return id
+  if (id !== 'pilot-operational-queue-' + ticket.team && id !== 'pilot-external-queue-' + ticket.team && id !== 'pilot-simulated-queue-' + ticket.team) return id
 }
 function rosterMember(options: Options, id: string) {
   return options.directory?.getContractor(asId(id)) ?? options.members?.find((m) => m.id === id)

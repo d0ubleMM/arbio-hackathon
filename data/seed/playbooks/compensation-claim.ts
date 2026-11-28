@@ -176,7 +176,7 @@ export const compensationClaimPlaybook: Playbook = {
       when: allOf(is(CONFIRMED, true), is(PROMISE, true)),
       kind: 'voucher',
       basis: { type: 'fixed', amount: { amountMinor: 2000, currency: 'EUR' } },
-      offer: 'proactive',
+      offer: 'on_request',
     },
   ],
 

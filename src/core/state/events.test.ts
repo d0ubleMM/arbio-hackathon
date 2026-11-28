@@ -604,7 +604,7 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
     const c = next.cases[C1]
     expect(c.compensation).toStrictEqual([
       ...before.cases[C1].compensation,
-      { ruleId: 'comp_goodwill', kind: 'voucher', requested: eur(1500), status: 'proposed', at },
+      { ruleId: 'comp_goodwill', kind: 'voucher', requestReference: null, requested: eur(1500), status: 'proposed', at },
     ])
     expect(c.status).toBe(before.cases[C1].status)
   },
@@ -612,21 +612,21 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
   'compensation.decided': ({ before, next, at }) => {
     const c = next.cases[C1]
     expect(c.compensation).toStrictEqual([
-      { ruleId: COMP, kind: 'refund', requested: eur(2000), amount: eur(1800), status: 'approved', decidedBy: 'policy', at },
+      { ruleId: COMP, kind: 'refund', requestReference: null, requested: eur(2000), amount: eur(1800), status: 'approved', decidedBy: 'policy', at },
     ])
     expect(c.status).toBe(before.cases[C1].status)
   },
 
   'compensation.offered': ({ next, at }) => {
     const c = next.cases[C1]
-    expect(c.compensation).toStrictEqual([{ ruleId: COMP, kind: 'refund', requested: eur(2000), amount: eur(1800), status: 'offered', at }])
+    expect(c.compensation).toStrictEqual([{ ruleId: COMP, kind: 'refund', requestReference: null, requested: eur(2000), amount: eur(1800), status: 'offered', at }])
     expect(c.status).toBe('waiting_guest')
     expect(c.lastAgentActivityAt).toBe(at)
   },
 
   'compensation.answered': ({ next, at }) => {
     const c = next.cases[C1]
-    expect(c.compensation).toStrictEqual([{ ruleId: COMP, kind: 'refund', requested: eur(2000), status: 'accepted', at }])
+    expect(c.compensation).toStrictEqual([{ ruleId: COMP, kind: 'refund', requestReference: null, requested: eur(2000), status: 'accepted', at }])
     expect(c.status).toBe('open')
     expect(c.lastGuestActivityAt).toBe(at)
   },
@@ -771,7 +771,7 @@ describe('the base world of these tests', () => {
     expect(world.cases[C2].status).toBe('open')
     expect(world.tickets[T1].status).toBe('open')
     expect(world.questions[Q1].status).toBe('open')
-    expect(world.cases[C1].compensation).toStrictEqual([{ ruleId: COMP, kind: 'refund', requested: eur(2000), status: 'proposed', at: time(8) }])
+    expect(world.cases[C1].compensation).toStrictEqual([{ ruleId: COMP, kind: 'refund', requestReference: null, requested: eur(2000), status: 'proposed', at: time(8) }])
     expect(ALLOW.outcome).toBe('allow')
     expect(world.issues[ISSUE1].caseIds).toStrictEqual([C2])
     expect(world.cases[C2].issueKeys).toStrictEqual([ISSUE1])

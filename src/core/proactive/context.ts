@@ -9,6 +9,7 @@ import type {
   Unit,
   WorldState,
 } from '@core/contracts'
+import { guestOwnsCase } from '../guest-access'
 import { HOUR_MS } from './thresholds'
 import { iso, ms } from './time'
 
@@ -95,8 +96,9 @@ export function conversationOf(ctx: ScanContext, reservationId: ReservationId): 
     from: message.from,
     text: message.text,
   }))
+  const current = ctx.directory.getReservation(reservationId)
   const live: ConversationMessage[] = Object.values(ctx.world.cases)
-    .filter((caseState) => caseState.reservationId === reservationId)
+    .filter((caseState) => guestOwnsCase(caseState,current))
     .flatMap((caseState) => caseState.transcript.filter((entry) => entry.historical !== true))
     .map((entry) => ({ at: entry.at, from: entry.from, text: entry.text, kind: entry.kind }))
   return [...history, ...live].sort((left, right) => ms(left.at) - ms(right.at))

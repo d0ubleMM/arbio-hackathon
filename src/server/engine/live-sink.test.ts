@@ -6,7 +6,7 @@ import { createMockLiveInspection } from '@adapters/mock'
 import { createEngineWithIo } from './engine'
 import type { EngineHandle } from './engine'
 import { createLiveSink } from './live-sink'
-import { fakeCore, fakeIo, someReservation, testDeps } from './test-support'
+import { fakeCore, fakeIo, inHouseReservation, testDeps } from './test-support'
 
 function liveSetup() {
   const absorbed: { caseId: CaseId; stills: MediaId[]; sessionId: string }[] = []
@@ -43,7 +43,7 @@ describe('live sessions through the sink', () => {
   it('starts a session, stores its stills as case media and takes the result over', async () => {
     const { engine, live, deps, absorbed } = liveSetup()
     await engine.start()
-    const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
+    const caseId = await engine.openCase({ reservationId: inHouseReservation(deps).id, channel: 'web' })
     const started = await engine.startLiveSession({ caseId })
     if (!started.ok) throw new Error(started.reason)
     expect(started.sessionToken).not.toBe('')
@@ -62,7 +62,7 @@ describe('live sessions through the sink', () => {
   it('refuses media for a case without a running session and media that is not what it claims', async () => {
     const { engine, sink, deps } = liveSetup()
     await engine.start()
-    const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
+    const caseId = await engine.openCase({ reservationId: inHouseReservation(deps).id, channel: 'web' })
     await expect(sink.storeMedia({ caseRef: caseId, bytes: JPEG, mime: 'image/jpeg', kind: 'photo' })).rejects.toThrow('no live session')
     await engine.startLiveSession({ caseId })
     await expect(sink.storeMedia({ caseRef: caseId, bytes: new Uint8Array([1, 2, 3, 4]), mime: 'image/jpeg', kind: 'photo' })).rejects.toThrow('refused')
@@ -71,7 +71,7 @@ describe('live sessions through the sink', () => {
   it('loads stored media and ignores a result for a session the case does not have', async () => {
     const { engine, sink, deps, absorbed, logger } = liveSetup()
     await engine.start()
-    const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
+    const caseId = await engine.openCase({ reservationId: inHouseReservation(deps).id, channel: 'web' })
     await engine.startLiveSession({ caseId })
     const { mediaRef } = await sink.storeMedia({ caseRef: caseId, bytes: JPEG, mime: 'image/jpeg', kind: 'photo' })
     expect(await sink.loadMedia(mediaRef)).toEqual({ bytes: JPEG, mime: 'image/jpeg' })
@@ -99,7 +99,7 @@ describe('live sessions through the sink', () => {
   it('attaches only media stored for this case to the result', async () => {
     const { engine, sink, deps, absorbed } = liveSetup()
     await engine.start()
-    const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
+    const caseId = await engine.openCase({ reservationId: inHouseReservation(deps).id, channel: 'web' })
     const started = await engine.startLiveSession({ caseId })
     if (!started.ok) throw new Error(started.reason)
     const { mediaRef } = await sink.storeMedia({ caseRef: caseId, bytes: JPEG, mime: 'image/jpeg', kind: 'photo' })
@@ -126,7 +126,7 @@ describe('live sessions through the sink', () => {
   it('takes a result over only once, even if the live engine delivers it twice', async () => {
     const { engine, live, deps, absorbed, sink } = liveSetup()
     await engine.start()
-    const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
+    const caseId = await engine.openCase({ reservationId: inHouseReservation(deps).id, channel: 'web' })
     const started = await engine.startLiveSession({ caseId })
     if (!started.ok) throw new Error(started.reason)
     const result = await live.complete(started.sessionId)

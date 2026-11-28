@@ -1,3 +1,4 @@
+import type { VisitArrival } from './arrival'
 import type {
   BuildingId,
   CaseId,
@@ -5,6 +6,7 @@ import type {
   DecisionId,
   EventId,
   EffectId,
+  GuestId,
   IsoTime,
   KnowledgeId,
   MediaId,
@@ -113,6 +115,8 @@ export interface SelfHelpAttemptState {
 }
 
 export interface CompensationState {
+  /** The guest turn that initiated this claim. null records an earlier unsolicited proposal. */
+  requestReference?: string | null
   ruleId: string
   kind: 'refund' | 'discount' | 'voucher'
   requested: Money
@@ -163,6 +167,8 @@ export interface CaseMedia {
 }
 
 export interface CaseState {
+  /** null when an older opening predates all available booking evidence. */
+  guestId?: GuestId | null
   id: CaseId
   reservationId: ReservationId
   unitId: UnitId
@@ -246,6 +252,11 @@ export type TicketStatus =
  *   ticket.merged -> every merged ticket becomes closed with mergedInto set; the survivor keeps its status.
  */
 export interface TicketState {
+  arrival?: VisitArrival
+  deskProgress?: 'working' | 'blocked' | 'queued'
+  deskPriority?: TicketPriority
+  deskDueBy?: IsoTime | null
+  handledContacts?: { caseId: CaseId; count: number }[]
   id: TicketId
   caseIds: CaseId[]
   scope: Scope

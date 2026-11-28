@@ -75,7 +75,7 @@ export function createRealtimeRoutes(deps: {
     const booking = store.tokens.verifyGuestToken(token)?.reservationId
     if (!booking) throw new Rejected(401)
     const cs = world.cases[id]
-    if (!cs || cs.reservationId !== booking) throw new Rejected(404)
+    if (!store.guestCanAccessCase(cs, booking)) throw new Rejected(404)
     if (mainCaseFor(cs)) throw new Rejected(409)
     return cs
   }

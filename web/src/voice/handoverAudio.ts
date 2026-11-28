@@ -1,3 +1,4 @@
+import { connectHttpsAudio } from './httpsAudio'
 import type { CallSignal } from '../../../src/server/voice-handover/room'
 
 export type HandoverAudioState = 'connecting' | 'connected' | 'disconnected' | 'failed' | 'closed'
@@ -10,12 +11,16 @@ export interface HandoverAudioOptions {
   onRemoteStream(stream: MediaStream): void
   onState?(state: HandoverAudioState): void
   iceServers?: RTCIceServer[]
+  httpsAudio?: boolean
+  audioContext?: AudioContext
+  flushRemoteTurns?: () => Promise<boolean>
   fetch?: typeof fetch
   signal?: AbortSignal
 }
 
 /** Two-person audio. The guest offers, staff answers; only ICE and session descriptions hit the server. */
 export async function connectHandoverAudio(options: HandoverAudioOptions): Promise<{ close(): void }> {
+  if (options.httpsAudio) return connectHttpsAudio(options)
   const url = new URL(options.endpoint, location.href)
   if (url.origin !== location.origin) throw new Error('Cross-origin signaling is not allowed')
   const track = options.stream.getAudioTracks().find(track => track.readyState === 'live')

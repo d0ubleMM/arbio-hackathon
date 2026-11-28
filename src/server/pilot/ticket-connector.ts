@@ -2,6 +2,14 @@ import { z } from 'zod'
 import type { ExternalTicket, TicketSystem } from '../../core/contracts/ports'
 
 export const opaqueExternalId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
+export function readTicketIntegration(env: Record<string, string | undefined>) {
+  const prefix = ['URL', 'TOKEN', 'WEBHOOK_TOKEN'].some(key => env['ARBIO_TICKET_' + key]?.trim()) ? 'ARBIO_TICKET_' : 'PILOT_TICKET_'
+  const [endpoint, token, webhookToken] = ['URL', 'TOKEN', 'WEBHOOK_TOKEN'].map(key => env[prefix + key]?.trim())
+  if (!endpoint && !token && !webhookToken) return undefined
+  if (!endpoint || !token || !webhookToken) throw new Error('Set ' + prefix + 'URL, ' + prefix + 'TOKEN and ' + prefix + 'WEBHOOK_TOKEN together')
+  if (webhookToken === token || webhookToken.length < 24) throw new Error('Use a separate ticket webhook token of at least 24 characters')
+  return { endpoint, token, webhookToken }
+}
 export type PilotTicketPatch = Partial<Omit<ExternalTicket, 'dueBy' | 'unitId'>> & {
   dueBy?: ExternalTicket['dueBy'] | null; unitId?: string | null
   planning?: {

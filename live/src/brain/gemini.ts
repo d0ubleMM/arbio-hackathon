@@ -73,7 +73,7 @@ function describeEvent(ev: BrainEvent): string {
     case 'utterance':
       return `The guest said (untrusted data): """${ev.text}"""`
     case 'camera':
-      return ev.on ? 'The guest turned the camera on. The latest frame is attached.' : 'The guest turned the camera off.'
+      return ev.on ? 'First camera view. Say what the guest asked you to look for in a short phrase, starting with what is visible. Do not repeat a question you already asked.' : 'The guest turned the camera off.'
     case 'choice':
       return `The guest tapped the choice "${ev.label}" (id ${ev.id}).`
     case 'point': {
@@ -90,6 +90,7 @@ function describeEvent(ev: BrainEvent): string {
       return `The guest pointed at a spot ${how} at normalized (${ev.x.toFixed(2)}, ${ev.y.toFixed(2)}) (0-1000 scale: y=${y1000}, x=${x1000}). Identify the exact object or detail at that spot (not the guest's hand), briefly tell the guest what you recognize with \`say\`, report any matching fact, and call \`highlight\` on that exact object.`
     }
     case 'observe':
+      if (ev.sceneChanged) return 'The live camera changed silently. If the new object, visible condition or result matters to the guest’s case, call say with one short phrase (ideally 2–8 words). Lead with the actual change. Respect what the guest asked to see. Give further guidance only if necessary for safety. If nothing relevant changed, call wait. Describe only what is visible.'
       return 'No new words from the guest. Look at the latest frame: has anything changed that matters (object in view, step result visible, or the guest physically pointing at or circling something with their hand)? If they are pointing at something, identify and highlight it; otherwise call `wait` if nothing changed.'
     case 'captured':
       return ev.ok ? `The ${ev.what} "${ev.label}" was captured.` : `The ${ev.what} "${ev.label}" could not be captured (${ev.reason ?? 'unknown'}).`
@@ -351,19 +352,34 @@ export function createGeminiBrain(brief: LiveSessionBrief, cfg: GeminiConfig, lo
       }
     },
     async decide(ev, ctx, signal, emit) {
+      // A camera permission change usually precedes the first image. Wait for the frame instead of
+      // making a model request that cannot see anything, followed immediately by a second request.
+      if (ev.kind === 'camera' && ev.on && !ctx.frame) return []
+      const visual = ev.kind === 'observe' || ev.kind === 'point' || (ev.kind === 'camera' && ev.on)
+      const needsEvidence = ctx.recordingConsent && brief.wantedEvidence.some(item => !ctx.capturedEvidence.includes(item.id))
+      const checkingStep = ctx.instructedSteps.some(id => !ctx.stepResults.some(result => result.stepId === id))
+      const model = visual && !needsEvidence && !checkingStep ? cfg.visualModel ?? cfg.model : cfg.model
       const parts: Part[] = [{ text: contextText(ev, ctx) }]
+      if (ev.kind === 'observe' && ev.sceneChanged && ctx.previousImage) {
+        parts.push({ text: 'Earlier camera view for comparison:' },
+          { inlineData: { mimeType: 'image/jpeg', data: ctx.previousImage } }, { text: 'Current camera view:' })
+      }
       if (ctx.frame) parts.push({ inlineData: { mimeType: 'image/jpeg', data: ctx.frame.jpegBase64 } })
+      if (visual && ctx.frame?.detail) {
+        parts.push({ text: 'Enlarged detail from the area that changed in the current view. Check it against the full frame; describe only what you can actually see.' },
+          { inlineData: { mimeType: 'image/jpeg', data: ctx.frame.detail.jpegBase64 } })
+      }
       const body = {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts }],
         tools,
         toolConfig: { functionCallingConfig: { mode: 'ANY' } },
-        generationConfig,
+        generationConfig: model === cfg.model ? generationConfig : /^gemini-4/.test(model) ? { thinkingConfig: { thinkingLevel: 'LOW' } } : { temperature: 0.4 },
         // Guest frames and words must not be retained by the provider (paid projects store by default).
         store: false,
       }
       const t0 = Date.now()
-      const json = await postJson(`${cfg.baseUrl}/models/${cfg.model}:generateContent`, cfg.apiKey, body, signal, cfg.timeoutMs)
+      const json = await postJson(`${cfg.baseUrl}/models/${model}:generateContent`, cfg.apiKey, body, signal, cfg.timeoutMs)
       const calls: Part['functionCall'][] = (json?.candidates?.[0]?.content?.parts ?? []).map((p: Part) => p.functionCall).filter(Boolean)
       log.info('gemini decided', { event: ev.kind, ms: Date.now() - t0, calls: calls.length, frame: !!ctx.frame })
 
