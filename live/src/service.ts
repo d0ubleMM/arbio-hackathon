@@ -47,6 +47,7 @@ export class LiveInspectionManager implements LiveInspectionService {
     this.log = opts.logger
     this.parts = opts.parts
     this.sweeper = setInterval(() => this.sweep(), 30_000)
+    this.sweeper.unref?.() // never keeps a host process alive on its own
     this.sweeper.unref?.()
   }
 

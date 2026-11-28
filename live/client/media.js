@@ -5,7 +5,7 @@ export async function startMic(ctx, onChunk) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
   })
-  await ctx.audioWorklet.addModule('/client/mic-worklet.js')
+  await ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url))
   const src = ctx.createMediaStreamSource(stream)
   const node = new AudioWorkletNode(ctx, 'mic-processor')
   const sinkGain = ctx.createGain()

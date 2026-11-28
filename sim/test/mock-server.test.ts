@@ -1,3 +1,4 @@
+import type { SimApi } from '../src/api.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
@@ -30,6 +31,49 @@ test('mock endpoints: reset, clock never backwards, idempotent events, observe',
   assert.ok(obs.contacted.some((c) => /Kowalczyk/.test(c.party)))
   const bad = await fetch(base + '/api/dev/sim/event', { method: 'POST', body: JSON.stringify({ id: '../../etc', situationId: 'S01' }) })
   assert.equal(bad.status, 400)
+})
+
+/** Plays the whole day and returns each event's end state plus the events the operator had to decide. */
+async function playDay(api: SimApi) {
+  const engine = new ReplayEngine({ timeline: await loadTimeline(), api })
+  await engine.reset()
+  const asked: string[] = []
+  for (let i = 0; i < 200; i++) {
+    const s = engine.snapshot()
+    const asking = s.events.find((e) => e.status === 'asking')
+    if (asking) {
+      asked.push(asking.event.id)
+      await engine.decide(asking.event.id, 'skip')
+      continue
+    }
+    if (!s.events.some((e) => e.status === 'pending')) break
+    await engine.next()
+  }
+  await engine.setSpeed(24 * 60)
+  await engine.advance(5000)
+  return { st: Object.fromEntries(engine.snapshot().events.map((e) => [e.event.id, e.status])), asked }
+}
+
+test('the real server may leave out partyRole, partyId, kind and offer: the same decisions by words', async (t) => {
+  const { server, api } = await start()
+  t.after(() => server.close())
+  const full = await playDay(api)
+  // The same mock, but every optional field the server fills "where the data allows" removed.
+  const bare: SimApi = {
+    ...api,
+    async observe() {
+      const o = await api.observe()
+      return {
+        ...o,
+        contacted: o.contacted.map(({ partyRole: _r, partyId: _i, ...c }) => c),
+        tickets: o.tickets.map(({ kind: _k, ...tk }) => tk),
+        guestMessages: o.guestMessages.map(({ offer: _o, ...m }) => m),
+      }
+    },
+  }
+  const stripped = await playDay(bare)
+  assert.deepEqual(stripped.st, full.st)
+  assert.deepEqual(stripped.asked, full.asked)
 })
 
 test('a whole day against the mock: every event ends delivered or skipped', async (t) => {

@@ -14,7 +14,7 @@ Runs on Node 24+ with native TypeScript type stripping, no build step.
 ```bash
 cd live
 npm install            # only here, never in the repo root
-npm run dev            # http://localhost:8796
+npm run dev            # http://localhost:8796 (redirects to /live/)
 npm test               # 30 tests: tool-call validation, session state machine, resume, 4 scenarios x 2 languages
 npm run typecheck
 node dev/smoke.ts      # plays the dripping-tap scenario over a real WebSocket against the running server
@@ -63,31 +63,33 @@ compression; and a third-party benchmark put the cascade ahead. The `Brain` inte
 ## Mounting into the main server
 
 ```ts
-import { createLiveInspection, attachLiveWebSocket, configFromEnv } from '../live/src/index.ts'
+import { attachLiveWebSocket, attachRoomAudioWebSocket, configFromEnv, createLiveAssets, createLiveInspection } from '../live/src/index.ts'
 
-const live = createLiveInspection({ sink, config: configFromEnv(), logger })   // sink: LiveSessionSink
+const live = createLiveInspection({ sink, config: configFromEnv(process.env), logger, room })   // room optional (Vonage)
 attachLiveWebSocket(httpServer, live, { path: '/live/ws', allowedOrigins: [process.env.PUBLIC_BASE_URL!] })
-const { sessionToken } = await live.create(brief)   // put the token into the guest's link
+if (room) attachRoomAudioWebSocket(httpServer, room, { path: '/live/room-audio' })
+const assets = createLiveAssets({ vonageJoiner: !!room, logger })
+// GET /live -> 302 /live/ (the page uses relative paths), GET /live/<rest> -> await assets.get(rest): { body, type } or null (404)
+const { sessionToken } = await live.create(brief)   // the guest's link: /live/?token=...&lang=de
 ```
 
-The guest page (`client/`) connects to `/live/ws` on its own origin and reads `?token=`.
-It is plain ES modules with no build step: `store.js` (state), `view.js` (rendering only), `connection.js`,
-`media.js`, `mic-worklet.js`, `gesture.js`, `hand.js`, `app.js` (wiring), `i18n.js` (German and English).
-
-### Natural hand pointing & air-circling
-
-While the camera is on, guests can indicate objects directly in the video without any extra UI chrome:
-
-- **In-video hand tracking (`client/hand.js`, `client/gesture.js`)**: lazily loads self-hosted MediaPipe
-  `HandLandmarker` (`/client/vendor/mediapipe/*` and `/client/models/hand_landmarker.task`, cached on first
-  request in `live/var/models/` or overridden via `LIVE_HAND_MODEL_PATH`). Hold an index finger steady to
-  point, or trace a circle in the air (index finger or thumb-index pinch) to circle an area.
-- **Direct tap / circle on the video**: tapping/clicking points; dragging/drawing circles an area (also works
-  on frozen highlight frames and whenever client-side hand tracking is unavailable).
-- **Raw video fallback (e.g. phone / WhatsApp / Vonage video)**: Gemini's system and observation prompts also
-  watch raw camera frames for a guest physically pointing at or circling an object with their hand, and anchor
-  `highlight` (`locateBox`) onto the object itself rather than the hand. Full-resolution evidence stills
-  (`camera.still()`) remain completely clean.
+- Everything the page loads sits under `/live/`: the page and its modules, MediaPipe hand tracking
+  (`vendor/mediapipe/...`, from `@mediapipe/tasks-vision`), the hand model (`models/hand_landmarker.task`, fetched
+  once from Google's model storage and cached in `live/var/models`, or `handModelFile` + `handModelUrl: null`), and
+  the Vonage join helper (`vendor/vonage-joiner.js`, only with a room). `assets.get` refuses paths outside these
+  folders and other file types.
+- The socket is `/live/ws` (the page connects to it on its own origin).
+- The guest page's CSP needs `script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'self' blob:` for the hand
+  tracking, `media-src 'self' blob:`, `img-src 'self' blob: data:`; with Vonage also
+  `script-src https://video.standard.vonage.com`, `connect-src https: wss:`, `media-src mediastream:`,
+  `worker-src 'self' blob:`, `style-src 'unsafe-inline'` (see `dev/server.ts`).
+- Root TypeScript: `live/src` imports with `.ts` extensions (Node runs it without a build), so the root
+  `tsconfig.json` needs `"allowImportingTsExtensions": true` (fine with `noEmit`).
+- `/dev/*` routes exist only in `dev/server.ts`; without a `?token=` the page falls back to `/dev/session`, which
+  the main server does not have (guests always come with a token).
+- Plain ES modules, no build step: `store.js` (state), `view.js` (rendering only), `connection.js`, `media.js`,
+  `mic-worklet.js`, `hand.js` / `gesture.js` (pointing and circling), `room.js` (media room), `app.js` (wiring),
+  `i18n.js` (German and English).
 
 ## How it works
 

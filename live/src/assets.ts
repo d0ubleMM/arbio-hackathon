@@ -1,0 +1,123 @@
+/**
+ * Every file the guest page needs, for whatever server mounts the live inspection (the dev harness, the main
+ * server under /live/). Paths are relative to the mount point:
+ *   ''  / 'index.html'                -> the guest page          (live/client)
+ *   'app.js', 'styles.css', ...       -> its modules and styles  (live/client)
+ *   'vendor/mediapipe/...'            -> MediaPipe hand tracking (@mediapipe/tasks-vision: .mjs, .js, .wasm)
+ *   'models/hand_landmarker.task'     -> the hand model, read from disk or fetched once from Google and cached
+ *   'vendor/vonage-joiner.js'         -> the Vonage Video join helper, only when a Vonage room is used
+ * Anything else, any path leaving these folders, and any other file type is not served (null).
+ */
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { dirname, extname, join, normalize, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Logger } from './types.ts'
+
+export interface LiveAsset {
+  body: Uint8Array
+  type: string
+}
+
+export interface LiveAssetsOptions {
+  /** Serve the Vonage join helper (set when createLiveInspection gets a Vonage room). */
+  vonageJoiner?: boolean
+  /** Where the hand model is cached; default live/var/models/hand_landmarker.task. */
+  handModelFile?: string
+  /** Where to fetch the hand model when the file is missing; null = never fetch. */
+  handModelUrl?: string | null
+  logger?: Logger
+  fetchImpl?: typeof fetch
+}
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+  '.wasm': 'application/wasm',
+  '.task': 'application/octet-stream',
+}
+
+export const HAND_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
+const LIVE_ROOT = fileURLToPath(new URL('..', import.meta.url))
+const CLIENT_DIR = join(LIVE_ROOT, 'client')
+const JOINER_FILE = join(LIVE_ROOT, '..', 'src', 'adapters', 'vonage-video', 'browser', 'vonage-joiner.js')
+const MAX_MODEL_BYTES = 50 * 1024 * 1024
+
+function mediapipeDir(): string | null {
+  try {
+    return dirname(fileURLToPath(import.meta.resolve('@mediapipe/tasks-vision')))
+  } catch {
+    return null
+  }
+}
+
+export function createLiveAssets(opts: LiveAssetsOptions = {}) {
+  const modelFile = opts.handModelFile ?? join(LIVE_ROOT, 'var', 'models', 'hand_landmarker.task')
+  const modelUrl = opts.handModelUrl === undefined ? HAND_MODEL_URL : opts.handModelUrl
+  const doFetch = opts.fetchImpl ?? fetch
+  const mp = mediapipeDir()
+  let modelFetch: Promise<Uint8Array | null> | null = null
+
+  /** A file inside `dir` with one of the allowed extensions, or null. */
+  async function fileIn(dir: string, rel: string, exts: string[]): Promise<LiveAsset | null> {
+    const file = normalize(join(dir, rel))
+    const ext = extname(file)
+    if (!file.startsWith(dir + sep) || !exts.includes(ext)) return null
+    try {
+      return { body: await readFile(file), type: TYPES[ext]! }
+    } catch {
+      return null
+    }
+  }
+
+  async function handModel(): Promise<LiveAsset | null> {
+    try {
+      return { body: await readFile(modelFile), type: TYPES['.task']! }
+    } catch {
+      // not cached yet
+    }
+    if (!modelUrl) return null
+    modelFetch ??= (async () => {
+      try {
+        const r = await doFetch(modelUrl, { signal: AbortSignal.timeout(20_000) })
+        if (!r.ok) return null
+        const buf = new Uint8Array(await r.arrayBuffer())
+        if (buf.byteLength === 0 || buf.byteLength > MAX_MODEL_BYTES) return null
+        await mkdir(dirname(modelFile), { recursive: true })
+        const tmp = `${modelFile}.${process.pid}.tmp`
+        await writeFile(tmp, buf)
+        await rename(tmp, modelFile)
+        opts.logger?.info('cached MediaPipe hand model', { bytes: buf.byteLength })
+        return buf
+      } catch (err) {
+        opts.logger?.warn('hand model unavailable', { error: String(err).slice(0, 160) })
+        return null
+      } finally {
+        modelFetch = null
+      }
+    })()
+    const body = await modelFetch
+    return body ? { body, type: TYPES['.task']! } : null
+  }
+
+  return {
+    /** `path` relative to the mount point, without a leading slash ('' is the page). */
+    async get(path: string): Promise<LiveAsset | null> {
+      let rel: string
+      try {
+        rel = decodeURIComponent(path)
+      } catch {
+        return null
+      }
+      if (rel.includes('\0')) return null
+      if (rel === '' || rel === 'index.html') return fileIn(CLIENT_DIR, 'index.html', ['.html'])
+      if (rel === 'models/hand_landmarker.task') return handModel()
+      if (rel === 'vendor/vonage-joiner.js') return opts.vonageJoiner ? fileIn(dirname(JOINER_FILE), 'vonage-joiner.js', ['.js']) : null
+      if (rel.startsWith('vendor/mediapipe/')) return mp ? fileIn(mp, rel.slice('vendor/mediapipe/'.length), ['.mjs', '.js', '.wasm']) : null
+      return fileIn(CLIENT_DIR, rel, ['.html', '.js', '.css', '.svg', '.json'])
+    },
+  }
+}

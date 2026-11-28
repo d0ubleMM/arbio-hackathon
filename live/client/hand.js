@@ -1,9 +1,9 @@
 // Real-time browser hand tracking using self-hosted MediaPipe HandLandmarker.
 // Lazily initializes only when the camera turns on; degrades silently if WASM/model is unavailable.
 
-const MODULE_URL = '/client/vendor/mediapipe/vision_bundle.mjs'
-const WASM_BASE = '/client/vendor/mediapipe/wasm'
-const MODEL_URL = '/client/models/hand_landmarker.task'
+const MODULE_URL = new URL('./vendor/mediapipe/vision_bundle.mjs', import.meta.url).href
+const WASM_BASE = new URL('./vendor/mediapipe/wasm', import.meta.url).href
+const MODEL_URL = new URL('./models/hand_landmarker.task', import.meta.url).href
 
 export class HandTracker {
   constructor(video, onLandmarks) {

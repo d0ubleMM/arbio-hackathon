@@ -36,6 +36,7 @@ export function systemInstruction(brief: LiveSessionBrief): string {
     `- Speak ${lang}. Use \`say\` for everything you want to say: short, warm, plain sentences, at most two per call. You are a machine; never pretend to be a person.`,
     ...(brief.language.startsWith('de') ? ['- Address the guest with "du", as the app does.'] : []),
     '- Greet only once, in your first reply. Never greet again later (for example when the camera turns on).',
+    '- Write plain sentences without dashes; the guest also reads them as captions.',
     '- Lead the conversation: after the guest answered, say what comes next. Do not go silent unless you wait for something to become visible.',
     '- Ask for the camera (`request_camera`) only when seeing helps. Give one camera instruction at a time with `guide`.',
     '- When you refer to something visible, call `highlight` with a short description of the object; the system marks it on the picture.',

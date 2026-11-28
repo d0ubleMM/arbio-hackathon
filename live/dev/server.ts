@@ -13,10 +13,10 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
-import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
+import { readFile, readdir } from 'node:fs/promises'
+import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { attachLiveWebSocket, attachRoomAudioWebSocket, configFromEnv, consoleLogger, createLiveInspection } from '../src/index.ts'
+import { attachLiveWebSocket, attachRoomAudioWebSocket, configFromEnv, consoleLogger, createLiveAssets, createLiveInspection } from '../src/index.ts'
 import { createVonageVideoRoom, vonageVideoOptionsFromEnv, type VonageVideoRoom } from '../../src/adapters/vonage-video/index.ts'
 import { createFileSink } from './file-sink.ts'
 import type { LiveSessionSink } from '../src/types.ts'
@@ -25,7 +25,6 @@ import { briefFor } from './sample-brief.ts'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = resolve(here, '..')
-const clientDir = join(root, 'client')
 const varDir = join(root, 'var')
 const port = Number(process.env.LIVE_PORT || 8796)
 const log = consoleLogger('live-dev')
@@ -87,7 +86,8 @@ if (process.env.LIVE_ROOM === 'vonage') {
 }
 const room = vonageRoom ?? fakeRoom
 const live = createLiveInspection({ sink, config, logger: log, ...(room ? { room } : {}) })
-const joinerFile = join(root, '..', 'src', 'adapters', 'vonage-video', 'browser', 'vonage-joiner.js')
+// Everything under /live/: the guest page, MediaPipe, the hand model, the Vonage join helper (as in the main server).
+const assets = createLiveAssets({ vonageJoiner: !!vonageRoom, logger: log, ...(process.env.LIVE_HAND_MODEL_PATH ? { handModelFile: process.env.LIVE_HAND_MODEL_PATH, handModelUrl: null } : {}) })
 
 const allowedOrigins = [
   `http://localhost:${port}`,
@@ -119,72 +119,10 @@ const SECURITY_HEADERS = {
   'cache-control': 'no-store',
 }
 
-const MEDIAPIPE_DIR = join(root, 'node_modules', '@mediapipe', 'tasks-vision')
-const HAND_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
-const HAND_MODEL_FILE = process.env.LIVE_HAND_MODEL_PATH || join(varDir, 'models', 'hand_landmarker.task')
-let modelFetch: Promise<Buffer | null> | null = null
 
 function send(res: ServerResponse, status: number, body: string | Buffer, type = 'text/plain; charset=utf-8') {
   res.writeHead(status, { 'content-type': type, ...SECURITY_HEADERS })
   res.end(body)
-}
-
-async function serveMediapipe(res: ServerResponse, urlPath: string) {
-  const rel = urlPath.replace(/^\/client\/vendor\/mediapipe\//, '')
-  const file = normalize(join(MEDIAPIPE_DIR, rel))
-  const ext = extname(file)
-  if (!file.startsWith(MEDIAPIPE_DIR + sep) || !['.mjs', '.js', '.wasm'].includes(ext)) return send(res, 404, 'not found')
-  try {
-    send(res, 200, await readFile(file), TYPES[ext])
-  } catch {
-    send(res, 404, 'not found')
-  }
-}
-
-async function loadHandModel(): Promise<Buffer | null> {
-  try {
-    return await readFile(HAND_MODEL_FILE)
-  } catch {
-    /* cache miss */
-  }
-  if (process.env.LIVE_HAND_MODEL_PATH) return null
-  if (!modelFetch) {
-    modelFetch = (async () => {
-      try {
-        const r = await fetch(HAND_MODEL_URL, { signal: AbortSignal.timeout(20_000) })
-        if (!r.ok) return null
-        const buf = Buffer.from(await r.arrayBuffer())
-        await mkdir(dirname(HAND_MODEL_FILE), { recursive: true })
-        const tmp = `${HAND_MODEL_FILE}.${process.pid}.tmp`
-        await writeFile(tmp, buf)
-        await rename(tmp, HAND_MODEL_FILE)
-        log.info('cached MediaPipe hand model', { bytes: buf.byteLength })
-        return buf
-      } catch (err) {
-        log.warn('hand model unavailable', { error: String(err).slice(0, 160) })
-        return null
-      } finally {
-        modelFetch = null
-      }
-    })()
-  }
-  return modelFetch
-}
-
-async function serveStatic(res: ServerResponse, urlPath: string) {
-  if (urlPath.startsWith('/client/vendor/mediapipe/')) return serveMediapipe(res, urlPath)
-  if (urlPath === '/client/models/hand_landmarker.task') {
-    const buf = await loadHandModel()
-    return buf ? send(res, 200, buf, TYPES['.task']) : send(res, 404, 'not found')
-  }
-  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/client\//, '')
-  const file = normalize(join(clientDir, rel))
-  if (!file.startsWith(clientDir) || !TYPES[extname(file)]) return send(res, 404, 'not found')
-  try {
-    send(res, 200, await readFile(file), TYPES[extname(file)])
-  } catch {
-    send(res, 404, 'not found')
-  }
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -195,7 +133,6 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const s = await live.create(briefFor(scenario, lang))
     return send(res, 200, JSON.stringify({ ...s, language: lang, scenario: scenario ?? 'tap', brain: config.brain, voice: config.voice }), 'application/json')
   }
-  if (req.method === 'GET' && url.pathname === '/vendor/vonage-joiner.js' && vonageRoom) return send(res, 200, await readFile(joinerFile), TYPES['.js'])
   const staffFile = STAFF_FILES[url.pathname]
   if (req.method === 'GET' && staffFile) return send(res, 200, await readFile(join(staffDir, staffFile)), TYPES[extname(staffFile)])
   const gated = url.pathname.startsWith('/dev/staff/') || url.pathname === '/dev/results' || url.pathname === '/dev/room/staff'
@@ -205,7 +142,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (req.method === 'GET' && url.pathname === '/dev/staff/rooms') {
     const mode = vonageRoom ? 'vonage' : fakeRoom ? 'fake' : 'none'
-    return send(res, 200, JSON.stringify({ mode, rooms: [...roomsSeen.values()] }), 'application/json')
+    return send(res, 200, JSON.stringify({ mode, rooms: [...roomsSeen.values()].reverse() }), 'application/json') // newest first
   }
   if (req.method === 'POST' && (url.pathname === '/dev/staff/token' || url.pathname === '/dev/staff/leave')) {
     const roomId = url.searchParams.get('roomId') ?? ''
@@ -231,7 +168,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const items = await Promise.all(latest.map(async (f) => JSON.parse(await readFile(join(dir, f), 'utf8'))))
     return send(res, 200, JSON.stringify(items, null, 2), 'application/json')
   }
-  if (req.method === 'GET' && (url.pathname === '/' || url.pathname.startsWith('/client/'))) return serveStatic(res, url.pathname)
+  if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/live')) {
+    res.writeHead(302, { location: `/live/${url.search}`, ...SECURITY_HEADERS })
+    return void res.end()
+  }
+  if (req.method === 'GET' && url.pathname.startsWith('/live/')) {
+    const asset = await assets.get(url.pathname.slice('/live/'.length))
+    return asset ? send(res, 200, Buffer.from(asset.body), asset.type) : send(res, 404, 'not found')
+  }
   send(res, 404, 'not found')
 }
 

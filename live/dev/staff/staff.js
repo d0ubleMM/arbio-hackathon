@@ -86,7 +86,7 @@ async function join(room) {
       $('hint').textContent = T.mic
     }
     $('own').srcObject = state.media
-    const { createVonageJoiner } = await import('/vendor/vonage-joiner.js')
+    const { createVonageJoiner } = await import('/live/vendor/vonage-joiner.js')
     const joiner = createVonageJoiner({
       container: $('subs'),
       subscribe: { guest: 'video', assistant: 'audio', staff: 'video' },

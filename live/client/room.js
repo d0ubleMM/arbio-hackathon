@@ -32,13 +32,13 @@ export function setRoomJoiner(joiner) {
 }
 
 /**
- * The registered joiner; otherwise the Vonage helper if the server offers it at /vendor/vonage-joiner.js,
+ * The registered joiner; otherwise the Vonage helper if the server offers it next to this page (vendor/vonage-joiner.js),
  * otherwise the stub (dev with LIVE_ROOM=fake).
  */
 export async function roomJoiner() {
   if (current) return current
   try {
-    const m = await import('/vendor/vonage-joiner.js')
+    const m = await import(new URL('./vendor/vonage-joiner.js', import.meta.url).href)
     const pip = document.getElementById('colleague-video')
     current = m.createVonageJoiner({
       onColleagueVideo: (el) => {
