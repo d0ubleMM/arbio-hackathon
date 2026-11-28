@@ -189,7 +189,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const clock: Clock = settable ?? systemClock
   const ids = createIdGenerator()
 
-  mkdirSync(resolve(config.dataDir), { recursive: true })
+  mkdirSync(resolve(config.dataDir), { recursive: true, mode: 0o700 })
   const store = eventStore(config, generated.includes('APP_SECRET'), ids, logger)
   const media = createFsMediaStore({ dir: join(config.dataDir, 'media'), ids, clock })
   const verificationRequests = createVerificationRequestStore()

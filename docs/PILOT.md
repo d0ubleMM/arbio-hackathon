@@ -9,6 +9,10 @@ Start the guest service and operator inbox together with `npm ci` and `npm run p
 3. For a housekeeping request, the guest can approve the plan directly. An incoming call appears in the operator inbox and while viewing another case. Opening the call keeps the guest, operator and copilot in the same case. The operator sees previous attempts, response suggestions and supporting sources. When available, the copilot also shows which team was assigned in an earlier guest-confirmed case about the same issue in this apartment. After hanging up, the operator reviews the proposed steps, listens to the private readback if desired and approves or discards the proposal. Missing decisions appear as targeted questions.
 4. Approved work goes to the ticket connector. In simulation it returns an external reference and an ETA, then reports the work done after the configured interval. The guest confirms whether the fix worked. Staff can close the browser or restart the process. Cases, approved work and pending confirmations persist in SQLite. Uploaded media lives outside the web root.
 
+## Storage for a pilot deployment
+
+Use a dedicated service-account directory for `DATA_DIR` and `PILOT_DATA_DIR` on an encrypted volume. The SQLite event history contains guest messages, and the media directory contains guest and technician recordings. New main data directories are owner-only. On an existing installation, check directory permissions and include the database, media files and backups in the volume encryption policy.
+
 ## Keeping the guest informed
 
 The guest thread records dispatch, acceptance, a confirmed or moved appointment, a missing part, an access issue and completion as soon as the connector confirms each change. The operator sees the same time-stamped messages. Open pages refresh automatically, and messages are available when someone returns to the case.
