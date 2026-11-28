@@ -33,7 +33,7 @@ describe('review probes', () => {
     const caseId = story.openCase(S05, '2026-11-28T22:20:00.000Z', { history: false })
     washer(story, caseId, '2026-11-28T22:30:00.000Z')
     const view = visibilityApi.guestCase(story.world(), caseId, viewDeps(fixedClock('2026-11-28T22:31:00.000Z')))
-    expect(view.headline).toBe('Wir organisieren einen Techniker. Sie hören morgen bis spätestens 07:45 von uns.')
+    expect(view.headline).toBe('Wir organisieren einen Techniker. Du hörst morgen bis spätestens 07:45 von uns.')
   })
 
   it('S06 by day just before closing: the team does not promise an answer after the office closed', () => {
@@ -41,7 +41,7 @@ describe('review probes', () => {
     const caseId = story.openCase(S06, '2026-11-28T21:50:00.000Z', { history: false })
     story.add('2026-11-28T21:55:00.000Z', { type: 'case.handed_over', caseId, reason: 'guest_requested', summary: ['x'] }, AGENT)
     const view = visibilityApi.guestCase(story.world(), caseId, viewDeps(fixedClock('2026-11-28T21:56:00.000Z')))
-    expect(view.headline).toBe('Wir haben Ihr Anliegen an unser Team übergeben. Es meldet sich morgen ab 07:00.')
+    expect(view.headline).toBe('Wir haben dein Anliegen an unser Team übergeben. Es meldet sich morgen ab 07:00.')
   })
 
   it('S06 by day just before closing, but urgent: the night phone keeps the short promise', () => {
@@ -49,7 +49,7 @@ describe('review probes', () => {
     const caseId = story.openCase(S06, '2026-11-28T21:50:00.000Z', { history: false })
     story.add('2026-11-28T21:55:00.000Z', { type: 'case.handed_over', caseId, reason: 'safety', summary: ['x'] }, AGENT)
     const view = visibilityApi.guestCase(story.world(), caseId, viewDeps(fixedClock('2026-11-28T21:56:00.000Z')))
-    expect(view.headline).toBe('Wir haben Ihr Anliegen an unser Team übergeben. Antwort bis spätestens 23:05.')
+    expect(view.headline).toBe('Wir haben dein Anliegen an unser Team übergeben. Antwort bis spätestens 23:05.')
   })
 
   it('S05 by day: a normal ticket promises the next update within the escalation time', () => {
@@ -57,7 +57,7 @@ describe('review probes', () => {
     const caseId = story.openCase(S05, '2026-11-28T09:00:00.000Z', { history: false })
     washer(story, caseId, '2026-11-28T09:10:00.000Z')
     const view = visibilityApi.guestCase(story.world(), caseId, viewDeps(fixedClock('2026-11-28T09:11:00.000Z')))
-    expect(view.headline).toBe('Wir organisieren einen Techniker. Sie hören bis spätestens 10:55 von uns.')
+    expect(view.headline).toBe('Wir organisieren einen Techniker. Du hörst bis spätestens 10:55 von uns.')
   })
 
   it('S05 at night with an emergency ticket: the promise stays short, and a time after midnight is "tonight"', () => {
@@ -65,7 +65,7 @@ describe('review probes', () => {
     const caseId = story.openCase(S05, '2026-11-28T22:50:00.000Z', { history: false })
     washer(story, caseId, '2026-11-28T22:55:00.000Z', 'emergency')
     const view = visibilityApi.guestCase(story.world(), caseId, viewDeps(fixedClock('2026-11-28T22:56:00.000Z')))
-    expect(view.headline).toBe('Wir organisieren einen Techniker. Sie hören heute Nacht bis spätestens 00:40 von uns.')
+    expect(view.headline).toBe('Wir organisieren einen Techniker. Du hörst heute Nacht bis spätestens 00:40 von uns.')
   })
 
   it('S01: the promise of a reply does not move forward while the guest refreshes', () => {

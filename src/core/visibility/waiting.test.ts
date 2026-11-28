@@ -73,7 +73,7 @@ describe('waiting for the back office (S06, Hofgarten Top 7)', () => {
     const view = visibilityApi.guestCase(story.world(), caseId, viewDeps(fixedClock('2026-11-28T02:31:00.000Z')))
     expect(view.handledBy).toBe('team')
     expect(view.teamState).toBe('waiting')
-    expect(view.headline).toBe('Wir haben Ihr Anliegen an unser Team übergeben. Antwort bis spätestens 03:40.')
+    expect(view.headline).toBe('Wir haben dein Anliegen an unser Team übergeben. Antwort bis spätestens 03:40.')
   })
 
   it('S06 at night: a handover that is not urgent waits for the morning shift', () => {

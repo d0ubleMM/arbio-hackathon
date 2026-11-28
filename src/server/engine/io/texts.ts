@@ -5,7 +5,7 @@ import { fill, pick } from '@shared/i18n'
 
 const ACCESS_CODE: LocalizedText = {
   en: 'Here is your personal door code: {{code}}\nIt works until your check-out. Please do not share it.',
-  de: 'Hier ist Ihr persönlicher Türcode: {{code}}\nEr funktioniert bis zu Ihrem Check-out. Bitte geben Sie ihn nicht weiter.',
+  de: 'Hier ist dein persönlicher Türcode: {{code}}\nEr funktioniert bis zu deinem Check-out. Bitte gib ihn nicht weiter.',
 }
 const BUILDING_CODE: LocalizedText = {
   en: 'House door: {{code}}',

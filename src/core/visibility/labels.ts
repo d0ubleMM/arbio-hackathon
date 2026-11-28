@@ -55,11 +55,11 @@ const CATALOGUE = {
     en: 'Our team is taking care of this personally and will get back to you {{day}}from {{time}}.',
   },
   'headline.handoverReplyBy': {
-    de: 'Wir haben Ihr Anliegen an unser Team übergeben. Antwort {{day}}bis spätestens {{time}}.',
+    de: 'Wir haben dein Anliegen an unser Team übergeben. Antwort {{day}}bis spätestens {{time}}.',
     en: 'We have passed this on to our team. You will hear from us {{day}}by {{time}} at the latest.',
   },
   'headline.handoverNextShift': {
-    de: 'Wir haben Ihr Anliegen an unser Team übergeben. Es meldet sich {{day}}ab {{time}}.',
+    de: 'Wir haben dein Anliegen an unser Team übergeben. Es meldet sich {{day}}ab {{time}}.',
     en: 'We have passed this on to our team. They will get back to you {{day}}from {{time}}.',
   },
   'headline.window': {
@@ -67,31 +67,31 @@ const CATALOGUE = {
     en: '{{role}} is coming {{day}}between {{from}} and {{to}}.',
   },
   'headline.arranging': {
-    de: 'Wir organisieren {{role}}. Sie hören {{day}}bis spätestens {{time}} von uns.',
+    de: 'Wir organisieren {{role}}. Du hörst {{day}}bis spätestens {{time}} von uns.',
     en: 'We are arranging {{role}}. You will hear from us {{day}}by {{time}} at the latest.',
   },
   'headline.followUp': {
-    de: 'Es ist noch ein Termin nötig. Sie hören {{day}}bis spätestens {{time}} von uns.',
+    de: 'Es ist noch ein Termin nötig. Du hörst {{day}}bis spätestens {{time}} von uns.',
     en: 'One more visit is needed. You will hear from us {{day}}by {{time}} at the latest.',
   },
   'headline.workDone': {
-    de: 'Die Arbeit ist erledigt. Bitte sagen Sie uns, ob jetzt alles funktioniert.',
+    de: 'Die Arbeit ist erledigt. Sag uns bitte, ob jetzt alles funktioniert.',
     en: 'The work is done. Please tell us whether everything works now.',
   },
-  'headline.waitingGuest': { de: 'Wir warten auf Ihre Antwort.', en: 'We are waiting for your reply.' },
-  'headline.ask.plan': { de: 'Bitte prüfen Sie den Plan und bestätigen Sie ihn.', en: 'Please check the plan and confirm it.' },
-  'headline.ask.answer': { de: 'Wir brauchen noch eine kurze Antwort von Ihnen.', en: 'We need one short answer from you.' },
-  'headline.ask.media': { de: 'Bitte schicken Sie uns ein Foto oder ein kurzes Video.', en: 'Please send us a photo or a short video.' },
+  'headline.waitingGuest': { de: 'Wir warten auf deine Antwort.', en: 'We are waiting for your reply.' },
+  'headline.ask.plan': { de: 'Bitte prüf den Plan und bestätige ihn.', en: 'Please check the plan and confirm it.' },
+  'headline.ask.answer': { de: 'Wir brauchen noch eine kurze Antwort von dir.', en: 'We need one short answer from you.' },
+  'headline.ask.media': { de: 'Schick uns bitte ein Foto oder ein kurzes Video.', en: 'Please send us a photo or a short video.' },
   'headline.ask.live_session': { de: 'Wir können es uns gemeinsam per Video ansehen.', en: 'We can look at it together by video.' },
-  'headline.ask.self_help_result': { de: 'Hat es geklappt? Sagen Sie uns kurz Bescheid.', en: 'Did it work? Please let us know.' },
+  'headline.ask.self_help_result': { de: 'Hat es geklappt? Sag uns kurz Bescheid.', en: 'Did it work? Please let us know.' },
   'headline.ask.resolution': { de: 'Funktioniert jetzt alles wieder?', en: 'Does everything work again?' },
   'headline.ask.human_offer': {
-    de: 'Möchten Sie mit einer Person aus unserem Team sprechen?',
+    de: 'Möchtest du mit einer Person aus unserem Team sprechen?',
     en: 'Would you like to talk to a person from our team?',
   },
-  'headline.ask.compensation': { de: 'Wir haben Ihnen eine Entschädigung angeboten.', en: 'We have offered you compensation.' },
+  'headline.ask.compensation': { de: 'Wir haben dir eine Entschädigung angeboten.', en: 'We have offered you compensation.' },
   'headline.ask.verification': {
-    de: 'Bitte bestätigen Sie kurz mit dem Code, den wir Ihnen geschickt haben.',
+    de: 'Bitte bestätige kurz mit dem Code, den wir dir geschickt haben.',
     en: 'Please confirm with the code we sent you.',
   },
 
@@ -134,34 +134,34 @@ const CATALOGUE = {
 
   // What we wait for --------------------------------------------------------------------------------
   'ask.verification.reveal_access_secret': {
-    de: 'Damit wir Ihnen den Zugangscode schicken dürfen, geben Sie bitte den Code ein, den wir an Ihre Telefonnummer gesendet haben.',
+    de: 'Damit wir dir den Zugangscode schicken dürfen, gib bitte den Code ein, den wir an deine Telefonnummer gesendet haben.',
     en: 'So that we may send you the access code, please enter the code we sent to your phone number.',
   },
   'ask.verification.accept_compensation': {
-    de: 'Bitte bestätigen Sie die Entschädigung mit dem Code, den wir an Ihre Telefonnummer gesendet haben.',
+    de: 'Bitte bestätige die Entschädigung mit dem Code, den wir an deine Telefonnummer gesendet haben.',
     en: 'Please confirm the compensation with the code we sent to your phone number.',
   },
   'ask.verification.entry_consent': {
-    de: 'Bitte bestätigen Sie mit dem Code, den wir an Ihre Telefonnummer gesendet haben, dass jemand in Ihrer Abwesenheit hinein darf.',
+    de: 'Bitte bestätige mit dem Code, den wir an deine Telefonnummer gesendet haben, dass jemand in deiner Abwesenheit hinein darf.',
     en: 'Please confirm with the code we sent to your phone number that someone may enter while you are away.',
   },
   'ask.verification.change_reservation': {
-    de: 'Bitte bestätigen Sie die Änderung Ihrer Buchung mit dem Code, den wir an Ihre Telefonnummer gesendet haben.',
+    de: 'Bitte bestätige die Änderung deiner Buchung mit dem Code, den wir an deine Telefonnummer gesendet haben.',
     en: 'Please confirm the change to your booking with the code we sent to your phone number.',
   },
   'ask.compensation': {
-    de: 'Als Entschuldigung bieten wir Ihnen {{amount}} an. Möchten Sie das annehmen?',
+    de: 'Als Entschuldigung bieten wir dir {{amount}} an. Möchtest du das annehmen?',
     en: 'As an apology we offer you {{amount}}. Would you like to accept?',
   },
-  'ask.human': { de: 'Möchten Sie mit einer Person aus unserem Team sprechen?', en: 'Would you like to talk to a person from our team?' },
+  'ask.human': { de: 'Möchtest du mit einer Person aus unserem Team sprechen?', en: 'Would you like to talk to a person from our team?' },
   'ask.live': {
-    de: 'Möchten Sie es uns kurz per Live-Video zeigen? Das dauert nur ein paar Minuten.',
+    de: 'Möchtest du es uns kurz per Live-Video zeigen? Das dauert nur ein paar Minuten.',
     en: 'Would you like to show us by live video? It only takes a few minutes.',
   },
   'ask.selfHelp': { de: 'Hat es geklappt?', en: 'Did it work?' },
-  'ask.selfHelpCheck': { de: 'Hat es geklappt? Daran erkennen Sie es: {{check}}', en: 'Did it work? This is how you can tell: {{check}}' },
+  'ask.selfHelpCheck': { de: 'Hat es geklappt? Daran erkennst du es: {{check}}', en: 'Did it work? This is how you can tell: {{check}}' },
   'ask.resolution': { de: 'Funktioniert jetzt alles wieder?', en: 'Does everything work again?' },
-  'ask.media': { de: 'Bitte schicken Sie uns ein Foto oder ein kurzes Video.', en: 'Please send us a photo or a short video.' },
+  'ask.media': { de: 'Schick uns bitte ein Foto oder ein kurzes Video.', en: 'Please send us a photo or a short video.' },
   'answer.yes': { de: 'Ja', en: 'Yes' },
   'answer.no': { de: 'Nein', en: 'No' },
 

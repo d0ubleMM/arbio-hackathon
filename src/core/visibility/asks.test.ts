@@ -103,8 +103,8 @@ describe('pending ask priority (S01)', () => {
     story.add('2026-11-28T08:05:00.000Z', { type: 'verification.requested', caseId, purpose: 'reveal_access_secret', channel: 'sms', effectId: story.ids.next('effect') }, AGENT)
     const view = visibilityApi.guestCase(story.world(), caseId, viewDeps())
     expect(view.pendingAsk).toMatchObject({ kind: 'verification', purpose: 'reveal_access_secret' })
-    expect(view.pendingAsk?.kind === 'verification' ? view.pendingAsk.prompt : '').toMatch(/^Damit wir Ihnen den Zugangscode/)
-    expect(view.headline).toBe('Bitte bestätigen Sie kurz mit dem Code, den wir Ihnen geschickt haben.')
+    expect(view.pendingAsk?.kind === 'verification' ? view.pendingAsk.prompt : '').toMatch(/^Damit wir dir den Zugangscode/)
+    expect(view.headline).toBe('Bitte bestätige kurz mit dem Code, den wir dir geschickt haben.')
   })
 
   it('a safety note comes from the playbook of an emergency (water leak)', () => {
