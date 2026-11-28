@@ -34,7 +34,7 @@ it('separates direct staff login and logout from the main cookie and migrates on
     expect(await (await me(main+'; '+direct)).json()).toEqual({authenticated:true})
     const logout = await write('logout',main+'; '+direct,{})
     expect(logout.status).toBe(204)
-    expect(logout.headers.getSetCookie()).toEqual([expect.stringMatching(/^arbio_pilot_direct=;/)])
+    expect(logout.headers.getSetCookie()).toEqual([expect.stringMatching(/^arbio_pilot_direct=;/),expect.stringMatching(/^arbio_pilot_legacy=;/)])
     expect(await (await me(main+'; '+direct)).json()).toEqual({authenticated:false})
     const old = store.tokens.issueStaffSession(asId<StaffId>('older-pilot-staff'))
     const legacy = 'arbio_staff='+old.sessionId
@@ -42,8 +42,16 @@ it('separates direct staff login and logout from the main cookie and migrates on
     expect(await restored.json()).toEqual({authenticated:true})
     expect(restored.headers.get('set-cookie')).toContain('Expires='+new Date(old.expiresAt).toUTCString())
     const migrated = restored.headers.get('set-cookie')!.split(';')[0]
+    expect(migrated).toMatch(/^arbio_pilot_legacy=/)
     expect(await (await me(main+'; '+migrated)).json()).toEqual({authenticated:true})
-    await write('logout',migrated+'; '+legacy,{})
+    const newer = (await write('login',legacy,{passcode})).headers.get('set-cookie')!.split(';')[0]
+    const desk = async (cookie:string) => (await pilot.app.request(upstream+'/api/pilot/desk',{headers:{cookie}})).json() as Promise<{staffActor:string}>
+    const newOwner = (await desk(newer)).staffActor
+    expect(newOwner).not.toBe('older-pilot-staff')
+    // Tab A's /me Set-Cookie arrives after tab B has logged in.
+    expect((await desk(migrated+'; '+newer+'; '+legacy)).staffActor).toBe(newOwner)
+    expect((await desk(legacy+'; '+newer+'; '+migrated)).staffActor).toBe(newOwner)
+    await write('logout',newer+'; '+migrated+'; '+legacy,{})
     expect(await (await me(legacy)).json()).toEqual({authenticated:false})
   } finally { store.close(); rmSync(dir,{recursive:true,force:true}) }
 })

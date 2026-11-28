@@ -6,7 +6,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { PILOT_DIRECT_COOKIE, verifyLoginAttestation } from './login-transport'
-import { pilotStaffToken } from './staff-cookie'
+import { PILOT_MIGRATED_COOKIE, pilotStaffToken } from './staff-cookie'
 import { loadPilotReference } from './reference'
 import {
   asId,
@@ -352,8 +352,8 @@ export function createPilotApp(config: PilotConfig) {
   app.get('/api/pilot/me', c => {
     const token = pilotStaffToken(c)
     const active = session(token)
-    if (active && token && getCookie(c,PILOT_DIRECT_COOKIE) === undefined) {
-      setCookie(c,PILOT_DIRECT_COOKIE,token,{path:'/',httpOnly:true,sameSite:'Strict',secure:url.protocol==='https:',
+    if (active && token && getCookie(c,PILOT_DIRECT_COOKIE) === undefined && getCookie(c,PILOT_MIGRATED_COOKIE) === undefined) {
+      setCookie(c,PILOT_MIGRATED_COOKIE,token,{path:'/',httpOnly:true,sameSite:'Strict',secure:url.protocol==='https:',
         expires:new Date(active.expiresAt)})
     }
     return c.json({authenticated:Boolean(active)})
@@ -407,11 +407,12 @@ export function createPilotApp(config: PilotConfig) {
   }
   app.post('/api/pilot/logout', (c) => {
     // Revoke any older pilot grant still in this browser. A main grant belongs to a separate store.
-    for (const name of [PILOT_DIRECT_COOKIE,'arbio_staff']) {
+    for (const name of [PILOT_DIRECT_COOKIE,PILOT_MIGRATED_COOKIE,'arbio_staff']) {
       const value = getCookie(c,name)
       if (value) store.tokens.revokeStaffSession(value)
     }
     deleteCookie(c,PILOT_DIRECT_COOKIE,{path:'/'})
+    deleteCookie(c,PILOT_MIGRATED_COOKIE,{path:'/'})
     return c.body(null, 204)
   })
   function deskRow(c: CaseState) {
