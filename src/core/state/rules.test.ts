@@ -565,12 +565,12 @@ describe('compensation', () => {
     expect(c.compensation).toStrictEqual([])
   })
 
-  it('a new proposal for the same rule starts over; other rules are untouched', () => {
+  it('a new proposal after a rejection starts over; other rules are untouched', () => {
     const c = after(
       worldOf(opened()),
       proposed,
       { type: 'compensation.proposed', caseId: C1, ruleId: 'comp_other', kind: 'voucher', requested: eur(1000), policy: ALLOW },
-      { type: 'compensation.decided', caseId: C1, ruleId: COMP, approved: true, amount: eur(3000), by: 'policy' },
+      { type: 'compensation.decided', caseId: C1, ruleId: COMP, approved: false, amount: eur(3000), by: 'policy' },
       { ...proposed, requested: eur(6000) },
     ).cases[C1]
 
@@ -578,6 +578,18 @@ describe('compensation', () => {
       { ruleId: COMP, kind: 'discount', requested: eur(6000), status: 'proposed', at: time(5) },
       { ruleId: 'comp_other', kind: 'voucher', requested: eur(1000), status: 'proposed', at: time(3) },
     ])
+  })
+
+  it('a new proposal after a grant keeps the granted entry', () => {
+    const c = after(
+      worldOf(opened()),
+      proposed,
+      { type: 'compensation.decided', caseId: C1, ruleId: COMP, approved: true, amount: eur(3000), by: 'policy' },
+      { ...proposed, requested: eur(6000) },
+    ).cases[C1]
+
+    expect(c.compensation).toHaveLength(1)
+    expect(c.compensation[0]).toMatchObject({ ruleId: COMP, status: 'approved', amount: eur(3000) })
   })
 })
 
@@ -1009,5 +1021,22 @@ describe('"Ist es das?" answers on findings', () => {
     const outOfRange = after(rejected, { type: 'finding.confirmed', caseId: C1, mediaId: M1, index: 7, confirmed: true })
     // Every event about a case moves its lastSeq, so compare what the answer could have changed.
     expect(outOfRange.cases[C1].media).toStrictEqual(rejected.cases[C1].media)
+  })
+})
+
+describe('compensation that was already granted', () => {
+  it('is not erased by a second proposal for the same rule', () => {
+    const proposed = after(baseWorld(), SAMPLES['compensation.proposed'])
+    const ruleId = SAMPLES['compensation.proposed'].ruleId
+    const amount = { amountMinor: 3000, currency: 'EUR' as const }
+    const offered = after(
+      proposed,
+      { type: 'compensation.decided', caseId: C1, ruleId, approved: true, amount, by: 'policy' },
+      { type: 'compensation.offered', caseId: C1, ruleId, amount },
+    )
+    const again = after(offered, SAMPLES['compensation.proposed'])
+    const entry = again.cases[C1].compensation.find((e) => e.ruleId === ruleId)
+    expect(entry?.status).toBe('offered')
+    expect(entry?.amount).toStrictEqual(amount)
   })
 })

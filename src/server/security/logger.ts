@@ -43,10 +43,15 @@ function isSecretKey(key: string): boolean {
   return SECRET_LAST_WORDS.has(words.at(-1) ?? '') || SECRET_PHRASES.some((secret) => phrase.includes(secret))
 }
 
-/** Tokens, phone numbers and e-mail addresses become placeholders; long text is cut off. */
+/**
+ * Tokens, phone numbers and e-mail addresses become placeholders; long text is cut off. A cut through a
+ * token or an address would leave a piece too short to be recognised, so the word it falls into goes whole.
+ */
 function clean(text: string): string {
-  const cut = text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH)}${TRUNCATED}` : text
-  return applyRules(cut, LOG_RULES)
+  if (text.length <= MAX_TEXT_LENGTH) return applyRules(text, LOG_RULES)
+  const head = text.slice(0, MAX_TEXT_LENGTH)
+  const kept = /\S/u.test(text.charAt(MAX_TEXT_LENGTH)) ? head.replace(/\S+$/u, '') : head
+  return `${applyRules(kept, LOG_RULES)}${TRUNCATED}`
 }
 
 /** value is unknown on purpose: the type forbids objects, but a caller can get one past it with a cast. */

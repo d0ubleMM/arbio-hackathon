@@ -9,9 +9,8 @@ const MAX_MINOR = BigInt(Number.MAX_SAFE_INTEGER)
 export interface CompensationOptions {
   /**
    * Count the stated nights only if someone confirmed them (CONFIRMED_PROVENANCES); a number that a model
-   * merely read out of a message then counts as one night. Off by default, so that an amount can be shown
-   * with the plan before the guest confirms it. PolicyApi does not declare this parameter yet; until it
-   * does, a caller gets the same answer by passing only the confirmed facts.
+   * merely read out of a message then counts as unknown, which is one night. Off by default, so that an amount
+   * can be shown with the plan before the guest confirms it; pass true when granting.
    */
   confirmedOnly?: boolean
 }
@@ -36,16 +35,27 @@ export function computeCompensation(rule: CompensationRule, reservation: Reserva
   }
 }
 
-function percentOfNightlyRate(percent: number, reservation: Reservation, stated: number | undefined): number {
-  const total = reservation.totalPrice?.amountMinor
+/**
+ * The nightly rate as a fraction of minor units: the reservation's own rate where it has one (Arbio's total
+ * price also holds the cleaning fee and tax), otherwise the total price spread over the nights.
+ */
+function nightlyRateOf(reservation: Reservation): { numerator: bigint; denominator: bigint } | undefined {
   const nights = reservation.nights
-  if (!isMinor(total) || !isMinor(nights) || nights < 1) return 0
-  const scaledPercent = scalePercent(percent)
-  if (scaledPercent === undefined) return 0
+  if (!isMinor(nights) || nights < 1) return undefined
+  if (reservation.nightlyRate !== undefined) {
+    return isMoney(reservation.nightlyRate) ? { numerator: BigInt(reservation.nightlyRate.amountMinor), denominator: 1n } : undefined
+  }
+  return isMoney(reservation.totalPrice) ? { numerator: BigInt(reservation.totalPrice.amountMinor), denominator: BigInt(nights) } : undefined
+}
 
-  // round(totalPrice / nights * percent / 100), as one exact fraction.
-  const perNight = divideRoundHalfUp(BigInt(total) * scaledPercent, BigInt(nights) * 100n * BigInt(PERCENT_SCALE))
-  const amount = perNight * BigInt(affectedNights(stated, nights))
+function percentOfNightlyRate(percent: number, reservation: Reservation, stated: number | undefined): number {
+  const rate = nightlyRateOf(reservation)
+  const scaledPercent = scalePercent(percent)
+  if (rate === undefined || scaledPercent === undefined) return 0
+
+  // round(nightly rate * percent / 100), as one exact fraction, then times the affected nights.
+  const perNight = divideRoundHalfUp(rate.numerator * scaledPercent, rate.denominator * 100n * BigInt(PERCENT_SCALE))
+  const amount = perNight * BigInt(affectedNights(stated, reservation.nights))
   return Number(amount > MAX_MINOR ? MAX_MINOR : amount)
 }
 
@@ -67,6 +77,7 @@ function statedNights(nightsFact: string | undefined, facts: FactSet, options: C
   const assertion: FactAssertion | undefined = Object.hasOwn(facts, nightsFact) ? facts[nightsFact] : undefined
   if (assertion === undefined) return undefined
   if (options.confirmedOnly === true && !isConfirmed(assertion)) return undefined
+  // A null value means "could not tell"; text, lists and booleans are no number of nights either.
   return typeof assertion.value === 'number' && Number.isFinite(assertion.value) ? assertion.value : undefined
 }
 

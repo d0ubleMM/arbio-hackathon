@@ -1,39 +1,71 @@
 import type { Condition, Playbook } from '@core/contracts'
-import { allOf, boilerErrorCodeFact, is, isOneOf, neverSayAnywhere, NIGHTS_AFFECTED, not } from './shared'
+import {
+  allOf,
+  BOILER_EQUIPMENT,
+  boilerDisplayFact,
+  boilerEvidence,
+  boilerFuseStep,
+  boilerPressureWork,
+  BOOKED_OWN_STAY,
+  bookedOwnStayFact,
+  buildingEscalation,
+  callBuildingManagement,
+  errorCodeFact,
+  EXPECTED_FIX,
+  expectedFixFact,
+  HOT_WATER_SCOPE,
+  hotWaterScopeFact,
+  is,
+  isOneOf,
+  neverSayAnywhere,
+  NIGHTS_AFFECTED,
+  not,
+  othersAffectedFact,
+  readBoilerDisplayStep,
+  resetBoilerOnceStep,
+  resetTriedTodayFact,
+  smallChildFact,
+  unknown,
+} from './shared'
 
 /**
- * No or too little hot water.
+ * No or too little hot water, where the heating is not the main complaint.
  *
- * The first question is whether it is one fixture or the whole apartment, the second who runs the system:
- * a boiler in the apartment is ours to repair (and the guest may reset it once), a central system belongs
- * to the building management and nobody of ours touches it.
+ * Who runs the hot water decides the work (unit attribute hot_water.scope from units.json "boiler"):
+ * - unit: the flat's own gas boiler (Lindenhof back building) or electric water heater (Stadtbahn Studio,
+ *   80 l). Our technician repairs it; a Vaillant may be reset once by the guest.
+ * - building: central hot water (Lindenhof front building, S04 and S02). The knowledge entry "Lindenhof:
+ *   heating and hot water" says the long pipes need about a minute; after that HOW_WE_WORK #11 applies and
+ *   nobody from Arbio touches the system. Reports from several flats of the building merge into one incident.
  */
 
 const STATUS = 'hot_water.status'
 const WHERE = 'hot_water.where'
 const RESTORED = 'hot_water.restored'
-const SUPPLY = 'hot_water.supply'
+const RAN_LONG_ENOUGH = 'hot_water.ran_long_enough'
 
-const wholeApartment: Condition = is(WHERE, 'everywhere')
-const ownBoiler: Condition = allOf(wholeApartment, is(SUPPLY, 'boiler'))
-const stillMissing: Condition = is(RESTORED, false)
+const missing: Condition = allOf(isOneOf(STATUS, ['none', 'lukewarm', 'runs_out', 'fluctuates']), is(RESTORED, false))
+const everywhere: Condition = is(WHERE, 'everywhere')
+const ownSystem: Condition = is(HOT_WATER_SCOPE, 'unit')
+const buildingSystem: Condition = is(HOT_WATER_SCOPE, 'building')
+const noHotWater: Condition = isOneOf(STATUS, ['none', 'lukewarm'])
 
 export const hotWaterPlaybook: Playbook = {
   id: 'hot_water',
-  version: 1,
+  version: 2,
   category: 'hot_water',
   title: { en: 'No hot water', de: 'Kein warmes Wasser' },
   description:
-    'No hot water, only lukewarm water, or hot water that runs out or keeps changing temperature, at every tap or only at one such as the shower. Covers the boiler or water heater of the apartment and the central hot water of the building.',
+    'No hot water, only lukewarm water, or hot water that runs out or keeps changing temperature, at every tap or only at one such as the shower. Covers the boiler or water heater of the apartment and the central hot water of the building. If the radiators are cold as well and the flat has its own gas boiler, the heating playbook fits better.',
   examples: [
     'Wir haben kein warmes Wasser.',
     'There is no hot water in the apartment.',
-    'Die Dusche wird nur lauwarm.',
-    'The shower is ice cold, even after running it for five minutes.',
-    'Das Wasser ist erst heiß und nach zwei Minuten wieder kalt.',
-    'The boiler shows an error and the water stays cold.',
-    'Aus allen Hähnen kommt nur kaltes Wasser.',
-    'The water in the shower keeps switching between hot and cold.',
+    'The shower is ice cold.',
+    'I let it run for five minutes and it is still cold.',
+    'Das Wasser wird nur lauwarm.',
+    'After one shower the hot water is gone.',
+    'The shower has no hot water.',
+    'Die Dusche wird nicht warm, das Waschbecken schon.',
     'No hay agua caliente.',
     "Il n'y a pas d'eau chaude.",
     "Non c'è acqua calda.",
@@ -46,136 +78,114 @@ export const hotWaterPlaybook: Playbook = {
       type: 'enum',
       options: ['none', 'lukewarm', 'runs_out', 'fluctuates'],
       description:
-        'How the hot water fails. none: the water stays cold however long it runs. lukewarm: it gets warm but not hot. runs_out: hot at first, cold after a short time. fluctuates: it keeps switching between hot and cold.',
+        'What is wrong with the hot water. none: only cold water comes. lukewarm: it never gets properly hot. runs_out: hot at first, then cold after a short time. fluctuates: keeps switching between hot and cold.',
       source: 'guest',
-      askGuest: { en: 'What is the hot water doing?', de: 'Was genau ist mit dem warmen Wasser?' },
-      summary: { en: 'Hot water: {{value}}', de: 'Warmwasser: {{value}}' },
+      askGuest: { en: 'What exactly happens with the hot water?', de: 'Was genau passiert mit dem warmen Wasser?' },
+      summary: { en: 'Hot water: {{value}}', de: 'Warmes Wasser: {{value}}' },
       optionLabels: {
-        none: { en: 'Stays cold', de: 'Bleibt kalt' },
+        none: { en: 'Only cold water', de: 'Nur kaltes Wasser' },
         lukewarm: { en: 'Only lukewarm', de: 'Nur lauwarm' },
-        runs_out: { en: 'Hot at first, then cold', de: 'Erst heiß, dann kalt' },
-        fluctuates: { en: 'Switches between hot and cold', de: 'Wechselt zwischen heiß und kalt' },
+        runs_out: { en: 'Runs out quickly', de: 'Ist schnell aufgebraucht' },
+        fluctuates: { en: 'Keeps changing between hot and cold', de: 'Wechselt ständig zwischen warm und kalt' },
       },
       requiredFor: ['self_help', 'plan'],
     },
     {
       key: WHERE,
       type: 'enum',
-      options: ['everywhere', 'shower_or_bath', 'kitchen', 'bathroom_sink'],
+      options: ['everywhere', 'one_fixture'],
       description:
-        'Where hot water is missing. everywhere: at every tap. shower_or_bath: only at the shower or bathtub. kitchen: only at the kitchen sink. bathroom_sink: only at the bathroom washbasin. Leave unset if the guest tried one tap and does not know about the others.',
+        'Where hot water is missing. everywhere: at every tap and the shower. one_fixture: only at one place (for example the shower) while other taps get hot.',
       source: 'guest',
-      askGuest: { en: 'Is it at every tap, or only in one place?', de: 'Betrifft es alle Wasserhähne oder nur eine Stelle?' },
-      summary: { en: 'Affected: {{value}}', de: 'Betroffen: {{value}}' },
-      optionLabels: {
-        everywhere: { en: 'Every tap', de: 'Alle Wasserhähne' },
-        shower_or_bath: { en: 'Only shower or bath', de: 'Nur Dusche oder Badewanne' },
-        kitchen: { en: 'Only the kitchen', de: 'Nur die Küche' },
-        bathroom_sink: { en: 'Only the bathroom sink', de: 'Nur das Waschbecken im Bad' },
+      askGuest: {
+        en: 'Is it like this at every tap, or only at one, for example the shower?',
+        de: 'Ist das an allen Wasserhähnen so oder nur an einem, zum Beispiel an der Dusche?',
       },
-      requiredFor: ['self_help', 'plan'],
+      summary: { en: 'Where: {{value}}', de: 'Wo: {{value}}' },
+      optionLabels: {
+        everywhere: { en: 'At every tap', de: 'An allen Wasserhähnen' },
+        one_fixture: { en: 'Only at one place', de: 'Nur an einer Stelle' },
+      },
+      requiredFor: ['plan'],
     },
     {
       key: RESTORED,
       type: 'boolean',
       description:
-        'true if hot water is available again now. false if it is still missing after the guest tried what was suggested, or the guest says so explicitly. Do not set from the first report alone.',
+        'true if hot water works as expected now. false if it is still missing after what was tried, or the guest says so explicitly. Do not set from the first report alone.',
       source: 'guest',
-      askGuest: { en: 'Is the hot water working at the moment?', de: 'Funktioniert das warme Wasser im Moment?' },
-      summary: { en: 'Hot water works again: {{value}}', de: 'Warmwasser funktioniert wieder: {{value}}' },
+      askGuest: { en: 'Is there hot water at the moment?', de: 'Gibt es im Moment warmes Wasser?' },
+      summary: { en: 'Hot water works again: {{value}}', de: 'Warmes Wasser funktioniert wieder: {{value}}' },
       requiredFor: ['plan'],
     },
     {
-      key: SUPPLY,
-      type: 'enum',
-      options: ['central', 'boiler'],
+      key: RAN_LONG_ENOUGH,
+      type: 'boolean',
       description:
-        "How this apartment gets its hot water, taken from the unit data. central: central system of the building, run by the building management. boiler: the apartment's own boiler or water heater.",
-      source: 'unit_attribute',
-      attributeKey: 'hot_water.supply',
-      summary: { en: 'Hot water supply: {{value}}', de: 'Warmwasserversorgung: {{value}}' },
-      optionLabels: {
-        central: { en: 'Central system of the building', de: 'Zentrale Anlage des Hauses' },
-        boiler: { en: 'Boiler in the apartment', de: 'Therme in der Wohnung' },
-      },
+        'true if the guest let the hot water run for at least one minute before reporting (for example "I let it run for five minutes"). false if they say they did not. Leave unset otherwise.',
+      source: 'guest',
+      summary: { en: 'Let the water run for a while: {{value}}', de: 'Wasser eine Weile laufen lassen: {{value}}' },
       requiredFor: [],
     },
-    boilerErrorCodeFact,
+    hotWaterScopeFact,
+    boilerDisplayFact,
+    errorCodeFact,
+    resetTriedTodayFact,
+    expectedFixFact,
+    othersAffectedFact,
+    smallChildFact,
+    bookedOwnStayFact,
   ],
 
   selfHelp: [
     {
       id: 'run_hot_tap',
-      when: isOneOf(STATUS, ['none', 'lukewarm']),
+      // Knowledge "Lindenhof: heating and hot water": in the front building it takes about a minute, the pipes are long.
+      when: allOf(noHotWater, not(is(RAN_LONG_ENOUGH, true))),
       instruction: {
-        en: 'Please turn one tap fully to hot and let it run for two full minutes. In some buildings the hot water has a long way to travel through the pipes.',
-        de: 'Bitte drehen Sie einen Wasserhahn ganz auf heiß und lassen Sie das Wasser volle zwei Minuten laufen. In manchen Häusern hat das warme Wasser einen langen Weg durch die Leitungen.',
+        en: 'Please open the hot water fully at the kitchen or bathroom tap and let it run for two minutes. In some buildings the pipes are long and it takes a while until warm water arrives.',
+        de: 'Bitte drehen Sie das warme Wasser am Wasserhahn in Küche oder Bad ganz auf und lassen Sie es zwei Minuten laufen. In manchen Häusern sind die Leitungen lang, und es dauert eine Weile, bis warmes Wasser ankommt.',
       },
       requiresAttributes: [],
-      successCheck: { en: 'After two minutes the water is clearly hot.', de: 'Nach zwei Minuten ist das Wasser deutlich heiß.' },
+      successCheck: { en: 'After two minutes the water is clearly hot.', de: 'Nach zwei Minuten ist das Wasser deutlich warm.' },
       resolves: { fact: RESTORED, value: true },
       maxAttempts: 1,
-      // A camera cannot see temperature.
       liveCoachable: false,
     },
     {
-      id: 'release_shower_stop',
-      when: is(WHERE, 'shower_or_bath'),
+      id: 'check_shower_mixer',
+      when: allOf(is(WHERE, 'one_fixture'), noHotWater),
       instruction: {
-        en: 'Many shower mixers have a safety stop at about 38 °C. Please press and hold the small button on the temperature handle and turn it further towards hot.',
-        de: 'Viele Duscharmaturen haben eine Sicherheitssperre bei etwa 38 °C. Bitte halten Sie den kleinen Knopf am Temperaturgriff gedrückt und drehen Sie weiter in Richtung heiß.',
+        en: 'Please turn the shower mixer all the way to the warm side. Many thermostatic mixers stop at 38 °C: to go further, press the small button on the handle while turning.',
+        de: 'Bitte drehen Sie die Duscharmatur ganz auf die warme Seite. Viele Thermostatarmaturen stoppen bei 38 °C: Um weiterzudrehen, drücken Sie beim Drehen den kleinen Knopf am Griff.',
       },
       requiresAttributes: [],
-      successCheck: { en: 'The water gets hotter than before.', de: 'Das Wasser wird heißer als zuvor.' },
+      successCheck: { en: 'The shower gets hot.', de: 'Die Dusche wird warm.' },
       resolves: { fact: RESTORED, value: true },
       maxAttempts: 1,
       liveCoachable: true,
     },
-    {
-      id: 'reset_boiler_once',
-      // Only where the boiler is the apartment's own. One reset is what the manufacturer allows a user to do.
-      when: ownBoiler,
-      instruction: {
-        en: 'Please have a look at the boiler. It is {{unit.boiler.location}}. If the display shows an F with a number or a light is flashing, press the reset button (the one with the flame symbol) for about three seconds and wait two minutes. Please do this only once. If you smell gas, do not touch the boiler and tell me right away.',
-        de: 'Bitte schauen Sie sich die Therme an. Sie befindet sich hier: {{unit.boiler.location}}. Zeigt die Anzeige ein F mit einer Zahl oder blinkt eine Lampe, drücken Sie die Reset-Taste (die mit dem Flammensymbol) etwa drei Sekunden lang und warten Sie zwei Minuten. Bitte nur ein einziges Mal. Falls Sie Gas riechen, fassen Sie die Therme nicht an und sagen Sie mir sofort Bescheid.',
-      },
-      requiresAttributes: ['boiler.location'],
+    readBoilerDisplayStep(allOf(everywhere, ownSystem)),
+    resetBoilerOnceStep({
+      when: everywhere,
+      ownSystem,
+      restoredFact: RESTORED,
       successCheck: {
-        en: 'The error disappears from the display and the water gets hot again.',
-        de: 'Die Fehleranzeige verschwindet und das Wasser wird wieder heiß.',
+        en: 'The error disappears from the display and after two minutes the water at the tap is hot.',
+        de: 'Die Fehleranzeige verschwindet und nach zwei Minuten kommt warmes Wasser aus dem Hahn.',
       },
-      resolves: { fact: RESTORED, value: true },
-      maxAttempts: 1,
-      liveCoachable: true,
-    },
-    {
-      id: 'check_boiler_fuse',
-      when: ownBoiler,
-      instruction: {
-        en: 'If the display of the boiler is completely dark, it may have no power. The fuse box is {{unit.fusebox.location}}. If a switch there points down, push it up once.',
-        de: 'Wenn die Anzeige der Therme ganz dunkel ist, hat sie vielleicht keinen Strom. Der Sicherungskasten befindet sich hier: {{unit.fusebox.location}}. Zeigt dort ein Schalter nach unten, drücken Sie ihn einmal nach oben.',
-      },
-      requiresAttributes: ['fusebox.location'],
-      successCheck: {
-        en: 'The display of the boiler lights up again and the water gets hot.',
-        de: 'Die Anzeige der Therme leuchtet wieder und das Wasser wird heiß.',
-      },
-      resolves: { fact: RESTORED, value: true },
-      maxAttempts: 1,
-      liveCoachable: true,
-    },
+    }),
+    boilerFuseStep({ when: everywhere, ownSystem, restoredFact: RESTORED }),
     {
       id: 'wait_for_reheat',
-      when: is(STATUS, 'runs_out'),
+      // An electric water heater holds a fixed amount (Stadtbahn Studio: 80 l) and needs hours to heat it again.
+      when: allOf(is(STATUS, 'runs_out'), ownSystem),
       instruction: {
-        en: 'If a lot of hot water was used shortly before – several showers or a bath – the system can need an hour or two to catch up. Please try again after such a break.',
-        de: 'Wenn kurz zuvor viel warmes Wasser gebraucht wurde – mehrere Duschen oder ein Bad –, braucht die Anlage ein bis zwei Stunden zum Nachheizen. Bitte versuchen Sie es nach einer solchen Pause noch einmal.',
+        en: 'The apartment has its own water heater with a limited tank. After a long shower or several showers in a row it needs about two to three hours to heat up again. Please try again in about three hours and tell me if the water is still cold then.',
+        de: 'Die Wohnung hat einen eigenen Warmwasserspeicher mit begrenztem Inhalt. Nach einer langen Dusche oder mehreren Duschen hintereinander braucht er etwa zwei bis drei Stunden, um wieder aufzuheizen. Bitte versuchen Sie es in etwa drei Stunden noch einmal und sagen Sie mir, ob das Wasser dann noch kalt ist.',
       },
       requiresAttributes: [],
-      successCheck: {
-        en: 'After the break the water stays hot for a normal shower.',
-        de: 'Nach der Pause bleibt das Wasser für eine normale Dusche heiß.',
-      },
+      successCheck: { en: 'Three hours later the water is hot again.', de: 'Drei Stunden später ist das Wasser wieder warm.' },
       resolves: { fact: RESTORED, value: true },
       maxAttempts: 1,
       liveCoachable: false,
@@ -183,162 +193,109 @@ export const hotWaterPlaybook: Playbook = {
   ],
 
   evidence: [
+    boilerEvidence.display,
+    boilerEvidence.pressure,
+    boilerEvidence.typePlate,
     {
-      id: 'boiler_display',
-      description: {
-        en: 'Display or indicator lights of the boiler or water heater',
-        de: 'Anzeige oder Kontrolllampen der Therme bzw. des Warmwassergeräts',
-      },
+      id: 'shower_mixer',
+      description: { en: 'The shower mixer with its handle', de: 'Die Duscharmatur mit Griff' },
       kind: 'still',
       required: false,
-      hint: { en: 'Close enough that a code on the display can be read.', de: 'So nah, dass ein Code in der Anzeige lesbar ist.' },
-    },
-    {
-      id: 'boiler_type_plate',
-      description: { en: 'Type plate of the boiler with brand and model', de: 'Typenschild der Therme mit Marke und Modell' },
-      kind: 'still',
-      required: false,
-      hint: {
-        en: 'Usually a sticker on the front, on the side or underneath.',
-        de: 'Meist ein Aufkleber vorn, an der Seite oder an der Unterseite.',
-      },
     },
   ],
 
   work: [
     {
-      id: 'repair_boiler',
-      when: allOf(stillMissing, ownBoiler),
+      id: 'repair_water_heater',
+      when: allOf(missing, everywhere, ownSystem),
       team: 'maintenance',
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'No hot water in the apartment – check and repair the boiler',
-        de: 'Kein Warmwasser in der Wohnung – Therme prüfen und instand setzen',
-      },
-      guestLabel: { en: 'We send a heating technician for the boiler', de: 'Wir schicken einen Heizungstechniker für die Therme' },
-      priority: 'high',
-      due: { kind: 'within_hours', hours: 24 },
-      needsAccess: true,
-      actFirst: false,
-      equipment: ['boiler.model', 'boiler.location'],
-      // A guest without hot water does not wait for a model number; the technician reports it afterwards.
-      blockOnMissingEquipment: false,
-      evidence: ['boiler_display', 'boiler_type_plate'],
-    },
-    {
-      id: 'report_central_hot_water',
-      // The central system is the building management's: our part is to chase them, not to send a technician.
-      when: allOf(stillMissing, wholeApartment, is(SUPPLY, 'central')),
-      team: 'local_ops',
-      skill: 'on_site_check',
-      scopeLevel: 'building',
-      title: {
-        en: "No hot water from the building's central system – call the building management, check notices in the staircase",
-        de: 'Kein Warmwasser aus der Zentralanlage des Hauses – Hausverwaltung anrufen, Aushänge im Treppenhaus prüfen',
-      },
-      guestLabel: {
-        en: 'We clarify the hot water supply with the building management',
-        de: 'Wir klären die Warmwasserversorgung mit der Hausverwaltung',
-      },
-      priority: 'high',
-      due: { kind: 'asap' },
-      needsAccess: false,
-      actFirst: false,
-      equipment: [],
-      blockOnMissingEquipment: false,
-      evidence: [],
-    },
-    {
-      id: 'check_hot_water_system',
-      // Fallback while the unit data does not say how the apartment is supplied.
-      when: allOf(stillMissing, wholeApartment, not(isOneOf(SUPPLY, ['central', 'boiler']))),
-      team: 'maintenance',
-      skill: 'heating',
-      scopeLevel: 'unit',
-      title: {
-        en: 'No hot water in the apartment – find the cause on site (type of supply not on record)',
-        de: 'Kein Warmwasser in der Wohnung – Ursache vor Ort klären (Art der Versorgung nicht hinterlegt)',
+        en: 'No hot water in the apartment – check and repair the boiler or water heater of the flat',
+        de: 'Kein Warmwasser in der Wohnung – Therme bzw. Warmwasserbereiter der Wohnung prüfen und instand setzen',
       },
       guestLabel: { en: 'We send a technician for the hot water', de: 'Wir schicken einen Techniker für das Warmwasser' },
       priority: 'high',
       due: { kind: 'within_hours', hours: 24 },
       needsAccess: true,
       actFirst: false,
-      equipment: ['boiler.model', 'boiler.location'],
+      equipment: BOILER_EQUIPMENT,
       blockOnMissingEquipment: false,
-      evidence: ['boiler_display', 'boiler_type_plate'],
+      evidence: ['boiler_display', 'pressure_gauge', 'boiler_type_plate'],
+      likelyParts: [
+        { en: 'Heating element and thermostat (electric water heater)', de: 'Heizstab und Thermostat (Elektrospeicher)' },
+        { en: 'Ignition electrode (gas boiler)', de: 'Zündelektrode (Gastherme)' },
+      ],
     },
+    boilerPressureWork({ id: 'refill_boiler_pressure', when: allOf(missing, everywhere, ownSystem) }),
     {
-      id: 'repair_shower_hot_water',
-      when: allOf(stillMissing, is(WHERE, 'shower_or_bath')),
+      id: 'repair_shower_mixer',
+      when: allOf(missing, is(WHERE, 'one_fixture')),
       team: 'maintenance',
       skill: 'plumbing',
       scopeLevel: 'unit',
       title: {
-        en: 'No hot water at the shower only – check the mixer and its thermostat cartridge',
-        de: 'Nur an der Dusche kein Warmwasser – Armatur und Thermostatkartusche prüfen',
+        en: 'Only one fixture gets no hot water – check the mixer cartridge and its non-return valves',
+        de: 'Nur eine Entnahmestelle wird nicht warm – Kartusche und Rückflussverhinderer der Armatur prüfen',
       },
       guestLabel: { en: 'We send a plumber for the shower', de: 'Wir schicken einen Installateur für die Dusche' },
-      priority: 'high',
+      priority: 'normal',
       due: { kind: 'within_hours', hours: 24 },
       needsAccess: true,
       actFirst: false,
-      equipment: ['shower.fitting.model'],
+      equipment: ['equipment.shower_mixer.brand', 'equipment.shower_mixer.model'],
       blockOnMissingEquipment: false,
-      evidence: [],
-      likelyParts: [{ en: 'Thermostat cartridge matching the fitting', de: 'Thermostatkartusche passend zur Armatur' }],
+      evidence: ['shower_mixer'],
+      likelyParts: [{ en: 'Thermostat cartridge matching the mixer', de: 'Thermostatkartusche passend zur Armatur' }],
     },
     {
-      id: 'repair_tap_hot_water',
-      when: allOf(stillMissing, isOneOf(WHERE, ['kitchen', 'bathroom_sink'])),
-      team: 'maintenance',
-      skill: 'plumbing',
-      scopeLevel: 'unit',
-      title: {
-        en: 'No hot water at one tap only – check the mixer or the water heater under the sink',
-        de: 'Nur an einem Wasserhahn kein Warmwasser – Armatur oder Untertischgerät prüfen',
-      },
-      guestLabel: { en: 'We send a plumber for the tap', de: 'Wir schicken einen Installateur für den Wasserhahn' },
-      priority: 'normal',
-      due: { kind: 'before_next_checkin', bufferHours: 4 },
-      needsAccess: true,
-      actFirst: false,
-      equipment: [],
-      blockOnMissingEquipment: false,
-      evidence: [],
-    },
-    {
-      id: 'inspect_boiler_after_recovery',
-      // It works again, but a boiler that needed a reset or lost its fuse will do so for the next guest too.
-      when: allOf(is(RESTORED, true), ownBoiler),
+      id: 'check_hot_water_on_site',
+      when: allOf(missing, everywhere, unknown(HOT_WATER_SCOPE)),
       team: 'maintenance',
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'Hot water had failed and came back on its own or after a reset – check the boiler before the next check-in',
-        de: 'Warmwasser war ausgefallen und lief von selbst oder nach einem Reset wieder – Therme vor dem nächsten Check-in prüfen',
+        en: 'No hot water in the apartment – find the cause on site (who runs the hot water is not on record; add it to the unit data)',
+        de: 'Kein Warmwasser in der Wohnung – Ursache vor Ort klären (wer das Warmwasser betreibt, ist nicht hinterlegt; in den Wohnungsdaten ergänzen)',
       },
-      guestLabel: {
-        en: 'We have the boiler checked – nothing more for you to do',
-        de: 'Wir lassen die Therme überprüfen – für Sie ist nichts weiter zu tun',
-      },
-      priority: 'low',
-      due: { kind: 'before_next_checkin', bufferHours: 4 },
-      needsAccess: false,
+      guestLabel: { en: 'We send a technician for the hot water', de: 'Wir schicken einen Techniker für das Warmwasser' },
+      priority: 'high',
+      due: { kind: 'within_hours', hours: 24 },
+      needsAccess: true,
       actFirst: false,
-      equipment: ['boiler.model', 'boiler.location'],
+      equipment: ['heating.description', 'water.description'],
       blockOnMissingEquipment: false,
-      evidence: ['boiler_display'],
+      evidence: [],
     },
+    callBuildingManagement({
+      id: 'call_building_management_hot_water',
+      when: allOf(missing, everywhere, buildingSystem),
+      what: { en: 'Central hot water of the building is out', de: 'Zentrales Warmwasser des Hauses ausgefallen' },
+      guestLabel: { en: 'We are in contact with the building management about the hot water', de: 'Wir sind wegen des Warmwassers mit der Hausverwaltung in Kontakt' },
+    }),
+    buildingEscalation({
+      id: 'escalate_building_hot_water',
+      when: allOf(missing, everywhere, buildingSystem, is(EXPECTED_FIX, 'not_today')),
+      what: { en: 'Central hot water of the building is out', de: 'Zentrales Warmwasser des Hauses ausgefallen' },
+    }),
   ],
 
   compensation: [
     {
-      id: 'comp_no_hot_water',
-      when: allOf(stillMissing, wholeApartment, isOneOf(STATUS, ['none', 'runs_out'])),
+      id: 'comp_no_hot_water_per_night',
+      // Assumption to confirm with the mentors: 15 % of the nightly rate per night without any hot water.
+      when: allOf(missing, everywhere, is(STATUS, 'none')),
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 15, nightsFact: NIGHTS_AFFECTED },
+      offer: 'proactive',
+    },
+    {
+      id: 'comp_hot_water_partial',
+      // Assumption: 5 % per night when hot water is weak, runs out or one fixture is affected.
+      when: allOf(missing, not(allOf(everywhere, is(STATUS, 'none')))),
+      kind: 'refund',
+      basis: { type: 'percent_of_nightly_rate', percent: 5, nightsFact: NIGHTS_AFFECTED },
       offer: 'on_request',
     },
   ],
@@ -350,13 +307,16 @@ export const hotWaterPlaybook: Playbook = {
   guestMessaging: {
     neverSay: [
       ...neverSayAnywhere,
-      'instructions to open the boiler, top up its water pressure or relight a flame',
-      'when a central system run by the building management will work again, unless they have confirmed it',
+      'instructions to open the boiler or water heater, change its temperature setting inside, or top up its pressure',
+      'to press the reset button a second time',
+      'when the central hot water will work again, unless the building management has confirmed it',
+      'that the guest should "just let the water run" again once they said they already did',
     ],
-    tone: 'practical; one check at a time, and say clearly when a technician is the next step',
+    tone: 'practical and quick; the guest wants to shower now, so say what happens next and when they will hear from us',
   },
 
-  handoverWhen: [],
+  handoverWhen: [is(BOOKED_OWN_STAY, true)],
 
+  // S04 and S02: two flats in the Lindenhof front building report the same central system within hours.
   incident: { mergeScope: 'building', minReports: 2, withinHours: 12 },
 }

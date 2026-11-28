@@ -16,6 +16,8 @@ a finished report · **open** = nothing written yet.
 
 Newest first. The main session adds a line whenever it starts, hands over or finishes work, and pushes it.
 
+- 17:15 Foundation wave finished (14 agents). Reviews fixed real defects: the redactor let common first and last names through; water-leak self-help reached only 1 of 10 flats; the laundromat option never reached the S05 guests; S09 shared a neighbour's wifi during an area outage; access texts claimed one code opens every door; the S02 backup key was never offered; cleanliness verdicts were shown to guests. Fixed in the main session: granted compensation is no longer erased by a second proposal for the same rule (state, 1606 tests). Handed to the reactions review: facts from unit data and the booking (lock type, pets allowed, arrives today, nights remaining) are put into each case so playbook rules on them can fire. Root tsconfig allows .ts import extensions so the composition root can mount live/.
+- 17:10 Michael's gesture recognition merged with the live session's work (both kept, 67 tests green in live/) and pushed together with the web client (83a868b).
 - 17:00 Web client finished and reviewed by an independent UI critic (fixed: on phones the case card filled the first screen and pushed the guest's turn below the fold; the camera stayed on when the capture sheet was closed during the permission prompt). Fixture mode: http://127.0.0.1:5173/demo lists 25 states built from Arbio's situations. New in the contract for it: the guest's "Ist es das?" answer per finding (event finding.confirmed; rejected findings never become evidence on a ticket), who is physically on it (onIt), reference and guest picture on question cards, the last change of a ticket with its reason, plain-word fact labels.
 - 16:58 Michael pushed hand pointing, air-circling and gesture recognition for the live inspection (51977b0, including a new 'point' message in the live contract). It overlaps with the live session's work in three files; the live session is merging both in a separate worktree, then main is pushed again.
 - 16:50 Logic wave: builds of decision, reactions, knowledge, signals, proactive issues, views, engine I/O (now strips sound and metadata from videos before the model), engine loop and replayer endpoints are done; reviews running; reconciler and HTTP still building.
@@ -59,12 +61,12 @@ events, new bookings, stay changes and job updates. Modules built before that mu
 | --- | --- | --- | --- | --- |
 | State (fold) | `src/core/state/` | done, reviewed | 1589 green | — |
 | Playbook engine | `src/core/playbook/` | done, adapted | green | — |
-| Policy | `src/core/policy/` | finishing | 518 green | review in the same pass |
+| Policy | `src/core/policy/` | done, adapted | 532 green | — |
 | Store | `src/server/store/` | done, adapted | 259 green | — |
-| Security | `src/server/security/` | finishing | 204 green | review |
+| Security | `src/server/security/` | done, reviewed | 218 green | context redactor for texts without a reservation (open) |
 | Directory | `src/server/directory/` | done, reviewed | 73 green | — |
 | Arbio pack loader | `data/arbio/` | done, reviewed | 42 green | — |
-| Seed playbooks and policy | `data/seed/` | done, in review | 113 green | review of both parts running |
+| Seed playbooks and policy | `data/seed/` | done, reviewed | green | amounts are assumptions to confirm with the mentors |
 | Mocks | `src/adapters/mock/` | done | 78 green | — |
 | Gemini | `src/adapters/gemini/` | done, reviewed | green | — |
 | Gradium | `src/adapters/gradium/` | done | green | — |

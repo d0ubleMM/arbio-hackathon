@@ -1,18 +1,21 @@
 import type { Condition, LocalizedText, Playbook } from '@core/contracts'
-import { allOf, anyOf, confirmed, euros, is, isOneOf, neverSayAnywhere, NIGHTS_AFFECTED, not, waterOnFloorFact } from './shared'
+import { allOf, anyOf, confirmed, euros, is, isOneOf, neverSayAnywhere, NIGHTS_AFFECTED, not, WATER_ON_FLOOR, waterOnFloorFact } from './shared'
 
 /**
- * Dripping or leaking tap: the showcase.
+ * Dripping or leaking tap: not an emergency, and the showcase of the live video session.
  *
  * The guest first closes the tap fully (a live session can watch the spout). If it still drips, a plumber
- * is sent before the next check-in, and the brief names the tap that is installed in that room, because
- * the right cartridge depends on the model and the wrong one means a second visit.
+ * is sent at unit scope before the next arrival, and the brief names the tap that is installed in that room
+ * (equipment.<slug>.model from units.json), because the right cartridge depends on the model and the wrong
+ * one means a second visit. A close-up and a photo of the connection under the basin go on the ticket.
+ * Water on the floor is a leak: the case hands over (and belongs to the water_leak playbook).
+ * Stadtbahn Studio: the owner does small things like a dripping tap himself and wants to be asked first
+ * (knowledge "Stadtbahn Studio: working with the owner"); the reconciler's owner rules decide that.
  */
 
 const LOCATION = 'tap.location'
 const SYMPTOM = 'tap.symptom'
 const DRIPS_AFTER_CLOSING = 'tap.drips_after_closing'
-const WATER_ON_FLOOR = 'water.on_floor'
 
 const BASIN_TAPS = ['kitchen', 'bathroom_sink']
 const SHOWER_OR_BATH = ['shower', 'bathtub']
@@ -34,11 +37,11 @@ const basinTapParts: LocalizedText[] = [
 
 export const tapPlaybook: Playbook = {
   id: 'tap',
-  version: 1,
+  version: 2,
   category: 'tap',
   title: { en: 'Dripping or leaking tap', de: 'Tropfender oder undichter Wasserhahn' },
   description:
-    'A tap, shower mixer or other water fixture drips, will not turn off completely, leaks at its base or connection, or sprays. The water ends up in the basin, bathtub or shower tray: a nuisance and a repair, not an emergency.',
+    'A tap, shower mixer or other water fixture drips, will not turn off completely, leaks at its base or connection, or sprays. The water ends up in the basin, bathtub or shower tray: a nuisance and a repair, not an emergency. Water on the floor or from the ceiling is a water leak instead.',
   examples: [
     'Der Wasserhahn im Bad tropft die ganze Zeit.',
     'The tap in the bathroom keeps dripping.',
@@ -206,7 +209,7 @@ export const tapPlaybook: Playbook = {
       due: { kind: 'before_next_checkin', bufferHours: 4 },
       needsAccess: true,
       actFirst: false,
-      equipment: ['bathroom.tap.model'],
+      equipment: ['equipment.bathroom_tap.brand', 'equipment.bathroom_tap.model'],
       // Not urgent, and the model decides which cartridge fits: one short question beats a second call-out.
       blockOnMissingEquipment: true,
       evidence: ['tap_closeup', 'connection_below', 'drip_clip'],
@@ -227,7 +230,7 @@ export const tapPlaybook: Playbook = {
       due: { kind: 'before_next_checkin', bufferHours: 4 },
       needsAccess: true,
       actFirst: false,
-      equipment: ['kitchen.tap.model'],
+      equipment: ['equipment.kitchen_tap.brand', 'equipment.kitchen_tap.model'],
       blockOnMissingEquipment: true,
       evidence: ['tap_closeup', 'connection_below', 'drip_clip'],
       likelyParts: basinTapParts,
@@ -247,7 +250,7 @@ export const tapPlaybook: Playbook = {
       due: { kind: 'before_next_checkin', bufferHours: 4 },
       needsAccess: true,
       actFirst: false,
-      equipment: ['shower.fitting.model'],
+      equipment: ['equipment.shower_mixer.brand', 'equipment.shower_mixer.model'],
       // The recorded fitting may not be the one at a bathtub, so its absence must not hold the job back.
       blockOnMissingEquipment: false,
       evidence: ['tap_closeup', 'drip_clip'],
@@ -327,6 +330,7 @@ export const tapPlaybook: Playbook = {
   compensation: [
     {
       id: 'comp_tap_goodwill',
+      // Assumption to confirm with the mentors: a small voucher for a tap that drips through the stay.
       when: allOf(is(SYMPTOM, 'drips'), is(DRIPS_AFTER_CLOSING, true)),
       kind: 'voucher',
       basis: { type: 'fixed', amount: euros(10) },
@@ -334,6 +338,7 @@ export const tapPlaybook: Playbook = {
     },
     {
       id: 'comp_tap_unusable',
+      // Assumption: 10 % per night while a tap cannot be closed.
       when: runsAndCannotBeClosed,
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 10, nightsFact: NIGHTS_AFFECTED },
@@ -354,6 +359,6 @@ export const tapPlaybook: Playbook = {
     tone: 'calm and practical; one instruction at a time',
   },
 
-  // Water that reaches the floor and cannot be stopped at the tap is a spreading leak: the emergency logic takes over.
-  handoverWhen: [allOf(is(WATER_ON_FLOOR, true), is(DRIPS_AFTER_CLOSING, true))],
+  // Water on the floor is no longer a tap but a leak: a person takes over and the case belongs to water_leak.
+  handoverWhen: [is(WATER_ON_FLOOR, true)],
 }

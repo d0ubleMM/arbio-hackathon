@@ -27,6 +27,8 @@ import { changeCase } from './world'
 import type { Handlers } from './world'
 
 /** Handler for an event about exactly one case. An unknown case leaves the world as it is. */
+const GRANTED: readonly CompensationState['status'][] = ['approved', 'offered', 'accepted']
+
 function onCase<P extends { caseId: CaseId }>(change: (current: CaseState, payload: P, at: IsoTime) => CaseState) {
   return (world: WorldState, payload: P, at: IsoTime): WorldState =>
     changeCase(world, payload.caseId, (current) => change(current, payload, at))
@@ -447,16 +449,22 @@ export const caseHandlers = {
   })),
 
   // A new proposal for the same rule starts over: the earlier amount and decision no longer apply.
-  'compensation.proposed': onCase((c, p, at) => ({
-    ...c,
-    compensation: upsert(c.compensation, sameRule(p.ruleId), () => ({
-      ruleId: p.ruleId,
-      kind: p.kind,
-      requested: p.requested,
-      status: 'proposed',
-      at,
-    })),
-  })),
+  // A rule whose money was already granted (approved, offered or accepted) keeps that entry: a second
+  // proposal must not erase it, or the policy's limits would undercount what this reservation received.
+  'compensation.proposed': onCase((c, p, at) => {
+    const granted = c.compensation.some((e) => e.ruleId === p.ruleId && GRANTED.includes(e.status))
+    if (granted) return c
+    return {
+      ...c,
+      compensation: upsert(c.compensation, sameRule(p.ruleId), () => ({
+        ruleId: p.ruleId,
+        kind: p.kind,
+        requested: p.requested,
+        status: 'proposed',
+        at,
+      })),
+    }
+  }),
 
   'compensation.decided': onCase((c, p, at) => ({
     ...c,

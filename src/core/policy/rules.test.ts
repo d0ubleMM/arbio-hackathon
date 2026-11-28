@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { CASE_CATEGORIES, type Team } from '@core/contracts'
 import { policyApi, PolicyRulesError } from './index'
 import { deepFreeze, rulesFixture } from './policy.fixtures'
 
@@ -37,7 +38,9 @@ const MONEY_PATHS = [
   'money.autoApproveMaxPerReservation',
   'money.perCategory.cleanliness.autoApproveMax',
   'money.staffSecondFactorAbove',
+  'money.seniorApprovalAbove',
   'contractor.costApprovalAbove',
+  'contractor.ownerConsentAbove',
 ]
 
 const NOT_AN_AMOUNT: [string, unknown][] = [
@@ -152,6 +155,9 @@ describe('parseRules: counts and durations', () => {
   })
 
   it('requires booleans to be booleans', () => {
+    expect(pathOfFailure(rulesWith('money.fixFirst', 'yes'))).toBe('money.fixFirst')
+    expect(pathOfFailure(rulesWith('money.fixFirst', undefined))).toBe('money.fixFirst')
+    expect(pathOfFailure(rulesWith('money.fixFirst', true))).toBe('accepted')
     expect(pathOfFailure(rulesWith('contractor.externalNeedsApproval', 'yes'))).toBe('contractor.externalNeedsApproval')
     expect(pathOfFailure(rulesWith('systemActions.send_unit_info.staffApproval', 0))).toBe('systemActions.send_unit_info.staffApproval')
     expect(pathOfFailure(rulesWith('systemActions.send_unit_info.staffApproval', undefined))).toBe('systemActions.send_unit_info.staffApproval')
@@ -186,7 +192,7 @@ describe('parseRules: nothing is allowed by omission or by a typing mistake', ()
   })
 
   it('rejects missing sections', () => {
-    for (const section of ['money', 'systemActions', 'alwaysHumanCategories', 'confidence', 'selfHelp', 'verification', 'media', 'contractor', 'signals']) {
+    for (const section of ['money', 'systemActions', 'alwaysHumanCategories', 'confidence', 'selfHelp', 'verification', 'media', 'contractor', 'signals', 'responseTargets', 'backOffice']) {
       expect(pathOfFailure(rulesWith(section, undefined))).toBe(section)
     }
   })
@@ -194,6 +200,112 @@ describe('parseRules: nothing is allowed by omission or by a typing mistake', ()
   it('rejects categories that are not strings', () => {
     expect(pathOfFailure(rulesWith('alwaysHumanCategories', ['gas_or_fire', 7]))).toBe('alwaysHumanCategories[1]')
     expect(pathOfFailure(rulesWith('alwaysHumanCategories', 'gas_or_fire'))).toBe('alwaysHumanCategories')
+  })
+})
+
+describe('parseRules: categories come from CASE_CATEGORIES', () => {
+  const entry = { autoApproveMax: { amountMinor: 1000, currency: 'EUR' } }
+
+  it('accepts a per-category limit and an always-human entry for every category', () => {
+    const allLimits = Object.fromEntries(CASE_CATEGORIES.map((category) => [category, entry]))
+    expect(pathOfFailure(rulesWith('money.perCategory', allLimits))).toBe('accepted')
+    expect(pathOfFailure(rulesWith('alwaysHumanCategories', [...CASE_CATEGORIES]))).toBe('accepted')
+  })
+
+  it('rejects a per-category limit for a category that does not exist, at the key itself', () => {
+    expect(pathOfFailure(rulesWith('money.perCategory.hot_tub', entry))).toBe('money.perCategory.hot_tub')
+    expect(pathOfFailure(rulesWith('money.perCategory.Wifi', entry))).toBe('money.perCategory.Wifi')
+    expect(pathOfFailure(rulesWith('money.perCategory.constructor', entry))).toBe('money.perCategory.constructor')
+  })
+
+  it('rejects an always-human category that does not exist', () => {
+    expect(pathOfFailure(rulesWith('alwaysHumanCategories', ['gas_or_fire', 'fire']))).toBe('alwaysHumanCategories[1]')
+    expect(pathOfFailure(rulesWith('alwaysHumanCategories', ['Gas_or_fire']))).toBe('alwaysHumanCategories[0]')
+  })
+})
+
+describe('parseRules: teams', () => {
+  const TEAM_PATHS = ['money.approvalTeam', 'money.seniorApprovalTeam', 'contractor.approvalTeam', 'backOffice.nightPhoneTeam']
+  const TEAMS: Team[] = ['maintenance', 'cleaning', 'local_ops', 'guest_comms', 'guest_experience', 'central_ops', 'finance']
+
+  it.each(TEAM_PATHS)('accepts every team for %s', (path) => {
+    for (const team of TEAMS) expect(pathOfFailure(rulesWith(path, team))).toBe('accepted')
+  })
+
+  it.each(TEAM_PATHS)('rejects something that is not a team for %s', (path) => {
+    for (const value of ['accounting', 'Finance', '', 7, null, undefined]) expect(pathOfFailure(rulesWith(path, value))).toBe(path)
+  })
+})
+
+describe('parseRules: response targets', () => {
+  it('accepts minutes or the same working day for each priority', () => {
+    expect(pathOfFailure(rulesWith('responseTargets.emergency', { withinMinutes: 0 }))).toBe('accepted')
+    expect(pathOfFailure(rulesWith('responseTargets.low', { sameWorkingDay: true }))).toBe('accepted')
+    expect(pathOfFailure(rulesWith('responseTargets.normal', { withinMinutes: 7.5 }))).toBe('accepted')
+  })
+
+  it('needs a target for every priority and knows no other priorities', () => {
+    for (const priority of ['emergency', 'high', 'normal', 'low']) {
+      expect(pathOfFailure(rulesWith(`responseTargets.${priority}`, undefined))).toBe(`responseTargets.${priority}`)
+    }
+    expect(pathOfFailure(rulesWith('responseTargets.urgent', { withinMinutes: 0 }))).toBe('responseTargets.urgent')
+  })
+
+  it('rejects a target that is neither, or both, naming the field to fix where there is one', () => {
+    const NOT_A_TARGET: [unknown, string][] = [
+      [{}, 'responseTargets.high.withinMinutes'],
+      [{ sameWorkingDay: false }, 'responseTargets.high.sameWorkingDay'],
+      [{ withinMinutes: 5, sameWorkingDay: true }, 'responseTargets.high.sameWorkingDay'],
+      [{ within: 5 }, 'responseTargets.high.withinMinutes'],
+      [120, 'responseTargets.high'],
+      ['same day', 'responseTargets.high'],
+      [null, 'responseTargets.high'],
+    ]
+    for (const [target, path] of NOT_A_TARGET) expect(pathOfFailure(rulesWith('responseTargets.high', target))).toBe(path)
+  })
+
+  it('says what a target looks like when the value is not one at all', () => {
+    expect(() => policyApi.parseRules(rulesWith('responseTargets.high', 120))).toThrow(/withinMinutes.*sameWorkingDay: true/)
+  })
+
+  it('rejects minutes that are no duration, at the minutes', () => {
+    for (const minutes of [-1, Number.NaN, Number.POSITIVE_INFINITY, '120']) {
+      expect(pathOfFailure(rulesWith('responseTargets.high', { withinMinutes: minutes }))).toBe('responseTargets.high.withinMinutes')
+    }
+  })
+})
+
+describe('parseRules: back-office hours', () => {
+  it('accepts IANA time zones', () => {
+    for (const zone of ['Europe/Berlin', 'Europe/Vienna', 'UTC', 'America/Argentina/Buenos_Aires', 'Etc/GMT+1']) {
+      expect(pathOfFailure(rulesWith('backOffice.timezone', zone))).toBe('accepted')
+    }
+  })
+
+  it('rejects what is not an IANA time zone', () => {
+    for (const zone of ['Mars/Olympus', '+01:00', 'GMT+1 ', '', 'Europe/', '/Berlin', 7, null]) {
+      expect(pathOfFailure(rulesWith('backOffice.timezone', zone))).toBe('backOffice.timezone')
+    }
+  })
+
+  it('accepts times of day as HH:mm and a window across midnight', () => {
+    expect(pathOfFailure(rulesWith('backOffice.from', '00:00'))).toBe('accepted')
+    expect(pathOfFailure(rulesWith('backOffice.to', '23:59'))).toBe('accepted')
+    const overnight = rulesWith('backOffice', { timezone: 'Europe/Vienna', from: '22:00', to: '06:00', nightPhoneTeam: 'guest_comms' })
+    expect(pathOfFailure(overnight)).toBe('accepted')
+  })
+
+  it.each(['7:00', '07:0', '24:00', '07:60', '0700', '07:00:00', ' 07:00', 'seven', ''])('rejects "%s" as a time of day', (time) => {
+    expect(pathOfFailure(rulesWith('backOffice.from', time))).toBe('backOffice.from')
+    expect(pathOfFailure(rulesWith('backOffice.to', time))).toBe('backOffice.to')
+  })
+
+  it('rejects a window that starts when it ends, which could mean always or never', () => {
+    expect(pathOfFailure(rulesWith('backOffice.to', '07:00'))).toBe('backOffice.to')
+  })
+
+  it('rejects unknown keys', () => {
+    expect(pathOfFailure(rulesWith('backOffice.weekendFrom', '09:00'))).toBe('backOffice.weekendFrom')
   })
 })
 

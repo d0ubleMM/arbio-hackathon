@@ -1,11 +1,12 @@
 import type { Address } from '@core/contracts'
-import { PLACEHOLDER } from './patterns'
+import { matchForm, PLACEHOLDER } from './patterns'
 import type { Rule } from './patterns'
 
 /**
  * Rules built from what is known about one reservation: the unit's secrets and the guest's e-mail address,
- * phone number, name and address. All patterns expect text in decomposed form (NFD), where an accented
- * letter is its base letter followed by combining marks; that is what makes "José" match "Jose".
+ * phone number, name and address. All patterns expect text in the matching form of patterns.ts (matchForm),
+ * where an accented letter is its base letter followed by combining marks; that is what makes "José" match
+ * "Jose".
  *
  * No pattern starts or ends with an optional separator, so a replacement never eats the punctuation or
  * the spaces around what it replaces.
@@ -20,14 +21,14 @@ const BEFORE_WORD = '(?<![\\p{L}\\p{M}])'
 const AFTER_WORD = '(?![\\p{L}\\p{M}])'
 const BEFORE_TOKEN = '(?<![\\p{L}\\p{N}])'
 const AFTER_TOKEN = '(?![\\p{L}\\p{N}])'
-const DIAERESIS = '̈'
+const DIAERESIS = '\u0308'
 
 const isMark = (character: string): boolean => /\p{M}/u.test(character)
 const hasLetterOrDigit = (text: string): boolean => /[\p{L}\p{N}]/u.test(text)
 const letterCount = (text: string): number => (text.match(/\p{L}/gu) ?? []).length
 const unique = (values: readonly string[]): string[] => [...new Set(values)]
 const trimPunctuation = (word: string): string => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
-const wordsOf = (text: string): string[] => text.normalize('NFC').split(/\s+/u).map(trimPunctuation).filter((word) => word !== '')
+const wordsOf = (text: string): string[] => matchForm(text).normalize('NFC').split(/\s+/u).map(trimPunctuation).filter((word) => word !== '')
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
@@ -76,7 +77,7 @@ function sequenceSource(characters: readonly string[]): string {
 
 /** The whole value, plus every run of four or more digits in it ("DEMO-4711" is also given away by "4711"). */
 function secretSequences(value: string): string[][] {
-  const normalized = value.normalize('NFD')
+  const normalized = matchForm(value)
   const significant = [...normalized].filter(hasLetterOrDigit)
   const digitRuns = (normalized.match(/\d{4,}/g) ?? []).map((run) => [...run])
   return significant.length === 0 ? [] : [significant, ...digitRuns]
@@ -98,7 +99,7 @@ export function secretRules(values: readonly string[]): Rule[] {
 
 /** Also finds the address written as "anna dot becker at example dot com". */
 export function emailRules(email: string | undefined): Rule[] {
-  const words = (email ?? '').normalize('NFD').split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '')
+  const words = matchForm(email ?? '').split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '')
   if (words.length < 2) return []
   const between = `(?:${GAP}|${OPTIONAL_GAP}(?:at|dot|punkt)${OPTIONAL_GAP})`
   return ruleFor([`${BEFORE_TOKEN}${words.join(between)}${MARKS}${AFTER_TOKEN}`], PLACEHOLDER.email)
@@ -162,7 +163,7 @@ const isUmlautVowel = (glyph: Glyph | undefined): boolean => glyph !== undefined
 /** The word in its longest spelling ("Müller" becomes m-u-e-l-l-e-r), with the letters that may be left out. */
 function glyphsOf(word: string): Glyph[] {
   const glyphs: Glyph[] = []
-  for (const character of word.normalize('NFD')) {
+  for (const character of matchForm(word)) {
     if (isMark(character)) {
       if (character === DIAERESIS && isUmlautVowel(glyphs.at(-1))) glyphs.push({ base: 'e', optional: true })
     } else if (!hasLetterOrDigit(character)) {
@@ -202,31 +203,83 @@ function wordSource(word: string): string {
 // Names
 // ---------------------------------------------------------------------------------------------------
 
-/** Never replaced on their own: "von 10 bis 12 Uhr" has nothing to do with Mr von Berg. */
-const NOT_A_NAME = new Set([
-  ...['von', 'van', 'der', 'den', 'des', 'del', 'della', 'dos', 'das', 'und', 'and', 'the', 'zur', 'zum', 'vom'],
-  ...['bin', 'ibn', 'ben', 'ter', 'ten', 'los', 'las', 'les'],
+/** Never replaced on their own: titles, articles, conjunctions. "von 10 bis 12 Uhr" has nothing to do with Mr von Berg. */
+const NEVER_A_NAME = new Set([
+  ...['von', 'vom', 'zum', 'zur', 'der', 'den', 'des', 'und', 'and', 'the'],
   ...['herr', 'frau', 'mrs', 'miss', 'sir', 'prof', 'dipl', 'ing', 'mag', 'familie'],
   ...['guest', 'gast', 'demo', 'test', 'user', 'kunde', 'customer'],
 ])
+/**
+ * Particles that are also given names and surnames: "Ben Fischer", "Priya Das", "Wang Bin". Inside a name
+ * ("Ahmed bin Salman", "Maria dos Santos") they are particles and stay readable; at the start or the end of a
+ * person's name they are that person's name and are replaced like every other part.
+ */
+const PARTICLES = new Set(['van', 'del', 'della', 'dos', 'das', 'bin', 'ibn', 'ben', 'ter', 'ten', 'los', 'las', 'les'])
+/** Where one display name holds two people: "Anna & Ben Fischer", "anna und ben", "Fischer, Ben". */
+const BETWEEN_PEOPLE = /[&+/,;]|(?<![\p{L}\p{M}])(?:und|and)(?![\p{L}\p{M}])/iu
 const MIN_PART_LETTERS = 3
 /** "Annas Koffer", "Anna's suitcase". */
 const GENITIVE = "(?:['’]?s)?"
 
+const byLengthDescending = (a: string, b: string): number => b.length - a.length
+const isLowerCase = (word: string): boolean => word === word.toLowerCase() && word !== word.toUpperCase()
+const hasBothCases = (text: string): boolean => /\p{Lu}/u.test(text) && /\p{Ll}/u.test(text)
+
 /**
- * The display name as a whole (so that short names like "Li Wu" are covered) and each part with three or
- * more letters, including the halves of double names. A part only counts as a whole word: "Max" is not
- * replaced inside "maximal".
+ * caseSignificant: the name is written in upper and lower case, so a particle it writes in lower case
+ * ("von der Leyen") is a particle wherever it stands.
  */
-export function nameRules(displayName: string | undefined): Rule[] {
-  const words = wordsOf(displayName ?? '').filter((word) => letterCount(word) > 0)
-  if (words.length === 0) return []
-  const parts = unique(words.flatMap((word) => [word, ...word.split(/[^\p{L}\p{N}]+/u)]))
-    .filter((part) => letterCount(part) >= MIN_PART_LETTERS && !NOT_A_NAME.has(part.toLowerCase()))
-    .sort((a, b) => b.length - a.length)
-  const sources = unique([words.map(wordSource).join(GAP), ...parts.map(wordSource)])
+function isNamePart(part: string, atEdge: boolean, caseSignificant: boolean): boolean {
+  const lower = part.toLowerCase()
+  if (letterCount(part) < MIN_PART_LETTERS || NEVER_A_NAME.has(lower)) return false
+  if (!PARTICLES.has(lower)) return true
+  return atEdge && !(caseSignificant && isLowerCase(part))
+}
+
+/** The words of one person's name that identify them, and the halves of double names. */
+function partsOfPerson(person: string, caseSignificant: boolean): string[] {
+  const words = wordsOf(person).filter((word) => letterCount(word) > 0 && !NEVER_A_NAME.has(word.toLowerCase()))
+  return words.flatMap((word, index) => {
+    const atEdge = index === 0 || index === words.length - 1
+    return [word, ...word.split(/[^\p{L}\p{N}]+/u)].filter((part) => isNamePart(part, atEdge, caseSignificant))
+  })
+}
+
+/** The whole name and its parts with three or more letters, including the halves of double names. */
+function nameSpellings(name: string): { whole: string | undefined; parts: string[] } {
+  const words = wordsOf(name).filter((word) => letterCount(word) > 0)
+  if (words.length === 0) return { whole: undefined, parts: [] }
+  const form = matchForm(name).normalize('NFC')
+  const caseSignificant = hasBothCases(form)
+  const parts = unique(form.split(BETWEEN_PEOPLE).flatMap((person) => partsOfPerson(person, caseSignificant)))
+  return { whole: words.map(wordSource).join(GAP), parts: parts.map(wordSource) }
+}
+
+/**
+ * Each name as a whole (so that short names like "Li Wu" are covered) and each part with three or more
+ * letters. A part only counts as a whole word: "Max" is not replaced inside "maximal". Whole names come
+ * first, so that "Lena Hartmann" becomes one placeholder and not two.
+ */
+export function nameRules(names: readonly (string | undefined)[], placeholder: string = PLACEHOLDER.guestName): Rule[] {
+  const spellings = names.filter((name): name is string => typeof name === 'string').map(nameSpellings)
+  const wholes = unique(spellings.flatMap(({ whole }) => (whole === undefined ? [] : [whole]))).sort(byLengthDescending)
+  const parts = unique(spellings.flatMap(({ parts: each }) => each)).sort(byLengthDescending)
+  const sources = unique([...wholes, ...parts])
+  if (sources.length === 0) return []
   const pattern = new RegExp(`${BEFORE_WORD}(?:${sources.join('|')})${GENITIVE}${AFTER_WORD}`, 'giu')
-  return [{ pattern, replacement: PLACEHOLDER.guestName }]
+  return [{ pattern, replacement: placeholder }]
+}
+
+/**
+ * Firms keep their names: they are not personal data, and a model needs to know that "Haustechnik
+ * Kowalczyk" wrote. An owner can be a company ("Lindenhof Grundbesitz GmbH"); replacing its parts would
+ * also hide the property's name everywhere.
+ */
+const LEGAL_FORM =
+  /(?<![\p{L}\p{N}])(?:gmbh|mbh|ag|kg|ohg|og|gbr|ug|se|e\.\s?v|e\.\s?g|ltd|llc|inc|corp|plc|co|s\.?a|s\.?r\.?l|b\.?v|n\.?v|kft|holding|grundbesitz|immobilien|verwaltung|hausverwaltung|properties|estates?)\.?(?![\p{L}\p{N}])/iu
+
+export function looksLikeCompany(name: string): boolean {
+  return LEGAL_FORM.test(name.normalize('NFC')) || /&/u.test(name)
 }
 
 // ---------------------------------------------------------------------------------------------------

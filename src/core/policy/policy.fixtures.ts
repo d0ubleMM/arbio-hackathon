@@ -5,6 +5,7 @@ import {
   type CaseId,
   type CaseState,
   type CompensationState,
+  type ContractorId,
   type GuestId,
   type IsoTime,
   type Money,
@@ -14,6 +15,8 @@ import {
   type Reservation,
   type ReservationId,
   type RuleEffect,
+  type TicketId,
+  type TicketState,
   type UnitId,
   type VerificationPurpose,
   type VerificationState,
@@ -23,12 +26,14 @@ import {
 /**
  * Test data for the policy tests: one reservation of 1,000.00 EUR over 3 nights, so that the limits of
  * rulesFixture() come out as round numbers: hard cap 300.00 EUR, 50.00 EUR per case, 150.00 EUR per
- * reservation. Pure builders; every call returns fresh objects.
+ * reservation, a second factor above 500.00 EUR and senior approval above 1,000.00 EUR. Pure builders; every
+ * call returns fresh objects.
  */
 
 export const T0 = isoTime(new Date('2026-11-28T12:00:00.000Z'))
 export const RESERVATION_ID = asId<ReservationId>('res_1')
 export const OTHER_RESERVATION_ID = asId<ReservationId>('res_2')
+export const CASE_ID = asId<CaseId>('case_1')
 
 export function eur(amountMinor: number): Money {
   return { amountMinor, currency: 'EUR' }
@@ -43,6 +48,7 @@ export function minutesAfter(start: IsoTime, minutes: number): IsoTime {
   return millisAfter(start, minutes * 60_000)
 }
 
+/** Fix first is off here, so that the limits can be tested on their own; the fix-first tests turn it on. */
 export function rulesFixture(): PolicyRules {
   return {
     version: 1,
@@ -52,6 +58,10 @@ export function rulesFixture(): PolicyRules {
       maxShareOfReservationTotal: 0.3,
       perCategory: { cleanliness: { autoApproveMax: eur(8_000) }, wifi: { autoApproveMax: eur(2_000) } },
       staffSecondFactorAbove: eur(50_000),
+      approvalTeam: 'guest_experience',
+      seniorApprovalAbove: eur(100_000),
+      seniorApprovalTeam: 'finance',
+      fixFirst: false,
     },
     systemActions: {
       resend_access_code: { verification: 'reveal_access_secret', staffApproval: false },
@@ -65,8 +75,22 @@ export function rulesFixture(): PolicyRules {
     selfHelp: { maxAttemptsPerCase: 3 },
     verification: { validForMinutes: 30, maxAttempts: 3, requiredFor: ['reveal_access_secret', 'entry_consent'] },
     media: { maxVideoSeconds: 60, maxUploadBytes: 50_000_000, complaintWindowHoursAfterCheckIn: 24 },
-    contractor: { costApprovalAbove: eur(15_000), reminderAfterMinutes: 30, escalateAfterMinutes: 90, externalNeedsApproval: true },
+    contractor: {
+      costApprovalAbove: eur(15_000),
+      reminderAfterMinutes: 30,
+      escalateAfterMinutes: 90,
+      externalNeedsApproval: true,
+      ownerConsentAbove: eur(50_000),
+      approvalTeam: 'local_ops',
+    },
     signals: { repeatContactOffer: 3, repeatContactHandover: 5, longWaitMinutes: 20 },
+    responseTargets: {
+      emergency: { withinMinutes: 15 },
+      high: { withinMinutes: 120 },
+      normal: { sameWorkingDay: true },
+      low: { withinMinutes: 1440 },
+    },
+    backOffice: { timezone: 'Europe/Berlin', from: '07:00', to: '23:00', nightPhoneTeam: 'guest_comms' },
   }
 }
 
@@ -88,11 +112,12 @@ export function reservationFixture(overrides: Partial<Reservation> = {}): Reserv
 
 export function caseFixture(overrides: Partial<CaseState> = {}): CaseState {
   return {
-    id: asId<CaseId>('case_1'),
+    id: CASE_ID,
     reservationId: RESERVATION_ID,
     unitId: asId<UnitId>('unit_1'),
     buildingId: asId<BuildingId>('building_1'),
     channel: 'web',
+    source: 'guest',
     language: 'en',
     status: 'open',
     owner: { kind: 'agent' },
@@ -104,6 +129,8 @@ export function caseFixture(overrides: Partial<CaseState> = {}): CaseState {
     tone: 'calm',
     wantsHuman: false,
     transcript: [],
+    notes: [],
+    issueKeys: [],
     media: [],
     selfHelp: [],
     ticketIds: [],
@@ -130,10 +157,44 @@ export function verificationEntry(purpose: VerificationPurpose, status: Verifica
   return { purpose, status, attempts, at }
 }
 
-export function worldFixture(cases: CaseState[] = [], approvedRules: RuleEffect[] = []): WorldState {
+/** A ticket of the default case in the given state. */
+export function ticketFixture(status: TicketState['status'], overrides: Partial<TicketState> = {}): TicketState {
+  return {
+    id: asId<TicketId>('ticket_1'),
+    caseIds: [CASE_ID],
+    scope: { level: 'unit', unitId: asId<UnitId>('unit_1'), buildingId: asId<BuildingId>('building_1') },
+    team: 'maintenance',
+    category: 'hot_water',
+    title: 'Boiler',
+    guestLabel: 'A technician looks at the boiler',
+    priority: 'high',
+    needsAccess: true,
+    brief: { problem: [], tried: [], equipment: [], missingEquipment: [], evidence: [], access: { mode: 'unknown' }, likelyParts: [] },
+    derivedFrom: { playbookId: 'hot_water', playbookVersion: 1, workRuleId: 'repair_boiler' },
+    dedupeKey: 'unit:unit_1|hot_water|repair_boiler',
+    status,
+    declinedBy: [],
+    channelMessageIds: [],
+    reports: [],
+    remindersSent: 0,
+    changes: [],
+    createdAt: T0,
+    updatedAt: T0,
+    ...overrides,
+  }
+}
+
+/** A work report as the state fold records it on a ticket. */
+export function workReport(outcome: TicketState['reports'][number]['outcome'] = 'done'): TicketState['reports'][number] {
+  return { at: T0, contractorId: asId<ContractorId>('contractor_1'), outcome, details: {} }
+}
+
+export function worldFixture(cases: CaseState[] = [], approvedRules: RuleEffect[] = [], tickets: TicketState[] = []): WorldState {
   const byId: Record<CaseId, CaseState> = {}
   for (const caseState of cases) byId[caseState.id] = caseState
-  return { seq: cases.length, cases: byId, tickets: {}, questions: {}, knowledge: {}, ruleProposals: {}, effects: {}, approvedRules }
+  const ticketsById: Record<TicketId, TicketState> = {}
+  for (const ticket of tickets) ticketsById[ticket.id] = ticket
+  return { seq: cases.length, cases: byId, tickets: ticketsById, questions: {}, knowledge: {}, ruleProposals: {}, effects: {}, approvedRules, issues: {}, devices: {} }
 }
 
 export interface InputOptions {
@@ -141,6 +202,7 @@ export interface InputOptions {
   /** Further cases in the world besides the one under evaluation. */
   otherCases?: CaseState[]
   approvedRules?: RuleEffect[]
+  tickets?: TicketState[]
   reservation?: Reservation
   rules?: PolicyRules
   now?: IsoTime
@@ -153,7 +215,7 @@ export function inputFixture(subject: PolicySubject, options: InputOptions = {})
     subject,
     case: caseState,
     reservation: options.reservation ?? reservationFixture(),
-    world: worldFixture([caseState, ...(options.otherCases ?? [])], options.approvedRules ?? []),
+    world: worldFixture([caseState, ...(options.otherCases ?? [])], options.approvedRules ?? [], options.tickets ?? []),
     rules: options.rules ?? rulesFixture(),
     now: options.now ?? T0,
   }

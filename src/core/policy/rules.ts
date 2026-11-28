@@ -1,25 +1,21 @@
 import { z } from 'zod'
-import type { PolicyRules, SystemActionType, VerificationPurpose } from '@core/contracts'
+import { CASE_CATEGORIES } from '@core/contracts'
+import type { PolicyRules } from '@core/contracts'
+import { SYSTEM_ACTIONS, TEAMS, TICKET_PRIORITIES, VERIFICATION_PURPOSES, type NothingMissing } from './vocabulary'
 
-const SYSTEM_ACTIONS = [
-  'resend_access_code',
-  'share_wifi_credentials',
-  'grant_late_checkout',
-  'grant_early_checkin',
-  'send_unit_info',
-] as const satisfies readonly SystemActionType[]
+/** An IANA name such as "Europe/Berlin" or "UTC". Offsets such as "+01:00" are not names. */
+const IANA_NAME = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/
+const CLOCK_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 
-const VERIFICATION_PURPOSES = [
-  'reveal_access_secret',
-  'accept_compensation',
-  'entry_consent',
-  'change_reservation',
-] as const satisfies readonly VerificationPurpose[]
-
-/** Fails to compile when the contract gains a value that the lists above do not know yet. */
-type NothingMissing<Missing extends never> = Missing
-type AllSystemActionsListed = NothingMissing<Exclude<SystemActionType, (typeof SYSTEM_ACTIONS)[number]>>
-type AllVerificationPurposesListed = NothingMissing<Exclude<VerificationPurpose, (typeof VERIFICATION_PURPOSES)[number]>>
+function isIanaTimeZone(value: string): boolean {
+  if (!IANA_NAME.test(value)) return false
+  try {
+    Intl.DateTimeFormat('en', { timeZone: value })
+    return true
+  } catch {
+    return false
+  }
+}
 
 /**
  * Every object is strict: an unknown key is an error, not something to drop. A misspelt optional key (for
@@ -30,6 +26,19 @@ const share = z.number().min(0).max(1)
 const count = z.int().nonnegative()
 const duration = z.number().nonnegative()
 const verificationPurpose = z.enum(VERIFICATION_PURPOSES)
+const team = z.enum(TEAMS)
+const caseCategory = z.enum(CASE_CATEGORIES)
+const clockTime = z.string().regex(CLOCK_TIME, 'expected a time of day as HH:mm, from 00:00 to 23:59')
+const timeZone = z.string().refine(isIanaTimeZone, 'expected an IANA time zone such as Europe/Berlin')
+
+const responseTarget = z.union([z.strictObject({ withinMinutes: duration }), z.strictObject({ sameWorkingDay: z.literal(true) })], {
+  error: 'expected { withinMinutes: <minutes> } or { sameWorkingDay: true }',
+})
+
+// "07:00 to 07:00" could mean always or never; a window across midnight (22:00 to 06:00) is fine.
+const backOffice = z
+  .strictObject({ timezone: timeZone, from: clockTime, to: clockTime, nightPhoneTeam: team })
+  .refine((hours) => hours.from !== hours.to, { error: 'from and to must differ', path: ['to'] })
 
 const rulesObject = z.strictObject({
   version: count,
@@ -37,15 +46,17 @@ const rulesObject = z.strictObject({
     autoApproveMaxPerCase: money,
     autoApproveMaxPerReservation: money,
     maxShareOfReservationTotal: share,
-    perCategory: z.record(z.string(), z.strictObject({ autoApproveMax: money })),
+    // Partial: a category without an entry uses autoApproveMaxPerCase. A key outside CASE_CATEGORIES is an error.
+    perCategory: z.partialRecord(caseCategory, z.strictObject({ autoApproveMax: money })),
     staffSecondFactorAbove: money,
+    approvalTeam: team,
+    seniorApprovalAbove: money,
+    seniorApprovalTeam: team,
+    fixFirst: z.boolean(),
   }),
   // An enum-keyed record is exhaustive: every system action needs an entry, so none is allowed by omission.
-  systemActions: z.record(
-    z.enum(SYSTEM_ACTIONS),
-    z.strictObject({ verification: verificationPurpose.optional(), staffApproval: z.boolean() }),
-  ),
-  alwaysHumanCategories: z.array(z.string()),
+  systemActions: z.record(z.enum(SYSTEM_ACTIONS), z.strictObject({ verification: verificationPurpose.optional(), staffApproval: z.boolean() })),
+  alwaysHumanCategories: z.array(caseCategory),
   confidence: z.strictObject({ actAbove: share, handoverBelow: share }),
   selfHelp: z.strictObject({ maxAttemptsPerCase: count }),
   verification: z.strictObject({
@@ -63,12 +74,16 @@ const rulesObject = z.strictObject({
     reminderAfterMinutes: duration,
     escalateAfterMinutes: duration,
     externalNeedsApproval: z.boolean(),
+    ownerConsentAbove: money,
+    approvalTeam: team,
   }),
   signals: z.strictObject({
     repeatContactOffer: count,
     repeatContactHandover: count,
     longWaitMinutes: duration,
   }),
+  responseTargets: z.record(z.enum(TICKET_PRIORITIES), responseTarget),
+  backOffice,
 })
 
 /** What the schema lets through is a PolicyRules ... */
@@ -81,7 +96,7 @@ const rulesSchema: z.ZodType<PolicyRules> = rulesObject
  */
 type AllKeysRequired<T> = T extends readonly (infer Item)[] ? AllKeysRequired<Item>[] : T extends object ? { [Key in keyof T]-?: AllKeysRequired<T[Key]> } : T
 type KeysMissingInSchema = AllKeysRequired<z.output<typeof rulesObject>> extends AllKeysRequired<PolicyRules> ? never : 'the schema lacks a key of PolicyRules'
-type SchemaKnowsEveryKey = NothingMissing<KeysMissingInSchema>
+export type SchemaKnowsEveryKey = NothingMissing<KeysMissingInSchema>
 
 /** Thrown by parseRules. path names the first problem, e.g. "money.autoApproveMaxPerCase.amountMinor". */
 export class PolicyRulesError extends Error {
@@ -103,9 +118,22 @@ function formatPath(segments: readonly PropertyKey[]): string {
 }
 
 /** An unknown key is reported at the place of the key itself, not at its parent object. */
-function pathOfIssue(issue: z.core.$ZodIssue): string {
-  if (issue.code !== 'unrecognized_keys') return formatPath(issue.path)
-  return formatPath([...issue.path, ...issue.keys.slice(0, 1)])
+function pathOfIssue(issue: z.core.$ZodIssue): PropertyKey[] {
+  if (issue.code !== 'unrecognized_keys') return issue.path
+  return [...issue.path, ...issue.keys.slice(0, 1)]
+}
+
+/**
+ * For a value that fits no alternative of a union ({ withinMinutes } or { sameWorkingDay: true }), the
+ * alternative with the fewest problems names the field to fix, as long as its problem lies inside the value.
+ */
+function innermost(issue: z.core.$ZodIssue): { path: PropertyKey[]; message: string } {
+  if (issue.code !== 'invalid_union') return { path: pathOfIssue(issue), message: issue.message }
+  const closest = [...issue.errors].sort((a, b) => a.length - b.length)[0]
+  const first = closest?.[0]
+  if (first === undefined || pathOfIssue(first).length === 0) return { path: issue.path, message: issue.message }
+  const inner = innermost(first)
+  return { path: [...issue.path, ...inner.path], message: inner.message }
 }
 
 /** Validates raw policy rules and returns a copy that shares nothing with the input. */
@@ -114,5 +142,6 @@ export function parseRules(raw: unknown): PolicyRules {
   if (result.success) return result.data
   const [first, ...rest] = result.error.issues
   if (first === undefined) throw new PolicyRulesError('(root)', 'invalid input', 0)
-  throw new PolicyRulesError(pathOfIssue(first), first.message, rest.length)
+  const problem = innermost(first)
+  throw new PolicyRulesError(formatPath(problem.path), problem.message, rest.length)
 }

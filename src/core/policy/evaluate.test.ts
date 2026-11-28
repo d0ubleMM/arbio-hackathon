@@ -11,6 +11,7 @@ import {
   type PolicySubject,
   type PolicyVerdict,
   type SystemActionType,
+  type Team,
   type TicketId,
 } from '@core/contracts'
 import { isPolicyRuleId, policyApi } from './index'
@@ -101,7 +102,7 @@ describe('agent_action: all other cases', () => {
   it('does not look at amounts: that is the job of the compensation subject', () => {
     const limitsUsedUp = caseFixture({ compensation: [compensationEntry(30_000)] })
     expect(act(ACTIONS.propose_compensation, 'hot_water', { case: limitsUsedUp }).outcome).toBe('allow')
-    const subject: PolicySubject = { kind: 'compensation', ruleId: 'comp_rule', amount: eur(1), category: 'hot_water' }
+    const subject: PolicySubject = { kind: 'compensation', ruleId: 'requested_rule', amount: eur(1), category: 'hot_water' }
     expect(policyApi.evaluate(inputFixture(subject, { case: limitsUsedUp })).outcome).toBe('deny')
   })
 
@@ -134,8 +135,13 @@ describe('system_action', () => {
     expect(run('send_unit_info').outcome).toBe('allow')
   })
 
-  it('asks for staff approval where the rules demand it', () => {
-    expect(run('grant_late_checkout')).toEqual({ outcome: 'needs_staff_approval', ruleIds: ['system.staff_approval'], reasons: expect.any(Array) })
+  it('asks Guest Communication for approval where the rules demand it', () => {
+    expect(run('grant_late_checkout')).toEqual({
+      outcome: 'needs_staff_approval',
+      approverTeam: 'guest_comms',
+      ruleIds: ['system.staff_approval'],
+      reasons: expect.any(Array),
+    })
   })
 
   it('asks for the one-time code when the guest never passed it', () => {
@@ -177,6 +183,7 @@ describe('system_action', () => {
   it('puts staff approval first and names a missing code along with it', () => {
     expect(run('grant_early_checkin')).toEqual({
       outcome: 'needs_staff_approval',
+      approverTeam: 'guest_comms',
       verification: 'change_reservation',
       ruleIds: ['system.staff_approval', 'system.verification'],
       reasons: expect.any(Array),
@@ -184,17 +191,39 @@ describe('system_action', () => {
     const passed = verifiedCase(verificationEntry('change_reservation', 'passed', T0))
     expect(run('grant_early_checkin', { case: passed })).toEqual({
       outcome: 'needs_staff_approval',
+      approverTeam: 'guest_comms',
       ruleIds: ['system.staff_approval'],
       reasons: expect.any(Array),
     })
   })
 
-  it('follows the rules, not the name of the action', () => {
+  it('asks for the code the rule of an action names, whatever the action', () => {
     const rules = rulesFixture()
     rules.systemActions.send_unit_info = { verification: 'entry_consent', staffApproval: false }
-    rules.systemActions.resend_access_code = { staffApproval: false }
     expect(run('send_unit_info', { rules })).toMatchObject({ outcome: 'needs_guest_verification', verification: 'entry_consent' })
+  })
+
+  it('asks for the code an action needs by its nature only where requiredFor makes it mandatory', () => {
+    const rules = rulesFixture()
+    rules.systemActions.resend_access_code = { staffApproval: false }
+    rules.systemActions.grant_late_checkout = { staffApproval: false }
+    // reveal_access_secret is in requiredFor, change_reservation is not.
+    expect(run('resend_access_code', { rules })).toMatchObject({ outcome: 'needs_guest_verification', verification: 'reveal_access_secret' })
+    expect(run('grant_late_checkout', { rules }).outcome).toBe('allow')
+    rules.verification.requiredFor = ['reveal_access_secret', 'change_reservation']
+    expect(run('grant_late_checkout', { rules })).toMatchObject({ outcome: 'needs_guest_verification', verification: 'change_reservation' })
+    rules.verification.requiredFor = []
     expect(run('resend_access_code', { rules }).outcome).toBe('allow')
+  })
+
+  it('asks for one code at a time when an action needs two', () => {
+    const rules = rulesFixture()
+    rules.systemActions.resend_access_code = { verification: 'entry_consent', staffApproval: false }
+    expect(run('resend_access_code', { rules })).toMatchObject({ outcome: 'needs_guest_verification', verification: 'entry_consent' })
+    const halfway = verifiedCase(verificationEntry('entry_consent', 'passed', T0))
+    expect(run('resend_access_code', { rules, case: halfway })).toMatchObject({ outcome: 'needs_guest_verification', verification: 'reveal_access_secret' })
+    const both = verifiedCase(verificationEntry('entry_consent', 'passed', T0), verificationEntry('reveal_access_secret', 'passed', T0))
+    expect(run('resend_access_code', { rules, case: both }).outcome).toBe('allow')
   })
 
   it.each(['open_all_doors', 'constructor', 'toString', '__proto__', ''])('denies "%s", for which the policy has no rule', (action) => {
@@ -215,6 +244,38 @@ describe('system_action', () => {
   })
 })
 
+describe('system_action: categories a person always handles', () => {
+  const fire = (overrides: Partial<CaseState> = {}) => caseFixture({ category: 'gas_or_fire', ...overrides })
+
+  it('sends an action that would be allowed to Guest Communication instead', () => {
+    expect(run('share_wifi_credentials', { case: fire() })).toEqual({
+      outcome: 'needs_staff_approval',
+      approverTeam: 'guest_comms',
+      ruleIds: ['action.always_human'],
+      reasons: expect.any(Array),
+    })
+  })
+
+  it('keeps asking for the one-time code next to the approval', () => {
+    expect(run('resend_access_code', { case: fire() })).toMatchObject({
+      outcome: 'needs_staff_approval',
+      approverTeam: 'guest_comms',
+      verification: 'reveal_access_secret',
+      ruleIds: ['action.always_human', 'system.verification'],
+    })
+    const passed = fire({ verifications: [verificationEntry('reveal_access_secret', 'passed', T0)] })
+    expect(run('resend_access_code', { case: passed })).toMatchObject({ outcome: 'needs_staff_approval', ruleIds: ['action.always_human'] })
+  })
+
+  it('names both rules where the action needs approval anyway', () => {
+    expect(run('grant_late_checkout', { case: fire() })).toMatchObject({ outcome: 'needs_staff_approval', ruleIds: ['system.staff_approval', 'action.always_human'] })
+  })
+
+  it('still denies an action without a rule', () => {
+    expect(run('open_all_doors' as SystemActionType, { case: fire() })).toMatchObject({ outcome: 'deny', ruleIds: ['system.unknown_action'] })
+  })
+})
+
 // ---------------------------------------------------------------------------------------------------
 // dispatch
 // ---------------------------------------------------------------------------------------------------
@@ -232,8 +293,16 @@ describe('dispatch', () => {
     expect(dispatch(false, { actFirst: true }).outcome).toBe('allow')
   })
 
-  it('needs staff approval for an external firm when the rules say so', () => {
-    expect(dispatch(true)).toEqual({ outcome: 'needs_staff_approval', ruleIds: ['dispatch.external_approval'], reasons: expect.any(Array) })
+  it('needs approval by the contractor approval team for an external firm when the rules say so', () => {
+    expect(dispatch(true)).toEqual({ outcome: 'needs_staff_approval', approverTeam: 'local_ops', ruleIds: ['dispatch.external_approval'], reasons: expect.any(Array) })
+  })
+
+  it('asks the team the rules name, and has no amount to ask an owner about', () => {
+    const rules = rulesFixture()
+    rules.contractor.approvalTeam = 'central_ops'
+    const verdict = policyApi.evaluate(inputFixture({ kind: 'dispatch', workRuleId: 'repair_boiler', actFirst: false, external: true }, { rules }))
+    expect(verdict).toMatchObject({ approverTeam: 'central_ops' })
+    expect('ownerConsent' in verdict).toBe(false)
   })
 
   it('allows an external firm when the rules do not ask for approval', () => {
@@ -254,9 +323,11 @@ describe('dispatch', () => {
 // contractor_cost
 // ---------------------------------------------------------------------------------------------------
 
-function cost(amount: Money, costApprovalAbove = 15_000): PolicyVerdict {
+/** Fixture levels: approval above 150.00 EUR, the owner's consent above 500.00 EUR. */
+function cost(amount: Money, costApprovalAbove = 15_000, ownerConsentAbove = 50_000): PolicyVerdict {
   const rules = rulesFixture()
   rules.contractor.costApprovalAbove = eur(costApprovalAbove)
+  rules.contractor.ownerConsentAbove = eur(ownerConsentAbove)
   return policyApi.evaluate(inputFixture({ kind: 'contractor_cost', ticketId: asId<TicketId>('ticket_1'), amount }, { rules }))
 }
 
@@ -267,9 +338,31 @@ describe('contractor_cost', () => {
     expect(cost(eur(15_000)).outcome).toBe('allow')
   })
 
-  it('needs staff approval from one cent above the limit', () => {
-    expect(cost(eur(15_001))).toEqual({ outcome: 'needs_staff_approval', ruleIds: ['contractor.cost_limit'], reasons: expect.any(Array) })
+  it('needs approval by the contractor approval team from one cent above the limit', () => {
+    expect(cost(eur(15_001))).toEqual({ outcome: 'needs_staff_approval', approverTeam: 'local_ops', ruleIds: ['contractor.cost_limit'], reasons: expect.any(Array) })
     expect(cost(eur(1_000_000)).outcome).toBe('needs_staff_approval')
+  })
+
+  it("needs the owner's written consent from one cent above the owner's level", () => {
+    expect('ownerConsent' in cost(eur(50_000))).toBe(false)
+    expect(cost(eur(50_001))).toEqual({
+      outcome: 'needs_staff_approval',
+      approverTeam: 'local_ops',
+      ownerConsent: true,
+      ruleIds: ['contractor.cost_limit', 'contractor.owner_consent'],
+      reasons: expect.any(Array),
+    })
+  })
+
+  it("asks for the owner's consent even where the owner's level lies below the approval limit", () => {
+    expect(cost(eur(12_000), 15_000, 10_000)).toEqual({
+      outcome: 'needs_staff_approval',
+      approverTeam: 'local_ops',
+      ownerConsent: true,
+      ruleIds: ['contractor.owner_consent'],
+      reasons: expect.any(Array),
+    })
+    expect(cost(eur(10_000), 15_000, 10_000).outcome).toBe('allow')
   })
 
   it('with a limit of zero only lets work without cost pass', () => {
@@ -287,13 +380,19 @@ describe('contractor_cost', () => {
     ['missing', undefined],
   ]
 
-  it.each(NOT_AN_AMOUNT)('sends an estimate that is %s to a person', (_label, amount) => {
-    expect(cost(amount as Money)).toMatchObject({ outcome: 'needs_staff_approval', ruleIds: ['contractor.cost_limit'] })
+  it.each(NOT_AN_AMOUNT)("sends an estimate that is %s to a person, as if above both levels", (_label, amount) => {
+    expect(cost(amount as Money)).toMatchObject({
+      outcome: 'needs_staff_approval',
+      approverTeam: 'local_ops',
+      ownerConsent: true,
+      ruleIds: ['contractor.cost_limit', 'contractor.owner_consent'],
+    })
   })
 
-  it('sends every estimate to a person when the limit cannot be read', () => {
+  it('sends every estimate to a person when a level cannot be read', () => {
     expect(cost(eur(1), Number.NaN).outcome).toBe('needs_staff_approval')
     expect(cost(eur(0), -5).outcome).toBe('needs_staff_approval')
+    expect(cost(eur(0), 15_000, Number.NaN)).toMatchObject({ outcome: 'needs_staff_approval', ownerConsent: true })
   })
 })
 
@@ -302,30 +401,59 @@ describe('contractor_cost', () => {
 // ---------------------------------------------------------------------------------------------------
 
 const PLAN_SUBJECT: PolicySubject = { kind: 'agent_action', action: ACTIONS.propose_plan }
-const LARGE_COMPENSATION: PolicySubject = { kind: 'compensation', ruleId: 'comp_rule', amount: eur(40_000), category: 'hot_water' }
+const LARGE_COMPENSATION: PolicySubject = { kind: 'compensation', ruleId: 'requested_rule', amount: eur(40_000), category: 'hot_water' }
 
 const SUBJECTS: PolicySubject[] = [
   PLAN_SUBJECT,
+  { kind: 'agent_action', action: ACTIONS.propose_compensation },
   LARGE_COMPENSATION,
-  { kind: 'compensation', ruleId: 'comp_rule', amount: eur(100), category: 'hot_water' },
+  { kind: 'compensation', ruleId: 'requested_rule', amount: eur(100), category: 'hot_water' },
   { kind: 'system_action', action: 'resend_access_code' },
   { kind: 'system_action', action: 'grant_early_checkin' },
+  { kind: 'system_action', action: 'share_wifi_credentials' },
   { kind: 'dispatch', workRuleId: 'repair_boiler', actFirst: true, external: true },
   { kind: 'contractor_cost', ticketId: asId<TicketId>('ticket_1'), amount: eur(20_000) },
+  { kind: 'contractor_cost', ticketId: asId<TicketId>('ticket_1'), amount: eur(90_000) },
+  { kind: 'guest_consent', purpose: 'entry_consent' },
+  { kind: 'guest_consent', purpose: 'accept_compensation' },
 ]
 
+/** A compensation request is always made in the category of its case. */
+function inCategory(subject: PolicySubject, category: string): PolicySubject {
+  return subject.kind === 'compensation' ? { ...subject, category } : subject
+}
+
+function judged(subject: PolicySubject, category: string, options: InputOptions = {}): PolicyVerdict {
+  return policyApi.evaluate(inputFixture(inCategory(subject, category), { ...options, case: caseFixture({ category }) }))
+}
+
 const OUTCOMES: PolicyVerdict['outcome'][] = ['allow', 'allow_clipped', 'needs_guest_verification', 'needs_staff_approval', 'deny']
+const TEAMS: Team[] = ['maintenance', 'cleaning', 'local_ops', 'guest_comms', 'guest_experience', 'central_ops', 'finance']
 
 describe('evaluate: every verdict', () => {
   it.each(SUBJECTS)('for $kind has a known outcome, known rule ids and internal reasons', (subject) => {
     for (const category of ['hot_water', 'gas_or_fire']) {
-      const verdict = policyApi.evaluate(inputFixture(subject, { case: caseFixture({ category }) }))
+      const verdict = judged(subject, category)
       expect(OUTCOMES).toContain(verdict.outcome)
       expect(verdict.ruleIds.every(isPolicyRuleId)).toBe(true)
       expect(new Set(verdict.ruleIds).size).toBe(verdict.ruleIds.length)
       expect(verdict.reasons.length).toBeGreaterThan(0)
       expect(Object.values(verdict)).not.toContain(undefined)
       if (verdict.outcome !== 'allow') expect(verdict.ruleIds.length).toBeGreaterThan(0)
+    }
+  })
+
+  it.each(SUBJECTS)('for $kind names the approving team exactly when staff has to approve', (subject) => {
+    for (const fixFirst of [false, true]) {
+      for (const category of ['hot_water', 'gas_or_fire']) {
+        const rules = rulesFixture()
+        rules.money.fixFirst = fixFirst
+        const verdict = judged(subject, category, { rules })
+        if (verdict.outcome === 'needs_staff_approval') expect(TEAMS).toContain(verdict.approverTeam)
+        else expect('approverTeam' in verdict).toBe(false)
+        if (verdict.secondFactor !== undefined) expect(verdict).toMatchObject({ outcome: 'needs_staff_approval', secondFactor: true })
+        if (verdict.ownerConsent !== undefined) expect(verdict).toMatchObject({ outcome: 'needs_staff_approval', ownerConsent: true })
+      }
     }
   })
 
@@ -358,12 +486,12 @@ describe('evaluate: damaged input never becomes permission', () => {
   })
 
   it.each(SUBJECTS)('denies $kind when the rules are missing', (subject) => {
-    const input = { ...inputFixture(subject, { case: caseFixture({ category: 'gas_or_fire' }) }), rules: {} } as unknown as PolicyInput
+    const input = { ...inputFixture(inCategory(subject, 'gas_or_fire'), { case: caseFixture({ category: 'gas_or_fire' }) }), rules: {} } as unknown as PolicyInput
     expect(policyApi.evaluate(input)).toMatchObject({ outcome: 'deny', ruleIds: ['policy.evaluation_failed'] })
   })
 
   it.each(SUBJECTS)('never allows $kind on its own when a part of the input is missing', (subject) => {
-    const complete = inputFixture(subject, { case: caseFixture({ category: 'gas_or_fire' }) })
+    const complete = inputFixture(inCategory(subject, 'gas_or_fire'), { case: caseFixture({ category: 'gas_or_fire' }) })
     for (const part of ['case', 'reservation', 'world', 'rules', 'now'] as const) {
       const damaged = { ...complete, [part]: undefined } as unknown as PolicyInput
       const withoutDamage = policyApi.evaluate(complete).outcome

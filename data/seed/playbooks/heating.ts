@@ -1,43 +1,98 @@
 import type { Condition, Playbook } from '@core/contracts'
-import { allOf, anyOf, below, boilerErrorCodeFact, is, isOneOf, neverSayAnywhere, NIGHTS_AFFECTED, not } from './shared'
+import {
+  allOf,
+  anyOf,
+  below,
+  BOILER_DISPLAY,
+  BOILER_EQUIPMENT,
+  boilerDisplayFact,
+  boilerEvidence,
+  boilerFuseStep,
+  boilerPressureWork,
+  BOOKED_OWN_STAY,
+  bookedOwnStayFact,
+  buildingEscalation,
+  callBuildingManagement,
+  ERROR_CODE,
+  errorCodeFact,
+  EXPECTED_FIX,
+  expectedFixFact,
+  findReplacementFlat,
+  HEALTH_RISK,
+  healthRiskFact,
+  HEATING_SCOPE,
+  heatingScopeFact,
+  is,
+  isOneOf,
+  neverSayAnywhere,
+  NIGHTS_AFFECTED,
+  not,
+  othersAffectedFact,
+  PRESSURE_CODES,
+  readBoilerDisplayStep,
+  resetBoilerOnceStep,
+  RESET_TRIED_TODAY,
+  resetTriedTodayFact,
+  SMALL_CHILD,
+  smallChildFact,
+  unknown,
+  WANTS_TO_MOVE,
+  wantsToMoveFact,
+} from './shared'
 
 /**
  * Heating does not work as it should.
  *
- * Most reports end at the thermostat. If not, who runs the system decides the work: the apartment's own
- * gas boiler is repaired by our technician, a central heating belongs to the building management. A cold
- * apartment also gets an electric heater from the local team, as a ticket that ends with the stay.
+ * Who runs the system decides the work (unit attribute heating.scope, derived from units.json):
+ * - unit: the flat's own gas boiler (Lindenhof back building, S01) or electric heaters. The guest may read the
+ *   display and reset once (knowledge "Gastherme Vaillant ecoTEC"); then our technician comes. A small child,
+ *   someone ill or a cold flat raises the priority. The electric heater from the unit data bridges the time.
+ * - building: central or district heating (Lindenhof front building, S04; Hofgarten; Kanalblick). HOW_WE_WORK
+ *   #11: nobody from Arbio touches it; Guest Communication calls the building management's emergency line.
+ * A part on order means a follow-up visit, and a flat that stays cold past today with a small child or a
+ * guest who asks for it means a move per HOW_WE_WORK #10.
  */
 
 const STATUS = 'heating.status'
 const RESTORED = 'heating.restored'
 const ROOM_TEMPERATURE = 'heating.room_temperature_c'
-const TYPE = 'heating.type'
+const INTERIM_ENOUGH = 'heating.interim_heat_enough'
+const PART_ON_ORDER = 'heating.part_on_order'
+/** Set by the proactive layer: the guest arrives while the heating problem of the building is still open (S02, S04). */
+const OUTAGE_AT_ARRIVAL = 'heating.building_outage_at_arrival'
 
 const apartmentCold: Condition = isOneOf(STATUS, ['all_cold', 'lukewarm'])
-const ownBoiler: Condition = is(TYPE, 'gas_boiler')
-const stillBroken: Condition = is(RESTORED, false)
-const noHeatAtAll: Condition = allOf(stillBroken, is(STATUS, 'all_cold'))
+const stillCold: Condition = allOf(apartmentCold, is(RESTORED, false))
+const ownSystem: Condition = is(HEATING_SCOPE, 'unit')
+const buildingSystem: Condition = is(HEATING_SCOPE, 'building')
+/** Who suffers most from a cold flat: the reason for urgent priority and for a move. */
+const vulnerable: Condition = anyOf(is(SMALL_CHILD, true), is(HEALTH_RISK, true), below(ROOM_TEMPERATURE, 17))
+const lowPressure: Condition = isOneOf(ERROR_CODE, PRESSURE_CODES)
+const partOnOrder: Condition = is(PART_ON_ORDER, true)
+/** The boiler itself needs our technician (not a pressure top-up, not a follow-up visit). */
+const boilerRepair: Condition = allOf(stillCold, ownSystem, not(lowPressure), not(partOnOrder))
 
 export const heatingPlaybook: Playbook = {
   id: 'heating',
-  version: 1,
+  version: 2,
   category: 'heating',
   title: { en: 'Heating not working', de: 'Heizung funktioniert nicht' },
   description:
-    "The heating does not work as it should: radiators stay cold or only lukewarm, a room cannot be turned down, or the radiators gurgle or knock. Covers the apartment's own boiler and the central heating of the building.",
+    "The heating does not work as it should: radiators or floor heating stay cold or only lukewarm, the gas boiler shows an error (for example F.28), a room cannot be turned down, or the radiators gurgle or knock. Covers the apartment's own boiler or heaters and the central heating of the building. If the gas boiler is out, hot water is usually out too; this playbook covers both.",
   examples: [
     'Die Heizung funktioniert nicht, es ist kalt in der Wohnung.',
     'The heating is not working and it is freezing in here.',
+    'Since the night the boiler shows F.28: no heating, no hot water, 15 degrees in the flat.',
+    'The reset helped for a while, then F.28 came back.',
+    'One heater is not enough for the bedroom under the roof.',
     'Die Heizkörper bleiben kalt, obwohl sie voll aufgedreht sind.',
-    'The radiator in the bedroom stays cold.',
-    'Die Therme zeigt F.28 und die Heizung ist aus.',
-    'It is only 15 degrees in the apartment.',
+    'The radiators are cold too.',
     'Der Heizkörper gluckert die ganze Nacht.',
     'We cannot turn the heating down, it is far too hot.',
     'La calefacción no funciona.',
     'Le chauffage ne marche pas.',
     'Il riscaldamento non funziona.',
+    'Ogrzewanie nie działa.',
   ],
   safety: { emergency: false, alwaysHuman: false },
 
@@ -47,7 +102,7 @@ export const heatingPlaybook: Playbook = {
       type: 'enum',
       options: ['all_cold', 'some_cold', 'lukewarm', 'too_hot', 'noisy'],
       description:
-        'What is wrong with the heating. all_cold: no radiator in the apartment gets warm. some_cold: some radiators stay cold while others work. lukewarm: radiators get slightly warm but the rooms stay too cold. too_hot: it cannot be turned down. noisy: it heats but gurgles, knocks or whistles.',
+        'What is wrong with the heating. all_cold: no radiator or floor heating in the apartment gets warm. some_cold: some radiators stay cold while others work. lukewarm: radiators get slightly warm but the rooms stay too cold. too_hot: it cannot be turned down. noisy: it heats but gurgles, knocks or whistles.',
       source: 'guest',
       askGuest: { en: 'What is the heating doing?', de: 'Was genau ist mit der Heizung?' },
       summary: { en: 'Heating: {{value}}', de: 'Heizung: {{value}}' },
@@ -64,7 +119,7 @@ export const heatingPlaybook: Playbook = {
       key: RESTORED,
       type: 'boolean',
       description:
-        'true if the heating works as expected now. false if the problem is still there after the guest tried what was suggested, or the guest says so explicitly. Do not set from the first report alone.',
+        'true if the heating works as expected now. false if the problem is still there after what was tried (also when a reset helped only for a while and the error came back), or the guest says so explicitly. Do not set from the first report alone.',
       source: 'guest',
       askGuest: { en: 'Is the heating working properly at the moment?', de: 'Funktioniert die Heizung im Moment richtig?' },
       summary: { en: 'Heating works again: {{value}}', de: 'Heizung funktioniert wieder: {{value}}' },
@@ -83,29 +138,65 @@ export const heatingPlaybook: Playbook = {
       summary: { en: 'Room temperature: about {{value}} °C', de: 'Raumtemperatur: etwa {{value}} °C' },
       requiredFor: [],
     },
+    heatingScopeFact,
+    boilerDisplayFact,
+    errorCodeFact,
+    resetTriedTodayFact,
     {
-      key: TYPE,
-      type: 'enum',
-      options: ['central', 'gas_boiler'],
+      key: INTERIM_ENOUGH,
+      type: 'boolean',
       description:
-        "How this apartment is heated, taken from the unit data. central: central heating of the building, run by the building management. gas_boiler: the apartment's own gas boiler.",
-      source: 'unit_attribute',
-      attributeKey: 'heating.type',
-      summary: { en: 'Heating system: {{value}}', de: 'Heizungsart: {{value}}' },
-      optionLabels: {
-        central: { en: 'Central heating of the building', de: 'Zentralheizung des Hauses' },
-        gas_boiler: { en: 'Gas boiler in the apartment', de: 'Gastherme in der Wohnung' },
-      },
+        'true if the electric heater or other interim heating keeps the rooms the guests use warm enough. false if the guest says it is not enough, for example it only warms one room. Leave unset otherwise.',
+      source: 'guest',
+      summary: { en: 'The electric heater is enough: {{value}}', de: 'Das Heizgerät reicht aus: {{value}}' },
       requiredFor: [],
     },
-    boilerErrorCodeFact,
+    {
+      key: PART_ON_ORDER,
+      type: 'boolean',
+      description:
+        'true if the technician reports that a spare part has to be ordered before the heating can be repaired, so a second visit is needed. false if the technician repaired it on the spot. Only from a technician report.',
+      source: 'contractor',
+      summary: { en: 'A spare part is on order: {{value}}', de: 'Ein Ersatzteil ist bestellt: {{value}}' },
+      requiredFor: [],
+    },
+    expectedFixFact,
+    {
+      key: OUTAGE_AT_ARRIVAL,
+      type: 'boolean',
+      description:
+        'From the open tickets of the building: true if the guest arrives while a known heating problem of the building or the flat is still open.',
+      source: 'reservation',
+      requiredFor: [],
+    },
+    othersAffectedFact,
+    smallChildFact,
+    healthRiskFact,
+    wantsToMoveFact,
+    bookedOwnStayFact,
   ],
 
   selfHelp: [
     {
+      id: 'set_room_thermostat',
+      // Loft 31's own FAQ: "Check the thermostat on the wall in the living room. It should be on the sun symbol."
+      when: allOf(apartmentCold, ownSystem, unknown(ERROR_CODE), not(is(BOILER_DISPLAY, 'error_code'))),
+      instruction: {
+        en: 'The heating of this apartment is controlled by a thermostat: {{unit.heating.thermostat.location}}. Please set it to 22 °C and to heating mode (sun symbol). It can take up to an hour until you feel the difference.',
+        de: 'Die Heizung dieser Wohnung wird über einen Thermostat geregelt: {{unit.heating.thermostat.location}}. Bitte stellen Sie ihn auf 22 °C und auf Heizbetrieb (Sonnensymbol). Es kann bis zu einer Stunde dauern, bis es spürbar wärmer wird.',
+      },
+      requiresAttributes: ['heating.thermostat.location'],
+      successCheck: {
+        en: 'The thermostat shows 22 °C in heating mode and the radiators get warm.',
+        de: 'Der Thermostat zeigt 22 °C im Heizbetrieb und die Heizkörper werden warm.',
+      },
+      resolves: { fact: RESTORED, value: true },
+      maxAttempts: 1,
+      liveCoachable: true,
+    },
+    {
       id: 'open_radiator_valve',
-      // With an own boiler and no warm radiator at all, the wall thermostat and the boiler come first.
-      when: anyOf(isOneOf(STATUS, ['some_cold', 'lukewarm']), allOf(is(STATUS, 'all_cold'), not(ownBoiler))),
+      when: isOneOf(STATUS, ['some_cold', 'lukewarm']),
       instruction: {
         en: 'Please turn the knob at the side of the radiator all the way up to 5 (anti-clockwise). The radiator then needs about 30 minutes to get properly warm. The snowflake or star symbol only protects against frost.',
         de: 'Bitte drehen Sie den Regler seitlich am Heizkörper ganz auf Stufe 5 (gegen den Uhrzeigersinn). Der Heizkörper braucht dann etwa 30 Minuten, bis er richtig warm ist. Das Schneeflocken- oder Sternsymbol ist nur der Frostschutz.',
@@ -119,37 +210,34 @@ export const heatingPlaybook: Playbook = {
       maxAttempts: 1,
       liveCoachable: false,
     },
-    {
-      id: 'set_room_thermostat',
-      when: allOf(apartmentCold, ownBoiler),
-      instruction: {
-        en: 'The heating of this apartment is controlled by a thermostat. It is {{unit.heating.thermostat.location}}. Please set it to 22 °C and to heating mode (sun symbol). It can take up to an hour until you feel the difference.',
-        de: 'Die Heizung dieser Wohnung wird über einen Thermostat geregelt. Er befindet sich hier: {{unit.heating.thermostat.location}}. Bitte stellen Sie ihn auf 22 °C und auf Heizbetrieb (Sonnensymbol). Es kann bis zu einer Stunde dauern, bis es spürbar wärmer wird.',
-      },
-      requiresAttributes: ['heating.thermostat.location'],
+    readBoilerDisplayStep(allOf(apartmentCold, ownSystem)),
+    resetBoilerOnceStep({
+      when: apartmentCold,
+      ownSystem,
+      restoredFact: RESTORED,
       successCheck: {
-        en: 'The thermostat shows 22 °C in heating mode and the radiators get warm.',
-        de: 'Der Thermostat zeigt 22 °C im Heizbetrieb und die Heizkörper werden warm.',
+        en: 'The error disappears from the display and after about 30 minutes the radiators are warm and stay warm.',
+        de: 'Die Fehleranzeige verschwindet und nach etwa 30 Minuten sind die Heizkörper warm und bleiben es.',
       },
-      resolves: { fact: RESTORED, value: true },
-      maxAttempts: 1,
-      liveCoachable: true,
-    },
+    }),
+    boilerFuseStep({ when: apartmentCold, ownSystem, restoredFact: RESTORED }),
     {
-      id: 'reset_boiler_once',
-      when: allOf(apartmentCold, ownBoiler),
+      id: 'use_electric_heater',
+      // Bridges the time until the repair. It repairs nothing, so it resolves no fact. Once the guest has said
+      // whether the heater is enough they already use it (S01: "one heater is not enough"): not offered again.
+      when: allOf(
+        apartmentCold,
+        unknown(INTERIM_ENOUGH),
+        anyOf(is(RESTORED, false), is(RESET_TRIED_TODAY, true), lowPressure, buildingSystem),
+      ),
       instruction: {
-        en: 'Please have a look at the boiler. It is {{unit.boiler.location}}. If the display shows an F with a number or a light is flashing, press the reset button (the one with the flame symbol) for about three seconds and wait two minutes. Please do this only once. If you smell gas, do not touch the boiler and tell me right away.',
-        de: 'Bitte schauen Sie sich die Therme an. Sie befindet sich hier: {{unit.boiler.location}}. Zeigt die Anzeige ein F mit einer Zahl oder blinkt eine Lampe, drücken Sie die Reset-Taste (die mit dem Flammensymbol) etwa drei Sekunden lang und warten Sie zwei Minuten. Bitte nur ein einziges Mal. Falls Sie Gas riechen, fassen Sie die Therme nicht an und sagen Sie mir sofort Bescheid.',
+        en: 'So that you are warm in the meantime: there is an electric heater in the apartment, here: {{unit.equipment.electric_heater.location}}. Please stand it freely on the floor in the room where you sleep, keep a little space around it and do not cover it.',
+        de: 'Damit Sie es in der Zwischenzeit warm haben: In der Wohnung gibt es ein elektrisches Heizgerät, hier: {{unit.equipment.electric_heater.location}}. Bitte stellen Sie es frei auf den Boden in dem Raum, in dem Sie schlafen, mit etwas Abstand ringsum, und decken Sie es nicht ab.',
       },
-      requiresAttributes: ['boiler.location'],
-      successCheck: {
-        en: 'The error disappears from the display and the radiators get warm again.',
-        de: 'Die Fehleranzeige verschwindet und die Heizkörper werden wieder warm.',
-      },
-      resolves: { fact: RESTORED, value: true },
+      requiresAttributes: ['equipment.electric_heater.location'],
+      successCheck: { en: 'The heater runs and the room gets warmer.', de: 'Das Heizgerät läuft und der Raum wird wärmer.' },
       maxAttempts: 1,
-      liveCoachable: true,
+      liveCoachable: false,
     },
     {
       id: 'lower_radiator_valve',
@@ -167,22 +255,12 @@ export const heatingPlaybook: Playbook = {
       maxAttempts: 1,
       liveCoachable: false,
     },
-    {
-      id: 'use_electric_heater',
-      // Keeps the guest warm while the repair is arranged. It repairs nothing, so it resolves no fact.
-      when: noHeatAtAll,
-      instruction: {
-        en: 'So that you are warm in the meantime: there is an electric heater in the apartment. It is {{unit.electric_heater.location}}. Please stand it on the floor with some space around it and do not cover it.',
-        de: 'Damit Sie es in der Zwischenzeit warm haben: In der Wohnung gibt es ein elektrisches Heizgerät. Es befindet sich hier: {{unit.electric_heater.location}}. Bitte stellen Sie es frei auf den Boden und decken Sie es nicht ab.',
-      },
-      requiresAttributes: ['electric_heater.location'],
-      successCheck: { en: 'The heater runs and the room gets warmer.', de: 'Das Heizgerät läuft und der Raum wird wärmer.' },
-      maxAttempts: 1,
-      liveCoachable: false,
-    },
   ],
 
   evidence: [
+    boilerEvidence.display,
+    boilerEvidence.pressure,
+    boilerEvidence.typePlate,
     {
       id: 'radiator_valve',
       description: {
@@ -192,119 +270,127 @@ export const heatingPlaybook: Playbook = {
       kind: 'still',
       required: false,
     },
-    {
-      id: 'boiler_display',
-      description: {
-        en: 'Display of the boiler or the heating controller with any error code',
-        de: 'Anzeige der Therme oder des Heizungsreglers mit eventuellem Fehlercode',
-      },
-      kind: 'still',
-      required: false,
-      hint: { en: 'Close enough that a code on the display can be read.', de: 'So nah, dass ein Code in der Anzeige lesbar ist.' },
-    },
-    {
-      id: 'boiler_type_plate',
-      description: { en: 'Type plate of the boiler with brand and model', de: 'Typenschild der Therme mit Marke und Modell' },
-      kind: 'still',
-      required: false,
-      hint: {
-        en: 'Usually a sticker on the front, on the side or underneath.',
-        de: 'Meist ein Aufkleber vorn, an der Seite oder an der Unterseite.',
-      },
-    },
   ],
 
   work: [
     {
       id: 'repair_boiler',
-      when: allOf(stillBroken, apartmentCold, ownBoiler),
+      when: allOf(boilerRepair, not(vulnerable)),
       team: 'maintenance',
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'No heating in the apartment – check and repair the gas boiler',
-        de: 'Heizung in der Wohnung ausgefallen – Gastherme prüfen und instand setzen',
-      },
-      guestLabel: { en: 'We send a heating technician for the boiler', de: 'Wir schicken einen Heizungstechniker für die Therme' },
-      priority: 'high',
-      due: { kind: 'within_hours', hours: 24 },
-      needsAccess: true,
-      actFirst: false,
-      equipment: ['boiler.model', 'boiler.location'],
-      blockOnMissingEquipment: false,
-      evidence: ['boiler_display', 'boiler_type_plate', 'radiator_valve'],
-    },
-    {
-      id: 'report_central_heating',
-      // The central system is the building management's: our part is to chase them, not to send a technician.
-      when: allOf(stillBroken, apartmentCold, is(TYPE, 'central')),
-      team: 'local_ops',
-      skill: 'on_site_check',
-      scopeLevel: 'building',
-      title: {
-        en: 'Central heating of the building does not heat – call the building management, check notices in the staircase',
-        de: 'Zentralheizung des Hauses heizt nicht – Hausverwaltung anrufen, Aushänge im Treppenhaus prüfen',
-      },
-      guestLabel: { en: 'We clarify the heating with the building management', de: 'Wir klären die Heizung mit der Hausverwaltung' },
-      priority: 'high',
-      due: { kind: 'asap' },
-      needsAccess: false,
-      actFirst: false,
-      equipment: [],
-      blockOnMissingEquipment: false,
-      evidence: [],
-    },
-    {
-      id: 'check_heating_system',
-      // Fallback while the unit data does not say how the apartment is heated.
-      when: allOf(stillBroken, apartmentCold, not(isOneOf(TYPE, ['central', 'gas_boiler']))),
-      team: 'maintenance',
-      skill: 'heating',
-      scopeLevel: 'unit',
-      title: {
-        en: 'No heating in the apartment – find the cause on site (type of heating not on record)',
-        de: 'Heizung in der Wohnung ausgefallen – Ursache vor Ort klären (Heizungsart nicht hinterlegt)',
+        en: 'No heating in the apartment – check and repair the flat’s own heating (gas boiler or electric heaters: see equipment; what was tried: see facts; the reset is allowed once only)',
+        de: 'Heizung in der Wohnung ausgefallen – eigene Heizung der Wohnung prüfen und instand setzen (Gastherme oder Elektroheizung: siehe Ausstattung; Versuche: siehe Fakten; Reset nur einmal erlaubt)',
       },
       guestLabel: { en: 'We send a heating technician', de: 'Wir schicken einen Heizungstechniker' },
       priority: 'high',
       due: { kind: 'within_hours', hours: 24 },
       needsAccess: true,
       actFirst: false,
-      equipment: ['boiler.model', 'boiler.location'],
+      equipment: BOILER_EQUIPMENT,
+      blockOnMissingEquipment: false,
+      evidence: ['boiler_display', 'pressure_gauge', 'boiler_type_plate'],
+      likelyParts: [
+        { en: 'Ignition electrode', de: 'Zündelektrode' },
+        { en: 'Ionisation electrode', de: 'Ionisationselektrode' },
+      ],
+    },
+    {
+      id: 'repair_boiler_urgent',
+      // Same work as repair_boiler; a small child, someone ill or a cold flat makes it urgent (weekend emergency service).
+      when: allOf(boilerRepair, vulnerable),
+      team: 'maintenance',
+      skill: 'heating',
+      scopeLevel: 'unit',
+      title: {
+        en: 'URGENT: no heating with a small child, someone ill or below 17 °C – check and repair the flat’s own heating today (gas boiler or electric heaters: see equipment; weekend: emergency service; cost approval by Property Management)',
+        de: 'DRINGEND: keine Heizung mit kleinem Kind, kranker Person oder unter 17 °C – eigene Heizung der Wohnung heute prüfen und instand setzen (Gastherme oder Elektroheizung: siehe Ausstattung; Wochenende: Notdienst; Kostenfreigabe durch Property Management)',
+      },
+      guestLabel: { en: 'We send a heating technician as a priority', de: 'Wir schicken vorrangig einen Heizungstechniker' },
+      priority: 'emergency',
+      due: { kind: 'asap' },
+      needsAccess: true,
+      actFirst: false,
+      equipment: BOILER_EQUIPMENT,
+      blockOnMissingEquipment: false,
+      evidence: ['boiler_display', 'pressure_gauge', 'boiler_type_plate'],
+      likelyParts: [
+        { en: 'Ignition electrode', de: 'Zündelektrode' },
+        { en: 'Ionisation electrode', de: 'Ionisationselektrode' },
+      ],
+    },
+    boilerPressureWork({ id: 'refill_boiler_pressure', when: allOf(stillCold, ownSystem) }),
+    {
+      id: 'boiler_follow_up_visit',
+      when: allOf(ownSystem, partOnOrder, not(is(RESTORED, true))),
+      team: 'maintenance',
+      skill: 'heating',
+      scopeLevel: 'unit',
+      title: {
+        en: 'Spare part for the gas boiler is on order – book the follow-up visit for the day the part arrives and report the date to Guest Communication',
+        de: 'Ersatzteil für die Gastherme ist bestellt – Folgetermin für den Tag der Lieferung vereinbaren und den Termin an Guest Communication melden',
+      },
+      guestLabel: { en: 'The technician comes back once the spare part is there', de: 'Der Techniker kommt wieder, sobald das Ersatzteil da ist' },
+      priority: 'high',
+      due: { kind: 'asap' },
+      needsAccess: true,
+      actFirst: false,
+      equipment: BOILER_EQUIPMENT,
+      blockOnMissingEquipment: false,
+      evidence: [],
+    },
+    {
+      id: 'check_heating_on_site',
+      // Fallback while the unit data does not say who runs the heating (e.g. floor heating with AC units).
+      when: allOf(stillCold, unknown(HEATING_SCOPE)),
+      team: 'maintenance',
+      skill: 'heating',
+      scopeLevel: 'unit',
+      title: {
+        en: 'No heating in the apartment – find the cause on site (who runs the heating is not on record; add it to the unit data)',
+        de: 'Heizung in der Wohnung ausgefallen – Ursache vor Ort klären (wer die Heizung betreibt, ist nicht hinterlegt; in den Wohnungsdaten ergänzen)',
+      },
+      guestLabel: { en: 'We send a heating technician', de: 'Wir schicken einen Heizungstechniker' },
+      priority: 'high',
+      due: { kind: 'within_hours', hours: 24 },
+      needsAccess: true,
+      actFirst: false,
+      equipment: ['heating.description'],
       blockOnMissingEquipment: false,
       evidence: ['boiler_display', 'radiator_valve'],
     },
     {
-      id: 'bring_electric_heater',
-      when: noHeatAtAll,
+      id: 'bring_extra_heater',
+      // For this guest only: the ticket ends with the stay; the repair ticket stays with the apartment.
+      when: allOf(stillCold, anyOf(is(INTERIM_ENOUGH, false), vulnerable)),
       team: 'local_ops',
       skill: 'supplies',
-      // For this guest only: the ticket ends with the stay, the repair ticket stays with the apartment.
       scopeLevel: 'reservation',
       title: {
-        en: 'Bring an electric heater as a stopgap (heating is out)',
-        de: 'Elektrisches Heizgerät als Überbrückung bringen (Heizung ausgefallen)',
+        en: 'Bring (another) electric heater as a stopgap – the heating is out and the heater in the flat is missing or not enough',
+        de: '(Weiteres) elektrisches Heizgerät als Überbrückung bringen – Heizung ausgefallen, Heizgerät in der Wohnung fehlt oder reicht nicht',
       },
       guestLabel: {
-        en: 'We bring you an electric heater for the meantime',
-        de: 'Wir bringen Ihnen für die Zwischenzeit ein elektrisches Heizgerät',
+        en: 'We bring you an additional electric heater for the meantime',
+        de: 'Wir bringen Ihnen für die Zwischenzeit ein zusätzliches elektrisches Heizgerät',
       },
       priority: 'high',
-      due: { kind: 'within_hours', hours: 4 },
+      due: { kind: 'within_hours', hours: 3 },
       needsAccess: true,
       actFirst: false,
-      equipment: [],
+      equipment: ['equipment.electric_heater.location'],
       blockOnMissingEquipment: false,
       evidence: [],
     },
     {
       id: 'repair_radiator',
-      when: allOf(stillBroken, isOneOf(STATUS, ['some_cold', 'too_hot', 'noisy'])),
+      when: allOf(is(RESTORED, false), isOneOf(STATUS, ['some_cold', 'too_hot', 'noisy'])),
       team: 'maintenance',
       skill: 'heating',
       scopeLevel: 'unit',
       title: {
-        en: 'Single radiator stays cold, cannot be turned down or is noisy – free the valve pin, bleed',
+        en: 'Single radiator stays cold, cannot be turned down or is noisy – free the valve pin, bleed the radiator',
         de: 'Einzelner Heizkörper bleibt kalt, lässt sich nicht regeln oder macht Geräusche – Ventilstift gängig machen, entlüften',
       },
       guestLabel: { en: 'We send a technician for the radiator', de: 'Wir schicken einen Techniker für den Heizkörper' },
@@ -312,7 +398,7 @@ export const heatingPlaybook: Playbook = {
       due: { kind: 'before_next_checkin', bufferHours: 4 },
       needsAccess: true,
       actFirst: false,
-      equipment: ['heating.type'],
+      equipment: ['heating.description'],
       blockOnMissingEquipment: false,
       evidence: ['radiator_valve'],
       likelyParts: [
@@ -320,22 +406,60 @@ export const heatingPlaybook: Playbook = {
         { en: 'Radiator bleed key', de: 'Entlüftungsschlüssel' },
       ],
     },
+    callBuildingManagement({
+      id: 'call_building_management_heating',
+      when: allOf(stillCold, buildingSystem),
+      what: { en: 'Central heating of the building is out', de: 'Zentralheizung des Hauses ausgefallen' },
+      guestLabel: { en: 'We are in contact with the building management about the heating', de: 'Wir sind wegen der Heizung mit der Hausverwaltung in Kontakt' },
+    }),
+    buildingEscalation({
+      id: 'escalate_building_heating',
+      when: allOf(stillCold, buildingSystem, is(EXPECTED_FIX, 'not_today')),
+      what: { en: 'Central heating of the building is out', de: 'Zentralheizung des Hauses ausgefallen' },
+    }),
+    {
+      id: 'tell_arriving_guest_heating',
+      when: is(OUTAGE_AT_ARRIVAL, true),
+      team: 'guest_comms',
+      skill: 'guest_support',
+      scopeLevel: 'reservation',
+      title: {
+        en: 'Guest arrives while the heating problem of the building is still open – tell them before they travel: what is going on, what we do, what to expect tonight (no end time the building management has not confirmed), how to reach us at night; add the stay to the open building case instead of a new repair job.',
+        de: 'Gast reist an, während das Heizungsproblem des Hauses noch offen ist – vor der Anreise sagen, was los ist, was wir tun, womit heute Nacht zu rechnen ist (keine Uhrzeit, die die Hausverwaltung nicht bestätigt hat) und wie man uns nachts erreicht; den Aufenthalt dem offenen Hausfall zuordnen statt einen neuen Reparaturauftrag anzulegen.',
+      },
+      guestLabel: {
+        en: 'We tell you before you arrive what is going on with the heating',
+        de: 'Wir sagen Ihnen vor Ihrer Ankunft, was mit der Heizung los ist',
+      },
+      priority: 'high',
+      due: { kind: 'within_hours', hours: 2 },
+      needsAccess: false,
+      actFirst: true,
+      equipment: ['heating.description', 'boiler.description'],
+      blockOnMissingEquipment: false,
+      evidence: [],
+    },
+    findReplacementFlat({
+      when: allOf(stillCold, is(EXPECTED_FIX, 'not_today'), anyOf(vulnerable, is(WANTS_TO_MOVE, true))),
+      reason: { en: 'no heating before tomorrow', de: 'keine Heizung vor morgen' },
+    }),
   ],
 
   compensation: [
     {
-      id: 'comp_heating_cold_apartment',
-      // A stated temperature below 18 °C is the evidence that makes the offer proactive.
-      when: allOf(noHeatAtAll, below(ROOM_TEMPERATURE, 18)),
+      id: 'comp_heating_per_night',
+      // Assumption to confirm with the mentors: 25 % of the nightly rate per night without heating.
+      when: allOf(is(STATUS, 'all_cold'), is(RESTORED, false)),
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 25, nightsFact: NIGHTS_AFFECTED },
       offer: 'proactive',
     },
     {
-      id: 'comp_heating_out',
-      when: allOf(noHeatAtAll, not(below(ROOM_TEMPERATURE, 18))),
+      id: 'comp_heating_partial',
+      // Assumption: 10 % per night when it is only lukewarm or a single room stays cold.
+      when: allOf(isOneOf(STATUS, ['lukewarm', 'some_cold']), is(RESTORED, false)),
       kind: 'refund',
-      basis: { type: 'percent_of_nightly_rate', percent: 20, nightsFact: NIGHTS_AFFECTED },
+      basis: { type: 'percent_of_nightly_rate', percent: 10, nightsFact: NIGHTS_AFFECTED },
       offer: 'on_request',
     },
   ],
@@ -348,14 +472,15 @@ export const heatingPlaybook: Playbook = {
     neverSay: [
       ...neverSayAnywhere,
       'instructions to open the boiler, top up its water pressure or bleed a radiator',
+      'to press the reset button a second time',
       'when a central heating run by the building management will work again, unless they have confirmed it',
-      'a promise of another apartment or a hotel before a person has decided',
+      'a promise of another apartment or a hotel before a person has decided and a replacement is held',
     ],
-    tone: 'warm and quick; a cold apartment is urgent for the guest even when the repair takes time',
+    tone: 'warm and quick; a cold apartment is urgent for the guest even when the repair takes time, and a family with a small child is told first what keeps them warm now',
   },
 
-  // Below 16 °C the question is no longer the repair but where the guest sleeps tonight: a person decides.
-  handoverWhen: [allOf(noHeatAtAll, below(ROOM_TEMPERATURE, 16))],
+  // A person decides once health is at stake in a cold flat, or the guest arranges a hotel on our account.
+  handoverWhen: [is(BOOKED_OWN_STAY, true), allOf(is(HEALTH_RISK, true), stillCold), below(ROOM_TEMPERATURE, 14)],
 
   incident: { mergeScope: 'building', minReports: 2, withinHours: 12 },
 }

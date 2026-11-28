@@ -8,6 +8,9 @@ import type { Clock, Directory, GuestAccess, IsoTime, MediaAudience, MediaId, Re
  * Guest tokens and session ids are 32 random bytes. They are looked up by their SHA-256 hash, so a presented
  * value is never compared with a stored one character by character. Everything lives in memory: after a
  * restart, guest links have to be issued again and staff log in again.
+ *
+ * A guest link is valid until 24 hours after check-out as the directory knows it at the moment of the check,
+ * so it follows a stay that was extended or shortened after the link was issued.
  */
 
 const TOKEN_BYTES = 32
@@ -28,7 +31,6 @@ interface GuestRecord {
   hash: string
   /** Kept only to hand out the same link again; verification goes through the hash. */
   token: string
-  expiresAtMs: number
 }
 
 interface StaffRecord {
@@ -65,6 +67,13 @@ export function createTokenService(options: { appSecret: string; staffPasscode: 
 
   const nowMs = (): number => clock.now().getTime()
 
+  /** undefined if the reservation is unknown or has no readable check-out. */
+  function guestExpiryMs(reservationId: ReservationId): number | undefined {
+    const reservation = directory.getReservation(reservationId)
+    const checkOutMs = reservation === undefined ? Number.NaN : Date.parse(reservation.checkOut)
+    return Number.isNaN(checkOutMs) ? undefined : checkOutMs + GUEST_GRACE_MS
+  }
+
   function forgetGuest(record: GuestRecord): void {
     guestByHash.delete(record.hash)
     if (guestByReservation.get(record.reservationId) === record) guestByReservation.delete(record.reservationId)
@@ -89,22 +98,17 @@ export function createTokenService(options: { appSecret: string; staffPasscode: 
 
   return {
     issueGuestToken(reservationId: ReservationId): { token: string; expiresAt: IsoTime } {
-      const reservation = directory.getReservation(reservationId)
-      if (reservation === undefined) throw new Error('Cannot issue a guest token: the reservation is unknown.')
-      const expiresAtMs = Date.parse(reservation.checkOut) + GUEST_GRACE_MS
-      if (Number.isNaN(expiresAtMs)) throw new Error('Cannot issue a guest token: the reservation has no valid check-out time.')
+      if (directory.getReservation(reservationId) === undefined) throw new Error('Cannot issue a guest token: the reservation is unknown.')
+      const expiresAtMs = guestExpiryMs(reservationId)
+      if (expiresAtMs === undefined) throw new Error('Cannot issue a guest token: the reservation has no valid check-out time.')
       const now = nowMs()
       const current = guestByReservation.get(reservationId)
-      if (current !== undefined && current.expiresAtMs > now && expiresAtMs > now) {
-        // Follows the reservation if the stay was extended or shortened in the meantime.
-        current.expiresAtMs = expiresAtMs
-        return { token: current.token, expiresAt: toIso(expiresAtMs) }
-      }
+      if (current !== undefined && expiresAtMs > now) return { token: current.token, expiresAt: toIso(expiresAtMs) }
       if (current !== undefined) forgetGuest(current)
       const token = newToken()
       // A token for a stay that is long over is returned but never stored, so it cannot be used.
       if (expiresAtMs > now) {
-        const record: GuestRecord = { reservationId, hash: sha256(token), token, expiresAtMs }
+        const record: GuestRecord = { reservationId, hash: sha256(token), token }
         guestByHash.set(record.hash, record)
         guestByReservation.set(reservationId, record)
       }
@@ -115,11 +119,12 @@ export function createTokenService(options: { appSecret: string; staffPasscode: 
       if (typeof token !== 'string' || !TOKEN_SHAPE.test(token)) return undefined
       const record = guestByHash.get(sha256(token))
       if (record === undefined) return undefined
-      if (record.expiresAtMs <= nowMs()) {
+      const expiresAtMs = guestExpiryMs(record.reservationId)
+      if (expiresAtMs === undefined || expiresAtMs <= nowMs()) {
         forgetGuest(record)
         return undefined
       }
-      return { reservationId: record.reservationId, expiresAt: toIso(record.expiresAtMs) }
+      return { reservationId: record.reservationId, expiresAt: toIso(expiresAtMs) }
     },
 
     issueStaffSession(staffId: StaffId): { sessionId: string; expiresAt: IsoTime } {

@@ -114,6 +114,18 @@ describe('verificationValid: validity over time', () => {
     expect(validAt(passedLater, T0)).toBe(true)
   })
 
+  it('accepts a pass dated up to one minute after now and nothing later', () => {
+    expect(validAt(caseWith(verificationEntry(PURPOSE, 'passed', minutesAfter(T0, 1))), T0)).toBe(true)
+    expect(validAt(caseWith(verificationEntry(PURPOSE, 'passed', millisAfter(T0, MINUTE + 1))), T0)).toBe(false)
+    expect(validAt(caseWith(verificationEntry(PURPOSE, 'passed', minutesAfter(T0, 30))), T0)).toBe(false)
+  })
+
+  it('is valid exactly at the full minute of validForMinutes, also with a validity of one minute', () => {
+    const passed = caseWith(verificationEntry(PURPOSE, 'passed', T0))
+    expect(policyApi.verificationValid(passed, PURPOSE, rulesValidFor(1), minutesAfter(T0, 1))).toBe(true)
+    expect(policyApi.verificationValid(passed, PURPOSE, rulesValidFor(1), millisAfter(T0, MINUTE + 1))).toBe(false)
+  })
+
   it('compares instants, not strings', () => {
     const withoutMillis = asId<IsoTime>('2026-11-28T12:00:00Z')
     const withOffset = asId<IsoTime>('2026-11-28T13:20:00.000+01:00')

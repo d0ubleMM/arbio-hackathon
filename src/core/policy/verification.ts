@@ -1,6 +1,12 @@
 import type { CaseState, IsoTime, PolicyRules, VerificationPurpose, VerificationState } from '@core/contracts'
 
 const MS_PER_MINUTE = 60_000
+/**
+ * How far a pass may be stamped after `now` and still count: a caller may hold a clock reading taken just
+ * before the pass was stored. Event times come from the engine's own clock, so a pass dated further ahead
+ * means the clocks disagree, and an unbounded allowance would stretch the validity by the whole gap.
+ */
+const CLOCK_SKEW_MS = 60_000
 
 export interface VerificationCheck {
   valid: boolean
@@ -37,15 +43,22 @@ export function checkVerification(caseState: CaseState, purpose: VerificationPur
     return { valid: false, detail: `the latest one-time code for ${purpose} ${state}` }
   }
   const validForMinutes = rules.verification.validForMinutes
-  // A pass stamped slightly after `now` is valid: a caller may hold a clock reading taken just before the
-  // pass was stored. Event times come from the store's own clock, so nobody can post-date a pass.
   const ageMs = Date.parse(now) - Date.parse(latest.at)
   // Written so that NaN (an unreadable time or limit) is never valid.
   if (!(ageMs <= validForMinutes * MS_PER_MINUTE)) {
     const why = Number.isNaN(ageMs) || Number.isNaN(validForMinutes) ? 'cannot be dated' : `is older than ${validForMinutes} minutes`
     return { valid: false, detail: `the verification for ${purpose} ${why}` }
   }
+  if (ageMs < -CLOCK_SKEW_MS) {
+    return { valid: false, detail: `the verification for ${purpose} is dated after the current time; the clocks disagree` }
+  }
   return { valid: true, detail: `the verification for ${purpose} passed within the last ${validForMinutes} minutes` }
+}
+
+/** Whether the rules make a one-time code mandatory for the purpose. A list that cannot be read requires it. */
+export function isRequiredPurpose(rules: PolicyRules, purpose: VerificationPurpose): boolean {
+  const required: unknown = rules.verification.requiredFor
+  return !Array.isArray(required) || required.includes(purpose)
 }
 
 /** Whether the latest verification for the purpose passed and is not older than validForMinutes. */

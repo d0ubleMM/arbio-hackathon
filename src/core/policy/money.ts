@@ -1,7 +1,10 @@
-import type { CaseState, CompensationState, PolicyInput, PolicyRules, PolicySubject, PolicyVerdict, RuleEffect } from '@core/contracts'
-import { eur, formatMinor, isMinor, isMoney, limitOrZero } from './minor'
+import type { CaseState, CompensationState, PolicyInput, PolicyRules, PolicySubject, PolicyVerdict, RuleEffect, Team } from '@core/contracts'
+import { alwaysHumanFinding, isAlwaysHuman } from './categories'
+import { fixFirstFinding } from './fix-first'
+import { eur, exceeds, floorShareOf, formatLevel, formatMinor, isMinor, isMoney, limitOrZero } from './minor'
 import { POLICY_RULE } from './rule-ids'
-import { deny } from './verdict'
+import { deny, denyFor, needsStaffApproval, type Finding } from './verdict'
+import { isCaseCategory, teamFromRules } from './vocabulary'
 
 type CompensationSubject = Extract<PolicySubject, { kind: 'compensation' }>
 
@@ -22,12 +25,6 @@ interface Budget {
   caseLimitLeft: number
   caseLimitLeftBeforeRule: number
   reservationLimitLeft: number
-}
-
-/** A rule that fired and the internal reason that goes with it. */
-interface Finding {
-  ruleId: string
-  reason: string
 }
 
 /**
@@ -60,23 +57,24 @@ function grantedAmounts(input: PolicyInput): { inCase: number; onReservation: nu
   return { inCase, onReservation: inCase + inOtherCases }
 }
 
-/**
- * floor(total x share), exactly as written: where floating point lands just below a whole cent (100 x 0.29
- * is 28.999999999999996) the cap is the lower cent. The share is confined to 0..1; an unreadable price or
- * share gives a cap of 0.
- */
+/** floor(total x share), exactly. A share above 1 counts as 1; an unreadable price or share gives a cap of 0. */
 function hardCapOf(input: PolicyInput): number {
-  const total = input.reservation.totalPrice?.amountMinor
+  const total = input.reservation.totalPrice
   const share = input.rules.money.maxShareOfReservationTotal
-  if (!isMinor(total) || typeof share !== 'number' || !(share >= 0)) return 0
-  const cap = Math.floor(total * Math.min(share, 1))
-  return isMinor(cap) ? cap : 0
+  if (!isMoney(total)) return 0
+  return floorShareOf(total.amountMinor, typeof share === 'number' ? Math.min(share, 1) : share) ?? 0
+}
+
+/** A category outside CASE_CATEGORIES has no entry of its own and uses the default limit. */
+function baseLimitOf(rules: PolicyRules, category: string): unknown {
+  const perCategory = rules.money.perCategory
+  // Own keys only: a category named "constructor" must not pick up something inherited.
+  if (!isCaseCategory(category) || !Object.hasOwn(perCategory, category)) return rules.money.autoApproveMaxPerCase
+  return perCategory[category]?.autoApproveMax
 }
 
 function caseLimitOf(rules: PolicyRules, approvedRules: readonly RuleEffect[], category: string): { limit: number; beforeRule: number } {
-  const perCategory = rules.money.perCategory
-  // Own keys only: a category named "constructor" must not pick up something inherited.
-  const beforeRule = limitOrZero(Object.hasOwn(perCategory, category) ? perCategory[category]?.autoApproveMax : rules.money.autoApproveMaxPerCase)
+  const beforeRule = limitOrZero(baseLimitOf(rules, category))
   let limit = beforeRule
   for (const rule of approvedRules) {
     if (rule.kind !== 'auto_approve_compensation' || rule.category !== category) continue
@@ -109,14 +107,31 @@ function left(remaining: number, limit: number): string {
 }
 
 /** Requests that are refused before any limit is looked at. */
-function refusal(input: PolicyInput, subject: CompensationSubject): PolicyVerdict | undefined {
+function refusal(input: PolicyInput, subject: CompensationSubject): Finding | undefined {
   if (!isMoney(subject.amount)) {
-    return deny(POLICY_RULE.moneyInvalidAmount, 'the requested amount is not a whole, non-negative number of EUR cents')
+    return { ruleId: POLICY_RULE.moneyInvalidAmount, reason: 'the requested amount is not a whole, non-negative number of EUR cents' }
   }
   if (input.case.reservationId !== input.reservation.id) {
-    return deny(POLICY_RULE.moneyReservationMismatch, 'the case does not belong to the reservation the limits would be derived from')
+    return { ruleId: POLICY_RULE.moneyReservationMismatch, reason: 'the case does not belong to the reservation the limits would be derived from' }
+  }
+  // The category picks the limits and decides about always-human: it has to be the category of the case.
+  if (subject.category !== input.case.category) {
+    return { ruleId: POLICY_RULE.moneyCategoryMismatch, reason: 'the request names another category than the case it is for' }
+  }
+  if (grantedUnderRule(input, subject.ruleId)) {
+    return {
+      ruleId: POLICY_RULE.moneyAlreadyGranted,
+      reason: 'the case was already granted compensation under this rule; a new proposal would replace that grant in the case record, so a person decides about more',
+    }
   }
   return undefined
+}
+
+/** Whether either copy of the case holds a granted entry for the rule. */
+function grantedUnderRule(input: PolicyInput, ruleId: string): boolean {
+  const cases = input.world.cases
+  const stored = Object.hasOwn(cases, input.case.id) ? cases[input.case.id] : undefined
+  return [input.case, stored].some((copy) => copy?.compensation.some((entry) => entry.ruleId === ruleId && GRANTED.has(entry.status)) === true)
 }
 
 /** What shaped the amount and its limit in the case before the auto limits are applied. */
@@ -156,19 +171,33 @@ function exceededAutoLimits(amount: number, budget: Budget): Finding[] {
   return findings
 }
 
-/** Above staffSecondFactorAbove the approval itself needs a second factor; the verdict says so. */
-function secondFactorFindings(amount: number, rules: PolicyRules): Finding[] {
-  const level = rules.money.staffSecondFactorAbove
-  if (isMoney(level) && amount <= level.amountMinor) return []
-  return [{ ruleId: POLICY_RULE.moneyStaffSecondFactor, reason: 'the amount is above the level up to which one staff approval is enough; a second factor is needed' }]
+/**
+ * The approval levels are measured on everything the reservation would then have been granted, not on this
+ * amount alone: otherwise a large compensation split into small ones would never reach them. They also bound
+ * what the agent grants alone, whatever the auto limits and approved rules say.
+ */
+function levelFindings(total: number, rules: PolicyRules): { senior?: Finding; secondFactor?: Finding } {
+  const reached = `the reservation would have been granted ${formatMinor(total)} in total`
+  const findings: { senior?: Finding; secondFactor?: Finding } = {}
+  if (exceeds(total, rules.money.seniorApprovalAbove)) {
+    const level = formatLevel(rules.money.seniorApprovalAbove)
+    findings.senior = { ruleId: POLICY_RULE.moneySeniorApproval, reason: `${reached}, above ${level}: senior people and Finance decide` }
+  }
+  if (exceeds(total, rules.money.staffSecondFactorAbove)) {
+    const level = formatLevel(rules.money.staffSecondFactorAbove)
+    findings.secondFactor = { ruleId: POLICY_RULE.moneyStaffSecondFactor, reason: `${reached}, above ${level}: the approval needs a second factor` }
+  }
+  return findings
 }
 
-function verdictOf(outcome: PolicyVerdict['outcome'], findings: Finding[], extraReasons: string[], clippedTo: number | undefined): PolicyVerdict {
-  const verdict: PolicyVerdict = {
-    outcome,
-    ruleIds: findings.map((finding) => finding.ruleId),
-    reasons: [...findings.map((finding) => finding.reason), ...extraReasons],
-  }
+/** Senior people decide above their level; the approval team above the agent's limits; Guest Communication within them. */
+function approverOf(rules: PolicyRules, senior: boolean, aboveAgentLimits: boolean): Team {
+  if (senior) return teamFromRules(rules.money.seniorApprovalTeam)
+  if (aboveAgentLimits) return teamFromRules(rules.money.approvalTeam)
+  return 'guest_comms'
+}
+
+function withAmount(verdict: PolicyVerdict, clippedTo: number | undefined): PolicyVerdict {
   if (clippedTo !== undefined) verdict.clippedTo = eur(clippedTo)
   return verdict
 }
@@ -177,12 +206,13 @@ function verdictOf(outcome: PolicyVerdict['outcome'], findings: Finding[], extra
  * Compensation is bounded three times: by the hard cap (a share of the reservation price that all
  * compensation of the reservation together may not exceed), by what the agent may grant alone in one case
  * and by what it may grant alone over all cases of the reservation. Amounts above the hard cap are clipped;
- * amounts above an auto limit need a person. allow and allow_clipped are only returned for an amount that
- * fits every remaining limit.
+ * amounts above an auto limit or an approval level need a person, and so does any amount in a category a
+ * person always handles. allow and allow_clipped are only returned for an amount that fits every remaining
+ * limit and level.
  */
 export function evaluateCompensation(input: PolicyInput, subject: CompensationSubject): PolicyVerdict {
-  const refused = refusal(input, subject)
-  if (refused !== undefined) return refused
+  const blocked = refusal(input, subject) ?? fixFirstFinding(input)
+  if (blocked !== undefined) return denyFor(blocked)
 
   const budget = budgetOf(input, subject.category)
   if (budget.hardCapLeft <= 0) {
@@ -197,10 +227,20 @@ export function evaluateCompensation(input: PolicyInput, subject: CompensationSu
   const clippedTo = amount < requested ? amount : undefined
   const context = contextFindings(requested, amount, budget)
   const exceeded = exceededAutoLimits(amount, budget)
+  const levels = levelFindings(budget.grantedOnReservation + amount, input.rules)
+  const alwaysHuman = isAlwaysHuman(input.rules, subject.category)
+    ? alwaysHumanFinding(subject.category, 'compensation goes to a person even within the limits')
+    : undefined
+  const forPerson = [...exceeded, levels.senior, levels.secondFactor, alwaysHuman].filter((finding) => finding !== undefined)
 
-  if (exceeded.length > 0) {
-    return verdictOf('needs_staff_approval', [...context, ...exceeded, ...secondFactorFindings(amount, input.rules)], [], clippedTo)
+  if (forPerson.length === 0) {
+    const within = `${formatMinor(amount)} is within the auto limit of the case (${left(budget.caseLimitLeft, budget.caseLimit)}) and of the reservation (${left(budget.reservationLimitLeft, budget.reservationLimit)})`
+    const verdict: PolicyVerdict = { outcome: clippedTo === undefined ? 'allow' : 'allow_clipped', ruleIds: context.map((f) => f.ruleId), reasons: [...context.map((f) => f.reason), within] }
+    return withAmount(verdict, clippedTo)
   }
-  const within = `${formatMinor(amount)} is within the auto limit of the case (${left(budget.caseLimitLeft, budget.caseLimit)}) and of the reservation (${left(budget.reservationLimitLeft, budget.reservationLimit)})`
-  return verdictOf(clippedTo === undefined ? 'allow' : 'allow_clipped', context, [within], clippedTo)
+
+  const aboveAgentLimits = exceeded.length > 0 || levels.secondFactor !== undefined
+  const verdict = needsStaffApproval([...context, ...forPerson], approverOf(input.rules, levels.senior !== undefined, aboveAgentLimits))
+  if (levels.secondFactor !== undefined) verdict.secondFactor = true
+  return withAmount(verdict, clippedTo)
 }

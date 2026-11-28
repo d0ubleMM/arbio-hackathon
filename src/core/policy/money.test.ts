@@ -23,9 +23,11 @@ interface RequestOptions extends InputOptions {
   category?: string
 }
 
+/** A request in the category of its case: the case gets the category of the request unless one is given. */
 function request(amount: Money, options: RequestOptions = {}): PolicyVerdict {
-  const subject = { kind: 'compensation' as const, ruleId: 'comp_rule', amount, category: options.category ?? 'hot_water' }
-  return policyApi.evaluate(inputFixture(subject, options))
+  const category = options.category ?? 'hot_water'
+  const subject = { kind: 'compensation' as const, ruleId: 'requested_rule', amount, category }
+  return policyApi.evaluate(inputFixture(subject, { ...options, case: options.case ?? caseFixture({ category }) }))
 }
 
 function outcomeFor(amountMinor: number, options: RequestOptions = {}): PolicyVerdict['outcome'] {
@@ -43,8 +45,14 @@ function rulesWithMoney(change: Partial<PolicyRules['money']>): PolicyRules {
   return rules
 }
 
-/** Auto limits far above the hard cap, so that only the hard cap decides. */
-const onlyHardCap = (): PolicyRules => rulesWithMoney({ autoApproveMaxPerCase: eur(10_000_000), autoApproveMaxPerReservation: eur(10_000_000) })
+/** Auto limits and approval levels far above the hard cap, so that only the hard cap decides. */
+const onlyHardCap = (): PolicyRules =>
+  rulesWithMoney({
+    autoApproveMaxPerCase: eur(10_000_000),
+    autoApproveMaxPerReservation: eur(10_000_000),
+    staffSecondFactorAbove: eur(10_000_000),
+    seniorApprovalAbove: eur(10_000_000),
+  })
 
 function approvedLimit(category: string, max: number): RuleEffect {
   return { kind: 'auto_approve_compensation', category, max: eur(max) }
@@ -293,17 +301,32 @@ describe('compensation: hard cap', () => {
   it('needs a person, with the clipped amount, when the clipped amount is above an auto limit', () => {
     expect(request(eur(40_000))).toEqual({
       outcome: 'needs_staff_approval',
+      approverTeam: 'guest_experience',
       clippedTo: eur(30_000),
       ruleIds: ['money.hard_cap', 'money.auto_limit_case', 'money.auto_limit_reservation'],
       reasons: expect.any(Array),
     })
   })
 
-  it('never rounds the cap up because of floating point', () => {
-    // 1.00 EUR x 0.29 is 28.999999999999996 cents in floating point: the cap is 28, not 29.
-    const rules = { ...onlyHardCap(), money: { ...onlyHardCap().money, maxShareOfReservationTotal: 0.29 } }
-    const reservation = reservationFixture({ totalPrice: eur(100) })
-    expect(request(eur(29), { rules, reservation })).toMatchObject({ outcome: 'allow_clipped', clippedTo: eur(28) })
+  it('is computed from the share as written, not from its floating point product', () => {
+    // 0.29, 0.57 and 0.58 times 100 cents land just below a whole cent in floating point.
+    for (const [share, cap] of [[0.29, 29], [0.57, 57], [0.58, 58], [0.07, 7]] as const) {
+      const rules = rulesWithMoney({ ...onlyHardCap().money, maxShareOfReservationTotal: share })
+      const reservation = reservationFixture({ totalPrice: eur(100) })
+      expect(request(eur(cap), { rules, reservation })).toMatchObject({ outcome: 'allow', ruleIds: [] })
+      expect(request(eur(cap + 1), { rules, reservation })).toMatchObject({ outcome: 'allow_clipped', clippedTo: eur(cap) })
+    }
+  })
+
+  it('still rounds a fraction of a cent down', () => {
+    // 0.299 x 100 cents = 29.9 cents; a third of 100 cents = 33.3 cents; 1e-7 x 1,000,000.00 EUR = 10 cents.
+    const verdictFor = (share: number, total: number): PolicyVerdict =>
+      request(eur(total), { rules: rulesWithMoney({ ...onlyHardCap().money, maxShareOfReservationTotal: share }), reservation: reservationFixture({ totalPrice: eur(total) }) })
+    expect(verdictFor(0.299, 100).clippedTo).toEqual(eur(29))
+    expect(verdictFor(1 / 3, 100).clippedTo).toEqual(eur(33))
+    expect(verdictFor(1e-7, 100_000_000).clippedTo).toEqual(eur(10))
+    // Two thirds of one cent is no whole cent: nothing is left to grant.
+    expect(verdictFor(2 / 3, 1)).toMatchObject({ outcome: 'deny', ruleIds: ['money.hard_cap'] })
   })
 })
 
@@ -370,7 +393,7 @@ describe('compensation: input that is not what it claims to be', () => {
   })
 
   it('uses the larger sum when the case passed in and its copy in the world disagree', () => {
-    const subject = { kind: 'compensation' as const, ruleId: 'comp_rule', amount: eur(1), category: 'hot_water' }
+    const subject = { kind: 'compensation' as const, ruleId: 'requested_rule', amount: eur(1), category: 'hot_water' }
     const clean = caseFixture()
     const withGrant = caseFixture({ compensation: [compensationEntry(5000)] })
     const base = inputFixture(subject)
@@ -400,7 +423,7 @@ describe('compensation: verdicts', () => {
   })
 
   it('do not mutate the input and are the same for the same input', () => {
-    const subject = { kind: 'compensation' as const, ruleId: 'comp_rule', amount: eur(40_000), category: 'hot_water' }
+    const subject = { kind: 'compensation' as const, ruleId: 'requested_rule', amount: eur(40_000), category: 'hot_water' }
     const options = {
       case: caseFixture({ compensation: [compensationEntry(1000)] }),
       otherCases: [siblingCase('case_a', compensationEntry(2000))],
@@ -439,6 +462,9 @@ interface Situation {
   perReservation: number
   categoryLimit?: number
   approvedForCategory?: number
+  secondFactorAbove: number
+  seniorAbove: number
+  alwaysHuman: boolean
   own: CompensationState[]
   siblings: CompensationState[][]
 }
@@ -449,11 +475,14 @@ function drawSituation(random: () => number): Situation {
     Array.from({ length: Math.floor(random() * (max + 1)) }, (_, index) => compensationEntry(pick([0, 500, 2000, 6000, 14_000]), pick(STATUSES), `rule_${index}`))
   return {
     total: pick([0, 1, 999, 20_000, 100_000, 123_457, 500_000]),
-    share: pick([0, 0.1, 0.25, 0.3, 0.5, 1]),
+    share: pick([0, 0.1, 0.25, 0.29, 0.3, 0.5, 1]),
     perCase: pick([0, 1000, 5000, 20_000]),
     perReservation: pick([0, 4000, 15_000, 60_000]),
     categoryLimit: random() < 0.4 ? pick([0, 2500, 12_000]) : undefined,
     approvedForCategory: random() < 0.4 ? pick([3000, 9000, 70_000]) : undefined,
+    secondFactorAbove: pick([10_000, 50_000, 10_000_000]),
+    seniorAbove: pick([20_000, 100_000, 10_000_000]),
+    alwaysHuman: random() < 0.15,
     own: grants(2),
     siblings: Array.from({ length: Math.floor(random() * 3) }, () => grants(2)),
   }
@@ -463,17 +492,30 @@ function sumGranted(entries: CompensationState[]): number {
   return entries.filter((entry) => GRANTED_STATUSES.includes(entry.status)).reduce((sum, entry) => sum + entry.requested.amountMinor, 0)
 }
 
-/** The limits of a situation, computed here independently of the implementation. */
+/** The limits of a situation, computed here independently of the implementation (share x total with exact decimals). */
 function limitsOf(situation: Situation) {
   const grantedInCase = sumGranted(situation.own)
   const grantedOnReservation = grantedInCase + situation.siblings.reduce((sum, entries) => sum + sumGranted(entries), 0)
   const baseLimit = situation.categoryLimit ?? situation.perCase
   const caseLimit = Math.max(baseLimit, situation.approvedForCategory ?? 0)
+  const shareInThousandths = Math.round(situation.share * 1000)
   return {
-    hardCapLeft: Math.max(0, Math.floor(situation.total * situation.share) - grantedOnReservation),
+    grantedOnReservation,
+    hardCapLeft: Math.max(0, Math.floor((situation.total * shareInThousandths) / 1000) - grantedOnReservation),
     caseLeft: Math.max(0, caseLimit - grantedInCase),
     reservationLeft: Math.max(0, situation.perReservation - grantedOnReservation),
   }
+}
+
+/** What a person has to decide for an amount, computed independently: the levels apply to the reservation's total. */
+function expectedApproval(situation: Situation, limits: ReturnType<typeof limitsOf>, amount: number) {
+  const total = limits.grantedOnReservation + amount
+  const aboveAutoLimits = amount > limits.caseLeft || amount > limits.reservationLeft
+  const senior = total > situation.seniorAbove
+  const secondFactor = total > situation.secondFactorAbove
+  const needed = aboveAutoLimits || senior || secondFactor || situation.alwaysHuman
+  const team = senior ? 'finance' : aboveAutoLimits || secondFactor ? 'guest_experience' : 'guest_comms'
+  return { needed, team, secondFactor }
 }
 
 function evaluateSituation(situation: Situation, amountMinor: number): PolicyVerdict {
@@ -482,7 +524,10 @@ function evaluateSituation(situation: Situation, amountMinor: number): PolicyVer
     autoApproveMaxPerReservation: eur(situation.perReservation),
     maxShareOfReservationTotal: situation.share,
     perCategory: situation.categoryLimit === undefined ? {} : { hot_water: { autoApproveMax: eur(situation.categoryLimit) } },
+    staffSecondFactorAbove: eur(situation.secondFactorAbove),
+    seniorApprovalAbove: eur(situation.seniorAbove),
   })
+  if (situation.alwaysHuman) rules.alwaysHumanCategories = ['gas_or_fire', 'hot_water']
   const foreign = caseFixture({ id: asId<CaseId>('case_foreign'), reservationId: OTHER_RESERVATION_ID, compensation: [compensationEntry(50_000)] })
   return request(eur(amountMinor), {
     rules,
@@ -512,7 +557,15 @@ describe('compensation: many situations and amounts', () => {
         if (verdict.outcome !== 'allow' && verdict.outcome !== 'allow_clipped') continue
 
         const granted = verdict.outcome === 'allow' ? requested : (verdict.clippedTo?.amountMinor ?? Number.NaN)
-        const withinEveryLimit = granted <= limits.hardCapLeft && granted <= limits.caseLeft && granted <= limits.reservationLeft && granted <= requested
+        const total = limits.grantedOnReservation + granted
+        const withinEveryLimit =
+          granted <= limits.hardCapLeft &&
+          granted <= limits.caseLeft &&
+          granted <= limits.reservationLeft &&
+          granted <= requested &&
+          total <= situation.secondFactorAbove &&
+          total <= situation.seniorAbove &&
+          !situation.alwaysHuman
         if (!Number.isSafeInteger(granted) || !withinEveryLimit) {
           expect.fail(`granted ${granted} of ${requested} above a limit: ${JSON.stringify({ situation, limits, verdict })}`)
         }
@@ -535,14 +588,17 @@ describe('compensation: many situations and amounts', () => {
       for (const requested of AMOUNTS) {
         const clipped = requested > limits.hardCapLeft
         const amount = Math.min(requested, limits.hardCapLeft)
-        const fits = amount <= limits.caseLeft && amount <= limits.reservationLeft
+        const approval = expectedApproval(situation, limits, amount)
+        const denied = limits.hardCapLeft === 0
         const expected = {
-          outcome: limits.hardCapLeft === 0 ? 'deny' : fits ? (clipped ? 'allow_clipped' : 'allow') : 'needs_staff_approval',
-          clippedTo: limits.hardCapLeft > 0 && clipped ? amount : undefined,
+          outcome: denied ? 'deny' : approval.needed ? 'needs_staff_approval' : clipped ? 'allow_clipped' : 'allow',
+          clippedTo: !denied && clipped ? amount : undefined,
+          approverTeam: !denied && approval.needed ? approval.team : undefined,
+          secondFactor: !denied && approval.needed && approval.secondFactor ? true : undefined,
         }
         const verdict = evaluateSituation(situation, requested)
-        const actual = { outcome: verdict.outcome, clippedTo: verdict.clippedTo?.amountMinor }
-        if (actual.outcome !== expected.outcome || actual.clippedTo !== expected.clippedTo) {
+        const actual = { outcome: verdict.outcome, clippedTo: verdict.clippedTo?.amountMinor, approverTeam: verdict.approverTeam, secondFactor: verdict.secondFactor }
+        if (JSON.stringify(actual) !== JSON.stringify(expected)) {
           expect.fail(`requested ${requested}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)} in ${JSON.stringify({ situation, limits })}`)
         }
       }
@@ -560,5 +616,145 @@ describe('compensation: many situations and amounts', () => {
         if (outcome !== 'allow') allowedSoFar = false
       }
     }
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------
+// Who approves: the approval team, senior people, Guest Communication
+// ---------------------------------------------------------------------------------------------------
+
+describe('compensation: who has to approve', () => {
+  // Reservation of 10,000.00 EUR: cap 3,000.00 EUR, so the levels (500.00 and 1,000.00 EUR) can be reached.
+  const expensive = reservationFixture({ totalPrice: eur(1_000_000) })
+
+  it('sends an amount above the auto limits to the approval team', () => {
+    expect(request(eur(5001), { reservation: expensive })).toMatchObject({ outcome: 'needs_staff_approval', approverTeam: 'guest_experience' })
+  })
+
+  it('follows the teams named in the rules', () => {
+    const rules = rulesWithMoney({ approvalTeam: 'guest_comms', seniorApprovalTeam: 'guest_experience' })
+    expect(request(eur(5001), { reservation: expensive, rules }).approverTeam).toBe('guest_comms')
+    expect(request(eur(100_001), { reservation: expensive, rules }).approverTeam).toBe('guest_experience')
+  })
+
+  it('sends an amount above the senior level to senior people and Finance, from one cent above it', () => {
+    expect(request(eur(100_000), { reservation: expensive })).toMatchObject({ approverTeam: 'guest_experience' })
+    expect(request(eur(100_000), { reservation: expensive }).ruleIds).not.toContain('money.senior_approval')
+    expect(request(eur(100_001), { reservation: expensive })).toMatchObject({
+      outcome: 'needs_staff_approval',
+      approverTeam: 'finance',
+      secondFactor: true,
+      ruleIds: ['money.auto_limit_case', 'money.auto_limit_reservation', 'money.senior_approval', 'money.staff_second_factor'],
+    })
+  })
+
+  it('measures the senior level on everything the reservation was granted, across its cases', () => {
+    // 900.00 EUR approved in two other cases: 100.00 EUR more stays at the level, 100.01 EUR goes above it.
+    const otherCases = [siblingCase('case_a', compensationEntry(60_000, 'approved')), siblingCase('case_b', compensationEntry(30_000, 'accepted'))]
+    expect(request(eur(10_000), { reservation: expensive, otherCases }).approverTeam).toBe('guest_experience')
+    expect(request(eur(10_001), { reservation: expensive, otherCases })).toMatchObject({ approverTeam: 'finance' })
+    expect(request(eur(10_001), { reservation: expensive, otherCases }).ruleIds).toContain('money.senior_approval')
+  })
+
+  it('measures the senior level on the clipped amount', () => {
+    const rules = rulesWithMoney({ seniorApprovalAbove: eur(300_000), staffSecondFactorAbove: eur(300_000) })
+    expect(request(eur(900_000), { reservation: expensive, rules })).toMatchObject({ clippedTo: eur(300_000), approverTeam: 'guest_experience' })
+  })
+
+  it('marks the second factor only above its level, and never as false or undefined', () => {
+    const below = request(eur(50_000), { reservation: expensive })
+    expect(below).toMatchObject({ outcome: 'needs_staff_approval', approverTeam: 'guest_experience' })
+    expect('secondFactor' in below).toBe(false)
+    expect(request(eur(50_001), { reservation: expensive })).toMatchObject({ secondFactor: true, approverTeam: 'guest_experience' })
+  })
+
+  it('does not let an approved rule lift the agent above the senior level', () => {
+    const rules = rulesWithMoney({ autoApproveMaxPerReservation: eur(500_000), staffSecondFactorAbove: eur(500_000) })
+    const approvedRules = [approvedLimit('hot_water', 200_000)]
+    expect(request(eur(100_000), { reservation: expensive, rules, approvedRules })).toMatchObject({ outcome: 'allow', ruleIds: ['money.approved_rule'] })
+    expect(request(eur(100_001), { reservation: expensive, rules, approvedRules })).toMatchObject({
+      outcome: 'needs_staff_approval',
+      approverTeam: 'finance',
+      ruleIds: ['money.approved_rule', 'money.senior_approval'],
+    })
+  })
+
+  it('treats a level it cannot read as reached', () => {
+    const unreadableSenior = rulesWithMoney({ seniorApprovalAbove: eur(Number.NaN) })
+    const unreadableSecondFactor = rulesWithMoney({ staffSecondFactorAbove: { amountMinor: 50_000, currency: 'USD' } as unknown as Money })
+    expect(request(eur(100), { rules: unreadableSenior })).toMatchObject({ outcome: 'needs_staff_approval', approverTeam: 'finance' })
+    expect(request(eur(100), { rules: unreadableSecondFactor })).toMatchObject({ outcome: 'needs_staff_approval', secondFactor: true })
+  })
+
+  it('denies instead of asking a team the rules do not know', () => {
+    const rules = rulesWithMoney({ approvalTeam: 'accounting' as PolicyRules['money']['approvalTeam'] })
+    expect(request(eur(5001), { rules })).toMatchObject({ outcome: 'deny', ruleIds: ['policy.evaluation_failed'] })
+    expect(request(eur(100), { rules }).outcome).toBe('allow')
+  })
+})
+
+describe('compensation: categories a person always handles', () => {
+  const always = (amount: number, options: RequestOptions = {}) => request(eur(amount), { ...options, category: 'gas_or_fire' })
+
+  it('sends even a small amount to Guest Communication instead of allowing it', () => {
+    expect(always(100)).toEqual({ outcome: 'needs_staff_approval', approverTeam: 'guest_comms', ruleIds: ['action.always_human'], reasons: expect.any(Array) })
+    expect(always(0).outcome).toBe('needs_staff_approval')
+  })
+
+  it('keeps the clipped amount', () => {
+    expect(always(30_001, { rules: onlyHardCap() })).toMatchObject({
+      outcome: 'needs_staff_approval',
+      approverTeam: 'guest_comms',
+      clippedTo: eur(30_000),
+      ruleIds: ['money.hard_cap', 'action.always_human'],
+    })
+  })
+
+  it('leaves amounts above the limits with the team that may approve them', () => {
+    expect(always(5001)).toMatchObject({ approverTeam: 'guest_experience', ruleIds: ['money.auto_limit_case', 'action.always_human'] })
+  })
+
+  it('still denies what the hard cap no longer allows', () => {
+    const otherCases = [siblingCase('case_a', compensationEntry(30_000))]
+    expect(always(100, { otherCases })).toMatchObject({ outcome: 'deny', ruleIds: ['money.hard_cap'] })
+  })
+})
+
+describe('compensation: the category of the request is the category of the case', () => {
+  it('denies a request in another category than its case', () => {
+    const hotWater = caseFixture({ category: 'hot_water' })
+    expect(request(eur(100), { case: hotWater, category: 'wifi' })).toMatchObject({ outcome: 'deny', ruleIds: ['money.category_mismatch'] })
+  })
+
+  it('denies a request for a case without a category', () => {
+    expect(request(eur(100), { case: caseFixture({ category: null }), category: 'hot_water' })).toMatchObject({ outcome: 'deny', ruleIds: ['money.category_mismatch'] })
+  })
+
+  it('does not let a request escape always-human by naming another category', () => {
+    const fire = caseFixture({ category: 'gas_or_fire' })
+    expect(request(eur(100), { case: fire, category: 'hot_water' }).outcome).toBe('deny')
+  })
+})
+
+describe('compensation: one grant per rule and case', () => {
+  const underRule = (status: CompensationState['status']) => caseFixture({ compensation: [compensationEntry(1000, status, 'requested_rule')] })
+
+  it.each(['approved', 'offered', 'accepted'] as const)('refuses the rule again once it is %s in the case', (status) => {
+    expect(request(eur(100), { case: underRule(status) })).toMatchObject({ outcome: 'deny', ruleIds: ['money.already_granted'] })
+  })
+
+  it.each(['proposed', 'rejected', 'declined'] as const)('judges the rule again by the limits while it is %s', (status) => {
+    expect(request(eur(100), { case: underRule(status) }).outcome).toBe('allow')
+  })
+
+  it('looks at the copy of the case in the world as well', () => {
+    const subject = { kind: 'compensation' as const, ruleId: 'requested_rule', amount: eur(100), category: 'hot_water' }
+    const base = inputFixture(subject)
+    expect(policyApi.evaluate({ ...base, world: worldFixture([underRule('accepted')]) }).ruleIds).toEqual(['money.already_granted'])
+  })
+
+  it('does not look at the same rule in another case of the reservation', () => {
+    const otherCases = [caseFixture({ id: asId<CaseId>('case_2'), compensation: [compensationEntry(1000, 'accepted', 'requested_rule')] })]
+    expect(request(eur(100), { otherCases }).outcome).toBe('allow')
   })
 })

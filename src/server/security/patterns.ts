@@ -9,6 +9,10 @@
 
 export const PLACEHOLDER = {
   guestName: '[GUEST_NAME]',
+  /** Colleagues, cleaners and owners: people whose names must not reach a model either. */
+  staffName: '[STAFF_NAME]',
+  cleanerName: '[CLEANER_NAME]',
+  ownerName: '[OWNER_NAME]',
   phone: '[PHONE]',
   email: '[EMAIL]',
   address: '[ADDRESS]',
@@ -32,6 +36,51 @@ export interface Rule {
   shielded?: boolean
 }
 
+// ---------------------------------------------------------------------------------------------------
+// The form in which everything is matched
+// ---------------------------------------------------------------------------------------------------
+
+/** Decimal digits of every script other than 0-9: Arabic-Indic, Devanagari, ... (full-width ones go with NFKD). */
+const FOREIGN_DIGIT = /[^\P{Nd}0-9]/gu
+const HAS_FOREIGN_DIGIT = /[^\P{Nd}0-9]/u
+const LAST_CODE_POINT_WITH_DIGITS = 0x1ffff
+let digitTable: Map<string, string> | undefined
+
+/**
+ * Unicode lists decimal digits in runs of ten, from zero to nine, so counting along each run gives the value.
+ * Built on first need (a few milliseconds) and kept.
+ */
+function digitValues(): Map<string, string> {
+  if (digitTable !== undefined) return digitTable
+  const table = new Map<string, string>()
+  const isDigit = /^\p{Nd}$/u
+  let previous = -2
+  let value = 0
+  for (let codePoint = 0x80; codePoint <= LAST_CODE_POINT_WITH_DIGITS; codePoint += 1) {
+    if (codePoint >= 0xd800 && codePoint <= 0xdfff) continue
+    const character = String.fromCodePoint(codePoint)
+    if (!isDigit.test(character)) continue
+    value = codePoint === previous + 1 && value < 9 ? value + 1 : 0
+    table.set(character, String(value))
+    previous = codePoint
+  }
+  digitTable = table
+  return table
+}
+
+/**
+ * The form in which all rules match: compatibility-decomposed (NFKD), so that "４８２９１３" and "ＪＯＥＲＧ"
+ * are plain digits and letters and "é" is "e" followed by a combining mark; without invisible format
+ * characters (zero-width space, soft hyphen), which would otherwise split a name or a code; and with the
+ * digits of every script written as 0-9. Redacted text leaves in this form, composed again (NFC).
+ */
+export function matchForm(text: string): string {
+  const decomposed = text.normalize('NFKD').replace(/\p{Cf}/gu, '')
+  if (!HAS_FOREIGN_DIGIT.test(decomposed)) return decomposed
+  const table = digitValues()
+  return decomposed.replace(FOREIGN_DIGIT, (digit) => table.get(digit) ?? digit)
+}
+
 const LETTER_OR_DIGIT = '\\p{L}\\p{N}'
 const BEFORE_TOKEN = `(?<![${LETTER_OR_DIGIT}])`
 const AFTER_TOKEN = `(?![${LETTER_OR_DIGIT}])`
@@ -44,12 +93,13 @@ const DAY = '(?:0?[1-9]|[12]\\d|3[01])'
 const MONTH = '(?:0?[1-9]|1[0-2])'
 const YEAR = '(?:19|20)\\d{2}'
 const CLOCK = '(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:[.,]\\d{1,9})?)?'
-// Text is matched in decomposed form (NFD), so "ä" is "a" followed by the combining diaeresis U+0308.
+// Text is matched in decomposed form (see matchForm), so "ä" is "a" followed by the combining diaeresis U+0308.
 const MONTH_NAME =
   '(?:jan(?:uary?|uar)?|feb(?:ruary?|ruar)?|ma\\u0308?e?rz|mar(?:ch)?|apr(?:il)?|ma[iy]|jun[ei]?|jul[iy]?|aug(?:ust)?|sep(?:t(?:ember)?)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?)'
 const AMOUNT = '(?:\\d{1,3}(?:[.,]\\d{3}){1,2}|\\d{1,7})(?:[.,]\\d{1,2})?'
 const CURRENCY = '(?:€|eur(?:os?)?|\\$|usd|£|gbp|chf)'
 const HEX = '[0-9a-f]'
+const NO_MORE_DIGITS = '(?![\\s.\\-/]{0,2}\\d)'
 
 /**
  * A craftsman's "30.11.2026" or "1.250 EUR" must reach the model: appointments and cost estimates are read
@@ -67,6 +117,10 @@ const SHIELDS = [
   `(?<![\\d\\-])${DAY}-${MONTH}-${YEAR}(?!-?\\d)`,
   // November 2026, Nov 28, 2026
   `(?<![\\p{L}\\p{M}])${MONTH_NAME}\\.?,?\\s{1,2}(?:\\d{1,2}(?:st|nd|rd|th)?\\.?,?\\s{1,2})?${YEAR}(?!\\d)`,
+  // 10/2026, 11.2026; never followed by more digits, which would make it the start of "01/2025 678 90"
+  `(?<![\\d./\\-])${MONTH}[./]${YEAR}${NO_MORE_DIGITS}`,
+  // "Bj. 2009", "Baujahr 2009", "im Jahr 2026", "since 2019": a craftsman needs the age of an appliance
+  `(?<![\\p{L}\\p{M}])(?:baujahr|bj|jahrgang|jahr|year|built|since|seit)\\.?\\s{1,2}${YEAR}${NO_MORE_DIGITS}`,
   // 1.250,00 EUR and EUR 1250
   `(?<![\\d.,])${AMOUNT}\\s?${CURRENCY}${AFTER_TOKEN}`,
   `${BEFORE_TOKEN}${CURRENCY}\\s?${AMOUNT}(?!\\d|[.,]\\d)`,
@@ -80,27 +134,30 @@ const PLACEHOLDER_SOURCE = `\\[(?:${Object.values(PLACEHOLDER)
   .map((placeholder) => placeholder.slice(1, -1))
   .join('|')})\\]`
 
-// One capturing group around everything, so that String.split keeps the protected spans at odd indices.
-const PLACEHOLDERS_ONLY = new RegExp(`(${PLACEHOLDER_SOURCE})`, 'u')
-const PLACEHOLDERS_AND_SHIELDS = new RegExp(`(${[PLACEHOLDER_SOURCE, ...SHIELDS].join('|')})`, 'iu')
+const PLACEHOLDERS_ONLY = new RegExp(PLACEHOLDER_SOURCE, 'gu')
+const PLACEHOLDERS_AND_SHIELDS = new RegExp([PLACEHOLDER_SOURCE, ...SHIELDS].join('|'), 'giu')
 
 // ---------------------------------------------------------------------------------------------------
 // Applying rules
 // ---------------------------------------------------------------------------------------------------
 
 function replaceIn(segment: string, rule: Rule): string {
+  if (segment === '') return segment
   const { pattern, replacement } = rule
   // Two identical calls: String.replace has one overload for a string and one for a function.
   return typeof replacement === 'string' ? segment.replace(pattern, replacement) : segment.replace(pattern, replacement)
 }
 
-/** Splits the text at the protected spans (odd indices) and applies the rule to everything between them. */
+/** Applies the rule to everything between the protected spans (placeholders, and shields for shielded rules). */
 function applyRule(text: string, rule: Rule): string {
-  const pieces = text.split(rule.shielded === true ? PLACEHOLDERS_AND_SHIELDS : PLACEHOLDERS_ONLY)
-  for (let index = 0; index < pieces.length; index += 2) {
-    pieces[index] = replaceIn(pieces[index], rule)
+  const protectedSpans = rule.shielded === true ? PLACEHOLDERS_AND_SHIELDS : PLACEHOLDERS_ONLY
+  let result = ''
+  let last = 0
+  for (const match of text.matchAll(protectedSpans)) {
+    result += replaceIn(text.slice(last, match.index), rule) + match[0]
+    last = match.index + match[0].length
   }
-  return pieces.join('')
+  return result + replaceIn(text.slice(last), rule)
 }
 
 /**
@@ -289,11 +346,22 @@ export const NUMBER_RULES: readonly Rule[] = [
 
 export const GENERIC_RULES: readonly Rule[] = [...EMAIL_RULES, ...NUMBER_RULES]
 
+/**
+ * Unix times in seconds or milliseconds from 2017 to 2033 ("exp=1764331200"). Log lines are full of them,
+ * while a phone number written with its country code or its trunk prefix never looks like this.
+ */
+const UNIX_TIME = /^1[5-9](?:\d{8}|\d{11})$/
+
+const LOG_PHONE_RULE: Rule = {
+  ...NATIONAL_PHONE_RULE,
+  replacement: (match) => (UNIX_TIME.test(match) ? match : phoneOrSelf(match)),
+}
+
 /** For log lines: contact data and credentials, but not every four-digit number (ports, counts, durations). */
 export const LOG_RULES: readonly Rule[] = [
   ...EMAIL_RULES,
   ...LOG_TOKEN_RULES,
   ...TOKEN_RULES,
   INTERNATIONAL_PHONE_RULE,
-  NATIONAL_PHONE_RULE,
+  LOG_PHONE_RULE,
 ]

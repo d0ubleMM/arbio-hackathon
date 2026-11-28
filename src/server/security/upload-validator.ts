@@ -54,14 +54,38 @@ function indexOf(bytes: Uint8Array, signature: readonly number[], limit: number)
   return -1
 }
 
+function uint32(bytes: Uint8Array, offset: number): number {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(offset)
+}
+
+/** Boxes some cameras write before "ftyp"; they carry nothing. */
+const PADDING_BOXES = new Set(['wide', 'free', 'skip'])
+const MAX_PADDING_BOXES = 2
+const BOX_HEADER = 8
+
+/** Where the "ftyp" box starts: at the beginning, or after a few empty padding boxes. */
+function ftypOffset(bytes: Uint8Array): number | undefined {
+  let offset = 0
+  for (let skipped = 0; skipped <= MAX_PADDING_BOXES; skipped += 1) {
+    if (bytes.length < offset + 12) return undefined
+    const type = ascii(bytes, offset + 4, 4)
+    if (type === 'ftyp') return offset
+    const size = uint32(bytes, offset)
+    if (!PADDING_BOXES.has(type) || size < BOX_HEADER || size > 64) return undefined
+    offset += size
+  }
+  return undefined
+}
+
 /** ISO base media files (MP4, MOV, HEIC, M4A) start with an "ftyp" box that lists what the file is. */
 function detectIsoMedia(bytes: Uint8Array): Detected | undefined {
-  if (bytes.length < 12 || ascii(bytes, 4, 4) !== 'ftyp') return undefined
-  const boxSize = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0)
-  const end = Math.min(boxSize >= 16 ? boxSize : bytes.length, bytes.length, 16 + MAX_COMPATIBLE_BRANDS * 4)
-  const major = ascii(bytes, 8, 4)
+  const start = ftypOffset(bytes)
+  if (start === undefined) return undefined
+  const boxSize = uint32(bytes, start)
+  const end = Math.min(boxSize >= 16 ? start + boxSize : bytes.length, bytes.length, start + 16 + MAX_COMPATIBLE_BRANDS * 4)
+  const major = ascii(bytes, start + 8, 4)
   const compatible: string[] = []
-  for (let offset = 16; offset + 4 <= end; offset += 4) compatible.push(ascii(bytes, offset, 4))
+  for (let offset = start + 16; offset + 4 <= end; offset += 4) compatible.push(ascii(bytes, offset, 4))
   const has = (brands: ReadonlySet<string>): boolean => compatible.some((brand) => brands.has(brand))
 
   if (AVIF_BRANDS.has(major)) return undefined
@@ -77,13 +101,43 @@ function detectIsoMedia(bytes: Uint8Array): Detected | undefined {
   return has(MP4_BRANDS) && !has(HEIC_BRANDS) && !has(HEIF_BRANDS) && !has(AVIF_BRANDS) ? MP4 : undefined
 }
 
-/** WebM and Matroska share the EBML header; the DocType element (0x42 0x82) tells them apart. */
+const EBML_MAGIC = [0x1a, 0x45, 0xdf, 0xa3]
+const EBML_DOC_TYPE = 0x4282
+const MAX_EBML_HEADER = 256
+
+/** An EBML variable-length number: the count of leading zero bits of the first byte gives its length. */
+function readVint(bytes: Uint8Array, offset: number, keepMarker: boolean): { length: number; value: number } | undefined {
+  const first = bytes[offset]
+  if (first === undefined || first === 0) return undefined
+  const length = Math.clz32(first) - 23
+  if (length > 8 || offset + length > bytes.length) return undefined
+  let value = keepMarker ? first : first & (0xff >> length)
+  for (let index = 1; index < length; index += 1) value = value * 256 + (bytes[offset + index] ?? 0)
+  return { length, value }
+}
+
+/** The DocType of the EBML header, found by walking its elements (id, size, data). */
+function ebmlDocType(bytes: Uint8Array): string | undefined {
+  if (!startsWith(bytes, EBML_MAGIC)) return undefined
+  const headerSize = readVint(bytes, EBML_MAGIC.length, false)
+  if (headerSize === undefined) return undefined
+  const start = EBML_MAGIC.length + headerSize.length
+  const end = Math.min(start + headerSize.value, bytes.length, MAX_EBML_HEADER)
+  let offset = start
+  while (offset < end) {
+    const id = readVint(bytes, offset, true)
+    const size = id === undefined ? undefined : readVint(bytes, offset + id.length, false)
+    if (id === undefined || size === undefined) return undefined
+    const dataStart = offset + id.length + size.length
+    if (id.value === EBML_DOC_TYPE) return ascii(bytes, dataStart, Math.min(size.value, 16)).replace(/\0+$/u, '')
+    offset = dataStart + size.value
+  }
+  return undefined
+}
+
+/** WebM and Matroska share the EBML header; its DocType tells them apart. */
 function detectEbml(bytes: Uint8Array): Detected | undefined {
-  if (!startsWith(bytes, [0x1a, 0x45, 0xdf, 0xa3])) return undefined
-  const at = indexOf(bytes, [0x42, 0x82], 64)
-  if (at < 0 || at + 3 > bytes.length) return undefined
-  const length = bytes[at + 2] & 0x7f
-  const docType = ascii(bytes, at + 3, length)
+  const docType = ebmlDocType(bytes)
   if (docType === 'webm') return WEBM
   return docType === 'matroska' ? MATROSKA : undefined
 }

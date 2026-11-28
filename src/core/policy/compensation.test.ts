@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CONFIRMED_PROVENANCES, RESERVED_FACTS, isConfirmed, type CompensationRule, type FactProvenance, type FactSet, type FactValue } from '@core/contracts'
+import { CONFIRMED_PROVENANCES, RESERVED_FACTS, isConfirmed, type CompensationRule, type FactProvenance, type FactSet, type FactValue, type Money, type Reservation } from '@core/contracts'
 import { computeCompensation } from './compensation'
 import { policyApi } from './index'
 import { T0, deepFreeze, eur, reservationFixture } from './policy.fixtures'
@@ -262,5 +262,60 @@ describe('computeCompensation: purity', () => {
     const first = policyApi.computeCompensation(percentRule(15, NIGHTS), stay(790, 3), nightsStated(2))
     const second = policyApi.computeCompensation(percentRule(15, NIGHTS), stay(790, 3), nightsStated(2))
     expect(second).toEqual(first)
+  })
+})
+
+describe('computeCompensation: the nightly rate of the reservation', () => {
+  // Arbio: 809.94 EUR for 3 nights at 239.00 EUR, plus 70.00 EUR cleaning fee and 22.94 EUR tax.
+  const arbio = (overrides: Partial<Reservation> = {}) => reservationFixture({ totalPrice: eur(80_994), nights: 3, nightlyRate: eur(23_900), ...overrides })
+
+  it('is used where the reservation has one, for one night and for the affected nights', () => {
+    expect(policyApi.computeCompensation(percentRule(25), arbio(), {})).toEqual(eur(5975))
+    expect(policyApi.computeCompensation(percentRule(25, NIGHTS), arbio(), nightsStated(2))).toEqual(eur(11_950))
+    expect(policyApi.computeCompensation(percentRule(25, NIGHTS), arbio(), nightsStated(9))).toEqual(eur(17_925))
+  })
+
+  it('rounds the share of one night to whole cents, half a cent up', () => {
+    expect(policyApi.computeCompensation(percentRule(15), arbio({ nightlyRate: eur(12_345) }), {})).toEqual(eur(1852))
+    expect(policyApi.computeCompensation(percentRule(50), arbio({ nightlyRate: eur(1001) }), {})).toEqual(eur(501))
+  })
+
+  it('falls back to the total price over the nights where the reservation has no rate', () => {
+    expect(policyApi.computeCompensation(percentRule(25), arbio({ nightlyRate: undefined }), {})).toEqual(eur(6750))
+  })
+
+  it.each([
+    ['negative', eur(-1)],
+    ['fractional', eur(100.5)],
+    ['in another currency', { amountMinor: 23_900, currency: 'CHF' }],
+    ['a bare number', 23_900],
+  ])('yields nothing for a nightly rate that is %s, instead of guessing from the total', (_label, nightlyRate) => {
+    expect(policyApi.computeCompensation(percentRule(25), arbio({ nightlyRate: nightlyRate as Money }), {})).toEqual(eur(0))
+  })
+
+  it('yields nothing for a total price in another currency when there is no nightly rate', () => {
+    const inFrancs = reservationFixture({ totalPrice: { amountMinor: 30_000, currency: 'CHF' } as unknown as Money })
+    expect(policyApi.computeCompensation(percentRule(20), inFrancs, {})).toEqual(eur(0))
+  })
+
+  it('still needs a usable number of nights', () => {
+    expect(policyApi.computeCompensation(percentRule(25), arbio({ nights: 0 }), {})).toEqual(eur(0))
+  })
+})
+
+describe('policyApi.computeCompensation: options of the contract', () => {
+  const rule = percentRule(20, NIGHTS)
+  const stated = (value: FactValue, provenance: FactProvenance): FactSet => ({ [NIGHTS]: { key: NIGHTS, value, provenance, at: T0 } })
+
+  it('counts unconfirmed nights as unknown with confirmedOnly, and in full without', () => {
+    expect(policyApi.computeCompensation(rule, stay(30_000, 3), stated(3, 'inferred'), { confirmedOnly: true })).toEqual(eur(2000))
+    expect(policyApi.computeCompensation(rule, stay(30_000, 3), stated(3, 'inferred'), { confirmedOnly: false })).toEqual(eur(6000))
+    expect(policyApi.computeCompensation(rule, stay(30_000, 3), stated(3, 'guest_confirmed'), { confirmedOnly: true })).toEqual(eur(6000))
+  })
+
+  it('counts "could not tell" as unknown, confirmed or not', () => {
+    for (const value of [null, '', '   ']) {
+      expect(policyApi.computeCompensation(rule, stay(30_000, 3), stated(value, 'guest_confirmed'), { confirmedOnly: true })).toEqual(eur(2000))
+    }
   })
 })

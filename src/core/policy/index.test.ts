@@ -6,7 +6,7 @@ import { rulesFixture } from './policy.fixtures'
 describe('policy module', () => {
   it('exports policyApi with exactly the functions of the contract', () => {
     const api: PolicyApi = policyApi
-    expect(Object.keys(api).sort()).toEqual(['computeCompensation', 'evaluate', 'parseRules', 'verificationValid'])
+    expect(Object.keys(api).sort()).toEqual(['computeCompensation', 'describeRule', 'evaluate', 'parseRules', 'verificationValid'])
     for (const member of Object.values(api)) expect(typeof member).toBe('function')
   })
 
@@ -19,7 +19,7 @@ describe('policy rule ids', () => {
   const ids = Object.values(POLICY_RULE)
 
   it('are stable strings, including the ones other modules were told about', () => {
-    for (const id of ['money.hard_cap', 'money.auto_limit_case', 'money.auto_limit_reservation', 'action.always_human', 'system.verification', 'contractor.cost_limit']) {
+    for (const id of ['money.hard_cap', 'money.auto_limit_case', 'money.auto_limit_reservation', 'money.fix_first', 'action.always_human', 'system.verification', 'contractor.cost_limit']) {
       expect(ids).toContain(id)
     }
   })
@@ -51,5 +51,30 @@ describe('policy rule ids', () => {
     expect(describePolicyRule('constructor', 'en')).toBe('constructor')
     expect(isPolicyRuleId('toString')).toBe(false)
     expect(isPolicyRuleId('money.hard_cap')).toBe(true)
+  })
+})
+
+describe('policyApi.describeRule', () => {
+  it('describes every rule id in German and in English', () => {
+    for (const id of Object.values(POLICY_RULE)) {
+      const german = policyApi.describeRule(id, 'de')
+      const english = policyApi.describeRule(id, 'en')
+      expect(german).toBe(POLICY_RULE_LABELS[id].de)
+      expect(english).toBe(POLICY_RULE_LABELS[id].en)
+      expect(german).not.toBe(id)
+      expect(english).not.toBe(german)
+    }
+  })
+
+  it('describes the new rules for the back office', () => {
+    expect(policyApi.describeRule('money.fix_first', 'de')).toMatch(/^Erst reparieren/)
+    expect(policyApi.describeRule('money.senior_approval', 'en')).toMatch(/Finance/)
+    expect(policyApi.describeRule('contractor.owner_consent', 'de')).toMatch(/Eigentümer/)
+    expect(policyApi.describeRule('consent.verification', 'de-AT')).toMatch(/Einmalcode/)
+  })
+
+  it('falls back to English for other languages and returns an unknown id unchanged', () => {
+    expect(policyApi.describeRule('money.hard_cap', 'it')).toBe(POLICY_RULE_LABELS['money.hard_cap'].en)
+    expect(policyApi.describeRule('money.does_not_exist', 'de')).toBe('money.does_not_exist')
   })
 })
