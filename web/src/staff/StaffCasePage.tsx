@@ -382,7 +382,7 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
   const now = useNow()
   const mediaUrl = useMediaUrl()
   const kinds = new Map(view.media.map(item => [item.mediaId, item.kind]))
-  const pending = useRef<{ text: string; key: string; send: CallComposerSend } | null>(null)
+  const pending = useRef<{ key: string; target: CallComposerSend } | null>(null)
   const submitting = useRef(false)
   const [sending, setSending] = useState(false)
   const [callError, setCallError] = useState(false)
@@ -394,10 +394,9 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
     setSending(true)
     try {
       // A retry after a lost receipt belongs to the original call, even if the desk has since changed modes.
-      if (pending.current && pending.current.text !== text) pending.current = null
-      if (!pending.current && composerSend.current) pending.current = { text, key: crypto.randomUUID(), send: composerSend.current }
+      if (!pending.current && composerSend.current) pending.current = { key: crypto.randomUUID(), target: composerSend.current }
       const turn = pending.current
-      const sent = turn ? await turn.send(text, turn.key) : await onMessage(text)
+      const sent = turn ? await turn.target.deliver(text, turn.key) : await onMessage(text)
       setCallError(!!turn && !sent)
       if (sent) {
         pending.current = null
@@ -438,16 +437,23 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
         <label className="visually-hidden" htmlFor="staff-message">
           {t('case.messagePlaceholder')}
         </label>
-        <input id="staff-message" ref={composer} className="input" value={draft} onChange={(event) => {
-          pending.current = null
-          setCallError(false)
-          setDraft(event.target.value)
-        }} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
+        <input id="staff-message" ref={composer} className="input" value={draft} readOnly={!!pending.current}
+          onChange={(event) => setDraft(event.target.value)} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
         <button type="submit" className="btn btn--secondary" disabled={busy || sending || !draft.trim()}>
-          {t('common.send')}
+          {t(callError ? 'common.retry' : 'common.send')}
         </button>
       </form>
-      {callError && <p role="alert">{lang === 'de' ? 'Der Gesprächsbeitrag wurde nicht bestätigt. Prüfe den Verlauf, bevor du ihn erneut sendest.' : 'Delivery of this call message is unconfirmed. Check the conversation before retrying.'}</p>}
+      {callError && <div>
+        <p role="alert">{lang === 'de' ? 'Die Nachricht kann bereits angekommen sein. Prüfe den Verlauf. Du kannst den Versand erneut versuchen oder den lokalen Entwurf verwerfen.' : 'The message may already have arrived. Check the conversation, then retry or discard the local draft.'}</p>
+        <button type="button" className="btn btn--secondary" disabled={sending} onClick={() => {
+          const turn = pending.current
+          if (turn) turn.target.discard(turn.key)
+          pending.current = null
+          setCallError(false)
+          setDraft('')
+          composer.current?.focus()
+        }}>{lang === 'de' ? 'Entwurf verwerfen' : 'Discard draft'}</button>
+      </div>}
     </section>
   )
 }

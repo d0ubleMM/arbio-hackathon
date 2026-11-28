@@ -53,6 +53,10 @@ describe('staff live copilot', () => {
     ['The shower is cold.', 'Nur die Dusche ist betroffen.'],
     ['The Wi-Fi stopped working.', 'Both are affected.'],
     ['Can I get a refund?', 'Seit gestern ist das so.'],
+    ['The radiators are cold.', 'In the living room.'],
+    ['The radiators are cold.', 'Only in the bedroom.'],
+    ['Die Heizung ist ausgefallen.', 'Nur im Schlafzimmer.'],
+    ['The shower is cold.', 'At the basin too.'],
   ])('keeps the case evidence for a contextual reply to %s', (opening, reply) => {
     const d = fixture()
     const c = d.engine.world().cases[d.caseId]
@@ -85,6 +89,28 @@ describe('staff live copilot', () => {
     expect(before.situation).toContain('Cleanliness concern')
     c.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', text:'', mediaIds:[asId('photo')]})
     expect(view()).toEqual(before)
+  })
+
+  it.each(['message', 'receipt'])('directs staff to a captionless guest attachment after their question via %s', async path => {
+    const d = fixture()
+    const caseId = d.caseId
+    const staff = {kind:'staff' as const, staffId:d.staffId}
+    const guest = {kind:'guest' as const, reservationId:d.reservationId}
+    const ask = () => d.engine.submit([{actor:staff,payload:{type:'staff.message_sent',caseId,staffId:d.staffId,
+      messageId:d.ids.next('message'),text:'Can you send me a photo?'}}])
+    const view = () => buildLiveCopilot(d.engine.world().cases[caseId],d.engine.eventsOfCase(caseId),d.directory,d.redactor.generic,'staff')
+    await ask()
+    const before = view()
+    expect(before.tip).toContain('Wait for the guest')
+    const mediaId = d.ids.next('media')
+    await d.engine.submit([{actor:guest,payload:path === 'message' ? {type:'guest.message_received', caseId,
+      messageId:d.ids.next('message'), text:'', via:'chat', mediaIds:[mediaId]} : {type:'guest.media_received', caseId, mediaId,
+      kind:'photo', mime:'image/jpeg', bytes:100, sha256:'a'.repeat(64), capturedLive:true, origin:'guest'}}])
+    expect(view()).toMatchObject({situation:before.situation, sources:before.sources, heard:before.heard,
+      tip:'Review the guest’s attachment in the case record.'})
+    expect(view().suggestion).toBeUndefined()
+    await ask()
+    expect(view().tip).toContain('Wait for the guest')
   })
 
   it('uses the newest guest or staff turn while preserving case history and failed self-help', async () => {

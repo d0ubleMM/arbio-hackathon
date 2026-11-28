@@ -215,7 +215,7 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
           )}
         </>
       )}
-      {phoneFinished && deskCall}
+      {(!browser || phoneFinished) && deskCall}
     </section>
   )
 }

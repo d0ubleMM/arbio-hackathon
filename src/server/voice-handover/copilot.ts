@@ -46,10 +46,11 @@ function continuesConversation(text: string) {
   // Match the complete detail, rather than treating every statement starting with a location as a reply.
   const fragment = rest.replace(/\s+(?:(?:is|are) affected|(?:ist|sind) betroffen|ist (?:das|es) so)$/i, '')
   const time = /^(?:(?:since|seit) [\p{L}\d:-]+(?: [\p{L}\d:-]+)?|(?:yesterday|gestern|today|heute)(?: \p{L}+)?)$/iu
-  const scope = /^(?:both|beide|(?:in the|in der|im|at the|only(?: the)?|nur(?: der| die| das)?) [\p{L}-]+)$/iu
+  const scope = /^(?:both|beide|(?:only(?: the)?|nur(?: der| die| das)?) [\p{L}-]+)$/iu
+  const location = /^(?:(?:only|nur) )?(?:in the|in der|im|at the) (?:[\p{L}-]+ (?:room|floor)|[\p{L}-]+)(?: too| auch)?$/iu
   const reference = /^(?:still|immer noch|noch immer|schon|it['’]s|(?:it|that|this|es|das)\s+(?:is|was|still|has|does|did|ist|war|bleibt|hat|geht|funktioniert))\b/i
   const followUp = /^(?:what (?:now|next)|and now|how (?:long|soon)|why|und (?:jetzt|dann)|wie (?:lange|geht es (?:jetzt )?weiter)|warum|not yet|noch nicht|nach wie vor|same as before|wie vorher)$/i
-  return time.test(fragment) || scope.test(fragment) || reference.test(rest) || followUp.test(rest)
+  return time.test(fragment) || scope.test(fragment) || location.test(fragment) || reference.test(rest) || followUp.test(rest)
 }
 
 function guestTopic(c: CaseState): Topic | undefined {
@@ -248,7 +249,8 @@ export function buildLiveCopilot(
       actor.kind === 'staff' && p.source === 'staff_answer' && p.assertions.some(a => a.key === reviewKey))))
   const recent = ended ? ledger.filter(e => e.seq > ended.seq) : ledger
   const messages = recent.flatMap(({payload: p}) => (p.type === 'guest.message_received' || p.type === 'staff.message_sent') &&
-    p.caseId === c.id ? [{id:p.messageId, text:p.text, speaker:p.type === 'guest.message_received' ? 'guest' as const : 'staff' as const}] : [])
+    p.caseId === c.id ? [{id:p.messageId, text:p.text, hasMedia:p.type === 'guest.message_received' && p.mediaIds.length > 0,
+      speaker:p.type === 'guest.message_received' ? 'guest' as const : 'staff' as const}] : [])
   const recentIds = new Set(messages.map(m => m.id))
   const thread = c.transcript.filter(m => (m.from === 'guest' || m.from === 'staff') &&
     (!ended || recentIds.has(m.id) || (!m.historical && m.at > ended.at)))
@@ -261,7 +263,7 @@ export function buildLiveCopilot(
     for (const summary of [c.playbookId, c.category, ...c.guestSummary]) if (summary) readTurn(summary, 'guest', 'summary')
   }
   const inThread = new Set(thread.map(m => m.id))
-  const calls = thread.map(m => ({text:m.text, speaker:m.from as 'guest' | 'staff', historical:!!m.historical}))
+  const calls = thread.map(m => ({id:m.id, text:m.text, hasMedia:m.mediaIds.length > 0, speaker:m.from as 'guest' | 'staff', historical:!!m.historical}))
   for (const m of messages) if (!inThread.has(m.id)) calls.push({...m, historical:false})
   // Imported transcript entries belong to this case. Their historical flag only
   // distinguishes them from speech heard during this call.
@@ -345,8 +347,13 @@ export function buildLiveCopilot(
   const upset = lastTurn?.speaker === 'guest' && classifyGuestTurn(redact(lastTurn.text)) === 'severe_upset'
   const acknowledge = upset ? t('Ich verstehe, wie ärgerlich das ist. ', 'I can hear how frustrating this has been. ') : ''
   if (lastTurn?.speaker === 'staff' && !staffCommitted) {
+    const lastReply = calls.findLast(turn => !turn.historical && (turn.text.trim() || turn.hasMedia))
+    const staffSeq = recent.findLast(({payload:p}) => p.type === 'staff.message_sent' && p.caseId === c.id && p.messageId === lastTurn.id)?.seq
+    const receivedAttachment = lastReply?.speaker === 'guest' || (staffSeq !== undefined && recent.some(({seq,payload:p}) =>
+      seq > staffSeq && p.type === 'guest.media_received' && p.origin === 'guest' && p.caseId === c.id))
     return {situation, sources, heard, listening: phase === 'staff',
-      tip: t('Warte auf die Antwort des Gastes.', 'Wait for the guest’s reply.')}
+      tip: receivedAttachment ? t('Prüfe den Anhang des Gastes in der Fallakte.', 'Review the guest’s attachment in the case record.') :
+        t('Warte auf die Antwort des Gastes.', 'Wait for the guest’s reply.')}
   }
   const accessQuestion = focus ? ['lock', 'lateArrival', 'luggage'].includes(focus) : !!cue && ['access', 'arrival', 'nextArrival'].includes(cue)
   const selected = currentSubject && accessQuestion && bookingConflict(c, directory) ? 'overlap' : focus

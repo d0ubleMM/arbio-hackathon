@@ -6,7 +6,10 @@ import { connectHandoverAudio, type HandoverAudioState } from './handoverAudio'
 import { openCallMicrophone, type CallMicrophone } from './turnCapture'
 
 type Phase = 'assistant' | 'waiting' | 'staff'
-export type CallComposerSend = (text: string, key: string) => Promise<boolean>
+export interface CallComposerSend {
+  deliver(text: string, key: string): Promise<boolean>
+  discard(key: string): void
+}
 export interface VoiceHandoverProps {
   composerSendRef?: RefObject<CallComposerSend | null>
   onInsert?: (text: string) => void
@@ -43,7 +46,7 @@ interface CallView {
     steps: { kind: 'task' | 'clarify'; team?: string; title: string; evidence: string }[]
   }
 }
-interface Turn { key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean }
+interface Turn { key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean; composer?: 'sending' | 'retry' }
 class TranscriptionDisabled extends Error {}
 
 const strings = {
@@ -262,6 +265,7 @@ function CallControls({
     const run = async () => {
       while (active.current && pending.current.length > 0) {
         const turn = pending.current[0]
+        if (turn.composer === 'retry') return false
         const headers = new Headers()
         headers.set('x-turn-id', turn.key)
         if (turn.callId) headers.set('x-call-id', turn.callId)
@@ -284,6 +288,7 @@ function CallControls({
             discardTurns()
             return true
           }
+          if (turn.composer) turn.composer = 'retry'
           if (active.current) setSendError(true)
           return false
         } finally {
@@ -298,11 +303,11 @@ function CallControls({
     return inFlight.current
   }
 
-  function enqueue(body: string | Blob, questionId?: string, key: string = crypto.randomUUID()): Turn | false {
+  function enqueue(body: string | Blob, questionId?: string, key: string = crypto.randomUUID(), composer?: 'sending'): Turn | false {
     const previous = pending.current.find(turn => turn.key === key)
     if (previous) return previous
     if (!active.current || !captureEnabled.current || pending.current.length >= 6) return false
-    const turn: Turn = { body, key, callId: latest.current?.callId, questionId }
+    const turn: Turn = { body, key, callId: latest.current?.callId, questionId, composer }
     pending.current.push(turn)
     setCount(pending.current.length)
     if (pending.current.length === 6) {
@@ -351,13 +356,29 @@ function CallControls({
   const callId = view?.callId
   useLayoutEffect(() => {
     if (!composerSendRef || role !== 'staff' || !maySpeak || !callId || !transcriptionAllowed) return
-    const send: CallComposerSend = async (text, key) => {
-      if (composerSendRef.current !== send || !active.current || busyRef.current || !captureEnabled.current || !latest.current?.ownsCall || latest.current.callId !== callId) return false
-      const turn = enqueue(text, undefined, key)
-      if (!turn) return false
-      await drain()
-      if (turn.delivered) onCallChange?.()
-      return turn.delivered === true
+    const send: CallComposerSend = {
+      async deliver(text, key) {
+        if (composerSendRef.current !== send || !active.current || busyRef.current || !captureEnabled.current || !latest.current?.ownsCall || latest.current.callId !== callId) return false
+        const turn = enqueue(text, undefined, key, 'sending')
+        if (!turn) return false
+        turn.composer = 'sending'
+        await drain()
+        if (turn.delivered) onCallChange?.()
+        else turn.composer = 'retry'
+        return turn.delivered === true
+      },
+      discard(key) {
+        const i = pending.current.findIndex(turn => turn.key === key && turn.composer === 'retry')
+        if (i < 0) return
+        pending.current.splice(i, 1)
+        if (!active.current) return
+        setCount(pending.current.length)
+        setQueuePaused(false)
+        if (i === 0) {
+          setSendError(false)
+          if (pending.current.length) void drain()
+        }
+      },
     }
     composerSendRef.current = send
     return () => { if (composerSendRef.current === send) composerSendRef.current = null }
@@ -519,7 +540,7 @@ function CallControls({
   const staffSession = role === 'staff' && responsible?.startsWith('session-') ? t.staffSession + ' ' + responsible.slice(8, 16) : undefined
   const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && t[view.phase]
   const chat = role === 'guest' ? guestChat : undefined
-  const endingDropsTurns = sendError && count > 0
+  const endingDropsTurns = count > 0 && (sendError || pending.current.some(turn => turn.composer === 'retry'))
   return <section className={chat ? 'gc-controls' : 'voice-handover'} aria-label={title}>
     {chat ? <GuestChatComposer humanCall={view?.phase === 'waiting' || view?.phase === 'staff' ? view.phase : undefined} t={(de, en) => t === strings.de ? de : en}
       message={message} change={setMessage} send={e => sendText(e)} attach={chat.attach}
@@ -602,7 +623,7 @@ function CallControls({
         {endingDropsTurns ? t.discardAndEnd : automaticFollowUp ? (language.startsWith('de')?'Gespräch beenden':'End call') : t.handback}
       </button>
     </form>}
-    {count > 0 && (sendError
+    {count > 0 && pending.current[0]?.composer !== 'retry' && (sendError
       ? <p role="alert">{t.sendFailed} <button type="button" onClick={() => void drain()}>{t.retry}</button>
         <button type="button" onClick={() => { if (!inFlight.current) { pending.current = []; setCount(0); setSendError(false) } }}>{t.discard}</button></p>
       : <p role="status">{t.pending}</p>)}
