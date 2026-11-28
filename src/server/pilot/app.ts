@@ -41,6 +41,7 @@ import { createMediaRetention } from './media-retention'
 import { createRepairRoutes } from './repair-routes'
 import { createPilotMediaRoutes } from './media'
 import { createPilotInspectionRoutes } from './live'
+import { createRealtimeRoutes, type PilotRealtimeOptions } from './realtime-routes'
 import { externalTicketIntent, createPilotTicketBridge, type PilotTicketConnector } from './ticket-bridge'
 import type { PilotStore } from './store'
 import { AppointmentConflict } from './appointments'
@@ -51,6 +52,7 @@ import { toPcm24k } from '../../adapters/gradium/guest-audio'
 import { transcribeLocally } from '../../adapters/gradium/local-stt'
 
 export interface PilotConfig {
+  realtime?: PilotRealtimeOptions
   origin: string
   localPractice?: boolean
   /** Public main application origin when the pilot is mounted behind the main proxy. */
@@ -742,6 +744,8 @@ export function createPilotApp(config: PilotConfig) {
       }
       return c.json(guestView(cs.id))
     })
+  app.route('/', createRealtimeRoutes({store, origin:url.origin, redactor, realtime:config.realtime,
+    getUnit:directory.getUnit, refreshOwnership:id=>mainYield.refresh(id,true)}))
   app.route('/', createPilotInspectionRoutes({ store, origin: url.origin, rateLimiter }))
   app.route(
     '/',
