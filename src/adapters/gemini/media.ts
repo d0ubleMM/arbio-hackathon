@@ -1,5 +1,6 @@
 import type { MediaInput, NormalizedBox } from '@core/contracts'
 import type { GeminiApi, InputPart, UploadedFile } from './client'
+import { stripJpegMetadata } from './metadata'
 import { referenceLine } from './text'
 
 /**
@@ -54,14 +55,19 @@ export function classifyMime(mime: string): { kind: MediaClass; mime: string } |
   return undefined
 }
 
-/** The items the model can look at, in the order given. Numbers run from 1 without gaps over the items that are sent. */
+/**
+ * The items the model can look at, in the order given. Numbers run from 1 without gaps over the items
+ * that are sent. JPEG photos lose their location and identifying metadata here, before anything is
+ * measured, uploaded or encoded (metadata.ts).
+ */
 export function selectItems(items: MediaInput[], max: number): SentItem[] {
   const sent: SentItem[] = []
   for (const input of items) {
     if (sent.length >= max) break
     const type = classifyMime(input.mime)
     if (!type || input.bytes.byteLength === 0) continue
-    sent.push({ number: sent.length + 1, input, kind: type.kind, mime: type.mime })
+    const bytes = type.mime === 'image/jpeg' ? stripJpegMetadata(input.bytes) : input.bytes
+    sent.push({ number: sent.length + 1, input: bytes === input.bytes ? input : { ...input, bytes }, kind: type.kind, mime: type.mime })
   }
   return sent
 }
@@ -76,11 +82,15 @@ export function labelFor(prefix: string, item: SentItem): string {
   return parts.filter((part) => part !== '').join(', ')
 }
 
-/** Decides which items are uploaded instead of sent inline: largest first, until the rest fits the budget. */
+/**
+ * Decides which items are uploaded instead of sent inline. Every video goes through the Files API (the
+ * provider processes it once, and frame sampling is documented for uploaded files); photos are sent
+ * inline, largest first uploaded only when they do not fit the budget together.
+ */
 export function chooseUploads(items: SentItem[], budgetBytes: number = INLINE_BYTES_BUDGET): Set<SentItem> {
-  const uploads = new Set<SentItem>()
-  let inlineBytes = items.reduce((sum, item) => sum + item.input.bytes.byteLength, 0)
-  const largestFirst = [...items].sort((a, b) => b.input.bytes.byteLength - a.input.bytes.byteLength)
+  const uploads = new Set<SentItem>(items.filter((item) => item.kind === 'video'))
+  let inlineBytes = items.filter((item) => !uploads.has(item)).reduce((sum, item) => sum + item.input.bytes.byteLength, 0)
+  const largestFirst = items.filter((item) => !uploads.has(item)).sort((a, b) => b.input.bytes.byteLength - a.input.bytes.byteLength)
   for (const item of largestFirst) {
     if (inlineBytes <= budgetBytes) break
     uploads.add(item)
@@ -128,14 +138,26 @@ export async function prepareMedia(api: GeminiApi, items: SentItem[], uploadedNa
  */
 export function toNormalizedBox(raw: unknown): NormalizedBox | undefined {
   if (!Array.isArray(raw) || raw.length !== 4) return undefined
-  const values = raw.map((value) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value / 1000)) : Number.NaN))
+  // Clamped and subtracted on the 0..1000 grid, divided last: (300 - 100) / 1000 is exactly 0.2,
+  // while 0.3 - 0.1 is not. The final rounding keeps every value on a fixed decimal grid.
+  const values = raw.map((value) => (typeof value === 'number' && Number.isFinite(value) ? Math.min(BOX_SCALE, Math.max(0, value)) : Number.NaN))
   const [y0 = Number.NaN, x0 = Number.NaN, y1 = Number.NaN, x1 = Number.NaN] = values
   if (values.some((value) => Number.isNaN(value))) return undefined
-  const x = Math.min(x0, x1)
-  const y = Math.min(y0, y1)
-  const w = Math.abs(x1 - x0)
-  const h = Math.abs(y1 - y0)
-  return w > 0 && h > 0 ? { x, y, w, h } : undefined
+  const box = {
+    x: toUnit(Math.min(x0, x1)),
+    y: toUnit(Math.min(y0, y1)),
+    w: toUnit(Math.abs(x1 - x0)),
+    h: toUnit(Math.abs(y1 - y0)),
+  }
+  return box.w > 0 && box.h > 0 ? box : undefined
+}
+
+const BOX_SCALE = 1000
+/** Six decimals: far finer than the model's 1/1000 grid, coarse enough to hide float noise. */
+const BOX_DECIMALS = 1e6
+
+function toUnit(gridValue: number): number {
+  return Math.round((gridValue / BOX_SCALE) * BOX_DECIMALS) / BOX_DECIMALS
 }
 
 const MAX_VIDEO_SECONDS = 6 * 60 * 60
@@ -149,8 +171,10 @@ export function parseTimestamp(raw: unknown): number | undefined {
 function readClock(text: string): number | undefined {
   const clock = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(\.\d+)?$/.exec(text)
   if (clock) {
-    const [hours = '0', minutes = '0', seconds = '0', fraction = ''] = clock.slice(1)
-    return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds + fraction)
+    const [hours, minutes = '0', seconds = '0', fraction = ''] = clock.slice(1)
+    // "00:75" is not a moment of a clip: seconds stay below 60, and so do minutes after an hour field.
+    if (Number(seconds) >= 60 || (hours !== undefined && Number(minutes) >= 60)) return undefined
+    return Number(hours ?? '0') * 3600 + Number(minutes) * 60 + Number(seconds + fraction)
   }
   const plain = /^(\d+(?:\.\d+)?)\s*s?$/.exec(text)
   return plain?.[1] === undefined ? undefined : Number(plain[1])

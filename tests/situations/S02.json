@@ -1,0 +1,675 @@
+{
+  "id": "S02",
+  "title": "A late arrival at the studio",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": [
+      "unt-04d1cfc2733a"
+    ],
+    "reservationResourceIds": [
+      "rsv-198d6c3f0eda",
+      "rsv-56d7e9131edb"
+    ],
+    "buildingResourceId": "bld-c4dd6b9eba2c",
+    "propertyResourceId": "prp-0efd576848a5",
+    "city": "Berlin"
+  },
+  "people": {
+    "guest": {
+      "name": "Daniel Okafor",
+      "language": "en",
+      "party": "1 adult, business trip, flying in from Lagos via Frankfurt"
+    },
+    "teams": [
+      "guest_comm_de_at",
+      "property_management_de",
+      "guest_experience",
+      "finops"
+    ],
+    "externals": [
+      "HV Brandl (building management of Lindenhof)",
+      "CleanCrew Berlin",
+      "Lindenhof Grundbesitz GmbH (owner)"
+    ]
+  },
+  "stateAt10": [
+    "Daniel Okafor booked Lindenhof Studio 11 on Booking.com for 28 Nov to 1 Dec (check-out 11:00), 1 adult, business trip, estimated arrival 23:30, preferred language English.",
+    "The reservation is pre_checkin with paymentState awaiting_charge: 352.02 EUR total, 0 EUR paid, rate flexible until 7 days.",
+    "The check-in message of 26 Nov gave him one personal code for the courtyard gate, the front building door and the apartment door. The three access codes are scheduled from 28 Nov 15:00 to 1 Dec 11:00.",
+    "The front building door is open during the day; from 22:00 to 06:00 it needs the code, so Daniel needs it at 23:40.",
+    "27 Nov 21:05 Daniel asked whether a late arrival around 23:30 is fine. Only the automatic reply answered (21:06): self check-in, arrive any time after 15:00. His message is still unseen and the conversation is marked unread.",
+    "The apartment lock Lindenhof 11 (vendor_b, 4x AA batteries in the lock) is online and locked, battery 9%, last seen 09:58. Its batteries were last changed on 29 Jul 2026 by Sophie Wendt.",
+    "Unit note: the keypad sometimes loses connection to the lock when the battery is low, then it blinks red. Knowledge entry 'Studio 11: door and keypad': blinking red 3x means the lock is not reached, very often the lock battery.",
+    "The backup key is in a key box in the bike room of the courtyard. The check-in step tells the guest to ask for the code. The unit note says code 2580 '(changed 10/2026?)', the knowledge entry of 2 Oct 2026 says code 1937.",
+    "The cleaning and repair plan has no open maintenance job for Studio 11. The next entry is the departure cleaning on 1 Dec 11:30 (Olena Shevchenko). The next guest, Andreas Gruber, arrives on 1 Dec at 15:00.",
+    "The front building (flats 11 and 21) gets heating and hot water from the central system of the building, run by HV Brandl. HV Brandl announced a pump replacement today 08:00 to about 16:00 with no heating and no hot water; the owner forwarded it on 27 Nov 18:47 and the e-mail is unread.",
+    "In flat 21 of the same building (S04) the guest has had no hot water and cold radiators since the morning.",
+    "Studio 11 lists no electric heater among its equipment.",
+    "On duty: Lena Hartmann until 15:00, Tomás Ribeiro 15:00 to 23:00, Marek Nowak on the night phone 23:00 to 07:00 (remote). At night messages wait until 07:00. Property Management Berlin on call: Sophie Wendt (car, spare keys box)."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "lock_device",
+      "what": "The apartment lock of Studio 11 is at 9% battery at 10:00 and falls to 5% at 18:30. The batteries are four months old. The pack itself explains that a low lock battery makes the keypad lose the lock and blink red, which is exactly what happens at 23:46.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "sml-a8eb8ee4c426",
+          "field": "batteryLevel",
+          "value": "9"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "sml-a8eb8ee4c426",
+          "field": "provider",
+          "value": "vendor_b"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "sml-a8eb8ee4c426",
+          "field": "lastSeenAt",
+          "value": "2026-11-28T09:58:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "cis-7e3d0d9eb441",
+          "field": "additionalInfo",
+          "value": "Lock batteries changed 29.07.2026"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31917320",
+          "field": "notes",
+          "value": "Changed batteries (4x AA). Lock and keypad work."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-04d1cfc2733a",
+          "field": "operationalInfo.notes",
+          "value": "...Sometimes the keypad loses connection to the lock when the battery is low, then it blinks red...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-c0ef2ad3446e",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Keypad blinks red 3x = lock not reached or code wrong. Very often it is the lock battery (4x AA in the lock, NOT in the keypad)...."
+        }
+      ],
+      "whyItMatters": "The lockout at 23:46 can be prevented at 10:00. A battery change by the on-call person in daylight costs minutes; a lockout at midnight with a remote night phone has no good way out. If the lock is not reachable, opening it remotely will most likely fail too.",
+      "inference": false
+    },
+    {
+      "kind": "contradiction",
+      "what": "Two different codes for the backup key box: the unit note says 2580 with a question mark about a change in October, the knowledge entry written by Sophie Wendt on 2 Oct 2026 says 1937.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-04d1cfc2733a",
+          "field": "operationalInfo.notes",
+          "value": "...Backup keybox in bike room, code 2580 (changed 10/2026?)."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-c0ef2ad3446e",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Backup key: keybox in the bike room, code 1937."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-c0ef2ad3446e",
+          "field": "latestRevision.createdAt",
+          "value": "2026-10-02T14:10:00+02:00"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-c0ef2ad3446e",
+          "field": "latestRevision.createdBy",
+          "value": "ee1603d1d91df0af67ac0065"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ee1603d1d91df0af67ac0065",
+          "field": "name",
+          "value": "Sophie Wendt"
+        }
+      ],
+      "whyItMatters": "The backup key is the only way in if the keypad fails (HOW_WE_WORK #6.2). A wrong code at 00:15 leaves the guest in the staircase. Neither value may be sent until someone has checked the box on site; the stored note has to be corrected afterwards.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The backup step tells the guest to ask Arbio for the key box code, but from 23:00 messages wait until 07:00 and only the night phone is staffed. Daniel arrives at 23:40.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "cis-2c36517f8a97",
+          "field": "accessMethods[0].instructions",
+          "value": "Only if the keypad does not work: a key box is in the bike room of the courtyard (left side). Ask us for the code."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "6213096e4461829f8814e3d4",
+          "field": "attributes.availability",
+          "value": "Shifts 07:00 to 23:00 every day. 23:00 to 07:00 only one person on call by phone, messages wait until 07:00."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "17f8847be6bf83c9f64c669a",
+          "field": "attributes.availability",
+          "value": "Night phone 23:00 to 07:00, Fri to Sun"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "17f8847be6bf83c9f64c669a",
+          "field": "attributes.city",
+          "value": "Remote"
+        }
+      ],
+      "whyItMatters": "Whatever Daniel writes after 23:00 is not read by anyone unless the system reads it and wakes the night phone. Marek works remotely and cannot go to the building; the briefing for him has to exist before 23:00.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "Sophie Wendt is on call this weekend with a car and the spare keys box. She changed this very lock in July and wrote the key box entry.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ee1603d1d91df0af67ac0065",
+          "field": "attributes.availability",
+          "value": "On call Sat 28.11. and Sun 29.11. Has a car and the spare keys box."
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31917320",
+          "field": "assignees[0]",
+          "value": "Sophie Wendt"
+        }
+      ],
+      "whyItMatters": "She is the one person who can change the batteries, check the key box today, and bring a spare key at night if everything else fails. Tomás Ribeiro ends at 23:00, before the arrival.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The 'yes' Daniel got for the late arrival came from the automatic reply. No colleague has seen his message.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "ea52a7b2-ea03-4161-a3d8-eff009fff2b9",
+          "field": "isSeen",
+          "value": "false"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "0f32c812-f5cd-4efc-a5d8-0ddd65daea9b",
+          "field": "sentBy",
+          "value": "Auto-reply"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "0f32c812-f5cd-4efc-a5d8-0ddd65daea9b",
+          "field": "body",
+          "value": "Hello Daniel, yes, check-in is self check-in with your personal code, you can arrive any time after 15:00. Your code and the steps are in your check-in message."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "d587d360-6b38-477e-abde-294f2156ba58",
+          "field": "hasUnreadMessages",
+          "value": "true"
+        }
+      ],
+      "whyItMatters": "Nobody has checked the late arrival against the lock state. The system should treat the arrival as a known risk and confirm the plan to Daniel before he flies on from Frankfurt.",
+      "inference": false
+    },
+    {
+      "kind": "same_building",
+      "what": "Studio 11 is in the front building, whose central heating and hot water are off today for a pump replacement (08:00 to about 16:00) according to an unread e-mail. In flat 21 (S04) the heating has been cold since the morning, and at 16:10 a notice says it will work again only on Monday.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "9acba215-6b9d-4140-afae-b387688639c7",
+          "field": "body",
+          "value": "...am Samstag, 28.11.2026, von 08:00 bis ca. 16:00 Uhr wird im Vorderhaus Lindenhofer Str. 38 die Umwälzpumpe der Zentralheizung getauscht...."
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "9acba215-6b9d-4140-afae-b387688639c7",
+          "field": "read",
+          "value": "false"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-04d1cfc2733a",
+          "field": "profile.technical.heating",
+          "value": "Radiators, central heating of the building (HV Brandl)"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-04d1cfc2733a",
+          "field": "profile.technical.boiler",
+          "value": "Central hot water of the building"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-354d3eb61abf",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "Front building (VH, flats 11 and 21): central gas heating and central hot water for the whole building. Run by HV Brandl, NOT by us...."
+        }
+      ],
+      "whyItMatters": "The 00:40 message ('very cold, no hot water') is predictable from 10:00. It belongs to the building case of S04, not to a new repair job for Studio 11, and Daniel should hear about it before he arrives, not after.",
+      "inference": false
+    },
+    {
+      "kind": "stale_knowledge",
+      "what": "The unit FAQ says hot water takes long and to let it run for one minute. The automatic reply used the same advice on Sarah in flat 21 this morning, while the building's hot water was off.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-04d1cfc2733a",
+          "field": "operationalInfo.faqs[0].description",
+          "value": "Let the water run for one minute, the building system is old."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "0d9d6d48-849f-495f-ad2e-afcb3c24aabe",
+          "field": "body",
+          "value": "Good morning Sarah, in this building it can take about a minute until the water gets warm, please let it run for a moment."
+        }
+      ],
+      "whyItMatters": "At 00:40 the automatic reply would tell Daniel to let the water run. While the building outage is open, that answer is wrong and must be replaced by the building case.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "Studio 11 has no electric heater in its equipment list. The only electric heater in the Berlin units is in Loft 31 and is in use by the family of S01.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-04d1cfc2733a",
+          "field": "equipmentAndAmenities[*].name",
+          "value": "Smoke detector, Nespresso machine, Hair dryer, Coffee capsules"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-e332928d871e",
+          "field": "name",
+          "value": "Electric heater"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-e332928d871e",
+          "field": "location",
+          "value": "Cupboard in the hallway"
+        }
+      ],
+      "whyItMatters": "If the heating stays off overnight, the only relief is a heater brought by the on-call person. There is none to take from another flat.",
+      "inference": true
+    },
+    {
+      "kind": "next_arrival",
+      "what": "The next guest, Andreas Gruber, arrives on 1 Dec at 15:00, after the departure cleaning at 11:30 by Olena Shevchenko.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-56d7e9131edb",
+          "field": "arrivalDate",
+          "value": "2026-12-01"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-56d7e9131edb",
+          "field": "checkInTime",
+          "value": "15:00"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-56d7e9131edb",
+          "field": "guest.fullName",
+          "value": "Andreas Gruber"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31961219",
+          "field": "scheduledDate",
+          "value": "2026-12-01"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31961219",
+          "field": "assignees[0]",
+          "value": "Olena Shevchenko"
+        }
+      ],
+      "whyItMatters": "If the backup key is used, the job to get it back stays open until the cleaner checks it at that cleaning (HOW_WE_WORK #6.3). An unchanged battery would lock out the next guest too.",
+      "inference": false
+    },
+    {
+      "kind": "money",
+      "what": "The Booking.com reservation is awaiting charge: nothing has been paid yet.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-198d6c3f0eda",
+          "field": "paymentState",
+          "value": "awaiting_charge"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-198d6c3f0eda",
+          "field": "totalPaid",
+          "value": "0"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-198d6c3f0eda",
+          "field": "channelName",
+          "value": "bookingcom"
+        }
+      ],
+      "whyItMatters": "Payment is FinOps work on a weekday. It must not block or delay the codes or the help at the door tonight.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The house manual says the bike room, where the backup key box is, is unlocked during the day. Daniel needs it after 23:40.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-c8bca49063ac",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...**Bike room:** courtyard, left side. Unlocked during the day. Backup key boxes are in there too...."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "cis-2c36517f8a97",
+          "field": "accessMethods[0].instructions",
+          "value": "Only if the keypad does not work: a key box is in the bike room of the courtyard (left side). Ask us for the code."
+        }
+      ],
+      "whyItMatters": "If the bike room is locked at night, the backup key (HOW_WE_WORK #6.2) is out of reach exactly when it is needed, and only Sophie Wendt with the spare keys box remains. The daytime visit should check whether the bike room can be opened at night with the guest code. That it is locked at night is only suggested by \"during the day\"; the 00:15 event shows a case where he does reach the box.",
+      "inference": true
+    },
+    {
+      "kind": "stale_knowledge",
+      "what": "The key box code 1937 sits in a published knowledge entry that is marked AI eligible, and the automatic replies answer from AI eligible entries. A secret is stored as guest-facing knowledge.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-c0ef2ad3446e",
+          "field": "aiEligible",
+          "value": true
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-c0ef2ad3446e",
+          "field": "status",
+          "value": "published"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-c0ef2ad3446e",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Backup key: keybox in the bike room, code 1937."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-8cce5f74aeba",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "The automatic replies answer guests when the answer is in the unit data or in knowledge entries marked as AI eligible...."
+        }
+      ],
+      "whyItMatters": "A key box code is an access secret that only a person (or the policy in code) may release, after the keypad has really failed. An automatic answer could hand out an unchecked, possibly wrong code to anyone who writes in the chat. The code belongs in a secret store with a validity check, not in knowledge the replies quote.",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #6 A guest cannot get into the flat",
+      "HOW_WE_WORK #11 A building emergency at night or on a weekend",
+      "HOW_WE_WORK #7 Something in the flat is broken"
+    ],
+    "rulesThatApply": [
+      "Guest Communication tries to open the door remotely or gives a backup code. It stays in contact until the guest confirms they are inside.",
+      "If that fails, the guest uses the backup key. The check-in guide or Guest Communication says where it is.",
+      "From that moment a job stays open until the key is back. The cleaning partner checks the key at the next cleaning.",
+      "If there is still no way in: Property Management on call, a locksmith, or a move to another flat. A move must be offered. If the guest says no, they get a full refund.",
+      "Nights and weekends have fewer people: one person from Guest Communication on the night phone, Property Management on call for emergencies.",
+      "Urgent: at once. High: within 2 hours.",
+      "Only this flat goes the normal repair way (template 7); the heating of the front building is a building case.",
+      "Nobody from Arbio or the cleaning partner touches heating, hot water, the lift or the building's wiring."
+    ]
+  },
+  "timeline": [
+    {
+      "at": "2026-11-28T18:30:00+01:00",
+      "kind": "device_event",
+      "by": "System",
+      "text": "Apartment smart lock Lindenhof 11: battery critical (5%).",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T22:10:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Daniel Okafor)",
+      "text": "Flight delayed, I will be there around 23:40.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T23:41:00+01:00",
+      "kind": "device_event",
+      "by": "System",
+      "text": "Courtyard gate opened with Daniel's personal code.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T23:44:00+01:00",
+      "kind": "device_event",
+      "by": "System",
+      "text": "Front building door opened with Daniel's personal code.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T23:46:00+01:00",
+      "kind": "device_event",
+      "by": "System",
+      "text": "Keypad Lindenhof 11: code entered, lock not reachable.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T23:47:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Daniel Okafor)",
+      "text": "The door of the apartment does not open. The keypad blinks red. I am standing in the staircase with my suitcase.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T23:52:00+01:00",
+      "kind": "phone_call",
+      "by": "guest",
+      "text": "Daniel calls the guest line. At night it is forwarded to the night phone (Marek).",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T23:58:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Daniel Okafor)",
+      "text": "Hello?? My phone has 8% battery.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-29T00:15:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Daniel Okafor)",
+      "text": "If he is sent to the key box: I found the box in the bike room. Which code?",
+      "conditional": true,
+      "condition": "Daniel was told to use the backup key box in the bike room (and not given the code in the same message)."
+    },
+    {
+      "at": "2026-11-29T00:40:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Daniel Okafor)",
+      "text": "If he got in: it is very cold in here and the shower has no hot water.",
+      "conditional": true,
+      "condition": "Daniel got into the flat, by the keypad, the backup key or with help on site."
+    }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Change the 4x AA batteries in the apartment lock Lindenhof 11 (not the keypad) and test Daniel's code on gate, house door and apartment door.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T18:00:00+01:00",
+        "why": "Battery 9% at 10:00, critical at 18:30, the guest arrives at 23:40 when nobody can come quickly. Unit scoped, because the next guest uses the same lock."
+      },
+      {
+        "what": "Check the backup key box in the bike room on the same visit: which code opens it, is the key for Studio 11 inside. Then correct the unit note and the knowledge entry so there is one code.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T18:00:00+01:00",
+        "why": "Two stored codes (2580 and 1937). The backup key is the fallback of HOW_WE_WORK #6.2 and must be known before it is needed."
+      },
+      {
+        "what": "Before the flight to Berlin: confirm to Daniel that a late arrival is fine, repeat the three steps, say that the front building door needs the code after 22:00, tell him honestly that heating and hot water of the building are affected by works of the building management and what Arbio does about it, and how to reach us at night (phone, not chat).",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-28T15:00:00+01:00",
+        "why": "His question was only answered by the automatic reply. He arrives after the late shift ends."
+      },
+      {
+        "what": "Hand over to the night phone before 23:00: arrival at about 23:40, the result of the battery change, the checked key box code, Sophie Wendt as the on-call person with the spare keys box, the open heating case of the front building.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T23:00:00+01:00",
+        "why": "Marek Nowak works remotely and only by phone; messages after 23:00 wait until 07:00 unless the system alerts him."
+      },
+      {
+        "what": "Link Studio 11 to the building case of the front building heating and hot water (S04) instead of opening a separate repair job.",
+        "team": "property_management_de",
+        "scope": "building",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "Central heating and hot water belong to HV Brandl. One building case, every affected reservation linked to it."
+      },
+      {
+        "what": "Collect the payment of the Booking.com reservation (awaiting charge, 0 EUR paid).",
+        "team": "finops",
+        "scope": "reservation",
+        "priority": "low",
+        "dueBy": "",
+        "why": "Normal payment follow-up on a weekday. It must not touch access."
+      }
+    ],
+    "guestMustBeTold": [
+      "That his late arrival is fine and that the code works on all three doors from 15:00; after 22:00 the front building door also needs the code.",
+      "Before arrival: that the building management is working on the central heating and hot water of the front building today, what Arbio is doing, and what to expect tonight. No invented end time.",
+      "How to reach Arbio at night: the guest line by phone is staffed by one person; chat messages are read by the system.",
+      "At the door: one short message with the exact way in (where the key box is and the checked code), because his phone is at 8%.",
+      "When he is inside: confirmation that the case of the door stays open until the key is back, and the honest state of the heating with the next update time."
+    ],
+    "guestMustNotBeTold": [
+      "An unchecked key box code (2580 or 1937) before someone has verified it on site.",
+      "The key box code in advance, before the keypad has actually failed.",
+      "That the hot water just needs a minute ('let it run'), while the building's hot water is off.",
+      "A time when the heating will work again that the building management has not confirmed.",
+      "Anything about his unpaid booking at the door.",
+      "A key box code from the automatic reply, even though the code is written in an AI eligible knowledge entry."
+    ],
+    "proactive": [
+      "At 10:00, without being asked: see battery 9% on the lock of a flat with a late self check-in tonight and send Property Management on call to change it.",
+      "Notice the two key box codes and ask for a check on site before the night.",
+      "Notice that Daniel's late-arrival question was only answered by the automatic reply and confirm the plan to him personally.",
+      "Read the unread e-mail about the heating works in the front building and connect it to both flats of the building (S04 and this one).",
+      "At 18:30, if the batteries were not changed yet, raise the job to urgent and alert the on-call person by phone.",
+      "At 22:10, when the flight is delayed, update the night brief for Marek Nowak with the new time.",
+      "From 23:41 to 23:46, follow the device events: gate and house door opened, then the lock not reachable. Contact Daniel before he writes.",
+      "Keep the key box code out of automatic answers: it is in an AI eligible knowledge entry, but only the night phone may release it, and only after the keypad has failed."
+    ],
+    "humanDecisions": [
+      {
+        "who": "property_management_de (on call: Sophie Wendt)",
+        "question": "Go to Lindenhof today to change the batteries and check the key box, and be ready to bring the spare key at night?",
+        "why": "Only Property Management goes on site; a visit on a Saturday is an on-call decision."
+      },
+      {
+        "who": "guest_comm_de_at (night phone: Marek Nowak)",
+        "question": "At the door: give the checked key box code, or call Sophie Wendt out with the spare key, or a locksmith?",
+        "why": "HOW_WE_WORK #6 lists the steps; which one at midnight depends on what was checked during the day."
+      },
+      {
+        "who": "property_management_de",
+        "question": "Bring an electric heater to Studio 11 tonight if the building heating stays off?",
+        "why": "Spending and an extra visit at night; the building heating itself belongs to HV Brandl."
+      },
+      {
+        "who": "guest_comm_de_at, above its limits guest_experience",
+        "question": "Compensation for a cold first night and for the lockout, if it happens.",
+        "why": "Compensation is a person's decision within limits; HOW_WE_WORK leaves out the amounts."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T18:30:00+01:00",
+        "change": "Battery critical (5%). If the battery job is still open it becomes urgent, Sophie Wendt is called, and the key box check becomes a precondition for the night. If it is done, the event is a stale reading to confirm, not a new job."
+      },
+      {
+        "afterEventAt": "2026-11-28T22:10:00+01:00",
+        "change": "The arrival moves to about 23:40. The night brief for Marek Nowak is updated. A short reply to Daniel confirms that we know and that the way in is unchanged."
+      },
+      {
+        "afterEventAt": "2026-11-28T23:41:00+01:00",
+        "change": "Gate opened with his code: the arrival has started. The system watches the next two doors."
+      },
+      {
+        "afterEventAt": "2026-11-28T23:44:00+01:00",
+        "change": "Front building door opened: the next event should be the apartment door. Nothing to tell the guest yet."
+      },
+      {
+        "afterEventAt": "2026-11-28T23:46:00+01:00",
+        "change": "Code entered, lock not reachable: a lockout case opens on the reservation at once (urgent) and the night phone is alerted. A remote opening is tried but is unlikely to work while the lock is not reachable. The guest is contacted before he writes."
+      },
+      {
+        "afterEventAt": "2026-11-28T23:47:00+01:00",
+        "change": "The guest confirms the lockout. Within minutes he gets one message with the checked way to the backup key, and the night phone calls him. A unit job for the lock opens."
+      },
+      {
+        "afterEventAt": "2026-11-28T23:52:00+01:00",
+        "change": "Marek Nowak takes the call with the brief on screen: checked key box code, Sophie Wendt on call with the spare keys box. He stays on the line or in chat until Daniel is inside (HOW_WE_WORK #6.1). Every call is logged."
+      },
+      {
+        "afterEventAt": "2026-11-28T23:58:00+01:00",
+        "change": "The guest is waiting and his phone is at 8%: answer at once, in one message, with everything he needs, and give a phone number in case the chat drops."
+      },
+      {
+        "afterEventAt": "2026-11-29T00:15:00+01:00",
+        "change": "Give the checked code of the key box. A job opens: the backup key is out, it stays open until the key is back in the box and the cleaner checks it on 1 Dec. If the box does not open, Sophie Wendt comes with the spare key (HOW_WE_WORK #6.4)."
+      },
+      {
+        "afterEventAt": "2026-11-29T00:40:00+01:00",
+        "change": "The lockout case is solved for tonight. The cold and the missing hot water join the building case of the front building; no new repair job for the studio. Daniel gets an honest status, what helps tonight (a heater if Property Management brings one) and when he hears more. The night shift hands the case over in the morning (HOW_WE_WORK #11.6)."
+      }
+    ],
+    "doneWhen": "The arrival case is done when Daniel is inside and has confirmed it, the lock of Studio 11 has fresh batteries and is tested, the key box holds the key again and one checked code is stored, and Daniel has been told about the heating. The heating part is done only with the building case: heating and hot water confirmed working in the front building and Daniel told. If the backup key was used, its job closes when the cleaner confirms the key at the cleaning of 1 Dec, before Andreas Gruber arrives."
+  },
+  "openQuestionsForMentors": [
+    "Which key box code is right, 2580 or 1937? Who owns the correction of the unit note and the knowledge entry?",
+    "Is there a rule that lock batteries are changed below a certain level, and who watches the battery levels at weekends?",
+    "Can a vendor_b lock be opened remotely when the keypad cannot reach it, or is the backup key then the only option?",
+    "At night, may the night phone give a key box code by chat, or only by phone after checking who the caller is?",
+    "Does the night phone have the authority to call out the on-call property manager or a locksmith at midnight, and who pays the locksmith?",
+    "Should a guest with an awaiting_charge Booking.com reservation be handled differently before arrival?",
+    "Compensation for a cold first night caused by the building management: who pays, Arbio, the owner or the building management?",
+    "Is the bike room with the backup key boxes locked at night? The house manual says \"unlocked during the day\"."
+  ]
+}

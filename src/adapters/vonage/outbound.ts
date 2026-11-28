@@ -1,7 +1,8 @@
 import type { Logger, ResolvedOutbound } from '@core/contracts'
 import { VonageError } from './errors'
 import { phoneDigits } from './phone'
-import { singleLine, truncate, truncateAtWord, uniqueLabels } from './text'
+import { numberedOptions, withNumberedOptions, type QuickReply } from './numbered'
+import { singleLine, truncateAtWord, uniqueLabels } from './text'
 
 /**
  * Request bodies for POST /v1/messages (Messages API v1), built from ResolvedOutbound.
@@ -12,8 +13,8 @@ import { singleLine, truncate, truncateAtWord, uniqueLabels } from './text'
  * - image:  { message_type: "image", image: { url, caption? } }
  * - custom: { message_type: "custom", custom: { type: "interactive", interactive: { type: "button", ... } } }
  *   The custom object is handed to WhatsApp unchanged, so its inside follows Meta's reference for
- *   interactive reply buttons (header by link, body, up to three buttons, limits below).
- * `to` and `from` are E.164 numbers without a leading plus.
+ *   interactive reply buttons (body, up to three buttons, limits below). No header is used (see whatsAppPlan).
+ * `to` and `from` are E.164 numbers without a leading plus. The caller adds client_ref.
  */
 
 export const WHATSAPP_LIMITS = {
@@ -66,34 +67,71 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
-export function whatsAppBody(content: ResolvedOutbound, route: Route, style: InteractiveStyle, logger: Logger): MessageBody {
+/**
+ * What one send puts on the wire, in order. The id of the last message is the one returned to the caller
+ * (a button tap or swipe-reply refers to it).
+ */
+export interface OutboundPlan {
+  messages: MessageBody[]
+  /** Set when the options went out as numbered lines: the caller remembers them to map a typed "1". */
+  numbered?: QuickReply[]
+  /** For a reply-button message: what to send instead when the provider refuses it (as numbered text). */
+  fallback?: { message: MessageBody; numbered: QuickReply[] }
+}
+
+export interface PlanOptions {
+  style: InteractiveStyle
+  /** Line under numbered options. */
+  hint: string
+  logger: Logger
+}
+
+/**
+ * WhatsApp. A job card with a picture goes out as two messages: the picture on its own, then the
+ * interactive message with body and reply buttons. No Vonage source shows an interactive message with an
+ * image header working in the sandbox (verify-vonage V2b), while plain images and button messages without a
+ * header are both shown; two messages cost one more of the sandbox's 100 per month but do not hinge on an
+ * undocumented combination.
+ */
+export function whatsAppPlan(content: ResolvedOutbound, route: Route, options: PlanOptions): OutboundPlan {
   const envelope = { to: route.to, from: route.from, channel: 'whatsapp' }
+  const wrap = (part: MessageBody): MessageBody => ({ ...envelope, ...part })
   switch (content.kind) {
     case 'text':
-      return { ...envelope, ...textPart(content.text, WHATSAPP_LIMITS.text) }
+      return { messages: [wrap(textPart(content.text, WHATSAPP_LIMITS.text))] }
     case 'image':
-      return { ...envelope, ...imagePart(content.imageUrl, content.caption) }
+      return { messages: [wrap(imagePart(content.imageUrl, content.caption))] }
     case 'interactive':
-      return { ...envelope, ...interactivePart(content, style, logger) }
+      return interactivePlan(content, options, wrap)
   }
 }
 
-/** SMS carries text only: pictures become a link, quick replies become lines the recipient can answer in words. */
-export function smsBody(content: ResolvedOutbound, route: Route): MessageBody {
-  return { to: route.to, from: route.from, channel: 'sms', ...textPart(smsText(content), SMS_TEXT_LIMIT) }
-}
-
-function smsText(content: ResolvedOutbound): string {
+/** SMS carries text only: pictures become a link, quick replies become numbered lines. */
+export function smsPlan(content: ResolvedOutbound, route: Route, options: PlanOptions): OutboundPlan {
+  const message = (text: string): MessageBody => ({ to: route.to, from: route.from, channel: 'sms', ...textPart(text, SMS_TEXT_LIMIT) })
   switch (content.kind) {
     case 'text':
-      return content.text
+      return { messages: [message(content.text)] }
     case 'image':
-      return [content.caption, content.imageUrl].filter((part) => part !== undefined && part.length > 0).join('\n')
-    case 'interactive':
-      return [withOptionLines(content.text, content.quickReplies), content.imageUrl]
-        .filter((part) => part !== undefined && part.length > 0)
-        .join('\n')
+      return { messages: [message(joinLines(content.caption === undefined ? undefined : truncateAtWord(content.caption, smsRoom(content.imageUrl)), content.imageUrl))] }
+    case 'interactive': {
+      if (content.text.trim().length === 0) throw invalid('empty_text')
+      assertDistinctIds(content.quickReplies)
+      const numbered = numberedOptions(content.quickReplies)
+      // The link and the options are what the recipient acts on, so the text gives way first.
+      const text = joinLines(withNumberedOptions(content.text, numbered, options.hint, smsRoom(content.imageUrl)), content.imageUrl)
+      return numbered.length > 0 ? { messages: [message(text)], numbered } : { messages: [message(text)] }
+    }
   }
+}
+
+/** Characters left for the text of an SMS that ends with this link on its own line. */
+function smsRoom(link: string | undefined): number {
+  return link === undefined ? SMS_TEXT_LIMIT : Math.max(1, SMS_TEXT_LIMIT - link.length - 1)
+}
+
+function joinLines(...parts: (string | undefined)[]): string {
+  return parts.filter((part): part is string => part !== undefined && part.length > 0).join('\n')
 }
 
 function textPart(text: string, limit: number): MessageBody {
@@ -110,36 +148,60 @@ function imagePart(imageUrl: string, caption: string | undefined): MessageBody {
 
 type Interactive = Extract<ResolvedOutbound, { kind: 'interactive' }>
 
-function interactivePart(content: Interactive, style: InteractiveStyle, logger: Logger): MessageBody {
+function interactivePlan(content: Interactive, options: PlanOptions, wrap: (part: MessageBody) => MessageBody): OutboundPlan {
   if (content.text.trim().length === 0) throw invalid('empty_text')
-  const imageUrl = usableHeaderImage(content.imageUrl, logger)
+  const imageUrl = usableHeaderImage(content.imageUrl, options.logger)
   // A button message needs at least one button; without any the content is an ordinary message.
-  if (style === 'plain' || content.quickReplies.length === 0) {
-    const text = withOptionLines(content.text, content.quickReplies)
-    return imageUrl === undefined ? textPart(text, WHATSAPP_LIMITS.text) : imagePart(imageUrl, text)
+  if (content.quickReplies.length === 0) return { messages: numberedMessages(content.text, [], imageUrl, options.hint).map(wrap) }
+  assertDistinctIds(content.quickReplies)
+  const numbered = numberedOptions(content.quickReplies)
+  if (numbered.length < content.quickReplies.length) {
+    options.logger.warn('vonage quick replies dropped', { given: content.quickReplies.length, limit: numbered.length })
   }
-  return buttonMessage(content.text, imageUrl, content.quickReplies, logger)
+  const unfit = options.style === 'buttons' ? whyNotButtons(content) : undefined
+  if (unfit !== undefined) options.logger.warn('vonage quick replies sent as numbered text', { reason: unfit })
+  if (options.style === 'plain' || unfit !== undefined) return { messages: numberedMessages(content.text, numbered, imageUrl, options.hint).map(wrap), numbered }
+  const buttons = wrap(buttonMessage(content.text, content.quickReplies, options.logger))
+  const fallback = { message: wrap(textPart(withNumberedOptions(content.text, numbered, options.hint, WHATSAPP_LIMITS.text), WHATSAPP_LIMITS.text)), numbered }
+  const messages = imageUrl === undefined ? [buttons] : [wrap(imagePart(imageUrl, undefined)), buttons]
+  return { messages, fallback }
 }
 
-/** The header picture is optional. A link WhatsApp cannot fetch would sink the whole job message, so it is left out. */
+/**
+ * Reply buttons cannot carry this content without losing part of it: more options than WhatsApp's three
+ * buttons, or a brief longer than the button body allows. Dropping an option or cutting the craftsman's
+ * brief is worse than numbered replies, which carry up to nine options and 4096 characters.
+ */
+function whyNotButtons(content: Interactive): string | undefined {
+  if (content.quickReplies.length > WHATSAPP_LIMITS.buttons) return 'too_many_options'
+  if (content.text.length > WHATSAPP_LIMITS.interactiveBody) return 'body_too_long'
+  return undefined
+}
+
+/**
+ * Numbered options in one picture with caption when they fit the caption, otherwise the picture first
+ * and then the full text: the brief is not cut to the caption limit.
+ */
+function numberedMessages(text: string, numbered: QuickReply[], imageUrl: string | undefined, hint: string): MessageBody[] {
+  const full = withNumberedOptions(text, numbered, hint)
+  if (imageUrl !== undefined && full.length <= WHATSAPP_LIMITS.caption) return [imagePart(imageUrl, full)]
+  const message = textPart(withNumberedOptions(text, numbered, hint, WHATSAPP_LIMITS.text), WHATSAPP_LIMITS.text)
+  return imageUrl === undefined ? [message] : [imagePart(imageUrl, undefined), message]
+}
+
+/** The picture is optional. A link WhatsApp cannot fetch would sink the whole job message, so it is left out. */
 function usableHeaderImage(imageUrl: string | undefined, logger: Logger): string | undefined {
   if (imageUrl === undefined || isHttpsUrl(imageUrl)) return imageUrl
   logger.warn('vonage interactive message sent without picture', { reason: 'image_url_not_https' })
   return undefined
 }
 
-function buttonMessage(
-  text: string,
-  imageUrl: string | undefined,
-  quickReplies: Interactive['quickReplies'],
-  logger: Logger,
-): MessageBody {
-  const interactive: Record<string, unknown> = {
+function buttonMessage(text: string, quickReplies: Interactive['quickReplies'], logger: Logger): MessageBody {
+  const interactive = {
     type: 'button',
     body: { text: bodyText(text, logger) },
     action: { buttons: replyButtons(quickReplies, logger) },
   }
-  if (imageUrl !== undefined) interactive.header = { type: 'image', image: { link: imageUrl } }
   return { message_type: 'custom', custom: { type: 'interactive', interactive } }
 }
 
@@ -156,21 +218,16 @@ function replyButtons(quickReplies: Interactive['quickReplies'], logger: Logger)
     logger.warn('vonage quick replies dropped', { given: quickReplies.length, limit: WHATSAPP_LIMITS.buttons })
   }
   const shown = quickReplies.slice(0, WHATSAPP_LIMITS.buttons)
-  assertUsableIds(shown.map((reply) => reply.id))
+  assertDistinctIds(shown)
+  if (shown.some((reply) => reply.id.length > WHATSAPP_LIMITS.buttonId)) throw invalid('quick_reply_id_too_long')
   if (shown.some((reply) => singleLine(reply.label).length === 0)) throw invalid('quick_reply_label_empty')
   const titles = uniqueLabels(shown.map((reply) => reply.label), WHATSAPP_LIMITS.buttonTitle)
   return shown.map((reply, index) => ({ type: 'reply', reply: { id: reply.id, title: titles[index] } }))
 }
 
-function assertUsableIds(ids: string[]): void {
+/** A reply must map back to exactly one option, whether it comes as a tap or as a typed number. */
+function assertDistinctIds(quickReplies: QuickReply[]): void {
+  const ids = quickReplies.map((reply) => reply.id)
   if (ids.some((id) => id.length === 0)) throw invalid('quick_reply_id_empty')
-  if (ids.some((id) => id.length > WHATSAPP_LIMITS.buttonId)) throw invalid('quick_reply_id_too_long')
   if (new Set(ids).size !== ids.length) throw invalid('quick_reply_id_duplicate')
-}
-
-/** The text followed by one line per option, for channels and modes without buttons. */
-function withOptionLines(text: string, quickReplies: Interactive['quickReplies']): string {
-  const lines = quickReplies.map((reply) => singleLine(reply.label)).filter((label) => label.length > 0)
-  if (lines.length === 0) return text
-  return `${text}\n\n${lines.map((label) => `• ${truncate(label, 60)}`).join('\n')}`
 }

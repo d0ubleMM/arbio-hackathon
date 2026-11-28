@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RESERVED_FACTS } from '@core/contracts'
-import type { Condition } from '@core/contracts'
+import type { Condition, FactValue } from '@core/contracts'
 import { playbookApi, PlaybookParseError } from './index'
 import { MAX_CONDITION_DEPTH } from './schema'
 import { deepFreeze, factSet, tapPlaybook, wifiPlaybook } from './test-fixtures'
@@ -154,38 +154,47 @@ describe('parse: valid playbooks', () => {
     const raw = tapPlaybook()
     change(raw, 'title', { en: 'Dripping tap', de: 'Tropfender Wasserhahn', fr: 'Robinet qui goutte', it: undefined })
     change(raw, 'media', undefined)
+    change(raw, 'facts[2].requiredFor', [])
     change(raw, 'incident', undefined)
-    change(raw, 'facts[1].askGuest', undefined)
+    change(raw, 'facts[3].askGuest', undefined)
     const [parsed] = parse([raw]).all
     expect(parsed?.title['fr']).toBe('Robinet qui goutte')
     expect(parsed?.media).toBeUndefined()
   })
 
+  const reservedValues: Record<string, FactValue> = {
+    [RESERVED_FACTS.problem]: 'the heating is off',
+    [RESERVED_FACTS.requestsCompensation]: true,
+    [RESERVED_FACTS.accessMode]: 'entry_consented',
+    [RESERVED_FACTS.accessFrom]: '2026-11-28T12:00:00.000Z',
+    [RESERVED_FACTS.accessTo]: '2026-11-28T14:00:00.000Z',
+    [RESERVED_FACTS.nightsAffected]: 2,
+  }
+
   it.each(Object.entries(RESERVED_FACTS))('accepts the reserved fact %s (%s) without a declaration', (_name, key) => {
+    const value = reservedValues[key]
+    if (value === undefined) throw new Error(`no test value for ${key}`)
     const raw = wifiPlaybook()
-    raw.handoverWhen = [{ any: [{ fact: key, op: 'known' }, { not: { fact: key, op: 'eq', value: 'x' } }] }]
+    raw.handoverWhen = [{ any: [{ fact: key, op: 'known' }, { not: { fact: key, op: 'eq', value } }] }]
     raw.selfHelp = [
-      { id: 'step', when: { fact: key, op: 'unknown' }, instruction: { en: 'Try it.' }, requiresAttributes: [], resolves: { fact: key, value: true }, maxAttempts: 1, liveCoachable: false },
+      { id: 'step', when: { fact: key, op: 'unknown' }, instruction: { en: 'Try it.' }, requiresAttributes: [], resolves: { fact: key, value }, maxAttempts: 1, liveCoachable: false },
     ]
-    raw.compensation = [
-      { id: 'c', when: { fact: key, op: 'confirmed' }, kind: 'refund', basis: { type: 'percent_of_nightly_rate', percent: 50, nightsFact: key }, offer: 'on_request' },
-    ]
+    raw.compensation = [{ id: 'c', when: { fact: key, op: 'confirmed' }, kind: 'refund', basis: { type: 'fixed', amount: { amountMinor: 500, currency: 'EUR' } }, offer: 'on_request' }]
     expect(parse([raw]).all).toHaveLength(1)
   })
 
   it('lets a playbook declare a reserved fact itself', () => {
     const raw = wifiPlaybook()
-    raw.facts = [{ key: RESERVED_FACTS.nightsAffected, type: 'number', description: 'Nights without wifi.', source: 'guest', requiredFor: ['plan'] }]
+    raw.facts = [{ key: RESERVED_FACTS.nightsAffected, type: 'number', description: 'Nights without wifi.', source: 'reservation', requiredFor: ['plan'] }]
     expect(parse([raw]).all[0]?.facts).toHaveLength(1)
   })
 
   const conditions: Condition[] = [
     { fact: 'tap.location', op: 'eq', value: 'kitchen' },
-    { fact: 'tap.location', op: 'neq', value: null },
-    { fact: 'tap.location', op: 'eq', value: ['kitchen', 'bathroom'] },
+    { fact: 'tap.location', op: 'neq', value: 'bathroom' },
     { fact: 'tap.drips_after_closing', op: 'eq', value: false },
     { fact: 'tap.drops_per_minute', op: 'neq', value: 0 },
-    { fact: 'tap.location', op: 'in', value: ['kitchen', 3, true, null, ['a', 'b']] },
+    { fact: 'tap.location', op: 'in', value: ['kitchen', 'bathroom'] },
     { fact: 'tap.location', op: 'not_in', value: [] },
     { fact: 'tap.drops_per_minute', op: 'gt', value: 0 },
     { fact: 'tap.drops_per_minute', op: 'gte', value: -1.5 },
@@ -312,7 +321,7 @@ describe('parse: shape of a playbook', () => {
 
   const optional = [
     'safety.guestSafetyNote',
-    'facts[0].askGuest',
+    'facts[3].askGuest',
     'facts[0].summary',
     'facts[0].optionLabels',
     'facts[1].options',
@@ -331,7 +340,10 @@ describe('parse: shape of a playbook', () => {
   ]
 
   it.each(optional)('accepts a playbook without the optional %s', path => {
-    expect(parse([tapWith(path, REMOVE)]).all).toHaveLength(1)
+    const raw = tapWith(path, REMOVE)
+    // Without media the media fact of the fixture could never be obtained, so no stage may wait for it.
+    if (path === 'media') change(raw, 'facts[2].requiredFor', [])
+    expect(parse([raw]).all).toHaveLength(1)
   })
 
   const wrongValues: [string, unknown][] = [
@@ -715,8 +727,8 @@ describe('parse: the set as a whole', () => {
     expect(errorOf([tapPlaybook(), tapPlaybook()]).path).toBe('id')
   })
 
-  it('treats ids and categories as case-sensitive', () => {
-    expect(parse([tapPlaybook(), { ...wifiPlaybook(), id: 'TAP_DRIP', category: 'Tap' }]).all).toHaveLength(2)
+  it('treats ids as case-sensitive', () => {
+    expect(parse([tapPlaybook(), { ...wifiPlaybook(), id: 'TAP_DRIP' }]).all).toHaveLength(2)
   })
 })
 
@@ -751,7 +763,7 @@ describe('parse: which problem is reported', () => {
     expect(errorOf([tapPlaybook(), second]).path).toBe('id')
     change(second, 'id', 'tap_leak')
     expect(errorOf([tapPlaybook(), second]).path).toBe('category')
-    change(second, 'category', 'leak')
+    change(second, 'category', 'water_leak')
     expect(errorOf([tapPlaybook(), second]).path).toBe('work[0].evidence[0]')
   })
 

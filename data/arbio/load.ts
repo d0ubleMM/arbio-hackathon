@@ -99,17 +99,25 @@ function formatPath(path: readonly PropertyKey[]): string {
   return out === '' ? '(root)' : out
 }
 
+/** One issue per file and path: the first thing wrong with a value is the one worth reading. */
 function validateFile<Name extends PackFileName>(file: Name, raw: unknown, issues: PackIssue[]): PackFiles[Name] | undefined {
   const result = PACK_FILE_SCHEMAS[file].safeParse(raw)
   if (result.success) return result.data as PackFiles[Name]
-  for (const issue of result.error.issues) issues.push({ file, path: formatPath(issue.path), message: issue.message })
+  const seen = new Set<string>()
+  for (const issue of result.error.issues) {
+    const path = formatPath(issue.path)
+    if (seen.has(path)) continue
+    seen.add(path)
+    issues.push({ file, path, message: issue.message })
+  }
   return undefined
 }
 
 /**
  * Validates the parsed content of the pack's files and assembles the pack. Takes the files as values so
  * that a test can change one field and see which error comes out.
- * Throws an ArbioPackError that names the file and the path of everything that is wrong.
+ * Every file is validated before anything is thrown, so one ArbioPackError names the problems of all files
+ * at once (one per file and path): whoever edits the pack fixes everything in one round.
  */
 export function parseArbioPack(raw: Readonly<Record<PackFileName, unknown>>, dir = ''): ArbioPack {
   const issues: PackIssue[] = []

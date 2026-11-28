@@ -3,7 +3,7 @@ import type { BuildingId, IsoTime, ReservationId, UnitId } from './ids'
 /** BCP-47 language tag, e.g. "de" or "en". */
 export type LanguageTag = string
 
-/** Text in several languages. "en" is always present and is the fallback. */
+/** Text in several languages. "en" is always present and is the fallback. A translation that is present is never blank. */
 export interface LocalizedText {
   en: string
   de?: string

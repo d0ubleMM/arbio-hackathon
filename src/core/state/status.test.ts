@@ -95,7 +95,8 @@ const TO_RESOLVED: Column = {
   waiting_guest: 'resolved',
   waiting_staff: 'resolved',
   waiting_contractor: 'resolved',
-  handed_over: 'handed_over',
+  // Staff who took a case over may close it themselves.
+  handed_over: 'resolved',
   resolved: 'resolved',
 }
 
@@ -278,9 +279,11 @@ describe('case status table', () => {
     })
   })
 
-  it('a handed-over or resolved case only leaves that status through case.returned_to_agent or case.reopened', () => {
-    const waysOut = CASE_ROWS.filter((row) => row.expected.handed_over !== 'handed_over' || row.expected.resolved !== 'resolved')
-    expect(waysOut.map((row) => row.name)).toStrictEqual(['case.returned_to_agent', 'case.reopened'])
+  it('a handed-over case only leaves through case.returned_to_agent, case.resolved or case.reopened; a resolved case only through case.reopened', () => {
+    const outOfHandover = CASE_ROWS.filter((row) => row.expected.handed_over !== 'handed_over')
+    expect(outOfHandover.map((row) => row.name)).toStrictEqual(['case.returned_to_agent', 'case.resolved', 'case.reopened'])
+    const outOfResolved = CASE_ROWS.filter((row) => row.expected.resolved !== 'resolved')
+    expect(outOfResolved.map((row) => row.name)).toStrictEqual(['case.returned_to_agent', 'case.reopened'])
   })
 
   it('keeps a case handed over or resolved through a whole conversation', () => {
@@ -293,7 +296,8 @@ describe('case status table', () => {
       workReported('done'),
       { type: 'resolution.reported', caseId: C1, worked: true },
     ]
-    expect(statusOf(after(caseIn('handed_over'), ...conversation, { type: 'case.resolved', caseId: C1, confirmedBy: 'guest' }))).toBe('handed_over')
+    expect(statusOf(after(caseIn('handed_over'), ...conversation))).toBe('handed_over')
+    expect(statusOf(after(caseIn('handed_over'), ...conversation, { type: 'case.resolved', caseId: C1, confirmedBy: 'guest' }))).toBe('resolved')
     expect(statusOf(after(caseIn('resolved'), ...conversation, { type: 'case.handed_over', caseId: C1, reason: 'safety', summary: [] }))).toBe('resolved')
   })
 })
@@ -349,8 +353,8 @@ function baseWorldWithCaseIn(status: CaseStatus): WorldState {
 }
 
 describe('events that are not in the case status table', () => {
-  it('are the other 34 event types', () => {
-    expect(NOT_IN_CASE_TABLE).toHaveLength(34)
+  it('are the other 43 event types', () => {
+    expect(NOT_IN_CASE_TABLE).toHaveLength(43)
   })
 
   describe.each(NOT_IN_CASE_TABLE)('%s', (type) => {

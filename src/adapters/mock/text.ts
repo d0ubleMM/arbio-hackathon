@@ -77,7 +77,8 @@ const WORD = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu
 const INNER_MARKS = /['’-]/g
 /** Hyphenated spellings that are one word for our purposes. Every other hyphenated compound is split. */
 const JOINED_WORDS = new Set(['wifi', 'checkin', 'checkout', 'email'])
-const SENTENCE_END = /[.!?\n]/
+/** A full stop only ends a sentence when a space follows, so "F.28" and "z.B." stay inside it. */
+const SENTENCE_END = /[!?\n]|\.\s/
 const CLAUSE_BREAK = /[,;:()–—]|\s-\s/
 const CLAUSE_STARTERS = new Set([
   'und', 'aber', 'sondern', 'jedoch', 'obwohl', 'weil', 'denn', 'dass', 'wobei', 'trotzdem', 'waehrend',

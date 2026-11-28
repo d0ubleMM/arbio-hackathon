@@ -13,6 +13,8 @@ export type GradiumErrorKind =
   | 'rate_limited'
   /** The provider refused the request as sent. Sending it again will not help. */
   | 'rejected'
+  /** The provider answered with a redirect. It is never followed, so the key header cannot go elsewhere. */
+  | 'redirect'
   /** The recording is in a form that neither the provider nor ffmpeg can read. */
   | 'unsupported_media'
   /** Above a size, duration or length limit; nothing was sent. */

@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
-import type { BuildingId, ContractorId, Directory, GuestId, UnitId } from '@core/contracts'
-import { buildSeedReference, SEED_ANCHORS } from '@data/seed/reference'
-import { createDirectory, createReloadableDirectory } from './index'
-import { at, fixture, ids, nth, res } from './test-fixture'
+import type { BuildingId, ContractorId, EventEnvelope, EventId, EventPayload, GuestId, IsoTime, PlannedJob, Reservation, UnitId } from '@core/contracts'
+import { createDirectory, FALLBACK_SNAPSHOT_AT } from './index'
+import { at, buildTinyReference, ids, res } from './test-support'
 
 const idsOf = (items: { id: string }[]): string[] => items.map((item) => item.id)
 
 describe('lookups by id', () => {
-  const directory = createDirectory(fixture())
+  const directory = createDirectory(buildTinyReference())
 
   it('finds every kind of entry by its id', () => {
     expect(directory.getBuilding(ids.north)?.name).toBe('North House')
@@ -38,7 +37,7 @@ describe('lookups by id', () => {
 })
 
 describe('listings', () => {
-  const directory = createDirectory(fixture())
+  const directory = createDirectory(buildTinyReference())
 
   it('lists buildings and reservations in the order of the source data', () => {
     expect(idsOf(directory.listBuildings())).toEqual([ids.north, ids.south])
@@ -59,7 +58,7 @@ describe('listings', () => {
 })
 
 describe('nextCheckIn', () => {
-  const directory = createDirectory(fixture())
+  const directory = createDirectory(buildTinyReference())
 
   it('returns the first reservation that checks in after the given time and skips cancelled ones', () => {
     expect(directory.nextCheckIn(ids.flatA, at('2026-11-29T10:00:00.000Z'))?.id).toBe('r_next')
@@ -87,7 +86,7 @@ describe('nextCheckIn', () => {
 })
 
 describe('previousCheckOut', () => {
-  const directory = createDirectory(fixture())
+  const directory = createDirectory(buildTinyReference())
 
   it('returns the last reservation that checked out at or before the given time and skips cancelled ones', () => {
     // Without skipping, the cancelled booking that ended on the 26th would be the last one.
@@ -117,7 +116,7 @@ describe('previousCheckOut', () => {
 })
 
 describe('listContractors', () => {
-  const directory = createDirectory(fixture())
+  const directory = createDirectory(buildTinyReference())
 
   it('lists everyone without a filter, in the order of the source data', () => {
     const everyone = [ids.plumber, ids.electrician, ids.cleanersNorth, ids.cleanersSouth, ids.emergency]
@@ -160,7 +159,7 @@ describe('listContractors', () => {
 })
 
 describe('findContractorByAddress', () => {
-  const directory = createDirectory(fixture())
+  const directory = createDirectory(buildTinyReference())
 
   it('finds the contractor for an address in canonical form', () => {
     expect(directory.findContractorByAddress('+491555550151')?.id).toBe(ids.plumber)
@@ -190,7 +189,7 @@ describe('findContractorByAddress', () => {
   })
 
   it('returns the first contractor when an address is registered twice', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     const [plumber, electrician] = reference.contractors
     if (!plumber || !electrician) throw new Error('fixture has no contractors')
     electrician.contact.addressE164 = plumber.contact.addressE164
@@ -198,7 +197,7 @@ describe('findContractorByAddress', () => {
   })
 
   it('finds a contractor whose address is stored in a loose form', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     const plumber = reference.contractors[0]
     if (!plumber) throw new Error('fixture has no contractors')
     plumber.contact.addressE164 = '0049 155 5550 151'
@@ -208,7 +207,7 @@ describe('findContractorByAddress', () => {
 
 describe('the directory is a read-only snapshot', () => {
   it('does not change when the reference data it was built from changes afterwards', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     const directory = createDirectory(reference)
     const unit = reference.units[0]
     if (!unit) throw new Error('fixture has no units')
@@ -224,14 +223,14 @@ describe('the directory is a read-only snapshot', () => {
   })
 
   it('does not modify the reference data it is built from', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     createDirectory(reference)
-    expect(reference).toEqual(fixture())
+    expect(reference).toEqual(buildTinyReference())
     expect(Object.isFrozen(reference.units[0])).toBe(false)
   })
 
   it('returns lists that callers may sort or change without affecting the directory', () => {
-    const directory = createDirectory(fixture())
+    const directory = createDirectory(buildTinyReference())
     const lists = [
       directory.listBuildings(),
       directory.listUnitsInBuilding(ids.north),
@@ -253,7 +252,7 @@ describe('the directory is a read-only snapshot', () => {
   })
 
   it('refuses changes to the entries it hands out', () => {
-    const directory = createDirectory(fixture())
+    const directory = createDirectory(buildTinyReference())
     const unit = directory.getUnit(ids.flatA)
     const stay = directory.getReservation(res('r_now'))
     const plumber = directory.getContractor(ids.plumber)
@@ -270,7 +269,7 @@ describe('the directory is a read-only snapshot', () => {
   })
 
   it('knows which secrets a unit has but holds no secret value', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     const directory = createDirectory(reference)
     expect(directory.getUnit(ids.flatA)?.secrets).toEqual(['door_code', 'wifi_password'])
     const everything = JSON.stringify([
@@ -287,7 +286,7 @@ describe('the directory is a read-only snapshot', () => {
 
 describe('tolerance for imperfect source data', () => {
   it('keeps the first entry when an id is used twice', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     const [first] = reference.units
     if (!first) throw new Error('fixture has no units')
     reference.units.push({ ...first, label: 'Duplicate' })
@@ -297,7 +296,7 @@ describe('tolerance for imperfect source data', () => {
   })
 
   it('lists a reservation with an unreadable time last and never returns it from the time lookups', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     const broken = reference.reservations.find((reservation) => reservation.id === 'r_now')
     if (!broken) throw new Error('fixture has no r_now')
     broken.checkIn = at('not a time')
@@ -317,112 +316,116 @@ describe('tolerance for imperfect source data', () => {
   })
 })
 
-describe('createReloadableDirectory', () => {
-  it('answers like a plain directory until it is reloaded', () => {
-    const plain = createDirectory(fixture())
-    const reloadable = createReloadableDirectory(fixture())
-    const answers = (directory: Directory): unknown[] => [
-      directory.getReservation(res('r_now')),
-      directory.getGuest(asId<GuestId>('g_2')),
-      directory.getUnit(ids.flatA),
-      directory.getBuilding(ids.south),
-      directory.getContractor(ids.plumber),
-      directory.listBuildings(),
-      directory.listUnitsInBuilding(ids.north),
-      directory.listReservations(),
-      directory.listReservationsForUnit(ids.flatA),
-      directory.nextCheckIn(ids.flatA, at('2026-11-29T10:00:00.000Z')),
-      directory.previousCheckOut(ids.flatA, at('2026-11-26T14:00:00.000Z')),
-      directory.listContractors(),
-      directory.listContractors({ team: 'cleaning', buildingId: ids.south }),
-      directory.findContractorByAddress('0049 155 5550 152'),
-      directory.findContractorByAddress('+491555550199'),
-    ]
-    expect(answers(reloadable)).toEqual(answers(plain))
-    expect(answers(reloadable).filter((answer) => answer === undefined)).toHaveLength(1)
+describe('the snapshot lookups over a plain SeedReference', () => {
+  const directory = createDirectory(buildTinyReference())
+
+  it('are empty', () => {
+    expect(directory.listParties()).toEqual([])
+    expect(directory.findPartyByName('Contractor c_plumber')).toBeUndefined()
+    expect(directory.partiesForUnit(ids.flatA)).toEqual([])
+    expect(directory.listArticles(ids.flatA)).toEqual([])
+    expect(directory.conversationHistory(res('r_now'))).toEqual([])
+    expect(directory.listJobs({})).toEqual([])
+    expect(directory.getJob('1')).toBeUndefined()
+    expect(directory.listLockDevices(ids.flatA)).toEqual([])
+    expect(directory.getLockDevice('sml-1')).toBeUndefined()
   })
 
-  it('answers from the new reference data after a reload', () => {
-    const directory = createReloadableDirectory(fixture())
-    const before = directory.getReservation(res('r_next'))
-
-    const changed = fixture()
-    changed.reservations = changed.reservations.filter((reservation) => reservation.id !== 'r_next')
-    nth(changed.contractors, 0).contact.addressE164 = '+491555550160'
-    nth(changed.units, 0).label = 'Flat A, renovated'
-    directory.reload(changed)
-
-    expect(directory.getReservation(res('r_next'))).toBeUndefined()
-    expect(directory.nextCheckIn(ids.flatA, at('2026-11-29T10:00:00.000Z'))?.id).toBe('r_later')
-    expect(directory.findContractorByAddress('+491555550160')?.id).toBe(ids.plumber)
-    expect(directory.findContractorByAddress('+491555550151')).toBeUndefined()
-    expect(directory.getUnit(ids.flatA)?.label).toBe('Flat A, renovated')
-    // What was handed out earlier is a snapshot of its time.
-    expect(before?.id).toBe('r_next')
-    expect(before?.status).toBe('upcoming')
-  })
-
-  it('keeps answering from the old data when a reload fails', () => {
-    const directory = createReloadableDirectory(fixture())
-    const broken = fixture()
-    nth(broken.buildings, 0).notes = (() => 'not data') as unknown as string
-    expect(() => directory.reload(broken)).toThrow()
-    expect(directory.listReservations()).toHaveLength(7)
-    expect(directory.getBuilding(ids.north)?.name).toBe('North House')
+  it('take the earliest check-in as the snapshot time, or a fixed instant without reservations', () => {
+    expect(directory.snapshotAt()).toBe('2026-11-20T14:00:00.000Z')
+    expect(createDirectory({ buildings: [], units: [], guests: [], reservations: [], contractors: [], secrets: [], staff: [] }).snapshotAt()).toBe(FALLBACK_SNAPSHOT_AT)
   })
 })
 
-describe('the directory over the seed', () => {
-  const now = new Date('2026-11-28T09:00:00.000Z')
-  const reference = buildSeedReference(now)
-  const directory = createDirectory(reference)
+let seq = 0
+function envelope(payload: EventPayload, atTime = '2026-11-28T12:00:00.000Z'): EventEnvelope {
+  seq += 1
+  return { id: asId<EventId>(`evt_${seq}`), seq, at: atTime as IsoTime, actor: { kind: 'system', component: 'test' }, payload }
+}
 
-  it('resolves every reservation to its guest, unit and building', () => {
-    for (const reservation of directory.listReservations()) {
-      const unit = directory.getUnit(reservation.unitId)
-      expect(directory.getGuest(reservation.guestId)).toBeDefined()
-      expect(unit).toBeDefined()
-      expect(unit && directory.getBuilding(unit.buildingId)).toBeDefined()
-    }
+function newReservation(id: string, unitId: UnitId, checkIn: string, checkOut: string): Reservation {
+  return {
+    id: res(id),
+    unitId,
+    guestId: asId<GuestId>(`g_${id}`),
+    checkIn: at(checkIn),
+    checkOut: at(checkOut),
+    channel: 'airbnb',
+    status: 'upcoming',
+    guestCount: 2,
+    nights: 3,
+    totalPrice: { amountMinor: 45_000, currency: 'EUR' },
+    lifecycleState: 'confirmed',
+  }
+}
+
+describe('applyEvent and reset', () => {
+  it('inserts a new reservation with a guest stub and finds it as the next check-in', () => {
+    const directory = createDirectory(buildTinyReference())
+    const booking = newReservation('r_new', ids.flatB, '2026-11-29T14:00:00.000Z', '2026-12-02T10:00:00.000Z')
+    directory.applyEvent(envelope({ type: 'reservation.upserted', reservation: booking, guest: { id: booking.guestId, displayName: 'New Guest', language: 'en' }, source: 'sim' }))
+    expect(directory.getReservation(res('r_new'))).toEqual(booking)
+    expect(directory.getGuest(booking.guestId)).toEqual({ id: booking.guestId, displayName: 'New Guest', language: 'en' })
+    expect(directory.nextCheckIn(ids.flatB, at('2026-11-28T12:00:00.000Z'))?.id).toBe('r_new')
+    expect(directory.listReservations().at(-1)?.id).toBe('r_new')
   })
 
-  it('finds the arrival that follows the back-to-back departure, four hours later', () => {
-    const { unitId, departingReservationId, arrivingReservationId } = SEED_ANCHORS.backToBack
-    const departing = directory.getReservation(departingReservationId)
-    if (!departing) throw new Error('seed has no back-to-back departure')
-    const next = directory.nextCheckIn(unitId, departing.checkOut)
-    expect(next?.id).toBe(arrivingReservationId)
-    expect(next && Date.parse(next.checkIn) - Date.parse(departing.checkOut)).toBe(4 * 3_600_000)
-    expect(next && directory.previousCheckOut(unitId, next.checkIn)?.id).toBe(departingReservationId)
+  it('replaces an existing reservation in place and keeps contact data of a known guest', () => {
+    const directory = createDirectory(buildTinyReference())
+    const before = directory.getReservation(res('r_next'))
+    if (before === undefined) throw new Error('fixture has no r_next')
+    const moved: Reservation = { ...before, checkIn: at('2026-11-30T14:00:00.000Z') }
+    directory.applyEvent(envelope({ type: 'reservation.upserted', reservation: moved, guest: { id: before.guestId, displayName: 'Guest Two, renamed', language: 'en' }, source: 'channel_manager' }))
+    expect(directory.getReservation(res('r_next'))?.checkIn).toBe('2026-11-30T14:00:00.000Z')
+    expect(directory.listReservations().map((reservation) => reservation.id).indexOf(res('r_next'))).toBe(3)
+    expect(directory.getGuest(before.guestId)).toMatchObject({ displayName: 'Guest Two, renamed', phoneE164: '+491555550102', email: 'two@guest.example' })
+    // What was handed out before the event keeps its old values.
+    expect(before.checkIn).toBe('2026-11-29T14:00:00.000Z')
   })
 
-  it('ignores the cancelled booking in the vacant unit in both directions', () => {
-    const { unitId, pastReservationId, cancelledReservationId, upcomingReservationId } = SEED_ANCHORS.vacantUnit
-    const past = directory.getReservation(pastReservationId)
-    const upcoming = directory.getReservation(upcomingReservationId)
-    if (!past || !upcoming) throw new Error('seed has no vacant unit')
-    expect(idsOf(directory.listReservationsForUnit(unitId))).toEqual([pastReservationId, cancelledReservationId, upcomingReservationId])
-    expect(directory.nextCheckIn(unitId, past.checkOut)?.id).toBe(upcomingReservationId)
-    expect(directory.previousCheckOut(unitId, upcoming.checkIn)?.id).toBe(pastReservationId)
+  it('applies stay changes to status, times and nights', () => {
+    const directory = createDirectory(buildTinyReference())
+    directory.applyEvent(envelope({ type: 'stay.changed', reservationId: res('r_now'), change: 'extended', checkOut: at('2026-12-01T10:00:00.000Z') }))
+    expect(directory.getReservation(res('r_now'))).toMatchObject({ checkOut: '2026-12-01T10:00:00.000Z', nights: 5, status: 'in_house' })
+    directory.applyEvent(envelope({ type: 'stay.changed', reservationId: res('r_now'), change: 'departed' }))
+    expect(directory.getReservation(res('r_now'))?.status).toBe('checked_out')
+    directory.applyEvent(envelope({ type: 'stay.changed', reservationId: res('r_next'), change: 'no_show' }))
+    expect(directory.getReservation(res('r_next'))?.status).toBe('cancelled')
+    expect(directory.nextCheckIn(ids.flatA, at('2026-11-29T10:00:00.000Z'))?.id).toBe('r_later')
+    directory.applyEvent(envelope({ type: 'stay.changed', reservationId: res('nope'), change: 'arrived' }))
+    expect(directory.getReservation(res('nope'))).toBeUndefined()
   })
 
-  it('offers a contractor for every trade in both buildings and maps each address back', () => {
-    for (const building of directory.listBuildings()) {
-      expect(directory.listContractors({ team: 'cleaning', buildingId: building.id }).length).toBeGreaterThan(0)
-      expect(directory.listContractors({ team: 'local_ops', buildingId: building.id }).length).toBeGreaterThan(0)
-      for (const skill of ['plumbing', 'heating', 'electrical', 'general']) {
-        const regular = directory.listContractors({ team: 'maintenance', buildingId: building.id, skill }).filter((contractor) => !contractor.external)
-        expect(regular.length, `${skill} in ${building.id}`).toBeGreaterThan(0)
-      }
-    }
-    for (const contractor of directory.listContractors()) {
-      expect(directory.findContractorByAddress(contractor.contact.addressE164)?.id).toBe(contractor.id)
-    }
+  it('inserts and replaces jobs', () => {
+    const directory = createDirectory(buildTinyReference())
+    const job: PlannedJob = { id: 'j1', unitId: ids.flatA, department: 'housekeeping', name: 'Departure clean', status: 'not_started', scheduledAt: at('2026-11-29T10:30:00.000Z'), assignees: ['Cleaner'] }
+    directory.applyEvent(envelope({ type: 'job.updated', job, change: 'created', by: 'system' }))
+    expect(directory.listJobs({ unitId: ids.flatA })).toEqual([job])
+    directory.applyEvent(envelope({ type: 'job.updated', job: { ...job, status: 'finished', finishedAt: at('2026-11-29T12:00:00.000Z') }, change: 'finished', by: 'Cleaner' }))
+    expect(directory.getJob('j1')?.status).toBe('finished')
+    expect(directory.listJobs({ status: 'not_started' })).toEqual([])
   })
 
-  it('does not map a guest phone to a contractor', () => {
-    for (const guest of reference.guests) {
-      if (guest.phoneE164 !== undefined) expect(directory.findContractorByAddress(guest.phoneE164)).toBeUndefined()
-    }
+  it('ignores every other event and does not keep a reference to the event payload', () => {
+    const directory = createDirectory(buildTinyReference())
+    const before = JSON.stringify(directory.listReservations())
+    directory.applyEvent(envelope({ type: 'device.event_received', deviceId: 'unknown', kind: 'battery_low', batteryLevel: 3, text: 'low' }))
+    expect(JSON.stringify(directory.listReservations())).toBe(before)
+    const booking = newReservation('r_alias', ids.flatB, '2026-12-10T14:00:00.000Z', '2026-12-12T10:00:00.000Z')
+    directory.applyEvent(envelope({ type: 'reservation.upserted', reservation: booking, source: 'agent' }))
+    booking.status = 'cancelled'
+    expect(directory.getReservation(res('r_alias'))?.status).toBe('upcoming')
+    expect(Object.isFrozen(directory.getReservation(res('r_alias')))).toBe(true)
+  })
+
+  it('returns to the snapshot on reset', () => {
+    const directory = createDirectory(buildTinyReference())
+    const initial = JSON.stringify([directory.listReservations(), directory.listJobs({})])
+    directory.applyEvent(envelope({ type: 'reservation.upserted', reservation: newReservation('r_x', ids.flatB, '2026-12-10T14:00:00.000Z', '2026-12-12T10:00:00.000Z'), source: 'sim' }))
+    directory.applyEvent(envelope({ type: 'stay.changed', reservationId: res('r_now'), change: 'departed' }))
+    directory.reset()
+    expect(JSON.stringify([directory.listReservations(), directory.listJobs({})])).toBe(initial)
+    expect(directory.getReservation(res('r_x'))).toBeUndefined()
+    expect(directory.nextCheckIn(ids.flatB, at('2026-11-28T00:00:00.000Z'))).toBeUndefined()
   })
 })

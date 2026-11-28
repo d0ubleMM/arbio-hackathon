@@ -9,6 +9,7 @@ import type {
   FactSet,
   FactValue,
   IsoTime,
+  IssueState,
   LiveSessionCompleted,
   MediaAnalyzed,
   MediaId,
@@ -20,7 +21,8 @@ import type {
 } from '@core/contracts'
 import { CASE_STATUS_AFTER, caseStatusAfter, caseStatusAfterAgentMessage } from './status'
 import type { CaseStatusEvent } from './status'
-import { lookup, optional, put, upsert } from './util'
+import { issueNote, withNote } from './notes'
+import { lookup, optional, put, union, upsert } from './util'
 import { changeCase } from './world'
 import type { Handlers } from './world'
 
@@ -37,6 +39,7 @@ function newCase(p: CaseOpened, at: IsoTime): CaseState {
     unitId: p.unitId,
     buildingId: p.buildingId,
     channel: p.channel,
+    source: p.source ?? 'guest',
     language: p.language,
     status: CASE_STATUS_AFTER['case.opened'],
     owner: { kind: 'agent' },
@@ -48,6 +51,8 @@ function newCase(p: CaseOpened, at: IsoTime): CaseState {
     tone: 'calm',
     wantsHuman: false,
     transcript: [],
+    notes: [],
+    issueKeys: p.issueKey === undefined ? [] : [p.issueKey],
     media: [],
     selfHelp: [],
     ticketIds: [],
@@ -61,6 +66,23 @@ function newCase(p: CaseOpened, at: IsoTime): CaseState {
     openedAt: at,
     lastGuestActivityAt: at,
     lastSeq: 0,
+  }
+}
+
+/**
+ * A case opened for a known issue joins the issue and gets its note, like the cases that already named the key
+ * when the issue was detected. A key the world does not know yet stays on the case; issue.detected links it.
+ */
+function onCaseOpened(world: WorldState, p: CaseOpened, at: IsoTime): WorldState {
+  if (lookup(world.cases, p.caseId) !== undefined) return world
+  const issue = p.issueKey === undefined ? undefined : lookup(world.issues, p.issueKey)
+  const created = newCase(p, at)
+  if (issue === undefined) return { ...world, cases: put(world.cases, p.caseId, created) }
+  const linked: IssueState = { ...issue, caseIds: union(issue.caseIds, [created.id]) }
+  return {
+    ...world,
+    cases: put(world.cases, p.caseId, withNote(created, issueNote(issue, at))),
+    issues: put(world.issues, issue.issueKey, linked),
   }
 }
 
@@ -94,9 +116,22 @@ function restatesConfirmed(current: FactAssertion, incoming: FactAssertion): boo
   return isConfirmed(current) && !isConfirmed(incoming) && sameValue(current.value, incoming.value)
 }
 
+/** null or blank text: "could not tell" (FactAssertion.value). */
+function isUnknownValue(value: FactValue): boolean {
+  return value === null || (typeof value === 'string' && value.trim() === '')
+}
+
+/**
+ * A model that could not tell from a later message does not erase what is already known: the fact would turn
+ * unknown and the agent would ask the guest again. Only a confirmed "unknown" (e.g. staff) replaces a value.
+ */
+function forgetsKnown(current: FactAssertion, incoming: FactAssertion): boolean {
+  return isUnknownValue(incoming.value) && !isUnknownValue(current.value) && !isConfirmed(incoming)
+}
+
 function withAssertion(facts: FactSet, incoming: FactAssertion): FactSet {
   const current = lookup(facts, incoming.key)
-  if (current !== undefined && restatesConfirmed(current, incoming)) return facts
+  if (current !== undefined && (restatesConfirmed(current, incoming) || forgetsKnown(current, incoming))) return facts
   return put(facts, incoming.key, incoming)
 }
 
@@ -173,8 +208,7 @@ function unproposed(ruleId: string, amount: Money, at: IsoTime): CompensationSta
 // ---------------------------------------------------------------------------------------------------
 
 export const caseHandlers = {
-  'case.opened': (world, p, at) =>
-    lookup(world.cases, p.caseId) === undefined ? { ...world, cases: put(world.cases, p.caseId, newCase(p, at)) } : world,
+  'case.opened': onCaseOpened,
 
   'guest.message_received': onCase((c, p, at) => ({
     ...c,

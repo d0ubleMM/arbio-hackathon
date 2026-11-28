@@ -1,8 +1,12 @@
 import type { AdapterDeps, Clock, GradiumConfig, Logger } from '@core/contracts'
 import {
+  DEFAULT_DELAY_IN_FRAMES,
+  DELAY_IN_FRAMES_VALUES,
   FFMPEG_TIMEOUT_MS,
   GRADIUM_BASE_URL,
   PCM_SAMPLE_RATES,
+  SPEECH_TO_TEXT_PATH,
+  TEXT_TO_SPEECH_PATH,
   STT_MAX_AUDIO_SECONDS,
   STT_MAX_INPUT_BYTES,
   TTS_MAX_CHARS_PER_REQUEST,
@@ -48,6 +52,14 @@ export interface GradiumAdapterOptions {
   ffmpeg?: FfmpegRunner
   /** API base URL; "https://eu.api.gradium.ai/api" pins processing to the EU once the organisation is enrolled. */
   baseUrl?: string
+  /**
+   * Path of the file transcription endpoint below baseUrl. Default: the documented "/speech/asr".
+   * Gradium's own tested scripts use "/post/speech/asr" (SPEECH_TO_TEXT_PATH_SKILLS); switch if the
+   * documented path answers with a redirect. The live socket always uses the documented path.
+   */
+  speechToTextPath?: string
+  /** Path of the synthesis endpoint below baseUrl. Default: the documented "/speech/tts". */
+  textToSpeechPath?: string
 
   /** Largest recording accepted for transcription, in bytes. */
   maxInputBytes?: number
@@ -69,8 +81,11 @@ export interface GradiumAdapterOptions {
   /** Sample rate of synthesised audio: 8000, 16000, 22050, 24000, 44100 or 48000. */
   speechSampleRate?: number
 
-  /** Context the streaming recogniser waits for before it emits text, in 80 ms frames (7 to 56). */
-  streamDelayInFrames?: number
+  /**
+   * Context the recogniser waits for before it emits text, in 80 ms frames; one of DELAY_IN_FRAMES_VALUES.
+   * Sent explicitly on both the file endpoint and the socket, and used to correct timestamps.
+   */
+  delayInFrames?: number
   /**
    * End-of-turn detection on the live socket: the turn is over once the model gives more than `threshold`
    * probability that the speaker stays silent for `horizonSeconds`, for `steps` reports (80 ms each) in a row.
@@ -87,6 +102,8 @@ export interface Settings {
   apiKey: string
   /** Without a trailing slash. */
   baseUrl: string
+  speechToTextPath: string
+  textToSpeechPath: string
   configuredVoiceId: string | undefined
   fetch: typeof fetch
   WebSocket: WebSocketConstructorLike | undefined
@@ -101,7 +118,7 @@ export interface Settings {
   maxCharsPerRequest: number
   maxTotalChars: number
   speechSampleRate: number
-  streamDelayInFrames: number
+  delayInFrames: number
   turn: { horizonSeconds: number; threshold: number; steps: number }
   connectTimeoutMs: number
   endTimeoutMs: number
@@ -136,6 +153,20 @@ function checkedBaseUrl(raw: string): string {
   return url.toString().replace(/\/+$/, '')
 }
 
+/** A path below the base URL: letters, digits, "-", "_" and single slashes; no query, no "..". */
+function checkedPath(raw: string, what: string): string {
+  const path = raw.trim()
+  if (!/^(\/[A-Za-z0-9_-]+)+$/.test(path)) throw invalid(`The Gradium ${what} path is not a plain path`)
+  return path
+}
+
+function checkedDelay(frames: number): number {
+  if (!(DELAY_IN_FRAMES_VALUES as readonly number[]).includes(frames)) {
+    throw invalid(`delayInFrames must be one of ${DELAY_IN_FRAMES_VALUES.join(', ')}`)
+  }
+  return frames
+}
+
 function checkedKeywords(keywords: readonly string[]): readonly string[] {
   if (keywords.length > 500) throw invalid('At most 500 keywords can be boosted')
   if (keywords.some((word) => word.trim() === '' || /\s/.test(word))) throw invalid('Keywords must be single words without spaces')
@@ -154,6 +185,8 @@ export function resolveSettings(config: GradiumConfig, deps: AdapterDeps, option
   return {
     apiKey: checkedApiKey(config.apiKey),
     baseUrl: checkedBaseUrl(options.baseUrl ?? GRADIUM_BASE_URL),
+    speechToTextPath: checkedPath(options.speechToTextPath ?? SPEECH_TO_TEXT_PATH, 'speech-to-text'),
+    textToSpeechPath: checkedPath(options.textToSpeechPath ?? TEXT_TO_SPEECH_PATH, 'text-to-speech'),
     configuredVoiceId: voice === undefined || voice === '' ? undefined : voice,
     fetch: options.fetch ?? deps.fetch ?? ((input, init) => fetch(input, init)),
     WebSocket: options.WebSocket ?? globalSocket,
@@ -168,7 +201,7 @@ export function resolveSettings(config: GradiumConfig, deps: AdapterDeps, option
     maxCharsPerRequest: options.maxCharsPerRequest ?? TTS_MAX_CHARS_PER_REQUEST,
     maxTotalChars: options.maxTotalChars ?? TTS_MAX_TOTAL_CHARS,
     speechSampleRate: checkedSpeechRate(options.speechSampleRate ?? TTS_SAMPLE_RATE),
-    streamDelayInFrames: options.streamDelayInFrames ?? 16,
+    delayInFrames: checkedDelay(options.delayInFrames ?? DEFAULT_DELAY_IN_FRAMES),
     turn: {
       horizonSeconds: options.turn?.horizonSeconds ?? 2,
       threshold: options.turn?.threshold ?? 0.5,

@@ -254,7 +254,7 @@ interface Clock {
 const TIME = String.raw`(\d{1,2})(?:[:.](\d{2}))?`
 const NOT_A_TIME = String.raw`(?!\s*(?:stunden?|minuten?|tagen?|tage|wochen?|hours?|minutes?|days?|weeks?|euro|eur|€|mal|times|[.:]?\d))`
 const RANGE = new RegExp(
-  String.raw`\b(zwischen|between|von|from)?\s*${TIME}\s*(?:uhr|h)?\s*(am|pm)?\s*(?:-|–|bis|und|and|to|until|till)\s*${TIME}\s*(uhr|h|am|pm)?${NOT_A_TIME}`,
+  String.raw`\b(zwischen|between|von|from)?\s*${TIME}\s*(?:uhr|h)?\s*(am|pm)?\s*(?:-|–|bis|und|and|to|until|till)\s*(?:ca\.?\s*|circa\s*|etwa\s*|about\s*)?${TIME}\s*(uhr|h|am|pm)?${NOT_A_TIME}`,
 )
 const COLON_TIME = /\b(\d{1,2}):(\d{2})\s*(?:uhr|h)?\s*(am|pm)?\b/
 const DOT_TIME = /\b(\d{1,2})\.(\d{2})\s*uhr\b/

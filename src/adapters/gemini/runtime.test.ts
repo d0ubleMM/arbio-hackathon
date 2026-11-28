@@ -60,7 +60,8 @@ describe('withPolicy: one deadline, one retry', () => {
   it.each([
     [400, 'bad_request'],
     [401, 'auth'],
-    [403, 'auth'],
+    [402, 'billing'],
+    [403, 'forbidden'],
     [404, 'bad_request'],
     [429, 'rate_limited'],
   ])('does not retry a %i', async (status, kind) => {
@@ -232,6 +233,18 @@ describe('toGeminiError', () => {
     expect(toGeminiError(Object.assign(new Error('200 Unexpected Content-Type'), { status: 200 })).kind).toBe('invalid_response')
   })
 
+  it('maps 402 to billing and 403 to forbidden, with a fixed hint for the operator', () => {
+    const billing = toGeminiError(httpError(402, 'payment_required', 'balance of account 123 is 0'))
+    expect(billing).toMatchObject({ kind: 'billing', status: 402 })
+    expect(billing.message).toContain('prepaid balance')
+    expect(billing.message).not.toContain('account 123')
+
+    const forbidden = toGeminiError(httpError(403, 'permission_denied'))
+    expect(forbidden).toMatchObject({ kind: 'forbidden', status: 403, code: 'permission_denied' })
+    expect(forbidden.message).toContain('Restrict the key to the Gemini API')
+    expect(toGeminiError(httpError(403, 'FREE_TIER_VERIFICATION_REQUIRED'))).toMatchObject({ kind: 'forbidden', code: 'free_tier_verification_required' })
+  })
+
   it('ignores a provider code that is not a plain identifier', () => {
     expect(toGeminiError(httpError(400, 'x"}{ injected')).code).toBeUndefined()
   })
@@ -243,7 +256,7 @@ describe('orSafe', () => {
 
     await expect(orSafe(runtime, 'classify', async () => Promise.reject(new GeminiError('invalid_response')), () => 'safe')).resolves.toBe('safe')
     await expect(orSafe(runtime, 'classify', async () => Promise.reject(new GeminiError('blocked', { code: 'safety' })), () => 'safe')).resolves.toBe('safe')
-    for (const kind of ['timeout', 'network', 'server', 'rate_limited', 'auth', 'bad_request'] as const) {
+    for (const kind of ['timeout', 'network', 'server', 'rate_limited', 'auth', 'billing', 'forbidden', 'bad_request'] as const) {
       const error = await failure(orSafe(runtime, 'classify', async () => Promise.reject(new GeminiError(kind)), () => 'safe'))
       expect(error.kind).toBe(kind)
     }

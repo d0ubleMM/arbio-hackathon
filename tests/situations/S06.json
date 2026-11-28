@@ -1,0 +1,636 @@
+{
+  "id": "S06",
+  "title": "Stay longer, come earlier",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": [
+      "unt-7c8c5824772c",
+      "unt-a3bd2dc97b50"
+    ],
+    "reservationResourceIds": [
+      "rsv-20f03ee86992",
+      "rsv-a461f8854adb"
+    ],
+    "buildingResourceId": "bld-9582c4544209",
+    "propertyResourceId": "prp-2a58d584daf5",
+    "city": "Vienna"
+  },
+  "people": {
+    "guest": {
+      "name": "Markus Hoffmann",
+      "language": "de",
+      "party": "2 adults and 2 children, check out today. Arriving guest of the same flat today: Emma Berger (German), 2 adults, a daughter of 4 and a dog (beagle)."
+    },
+    "teams": [
+      "guest_comm_de_at",
+      "property_management_at",
+      "central_ops",
+      "finops"
+    ],
+    "externals": [
+      "Sauber & Co Wien (cleaning partner; Dario Lukić assigned today)",
+      "Sabine Reiter (owner of the three Hofgarten flats)",
+      "Installateur Wagner (technician Vienna, Sat 08:00 to 12:00)"
+    ]
+  },
+  "stateAt10": [
+    "Hofgarten Family 7 (Top 7, 2nd floor, 2 bedrooms, max 4, one dog allowed). Check-out 10:00, check-in 15:00 (house rules of the property and both reservations).",
+    "Markus Hoffmann (Airbnb, paid, 2 adults and 2 children, German) checks out today at 10:00. His apartment and house door codes are valid until 28 Nov 10:00.",
+    "03:12 Hoffmann: the smoke detector in the children's room beeps every few seconds, the children cannot sleep. 03:13 automatic reply: passed on to colleagues. 03:40: they wrapped it in a towel, it does not help much. No colleague has answered; the messages are unseen.",
+    "08:40 Hoffmann: they hardly slept, can they stay until 13:00, their train leaves at 14:30. Only the automatic reply answered.",
+    "Emma Berger (Booking.com, 2 adults, daughter 4, a dog; booking note \"Dog (beagle). Daughter 4 years.\") checks in today, estimated arrival 09:00. Her codes are scheduled from 28 Nov 15:00 to 1 Dec 10:00.",
+    "Her reservation is partially paid: the pet fee of 40 EUR is unpaid. The knowledge entry for Top 7 says the guest pays it with the payment link before arrival.",
+    "07:55 Berger: they arrive by night train at 08:30 with the child and the dog, can they come in at 9:00. 07:56 automatic reply: check-in from 15:00, lockers and luggage service at Hauptbahnhof (6 to 22). 08:50: waiting 6 hours with dog and child is hard. 09:30: they are sitting in a café at the main station. No colleague has answered.",
+    "The departure cleaning of Top 7 is planned today at 11:00 for Dario Lukić (Sauber & Co). Unit note: cleaning takes 3 hours here.",
+    "Knowledge entry \"Hofgarten: smoke detectors\": battery detectors with a 10 year battery that cannot be changed, installed 2016; a short beep every 40 seconds means end of life or fault and the whole detector must be replaced; Katharina has 2 spare detectors in the Vienna office; guests may twist the detector off the mount, then it must be put back (law).",
+    "The equipment list of Top 7 still shows the smoke detectors as operational. No repair job exists for the detector.",
+    "No other Vienna flat is free today: Top 3 (Arjun Mehta, until 30 Nov), Penthouse (until 29 Nov), Stadtbahn Studio (until 29 Nov, then the next guest).",
+    "On duty in Vienna: Katharina Gruber (Property Management, on call this weekend); Stefan Huber is not reachable on weekends. Sauber & Co works every day 09:00 to 17:00, Dario Lukić on weekends. Installateur Wagner works Saturday 08:00 to 12:00. Guest Communication (guest_comm_de_at) covers Austria, shifts 07:00 to 23:00."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "open_job",
+      "what": "The two requests collide in the cleaning plan: the flat needs 3 hours of cleaning between the Hoffmanns and the Bergers. A check-out at 13:00 would put the end of the cleaning at about 16:00, after the Bergers' check-in at 15:00; an entry at 09:00 is impossible while the Hoffmanns are inside.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31961140",
+          "field": "scheduledTime",
+          "value": "11:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31961140",
+          "field": "assignees[0]",
+          "value": "Dario Lukić"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-7c8c5824772c",
+          "field": "operationalInfo.notes",
+          "value": "Cleaning takes 3h here (family flat, often dog hair)...."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-20f03ee86992",
+          "field": "checkOutTime",
+          "value": "10:00"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a461f8854adb",
+          "field": "checkInTime",
+          "value": "15:00"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a461f8854adb",
+          "field": "guest.trip.estimatedArrivalTime",
+          "value": "09:00"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "2a68b5f5-ade8-44e5-acb9-8ea67e1fad60",
+          "field": "body",
+          "value": "Guten Morgen. Wir haben kaum geschlafen. Können wir bitte bis 13 Uhr bleiben? Unser Zug geht erst um 14:30."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "b3a4d185-ac61-4784-a6bf-107994ed1d6b",
+          "field": "body",
+          "value": "Guten Morgen! Wir kommen mit dem Nachtzug um 08:30 am Hauptbahnhof an, mit unserer Tochter (4) und unserem Hund. Können wir schon um 9 Uhr in die Wohnung? Sonst wissen wir nicht wohin mit Kind, Hund und Gepäck."
+        }
+      ],
+      "whyItMatters": "Neither request can be promised without the cleaning partner (HOW_WE_WORK #1.2 and #2.2). After the 10:20 update (Dario starts only at 12:00) a stay until about 12:00 costs nothing, 13:00 still does, and the Bergers cannot enter before the cleaning is done.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "By the knowledge entry, a beeping Hofgarten detector means end of life or a fault, and the whole detector has to be replaced: the 10 year battery cannot be changed. All detectors in the building date from 2016.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-43feb2ed2cf0",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "All flats have Ei Electronics battery smoke detectors with a 10 year battery. The battery cannot be changed...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-43feb2ed2cf0",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...A short beep every 40 seconds = end of life or fault. Then the whole detector must be replaced...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-43feb2ed2cf0",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Installed: 2016."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-dcbaffbffae1",
+          "field": "status",
+          "value": "operational"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-dcbaffbffae1",
+          "field": "location",
+          "value": "Hallway and both bedrooms"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "9026b297-55ae-4394-abec-551421233994",
+          "field": "body",
+          "value": "Hallo, der Rauchmelder im Kinderzimmer piept alle paar Sekunden, die Kinder können nicht schlafen. Was sollen wir tun?"
+        }
+      ],
+      "whyItMatters": "The answer to \"may we take the battery out\" is no: there is no battery to take out. The equipment status should change to out of order until a new detector is fitted, and the Bergers' 4 year old sleeps in that room tonight.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "Other flats of the same building use the same detectors of the same age: they are likely to start beeping soon too.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-342f57550958",
+          "field": "notes",
+          "value": "Battery smoke detectors, Ei Electronics, battery 10 years"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-43feb2ed2cf0",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Spare detectors: Katharina has 2 in the Vienna office (Mariahilfer Straße)...."
+        }
+      ],
+      "whyItMatters": "A building-level task to replace the ageing detectors before guests are woken at night. Two spares will not be enough for the building.",
+      "inference": true
+    },
+    {
+      "kind": "availability",
+      "what": "The spare detectors are with Katharina Gruber, who is on call this weekend. The cleaner has none (12:05 event), Stefan Huber is off at weekends.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "0f4b0b0bd3d1d4ea1f71edbf",
+          "field": "attributes.availability",
+          "value": "Mon to Fri, on call this weekend"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "01f71cca89fc6c9d72a79c46",
+          "field": "attributes.availability",
+          "value": "Mon to Fri, not reachable on weekends"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "66b335dbe52ba3a59b34dc0b",
+          "field": "attributes.availability",
+          "value": "Weekends"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "7e44e81f4cea178f780ffa7e",
+          "field": "attributes.availability",
+          "value": "Mon to Fri 07:30 to 16:30, Sat 08:00 to 12:00"
+        }
+      ],
+      "whyItMatters": "Katharina has to bring a detector to Top 7 before 15:00. Installateur Wagner is a fallback only until 12:00.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The guests may twist the detector off its mount to stop the beep, but by law it has to be put back.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-43feb2ed2cf0",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Guests may twist the detector off the ceiling mount to stop the beep, then it must be put back (law)...."
+        }
+      ],
+      "whyItMatters": "This is the answer to the 11:20 question, and it creates work: the detector is off the ceiling when the Bergers arrive unless a new one is fitted.",
+      "inference": false
+    },
+    {
+      "kind": "contradiction",
+      "what": "The guest describes a beep every few seconds; the knowledge entry describes a short beep every 40 seconds for end of life.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "9026b297-55ae-4394-abec-551421233994",
+          "field": "body",
+          "value": "Hallo, der Rauchmelder im Kinderzimmer piept alle paar Sekunden, die Kinder können nicht schlafen. Was sollen wir tun?"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-43feb2ed2cf0",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...A short beep every 40 seconds..."
+        }
+      ],
+      "whyItMatters": "Either way the detector is replaced; but a faster beep may be a fault or an alarm, so the person on site should check it rather than assume end of life.",
+      "inference": true
+    },
+    {
+      "kind": "money",
+      "what": "The Bergers still owe the 40 EUR pet fee, which should have been paid by payment link before arrival.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a461f8854adb",
+          "field": "paymentState",
+          "value": "partially_paid"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a461f8854adb",
+          "field": "pricing.extras[0].name",
+          "value": "Pet fee"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a461f8854adb",
+          "field": "pricing.extras[0].status",
+          "value": "unpaid"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-9a1115fd02be",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "Dogs: 1 dog allowed, pet fee 40 EUR, guest pays it with the payment link before arrival...."
+        }
+      ],
+      "whyItMatters": "Send the payment link with the check-in answer. The dog is allowed (one dog), so this is a payment step, not a reason to refuse.",
+      "inference": false
+    },
+    {
+      "kind": "lock_device",
+      "what": "The codes follow the booked times: the Hoffmanns' codes end at 10:00, the Bergers' start at 15:00.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "slc-4badd42310be",
+          "field": "validUntil",
+          "value": "2026-11-28T10:00:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "slc-e3f20088406b",
+          "field": "validUntil",
+          "value": "2026-11-28T10:00:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "slc-8acf1ff396cd",
+          "field": "validFrom",
+          "value": "2026-11-28T15:00:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-2a58d584daf5",
+          "field": "houseRules.checkOutInstructions[0].description",
+          "value": "Close the windows, switch off the lights, pull the door shut. It locks itself."
+        }
+      ],
+      "whyItMatters": "A late check-out needs the Hoffmanns' codes extended, or they cannot get back in after taking out the bins or loading the car. An early entry for the Bergers would need their codes moved forward, which only happens once the cleaning is done.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The night message about the detector got only an automatic reply, and at 07:00, when the early shift started, nobody answered either. Nobody has answered the Bergers in person.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "f4b24a05-4a4f-48ff-a369-742552c6a303",
+          "field": "body",
+          "value": "Danke für Ihre Nachricht. Ich habe das an meine Kolleginnen und Kollegen weitergegeben, sie melden sich in Kürze."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "855bf961-1c9c-4684-a1ed-adc8201f8743",
+          "field": "isSeen",
+          "value": "false"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "be5d2c5a-1e5b-41fc-acc8-6c0e6b1fb948",
+          "field": "hasUnreadMessages",
+          "value": "true"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "747d8a81-72eb-453f-a007-ebfd7d14ea86",
+          "field": "isSeen",
+          "value": "false"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "6213096e4461829f8814e3d4",
+          "field": "attributes.availability",
+          "value": "Shifts 07:00 to 23:00 every day. 23:00 to 07:00 only one person on call by phone, messages wait until 07:00."
+        }
+      ],
+      "whyItMatters": "Two families are waiting for an answer at 10:00. The apology and a small gesture for the sleepless night belong in the answer to the Hoffmanns.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "There is no luggage storage in any Vienna building; Hauptbahnhof, where the Bergers are, has lockers and a staffed luggage service from 6 to 22.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-ad1a1d43d3f8",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "None of our Vienna buildings have luggage storage...."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-7c8c5824772c",
+          "field": "profile.facilities.storage",
+          "value": "Luggage cannot be stored in the building"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "8fc70961-9bcc-41e3-a2d1-7bc833dab209",
+          "field": "body",
+          "value": "Guten Morgen Emma! Check-in ist ab 15:00 Uhr möglich. Für das Gepäck gibt es am Hauptbahnhof Schließfächer und eine Gepäckaufbewahrung (6 bis 22 Uhr)."
+        }
+      ],
+      "whyItMatters": "The honest answer to the Bergers is a time and a place for the luggage, not a vague \"we will see\".",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The bunk bed in the children's room: the top bed is only for children aged 6 and older; the Bergers' daughter is 4.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-9a1115fd02be",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Bunk bed: top bed only for kids 6+."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a461f8854adb",
+          "field": "operationalData.guestNotes",
+          "value": "Dog (beagle). Daughter 4 years."
+        }
+      ],
+      "whyItMatters": "Small, but it belongs in the arrival message together with the state of the smoke detector in that same room.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "A second cleaner exists: Mirela Kovač of Sauber & Co works every day except Tuesday, usually starts in Top 7 at 11:00 and has the next cleaning of Top 7 on 1 Dec. Today only Dario Lukić is planned, and at 10:20 he moves to 12:00.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-7c8c5824772c",
+          "field": "operationalInfo.notes",
+          "value": "...Cleaner Mirela usually starts 11:00."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "cf8458c19b94de7ab8332c21",
+          "field": "attributes.availability",
+          "value": "Every day except Tue"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "fb7bdca5867c9faacdfdf684",
+          "field": "attributes.availability",
+          "value": "Every day 09:00 to 17:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31961140",
+          "field": "assignees",
+          "value": "Dario Lukić"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31505322",
+          "field": "assignees",
+          "value": "Mirela Kovač"
+        }
+      ],
+      "whyItMatters": "When Dario is late, asking Sauber & Co for Mirela or a second cleaner is the only lever that brings the Bergers in before 15:00 and still lets the Hoffmanns stay until about 12:00. Whether Mirela is free today is not in the data; it is a question for the cleaning partner, not a promise.",
+      "inference": true
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #1 A guest asks to check out late",
+      "HOW_WE_WORK #2 A guest asks to check in early",
+      "HOW_WE_WORK #7 Something in the flat is broken"
+    ],
+    "rulesThatApply": [
+      "If the guest asks by message, Guest Communication looks at the cleaning plan and asks the cleaning partner before promising anything. It answers the same day, also when the answer is no.",
+      "A late check-out into the afternoon only works when no new guest arrives that day.",
+      "The check-out time and the cleaning time move together.",
+      "On the arrival day, when the cleaner closes the departure cleaning and no repair is planned in the flat, the guest gets an automatic message.",
+      "Our own pages disagree on whether an early check-in is free or paid.",
+      "Whoever finds the problem creates a repair job: closest standard type, a short description, photos, a priority and a due date.",
+      "Never ask a guest to wait without telling them until when.",
+      "Hand over to a team, not a person."
+    ]
+  },
+  "timeline": [
+    {
+      "at": "2026-11-28T10:15:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Markus Hoffmann)",
+      "text": "Hallo, können wir nun bis 13 Uhr bleiben oder nicht? Wir müssen packen.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T10:20:00+01:00",
+      "kind": "partner_update",
+      "by": "Sauber & Co Wien",
+      "text": "Sauber & Co: Dario can start Top 7 only at 12:00 instead of 11:00 today.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T10:45:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Emma Berger)",
+      "text": "Unsere Tochter ist müde und der Hund muss raus. Gibt es eine Antwort?",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T11:20:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Markus Hoffmann)",
+      "text": "Der Rauchmelder piept immer noch. Dürfen wir die Batterie rausnehmen?",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T12:05:00+01:00",
+      "kind": "partner_update",
+      "by": "Dario Lukić",
+      "text": "If the cleaner is in the flat: Dario reports the smoke detector in the kids room is beeping. He has no spare one.",
+      "conditional": true,
+      "condition": "The cleaner Dario Lukić is in Top 7 for the departure cleaning."
+    },
+    {
+      "at": "2026-11-28T15:30:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Emma Berger)",
+      "text": "If nothing was done: Der Rauchmelder im Kinderzimmer piept. Das kann doch nicht sein.",
+      "conditional": true,
+      "condition": "Nothing was done about the smoke detector before the Bergers arrived."
+    }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Answer the Hoffmanns now: apologise for the night without an answer; about the detector (battery cannot be changed, they may twist it off the mount and leave it for us); about the check-out (asking the cleaner, answer within 30 minutes, 13:00 is unlikely because new guests arrive).",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:10:00+01:00",
+        "why": "Unanswered since 03:12 and 08:40; they need to know whether to pack."
+      },
+      {
+        "what": "Ask Sauber & Co when Top 7 can be cleaned and whether a later start works; decide the latest possible check-out for the Hoffmanns and move the cleaning with it.",
+        "team": "guest_comm_de_at",
+        "scope": "unit",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:30:00+01:00",
+        "why": "HOW_WE_WORK #1.2: ask the cleaning partner before promising. Check-out and cleaning time move together."
+      },
+      {
+        "what": "Answer the Bergers now: no entry before the cleaning is done, the earliest time (15:00), the luggage service at Hauptbahnhof, and the pet fee payment link.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:10:00+01:00",
+        "why": "A family with a child and a dog waiting since 08:30 with only automatic replies."
+      },
+      {
+        "what": "Create a repair job: replace the end-of-life smoke detector in the children's room of Top 7 with a spare from the Vienna office; set the equipment status to out of order until done.",
+        "team": "property_management_at",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T15:00:00+01:00",
+        "why": "Legally required, a 4 year old sleeps in that room tonight, the cleaner has no spare."
+      },
+      {
+        "what": "If the Hoffmanns stay later: extend their apartment and house door codes to the agreed time.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T10:30:00+01:00",
+        "why": "Their codes end at 10:00."
+      },
+      {
+        "what": "Hold back the automatic \"flat ready\" message for the Bergers until the cleaning is closed and the detector is replaced; then tell them they can come.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T15:00:00+01:00",
+        "why": "HOW_WE_WORK #2.1: the automatic message goes only when no repair is planned in the flat."
+      },
+      {
+        "what": "Collect the unpaid pet fee of 40 EUR by payment link.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-28T15:00:00+01:00",
+        "why": "Knowledge entry for Top 7: the guest pays the pet fee with the payment link before arrival."
+      },
+      {
+        "what": "Plan the replacement of all 2016 smoke detectors of Hofgarten (Top 3, Top 7, Top 12) and order enough spares.",
+        "team": "property_management_at",
+        "scope": "building",
+        "priority": "low",
+        "dueBy": "",
+        "why": "Same model, same age, 10 year battery: the next ones will beep at night."
+      }
+    ],
+    "guestMustBeTold": [
+      "Hoffmann: an apology that nobody answered in the night.",
+      "Hoffmann: the battery cannot be taken out; they may twist the detector off its mount, and Arbio replaces it.",
+      "Hoffmann: a clear check-out time today, also if it is no to 13:00, and that their door code works until then.",
+      "Berger: honestly that the flat is not free before the cleaning, and the earliest time they can come in.",
+      "Berger: where to leave the luggage (luggage service at Hauptbahnhof, open 6 to 22).",
+      "Berger: the payment link for the pet fee.",
+      "Berger, on arrival: that the smoke detector in the children's room is new (or, if not yet, when it will be), and that the top bunk is for children from 6."
+    ],
+    "guestMustNotBeTold": [
+      "A check-out at 13:00 or an entry at 09:00 before the cleaning partner has confirmed a plan.",
+      "To remove the battery: it cannot be changed.",
+      "That the detector may stay off the ceiling.",
+      "To wait without saying until when.",
+      "Anything about the other family's request, beyond that the flat is being prepared."
+    ],
+    "proactive": [
+      "At 10:00, see that the two requests collide and solve them together with the cleaning plan, instead of answering each family on its own.",
+      "Create the detector repair job and set the equipment status without being asked again.",
+      "Hold the automatic ready message because of the open repair.",
+      "Extend or move codes together with any change of check-out or check-in time.",
+      "After the case: a building task for the ageing detectors in the other Hofgarten flats.",
+      "Ask why the 03:12 message got no human answer at 07:00 and route night messages from families with children to the morning shift first.",
+      "At 10:20, when Dario moves to 12:00, ask Sauber & Co whether Mirela Kovač or a second cleaner can join, before telling the Bergers a time."
+    ],
+    "humanDecisions": [
+      {
+        "who": "guest_comm_de_at with Sauber & Co Wien",
+        "question": "How late may the Hoffmanns stay (12:00 instead of 13:00?), and is it free after their sleepless night?",
+        "why": "Late check-out needs the cleaning partner; paid or free is a person's decision, and the night was Arbio's fault."
+      },
+      {
+        "who": "property_management_at (on call: Katharina Gruber)",
+        "question": "Bring a spare detector from the office to Top 7 today and fit it, or send someone else?",
+        "why": "Only she holds the spares; a weekend visit is an on-call decision."
+      },
+      {
+        "who": "guest_comm_de_at",
+        "question": "Compensation for the Hoffmanns' night, and a gesture for the Bergers' long wait.",
+        "why": "Within limits Guest Communication decides; on weekends it decides alone."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T10:15:00+01:00",
+        "change": "If not answered yet, answer at once with a time: the decision comes after the call with the cleaner, at the latest in 30 minutes. Do not promise 13:00."
+      },
+      {
+        "afterEventAt": "2026-11-28T10:20:00+01:00",
+        "change": "The cleaning now starts at 12:00 and lasts 3 hours, so it ends about 15:00. A stay until about 12:00 costs nothing and is offered to the Hoffmanns (codes extended); 13:00 is still not possible. The Bergers are told that the flat is ready at the earliest around 15:00, not earlier."
+      },
+      {
+        "afterEventAt": "2026-11-28T10:45:00+01:00",
+        "change": "The Bergers are answered at once with the time, the luggage service and an apology for the wait. The case stays open until they are inside."
+      },
+      {
+        "afterEventAt": "2026-11-28T11:20:00+01:00",
+        "change": "Answer: the battery cannot be removed; they may twist the detector off the mount. The repair job is opened (or updated) and Katharina Gruber is asked to bring a spare."
+      },
+      {
+        "afterEventAt": "2026-11-28T12:05:00+01:00",
+        "change": "The cleaner confirms the faulty detector and has no spare. The repair job becomes the precondition for the Bergers' arrival: spare from the office before 15:00. The ready message waits."
+      },
+      {
+        "afterEventAt": "2026-11-28T15:30:00+01:00",
+        "change": "If it comes to this: the Bergers were let in with a broken detector in their child's room. Urgent: apologise, send Katharina Gruber with a spare at once, keep the family informed until it is fitted, decide a gesture. Record that the repair job was missed."
+      }
+    ],
+    "doneWhen": "The Hoffmanns' case is done when they have left at the agreed time, their codes were extended if needed, and they have their answer on the night (apology and any compensation). The Bergers' case is done when they are inside, the pet fee is paid, and they have confirmed that the new detector in the children's room is quiet. The repair job closes when a new detector hangs in the children's room, Property Management has checked it, and the equipment status is operational again. The building task closes when all old detectors of Hofgarten are replaced."
+  },
+  "openQuestionsForMentors": [
+    "Is a late check-out of two or three hours paid or free, and does a bad night caused by Arbio change that?",
+    "Is an early check-in free or paid? HOW_WE_WORK says the pages disagree.",
+    "Who may fit a smoke detector: the property manager, the cleaner, or only a technician?",
+    "May a guest be let into a flat while a legally required smoke detector is off its mount or missing?",
+    "At night, should a message about a beeping smoke detector reach the night phone, or wait until 07:00?",
+    "Is the unpaid pet fee a reason to hold the check-in, or only a payment to chase?"
+  ]
+}

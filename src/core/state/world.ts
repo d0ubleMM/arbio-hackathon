@@ -10,7 +10,7 @@ export type Handler<T extends EventType> = (world: WorldState, payload: PayloadO
 export type Handlers = { [T in EventType]: Handler<T> }
 
 export function emptyWorld(): WorldState {
-  return { seq: 0, cases: {}, tickets: {}, questions: {}, knowledge: {}, ruleProposals: {}, effects: {}, approvedRules: [] }
+  return { seq: 0, cases: {}, tickets: {}, questions: {}, knowledge: {}, ruleProposals: {}, effects: {}, approvedRules: [], issues: {}, devices: {} }
 }
 
 /** Changes one case. An unknown case, or a change that returns the case itself, leaves the world as it is. */

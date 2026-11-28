@@ -30,6 +30,8 @@ export interface C2paOptions extends AdapterDeps {
   loadLibrary?: () => Promise<unknown>
   /** Default 10000. */
   readTimeoutMs?: number
+  /** Larger files are not handed to the native parser. Default 64 MiB. */
+  maxBytes?: number
 }
 
 export type AuthenticityResult = Awaited<ReturnType<MediaAuthenticity['check']>>
@@ -42,6 +44,7 @@ type LoadedReader = { read: ReadStore } | { problem: 'c2pa_library_missing' | 'c
 // Typed as string on purpose: a variable specifier keeps the type checker and bundlers from needing the package.
 const C2PA_PACKAGE: string = '@contentauth/c2pa-node'
 const DEFAULT_READ_TIMEOUT_MS = 10_000
+const DEFAULT_MAX_BYTES = 64 * 1024 * 1024
 
 /** Formats the C2PA reader supports, among those a guest or craftsman can send. */
 const SUPPORTED_MIME = new Set([
@@ -98,13 +101,38 @@ function readerOf(library: unknown): ReadStore | undefined {
     if (handle === null || handle === undefined) return null
     const json = member(handle, 'json')
     if (!isCallable(json)) throw new TypeError('C2PA reader without json()')
-    return json.call(handle)
+    const store = await json.call(handle)
+    // Some versions hand back the store as a JSON string rather than as an object.
+    return typeof store === 'string' ? parseStoreText(store) : store
+  }
+}
+
+const MAX_STORE_CHARS = 5_000_000
+
+function parseStoreText(text: string): unknown {
+  if (text.length > MAX_STORE_CHARS) throw new RangeError('C2PA manifest store too large')
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new SyntaxError('C2PA manifest store is not JSON')
   }
 }
 
 function normalizeMime(mime: unknown): string {
   const bare = typeof mime === 'string' ? (mime.split(';')[0] ?? '').trim().toLowerCase() : ''
   return MIME_ALIASES[bare] ?? bare
+}
+
+/**
+ * Depending on the version, the reader resolves to null for a file without Content Credentials or rejects
+ * with an error named after the Rust error (ManifestNotFound, JumbfNotFound). Both mean "nothing found".
+ * Only the error's name and the first characters of its message are inspected, never logged.
+ */
+const NOT_FOUND = /\b(?:C2pa\()?(?:ManifestNotFound|JumbfNotFound|ProvenanceMissing)\b/
+
+function isNoManifestError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return NOT_FOUND.test(error.name) || NOT_FOUND.test(error.message.slice(0, 200))
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -137,6 +165,7 @@ function resultOf(store: unknown): AuthenticityResult {
 
 export function createC2paAuthenticity(deps: C2paOptions): MediaAuthenticity {
   const readTimeoutMs = Math.max(1, deps.readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS)
+  const maxBytes = Math.max(1, deps.maxBytes ?? DEFAULT_MAX_BYTES)
   let loading: Promise<LoadedReader> | undefined
 
   async function load(): Promise<LoadedReader> {
@@ -157,6 +186,7 @@ export function createC2paAuthenticity(deps: C2paOptions): MediaAuthenticity {
     /** Never throws: whatever goes wrong becomes "unavailable" with a closed-vocabulary detail. */
     async check(input) {
       if (!(input.bytes instanceof Uint8Array) || input.bytes.byteLength === 0) return unavailable('empty_file')
+      if (input.bytes.byteLength > maxBytes) return unavailable('file_too_large')
       loading ??= load()
       const loaded = await loading
       if ('problem' in loaded) return unavailable(loaded.problem)
@@ -165,6 +195,7 @@ export function createC2paAuthenticity(deps: C2paOptions): MediaAuthenticity {
       try {
         return resultOf(await withTimeout(loaded.read(input.bytes, mime), readTimeoutMs))
       } catch (error) {
+        if (isNoManifestError(error)) return resultOf(null)
         const timedOut = error instanceof Error && error.message === 'c2pa_timeout'
         // Only the kind of error is logged: a message from a parser can quote the content of the file.
         deps.logger.warn('media authenticity: reading failed', { reason: timedOut ? 'timeout' : 'read_failed', cause: error instanceof Error ? error.name : typeof error })

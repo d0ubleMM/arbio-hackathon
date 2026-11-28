@@ -10,10 +10,18 @@
  */
 export const GRADIUM_BASE_URL = 'https://api.gradium.ai/api'
 
-/** POST = one finished file, WebSocket = live audio (https://docs.gradium.ai/api-reference/endpoint/stt-post). */
+/**
+ * POST = one finished file, WebSocket = live audio (https://docs.gradium.ai/api-reference/endpoint/stt-post).
+ * This is the documented path and the default for both. Gradium's own tested scripts (gradium-ai/skills,
+ * gradium-api/SKILL.md, August 2026) post files to SPEECH_TO_TEXT_PATH_SKILLS instead; the file path is
+ * configurable (options.speechToTextPath) so that switching needs no code change. The socket always uses
+ * the documented path.
+ */
 export const SPEECH_TO_TEXT_PATH = '/speech/asr'
-/** POST = one finished text (https://docs.gradium.ai/api-reference/endpoint/tts-post). */
+export const SPEECH_TO_TEXT_PATH_SKILLS = '/post/speech/asr'
+/** POST = one finished text (https://docs.gradium.ai/api-reference/endpoint/tts-post). Same ambiguity as above. */
 export const TEXT_TO_SPEECH_PATH = '/speech/tts'
+export const TEXT_TO_SPEECH_PATH_SKILLS = '/post/speech/tts'
 
 /** The only header the key is ever placed in (https://docs.gradium.ai/api-reference/introduction#authentication). */
 export const API_KEY_HEADER = 'x-api-key'
@@ -70,6 +78,21 @@ export const PCM_SAMPLE_RATES = [8000, 16000, 22050, 24000, 44100, 48000] as con
 export const STREAM_FALLBACK_RATE = 24000
 /** The server works in 80 ms steps and recommends chunks of that length. */
 export const STREAM_FRAME_MS = 80
+
+/**
+ * Values of delay_in_frames that Gradium's pages list (https://docs.gradium.ai/guides/transcription-settings);
+ * the range 7 to 56 is documented, but only these discrete values are named. More delay = more context =
+ * better accuracy, at the cost of latency. The REST default is much larger than the documented 10
+ * (gradium-ai/skills, gradium-speech-to-text/SKILL.md), so it is always sent explicitly.
+ */
+export const DELAY_IN_FRAMES_VALUES = [7, 8, 10, 12, 14, 16, 20, 24, 32, 36, 48] as const
+/** 16 to 24 recommended for accuracy on recorded speech (research note R3a). */
+export const DEFAULT_DELAY_IN_FRAMES = 16
+/**
+ * Timestamps run ahead of the audio by about delay_in_frames x 80 ms (same SKILL.md: the same file at delay
+ * 10 and 40 shifted by 2.4 s). Every start/stop time is corrected by delay x FRAME_SECONDS.
+ */
+export const FRAME_SECONDS = 0.08
 
 /**
  * Rate of synthesised audio. The model generates 48 kHz; 24 kHz halves what a phone has to download and

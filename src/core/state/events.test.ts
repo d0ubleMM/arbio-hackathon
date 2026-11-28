@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { EventType, IsoTime, WorldState } from '@core/contracts'
+import { asId } from '@core/contracts'
+import type { EventType, IsoTime, MessageId, WorldState } from '@core/contracts'
 import { reduce } from './apply'
 import {
   ALLOW,
@@ -14,9 +15,12 @@ import {
   E1,
   E2,
   EVENT_TYPES,
+  ISSUE1,
+  ISSUE2,
   K1,
   K2,
   LATER_WINDOW,
+  LOCK1,
   M1,
   M2,
   M3,
@@ -25,6 +29,7 @@ import {
   Q2,
   R1,
   R2,
+  RES1,
   RES2,
   S1,
   SAMPLES,
@@ -34,6 +39,7 @@ import {
   U1,
   UNIT_KNOWLEDGE,
   WINDOW,
+  X1,
   baseWorld,
   brief,
   envelope,
@@ -44,7 +50,7 @@ import {
 import { stateApi } from './index'
 
 /**
- * Every event type is applied once to baseWorld() (seq 14, C1 waiting for the back office, C2 open) and its
+ * Every event type is applied once to baseWorld() (seq 15, C1 waiting for the back office, C2 open) and its
  * field rules are checked. CHECKS is keyed by EventType, so a new event type does not compile until it has
  * a check.
  */
@@ -56,7 +62,7 @@ interface Ctx {
   at: IsoTime
 }
 
-const SEQ = 15
+const SEQ = 16
 
 const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
   'case.opened': ({ next, at }) => {
@@ -66,6 +72,7 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
       unitId: U1,
       buildingId: B1,
       channel: 'voice',
+      source: 'guest',
       language: 'en',
       status: 'open',
       owner: { kind: 'agent' },
@@ -77,6 +84,8 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
       tone: 'calm',
       wantsHuman: false,
       transcript: [],
+      notes: [],
+      issueKeys: [],
       media: [],
       selfHelp: [],
       ticketIds: [],
@@ -476,6 +485,8 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
       ticketId: T1,
       kind: 'approval',
       subject: { kind: 'contractor_cost', ticketId: T2 },
+      team: 'guest_comms',
+      urgency: 'next_shift',
       text: sample.text,
       why: sample.why,
       proposal: { answer: 'approve', basis: 'below the usual price for this work' },
@@ -640,12 +651,113 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
   'security.flagged': ({ before, next }) => {
     expect(next).toStrictEqual({ ...before, seq: SEQ, cases: { ...before.cases, [C1]: { ...before.cases[C1], lastSeq: SEQ } } })
   },
+
+  'case.history_imported': ({ before, next }) => {
+    const c = next.cases[C1]
+    const historical = c.transcript.slice(0, 3)
+    expect(historical).toStrictEqual([
+      { id: asId<MessageId>(`${C1}:h0`), from: 'guest', text: 'Der Hahn tropft seit gestern.', at: time(-120), historical: true, mediaIds: [] },
+      {
+        id: asId<MessageId>(`${C1}:h1`),
+        from: 'automation',
+        text: 'Danke für Ihre Nachricht, wir melden uns.',
+        at: time(-90),
+        sentBy: 'Auto-reply',
+        historical: true,
+        mediaIds: [],
+      },
+      { id: asId<MessageId>(`${C1}:h2`), from: 'staff', text: 'Wir schicken jemanden vorbei.', at: time(-60), sentBy: 'Lena', historical: true, mediaIds: [] },
+    ])
+    // History goes in front of what the system recorded itself.
+    expect(c.transcript.slice(3)).toStrictEqual(before.cases[C1].transcript)
+    expect(c.guestContactCount).toBe(before.cases[C1].guestContactCount)
+    expect(c.status).toBe(before.cases[C1].status)
+    expect(c.lastGuestActivityAt).toBe(before.cases[C1].lastGuestActivityAt)
+  },
+
+  'issue.detected': ({ before, next, at }) => {
+    expect(next.issues[ISSUE2]).toStrictEqual({
+      issueKey: ISSUE2,
+      kind: 'equipment_out_of_order',
+      category: 'appliance',
+      unitId: U1,
+      buildingId: B1,
+      reservationIds: [RES2],
+      priority: 'normal',
+      summary: 'Washing machine marked out of order; the next guests were told there is one.',
+      evidence: ['job:31917320'],
+      status: 'open',
+      caseIds: [],
+      detectedAt: at,
+    })
+    expect(next.issues[ISSUE1]).toBe(before.issues[ISSUE1])
+    expect(next.cases).toStrictEqual(before.cases)
+  },
+
+  'issue.resolved': ({ before, next, at }) => {
+    expect(next.issues[ISSUE1]).toStrictEqual({ ...before.issues[ISSUE1], status: 'resolved', resolvedAt: at })
+    expect(next.cases[C2].status).toBe(before.cases[C2].status)
+    expect(next.cases[C2].notes).toStrictEqual(before.cases[C2].notes)
+  },
+
+  'external.message_received': ({ before, next, at }) => {
+    const note = {
+      at,
+      kind: 'external',
+      text: 'email: Wasser abgestellt: Am Montag wird das Wasser von 8 bis 12 Uhr abgestellt.',
+      partyName: 'Hausverwaltung Kranz',
+      partyRole: 'building_management',
+      refId: X1,
+    }
+    // Related to the building only: every open case in it.
+    expect(next.cases[C1].notes).toStrictEqual([...before.cases[C1].notes, note])
+    expect(next.cases[C2].notes).toStrictEqual([...before.cases[C2].notes, note])
+    expect(next.cases[C1].status).toBe(before.cases[C1].status)
+  },
+
+  'external.message_interpreted': ({ before, next }) => {
+    // No case carries the note of this message in the base world, so nothing changes.
+    expect(next.cases).toStrictEqual(before.cases)
+  },
+
+  'device.event_received': ({ before, next, at }) => {
+    expect(next.devices[LOCK1]).toStrictEqual({ deviceId: LOCK1, lastKind: 'battery_low', batteryLevel: 9, lastEventAt: at })
+    expect(next.cases[C2].notes.at(-1)).toStrictEqual({ at, kind: 'device', text: `Lock ${LOCK1} battery_low (battery 9%): Battery low`, refId: LOCK1 })
+    expect(next.cases[C1].notes).toStrictEqual(before.cases[C1].notes)
+  },
+
+  'reservation.upserted': ({ before, next, at }) => {
+    expect(next.cases[C1].notes).toStrictEqual([
+      { at, kind: 'stay', text: `Booking ${RES2} (airbnb) upcoming: ${time(24 * 60)} to ${time(4 * 24 * 60)}, 2 guest(s)`, refId: RES2 },
+    ])
+    // Another unit.
+    expect(next.cases[C2].notes).toStrictEqual(before.cases[C2].notes)
+  },
+
+  'stay.changed': ({ before, next, at }) => {
+    const note = { at, kind: 'stay', text: `Stay check_out_moved, check-out ${time(3 * 24 * 60)}`, refId: RES1 }
+    expect(next.cases[C1].notes).toStrictEqual([note])
+    expect(next.cases[C2].notes).toStrictEqual([...before.cases[C2].notes, note])
+  },
+
+  'job.updated': ({ before, next, at }) => {
+    const note = {
+      at,
+      kind: 'job',
+      text: `housekeeping job "Departure cleaning" rescheduled (scheduled ${time(2 * 24 * 60)}): late check-out`,
+      partyName: 'CleanCrew Berlin',
+      refId: 'job_31917320',
+    }
+    // The job names reservation RES1, which both cases belong to.
+    expect(next.cases[C1].notes).toStrictEqual([note])
+    expect(next.cases[C2].notes).toStrictEqual([...before.cases[C2].notes, note])
+  },
 }
 
 describe('the base world of these tests', () => {
   it('is what the checks below assume', () => {
     const world = baseWorld()
-    expect(world.seq).toBe(14)
+    expect(world.seq).toBe(15)
     expect(world.cases[C1].status).toBe('waiting_staff')
     expect(world.cases[C1].lastSeq).toBe(11)
     expect(world.cases[C2].status).toBe('open')
@@ -653,10 +765,13 @@ describe('the base world of these tests', () => {
     expect(world.questions[Q1].status).toBe('open')
     expect(world.cases[C1].compensation).toStrictEqual([{ ruleId: COMP, kind: 'refund', requested: eur(2000), status: 'proposed', at: time(8) }])
     expect(ALLOW.outcome).toBe('allow')
+    expect(world.issues[ISSUE1].caseIds).toStrictEqual([C2])
+    expect(world.cases[C2].issueKeys).toStrictEqual([ISSUE1])
+    expect(world.cases[C2].notes).toHaveLength(1)
   })
 
-  it('has a sample for each of the 65 event types', () => {
-    expect(EVENT_TYPES).toHaveLength(65)
+  it('has a sample for each of the 74 event types', () => {
+    expect(EVENT_TYPES).toHaveLength(74)
     for (const type of EVENT_TYPES) expect(SAMPLES[type].type).toBe(type)
   })
 })

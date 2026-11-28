@@ -1,0 +1,579 @@
+{
+  "id": "S07",
+  "title": "Can I stay one more week?",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": [
+      "unt-a3bd2dc97b50",
+      "unt-7c8c5824772c",
+      "unt-f7264edf7620",
+      "unt-cab3955b7c25"
+    ],
+    "reservationResourceIds": [
+      "rsv-42e3c5922f83",
+      "rsv-0a334b7e3d49",
+      "rsv-a461f8854adb",
+      "rsv-17747da98c60",
+      "rsv-7cb7747f20b4",
+      "rsv-6410cb9306b8"
+    ],
+    "buildingResourceId": "bld-9582c4544209",
+    "propertyResourceId": "prp-2a58d584daf5",
+    "city": "Vienna"
+  },
+  "people": {
+    "guest": {
+      "name": "Arjun Mehta",
+      "language": "en",
+      "party": "1 adult, business trip; invoice to his company Fennwick & Doyle Consulting Ltd"
+    },
+    "teams": [
+      "guest_comm_de_at",
+      "central_ops",
+      "finops",
+      "property_management_at"
+    ],
+    "externals": [
+      "Fennwick & Doyle Consulting Ltd (invoice recipient)",
+      "Sauber & Co Wien (cleaning partner)",
+      "Sabine Reiter (owner of the Hofgarten flats)"
+    ]
+  },
+  "stateAt10": [
+    "Arjun Mehta stays in Hofgarten Classic 3 (Top 3, 1st floor, max 2) from 23 Nov to Monday 30 Nov, check-out 10:00. Direct booking, business trip, 7 nights at 129 EUR, 1001.90 EUR total.",
+    "Payment state pending, 0 EUR paid; invoice to \"Fennwick & Doyle Consulting Ltd (invoice)\". On 23 Nov Aylin Demir confirmed that the invoice goes to Fennwick & Doyle after the stay.",
+    "08:05 Arjun asked to stay one more week, until Monday 7 December, ideally in the same flat (\"I have my whole setup here\"), invoice again to Fennwick & Doyle. Only the automatic reply answered; the message is unseen.",
+    "Top 3 is free on the nights of 30 Nov and 1 Dec, then booked by Laura Bianchi from 2 to 6 Dec (2 adults and an infant, Booking.com, arriving 22:30; S14), then free on 6 Dec; the next booking starts on 9 Dec.",
+    "Other Vienna flats for those nights: Family 7 free from 1 Dec (after the Bergers) to 6 Dec (Steiner arrives); Penthouse (min 3 nights) free from 29 Nov to 5 Dec (Visser arrives); Stadtbahn Studio free only on 3 Dec and from 6 Dec.",
+    "No single flat is free for all seven nights from 30 Nov to 7 Dec.",
+    "Unit note of Top 3: business travellers often extend; stays over 30 nights need a contract addendum. The extension would make 14 nights.",
+    "The departure cleaning of Top 3 is planned for 30 Nov 11:00 (Mirela Kovač). Arjun's codes for the house door and Top 3 end on 30 Nov at 10:00.",
+    "None of the Vienna flats lists a desk in its equipment. Top 3 lists a smoke detector, a washing machine and an iron.",
+    "Central Ops works Monday to Saturday 08:00 to 20:00; FinOps (invoices) Monday to Friday 09:00 to 17:00; Property Management Vienna: Katharina Gruber on call this weekend."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "next_arrival",
+      "what": "Top 3 is booked in the middle of the requested week by Laura Bianchi (2 to 6 Dec), the guest of S14.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-0a334b7e3d49",
+          "field": "arrivalDate",
+          "value": "2026-12-02"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-0a334b7e3d49",
+          "field": "departureDate",
+          "value": "2026-12-06"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-0a334b7e3d49",
+          "field": "guest.fullName",
+          "value": "Laura Bianchi"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-0a334b7e3d49",
+          "field": "channelName",
+          "value": "bookingcom"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-9328f94549cd",
+          "field": "arrivalDate",
+          "value": "2026-12-09"
+        }
+      ],
+      "whyItMatters": "The same flat for the whole week is not possible as the calendar stands. Arjun can stay in Top 3 for 30 Nov and 1 Dec and again from 6 Dec, not in between.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "Family 7 is free exactly on the nights of the Bianchi booking (2 to 6 Dec fits between the Bergers leaving on 1 Dec and the Steiners arriving on 6 Dec), and it has a baby cot, which Top 3 does not have and which Laura Bianchi asked for in S14.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a461f8854adb",
+          "field": "departureDate",
+          "value": "2026-12-01"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-17747da98c60",
+          "field": "arrivalDate",
+          "value": "2026-12-06"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-3f4a62c3a35c",
+          "field": "name",
+          "value": "Baby cot"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-3f4a62c3a35c",
+          "field": "location",
+          "value": "Storage room in the hallway"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-a3bd2dc97b50",
+          "field": "equipmentAndAmenities[*].name",
+          "value": "Smoke detector, Washing machine, Iron and ironing board"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-0a334b7e3d49",
+          "field": "guest.composition.infants",
+          "value": "1"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-7c8c5824772c",
+          "field": "maxOccupancy",
+          "value": "4"
+        }
+      ],
+      "whyItMatters": "Two ways to give Arjun his week: he moves twice (Top 3, then Family 7 from 2 to 6 Dec, then back to Top 3), or the Bianchi family is offered Family 7 as an upgrade with a cot and Arjun keeps Top 3. The second moves a guest who did not ask, so it needs her agreement and a person's decision.",
+      "inference": true
+    },
+    {
+      "kind": "availability",
+      "what": "At 10:00 the Penthouse is free from 29 Nov, but at 14:20 it gets an Airbnb booking for 29 Nov to 2 Dec. It needs at least 3 nights and is flagged as a party risk.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7cb7747f20b4",
+          "field": "departureDate",
+          "value": "2026-11-29"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-6410cb9306b8",
+          "field": "arrivalDate",
+          "value": "2026-12-05"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f7264edf7620",
+          "field": "minNights",
+          "value": "3"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f7264edf7620",
+          "field": "operationalInfo.notes",
+          "value": "Party risk!!..."
+        }
+      ],
+      "whyItMatters": "Free nights can disappear during the day. An option that is not held is not an option; HOW_WE_WORK #10.4 says to hold the replacement before telling the guest.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "Stadtbahn Studio is no real alternative: free only on the night of 3 Dec and from 6 Dec, partly owner managed, and this morning its guest reported bed bugs (S11).",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-640448e63676",
+          "field": "departureDate",
+          "value": "2026-12-03"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-410313382ee9",
+          "field": "arrivalDate",
+          "value": "2026-12-04"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-cab3955b7c25",
+          "field": "operationalInfo.notes",
+          "value": "Owner managed partly...."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "23cdd2d0-9701-4bca-a26a-c387b2d218ac",
+          "field": "body",
+          "value": "...I saw small brown bugs at the seam of the mattress. I think these are bed bugs...."
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S11",
+          "field": "refs.unitResourceIds",
+          "value": "unt-cab3955b7c25"
+        }
+      ],
+      "whyItMatters": "Rules it out early so that no one offers it: a flat with a suspected bed bug infestation needs pest control (two visits 14 days apart) before anyone moves in.",
+      "inference": false
+    },
+    {
+      "kind": "open_job",
+      "what": "The departure cleaning on 30 Nov at 11:00 and the end of the door codes on 30 Nov at 10:00 follow the current booking.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31186268",
+          "field": "scheduledDate",
+          "value": "2026-11-30"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31186268",
+          "field": "scheduledTime",
+          "value": "11:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31186268",
+          "field": "assignees[0]",
+          "value": "Mirela Kovač"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "slc-0e902e283031",
+          "field": "validUntil",
+          "value": "2026-11-30T10:00:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "slc-5fede6b24b51",
+          "field": "validUntil",
+          "value": "2026-11-30T10:00:00+01:00"
+        }
+      ],
+      "whyItMatters": "HOW_WE_WORK #3: when the extension is booked by hand, the old departure cleaning stays in the plan and a cleaner turns up in the middle of the stay. The codes would lock him out on Monday morning.",
+      "inference": false
+    },
+    {
+      "kind": "money",
+      "what": "Nothing is paid yet; the booking is on invoice to the company, and an earlier promise says the invoice goes to Fennwick & Doyle after the stay.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-42e3c5922f83",
+          "field": "channelName",
+          "value": "direct"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-42e3c5922f83",
+          "field": "paymentState",
+          "value": "pending"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-42e3c5922f83",
+          "field": "totalPaid",
+          "value": "0"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-42e3c5922f83",
+          "field": "operationalData.invoiceTo",
+          "value": "Fennwick & Doyle Consulting Ltd (invoice)"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-42e3c5922f83",
+          "field": "pricing.nightlyRate",
+          "value": "129"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "a06aaceb-4883-4cdf-aa43-e31fcc4d3e7f",
+          "field": "body",
+          "value": "Hi Arjun, of course, the invoice will go to Fennwick & Doyle after your stay."
+        }
+      ],
+      "whyItMatters": "The company has to approve the cost by Monday, so Arjun needs a written price today. The open invoice promise must cover both weeks; FinOps works only on weekdays.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "Top 3 is known for extensions by business travellers; the contract addendum only applies above 30 nights.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-a3bd2dc97b50",
+          "field": "operationalInfo.notes",
+          "value": "Business travellers often extend. Long stays over 30 nights need a contract addendum (Austrian rental law), ask Katharina."
+        }
+      ],
+      "whyItMatters": "14 nights in total need no addendum. The note does not say who may offer a rate for an extension.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "No Vienna flat lists a desk, and nothing in the data says how good the internet is in each flat.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-a3bd2dc97b50",
+          "field": "equipmentAndAmenities[*].name",
+          "value": "Smoke detector, Washing machine, Iron and ironing board"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-7c8c5824772c",
+          "field": "equipmentAndAmenities[*].name",
+          "value": "Smoke detector, Baby cot, Dog bowl and blanket, Washing machine"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f7264edf7620",
+          "field": "equipmentAndAmenities[*].name",
+          "value": "Smoke detector, Air conditioning, Bluetooth speaker, Roof terrace furniture"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-a3bd2dc97b50",
+          "field": "profile.wifiDetails.routerLocation",
+          "value": "Living room, on the bookshelf"
+        }
+      ],
+      "whyItMatters": "The 16:00 question (\"a proper desk and a stable internet connection\") cannot be answered from the data. The agent must ask Property Management instead of guessing.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "Who can act on a Saturday: Central Ops (calendar, relocations) until 20:00, Guest Communication; FinOps only from Monday 09:00.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "d615bfffe2e77d0a4438ee2d",
+          "field": "attributes.availability",
+          "value": "Mon to Sat 08:00 to 20:00."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "b21db76907404416e650f22c",
+          "field": "attributes.availability",
+          "value": "Mon to Fri 09:00 to 17:00."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "0f4b0b0bd3d1d4ea1f71edbf",
+          "field": "attributes.availability",
+          "value": "Mon to Fri, on call this weekend"
+        }
+      ],
+      "whyItMatters": "Availability, holds and the price can be settled today; the invoice question waits for Monday morning, which still meets the company's Monday deadline only if it is first thing.",
+      "inference": false
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Laura Bianchi's automatic check-in message for Top 3 is due on Monday 30 Nov at 10:00, two days before her arrival, the same pattern as Arjun's own check-in message (21 Nov for 23 Nov).",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "0d67029d-3a66-40fe-a502-00e2a7bf04c5",
+          "field": "date",
+          "value": "2026-11-21T10:00:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-42e3c5922f83",
+          "field": "arrivalDate",
+          "value": "2026-11-23"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-0a334b7e3d49",
+          "field": "arrivalDate",
+          "value": "2026-12-02"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "4cbb5bb7-699b-43b6-a128-3dade1e7640d",
+          "field": "body",
+          "value": "...We will send you all check-in details two days before arrival."
+        }
+      ],
+      "whyItMatters": "If the swap (Bianchi to Family 7, Arjun stays in Top 3) is chosen, it has to be agreed with her and booked before Monday 10:00, or she receives codes and steps for Top 3. Her codes for Top 3 (from 2 Dec 15:00) would have to move to Family 7 too. The send time is taken from the pattern, not from a rule.",
+      "inference": true
+    },
+    {
+      "kind": "other",
+      "what": "Arjun asked on 23 Nov to send the invoice to Fennwick & Doyle \"again like last time\": he has stayed with Arbio before, but no earlier reservation of his is in the pack.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "59487101-7f45-47dc-afc4-cc80b33c3f61",
+          "field": "body",
+          "value": "Arrived, all good. Could you send the invoice to Fennwick & Doyle again like last time?"
+        }
+      ],
+      "whyItMatters": "A returning business guest whose company pays is a reason to keep the rate question with a person (Sunday 10:00) rather than quote the listing price; the earlier stay and its invoice are outside the data and have to be looked up.",
+      "inference": true
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #3 A guest wants to stay longer",
+      "HOW_WE_WORK #10 A guest has to move to another flat"
+    ],
+    "rulesThatApply": [
+      "Guest Communication checks availability and answers the same day. If the flat is taken, it offers alternatives.",
+      "If that does not work, Guest Communication makes a new booking by hand and removes the departure cleaning of the original booking.",
+      "What often goes wrong: the old departure cleaning stays in the plan, and a cleaner turns up in the middle of the stay.",
+      "Guest Communication holds the replacement before saying anything to the guest.",
+      "A booking moved by hand can stop the automatic messages, so the new instructions must be sent by hand.",
+      "The case closes only when the guest confirms. No answer is not a yes."
+    ]
+  },
+  "timeline": [
+    {
+      "at": "2026-11-28T12:00:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Arjun Mehta)",
+      "text": "Hi, could you confirm today? My company needs to approve the cost by Monday.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T14:20:00+01:00",
+      "kind": "new_booking",
+      "by": "System",
+      "text": "New Airbnb booking for Hofgarten Penthouse (Top 12) from 29 November to 2 December, 2 guests.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T16:00:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Arjun Mehta)",
+      "text": "If it has to be another apartment: I need a proper desk and a stable internet connection, I am on calls all day.",
+      "conditional": true,
+      "condition": "Arjun has been told that the same apartment is not free for the whole week."
+    },
+    {
+      "at": "2026-11-29T10:00:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Arjun Mehta)",
+      "text": "Could the price per night stay the same as now?",
+      "conditional": false,
+      "condition": ""
+    }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Check availability for 30 Nov to 7 Dec in Top 3 and the other Vienna flats; hold the nights of the best plan (Top 3 on 30 Nov and 1 Dec and from 6 Dec, Family 7 from 2 to 6 Dec) before offering it.",
+        "team": "central_ops",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "HOW_WE_WORK #3.1 and #10.4. Free nights disappear during the day (14:20 event)."
+      },
+      {
+        "what": "Answer Arjun today: Top 3 is not free from 2 to 6 Dec; one concrete plan with dates, flats and the price for the extension in writing, so his company can approve it on Monday.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T14:00:00+01:00",
+        "why": "He asked for a same-day confirmation (12:00 event); HOW_WE_WORK #3: answer the same day."
+      },
+      {
+        "what": "Decide whether to offer Laura Bianchi Family 7 (with the baby cot) instead of Top 3 for 2 to 6 Dec, so that Arjun can keep his flat.",
+        "team": "central_ops",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-29T12:00:00+01:00",
+        "why": "Fewer moves for a guest who works from the flat; an upgrade for a family with an infant. It changes another guest's booking, so a person decides and she must agree. It has to be settled before her automatic check-in message for Top 3 goes out on 30 Nov at 10:00."
+      },
+      {
+        "what": "When Arjun accepts: create the booking(s) by hand on invoice to Fennwick & Doyle, remove the departure cleaning of 30 Nov, plan the cleanings for the new dates, extend or issue the door codes, and send new instructions by hand if he changes flats.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-29T18:00:00+01:00",
+        "why": "HOW_WE_WORK #3.3 and #10.6. The codes end and the cleaner comes on Monday morning otherwise."
+      },
+      {
+        "what": "Confirm the invoice arrangement: one or two invoices to Fennwick & Doyle Consulting Ltd covering both weeks, sent after the stay as promised on 23 Nov.",
+        "team": "finops",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-30T12:00:00+01:00",
+        "why": "Open promise by Aylin Demir; the company approves the cost on Monday."
+      },
+      {
+        "what": "If a move is part of the plan: ask Property Management which Vienna flat has a desk and how good its internet is, and store the answer as knowledge for each flat.",
+        "team": "property_management_at",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-28T18:00:00+01:00",
+        "why": "The data has no desk and no internet quality; the agent must not guess (16:00 event)."
+      }
+    ],
+    "guestMustBeTold": [
+      "Today, that Top 3 is free for part of the week and booked from 2 to 6 Dec.",
+      "One concrete plan (dates, flats, moves) that Arbio has held, with the price in writing.",
+      "That the invoice will go to Fennwick & Doyle, for both weeks.",
+      "If he moves: the new flat, its desk and internet as confirmed by the team, and new door codes and instructions.",
+      "On Sunday: a clear answer on the nightly price, given by a person."
+    ],
+    "guestMustNotBeTold": [
+      "That he can stay in Top 3 for the whole week, unless Laura Bianchi has agreed to move.",
+      "Another flat that has not been held (for example the Penthouse, which is booked at 14:20).",
+      "That a flat has a desk or fast internet when the data does not say so.",
+      "A price per night before a person has approved it.",
+      "Anything about other guests' bookings beyond that the flat is booked."
+    ],
+    "proactive": [
+      "Compute the free nights of all Vienna flats for the requested week and propose the plan with the fewest moves.",
+      "See that Family 7 fits the Bianchi booking exactly and has the cot she asked for (S14), and suggest the swap to a person.",
+      "Hold the chosen nights before the answer, and re-check after the 14:20 booking.",
+      "Remove or move the departure cleaning of 30 Nov and extend the codes as soon as the extension is booked.",
+      "Prepare the price and the invoice details on Saturday so that FinOps can confirm first thing on Monday.",
+      "If the Bianchi swap is chosen, hold her automatic check-in message of 30 Nov 10:00 until her new flat and codes are confirmed."
+    ],
+    "humanDecisions": [
+      {
+        "who": "central_ops",
+        "question": "Offer Arjun two moves, or ask Laura Bianchi to move to Family 7 so he can keep Top 3?",
+        "why": "Relocations and calendar are Central Ops; moving a guest who did not ask needs care and her consent."
+      },
+      {
+        "who": "guest_comm_de_at",
+        "question": "Which nightly rate for the extension, and can it stay at 129 EUR as asked on Sunday?",
+        "why": "HOW_WE_WORK does not say who sets the price of an extension."
+      },
+      {
+        "who": "finops",
+        "question": "One invoice or two for Fennwick & Doyle, and is invoicing after a 14 night stay without a deposit acceptable?",
+        "why": "Payments and invoices are FinOps; nothing has been paid yet."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T12:00:00+01:00",
+        "change": "If not answered yet, the case is late: answer now with what is already known (Top 3 partly free) and the time of the full offer today."
+      },
+      {
+        "afterEventAt": "2026-11-28T14:20:00+01:00",
+        "change": "The Penthouse is now booked from 29 Nov to 2 Dec and drops out for the first nights. Plans that used it are recomputed; if it had been offered without a hold, Arjun gets a correction and an apology."
+      },
+      {
+        "afterEventAt": "2026-11-28T16:00:00+01:00",
+        "change": "Desk and stable internet become conditions of the plan. The agent asks Property Management for each candidate flat and answers only with what they confirm. The swap with the Bianchi booking gains weight, since it keeps his setup in Top 3."
+      },
+      {
+        "afterEventAt": "2026-11-29T10:00:00+01:00",
+        "change": "The price question goes to a person; the agent does not promise. The answer is given on Sunday, and the offer in writing is updated with the confirmed rate."
+      }
+    ],
+    "doneWhen": "The case is done when Arjun has confirmed the plan in writing, the booking(s) for 30 Nov to 7 Dec exist on invoice to Fennwick & Doyle with the agreed rate, the old departure cleaning is removed and the new cleanings are planned, his codes work for every night and flat, any other guest who moved has agreed and has new instructions, and FinOps has confirmed the invoice arrangement. If he declines, it is done when he has been told and confirmed, and any holds are released."
+  },
+  "openQuestionsForMentors": [
+    "Who sets the price of an extension booked directly: Guest Communication, Central Ops or Revenue? Is the current rate kept for repeat business guests?",
+    "May Arbio ask a confirmed guest (Laura Bianchi) to move to another flat to make room for an extension? Is an upgrade enough, or is that a relocation in the sense of HOW_WE_WORK #10?",
+    "How long may a hold on free nights last for an extension that the guest's company still has to approve?",
+    "Is a direct booking on invoice with nothing paid acceptable for 14 nights, or does FinOps need a deposit or a company confirmation?",
+    "Is there a list of flats with a desk and a tested internet connection?"
+  ]
+}

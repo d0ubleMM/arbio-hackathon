@@ -109,7 +109,7 @@
     },
     {
       "kind": "same_unit_history",
-      "what": "The repair of 12 November did not last. The technician cleaned the ignition electrode and recommended a new boiler; 16 days later the same boiler shows F.28 again for the next family (S01), and the technician's later note in S01 names the same electrode.",
+      "what": "The repair of 12 November did not last. The technician cleaned the ignition electrode and recommended a new boiler; 16 days later the same boiler shows F.28 again for the next family (S01). A conditional event of S01 (only if a technician comes today) names the same electrode as broken.",
       "evidence": [
         { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31360996", "field": "notes", "value": "Ignition electrode dirty, cleaned, boiler works again. The boiler is from 2009, we recommend replacing it. Offer follows by email." },
         { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31360996", "field": "status", "value": "finished" },
@@ -307,7 +307,7 @@
         "scope": "unit",
         "priority": "medium",
         "dueBy": "2026-11-30T18:00:00+01:00",
-        "why": "Owen's cold night and today's outage (S01) come from the same boiler. The acute repair belongs to S01. The replacement needs the owner first (a call before anything over 300 EUR, consent in writing by HOW_WE_WORK), and Property Management Berlin works Monday to Friday. In S01 the owner's office answers with an out-of-office note until Monday."
+        "why": "Owen's cold night and today's outage (S01) come from the same boiler. The acute repair belongs to S01. The replacement needs the owner first (a call before anything over 300 EUR, consent in writing by HOW_WE_WORK), and Property Management Berlin works Monday to Friday. In S01 a conditional event says that a message to the owner today gets an out-of-office reply until Monday 30 November."
       }
     ],
     "guestMustBeTold": [

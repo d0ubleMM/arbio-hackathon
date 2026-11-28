@@ -27,6 +27,11 @@ async function errorBody(response: Response): Promise<string> {
   }
 }
 
+/** "manual" yields the 3xx itself in Node and an opaque redirect (status 0) in browsers. */
+function isRedirect(response: Response): boolean {
+  return response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)
+}
+
 export function createGradiumHttp(input: { apiKey: string; baseUrl: string; fetch: typeof fetch }): GradiumHttp {
   return {
     async post(request) {
@@ -39,10 +44,21 @@ export function createGradiumHttp(input: { apiKey: string; baseUrl: string; fetc
           // The key goes into this header and nowhere else: not into the URL, not into a log line.
           headers: { [API_KEY_HEADER]: input.apiKey, 'content-type': request.contentType },
           body: request.body,
-          signal: AbortSignal.timeout(request.timeoutMs),
+          // A redirect is never followed: fetch would resend the key header to wherever it points.
+          redirect: 'manual',
+          // AbortSignal.timeout only takes whole, positive milliseconds.
+          signal: AbortSignal.timeout(Math.max(1, Math.ceil(request.timeoutMs))),
         })
       } catch (error) {
         throw errorFromTransport(error, request.action)
+      }
+      if (isRedirect(response)) {
+        await response.body?.cancel().catch(() => undefined)
+        throw new GradiumError(
+          'redirect',
+          `Gradium answered the ${request.action} request with a redirect (HTTP ${response.status}); it was not followed. Check the endpoint path.`,
+          { status: response.status },
+        )
       }
       if (!response.ok) throw errorFromHttp(response.status, await errorBody(response), request.action, [input.apiKey])
       return response

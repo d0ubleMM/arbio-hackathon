@@ -16,6 +16,7 @@ a finished report · **open** = nothing written yet.
 
 Newest first. The main session adds a line whenever it starts, hands over or finishes work, and pushes it.
 
+- 16:45 Second wave finished and committed (17 agents, all reviewed where planned): Gemini (257 tests), Gradium (80), Vonage (182), ClickHouse (166), Tavily, local model and C2PA (408), fixtures for all 14 situations with every cited value checked against the pack (113), learning loop: gap mining and case generation (67), runner (now reads key=value exclusions and the global fact specs), labelled seed set from Arbio's material. Contract: optional fields the adapters asked for (Gradium paths, local whisper, Vonage clientRef and error codes, transcript segments, C2PA ai_declared, evals details), manifest entries '@adapters/authenticity' and '@evals'.
 - 16:30 Reviews finished for Gemini, Vonage, ClickHouse, gap mining and both halves of the situation fixtures; each fixed real defects (photo GPS and author metadata was sent to the model provider; a failed append could leave phantom events in ClickHouse; Verify error codes and WhatsApp option truncation; fixtures that misread the data). Open finding handed to engine I/O: videos must lose their sound track and container metadata before they reach the model (narration goes separately as redacted text). Data finding for Arbio: a backup key code sits in an AI-eligible knowledge entry (S02).
 - 16:20 Logic wave started on the green foundation (11 modules, 9 with a review): decision (agent turn), reactions, reconciler (tickets, dispatch, after-hours surcharge approval, building incidents with the building-management call), knowledge, signals, proactive issues (double bookings, low lock batteries before late arrivals, out-of-order equipment, cleaning conflicts, arrivals into open problems, unkept promises, stale knowledge, code changes), audience views, engine I/O, engine loop, HTTP with composition root, replayer endpoints with snapshot import. Owners: see the module table; please do not write into these directories.
 - 16:15 Contract clarified: staff may resolve a case they took over (state module and tests updated, 1589 green); "open cases" for notes; playbook and text rules.
@@ -67,8 +68,8 @@ events, new bookings, stay changes and job updates. Modules built before that mu
 | Tavily, local model | `src/adapters/tavily/`, `src/adapters/local-model/` | done | 194, 165 green | — |
 | Authenticity (C2PA) | `src/adapters/authenticity/` | done | green | — |
 | Vonage Video room | `src/adapters/vonage-video/` | done (fake Vonage) | in live/: 56 green | real call needs credentials and a tunnel |
-| Situation fixtures | `tests/situations/` | built, in review | — | review running |
-| Learning loop (gaps, cases, runner) | `src/evals/`, `data/evals/`, `scripts/evals/` | built, in review | — | review of the labelled seed set running |
+| Situation fixtures | `tests/situations/` | done, reviewed | 113 green | — |
+| Learning loop (gaps, cases, runner) | `src/evals/`, `data/evals/`, `scripts/evals/` | done, reviewed | 88 + seed set green | first run against the real models after integration |
 | Decision (agent turn) | `src/core/decision/` | building | — | logic wave running |
 | Reactions | `src/core/decision/reactions/` | building | — | logic wave running |
 | Reconciler (tickets) | `src/core/reconciler/` | building | — | logic wave running |

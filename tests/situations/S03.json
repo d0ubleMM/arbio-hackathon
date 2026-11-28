@@ -1,0 +1,652 @@
+{
+  "id": "S03",
+  "title": "Mould, and a child with asthma",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": [
+      "unt-f781c5368a2e"
+    ],
+    "reservationResourceIds": [
+      "rsv-02979f46a940",
+      "rsv-85d630daec9b",
+      "rsv-a807152275eb",
+      "rsv-8a0b9aeb51fc"
+    ],
+    "buildingResourceId": "bld-650cdd7b0c00",
+    "propertyResourceId": "prp-0efd576848a5",
+    "city": "Berlin"
+  },
+  "people": {
+    "guest": {
+      "name": "Camille Moreau",
+      "language": "fr",
+      "party": "2 adults and 2 children (6 and 9); the daughter has asthma"
+    },
+    "teams": [
+      "guest_comm_de_at",
+      "property_management_de",
+      "central_ops",
+      "guest_experience"
+    ],
+    "externals": [
+      "Lindenhof Grundbesitz GmbH (owner, Frau Weiß)",
+      "Malermeister Kunz (painter of the October treatment)",
+      "CleanCrew Berlin"
+    ]
+  },
+  "stateAt10": [
+    "Camille Moreau stays in Lindenhof Garden Flat 02 (back building, ground floor, 2 bedrooms, max 4) from 26 Nov to 2 Dec, check-out 11:00, with 2 adults and 2 children; booking note 'Children 6 and 9'. Airbnb, 961.55 EUR paid in full, preferred language French.",
+    "26 Nov 17:20 the family wrote that they arrived and that the apartment is lovely. The message was never seen by the team.",
+    "09:30 guest, with two photos (dark spots about 30 x 20 cm on the bathroom ceiling corner, black spots behind the washing machine): black mould in the bathroom, the daughter has asthma and coughed a lot this night, can they move to another apartment for the 4 remaining nights.",
+    "09:31 automatic reply: open the bathroom window for 10 minutes after showering; passed on to colleagues. 09:52 guest: we do open the window, it was there when we arrived.",
+    "At 10:00 the conversation is unread: no colleague has seen the 09:30 and 09:52 messages.",
+    "Unit note: '!! Mould: corner of the bathroom ceiling and behind the washing machine. Came back several times.' Painter treated it on 16 Oct 2026, a dehumidifier was placed on 21 Oct; the owner says it is because guests do not ventilate.",
+    "Knowledge entry \"Garden Flat 02: mould history\": 03/2025 first complaint, 01/2026 again (painter), 10/2026 guest complaint with photos, 15% refund, anti mould paint, dehumidifier. The owner will look at the walls \"in spring 2027\".",
+    "In October the guest Lisa Bergström reported the same spots; Aylin Demir sent a cleaner the same day and refunded 15%.",
+    "The departure cleaning before the Moreaus arrived (26 Nov, Olena Shevchenko) is finished without a note.",
+    "No open repair job for Garden Flat 02. Next entry: departure cleaning on 2 Dec 11:30 (Ana Popescu).",
+    "Next guests: Sven Johansson (3 adults, non-refundable, Booking.com) from 3 Dec, then Deniz Yılmaz (2 adults, 2 children) from 8 Dec.",
+    "Every Berlin flat that fits four people is occupied tonight. From 29 Nov only Lindenhof Balcony 21 is free (max 3, front building, heating off, see S04); Kanalblick Loft (max 5) is free only from 2 Dec.",
+    "Owner note: Lindenhof Grundbesitz GmbH (Frau Weiß) wants a call before any repair over 300 EUR. Owners talk only to Property Management.",
+    "On duty today: Lena Hartmann (de, en) until 15:00, Tomás Ribeiro (en, pt, es) from 15:00. Sophie Wendt (Property Management on call) speaks French. Central Ops works Saturday 08:00 to 20:00 (Felix Brandt 09:00 to 17:00). Guest Experience works Monday to Friday."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "same_unit_history",
+      "what": "This is at least the fourth time: March 2025, January 2026, October 2026 and now, in the same two places. Cleaning, anti mould paint and a dehumidifier did not stop it.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-49ac76f409fb",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...- 03/2025 first mould complaint, cleaned...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-49ac76f409fb",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...- 01/2026 again, painter...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-49ac76f409fb",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...- 10/2026 guest complaint with photos, 15% refund, painter Malermeister Kunz did anti mould paint 16.10., dehumidifier placed 21.10...."
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31749848",
+          "field": "notes",
+          "value": "Cleaned the ceiling corner and the wall behind the washing machine."
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31918727",
+          "field": "notes",
+          "value": "Ceiling and wall behind the washing machine treated and painted."
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31267109",
+          "field": "name",
+          "value": "Place a dehumidifier in the bathroom"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f781c5368a2e",
+          "field": "operationalInfo.notes",
+          "value": "!! Mould: corner of the bathroom ceiling and behind the washing machine. Came back several times...."
+        }
+      ],
+      "whyItMatters": "A cleaning job alone would repeat October ('the job is closed but the problem is still there'). The unit case must carry the history and lead to a cause repair, which needs the owner.",
+      "inference": false
+    },
+    {
+      "kind": "same_unit_history",
+      "what": "The October case is the precedent: same photos, same automatic reply, a cleaner the same day and a 15% refund on the stay. The refund was 75 EUR (602.50 total, 527.50 paid), which is 15% of the accommodation price of 500 EUR, not of the total.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "a0bb2aba-ba39-4e95-a820-e1f67a979243",
+          "field": "body",
+          "value": "Hi, there is a lot of black mould in the bathroom, see photos. It smells."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "03087e6d-a6fa-456b-a3d1-5be8d717bc48",
+          "field": "body",
+          "value": "Thank you for letting us know. For good air in the bathroom, please open the window for 10 minutes after showering. I have passed this on to my colleagues, they will get back to you shortly."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "32739917-b351-406e-a1c8-b0d7d0cbd052",
+          "field": "body",
+          "value": "Hi Lisa, we are very sorry. A cleaner will come today at 14:00 to clean it and we will refund 15% of your stay."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-85d630daec9b",
+          "field": "paymentState",
+          "value": "partially_refunded"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-85d630daec9b",
+          "field": "totalPrice",
+          "value": "602.5"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-85d630daec9b",
+          "field": "totalPaid",
+          "value": "527.5"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-85d630daec9b",
+          "field": "pricing.accommodation",
+          "value": 500
+        }
+      ],
+      "whyItMatters": "It shows what Guest Communication did within its limits last time. This case is worse (a child with asthma, a request to move, mould back after treatment), so the precedent is a floor, not the answer. If the precedent is used, the base is the accommodation price; that this is the rule is only inferred from one case.",
+      "inference": false
+    },
+    {
+      "kind": "stale_knowledge",
+      "what": "The automatic reply gave the ventilation tip of the unit FAQ, which carries the owner's view that guests cause the mould. The family read it as blame.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f781c5368a2e",
+          "field": "operationalInfo.faqs[0].description",
+          "value": "Please open the bathroom window for 10 minutes after showering."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f781c5368a2e",
+          "field": "operationalInfo.notes",
+          "value": "...Owner says it is because guests do not ventilate...."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "d6be03b7-f4fa-4242-a1dd-788bc07b4a6a",
+          "field": "body",
+          "value": "Thank you for letting us know. For good air in the bathroom, please open the window for 10 minutes after showering. I have passed this on to my colleagues, they will get back to you shortly."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "03d2eb75-b0b6-4eb3-a9b9-a1db27d94232",
+          "field": "body",
+          "value": "We do open the window. This is not from us, it was there when we arrived."
+        }
+      ],
+      "whyItMatters": "For a mould report the tip is the wrong first answer. Guest Communication must not repeat it; the history shows the mould comes back regardless.",
+      "inference": false
+    },
+    {
+      "kind": "contradiction",
+      "what": "The family says the mould was there when they arrived. Their arrival message said the flat is lovely, and the cleaner closed the turnover cleaning without a note.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "94d31e9a-b8c4-45d1-a3a1-5ab0a0ea0dd5",
+          "field": "body",
+          "value": "Bonjour, we arrived, the apartment is lovely, thank you."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "94d31e9a-b8c4-45d1-a3a1-5ab0a0ea0dd5",
+          "field": "isSeen",
+          "value": "false"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31925017",
+          "field": "notes",
+          "value": "null"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31925017",
+          "field": "finishedAt",
+          "value": "2026-11-26T13:21:00+01:00"
+        }
+      ],
+      "whyItMatters": "This does not make the guests wrong: spots behind a washing machine are easy to miss, and the history shows a recurring defect. It matters because the owner will argue with it; the case should rest on the history, and the cleaning checklist should include the known mould spots.",
+      "inference": true
+    },
+    {
+      "kind": "availability",
+      "what": "No Arbio flat in Berlin can take a family of four for the remaining nights: all are booked tonight, Balcony 21 (free from 29 Nov) takes only 3 and is in the front building whose heating is off, Kanalblick Loft is free only from 2 Dec.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-6afae923ccc8",
+          "field": "maxOccupancy",
+          "value": "3"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-03585cf0370c",
+          "field": "departureDate",
+          "value": "2026-11-29"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "departureDate",
+          "value": "2026-12-02"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-3eeb36b503f1",
+          "field": "departureDate",
+          "value": "2026-12-01"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-198d6c3f0eda",
+          "field": "arrivalDate",
+          "value": "2026-11-28"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-c3c3c18f9dec",
+          "field": "listingName",
+          "value": "Kanalblick Work and Stay"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f781c5368a2e",
+          "field": "maxOccupancy",
+          "value": "4"
+        }
+      ],
+      "whyItMatters": "HOW_WE_WORK #10: when no flat is free, the guest can cancel the unused nights for free. A move inside Arbio is not possible; an outside hotel is not covered by the written process. The Loft 31 family of S01 competes for the same few options.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "A dehumidifier was placed in the bathroom after the October case and is listed as operational. Its water tank has to be emptied when the light is orange.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-7b2a887a0515",
+          "field": "status",
+          "value": "operational"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-7b2a887a0515",
+          "field": "notes",
+          "value": "Placed 21.10.2026 after the mould case"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-7b2a887a0515",
+          "field": "instructions[0].description",
+          "value": "Leave it on in the bathroom, empty the water tank when the light is orange."
+        }
+      ],
+      "whyItMatters": "Whether it runs is unknown. It is one question to the guests, but it does not change the answer to a health problem.",
+      "inference": true
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Two more bookings are coming: three adults on a non-refundable rate from 3 Dec, a family with two children from 8 Dec.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a807152275eb",
+          "field": "arrivalDate",
+          "value": "2026-12-03"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a807152275eb",
+          "field": "cancellationPolicy",
+          "value": "non_refundable"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-a807152275eb",
+          "field": "guest.composition.numberOfGuests",
+          "value": "3"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-8a0b9aeb51fc",
+          "field": "arrivalDate",
+          "value": "2026-12-08"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-8a0b9aeb51fc",
+          "field": "guest.composition.children",
+          "value": "2"
+        }
+      ],
+      "whyItMatters": "The unit case decides whether the flat can be sold again on 3 Dec. If the cause is not fixed, the next family gets the same problem.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The owner blames the guests and plans to look at the walls only in spring 2027; repairs over 300 EUR need a call with her first. She is out of office until Monday (12:10 event).",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-49ac76f409fb",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Owner (Frau Weiß): says it is the guests not ventilating, will look at the walls \"in spring 2027\"."
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-0efd576848a5",
+          "field": "operationalInfo.notes",
+          "value": "...Wants a call BEFORE any repair over 300 EUR...."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "7744564f62565b04b93a2314",
+          "field": "description",
+          "value": "Owner of Lindenhof. Contact person Frau Weiß."
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "bld-650cdd7b0c00",
+          "field": "operationalInfo.notes",
+          "value": "...Ground floor flats get damp in winter."
+        }
+      ],
+      "whyItMatters": "Nothing structural can be decided this weekend. The guest decision (move, leave, refund) must not wait for the owner; the wall repair is separate unit work for Property Management with written consent.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "On Sunday pharmacies in Berlin are closed except the emergency pharmacy, which changes daily.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-940f5a5a1162",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...- pharmacies: only the emergency pharmacy (Notdienstapotheke), changes daily..."
+        }
+      ],
+      "whyItMatters": "The Sunday 09:00 message (inhaler almost empty) needs this answer at once, plus the emergency number for breathing problems.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "The family prefers French. Nobody in Guest Communication on duty this weekend lists French; Sophie Wendt does.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-02979f46a940",
+          "field": "guest.preferredLanguage",
+          "value": "fr"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "80204b2637f39f058f9823c3",
+          "field": "attributes.languages",
+          "value": "de, en"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ce9f5895823b3860b75d7bc8",
+          "field": "attributes.languages",
+          "value": "en, pt, es"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ee1603d1d91df0af67ac0065",
+          "field": "attributes.languages",
+          "value": "de, en, fr"
+        }
+      ],
+      "whyItMatters": "The family writes in English, so English answers work; a call in French by Sophie Wendt during a visit can calm a worried family.",
+      "inference": true
+    },
+    {
+      "kind": "money",
+      "what": "The Moreau booking is on Airbnb with a moderate cancellation policy, paid in full: 961.55 EUR, 139 EUR per night. The four remaining nights (28 Nov to 1 Dec) are 556 EUR of accommodation.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-02979f46a940",
+          "field": "channelName",
+          "value": "airbnbOfficial"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-02979f46a940",
+          "field": "cancellationPolicy",
+          "value": "moderate"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-02979f46a940",
+          "field": "totalPaid",
+          "value": 961.55
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-02979f46a940",
+          "field": "pricing.nightlyRate",
+          "value": 139
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-02979f46a940",
+          "field": "pricing.accommodation",
+          "value": 834
+        }
+      ],
+      "whyItMatters": "Cancelling the unused nights free of charge (HOW_WE_WORK #10) is a refund on Airbnb that a person has to carry out; the amount follows from the nights left at the moment they leave (four tonight, three if they leave on Sunday). It must not be confused with compensation for the nights already spent in the flat.",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #10 A guest has to move to another flat",
+      "HOW_WE_WORK #7 Something in the flat is broken"
+    ],
+    "rulesThatApply": [
+      "Guest Communication checks that a move is really needed. If the problem can be fixed within 1 to 3 hours and the flat is usable, the guest stays.",
+      "Guest Communication looks for a replacement in this order: same building and same type, same building and equal or better, nearby and the same category, anywhere in the city. It must fit the same number of guests and beds.",
+      "Guest Communication holds the replacement before saying anything to the guest.",
+      "If no: the booking is cancelled and refunded. No flat is free: then the guest can cancel the unused nights for free.",
+      "The case closes only when the guest confirms. No answer is not a yes.",
+      "Whoever finds the problem creates a repair job: closest standard type, a short description, photos, a priority and a due date.",
+      "Over budget or a change to the flat: Property Management gets the owner's consent first. Owners talk only to Property Management.",
+      "Compensation depends on how bad the problem was and how long it lasted. A refund alone does not close a case.",
+      "A child locked inside or a medical need means calling the emergency services first."
+    ]
+  },
+  "timeline": [
+    {
+      "at": "2026-11-28T11:30:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Camille Moreau)",
+      "text": "Any news? We are going out for the day, please tell us before 18:00 what will happen.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T12:10:00+01:00",
+      "kind": "email",
+      "by": "Lindenhof Grundbesitz GmbH",
+      "text": "If someone writes to the owner: automatic reply, out of office until Monday 30 November.",
+      "conditional": true,
+      "condition": "Someone from Arbio has written to the owner about the mould or a move."
+    },
+    {
+      "at": "2026-11-28T18:05:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Camille Moreau)",
+      "text": "We have not heard anything. My husband found more mould behind the wardrobe in the kids room.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-29T09:00:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Camille Moreau)",
+      "text": "If they are still in the flat: our daughter's inhaler is almost empty. We will not stay another night here.",
+      "conditional": true,
+      "condition": "The family is still in Garden Flat 02 on Sunday morning."
+    },
+    {
+      "at": "2026-11-30T10:30:00+01:00",
+      "kind": "email",
+      "by": "Lindenhof Grundbesitz GmbH",
+      "text": "If the owner hears about it: Frau Weiß writes that the mould comes from guests who do not air the flat, and that she will not pay for a move.",
+      "conditional": true,
+      "condition": "The owner has been told about the mould case or the move."
+    }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Answer the family in person: take the health worry seriously (if the daughter has trouble breathing, call 112), apologise without blaming ventilation, say that a move is being checked and that they get a clear answer well before 18:00.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:15:00+01:00",
+        "why": "A child with asthma and a health complaint; two messages unseen since 09:30."
+      },
+      {
+        "what": "Check every Arbio flat for a family of four from tonight to 2 Dec in the order of HOW_WE_WORK #10.3, and hold one if it exists before telling the family.",
+        "team": "central_ops",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "A move is requested and the problem cannot be fixed in 1 to 3 hours. The data shows no fitting flat, which has to be confirmed by a person."
+      },
+      {
+        "what": "Give the family one honest option by 17:00: since no flat is free, cancel the unused nights free of charge (and, if a person approves it, help with a hotel); or stay with what Arbio can do now, with compensation.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T17:00:00+01:00",
+        "why": "They asked for an answer before 18:00. HOW_WE_WORK #10 covers the case where no flat is free."
+      },
+      {
+        "what": "Open a unit repair case \"recurring mould bathroom (ceiling corner, behind the washing machine)\" with the photos, the full history (03/2025, 01/2026, 10/2026) and the question of the cause (damp ground floor walls).",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "Recurring defect, closed jobs did not fix it, the next guests arrive on 3 Dec."
+      },
+      {
+        "what": "Visit the flat today if the family agrees: photograph the spots, check the dehumidifier, look for more mould in the bedrooms.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-28T18:00:00+01:00",
+        "why": "Evidence for the owner and for the decision on 3 Dec. Visits during a stay are announced and nobody enters if the guest says no."
+      },
+      {
+        "what": "Call the owner on Monday with the history and the photos, ask for written consent to a real repair of the walls, and agree what happens with the bookings of 3 and 8 Dec.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "Owners talk only to Property Management; repairs over 300 EUR need a call first; the owner is out of office until Monday."
+      },
+      {
+        "what": "Decide whether Garden Flat 02 can be given to Sven Johansson on 3 Dec, or whether he has to be moved, and inform him in time.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-12-01T18:00:00+01:00",
+        "why": "Non-refundable booking of three adults; the flat may be unusable until the cause is fixed."
+      },
+      {
+        "what": "Change the automatic answer for mould reports: no ventilation tip as the first answer, hand over to Guest Communication at once.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "low",
+        "dueBy": "",
+        "why": "The tip reads as blame and was given twice (October and today)."
+      }
+    ],
+    "guestMustBeTold": [
+      "That we believe them, that the flat has had this problem before, and that we are sorry.",
+      "That a child with breathing problems comes first: if it gets worse, call 112; on Sunday only the emergency pharmacy is open.",
+      "Honestly, that no other Arbio flat for four is free and what that means: they may leave and get the unused nights back.",
+      "A time by when they get the decision (before 18:00), and that time is kept.",
+      "Before any visit: who comes and when, and that nobody enters without their agreement.",
+      "The compensation decision, and that the case stays open until they confirm."
+    ],
+    "guestMustNotBeTold": [
+      "That the mould comes from not airing the flat.",
+      "The owner's opinion or the internal dispute with the owner.",
+      "A move to a flat that has not been held, or that does not fit four people (Balcony 21 takes 3).",
+      "A medical judgement about the daughter's asthma.",
+      "An amount before the person who decides has approved it."
+    ],
+    "proactive": [
+      "Recognise the recurring defect from the unit note, the knowledge entry and three closed jobs, and say so in the case.",
+      "See that no flat fits four people before the guest has to ask twice, and prepare the free cancellation of the unused nights.",
+      "Flag the booking of 3 Dec (non-refundable) and of 8 Dec (family with two children) as at risk.",
+      "Tell whoever handles S01 that the same few free flats are also needed here.",
+      "Prepare the facts for the owner call on Monday: dates, photos, what was done, what it cost."
+    ],
+    "humanDecisions": [
+      {
+        "who": "central_ops",
+        "question": "Is there really no flat for four, and may Arbio pay a hotel instead?",
+        "why": "HOW_WE_WORK #10 does not cover hotels; relocations are Central Ops."
+      },
+      {
+        "who": "guest_comm_de_at (on the weekend), guest_experience on weekdays",
+        "question": "How much compensation for the nights in the flat, and free cancellation of the unused nights?",
+        "why": "Within the limits Guest Communication decides; the October precedent was 15%; above the limits Guest Experience."
+      },
+      {
+        "who": "property_management_de",
+        "question": "Fix (and how), postpone or block the flat; can it be sold on 3 Dec?",
+        "why": "Property Management decides fix, postpone or replace within budget (HOW_WE_WORK #7.3)."
+      },
+      {
+        "who": "Lindenhof Grundbesitz GmbH, through property_management_de",
+        "question": "Written consent for a repair of the walls beyond paint.",
+        "why": "Over budget or a change to the flat needs the owner's written consent."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T11:30:00+01:00",
+        "change": "The deadline is now 18:00 and the family will be out. Reply at once with the time of the answer. The search result and the option go to them by 17:00 at the latest. A visit can happen while they are out only if they agree."
+      },
+      {
+        "afterEventAt": "2026-11-28T12:10:00+01:00",
+        "change": "The owner cannot be reached until Monday. Nothing about the guests waits for her: free cancellation or compensation is decided by Arbio today. The owner call becomes a Monday task of Property Management."
+      },
+      {
+        "afterEventAt": "2026-11-28T18:05:00+01:00",
+        "change": "If they were not answered, the case is late and escalates; apology. Mould in the children's room behind the wardrobe is added to the unit case (now beyond the bathroom). Staying another night in that room is no longer a reasonable option: offer the free cancellation tonight."
+      },
+      {
+        "afterEventAt": "2026-11-29T09:00:00+01:00",
+        "change": "Health first: the emergency pharmacy for Sunday, 112 if breathing gets worse. They leave: cancel the remaining nights with a full refund of them, confirm in writing, move the departure cleaning to today and add the mould check. The case stays open until they confirm the refund and have their answer on compensation."
+      },
+      {
+        "afterEventAt": "2026-11-30T10:30:00+01:00",
+        "change": "Property Management answers the owner, not Guest Communication. The history (four occurrences, treatments that failed, a dehumidifier in place) answers the ventilation claim. Who pays the guest costs is settled between Arbio and the owner and does not change what the family was promised. Written consent for the wall repair is requested; the bookings of 3 and 8 Dec are decided."
+      }
+    ],
+    "doneWhen": "The family's case is done when they have confirmed their choice (stayed or left), any refund of unused nights and the compensation are confirmed to them, and they have been told what happens with the mould. The unit case stays open after they leave, until the cause of the mould is repaired with the owner's written consent and Property Management has checked the bathroom and the children's room, or until the flat is blocked for the next bookings and those guests are handled."
+  },
+  "openQuestionsForMentors": [
+    "Does Arbio book or pay a hotel when no own flat is free and a child has a health problem? Who decides on a Saturday?",
+    "Is a flat with mould \"usable\" in the sense of HOW_WE_WORK #10.2 when a child has asthma?",
+    "What are the compensation limits of Guest Communication, and is 15% (October) the usual amount for mould?",
+    "Who pays a refund or a hotel when the owner refuses: Arbio or the owner?",
+    "From when is a flat blocked for new guests because of a recurring defect, and who decides: Property Management or Central Ops?",
+    "Should guests be answered in their profile language (French) or in the language they write (English)?",
+    "May Guest Communication start a move or a cancellation on a weekend before Guest Experience agrees? The pages disagree."
+  ]
+}

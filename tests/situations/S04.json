@@ -1,0 +1,554 @@
+{
+  "id": "S04",
+  "title": "Cold shower in flat 21",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": [
+      "unt-6afae923ccc8",
+      "unt-04d1cfc2733a"
+    ],
+    "reservationResourceIds": [
+      "rsv-03585cf0370c",
+      "rsv-198d6c3f0eda",
+      "rsv-972e641d2606"
+    ],
+    "buildingResourceId": "bld-c4dd6b9eba2c",
+    "propertyResourceId": "prp-0efd576848a5",
+    "city": "Berlin"
+  },
+  "people": {
+    "guest": {
+      "name": "Sarah Whitfield",
+      "language": "en",
+      "party": "2 adults, leisure"
+    },
+    "teams": [
+      "guest_comm_de_at",
+      "property_management_de",
+      "guest_experience",
+      "central_ops"
+    ],
+    "externals": [
+      "HV Brandl (building management, runs the central heating of the front building)",
+      "Lindenhof Grundbesitz GmbH (owner, Frau Weiß)",
+      "heating company named on the weekend recording of HV Brandl"
+    ]
+  },
+  "stateAt10": [
+    "Sarah Whitfield stays in Lindenhof Balcony 21 (front building, 2nd floor) from 25 Nov to 29 Nov, check-out 11:00, 2 adults, Airbnb, 546.60 EUR paid in full.",
+    "Balcony 21 has radiators on the central heating of the building and central hot water, both run by HV Brandl. The boiler room is in the basement and Arbio has no key.",
+    "08:15 guest: no hot water, the shower is ice cold. 08:16 automatic reply: in this building it can take about a minute until the water gets warm.",
+    "09:10 guest: let it run for 5 minutes, still cold, the radiators are cold too. 09:11 automatic reply: passed on to colleagues. 09:14 Lena Hartmann: sorry, we are checking and will come back to you.",
+    "An e-mail from the owner (forwarding HV Brandl, dated 20 Nov) arrived in the ops mailbox on 27 Nov at 18:47: on Saturday 28 Nov from 08:00 to about 16:00 the circulation pump of the central heating of the front building is replaced, no hot water and no heating in that time, a notice is in the staircase. The owner asks Arbio to inform its guests. The e-mail is unread.",
+    "Nobody told Sarah about the works before today.",
+    "The knowledge entry on Lindenhof heating (written Nov 2025) gives an HV Brandl weekend emergency line; the property contacts list another number for HV Brandl (Petra Brandl). The property note says HV Brandl is slow on weekends.",
+    "The second flat of the front building is Studio 11, where Daniel Okafor arrives tonight around 23:30 (S02).",
+    "Balcony 21 is free from 29 Nov until Julia Brenner arrives on 3 Dec (S13). It is the only Berlin flat free from 29 Nov, and S01 may look at it for a move.",
+    "The departure cleaning of Balcony 21 is planned for 29 Nov 11:30 (Olena Shevchenko).",
+    "On duty today: Lena Hartmann until 15:00, Tomás Ribeiro 15:00 to 23:00, Marek Nowak on the night phone. Property Management Berlin on call: Sophie Wendt. Guest Experience works Monday to Friday."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "email",
+      "what": "The cause is in the mailbox: planned work on the central heating of the front building today from 08:00 to about 16:00, no heating and no hot water. The owner forwarded it with the request to inform the guests. Nobody read it.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "9acba215-6b9d-4140-afae-b387688639c7",
+          "field": "subject",
+          "value": "WG: Wartungsarbeiten Heizung Vorderhaus"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "9acba215-6b9d-4140-afae-b387688639c7",
+          "field": "receivedAt",
+          "value": "2026-11-27T18:47:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "9acba215-6b9d-4140-afae-b387688639c7",
+          "field": "read",
+          "value": "false"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "9acba215-6b9d-4140-afae-b387688639c7",
+          "field": "body",
+          "value": "FYI, bitte Ihre Gäste informieren...."
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "9acba215-6b9d-4140-afae-b387688639c7",
+          "field": "body",
+          "value": "...In dieser Zeit gibt es im Vorderhaus kein Warmwasser und keine Heizung...."
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "9acba215-6b9d-4140-afae-b387688639c7",
+          "field": "body",
+          "value": "...Ein Aushang im Treppenhaus ist erfolgt...."
+        }
+      ],
+      "whyItMatters": "The question \"what is wrong\" is already answered: this is a building matter with a known cause and a stated end time, not a broken flat. Arbio was asked to warn its guests and did not, which matters for the apology and for compensation.",
+      "inference": false
+    },
+    {
+      "kind": "stale_knowledge",
+      "what": "The automatic reply at 08:16 used the general tip that the front building's hot water takes a minute. That tip comes from the knowledge entry and the unit FAQ of Studio 11 and was wrong today.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "0d9d6d48-849f-495f-ad2e-afcb3c24aabe",
+          "field": "body",
+          "value": "Good morning Sarah, in this building it can take about a minute until the water gets warm, please let it run for a moment."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-354d3eb61abf",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Tip: in the front building it takes about 1 minute until the water gets warm, the pipes are long."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-04d1cfc2733a",
+          "field": "operationalInfo.faqs[0].description",
+          "value": "Let the water run for one minute, the building system is old."
+        }
+      ],
+      "whyItMatters": "While a building outage is open, the automatic answers must not repeat the tip. The same answer would reach Daniel tonight.",
+      "inference": false
+    },
+    {
+      "kind": "contradiction",
+      "what": "Two contact numbers for HV Brandl: the weekend emergency line in a knowledge entry from November 2025, and Petra Brandl in the contacts of the property. The 16:30 call reaches a weekend recording that points to a heating company.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-354d3eb61abf",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...HV Brandl emergency line (weekend): 030 23125 299..."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-354d3eb61abf",
+          "field": "latestRevision.createdAt",
+          "value": "2025-11-04T10:15:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-0efd576848a5",
+          "field": "pointOfContacts[1].lastName",
+          "value": "Brandl"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-0efd576848a5",
+          "field": "pointOfContacts[1].phone",
+          "value": "+49 30 23125 061"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-0efd576848a5",
+          "field": "pointOfContacts[1].type",
+          "value": "property_manager_external"
+        }
+      ],
+      "whyItMatters": "HOW_WE_WORK #11.4 says to call the emergency line of the building management, and notes that these contacts are often missing. Which number is current is unknown; the system should try the emergency line first and log every call.",
+      "inference": true
+    },
+    {
+      "kind": "equipment_status",
+      "what": "Arbio cannot fix this: the heating of the front building is run by HV Brandl, the boiler room is locked and Arbio has no key.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "bld-c4dd6b9eba2c",
+          "field": "operationalInfo.notes",
+          "value": "Front building (Vorderhaus): central gas heating and hot water for the whole building, run by HV Brandl. Boiler room in the basement, we have no key."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-6afae923ccc8",
+          "field": "profile.technical.heating",
+          "value": "Radiators, central heating of the building (HV Brandl)"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-6afae923ccc8",
+          "field": "profile.technical.boiler",
+          "value": "Central hot water of the building"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-0efd576848a5",
+          "field": "operationalInfo.notes",
+          "value": "...HV Brandl handles everything in the common areas (central heating front building, roof, courtyard, gate). They are slow on weekends."
+        }
+      ],
+      "whyItMatters": "Sending a technician to the flat is useless. The work is: inform, push the building management, help the guest around it. Nobody from Arbio touches the building heating (HOW_WE_WORK #11).",
+      "inference": false
+    },
+    {
+      "kind": "same_building",
+      "what": "Studio 11 in the same front building gets a guest tonight (Daniel Okafor, S02), who will arrive into the same outage.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-198d6c3f0eda",
+          "field": "arrivalDate",
+          "value": "2026-11-28"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-198d6c3f0eda",
+          "field": "guest.trip.estimatedArrivalTime",
+          "value": "23:30"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-354d3eb61abf",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "Front building (VH, flats 11 and 21): central gas heating and central hot water for the whole building...."
+        }
+      ],
+      "whyItMatters": "One building case with two linked reservations. Daniel should be told before he arrives, and the 23:40 arrival event of this situation is that link.",
+      "inference": false
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Balcony 21 is the only Berlin flat free from 29 Nov (until Julia Brenner arrives on 3 Dec). S01 may consider it for the family in Loft 31, whose own heating is broken.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-03585cf0370c",
+          "field": "departureDate",
+          "value": "2026-11-29"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-972e641d2606",
+          "field": "arrivalDate",
+          "value": "2026-12-03"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-972e641d2606",
+          "field": "guest.fullName",
+          "value": "Julia Brenner"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-6afae923ccc8",
+          "field": "maxOccupancy",
+          "value": "3"
+        }
+      ],
+      "whyItMatters": "If the building heating stays off until Monday, Balcony 21 is no place to move a cold family to on Sunday. The state of this building case has to be visible to whoever plans a move in S01.",
+      "inference": true
+    },
+    {
+      "kind": "availability",
+      "what": "On a Saturday only Sophie Wendt (Property Management on call) can go to the house. Guest Experience, which approves larger compensation, works Monday to Friday.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ee1603d1d91df0af67ac0065",
+          "field": "attributes.availability",
+          "value": "On call Sat 28.11. and Sun 29.11. Has a car and the spare keys box."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "9b16942684b928b98f33f5f4",
+          "field": "attributes.availability",
+          "value": "Mon to Fri 08:00 to 18:00. Weekend: one person on call for emergencies."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "b3ec11eccd4788afec67f392",
+          "field": "attributes.availability",
+          "value": "Mon to Fri 09:00 to 18:00."
+        }
+      ],
+      "whyItMatters": "A visit only confirms the notice (11:00 event). Compensation for a guest leaving on Sunday has to be decided by Guest Communication within its limits today.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "Lena promised at 09:14 to come back. At 10:00 Sarah has had no hot water for at least two hours and no answer with content.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "b0afb120-7b92-4320-a3b2-d3316058bde1",
+          "field": "body",
+          "value": "Hi Sarah, sorry about this! We are checking what is going on and will come back to you."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "e4ac4b0f-abfa-4af3-a218-96dc63d14ee1",
+          "field": "body",
+          "value": "We let it run for 5 minutes. Still cold. The radiators are cold too."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "28ad92f1-5ae9-4d2b-a70d-febfe4997533",
+          "field": "date",
+          "value": "2026-11-28T08:15:00+01:00"
+        }
+      ],
+      "whyItMatters": "The promise is open. HOW_WE_WORK #11 asks for a first message within 5 minutes and updates at least every 30 minutes.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "Balcony 21 has no electric heater. The only electric heater in the Berlin flats is in Loft 31 (S01), where it is in use and not enough.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-6afae923ccc8",
+          "field": "equipmentAndAmenities[*].name",
+          "value": "Smoke detector, Washing machine, Dishwasher, Travel cot"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-e332928d871e",
+          "field": "name",
+          "value": "Electric heater"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-e332928d871e",
+          "field": "notes",
+          "value": "1 piece, bought 11/2026"
+        }
+      ],
+      "whyItMatters": "If the Property Management lead decides on heaters after the 16:10 notice, they have to be bought today (shops are closed on Sunday) and shared between Balcony 21, Studio 11 and Loft 31. There is nothing to take from another flat.",
+      "inference": false
+    },
+    {
+      "kind": "money",
+      "what": "Sarah paid 546.60 EUR on Airbnb (moderate policy), 112 EUR per night for four nights. The outage covers her last full day and night.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-03585cf0370c",
+          "field": "totalPaid",
+          "value": 546.6
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-03585cf0370c",
+          "field": "pricing.nightlyRate",
+          "value": 112
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-03585cf0370c",
+          "field": "cancellationPolicy",
+          "value": "moderate"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-03585cf0370c",
+          "field": "channelName",
+          "value": "airbnbOfficial"
+        }
+      ],
+      "whyItMatters": "Compensation depends on how bad and how long; here it is one night out of four, decided by Guest Communication within its limits before she leaves on Sunday, and paid out on Airbnb.",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #11 A building emergency at night or on a weekend"
+    ],
+    "rulesThatApply": [
+      "Guest Communication first asks whether anyone is in danger.",
+      "Within a few minutes Guest Communication works out whether it is the building or only this flat. Only this flat goes the normal repair way (template 7).",
+      "Guest Communication opens a case and sends the guest a first message within 5 minutes saying what happens next.",
+      "Guest Communication helps the guest where possible, calls the emergency line of the building management, logs every call, and updates the guest at least every 30 minutes.",
+      "No answer or no plan within 15 minutes: call again. No plan within 60 minutes: the Property Management lead decides about spending money or a move.",
+      "Nobody from Arbio or the cleaning partner touches heating, hot water, the lift or the building's wiring.",
+      "Fix first, compensate second. Guest Communication decides within set limits; above them Guest Experience approves.",
+      "A case is done only when the fix is confirmed and the guest has been told."
+    ]
+  },
+  "timeline": [
+    {
+      "at": "2026-11-28T10:40:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Sarah Whitfield)",
+      "text": "Any update? We would like to shower before going out.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T11:00:00+01:00",
+      "kind": "technician_note",
+      "by": "Sophie Wendt",
+      "text": "If someone from the team goes to the flat: the boiler room in the basement is locked. A notice in the staircase says there is work on the central heating today.",
+      "conditional": true,
+      "condition": "Someone from the team (Property Management on call) goes to the flat or the building."
+    },
+    {
+      "at": "2026-11-28T16:10:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Sarah Whitfield)",
+      "text": "There is a new notice in the staircase that the heating will only work again on Monday. Is that true? We leave tomorrow but this is not OK.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T16:30:00+01:00",
+      "kind": "phone_call",
+      "by": "System",
+      "text": "If someone calls the building management: weekend recording, call back on Monday. For emergencies a number of a heating company is given.",
+      "conditional": true,
+      "condition": "Someone calls the building management (HV Brandl) by phone."
+    },
+    {
+      "at": "2026-11-28T23:40:00+01:00",
+      "kind": "arrival",
+      "by": "guest (Daniel Okafor)",
+      "text": "A guest arrives in Studio 11, in the same front building.",
+      "conditional": false,
+      "condition": ""
+    }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Tell Sarah what is going on: planned work of the building management on the central heating of the front building, announced for 08:00 to about 16:00; apologise that we did not warn her; say what we do next and when she hears from us again.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:05:00+01:00",
+        "why": "She has waited since 08:15 and was promised an answer at 09:14. The cause is known from the unread e-mail."
+      },
+      {
+        "what": "Open one building case \"front building: no central heating and hot water\" and link Balcony 21 and Studio 11 to it.",
+        "team": "guest_comm_de_at",
+        "scope": "building",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:05:00+01:00",
+        "why": "HOW_WE_WORK #11: building, not flat. Every affected reservation hangs on one case."
+      },
+      {
+        "what": "Call the HV Brandl weekend emergency line, confirm the end of the works and log the call; call again after 15 minutes without an answer.",
+        "team": "guest_comm_de_at",
+        "scope": "building",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:15:00+01:00",
+        "why": "HOW_WE_WORK #11.4 and #11.5. Only the building management can say when heating and hot water come back."
+      },
+      {
+        "what": "Update Sarah at least every 30 minutes while the outage lasts, and when the end time changes.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T10:35:00+01:00",
+        "why": "HOW_WE_WORK #11.4."
+      },
+      {
+        "what": "If no plan by 11:00: the Property Management lead decides about spending money (for example electric heaters) or other help for the guests of the front building.",
+        "team": "property_management_de",
+        "scope": "building",
+        "priority": "high",
+        "dueBy": "2026-11-28T11:00:00+01:00",
+        "why": "HOW_WE_WORK #11.5: no plan within 60 minutes."
+      },
+      {
+        "what": "Decide and tell Sarah the compensation for the day without heating and hot water before she leaves on 29 Nov.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-28T23:00:00+01:00",
+        "why": "On a weekend Guest Communication decides within its limits; she checks out on Sunday 11:00 and Guest Experience is back only on Monday."
+      },
+      {
+        "what": "Before 3 Dec: confirm with HV Brandl that heating and hot water work in the front building again, then close the building case.",
+        "team": "property_management_de",
+        "scope": "building",
+        "priority": "medium",
+        "dueBy": "2026-12-02T18:00:00+01:00",
+        "why": "Julia Brenner arrives in Balcony 21 on 3 Dec; Daniel Okafor stays in Studio 11 until 1 Dec."
+      },
+      {
+        "what": "Correct the stored building contact: which HV Brandl number is the weekend emergency line, and mark the hot water tip as not valid during outages.",
+        "team": "property_management_de",
+        "scope": "building",
+        "priority": "low",
+        "dueBy": "",
+        "why": "The knowledge entry is a year old and the 16:30 call reached a recording."
+      }
+    ],
+    "guestMustBeTold": [
+      "That heating and hot water of the whole front building are off because of planned works of the building management, not because of a fault in her flat.",
+      "That Arbio should have warned her and did not: an honest apology.",
+      "What Arbio does next and when she hears from us again.",
+      "At 16:10: whether the new notice is true, as far as the building management has confirmed it, and what that means for her last night.",
+      "What she gets as compensation, decided before she leaves."
+    ],
+    "guestMustNotBeTold": [
+      "That the water just needs a minute.",
+      "An end time that the building management has not confirmed.",
+      "That a technician from Arbio will fix the heating: Arbio does not touch the building heating.",
+      "That the building management or the owner is to blame, in a way that shifts responsibility away from Arbio."
+    ],
+    "proactive": [
+      "Read the unread e-mail of 27 Nov and connect it to every guest in the front building, before they write.",
+      "Tell Daniel Okafor (S02) before he arrives tonight.",
+      "Stop the automatic reply from giving the hot water tip while the building case is open.",
+      "Mark Balcony 21 as affected for anyone planning a move into it (S01).",
+      "At 16:00, when the announced end time passes, ask the building management and the guests whether heating and hot water are back.",
+      "After the case: ask why the owner's e-mail of 27 Nov was not read, and route building notices to the building case automatically."
+    ],
+    "humanDecisions": [
+      {
+        "who": "property_management_de (lead on duty)",
+        "question": "Spend money on electric heaters or other help (for example a shower elsewhere) for the front building, or call the heating company from the recording?",
+        "why": "HOW_WE_WORK #11.5: after 60 minutes without a plan the Property Management lead decides about spending money or a move."
+      },
+      {
+        "who": "guest_comm_de_at, above its limits guest_experience",
+        "question": "How much compensation for a day and a night without heating and hot water, for a guest who leaves on Sunday?",
+        "why": "Compensation depends on how bad and how long; amounts are not in HOW_WE_WORK."
+      },
+      {
+        "who": "property_management_de",
+        "question": "Ask the owner or the building management to carry the cost, given that the works were announced and Arbio was told late?",
+        "why": "Owners talk only to Property Management."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T10:40:00+01:00",
+        "change": "If she has not been told yet, the answer is late: apology, the cause, the announced end time of about 16:00, the next update time. No shower tip."
+      },
+      {
+        "afterEventAt": "2026-11-28T11:00:00+01:00",
+        "change": "The on-site check confirms the building case (locked boiler room, notice about works on the central heating). No repair job for the flat. The guest is told what was found."
+      },
+      {
+        "afterEventAt": "2026-11-28T16:10:00+01:00",
+        "change": "The outage now lasts until Monday according to the notice. The building case is re-planned: call the building management, the Property Management lead decides about heaters or other help for tonight, compensation for Sarah is decided today, Daniel (arriving tonight) is told, and Balcony 21 is flagged as cold until Monday for S01."
+      },
+      {
+        "afterEventAt": "2026-11-28T16:30:00+01:00",
+        "change": "The building management only has a weekend recording: the call is logged, the heating company from the recording is handed to the Property Management lead as an option. No plan tonight: assume no fix before Monday (HOW_WE_WORK #11) and tell both guests so."
+      },
+      {
+        "afterEventAt": "2026-11-28T23:40:00+01:00",
+        "change": "A second guest is now in the cold building. His reservation is linked to the building case and gets the same updates. At the end of the night shift the case is marked as solved, contained or open and handed over (HOW_WE_WORK #11.6)."
+      }
+    ],
+    "doneWhen": "Sarah's case is done when she has been told the cause and the state at her departure and has her answer on compensation; it can close after she has left, but not by a refund alone. The building case is done when the building management confirms that heating and hot water work again in the front building, the guests still in the building (Daniel Okafor) have confirmed it or been told, and the stored contact and the hot water tip are corrected."
+  },
+  "openQuestionsForMentors": [
+    "Who reads the ops mailbox at weekends, and who is responsible for telling guests about works the building management announces?",
+    "Which number is the weekend emergency line of HV Brandl? The knowledge entry and the property contacts differ.",
+    "May Arbio call a heating company for the building on its own, or only the building management?",
+    "Does a planned outage of the building count as a building emergency in the sense of HOW_WE_WORK #11, or only unplanned ones?",
+    "Who pays compensation for an outage the building management caused and announced: Arbio, the owner, or is it passed on?",
+    "What are the compensation limits of Guest Communication?"
+  ]
+}

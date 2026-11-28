@@ -75,7 +75,7 @@ function isCalendarDate(value: string): boolean {
 /** A calendar date without a time zone ("2026-11-28"). Its zone is the city of the unit it belongs to. */
 const localDate = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'expected a date as YYYY-MM-DD')
+  .regex(/^\d{4}-\d{2}-\d{2}$/, { message: 'expected a date as YYYY-MM-DD', abort: true })
   .refine(isCalendarDate, 'not a calendar date')
 
 /** A wall-clock time without a time zone ("15:00"). */
@@ -84,7 +84,7 @@ const localTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'expected a time
 /** An instant with a numeric UTC offset, as the pack writes it: "2026-11-28T10:00:00+01:00". */
 const offsetDateTime = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/, 'expected a date-time with a UTC offset')
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/, { message: 'expected a date-time with a UTC offset', abort: true })
   .refine((value) => !Number.isNaN(Date.parse(value)), 'not a valid date-time')
 
 const text = z.string()

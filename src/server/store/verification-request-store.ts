@@ -6,16 +6,11 @@ interface PendingRequest {
   createdAt: IsoTime
 }
 
-/** Beyond the contract: forgetting every pending request, for the demo reset. */
-export interface ResettableVerificationRequestStore extends VerificationRequestStore {
-  clearAll(): void
-}
-
 /**
  * Remembers which one-time-code request of the provider belongs to a case and purpose, so that the request
  * id never has to enter the event log. Memory only: after a restart the guest asks for a new code.
  */
-export function createVerificationRequestStore(): ResettableVerificationRequestStore {
+export function createVerificationRequestStore(): VerificationRequestStore {
   const pending = new Map<string, PendingRequest>()
   // JSON keeps the two parts apart whatever characters an id contains.
   const keyOf = (caseId: CaseId, purpose: VerificationPurpose): string => JSON.stringify([caseId, purpose])

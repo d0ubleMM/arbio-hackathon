@@ -2,9 +2,16 @@ import { constants, mkdirSync } from 'node:fs'
 import { mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { isoTime } from '@core/contracts'
-import type { Clock, IdGenerator, MediaId, StoredMedia } from '@core/contracts'
-import { decodeStoredMedia, describeMedia, encodeStoredMedia, isUsableMediaId, mediaAlreadyStored } from './media-meta'
-import type { ClearableMediaStore, MediaPutInput } from './media-meta'
+import type { Clock, IdGenerator, MediaId, MediaStore, StoredMedia } from '@core/contracts'
+import {
+  chooseMediaId,
+  decodeStoredMedia,
+  describeMedia,
+  encodeStoredMedia,
+  isUsableMediaId,
+  mediaAlreadyStored,
+} from './media-meta'
+import type { MediaPutInput } from './media-meta'
 
 const OWNER_ONLY_DIR = 0o700
 const OWNER_ONLY_FILE = 0o600
@@ -87,11 +94,12 @@ function isOwnFileName(name: string): boolean {
 
 /**
  * Media as plain files in one directory: <id>.bin holds the content, <id>.json the metadata. The names come
- * from the IdGenerator only, never from anything a guest, a craftsman or a model supplied. An item exists
+ * from the IdGenerator, or for reference media from the seed, never from anything a guest, a craftsman or a
+ * model supplied. An item exists
  * once its metadata file exists, which is written last and removed first, so readers never see half an item.
  * There is no state in memory: a second instance on the same directory, or the next process, reads the same.
  */
-export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clock: Clock }): ClearableMediaStore {
+export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clock: Clock }): MediaStore {
   const root = resolve(options.dir)
   // Here already, so that an unusable directory stops the start-up and not the first upload.
   mkdirSync(root, { recursive: true, mode: OWNER_ONLY_DIR })
@@ -114,7 +122,7 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
   }
 
   async function put(input: MediaPutInput): Promise<StoredMedia> {
-    const meta = describeMedia(input, options.ids.next('media'), isoTime(options.clock.now()))
+    const meta = describeMedia(input, chooseMediaId(input, options.ids), isoTime(options.clock.now()))
     const paths = pathsOf(meta.id)
     if (paths === undefined) throw new TypeError('media cannot be stored: invalid id')
     // The directory may have been removed while the server runs (a reset by hand); uploads go on regardless.

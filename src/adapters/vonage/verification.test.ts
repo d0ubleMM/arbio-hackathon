@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VonageConfig } from '@core/contracts'
-import { VonageError } from './errors'
+import { CreditExhaustedError, VonageError } from './errors'
 import { FIXED_NOW, decodeBearer, fakeFetch, jsonResponse, keyReader, problem, recordingLogger, testConfig, testKeys, type FetchHandler } from './testing'
 import { createVonageVerification, verifyBrand, verifyLocale, type VonageVerificationOptions } from './verification'
 
@@ -157,6 +157,14 @@ describe('verification start', () => {
     }
     const { service } = setup(() => jsonResponse(202, { something: 'else' }))
     expect(await failure(service.start(startSms))).toMatchObject({ kind: 'invalid_response', retryable: false })
+  })
+
+  it('reports used-up credit (HTTP 402) as a CreditExhaustedError, on start and on check', async () => {
+    const { service } = setup(() => problem(402, 'https://developer.vonage.com/en/api-errors/#low-balance'))
+    const onStart = await failure(service.start(startSms))
+    expect(onStart).toBeInstanceOf(CreditExhaustedError)
+    expect(onStart.message).toBe('vonage verify.start failed: payment, http 402, code low-balance, not retryable')
+    await expect(service.check({ requestId: 'c11236f4-00bf-4b89-84ba-88b25df97315', code: '123456' })).rejects.toBeInstanceOf(CreditExhaustedError)
   })
 })
 

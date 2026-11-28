@@ -128,7 +128,7 @@ function tempDir(): string {
 
 function openSqlite(path: string, ids: IdGenerator): SqliteEventStore {
   const store = createSqliteEventStore({ path, ids })
-  cleanups.push(() => store.close())
+  cleanups.push(() => void store.close())
   return store
 }
 
@@ -500,7 +500,7 @@ describe('sqlite event store', () => {
     const path = join(tempDir(), 'events.sqlite')
     const before = openSqlite(path, sequentialIds('run1-'))
     const firstRun = [...(await before.append(variedEvents(), T1)), ...(await before.append(messages(2), T2))]
-    before.close()
+    await before.close()
 
     const after = openSqlite(path, sequentialIds('run2-'))
     expect(await after.lastSeq()).toBe(8)
@@ -509,7 +509,7 @@ describe('sqlite event store', () => {
     const secondRun = await after.append(messages(2, 'later'), T3)
     expect(secondRun.map(event => event.seq)).toEqual([9, 10])
     expect(secondRun.map(event => event.id)).toEqual(['run2-event_1', 'run2-event_2'])
-    after.close()
+    await after.close()
 
     const third = openSqlite(path, sequentialIds('run3-'))
     expect((await third.readFrom(0)).map(event => event.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
@@ -544,7 +544,7 @@ describe('sqlite event store', () => {
     const path = join(tempDir(), 'events.sqlite')
     const before = openSqlite(path, scriptedIds(['evt_1', 'evt_2']))
     await before.append(messages(2), T1)
-    before.close()
+    await before.close()
 
     // A generator that starts counting again after a restart: must not overwrite or half-write anything.
     const after = openSqlite(path, scriptedIds(['evt_3', 'evt_1', 'evt_4']))
@@ -565,7 +565,7 @@ describe('sqlite event store', () => {
       const path = join(tempDir(), 'events.sqlite')
       const before = openSqlite(path, sequentialIds())
       await before.append([message(shortMarker), message(longText), ...messages(50)], T1)
-      before.close()
+      await before.close()
       // Closing moved everything into the main file: that is where a reset has to remove it from.
       expect(filesOf(path)).toEqual([path])
       expect([found(path, shortMarker), found(path, longMarker)]).toEqual([true, true])
@@ -574,7 +574,7 @@ describe('sqlite event store', () => {
       expect(await store.lastSeq()).toBe(52)
       await store.clear()
       expect([found(path, shortMarker), found(path, longMarker)]).toEqual([false, false])
-      store.close()
+      await store.close()
       expect([found(path, shortMarker), found(path, longMarker)]).toEqual([false, false])
 
       const after = openSqlite(path, sequentialIds())
@@ -642,8 +642,8 @@ describe('sqlite event store', () => {
   it('can be closed more than once and rejects every call afterwards', async () => {
     const store = openSqlite(join(tempDir(), 'events.sqlite'), sequentialIds())
     await store.append(messages(1), T1)
-    store.close()
-    store.close()
+    await store.close()
+    await store.close()
 
     await expect(store.append(messages(1), T2)).rejects.toThrow()
     await expect(store.readFrom(0)).rejects.toThrow()

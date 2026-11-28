@@ -13,6 +13,7 @@ export interface ClickHouseClientLike {
     format: 'JSONEachRow'
     query_params?: Record<string, unknown>
     clickhouse_settings?: ClickHouseSettings
+    abort_signal?: AbortSignal
   }): Promise<{ json(): Promise<unknown> }>
   insert(params: {
     table: string
@@ -41,6 +42,12 @@ const DATABASE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
  * (async_insert = 1) and answer only after their flush timeout; this adapter already sends batches, so it
  * asks for a synchronous insert. wait_for_async_insert stays on for servers whose profile forces
  * asynchronous inserts regardless: the answer then still means "written", never just "queued".
+ * With async_insert = 0 a SELECT right after an acknowledged append sees the rows (read-after-write for
+ * the event store).
+ *
+ * Insert deduplication is on by default since 26.2: a byte-identical block can be dropped as a repeat.
+ * Every row therefore carries a unique id (the event id, in both tables), so two different batches are
+ * never identical, while a retry of the very same batch is meant to be deduplicated.
  */
 export const ACKNOWLEDGED_INSERT: ClickHouseSettings = { async_insert: 0, wait_for_async_insert: 1 }
 
@@ -103,12 +110,14 @@ export async function selectRows(
   query: string,
   params: Record<string, string | number>,
   settings?: ClickHouseSettings,
+  signal?: AbortSignal,
 ): Promise<unknown[]> {
   const result = await client.query({
     query,
     format: 'JSONEachRow',
     query_params: params,
     ...(settings === undefined ? {} : { clickhouse_settings: settings }),
+    ...(signal === undefined ? {} : { abort_signal: signal }),
   })
   const rows = await result.json()
   if (!Array.isArray(rows)) throw new Error('ClickHouse returned a result that is not a list of rows')
@@ -125,13 +134,22 @@ export function parseIsoMillis(at: unknown): number | undefined {
 }
 
 /**
+ * The range a DateTime64(3) column holds on every server version still in use: older servers support
+ * 1900-01-01 .. 2299-12-31, newer ones more. A value outside is silently clamped by the server, so the
+ * stored time would differ from the sealed one and the event store would report its own row as tampered
+ * with on every read. Such a time is refused before it is sent.
+ */
+const DATETIME64_MIN_MS = Date.UTC(1900, 0, 1)
+const DATETIME64_MAX_MS = Date.UTC(2299, 11, 31, 23, 59, 59, 999)
+
+/**
  * 'YYYY-MM-DD HH:MM:SS.mmm' for a DateTime64(3, 'UTC') column. A string is used rather than a number
  * because the server reads strings in the column's time zone under every input setting, whereas the meaning
  * of a bare number (seconds or ticks) changed between server versions.
  */
 export function toClickHouseDateTime(at: unknown): string | undefined {
   const millis = parseIsoMillis(at)
-  if (millis === undefined) return undefined
+  if (millis === undefined || millis < DATETIME64_MIN_MS || millis > DATETIME64_MAX_MS) return undefined
   const iso = new Date(millis).toISOString()
   return ISO_UTC_MILLIS.test(iso) ? `${iso.slice(0, 10)} ${iso.slice(11, 23)}` : undefined
 }
@@ -154,6 +172,48 @@ export type LogFields = Record<string, string | number | boolean | undefined>
 export function describeError(error: unknown): LogFields {
   if (!(error instanceof Error)) return { errorName: typeof error }
   return { errorName: error.name, errorCode: stringProperty(error, 'type') ?? stringProperty(error, 'code') }
+}
+
+/** System codes of a connection that could not be opened or was dropped before the server answered. */
+const CONNECTION_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+])
+
+/** The official client reports an expired request_timeout with exactly this message and no code. */
+const CLIENT_TIMEOUT = /^Timeout error\b/
+
+/**
+ * Said with every failure to reach the server. A ClickHouse Cloud service idles after a while without
+ * queries, and connections time out while it is paused (verified note C1/C2a in docs/research).
+ */
+export const CLOUD_IDLE_HINT =
+  'If this is ClickHouse Cloud, the service may be idling: connections time out while it is paused. Wake it in the Cloud console (and turn idling off before a demo), then try again.'
+
+/** The server could not be reached at all, as opposed to a server that answered with an error. */
+export function isConnectionFailure(error: unknown): boolean {
+  let current: unknown = error
+  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
+    const code = stringProperty(current, 'code')
+    if (code !== undefined && CONNECTION_CODES.has(code)) return true
+    if (CLIENT_TIMEOUT.test(current.message)) return true
+    current = current.cause
+  }
+  return false
+}
+
+/** "<what> failed", plus the idling hint when the server could not be reached. Never the server's text. */
+export function failureMessage(what: string, error: unknown): string {
+  return isConnectionFailure(error) ? `${what} failed: the server could not be reached. ${CLOUD_IDLE_HINT}` : `${what} failed`
 }
 
 function stringProperty(source: object, key: string): string | undefined {

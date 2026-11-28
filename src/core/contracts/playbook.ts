@@ -45,7 +45,7 @@ export interface FactSpec {
   attributeKey?: string
   /** Question put to the guest when the fact is missing (source 'guest'). */
   askGuest?: LocalizedText
-  /** One line for the "this is what I understood" summary. {{value}} is replaced by the translated value. */
+  /** One line for the "this is what I understood" summary. {{value}} (the translated value) is its only placeholder. */
   summary?: LocalizedText
   /** Guest-facing translations of enum options. */
   optionLabels?: Record<string, LocalizedText>
@@ -156,7 +156,10 @@ export interface Playbook {
   safety: {
     /** true: act first, summarise afterwards; no confirmation card before dispatch. */
     emergency: boolean
-    /** true: a person always takes over; the agent only acknowledges and gathers facts. */
+    /**
+     * true: a person always takes over; the agent only acknowledges and gathers facts. PlaybookApi.shouldHandOver
+     * does not include this flag; the decision module checks it separately.
+     */
     alwaysHuman: boolean
     /** Immediate safety advice shown to the guest (e.g. "leave the apartment, do not use switches"). */
     guestSafetyNote?: LocalizedText

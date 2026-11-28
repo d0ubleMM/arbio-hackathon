@@ -1,0 +1,253 @@
+{
+  "id": "S13",
+  "title": "Can I bring my dog?",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": ["unt-6afae923ccc8"],
+    "reservationResourceIds": ["rsv-972e641d2606", "rsv-03585cf0370c"],
+    "buildingResourceId": "bld-c4dd6b9eba2c",
+    "propertyResourceId": "prp-0efd576848a5",
+    "city": "Berlin"
+  },
+  "people": {
+    "guest": {
+      "name": "Julia Brenner",
+      "language": "de",
+      "party": "1 adult from Leipzig (DE) with a small dog (6 kg) that is not in the booking, Booking.com, leisure; 3 to 6 December 2026"
+    },
+    "teams": ["guest_comm_de_at", "central_ops", "guest_experience", "property_management_de"],
+    "externals": ["Booking.com", "Lindenhof Grundbesitz GmbH (owner)", "HV Brandl (building management)"]
+  },
+  "stateAt10": [
+    "Reservation rsv-972e641d2606: Julia Brenner, 1 adult, 0 pets, Booking.com, Lindenhof Balcony 21 (front building, 2nd floor), 3 to 6 December (3 nights), confirmed, paymentState awaiting_charge, totalPaid 0 of 403.62 EUR, cancellation policy flexible_until_7_days.",
+    "09:20 she asked in German whether she may bring her small dog (6 kg, very calm), saying the Booking.com page said 'Haustiere auf Anfrage' (pets on request). 09:21 the automatic reply handed over in German. At 10:00 no colleague has answered and her message is unseen.",
+    "The unit allows no pets (maxPetsAllowed 0). The unit notes say no pets in the whole Lindenhof (owner rule, also in the lease), the unit FAQ answers 'Pets are not allowed in this apartment' and the Lindenhof house manual says 'No pets in the whole building (lease of the owner)'.",
+    "The Booking.com listing text is not in the pack; 'pets on request' is the guest's statement.",
+    "None of the Berlin units allows pets. The only flat in the pack that allows a dog is Hofgarten Top 7 in Vienna.",
+    "Balcony 21 itself has no heating and no hot water today: the central heating of the front building is under work by the building management. Its current guest is Sarah Whitfield (rsv-03585cf0370c, until 29 November, situation S04).",
+    "Julia's personal code 927207 is scheduled for the courtyard gate, the front building door and the lock of flat 21 from 3 December 15:00 to 6 December 11:00. Her departure cleaning is planned for 6 December 11:30.",
+    "Guest Communication on Saturday: Lena Hartmann (de, en) until 15:00, Tomás Ribeiro (en, pt, es) from 15:00. Central Ops works on Saturday until 20:00; Guest Experience Mon to Fri."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "contradiction",
+      "what": "Every place in Arbio's data says no pets for this flat and the whole Lindenhof, because the owner's lease forbids it. The guest says the Booking.com page said 'pets on request'. The listing text is not in the pack, so the contradiction rests on her word.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-6afae923ccc8", "field": "maxPetsAllowed", "value": "0" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-6afae923ccc8", "field": "operationalInfo.notes", "value": "...No pets in the whole Lindenhof (owner rule, also in the lease)." },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-6afae923ccc8", "field": "operationalInfo.faqs[0].description", "value": "Pets are not allowed in this apartment." },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-c8bca49063ac", "field": "latestRevision.bodyMarkdown", "value": "...**No pets** in the whole building (lease of the owner)...." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "4eda73ca-f455-4140-aa43-ea856b045f83", "field": "body", "value": "Hallo, ich komme am 3.12. Darf ich meinen kleinen Hund mitbringen (6 kg, sehr ruhig)? Bei Booking stand 'Haustiere auf Anfrage'." }
+      ],
+      "whyItMatters": "The answer to the guest is a clear no; no person can grant an exception to the owner's lease. If the listing really says 'on request', the mistake is Arbio's, which supports her wish to cancel free of charge, and the listing must be fixed by Central Ops before the next guest reads it. Whether the listing says so is a fact Central Ops has to check.",
+      "inference": true
+    },
+    {
+      "kind": "money",
+      "what": "The free cancellation period has ended: the policy is 'flexible until 7 days', which for an arrival on 3 December ended on 26 November. Nothing has been charged yet (awaiting_charge, 0 EUR paid).",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-972e641d2606", "field": "cancellationPolicy", "value": "flexible_until_7_days" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-972e641d2606", "field": "arrivalDate", "value": "2026-12-03" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-972e641d2606", "field": "paymentState", "value": "awaiting_charge" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-972e641d2606", "field": "totalPaid", "value": "0" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-972e641d2606", "field": "totalPrice", "value": "403.62" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-972e641d2606", "field": "channelName", "value": "bookingcom" }
+      ],
+      "whyItMatters": "Her request at 12:00 to cancel for free is outside her policy, so it is a decision for a person, not a rule the system can apply. Because nothing is charged yet, a free cancellation costs Arbio the booking, not a refund. Reading 'flexible until 7 days' as 'free until 7 days before arrival' is our interpretation.",
+      "inference": true
+    },
+    {
+      "kind": "availability",
+      "what": "No Arbio flat in Berlin allows a dog, so Arbio cannot offer her a pet-friendly alternative. The only flat in the pack that takes a dog (with a fee) is Hofgarten Top 7 in Vienna.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-04d1cfc2733a", "field": "maxPetsAllowed", "value": "0" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-f781c5368a2e", "field": "maxPetsAllowed", "value": "0" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a80ad179fd0b", "field": "maxPetsAllowed", "value": "0" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-01c572fed84c", "field": "maxPetsAllowed", "value": "0" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-467bd4d4d64f", "field": "maxPetsAllowed", "value": "0" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-7c8c5824772c", "field": "maxPetsAllowed", "value": "1" }
+      ],
+      "whyItMatters": "The system must not suggest another Arbio flat for her and the dog. The options are: come without the dog, or cancel.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "She writes in German. The colleague on the early shift speaks German until 15:00; the late shift colleague does not list German. Only the night phone colleague (from 23:00) lists German again.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-972e641d2606", "field": "guest.preferredLanguage", "value": "de" },
+        { "file": "data/arbio-pack/data/people.json", "id": "80204b2637f39f058f9823c3", "field": "attributes.languages", "value": "de, en" },
+        { "file": "data/arbio-pack/data/people.json", "id": "80204b2637f39f058f9823c3", "field": "attributes.availability", "value": "Sat and Sun early shift 07:00 to 15:00 this week" },
+        { "file": "data/arbio-pack/data/people.json", "id": "ce9f5895823b3860b75d7bc8", "field": "attributes.languages", "value": "en, pt, es" },
+        { "file": "data/arbio-pack/data/people.json", "id": "17f8847be6bf83c9f64c669a", "field": "attributes.languages", "value": "en, pl, de" },
+        { "file": "data/arbio-pack/data/people.json", "id": "d615bfffe2e77d0a4438ee2d", "field": "attributes.availability", "value": "Mon to Sat 08:00 to 20:00." }
+      ],
+      "whyItMatters": "The answer should go out before 15:00 or be drafted in German by the system for the late shift. Central Ops can check the Booking.com listing today.",
+      "inference": false
+    },
+    {
+      "kind": "same_unit_history",
+      "what": "S04 is the same flat: Sarah Whitfield, the current guest of Balcony 21, has had no hot water and cold radiators since this morning. The front building's central heating and hot water are run by the building management and are off today for a pump replacement. At 16:10 Sarah reports a notice that heating will only work again on Monday. Julia arrives on Thursday 3 December.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-03585cf0370c", "field": "unitResourceId", "value": "unt-6afae923ccc8" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "e4ac4b0f-abfa-4af3-a218-96dc63d14ee1", "field": "body", "value": "We let it run for 5 minutes. Still cold. The radiators are cold too." },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-6afae923ccc8", "field": "profile.technical.heating", "value": "Radiators, central heating of the building (HV Brandl)" },
+        { "file": "data/arbio-pack/data/emails.json", "id": "9acba215-6b9d-4140-afae-b387688639c7", "field": "body", "value": "...am Samstag, 28.11.2026, von 08:00 bis ca. 16:00 Uhr wird im Vorderhaus Lindenhofer Str. 38 die Umwälzpumpe der Zentralheizung getauscht...." },
+        { "file": "data/arbio-pack/data/situations.json", "id": "S04", "field": "whatCanStillHappen[2].text", "value": "There is a new notice in the staircase that the heating will only work again on Monday. Is that true? We leave tomorrow but this is not OK." }
+      ],
+      "whyItMatters": "Before her arrival someone must confirm that heating and hot water work again in the front building. If she cancels, that is one less arrival affected; if she comes, she should not arrive into a cold flat.",
+      "inference": false
+    },
+    {
+      "kind": "lock_device",
+      "what": "Her personal code is already scheduled for three devices, and her departure cleaning is in the plan. If she cancels, all of this must be withdrawn; if she comes, the code is her only way in (self check-in).",
+      "evidence": [
+        { "file": "data/arbio-pack/data/smart_locks.json", "id": "slc-3a6d8c500f9a", "field": "status", "value": "scheduled" },
+        { "file": "data/arbio-pack/data/smart_locks.json", "id": "slc-8e1f267d92fc", "field": "smartLockResourceId", "value": "sml-32265bcdf9fd" },
+        { "file": "data/arbio-pack/data/smart_locks.json", "id": "slc-4d63a443c5d6", "field": "smartLockResourceId", "value": "sml-8a4cbabb6d8b" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31928003", "field": "reservationResourceId", "value": "rsv-972e641d2606" }
+      ],
+      "whyItMatters": "A cancellation that leaves the codes active and the cleaning in the plan is the kind of loose end HOW_WE_WORK warns about (#3 and #10).",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The automatic reply in German promised that colleagues will get back 'in Kürze' (shortly), without a name or a time.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "c25a57b8-0556-44c0-a48c-b75c349e5f4c", "field": "body", "value": "Hallo Julia, danke für Ihre Nachricht. Ich habe das an meine Kolleginnen und Kollegen weitergegeben, sie melden sich in Kürze." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "4eda73ca-f455-4140-aa43-ea856b045f83", "field": "isSeen", "value": "false" }
+      ],
+      "whyItMatters": "The question has a clear answer in the unit data; the automatic reply should have answered it (the unit FAQ is exactly this question). Her 12:00 message comes because nobody answered.",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK Not covered here (pets)",
+      "HOW_WE_WORK Rules that hold for most cases"
+    ],
+    "rulesThatApply": [
+      "Not covered here: Pests, noise complaints, disputes with booking platforms and pets. There is no written process for some of these at all.",
+      "Owners talk only to Property Management. Any change to the building or the flat needs the owner's consent in writing.",
+      "README Who is who: Central Ops handles calendars, availability, relocations and the listings on Airbnb, Booking.com and Expedia.",
+      "README Who is who: Guest Experience handles compensation, refunds and reviews.",
+      "#10 What often goes wrong: Cancelling within 48 hours of arrival is punished by the booking platforms.",
+      "Hand over to a team, not a person. Guest Communication stays responsible for the guest.",
+      "How fast. High: within 2 hours. Medium: the same working day."
+    ]
+  },
+  "timeline": [
+    { "at": "2026-11-28T12:00:00+01:00", "kind": "guest_message", "by": "guest", "text": "Falls kein Hund erlaubt ist, möchte ich kostenlos stornieren.", "conditional": false, "condition": "" },
+    { "at": "2026-12-03T17:00:00+01:00", "kind": "email", "by": "System", "text": "If she came with the dog: the building management writes that a tenant saw a dog in the front building, and that dogs are not allowed in the house.", "conditional": true, "condition": "Julia arrived with her dog anyway, after being told no or because nobody answered." }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Answer Julia in German: dogs are not allowed in this flat or the whole house (a rule of the owner's lease), so the dog cannot come; apologise if the listing said otherwise; offer her the choice to come without the dog or to cancel, and say who decides about a free cancellation and by when.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "The answer is in the unit data. She plans her trip around it and follows up at 12:00. The German-speaking colleague is on shift until 15:00."
+      },
+      {
+        "what": "Check the Booking.com listing of Balcony 21 (and the other Lindenhof listings) for 'pets on request' and set pets to not allowed, matching the unit data.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-28T20:00:00+01:00",
+        "why": "Central Ops handles the channel listings and works on Saturdays until 20:00. A wrong listing keeps producing the same question and the same cancellation request."
+      },
+      {
+        "what": "Decide whether Julia may cancel free of charge although the free period ended on 26 November, and process it on Booking.com as a guest cancellation with the fee waived.",
+        "team": "guest_experience",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-30T12:00:00+01:00",
+        "why": "It is a money decision outside the policy. If the listing was wrong, the cause is Arbio's. Guest Experience works from Monday; she arrives Thursday, so Monday still leaves time before the 48 hour window. Who may waive a cancellation fee on a weekend is an open question."
+      },
+      {
+        "what": "If she cancels: release 3 to 6 December in the calendar, remove the departure cleaning of 6 December (job 31928003) and withdraw her scheduled codes on the gate, the front building door and flat 21.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "A cancelled booking whose cleaning and codes stay in place is a known failure (#3 and #10)."
+      },
+      {
+        "what": "If she keeps the booking: confirm before 3 December that heating and hot water in the front building work again.",
+        "team": "property_management_de",
+        "scope": "building",
+        "priority": "medium",
+        "dueBy": "2026-12-02T18:00:00+01:00",
+        "why": "The front building's central heating is off today (S04) and run by the building management, not Arbio."
+      },
+      {
+        "what": "Let the automatic replies answer the pet question for this unit from the unit FAQ, instead of handing it over.",
+        "team": "guest_comm_de_at",
+        "scope": "unit",
+        "priority": "low",
+        "dueBy": "2026-11-29T10:00:00+01:00",
+        "why": "The answer is a fixed rule in the unit data; a hand-over with 'in Kürze' wasted the morning."
+      }
+    ],
+    "guestMustBeTold": [
+      "In German: that dogs are not allowed in Balcony 21 and in the whole Lindenhof, because of a rule in the owner's lease, with no exception possible.",
+      "An apology if the Booking.com page made her think otherwise, and that Arbio is correcting it.",
+      "Her two options: come without the dog, or cancel.",
+      "On free cancellation: either the decision, or who decides (Guest Experience) and the day she will hear (Monday 30 November).",
+      "If she cancels: confirmation of the cancellation and that nothing will be charged.",
+      "If she keeps the booking: a reminder that the dog cannot come, and the normal check-in details."
+    ],
+    "guestMustNotBeTold": [
+      "That a dog might be possible 'on request', or that someone will ask the owner.",
+      "That a free cancellation is approved before someone with the authority decided it.",
+      "Advice to cancel through Booking.com in a way that would harm her or Arbio, or to bring the dog unnoticed.",
+      "The owner's name or the content of the lease.",
+      "Another 'wir melden uns in Kürze' without a name or a time.",
+      "Details about the current guests of the front building or their heating problem."
+    ],
+    "proactive": [
+      "Answer the dog question from the unit data (maxPetsAllowed 0, FAQ, notes, house manual) and see that all sources agree.",
+      "Treat the guest's claim about the Booking.com page as unverified and create a check of the listing for Central Ops.",
+      "Search for a pet-friendly alternative and report that none exists in Berlin.",
+      "Calculate that the free cancellation period ended on 26 November and that nothing has been charged yet, and show both to the person who decides.",
+      "Draft the reply in German and route it to the German-speaking colleague before 15:00.",
+      "On cancellation, withdraw the codes and the cleaning; on arrival, check the front building heating."
+    ],
+    "humanDecisions": [
+      {
+        "who": "Guest Experience (or Guest Communication if allowed on a weekend)",
+        "question": "Can Julia cancel free of charge outside her cancellation policy because the listing said pets on request?",
+        "why": "It costs the booking and depends on whether the listing was wrong; HOW_WE_WORK has no rule for pets or for waiving a cancellation fee."
+      },
+      {
+        "who": "Central Ops",
+        "question": "Does the Booking.com listing say 'pets on request', and since when?",
+        "why": "Only Central Ops can see and change the listings; the pack does not contain them."
+      },
+      {
+        "who": "Property Management Berlin (if she came with the dog)",
+        "question": "What does Arbio answer the building management, and does the guest have to remove the dog?",
+        "why": "The rule is part of the owner's lease; owners and the building talk to Property Management."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T12:00:00+01:00",
+        "change": "She wants to cancel for free if the dog is not allowed. If she has been answered: record her wish, give the decision about the free cancellation to Guest Experience (or decide it today if Guest Communication is allowed to), and tell her by when. If she has not been answered: answer now with the no and her options, in German, and apologise for the wait."
+      },
+      {
+        "afterEventAt": "2026-12-03T17:00:00+01:00",
+        "change": "Only if she came with the dog: Property Management Berlin answers the building management and takes it seriously (owner's lease); Guest Communication contacts Julia the same evening about the dog, kindly and clearly; Guest Experience decides on Monday whether any cost follows. Record on the unit that the listing and the guest messages must state the rule clearly."
+      }
+    ],
+    "doneWhen": "When Julia has a clear answer in German, the free cancellation question is decided by someone with the authority and told to her, either the booking is cancelled with the calendar, cleaning and codes cleaned up, or she arrives without a dog into a warm flat, and the Booking.com listing matches the no pets rule."
+  },
+  "openQuestionsForMentors": [
+    "What is Arbio's process for pets? HOW_WE_WORK lists pets as not covered.",
+    "May Guest Communication waive a cancellation fee on a weekend when the listing was wrong, or only Guest Experience?",
+    "How is a free cancellation done on Booking.com without the host cancelling (which the platforms punish)?",
+    "Who checks that the pet setting on all channels matches the unit data, and how often?",
+    "What happens if a guest arrives with a dog anyway: is the stay ended, is there a fee?"
+  ]
+}

@@ -6,17 +6,24 @@ import {
   ALL_CASE_STATUSES,
   C1,
   C2,
+  B1,
   E1,
   EVENT_TYPES,
+  ISSUE1,
   K1,
   K2,
+  LOCK1,
   Q1,
   Q2,
   R1,
+  RES1,
   SAMPLES,
   T1,
   T2,
   T3,
+  U1,
+  U2,
+  X1,
   after,
   baseLog,
   baseWorld,
@@ -79,10 +86,23 @@ describe('purity', () => {
 
   it('hands out a fresh empty world every time', () => {
     const first = stateApi.empty()
-    expect(first).toStrictEqual({ seq: 0, cases: {}, tickets: {}, questions: {}, knowledge: {}, ruleProposals: {}, effects: {}, approvedRules: [] })
+    expect(first).toStrictEqual({
+      seq: 0,
+      cases: {},
+      tickets: {},
+      questions: {},
+      knowledge: {},
+      ruleProposals: {},
+      effects: {},
+      approvedRules: [],
+      issues: {},
+      devices: {},
+    })
     expect(stateApi.empty()).not.toBe(first)
     expect(stateApi.empty().cases).not.toBe(first.cases)
     expect(stateApi.empty().approvedRules).not.toBe(first.approvedRules)
+    expect(stateApi.empty().issues).not.toBe(first.issues)
+    expect(stateApi.empty().devices).not.toBe(first.devices)
   })
 })
 
@@ -159,9 +179,21 @@ describe('replay', () => {
 // ---------------------------------------------------------------------------------------------------
 
 /** These create something; every other event type needs what it refers to. */
-const CREATING: EventType[] = ['case.opened', 'ticket.created', 'question.asked', 'knowledge.stored', 'rule.proposed', 'outbound.requested']
+const CREATING: EventType[] = [
+  'case.opened',
+  'ticket.created',
+  'question.asked',
+  'knowledge.stored',
+  'rule.proposed',
+  'outbound.requested',
+  'issue.detected',
+]
 
-const KNOWN_IDS: string[] = [C1, C2, T1, T2, Q1, K1, R1, E1]
+/** Records the last state of the device whether or not any case is about it. */
+const RECORDING: EventType[] = ['device.event_received']
+
+/** Cases, tickets, questions, knowledge, rules, effects, the issue, and what notes are routed by. */
+const KNOWN_IDS: string[] = [C1, C2, T1, T2, Q1, K1, R1, E1, ISSUE1, X1, RES1, U1, U2, B1]
 
 /** The same event, referring to nothing that exists. */
 function pointingNowhere<P extends EventPayload>(payload: P): P {
@@ -170,7 +202,7 @@ function pointingNowhere<P extends EventPayload>(payload: P): P {
 }
 
 describe('events that refer to something unknown', () => {
-  it.each(EVENT_TYPES.filter((type) => !CREATING.includes(type)))('%s: only the seq changes', (type) => {
+  it.each(EVENT_TYPES.filter((type) => !CREATING.includes(type) && !RECORDING.includes(type)))('%s: only the seq changes', (type) => {
     const world = baseWorld()
     const event = envelope(world.seq + 1, pointingNowhere(SAMPLES[type]))
     expect(reduce(world, event)).toStrictEqual({ ...world, seq: world.seq + 1 })
@@ -180,7 +212,14 @@ describe('events that refer to something unknown', () => {
   it.each(EVENT_TYPES)('%s: applies to the empty world without throwing', (type) => {
     const next = reduce(stateApi.empty(), envelope(1, SAMPLES[type]))
     expect(next.seq).toBe(1)
-    if (!CREATING.includes(type)) expect(next).toStrictEqual({ ...stateApi.empty(), seq: 1 })
+    if (!CREATING.includes(type) && !RECORDING.includes(type)) expect(next).toStrictEqual({ ...stateApi.empty(), seq: 1 })
+  })
+
+  it('device.event_received for a device no case is about records the device and notes nothing', () => {
+    const world = baseWorld()
+    const next = after(world, pointingNowhere(SAMPLES['device.event_received']))
+    expect(next.devices[LOCK1]?.lastKind).toBe('battery_low')
+    expect(next.cases).toStrictEqual(world.cases)
   })
 
   it('ticket.created links only the cases that exist', () => {

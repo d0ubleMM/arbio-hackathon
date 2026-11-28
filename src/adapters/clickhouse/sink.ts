@@ -1,6 +1,6 @@
 import type { ClickHouseSettings } from '@clickhouse/client'
 import type { AdapterDeps, AnalyticsEvent, ClickHouseConfig, EventSink } from '@core/contracts'
-import { ACKNOWLEDGED_INSERT, createClickHouseClient, describeError, qualify } from './client'
+import { ACKNOWLEDGED_INSERT, CLOUD_IDLE_HINT, createClickHouseClient, describeError, isConnectionFailure, qualify } from './client'
 import type { ClickHouseClientLike, LogFields } from './client'
 import { toAnalyticsRow } from './rows'
 import type { AnalyticsRow, RowResult } from './rows'
@@ -147,12 +147,17 @@ export function createClickHouseSink(config: ClickHouseConfig, deps: AdapterDeps
     consecutiveFailures += 1
     counters.failures += 1
     dropOverflow()
-    report('warn', 'clickhouse sink: write failed, will retry', {
+    const unreachable = isConnectionFailure(error)
+    const message = unreachable
+      ? `clickhouse sink: server unreachable, will retry. ${CLOUD_IDLE_HINT}`
+      : 'clickhouse sink: write failed, will retry'
+    report('warn', message, {
       rows: batch.length,
       buffered: buffer.length,
       attempt: consecutiveFailures,
       retryInMs: closed ? undefined : retryDelay(),
       ...describeError(error),
+      unreachable,
     })
   }
 

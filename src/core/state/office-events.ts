@@ -64,6 +64,8 @@ export const officeHandlers = {
       ...optional('ticketId', ticketId),
       kind: p.kind,
       subject: p.subject,
+      team: p.team,
+      urgency: p.urgency,
       text: p.text,
       why: p.why,
       ...optional('proposal', p.proposal),

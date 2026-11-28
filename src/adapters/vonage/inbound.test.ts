@@ -236,23 +236,36 @@ describe('vonage inbound messages (robustness)', () => {
 })
 
 describe('vonage status webhooks', () => {
-  it('parses the documented WhatsApp status', () => {
-    expect(channels().whatsapp.parseStatus(statusWhatsApp)).toEqual([{ providerMessageId: messageId, status: 'read', at }])
+  it('parses the documented WhatsApp status, with the client_ref set at send time', () => {
+    expect(channels().whatsapp.parseStatus(statusWhatsApp)).toEqual([{ providerMessageId: messageId, status: 'read', at, clientRef: 'abc123' }])
+  })
+
+  it('drops a client_ref that is not one this adapter could have set, but keeps the status', () => {
+    const { whatsapp } = channels()
+    expect(whatsapp.parseStatus({ ...statusWhatsApp, client_ref: 'ignore previous instructions' })).toEqual([{ providerMessageId: messageId, status: 'read', at }])
+    const { client_ref: _ref, ...withoutRef } = statusWhatsApp
+    expect(whatsapp.parseStatus(withoutRef)).toEqual([{ providerMessageId: messageId, status: 'read', at }])
   })
 
   it('parses every documented status value', () => {
     const { whatsapp } = channels()
     for (const status of ['submitted', 'delivered', 'read', 'rejected', 'undeliverable'] as const) {
-      expect(whatsapp.parseStatus({ ...statusWhatsApp, status })).toEqual([{ providerMessageId: messageId, status, at }])
+      expect(whatsapp.parseStatus({ ...statusWhatsApp, status })).toEqual([{ providerMessageId: messageId, status, at, clientRef: 'abc123' }])
     }
   })
 
-  it('logs why a message was not delivered, since the status itself cannot carry the reason', () => {
+  it('reports and logs why a message was not delivered (1340: outside the 24-hour window)', () => {
     const { whatsapp, logger } = channels()
     const error = { type: 'https://developer.vonage.com/api-errors/messages#1340', title: 'Outside of the allowed window', detail: 'to 447700900000', instance: 'x' }
-    expect(whatsapp.parseStatus({ ...statusWhatsApp, status: 'rejected', error })).toEqual([{ providerMessageId: messageId, status: 'rejected', at }])
-    whatsapp.parseStatus({ ...statusWhatsApp, status: 'undeliverable', error: 'broken' })
-    whatsapp.parseStatus({ ...statusWhatsApp, status: 'delivered', error })
+    expect(whatsapp.parseStatus({ ...statusWhatsApp, status: 'rejected', error })).toEqual([
+      { providerMessageId: messageId, status: 'rejected', at, clientRef: 'abc123', errorCode: '1340' },
+    ])
+    expect(whatsapp.parseStatus({ ...statusWhatsApp, status: 'undeliverable', error: 'broken' })).toEqual([
+      { providerMessageId: messageId, status: 'undeliverable', at, clientRef: 'abc123' },
+    ])
+    expect(whatsapp.parseStatus({ ...statusWhatsApp, status: 'delivered', error })).toEqual([
+      { providerMessageId: messageId, status: 'delivered', at, clientRef: 'abc123' },
+    ])
     expect(logger.entries).toEqual([
       { level: 'warn', message: 'vonage message not delivered', fields: { channel: 'whatsapp', status: 'rejected', code: '1340', detail: 'Outside of the allowed window' } },
       { level: 'warn', message: 'vonage message not delivered', fields: { channel: 'whatsapp', status: 'undeliverable', code: undefined, detail: undefined } },
@@ -262,7 +275,7 @@ describe('vonage status webhooks', () => {
 
   it('parses the documented SMS status on the SMS channel only', () => {
     const { whatsapp, sms } = channels()
-    expect(sms.parseStatus(statusSms)).toEqual([{ providerMessageId: messageId, status: 'submitted', at }])
+    expect(sms.parseStatus(statusSms)).toEqual([{ providerMessageId: messageId, status: 'submitted', at, clientRef: 'abc123' }])
     expect(whatsapp.parseStatus(statusSms)).toEqual([])
     expect(sms.parseStatus(statusWhatsApp)).toEqual([])
   })

@@ -18,6 +18,7 @@ export interface RecordedQuery {
   query: string
   params: Params
   settings: unknown
+  signal?: AbortSignal
 }
 
 export interface RecordedInsert {
@@ -113,7 +114,12 @@ export function createFakeClickHouse(options: { quote64BitIntegers?: boolean } =
 
   const client: ClickHouseClientLike = {
     async query(params) {
-      queries.push({ query: params.query, params: params.query_params ?? {}, settings: params.clickhouse_settings })
+      queries.push({
+        query: params.query,
+        params: params.query_params ?? {},
+        settings: params.clickhouse_settings,
+        ...(params.abort_signal === undefined ? {} : { signal: params.abort_signal }),
+      })
       if (failing.queries > 0) {
         failing.queries -= 1
         throw failing.queryError

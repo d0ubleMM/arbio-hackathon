@@ -69,6 +69,7 @@ export function tapPlaybook(): Playbook {
         type: 'number',
         description: 'Roughly how many drops fall per minute.',
         source: 'guest',
+        askGuest: { en: 'About how many drops a minute?', de: 'Etwa wie viele Tropfen pro Minute?' },
         requiredFor: [],
       },
       {

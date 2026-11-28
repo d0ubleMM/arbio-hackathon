@@ -5,15 +5,32 @@
  *
  * Built on fetch and node:crypto rather than the installed @vonage/server-sdk; the reasons are in auth.ts.
  */
-export { createVonageMessaging, createVonageSms, MESSAGES_ENDPOINT, MESSAGES_SANDBOX_ENDPOINT, SANDBOX_SEND_INTERVAL_MS } from './messaging'
-export type { InteractiveMode, VonageMessagingOptions, VonageSmsOptions } from './messaging'
+export {
+  createVonageMessaging,
+  createVonageSms,
+  DEFAULT_INTERACTIVE_RETRY_AFTER_MS,
+  MESSAGES_ENDPOINT,
+  MESSAGES_SANDBOX_ENDPOINT,
+  SANDBOX_SEND_INTERVAL_MS,
+  SANDBOX_WHATSAPP_NUMBER,
+} from './messaging'
+export type {
+  InteractiveMode,
+  VonageMessagingChannel,
+  VonageMessagingOptions,
+  VonageSendInput,
+  VonageSendResult,
+  VonageSmsOptions,
+} from './messaging'
+export type { VonageChannelStatus } from './inbound'
 export { createVonageVerification, verifyBrand, verifyLocale, VERIFY_CODE_LENGTH, VERIFY_ENDPOINT } from './verification'
 export type { VonageVerificationOptions } from './verification'
 export { withSendBudget } from './budget'
 export type { BudgetedMessagingChannel } from './budget'
-export { SendBudgetExceededError, VonageError, isVonageError } from './errors'
+export { CreditExhaustedError, InteractiveRejectedError, SendBudgetExceededError, VonageError, isVonageError } from './errors'
 export type { VonageErrorKind } from './errors'
 export { SMS_TEXT_LIMIT, WHATSAPP_LIMITS } from './outbound'
 export type { InteractiveStyle } from './outbound'
-export { VONAGE_MEDIA_HOST_SUFFIXES, allowedMediaUrl } from './media'
+export { DEFAULT_NUMBERED_REPLY_HINT } from './numbered'
+export { DEFAULT_MAX_MEDIA_BYTES, VONAGE_MEDIA_HOST_SUFFIXES, allowedMediaUrl } from './media'
 export type { PrivateKeyReader } from './auth'

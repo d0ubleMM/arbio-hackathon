@@ -42,6 +42,8 @@ export type CaseStatusEvent = keyof typeof CASE_STATUS_AFTER
 /** A case in one of these statuses stays there until one of WAYS_OUT happens. */
 const HELD: readonly CaseStatus[] = ['handed_over', 'resolved']
 const WAYS_OUT: readonly CaseStatusEvent[] = ['case.returned_to_agent', 'case.reopened']
+/** Staff who took a case over may close it themselves, so case.resolved also leaves handed_over. */
+const LEAVES_HANDOVER: readonly CaseStatusEvent[] = ['case.resolved']
 
 function unlessHeld(current: CaseStatus, target: CaseStatus): CaseStatus {
   return HELD.includes(current) ? current : target
@@ -49,7 +51,9 @@ function unlessHeld(current: CaseStatus, target: CaseStatus): CaseStatus {
 
 export function caseStatusAfter(current: CaseStatus, event: CaseStatusEvent): CaseStatus {
   const target = CASE_STATUS_AFTER[event]
-  return WAYS_OUT.includes(event) ? target : unlessHeld(current, target)
+  if (WAYS_OUT.includes(event)) return target
+  if (current === 'handed_over' && LEAVES_HANDOVER.includes(event)) return target
+  return unlessHeld(current, target)
 }
 
 /** agent.message_sent: only the kinds that ask something of the guest make the case wait for the guest. */

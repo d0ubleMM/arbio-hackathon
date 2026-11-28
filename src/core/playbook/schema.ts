@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { CASE_CATEGORIES } from '@core/contracts'
 import type {
   CompensationRule,
   Condition,
@@ -49,7 +50,8 @@ const filled = z.string().regex(/\S/, 'must not be blank')
 const notNegative = z.number().min(0)
 const count = z.int('expected a whole number')
 
-const localizedTextSchema = z.object({ en: filled }).catchall(z.string().optional())
+/** A blank translation is not a missing one: pick() would show it instead of falling back to English. */
+const localizedTextSchema = z.object({ en: filled }).catchall(filled.optional())
 
 /** Money is counted in cents: a fraction here is always a mistake (19.99 instead of 1999). */
 const moneySchema = z.strictObject({
@@ -211,7 +213,15 @@ const dueRuleSchema = z.discriminatedUnion('kind', [
 const workRuleSchema = z.strictObject({
   id: filled,
   when: conditionSchema,
-  team: oneOf<Team>({ maintenance: true, cleaning: true, local_ops: true, guest_comms: true, finance: true }),
+  team: oneOf<Team>({
+    maintenance: true,
+    cleaning: true,
+    local_ops: true,
+    guest_comms: true,
+    guest_experience: true,
+    central_ops: true,
+    finance: true,
+  }),
   skill: z.string().optional(),
   scopeLevel: oneOf<ScopeLevel>({ reservation: true, unit: true, building: true }),
   title: localizedTextSchema,
@@ -231,7 +241,8 @@ type Basis<Type extends CompensationRule['basis']['type']> = Extract<Compensatio
 const compensationBasisSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('percent_of_nightly_rate'),
-    percent: notNegative,
+    // Per night affected; more than the whole nightly rate is always a typo (policy caps the total anyway).
+    percent: notNegative.max(100),
     nightsFact: filled.optional(),
   } satisfies ShapeOf<Basis<'percent_of_nightly_rate'>>),
   z.strictObject({ type: z.literal('fixed'), amount: moneySchema } satisfies ShapeOf<Basis<'fixed'>>),
@@ -273,13 +284,21 @@ const systemActionRuleSchema = z.strictObject({
   refusal: localizedTextSchema.optional(),
 } satisfies ShapeOf<SystemActionRule>)
 
+/** The closed vocabulary of CASE_CATEGORIES; a blank category is reported as blank, like a blank id. */
+const categorySchema = z.enum(CASE_CATEGORIES, {
+  error: issue =>
+    typeof issue.input === 'string' && issue.input.trim() === ''
+      ? 'must not be blank'
+      : `unknown category ${JSON.stringify(issue.input)}: expected one of CASE_CATEGORIES (${CASE_CATEGORIES.join(', ')})`,
+})
+
 type Media = NonNullable<Playbook['media']>
 type Incident = NonNullable<Playbook['incident']>
 
 export const playbookSchema = z.strictObject({
   id: filled,
-  version: z.number(),
-  category: filled,
+  version: count.min(1),
+  category: categorySchema,
   title: localizedTextSchema,
   description: z.string(),
   examples: z.array(z.string()),

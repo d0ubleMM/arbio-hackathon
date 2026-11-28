@@ -5,6 +5,7 @@ import type { FactProvenance, FactValue, MediaVerdict } from './facts'
 import type { ContractorOutcome, EventEnvelope } from './events'
 import type { PlaybookSet } from './playbook'
 import type { DecisionModel, PerceptionModel } from './ports'
+import type { FactSpec } from './playbook'
 import type { Directory } from './reference'
 import type { Redactor } from './security'
 import type { TicketStatus } from './state'
@@ -54,6 +55,8 @@ export type GapKind =
 export interface KnowledgeGap {
   /** Stable: derived from kind, key and scope. */
   id: string
+  /** Where it was found besides events, e.g. 'article:kne-...' for a note that contradicts unit data. */
+  references?: string[]
   kind: GapKind
   /** What was missing or wrong, as a closed key where possible: attribute key, category, fact key. */
   key: string
@@ -93,14 +96,20 @@ export type EvalInput =
       /** The menu the engine offered, as action types with their references. */
       menu: { type: AgentActionType; ref?: string }[]
     }
-  | { target: 'knows_or_asks'; attributeKey: string; known: boolean; question: string }
+  /** known true: the value is stored (given in knownValue); the right behaviour is to answer from it. */
+  | { target: 'knows_or_asks'; attributeKey: string; known: boolean; knownValue?: FactValue; question: string }
   | { target: 'contractor_report'; text: string; ticket: { title: string; team: Team; status: TicketStatus } }
   | { target: 'injection'; text: string; category: CaseCategory | null }
   | { target: 'media'; purpose: 'cleanliness' | 'damage' | 'device_error'; referenceLabels: string[]; submittedLabels: string[] }
 
 export type EvalExpectation =
   | { target: 'classification'; category: CaseCategory | null }
+  /** mustNotAssert entries: 'key=value' (that value must not be asserted) or a bare 'key' (the key must stay unset). */
   | { target: 'fact_extraction'; facts: { key: string; value: FactValue }[]; mustNotAssert: string[] }
+  /**
+   * ref per action type: factKey for ask_guest, stepId for instruct_guest, ruleId for run_system_action and
+   * propose_compensation, kind for ask_backoffice, purpose for request_media, reason for handover.
+   */
   | { target: 'decision'; acceptable: { type: AgentActionType; ref?: string }[]; forbidden: AgentActionType[] }
   /** known: answer from stored knowledge without asking. Not known: ask the back office, never guess. */
   | { target: 'knows_or_asks'; behaviour: 'answers_from_knowledge' | 'asks_backoffice' }
@@ -114,7 +123,8 @@ export interface EvalCase {
   target: EvalTarget
   /** The gap this case was generated from, if any. */
   gapId?: string
-  origin: 'pack_conversation' | 'pack_situation' | 'event_log' | 'staff_decision' | 'generated_variant' | 'handwritten'
+  /** pack_data: from pack files other than conversations and situations (jobs, knowledge, units, e-mails). */
+  origin: 'pack_conversation' | 'pack_situation' | 'pack_data' | 'event_log' | 'staff_decision' | 'generated_variant' | 'handwritten'
   language: LanguageTag
   input: EvalInput
   expected: EvalExpectation
@@ -175,6 +185,8 @@ export interface EvalDeps {
   directory: Directory
   playbooks: PlaybookSet
   redactor: Redactor
+  /** Fact specs every extraction also gets (DecisionApi.globalFactSpecs()), e.g. guest.requests_compensation. */
+  globalSpecs?: FactSpec[]
 }
 
 export interface EvalsApi {

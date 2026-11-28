@@ -12,7 +12,14 @@
  * read statements of the event store to the real server, which is the proof that the server accepts them.
  * It only reads.
  */
-import { clickHouseSchema, createClickHouseAnalytics, createClickHouseClient, createClickHouseEventStore } from '@adapters/clickhouse'
+import {
+  CLOUD_IDLE_HINT,
+  clickHouseSchema,
+  createClickHouseAnalytics,
+  createClickHouseClient,
+  createClickHouseEventStore,
+  isConnectionFailure,
+} from '@adapters/clickhouse'
 import type { ClickHouseClientLike } from '@adapters/clickhouse'
 import { isoTime } from '@core/contracts'
 import type { Analytics, ClickHouseConfig, IdGenerator, Logger, TimeWindow } from '@core/contracts'
@@ -56,6 +63,7 @@ async function step(label: string, task: () => Promise<string | void>): Promise<
     return true
   } catch (error) {
     console.error(`FAILED  ${label}\n        ${reason(error)}`)
+    if (isConnectionFailure(error)) console.error(`        ${CLOUD_IDLE_HINT}`)
     return false
   }
 }
@@ -147,6 +155,7 @@ main().then(
   },
   (error: unknown) => {
     console.error(reason(error))
+    if (isConnectionFailure(error)) console.error(CLOUD_IDLE_HINT)
     process.exitCode = 1
   },
 )

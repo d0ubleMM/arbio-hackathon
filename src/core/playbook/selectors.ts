@@ -59,9 +59,7 @@ export function applicableWork(playbook: Playbook, facts: FactSet, options: { co
 
 /**
  * Inferred facts count here, so that a compensation can be shown with the plan before the guest confirms
- * it. The money decision itself has to rest on confirmed facts: pass confirmedOnly for that. PlaybookApi
- * does not declare this parameter yet; until it does, callers get the same answer by filtering the rules
- * with evaluate(rule.when, facts, { confirmedOnly: true }).
+ * it. The money decision itself has to rest on confirmed facts: pass { confirmedOnly: true } for that.
  */
 export function applicableCompensation(playbook: Playbook, facts: FactSet, options: EvaluateOptions = {}): CompensationRule[] {
   return playbook.compensation.filter(rule => evaluate(rule.when, facts, options))

@@ -18,6 +18,8 @@ import {
   ACKNOWLEDGED_INSERT,
   createClickHouseClient,
   describeError,
+  failureMessage,
+  isConnectionFailure,
   parseIsoMillis,
   qualify,
   selectRows,
@@ -71,6 +73,8 @@ export class EventLogIntegrityError extends Error {
 }
 
 const DEFAULT_PAGE_SIZE = 2000
+/** The check after a failed insert must not double the time the engine waits for an unreachable server. */
+const LANDED_CHECK_TIMEOUT_MS = 5000
 
 /**
  * On a replicated or shared (Cloud) table a read can reach a replica that has not fetched the latest
@@ -123,6 +127,8 @@ export function createClickHouseEventStore(
 
   /** undefined: not loaded yet, a write is in flight, or a write failed and its outcome is unknown. */
   let knownLastSeq: number | undefined
+  /** Counts clears, so that a read which overlapped one does not mistake the reset for lost rows. */
+  let generation = 0
   let tail: Promise<void> = Promise.resolve()
 
   /** One writer, one operation at a time: seq assignment and insert must not interleave. */
@@ -136,8 +142,8 @@ export function createClickHouseEventStore(
     try {
       return await task()
     } catch (error) {
-      logger.error(`clickhouse event store: ${operation} failed`, { ...fields, ...describeError(error) })
-      throw new Error(`ClickHouse event store: ${operation} failed`, { cause: error })
+      logger.error(`clickhouse event store: ${operation} failed`, { ...fields, ...describeError(error), unreachable: isConnectionFailure(error) })
+      throw new Error(failureMessage(`ClickHouse event store: ${operation}`, error), { cause: error })
     }
   }
 
@@ -168,16 +174,48 @@ export function createClickHouseEventStore(
     // Unknown until the server has answered: if the insert fails, it may still have reached the table,
     // and the next operation has to ask the server instead of reusing seqs that might be taken.
     knownLastSeq = undefined
-    await guarded('append', { events: sealed.length }, () =>
-      client.insert({
+    try {
+      await client.insert({
         table: events,
         values: sealed.map(entry => entry.row),
         format: 'JSONEachRow',
         clickhouse_settings: insertSettings,
-      }),
-    )
+      })
+    } catch (error) {
+      logger.error('clickhouse event store: append failed', { events: sealed.length, ...describeError(error), unreachable: isConnectionFailure(error) })
+      // A timeout or a dropped connection after the server wrote the rows looks like a failure here.
+      // Telling the engine "failed" would leave events in the log that the engine never folded and would
+      // probably write again. So the server is asked what it holds after lastSeq.
+      if ((await landedRows(lastSeq, sealed.map(entry => entry.row))) === 'all') {
+        knownLastSeq = lastSeq + sealed.length
+        logger.warn('clickhouse event store: append confirmed by reading it back after a failed answer', { events: sealed.length })
+        return sealed.map(entry => entry.envelope)
+      }
+      throw new Error(failureMessage('ClickHouse event store: append', error), { cause: error })
+    }
     knownLastSeq = lastSeq + sealed.length
     return sealed.map(entry => entry.envelope)
+  }
+
+  /**
+   * After a failed insert: 'all' only if the rows right after lastSeq are exactly the ones just sent
+   * (same seq, id and ciphertext, which nobody else can produce). Anything else, including a check that
+   * fails or takes too long, counts as 'not' and the caller sees the original failure.
+   */
+  async function landedRows(lastSeq: number, sent: Record<string, unknown>[]): Promise<'all' | 'not'> {
+    try {
+      const params = { after_seq: lastSeq, page_size: sent.length + 1 }
+      const rows = await selectRows(client, selectAfter(events), params, readSettings, AbortSignal.timeout(LANDED_CHECK_TIMEOUT_MS))
+      if (rows.length !== sent.length) return 'not'
+      const same = rows.every((raw, index) => {
+        const row = storedRow.safeParse(raw)
+        const expected = sent[index]
+        return row.success && expected !== undefined && row.data.seq === expected.seq && row.data.id === expected.id && row.data.payload_enc === expected.payload_enc
+      })
+      return same ? 'all' : 'not'
+    } catch {
+      return 'not'
+    }
   }
 
   async function readFrom(afterSeq: number, limit?: number): Promise<EventEnvelope[]> {
@@ -185,6 +223,7 @@ export function createClickHouseEventStore(
     if (limit !== undefined) assertCount('limit', limit)
     // Taken before the first query: everything acknowledged by now has to be visible to this read.
     const acknowledged = knownLastSeq
+    const startedIn = generation
     const envelopes: EventEnvelope[] = []
     let cursor = afterSeq
     let reachedEnd = false
@@ -200,7 +239,8 @@ export function createClickHouseEventStore(
       }
       reachedEnd = rows.length < wanted
     }
-    if (reachedEnd && acknowledged !== undefined && cursor < acknowledged) {
+    // A clear (demo reset) during the read legitimately removes acknowledged rows.
+    if (reachedEnd && acknowledged !== undefined && startedIn === generation && cursor < acknowledged) {
       throw integrityViolation(logger, cursor + 1, `the log ends at seq ${cursor} although seq ${acknowledged} was acknowledged`)
     }
     return limit === undefined ? envelopes : envelopes.slice(0, limit)
@@ -208,6 +248,7 @@ export function createClickHouseEventStore(
 
   async function clear(): Promise<void> {
     knownLastSeq = undefined
+    generation += 1
     await guarded('clearing the log', {}, () => client.command({ query: `TRUNCATE TABLE ${events}` }))
     knownLastSeq = 0
     logger.warn('clickhouse event store: log cleared')
@@ -219,6 +260,8 @@ export function createClickHouseEventStore(
     lastSeq: () => serialised(currentLastSeq),
     clear: () => serialised(clear),
     close: async () => {
+      // An append on its way must get its answer before the connection goes.
+      await tail
       if (options.client === undefined) await client.close()
     },
   }

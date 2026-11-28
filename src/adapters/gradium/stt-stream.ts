@@ -5,6 +5,7 @@ import { GradiumError, errorFromProviderMessage, errorFromSocketClose } from './
 import { parseSpeechToTextMessage, type SpeechToTextMessage } from './messages'
 import type { WebSocketConstructorLike, WebSocketLike } from './options'
 import { joinWords } from './text'
+import { SegmentCollector, type TimedSegment } from './timing'
 
 /**
  * One live transcription session on wss://.../speech/asr
@@ -19,6 +20,9 @@ import { joinWords } from './text'
  *   arrived: onFinal with the complete turn, then onTurnEnd.
  * - After end(), the server sends what is left and "end_of_stream": onFinal with the rest, no onTurnEnd,
  *   because ending the stream was the caller's decision and not something the model detected.
+ * - Optional onWord gets every word with start (from "text") and stop (from "end_text") in seconds since
+ *   the start of the stream, corrected by delay_in_frames x 80 ms; it fires once per word, when the word
+ *   is closed by "end_text", or with the start time only if the turn ends first.
  *
  * Nothing in here throws into the caller: failures go to onError exactly once and close the session.
  */
@@ -28,6 +32,7 @@ export interface SttStreamCallbacks {
   onFinal(text: string): void
   onTurnEnd?(): void
   onError(error: Error): void
+  onWord?(segment: TimedSegment): void
 }
 
 export interface SttStreamSetup {
@@ -85,7 +90,9 @@ export class GradiumSttSession implements SttStream {
   private waitingChars = 0
   private readonly wireRate: number
   private readonly framer: PcmFramer
-  private words: string[] = []
+  private readonly words: SegmentCollector
+  /** The last word that has not been handed to onWord yet. */
+  private openWord: TimedSegment | undefined
   private quietSteps = 0
   private lastFlushId = 0
   private pendingFlush: number | undefined
@@ -99,6 +106,7 @@ export class GradiumSttSession implements SttStream {
     private readonly setup: SttStreamSetup,
     private readonly callbacks: SttStreamCallbacks,
   ) {
+    this.words = new SegmentCollector(setup.delayInFrames)
     this.wireRate = wireSampleRate(setup.sampleRate)
     this.framer = new PcmFramer(isPlausibleRate(setup.sampleRate) ? setup.sampleRate : this.wireRate, this.wireRate, STREAM_FRAME_MS)
     const problem = this.connect()
@@ -259,7 +267,7 @@ export class GradiumSttSession implements SttStream {
         })
         return
       case 'text':
-        this.addWord(message.text)
+        this.addWord(message.text, message.start_s)
         return
       case 'step':
         this.observeSilence(message.vad)
@@ -275,23 +283,39 @@ export class GradiumSttSession implements SttStream {
         this.fail(errorFromProviderMessage(message.message, message.code, ACTION, [this.setup.apiKey]))
         return
       case 'end_text':
+        this.closeWord(message.stop_s)
         return
     }
   }
 
-  private addWord(text: string): void {
-    const word = text.trim()
-    if (word === '') return
-    this.words.push(word)
-    const soFar = joinWords(this.words)
+  private addWord(text: string, startSeconds: number | undefined): void {
+    const segment = this.words.text(text, startSeconds)
+    if (segment === undefined) return
+    this.emitOpenWord()
+    this.openWord = segment
+    const soFar = joinWords(this.words.words())
     this.notify('onPartial', () => this.callbacks.onPartial(soFar))
+  }
+
+  private closeWord(stopSeconds: number | undefined): void {
+    this.words.endText(stopSeconds)
+    this.emitOpenWord()
+  }
+
+  /** Hands the pending word to onWord once, with whatever times are known by now. */
+  private emitOpenWord(): void {
+    const segment = this.openWord
+    this.openWord = undefined
+    if (segment === undefined || this.callbacks.onWord === undefined || this.isClosed()) return
+    const copy: TimedSegment = { ...segment }
+    this.notify('onWord', () => this.callbacks.onWord?.(copy))
   }
 
   private observeSilence(vad: readonly { horizon_s: number; inactivity_prob: number }[]): void {
     const { turn } = this.setup
     const probability = silenceProbability(vad, turn.horizonSeconds)
     this.quietSteps = probability !== undefined && probability > turn.threshold ? this.quietSteps + 1 : 0
-    const turnOver = this.quietSteps >= turn.steps && this.words.length > 0
+    const turnOver = this.quietSteps >= turn.steps && this.words.words().length > 0
     if (!turnOver || this.pendingFlush !== undefined || this.inputEnded) return
     this.lastFlushId += 1
     this.pendingFlush = this.lastFlushId
@@ -307,15 +331,17 @@ export class GradiumSttSession implements SttStream {
     clearTimeout(this.flushTimer)
     this.pendingFlush = undefined
     this.quietSteps = 0
-    const text = joinWords(this.words)
-    this.words = []
+    this.emitOpenWord()
+    const text = joinWords(this.words.words())
+    this.words.clear()
     if (text !== '') this.notify('onFinal', () => this.callbacks.onFinal(text))
     if (!this.isClosed()) this.notify('onTurnEnd', () => this.callbacks.onTurnEnd?.())
   }
 
   private handOverRest(): void {
-    const text = joinWords(this.words)
-    this.words = []
+    this.emitOpenWord()
+    const text = joinWords(this.words.words())
+    this.words.clear()
     if (text !== '') this.notify('onFinal', () => this.callbacks.onFinal(text))
   }
 
@@ -350,7 +376,8 @@ export class GradiumSttSession implements SttStream {
     clearTimeout(this.endTimer)
     this.waiting.length = 0
     this.waitingChars = 0
-    this.words = []
+    this.words.clear()
+    this.openWord = undefined
     const socket = this.socket
     if (socket !== undefined) {
       socket.onopen = null

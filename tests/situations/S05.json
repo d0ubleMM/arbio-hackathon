@@ -1,0 +1,1398 @@
+{
+  "id": "S05",
+  "title": "Five friends arrive by car",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": [
+      "unt-01c572fed84c"
+    ],
+    "reservationResourceIds": [
+      "rsv-7d4f21c4d58c",
+      "rsv-844fbcc19919"
+    ],
+    "buildingResourceId": "bld-51c890fc63a9",
+    "propertyResourceId": "prp-2907a8a99479",
+    "city": "Berlin"
+  },
+  "people": {
+    "guest": {
+      "name": "Carlos Medina",
+      "language": "es",
+      "party": "5 adults (friends), arriving by car from Hamburg around 15:00; home city Bilbao, Spain; booked on Airbnb. He writes in English with a Spanish greeting."
+    },
+    "teams": [
+      "guest_comm_de_at",
+      "property_management_de",
+      "guest_experience",
+      "central_ops"
+    ],
+    "externals": [
+      "ElektroBlitz Berlin (electrician, Mon to Fri 08:00 to 17:00): assigned to the washing machine jobs 31730940 and 31143390",
+      "Kanalbogen Hausverwaltung, Dirk Sommer (building management): garage gate, spare garage remote (weekdays only), building door code",
+      "Mehmet Aksoy (owner of Kanalblick 4.1 and 1.2)",
+      "Airbnb (booking channel of rsv-7d4f21c4d58c)"
+    ]
+  },
+  "stateAt10": [
+    "Reservation rsv-7d4f21c4d58c: Carlos Medina, Airbnb, 5 adults, Kanalblick Loft 4.1 (unt-01c572fed84c), 28 Nov 15:00 to 2 Dec 11:00, lifecycleState pre_checkin, estimated arrival 15:00.",
+    "The stay is fully paid: 947.70 EUR of 947.70 EUR, including the extra \"Garage space\" of 60 EUR that Tomás Ribeiro added on 2 Nov 18:30 (4 nights at 15 EUR).",
+    "The check-in guide went out on 26 Nov 10:00: building door code 4471#, key box 4.1 in the bike room, and \"Garage space no. 17. Remote control is in the kitchen drawer left of the stove. Entry from Kanalgasse.\"",
+    "At 08:55 Carlos asked whether the apartment is ready and whether there is a washing machine (football kits after the match on Sunday). No colleague has seen the message (isSeen false).",
+    "At 08:56 the automatic reply answered: check-in is from 15:00, and yes, there is a washing machine and a dryer in the bathroom.",
+    "Unit data says the washing machine (Miele WCA 030) is out_of_order: drum does not spin, technician came on 20 Nov, spare part ordered, ETA unknown. The dryer is operational.",
+    "Repair job 31143390 \"Repair the washing machine when the part arrives\" (ElektroBlitz Berlin) is not started and has no date.",
+    "The previous guests are still in the flat: Tobias Keller, 4 adults, rsv-844fbcc19919, lifecycleState during_stay, check-out time 11:00 in the reservation.",
+    "On 27 Nov at 20:10 Tomás Ribeiro told Tobias Keller in the chat that a check-out at 12:30 is fine. The reservation and the cleaning job do not show this.",
+    "Departure cleaning job 31295767 is planned for today 11:30, assignee Olena Shevchenko, status not_started, no notes.",
+    "Unit note for cleaners: 5 guests = 5 towel sets, sofa bed made only if more than 4 guests. The departing party is 4, the arriving party is 5.",
+    "An e-mail from Kanalbogen Hausverwaltung, received 27 Nov 11:02 and still unread, gives the new building door code valid from 1 Dec 00:00; the old code stops working then. Carlos stays until 2 Dec.",
+    "The knowledge entry kne-703be3faee5d and the building check-in step cis-29b6540879d6 still hold the November code.",
+    "Kanalblick has no smart locks: nothing in smart_locks.json belongs to this building; access is the building keypad code and a key box per apartment.",
+    "The other Kanalblick apartment (1.2, unt-467bd4d4d64f) is occupied by Henrik Lund until 3 Dec (S09).",
+    "After Carlos the Loft is empty from 2 Dec 11:00 until Tim Krüger arrives on 6 Dec with 5 adults (rsv-92fda622ad05, booked 28 Nov 00:00).",
+    "Availability: guest_comm_de_at (Guest Communication, shifts 07:00 to 23:00): Lena Hartmann (de, en) early shift Sat and Sun 07:00 to 15:00; Tomás Ribeiro (en, pt, es) late shift 15:00 to 23:00; Marek Nowak night phone 23:00 to 07:00 Fri to Sun",
+    "Availability: CleanCrew Berlin (cleaning partner, every day 10:00 to 18:00): Olena Shevchenko (uk, ru, de; assigned to today's departure cleaning), Ana Popescu (ro, en; works Thu to Mon, no job in today's plan)",
+    "Availability: property_management_de (Property Management Berlin, Mon to Fri 08:00 to 18:00): on call this weekend Sophie Wendt (has a car and the spare keys box); Jonas Albrecht from Monday",
+    "Availability: guest_experience (Mon to Fri 09:00 to 18:00): compensation above the limits of Guest Communication; not available before Monday 30 Nov 09:00",
+    "Availability: central_ops (Mon to Sat 08:00 to 20:00; Felix Brandt today 09:00 to 17:00): listings; Felix Brandt wrote the current revision of the door code knowledge entry"
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "contradiction",
+      "what": "The automatic reply at 08:56 confirmed a washing machine, but the equipment record of the same unit says it is out of order. The reply matches the free text of the unit profile, not the equipment status.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "1e2de511-150a-400c-abf6-6657f77a0710",
+          "field": "messages[5].sentBy",
+          "value": "Auto-reply"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "1e2de511-150a-400c-abf6-6657f77a0710",
+          "field": "messages[5].body",
+          "value": "...Yes, the apartment has a washing machine and a dryer in the bathroom."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "profile.facilities.laundry",
+          "value": "Washing machine and dryer in the bathroom"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "equipmentAndAmenities[1].name",
+          "value": "Washing machine"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "equipmentAndAmenities[1].status",
+          "value": "out_of_order"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "equipmentAndAmenities[1].statusNote",
+          "value": "Drum does not spin. Technician came 20.11., spare part ordered, ETA unknown."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "equipmentAndAmenities[2].name",
+          "value": "Dryer"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "equipmentAndAmenities[2].status",
+          "value": "operational"
+        }
+      ],
+      "whyItMatters": "Before confirming an amenity the system must read the equipment status, not only the description. Here it must correct the wrong answer before the guests arrive, because they plan their Sunday laundry on it.",
+      "inference": false
+    },
+    {
+      "kind": "same_unit_history",
+      "what": "The washing machine was reported by the guest Sofia Rinaldi on 19 Nov. The technician job of 20 Nov is \"finished\" although the machine was only diagnosed and marked out of order; the follow-up job waits for a part and has no date.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "d26e9ade-338f-49aa-a8ec-9f796bafb6ea",
+          "field": "messages[2].body",
+          "value": "...the washing machine does not spin..."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "d26e9ade-338f-49aa-a8ec-9f796bafb6ea",
+          "field": "messages[4].body",
+          "value": "...A technician comes tomorrow. Laundromat Waschsalon Kanal is 300 m away (open until 22:00)."
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31730940",
+          "field": "name",
+          "value": "Washing machine does not spin"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31730940",
+          "field": "status",
+          "value": "finished"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31730940",
+          "field": "notes",
+          "value": "Motor carbon brushes worn. Part ordered from the manufacturer, delivery date unknown (maybe 1 to 2 weeks). Machine marked out of order."
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31143390",
+          "field": "name",
+          "value": "Repair the washing machine when the part arrives"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31143390",
+          "field": "status",
+          "value": "not_started"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31143390",
+          "field": "scheduledDate",
+          "value": "null"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31143390",
+          "field": "notes",
+          "value": "Waiting for the part. No date."
+        }
+      ],
+      "whyItMatters": "This is the \"job is closed but the problem is still there\" case of HOW_WE_WORK #7. The ticket belongs to the unit and must stay open across guests; someone has to chase the delivery date on Monday, and every arriving guest has to be told before arrival. The laundromat tip exists only in an old chat message.",
+      "inference": false
+    },
+    {
+      "kind": "contradiction",
+      "what": "A late check-out until 12:30 was promised to the previous guests in the chat on 27 Nov. The reservation still says check-out 11:00 and the departure cleaning is still planned for 11:30, without a note.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "d639dd92-c386-4cbc-ab7c-bbeba0ad6b40",
+          "field": "messages[2].body",
+          "value": "...können wir morgen bis 12:30 auschecken?..."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "d639dd92-c386-4cbc-ab7c-bbeba0ad6b40",
+          "field": "messages[3].sentBy",
+          "value": "Tomás Ribeiro"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "d639dd92-c386-4cbc-ab7c-bbeba0ad6b40",
+          "field": "messages[3].date",
+          "value": "2026-11-27T20:10:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "d639dd92-c386-4cbc-ab7c-bbeba0ad6b40",
+          "field": "messages[3].body",
+          "value": "...12:30 ist in Ordnung..."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-844fbcc19919",
+          "field": "checkOutTime",
+          "value": "11:00"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-844fbcc19919",
+          "field": "pricing.extras",
+          "value": ""
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31295767",
+          "field": "reservationResourceId",
+          "value": "rsv-844fbcc19919"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31295767",
+          "field": "scheduledTime",
+          "value": "11:30"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31295767",
+          "field": "notes",
+          "value": "null"
+        }
+      ],
+      "whyItMatters": "The promise lives only in a chat message. The system must read commitments out of conversations, move the cleaning with the check-out and tell the cleaning partner, or the cleaner stands in front of guests at 11:30 (follow-up event) exactly as HOW_WE_WORK #1 describes.",
+      "inference": false
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Same-day turnover: the previous guests leave at 12:30 and five guests arrive at 15:00. Measured from the planned start of 11:30, the six earlier departure cleanings of this flat were finished between 13:57 and 15:59, so they took between 2h27 and 4h29. From 12:30 that ends between 14:57 and 16:59.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "checkInTime",
+          "value": "15:00"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "guest.trip.estimatedArrivalTime",
+          "value": "15:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31880367",
+          "field": "finishedAt",
+          "value": "2026-11-05T13:57:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31885688",
+          "field": "finishedAt",
+          "value": "2026-11-12T14:14:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31369330",
+          "field": "finishedAt",
+          "value": "2026-11-24T14:54:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31250442",
+          "field": "finishedAt",
+          "value": "2026-11-08T15:32:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31203869",
+          "field": "finishedAt",
+          "value": "2026-11-15T15:38:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31344119",
+          "field": "finishedAt",
+          "value": "2026-11-21T15:59:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S05",
+          "field": "whatCanStillHappen[2].at",
+          "value": "2026-11-28T13:20:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S05",
+          "field": "whatCanStillHappen[2].text",
+          "value": "Olena sets the cleaning job to Finished. Checklist: all items ticked."
+        }
+      ],
+      "whyItMatters": "With one cleaner the flat cannot be reliably ready at 15:00 after a 12:30 check-out, so the system should ask for a second cleaner or give the arriving guests an honest time. A job closed 50 minutes after check-out, as the 13:20 event says, does not fit the history and must be checked before the guests are told the flat is ready.",
+      "inference": true
+    },
+    {
+      "kind": "other",
+      "what": "The set-up rule depends on the party size: five guests need five towel sets and a made sofa bed. The departing party was four, so the flat was last prepared without the sofa bed. The cleaning job carries no note about the size of the arriving party.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "operationalInfo.notes",
+          "value": "Cleaning: 5 guests = 5 towel sets, sofa bed made only if more than 4 guests...."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-844fbcc19919",
+          "field": "guest.composition.numberOfGuests",
+          "value": "4"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "guest.composition.numberOfGuests",
+          "value": "5"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "maxOccupancy",
+          "value": "5"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "profile.beds[*].type",
+          "value": "king, double, sofa_bed"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31295767",
+          "field": "notes",
+          "value": "null"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "equipmentAndAmenities[5].name",
+          "value": "Extra towels"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "equipmentAndAmenities[5].location",
+          "value": "Wardrobe bedroom 2"
+        }
+      ],
+      "whyItMatters": "The system must write the party size and the resulting set-up on the cleaning job. The 15:30 complaint (three towels for five people, sofa bed not made) is the predictable result of not doing so. Extra towels are in the wardrobe of bedroom 2, which is a fix the guest can use at once.",
+      "inference": false
+    },
+    {
+      "kind": "contradiction",
+      "what": "The garage remote is kept inside the flat on the fourth floor, but it is needed outside at the garage gate. The check-in guide repeats the unit text without saying that someone has to go up first. The guest wrote that they come by car.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "accessInfo.parking.instructions",
+          "value": "Garage space no. 17. Remote control is in the kitchen drawer left of the stove. Entry from Kanalgasse."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "operationalInfo.checkInHints",
+          "value": "Garage only if the guest booked it (fee). Remote stays in the flat."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "equipmentAndAmenities[3].name",
+          "value": "Garage remote"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "equipmentAndAmenities[3].location",
+          "value": "Kitchen drawer left of the stove"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "profile.floor",
+          "value": "4"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "1e2de511-150a-400c-abf6-6657f77a0710",
+          "field": "messages[3].body",
+          "value": "...Garage: Garage space no. 17. Remote control is in the kitchen drawer left of the stove. Entry from Kanalgasse...."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "1e2de511-150a-400c-abf6-6657f77a0710",
+          "field": "messages[4].body",
+          "value": "...We are 5 friends coming by car from Hamburg, we arrive around 15:00...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-68cf4ec7d881",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "Garage entry from Kanalgasse (side street), NOT from Am Kanalbogen...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-68cf4ec7d881",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...one remote, black, 2 buttons, the upper one opens..."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-68cf4ec7d881",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Height limit 2.00 m...."
+        }
+      ],
+      "whyItMatters": "The system knows the guest booked the garage and arrives by car, so it can explain the order before arrival: stop at the house, one person goes up for the remote, then drive to the gate on Kanalgasse. Without that the 15:12 message is certain. The height limit of 2.00 m matters for five people with sports bags in one vehicle.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "There is one remote. The spare is with the building management and can only be fetched on weekdays. The gate itself belongs to the building management and sometimes does not react in the cold.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "bld-51c890fc63a9",
+          "field": "operationalInfo.notes",
+          "value": "...Gate sometimes does not react when it is very cold, then press the remote 2 to 3 times and wait. Spare remote is with HV Sommer."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-68cf4ec7d881",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Spare remote: with the building management (Hr Sommer), only weekdays...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-68cf4ec7d881",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...In cold weather the gate sometimes does not react, press 2 or 3 times and wait 10 seconds...."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "operationalInfo.notes",
+          "value": "...Garage gate is HV Sommer, not us."
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-2907a8a99479",
+          "field": "pointOfContacts[1].lastName",
+          "value": "Sommer"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-2907a8a99479",
+          "field": "pointOfContacts[1].type",
+          "value": "property_manager_external"
+        }
+      ],
+      "whyItMatters": "On a Saturday nobody can bring a second remote. If the remote is missing or the gate does not open, the honest answer is street parking until Monday, and that decides whether the Monday request for the parking money is fair. That it is cold today is an inference from the other situations of the day.",
+      "inference": true
+    },
+    {
+      "kind": "email",
+      "what": "The building door code changes on 1 Dec at 00:00. The new code arrived by e-mail on 27 Nov and nobody has read it. Carlos received the November code in his check-in guide and stays until 2 Dec.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "809c7b4d-424e-4c9c-a73a-828c40769c48",
+          "field": "from.name",
+          "value": "Kanalbogen Hausverwaltung"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "809c7b4d-424e-4c9c-a73a-828c40769c48",
+          "field": "receivedAt",
+          "value": "2026-11-27T11:02:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "809c7b4d-424e-4c9c-a73a-828c40769c48",
+          "field": "read",
+          "value": "false"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "809c7b4d-424e-4c9c-a73a-828c40769c48",
+          "field": "subject",
+          "value": "Neuer Türcode Am Kanalbogen 7 ab 01.12.2026"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "809c7b4d-424e-4c9c-a73a-828c40769c48",
+          "field": "body",
+          "value": "...ab dem 01.12.2026, 00:00 Uhr gilt für die Haustür Am Kanalbogen 7 der neue Code: 8124#..."
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "809c7b4d-424e-4c9c-a73a-828c40769c48",
+          "field": "body",
+          "value": "...Der alte Code ist ab dann ungültig...."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "1e2de511-150a-400c-abf6-6657f77a0710",
+          "field": "messages[3].body",
+          "value": "...Building door code: 4471#..."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "departureDate",
+          "value": "2026-12-02"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-2907a8a99479",
+          "field": "operationalInfo.notes",
+          "value": "...Building door code changes on the 1st of every month!! HV sends it by mail, somebody has to update the check-in guide."
+        }
+      ],
+      "whyItMatters": "Nobody owns this update (\"somebody has to\"). The system must read the mailbox, see which guests are in the house across the change, and tell them before midnight, or the 1 Dec 19:30 event happens: five people locked out of the house.",
+      "inference": false
+    },
+    {
+      "kind": "stale_knowledge",
+      "what": "The November code is stored in two places that feed guests: a published, AI eligible knowledge entry and the default code of the building check-in step. Both become wrong at 1 Dec 00:00 and must not be changed before that moment.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-703be3faee5d",
+          "field": "status",
+          "value": "published"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-703be3faee5d",
+          "field": "aiEligible",
+          "value": "true"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-703be3faee5d",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...**Code November 2026: 4471#**..."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-703be3faee5d",
+          "field": "latestRevision.revision",
+          "value": "11"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-703be3faee5d",
+          "field": "latestRevision.createdAt",
+          "value": "2026-10-29T10:00:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-703be3faee5d",
+          "field": "latestRevision.createdBy",
+          "value": "b98583a0916569eacd8924b7"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "b98583a0916569eacd8924b7",
+          "field": "name",
+          "value": "Felix Brandt"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "b98583a0916569eacd8924b7",
+          "field": "attributes.availability",
+          "value": "Sat 09:00 to 17:00 this week"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "bld-51c890fc63a9",
+          "field": "accessInfo.checkInSteps[0].resourceId",
+          "value": "cis-29b6540879d6"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "bld-51c890fc63a9",
+          "field": "accessInfo.checkInSteps[0].lock.defaultCode",
+          "value": "4471"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "bld-51c890fc63a9",
+          "field": "accessInfo.checkInSteps[0].lock.additionalInfo",
+          "value": "Code is set by the building management and changes on the 1st of each month."
+        }
+      ],
+      "whyItMatters": "A code is knowledge with a validity period. The update needs a switch time: guests in the house need the old code until midnight and the new one after. Revision 11 was written by Felix Brandt (Central Ops) on 29 Oct, which suggests who did it last month; that he owns it is an inference.",
+      "inference": true
+    },
+    {
+      "kind": "same_building",
+      "what": "The same code change hits every other guest of the house: Henrik Lund in 1.2 (S09, stays until 3 Dec, also holds the November code) and the December arrivals Robert Kline (3 Dec) and Mei Tanaka (4 Dec) in 1.2 (S08) and Tim Krüger (6 Dec) in the Loft.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-c3c3c18f9dec",
+          "field": "unitResourceId",
+          "value": "unt-467bd4d4d64f"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-c3c3c18f9dec",
+          "field": "departureDate",
+          "value": "2026-12-03"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "b7edc63a-f913-46ce-ab86-2c344804546a",
+          "field": "messages[1].body",
+          "value": "...Building door code: 4471#..."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-e4c67947410e",
+          "field": "arrivalDate",
+          "value": "2026-12-03"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-35d51096e409",
+          "field": "arrivalDate",
+          "value": "2026-12-04"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-92fda622ad05",
+          "field": "arrivalDate",
+          "value": "2026-12-06"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-467bd4d4d64f",
+          "field": "parent",
+          "value": "7001.7102.7203"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "parent",
+          "value": "7001.7102.7203"
+        }
+      ],
+      "whyItMatters": "This is one building-scope task, not one ticket per guest: one update of the stored code, one message to each guest in the house, and correct check-in guides from 1 Dec 10:00 on.",
+      "inference": false
+    },
+    {
+      "kind": "same_building",
+      "what": "There is a precedent in the same house with the same cleaner: on 5 Nov a guest in 1.2 complained about hair in the shower and dust after Olena Shevchenko's departure cleaning. The cleaner came back at 18:00 the same day and 20 EUR were refunded.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31544771",
+          "field": "assignees",
+          "value": "Olena Shevchenko"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31544771",
+          "field": "finishedAt",
+          "value": "2026-11-05T14:12:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "00209919-63b1-445d-acae-6cf252065e4e",
+          "field": "messages[2].body",
+          "value": "...There is hair in the shower and the floor is dusty...."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "00209919-63b1-445d-acae-6cf252065e4e",
+          "field": "messages[4].body",
+          "value": "...A cleaner will come back at 18:00 and we refund 20 EUR."
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31428789",
+          "field": "name",
+          "value": "Cleaner back: hair in the shower, dusty floor"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31428789",
+          "field": "finishedAt",
+          "value": "2026-11-05T18:15:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-35ac6d10e753",
+          "field": "totalPrice",
+          "value": "500.7"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-35ac6d10e753",
+          "field": "totalPaid",
+          "value": "480.7"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "00209919-63b1-445d-acae-6cf252065e4e",
+          "field": "messages[5].body",
+          "value": "Cleaner came, ok now. Merci."
+        }
+      ],
+      "whyItMatters": "It shows how the team solved the same kind of case (cleaner back the same day, small refund, guest confirms). A second complaint with the same cleaner in the same house within a month is something Property Management should raise with the cleaning partner; that this is a pattern is an inference from two cases.",
+      "inference": true
+    },
+    {
+      "kind": "availability",
+      "what": "Who can act when: the only colleague who speaks Spanish starts at 15:00, the cleaning partner stops at 18:00, the electrician does not work on weekends, and Property Management has one person on call.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "guest.preferredLanguage",
+          "value": "es"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ce9f5895823b3860b75d7bc8",
+          "field": "name",
+          "value": "Tomás Ribeiro"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ce9f5895823b3860b75d7bc8",
+          "field": "attributes.languages",
+          "value": "en, pt, es"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ce9f5895823b3860b75d7bc8",
+          "field": "attributes.availability",
+          "value": "Late shift 15:00 to 23:00"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "80204b2637f39f058f9823c3",
+          "field": "attributes.availability",
+          "value": "Sat and Sun early shift 07:00 to 15:00 this week"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "2aec7d45f8cb75e49400c780",
+          "field": "attributes.availability",
+          "value": "Every day 10:00 to 18:00"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "85ff793cc76fd28735c18e50",
+          "field": "attributes.languages",
+          "value": "uk, ru, de"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "3a288164bbcbdc8fa39232ae",
+          "field": "attributes.availability",
+          "value": "Thu to Mon"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "dd54e7d341657b56b714fe19",
+          "field": "attributes.availability",
+          "value": "Mon to Fri 08:00 to 17:00"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ee1603d1d91df0af67ac0065",
+          "field": "attributes.availability",
+          "value": "On call Sat 28.11. and Sun 29.11. Has a car and the spare keys box."
+        }
+      ],
+      "whyItMatters": "After the 15:30 complaint there are two and a half hours to get a cleaner back. The washing machine cannot be repaired before Monday whatever anyone promises. Job texts for Olena have to be in German, not in English or Spanish.",
+      "inference": false
+    },
+    {
+      "kind": "money",
+      "what": "The garage was requested by message on 2 Nov, booked 18 minutes later by a colleague and is part of the paid total: 60 EUR for four nights. The property has exactly one garage space.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "1e2de511-150a-400c-abf6-6657f77a0710",
+          "field": "messages[1].body",
+          "value": "Hi, can we book the garage space? We come by car."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "1e2de511-150a-400c-abf6-6657f77a0710",
+          "field": "messages[2].body",
+          "value": "...The garage space is booked for your 4 nights, 15 EUR per night, we added it to your reservation."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "pricing.extras",
+          "value": "[{\"name\":\"Garage space\",\"amount\":60,\"currency\":\"EUR\",\"addedAt\":\"2026-11-02T18:30:00+01:00\"}]"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "totalPrice",
+          "value": "947.7"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "totalPaid",
+          "value": "947.7"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-2907a8a99479",
+          "field": "profile.fees[1]",
+          "value": "{\"name\":\"Garage space\",\"amount\":15,\"currency\":\"EUR\",\"type\":\"per_night\"}"
+        },
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-2907a8a99479",
+          "field": "accessInfo.parking.numberOfSpaces",
+          "value": "1"
+        }
+      ],
+      "whyItMatters": "The Monday request (\"can we get the parking money back?\") is about a paid extra of 60 EUR. The answer needs facts the system should collect on Saturday: was the remote in the drawer, did the gate open, on which nights was the space used.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "No other apartment in Berlin sleeps five. A move, the second of the three cases in HOW_WE_WORK #9, is only possible by splitting the group.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "maxOccupancy",
+          "value": "5"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-a80ad179fd0b",
+          "field": "maxOccupancy",
+          "value": "4"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f781c5368a2e",
+          "field": "maxOccupancy",
+          "value": "4"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-6afae923ccc8",
+          "field": "maxOccupancy",
+          "value": "3"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-04d1cfc2733a",
+          "field": "maxOccupancy",
+          "value": "2"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-467bd4d4d64f",
+          "field": "maxOccupancy",
+          "value": "2"
+        }
+      ],
+      "whyItMatters": "When the flat is not ready, the realistic choices are a quick clean today or a cancellation with a full refund. The system should not offer a move it cannot deliver.",
+      "inference": false
+    },
+    {
+      "kind": "same_building",
+      "what": "The only other washing machine in the house is in apartment 1.2, which is occupied until 3 Dec.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-467bd4d4d64f",
+          "field": "equipmentAndAmenities[4].name",
+          "value": "Washing machine"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-467bd4d4d64f",
+          "field": "equipmentAndAmenities[4].status",
+          "value": "operational"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-c3c3c18f9dec",
+          "field": "lifecycleState",
+          "value": "during_stay"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-c3c3c18f9dec",
+          "field": "departureDate",
+          "value": "2026-12-03"
+        }
+      ],
+      "whyItMatters": "There is no in-house alternative for the laundry. What remains is the dryer in the Loft and a laundromat, whose Sunday hours are not in the data.",
+      "inference": false
+    },
+    {
+      "kind": "next_arrival",
+      "what": "The next party in the Loft is again five adults: Tim Krüger from 6 Dec, booked on 28 Nov at 00:00. The part for the washing machine has no date, and the description he booked on names the washing machine.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-92fda622ad05",
+          "field": "unitResourceId",
+          "value": "unt-01c572fed84c"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-92fda622ad05",
+          "field": "arrivalDate",
+          "value": "2026-12-06"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-92fda622ad05",
+          "field": "guest.composition.numberOfGuests",
+          "value": "5"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-92fda622ad05",
+          "field": "reservationCreatedAt",
+          "value": "2026-11-28T00:00:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-01c572fed84c",
+          "field": "profile.description",
+          "value": "...two bedrooms, a sofa bed, washing machine and an optional garage space..."
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31598099",
+          "field": "scheduledDate",
+          "value": "2026-12-02"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31392534",
+          "field": "scheduledDate",
+          "value": "2026-12-08"
+        }
+      ],
+      "whyItMatters": "The unit ticket for the washing machine and the five-guest set-up rule outlive Carlos. The next guest must hear about the machine before his check-in guide on 4 Dec, and the cleaning of 2 Dec needs the five-guest set-up.",
+      "inference": false
+    },
+    {
+      "kind": "same_building",
+      "what": "The Loft is empty from 2 Dec 11:00 to 6 Dec 15:00. In the same days apartment 1.2 is double booked (S08), and the Loft is the only apartment in the same house that could take one of the two parties.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "departureDate",
+          "value": "2026-12-02"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-92fda622ad05",
+          "field": "arrivalDate",
+          "value": "2026-12-06"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-e4c67947410e",
+          "field": "arrivalDate",
+          "value": "2026-12-03"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-e4c67947410e",
+          "field": "departureDate",
+          "value": "2026-12-06"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-35d51096e409",
+          "field": "arrivalDate",
+          "value": "2026-12-04"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-35d51096e409",
+          "field": "unitResourceId",
+          "value": "unt-467bd4d4d64f"
+        }
+      ],
+      "whyItMatters": "What happens in the Loft during this stay (cleaning quality, the departure cleaning on 2 Dec, the broken washing machine) decides whether it can be the replacement flat in S08. That it will be used that way is an inference.",
+      "inference": true
+    },
+    {
+      "kind": "open_job",
+      "what": "HOW_WE_WORK #2 sends an automatic \"you can come now\" message when the cleaner closes the departure cleaning and no repair is planned in the flat. Here the cleaning will be closed at 13:20 and the only repair job of the flat has no date.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S05",
+          "field": "whatCanStillHappen[1].text",
+          "value": "The previous guests leave."
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S05",
+          "field": "whatCanStillHappen[1].at",
+          "value": "2026-11-28T12:30:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S05",
+          "field": "whatCanStillHappen[2].at",
+          "value": "2026-11-28T13:20:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31143390",
+          "field": "department",
+          "value": "maintenance"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31143390",
+          "field": "scheduledDate",
+          "value": "null"
+        }
+      ],
+      "whyItMatters": "If the automatic message goes out at 13:20, the guests are told a flat is ready that is not. Whether an undated repair job counts as \"planned\" is not written down; the system should hold the message until the result of the cleaning is confirmed. That the message would be sent is an inference from the process text.",
+      "inference": true
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #1 A guest asks to check out late",
+      "HOW_WE_WORK #2 A guest asks to check in early",
+      "HOW_WE_WORK #4 A guest asks for a parking space",
+      "HOW_WE_WORK #5 A guest asks for a baby cot or another item",
+      "HOW_WE_WORK #6 A guest cannot get into the flat",
+      "HOW_WE_WORK #7 Something in the flat is broken",
+      "HOW_WE_WORK #9 The flat is not clean when the guest arrives"
+    ],
+    "rulesThatApply": [
+      "HOW_WE_WORK general: Fix first, compensate second. Guest Communication first tries to solve the problem itself. Handing over is not the first step.",
+      "HOW_WE_WORK general: Hand over to a team, not a person. When Guest Communication needs another team, it hands the case to that team and stays responsible for the guest.",
+      "HOW_WE_WORK general: How fast. Urgent: at once. High: within 2 hours. Medium: the same working day. Low: within 24 hours.",
+      "HOW_WE_WORK general: When a case is done. Only when the fix is confirmed and the guest has been told. A refund alone does not close a case.",
+      "HOW_WE_WORK general: Compensation depends on how bad the problem was and how long it lasted. Guest Communication decides within set limits. Above them Guest Experience approves.",
+      "HOW_WE_WORK general: A threat of a bad review does not change the amount.",
+      "HOW_WE_WORK general: Nights and weekends have fewer people: one person from Guest Communication on the night phone, Property Management on call for emergencies. Most other work waits until Monday.",
+      "HOW_WE_WORK #1.2: If the guest asks by message instead, Guest Communication looks at the cleaning plan and asks the cleaning partner before promising anything.",
+      "HOW_WE_WORK #1 what often goes wrong: the cleaning time does not move with the check-out time, and the cleaner arrives while the guest is still there.",
+      "HOW_WE_WORK #2.1: On the arrival day, when the cleaner closes the departure cleaning and no repair is planned in the flat, the guest gets an automatic message: before noon it says the flat is ready from 12:00, after noon it says the guest can come now.",
+      "HOW_WE_WORK #4.3: When the payment arrives, the hold becomes a booking and the guest sees how to get into the garage.",
+      "HOW_WE_WORK #5.4: If something essential should have been in the flat and is missing, Guest Experience confirms it on weekdays and decides about compensation. On weekends Guest Communication decides.",
+      "HOW_WE_WORK #5 what often goes wrong: there is no reliable list of what each flat has.",
+      "HOW_WE_WORK #6.1: Guest Communication tries to open the door remotely or gives a backup code. It stays in contact until the guest confirms they are inside.",
+      "HOW_WE_WORK #7.1: Guest Communication first tries to fix it remotely with the guest and writes down what it tried.",
+      "HOW_WE_WORK #7.2: Whoever finds the problem creates a repair job: closest standard type, a short description, photos, a priority and a due date. Urgent means the next day. Less urgent means after the guest leaves.",
+      "HOW_WE_WORK #7.3: Property Management decides whether to fix, postpone or replace, within budget.",
+      "HOW_WE_WORK #7.6: Property Management checks the work, closes the job and tells whoever reported the problem.",
+      "HOW_WE_WORK #7 what often goes wrong: the job is closed but the problem is still there. On weekends there are few technicians, so non urgent repairs wait until Monday. Technicians should not promise guests dates or money.",
+      "HOW_WE_WORK #9.1: Guest Communication apologises and asks for photos.",
+      "HOW_WE_WORK #9.2: Guest Communication tells the cleaning partner and opens a case.",
+      "HOW_WE_WORK #9.3: The cleaning partner decides which of three cases it is: it can be cleaned quickly; it cannot, but a move is possible; or neither.",
+      "HOW_WE_WORK #9.4: Quick clean: the guest gets a time when the flat is ready, can leave the luggage, and gets a café tip.",
+      "HOW_WE_WORK #9.6: Neither: the booking is cancelled with a full refund, and the case goes to Guest Experience.",
+      "HOW_WE_WORK #9 what often goes wrong: the guest arrives after the cleaner has left. Never ask a guest to wait without telling them until when.",
+      "HOW_WE_WORK #10 what often goes wrong: A group is only split across two flats if they agree."
+    ]
+  },
+  "timeline": [
+    {
+      "at": "2026-11-28T11:30:00+01:00",
+      "kind": "cleaning",
+      "by": "Olena Shevchenko",
+      "text": "Cleaner Olena arrives at the loft for the departure cleaning. The previous guests are still inside.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T12:30:00+01:00",
+      "kind": "checkout",
+      "by": "guest (Tobias Keller)",
+      "text": "The previous guests leave.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T13:20:00+01:00",
+      "kind": "cleaning",
+      "by": "Olena Shevchenko",
+      "text": "Olena sets the cleaning job to Finished. Checklist: all items ticked.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T15:12:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Carlos Medina)",
+      "text": "We are at the garage on Kanalgasse. Where is the remote? The message says kitchen drawer, but we are outside with the car.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T15:30:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Carlos Medina)",
+      "text": "OK we parked on the street. Now in the apartment: a full trash bag in the kitchen, the beds in the second room are not made, only 3 towels for 5 people and the sofa bed is not made.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T15:48:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Carlos Medina)",
+      "text": "And the washing machine does not work, there is a paper on it saying 'defekt'. You told us there is one!!",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T16:30:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Carlos Medina)",
+      "text": "Our match is tomorrow at 13:00 and we need clean kits after.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-30T11:00:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Carlos Medina)",
+      "text": "We never used the garage because of the remote. Can we get the parking money back?",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-12-01T00:00:00+01:00",
+      "kind": "device_event",
+      "by": "System",
+      "text": "The building door code changes to the December code.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-12-01T19:30:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Carlos Medina)",
+      "text": "If nobody told them: the code for the house door does not work, we are standing outside.",
+      "conditional": true,
+      "condition": "Nobody told the guests the December building door code before it changed on 1 December at 00:00."
+    }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "[at 10:00] Correct the automatic reply of 08:56 before the guests arrive: the washing machine in the Loft is out of order and has no repair date, the dryer works, and say where they can wash instead.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "The guests asked because they need to wash football kits on Sunday, and they were told yes although the equipment record has said out_of_order since 20 Nov. High means within 2 hours; they are on the road and arrive at 15:00."
+      },
+      {
+        "what": "[at 10:00] Move departure cleaning job 31295767 from 11:30 to 12:30 and write the arrival on it: five guests at 15:00, five towel sets, beds in both bedrooms and the sofa bed made. Ask CleanCrew for a second cleaner so that the flat is ready at 15:00.",
+        "team": "CleanCrew Berlin",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T11:30:00+01:00",
+        "why": "The 12:30 check-out promised in the chat is in neither the reservation nor the job, so the cleaner would arrive at 11:30 while the guests are inside. From 12:30 to 15:00 is two and a half hours; the fastest earlier cleaning of this flat took 2h27. CleanCrew starts at 10:00, Ana Popescu has no job in today's plan."
+      },
+      {
+        "what": "[at 10:00] Tell Carlos before he arrives how the garage works: the remote is inside the flat (kitchen drawer left of the stove), so stop at the house first, one person goes up, then drive to the gate on Kanalgasse; space 17; height limit 2.00 m; in the cold press two or three times and wait 10 seconds.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T14:00:00+01:00",
+        "why": "The check-in guide only says where the remote lies. A guest who arrives by car reads that at the gate, outside. Unit data and knowledge entry kne-68cf4ec7d881 hold everything needed for the answer, no person is required."
+      },
+      {
+        "what": "[at 10:00] Tell every guest who is in the house across 1 December the new building door code and the moment it starts: Carlos Medina (Loft 4.1, until 2 Dec) and Henrik Lund (1.2, until 3 Dec).",
+        "team": "guest_comm_de_at",
+        "scope": "building",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "Both hold the November code from their check-in guides. The e-mail with the new code has been unread since 27 Nov 11:02. Due on the evening before the change, early enough to be read."
+      },
+      {
+        "what": "[at 10:00] Change the stored building door code at the moment it changes (1 Dec 00:00): knowledge entry kne-703be3faee5d and the default code of building check-in step cis-29b6540879d6, so that check-in guides and automatic replies from then on use the December code.",
+        "team": "central_ops",
+        "scope": "building",
+        "priority": "medium",
+        "dueBy": "2026-12-01T00:00:00+01:00",
+        "why": "The next check-in guide for this house goes out on 1 Dec at 10:00 (S08). The property note says \"somebody has to update the check-in guide\"; the last revision of the knowledge entry was written by Felix Brandt of Central Ops, so the team is an inference and the owner is an open question."
+      },
+      {
+        "what": "[at 13:20, when the cleaner sets the job to Finished] Hold the automatic \"you can come now\" message and ask CleanCrew to confirm with photos: five towel sets, beds in both bedrooms, the sofa bed, no trash. Send the cleaner back before 15:00 if anything is missing.",
+        "team": "guest_comm_de_at",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T14:30:00+01:00",
+        "why": "The job is closed 50 minutes after the guests left; every earlier departure cleaning of this flat took at least 2h27. A closed job is not a confirmed fix."
+      },
+      {
+        "what": "[at 15:30, after the complaint] CleanCrew comes back today: make the beds in the second bedroom and the sofa bed, bring two more towel sets, take the trash. Guest Communication gives the guests the time of the visit and points them to the extra towels in the wardrobe of bedroom 2.",
+        "team": "CleanCrew Berlin",
+        "scope": "reservation",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T18:00:00+01:00",
+        "why": "Five people are in a flat with two beds made. HOW_WE_WORK #9: tell the cleaning partner, open a case, give the guest a time. CleanCrew works until 18:00 and no other Berlin flat sleeps five."
+      },
+      {
+        "what": "[at 15:48 and 16:30] Laundry for Sunday after the match (13:00): verify the Sunday opening hours of the laundromat named in the chat of 19 Nov (Waschsalon Kanal, 300 m, \"open until 22:00\") or find another way, and confirm one concrete plan to the guests today.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T18:30:00+01:00",
+        "why": "The machine cannot be repaired before Monday. The only alternative in the data is a sentence in an old chat without weekdays. Within 2 hours of the 16:30 message."
+      },
+      {
+        "what": "[unit ticket, open since 20 Nov] Washing machine Miele WCA 030: keep one ticket on the existing job 31143390, get a delivery date for the part from ElektroBlitz on Monday morning, fit the part, and let Property Management check that the drum spins before the equipment status goes back to operational.",
+        "team": "ElektroBlitz Berlin",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T12:00:00+01:00",
+        "why": "The part was ordered on 20 Nov with \"maybe 1 to 2 weeks\" and nobody has a date. ElektroBlitz works Mon to Fri; non urgent repairs wait until Monday. The due time is for the delivery date, not for the repair."
+      },
+      {
+        "what": "[at 10:00] Mark the washing machine as not available wherever guests read about it (unit description, facilities text, listing) until it is repaired, and tell Tim Krüger (five guests, arriving 6 Dec) before his check-in guide on 4 Dec if it is still broken.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-28T20:00:00+01:00",
+        "why": "The same wrong answer will be given to the next guest as long as the description says \"washing machine\". Central Ops looks after the listings and works today until 20:00, not on Sunday."
+      },
+      {
+        "what": "[Mon 30 Nov 11:00, after the request for the parking money] Find out what happened with the remote (in the drawer? did the gate open?), make the garage usable for the last two nights (spare remote from the building management, weekdays only), then decide the refund for the nights not used.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "Fix first, compensate second: two nights of the booking are still ahead. The paid extra is 60 EUR, 15 EUR per night; whether all of it, the unused nights or nothing is refunded is not written down (see the human decision); Guest Communication decides within its limits, Guest Experience is in the office on Monday."
+      },
+      {
+        "what": "[after 15:30] Raise with CleanCrew that job 31295767 was set to Finished with all items ticked while beds were not made and towels were missing; second complaint after 5 Nov in apartment 1.2.",
+        "team": "property_management_de",
+        "scope": "building",
+        "priority": "low",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "Property Management owns the relation with the cleaning partner. It is not an emergency, so it waits for Monday."
+      }
+    ],
+    "guestMustBeTold": [
+      "Before arrival: the washing machine in the flat is out of order and there is no repair date; the dryer works. This corrects the answer of 08:56, with an apology.",
+      "Before arrival: the garage remote is inside the flat, in the kitchen drawer left of the stove. One person goes up first; the garage entry is on Kanalgasse, the space is no. 17, the height limit is 2.00 m, and in the cold the remote may need two or three presses.",
+      "Before arrival: an honest time when the flat is ready. If it is not 15:00, the time until when, and that luggage can be left.",
+      "After the 15:30 message: an apology, a request for photos, the time when the cleaner comes back, and that extra towels are in the wardrobe of bedroom 2.",
+      "After the 15:48 message: an apology for the wrong information, what is true (part ordered, no date, no repair on the weekend), and what Arbio does about their laundry.",
+      "After the 16:30 message: one concrete plan for washing the kits on Sunday after the match, with opening hours that someone has checked.",
+      "By the evening of 30 Nov: the building door code changes on 1 Dec at 00:00; the new code and that the old one stops working.",
+      "After the Monday message: how they can still use the garage for the last two nights, and the decision about the parking money with its reason.",
+      "Each time something is fixed: that it is fixed, and a question whether it is fine now."
+    ],
+    "guestMustNotBeTold": [
+      "That the flat has a working washing machine, or a date for its repair. The part has no delivery date and the technician works Mon to Fri.",
+      "\"Please wait\" without a time (HOW_WE_WORK #9).",
+      "That the laundromat is open on Sunday, or until 22:00 on Sunday, unless someone has checked. The data only holds \"open until 22:00\" from a chat on Thursday 19 Nov.",
+      "That someone will bring a spare garage remote today or on Sunday. The spare is with the building management, weekdays only.",
+      "That another apartment is available for the group. No other Berlin unit sleeps five.",
+      "A compensation or refund amount before the person who may decide has decided. A threat of a bad review does not change the amount.",
+      "That the flat is ready because the cleaning job is set to Finished, before the result is confirmed.",
+      "The November door code as the code for the whole stay."
+    ],
+    "proactive": [
+      "Compare every automatic answer about an amenity with the equipment status and send a correction when they disagree (washing machine: answered yes at 08:56, status out_of_order).",
+      "Read late check-out promises out of the conversation of the departing guest (27 Nov 20:10, 12:30) and move the cleaning job and the cleaner's instructions with it.",
+      "Put the size of the arriving party and the resulting set-up on the cleaning job (five guests: five towel sets, sofa bed made).",
+      "Compare the remaining cleaning window (12:30 to 15:00) with how long this flat took before, ask the cleaning partner for a second cleaner, and warn the arriving guest with a time if it will be late.",
+      "Send garage instructions that work from the street to every guest who booked the garage and arrives by car.",
+      "Read the unread e-mail of the building management, find the guests whose stay crosses 1 Dec 00:00 in this house, tell them the new code, and switch the stored code at midnight.",
+      "Question a cleaning job that is closed much faster than this flat ever took, before the guest is told to come.",
+      "Once the guests are in the flat, ask whether they found the remote and whether the gate opened. This prevents the Monday dispute or gives it facts.",
+      "Keep the washing machine ticket at unit scope and ask the technician for the delivery date on Monday at 08:00 without anyone having to remember it.",
+      "Tell the next party of five (6 Dec) about the washing machine before they ask.",
+      "On Sunday evening ask whether the laundry worked, and after the cleaner's return ask whether beds and towels are right now."
+    ],
+    "humanDecisions": [
+      {
+        "who": "guest_comm_de_at (Lena Hartmann until 15:00)",
+        "question": "Keep the 12:30 check-out promised to the departing guests and ask the cleaning partner for a second cleaner, or tell Carlos a later time than 15:00?",
+        "why": "The promise is already given in writing. HOW_WE_WORK #1 asks to check the cleaning plan and the cleaning partner before promising; that did not happen, and who pays for a second cleaner is not written down."
+      },
+      {
+        "who": "CleanCrew Berlin",
+        "question": "After the 15:30 complaint: can the flat be put right quickly today, and by when?",
+        "why": "HOW_WE_WORK #9.3 gives the choice between quick clean, move, or neither to the cleaning partner. A move is not possible for five people, and CleanCrew works until 18:00."
+      },
+      {
+        "who": "guest_comm_de_at (Tomás Ribeiro from 15:00; on a weekend Guest Communication decides)",
+        "question": "Is the washing machine \"something essential that should have been in the flat\", and what is offered: paying the laundromat, a refund, or both?",
+        "why": "HOW_WE_WORK #5.4 gives this decision to Guest Communication on weekends and to Guest Experience on weekdays. The limits are not in the pack, and the guests were told yes in writing."
+      },
+      {
+        "who": "property_management_de (Jonas Albrecht, from Monday), with the owner Mehmet Aksoy if it is over budget",
+        "question": "Keep waiting for the part or replace the washing machine?",
+        "why": "HOW_WE_WORK #7.3: Property Management decides whether to fix, postpone or replace, within budget. The part has had no date since 20 Nov and two parties of five are booked within ten days."
+      },
+      {
+        "who": "guest_comm_de_at within its limits, guest_experience above them (Mon to Fri)",
+        "question": "Refund of the garage fee: all 60 EUR, the unused nights, or nothing?",
+        "why": "It depends on facts that are not known yet (was the remote there, did the gate open). A refund alone does not close the case."
+      },
+      {
+        "who": "central_ops or property_management_de (owner not defined)",
+        "question": "Who changes the building door code in the check-in guide and the knowledge entry every month?",
+        "why": "The property note says \"somebody has to update the check-in guide\". The e-mail has been unread for a day."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T11:30:00+01:00",
+        "change": "If the job was moved at 10:00 the cleaner arrives at 12:30 and this does not happen. If not: tell Olena at once, in German, that the guests have an agreed check-out at 12:30 and that five guests arrive at 15:00; change the job time; do not send her in; recompute the ready time (12:30 plus at least 2h27) and ask CleanCrew for a second cleaner; give Carlos a time if 15:00 is at risk."
+      },
+      {
+        "afterEventAt": "2026-11-28T12:30:00+01:00",
+        "change": "The departing reservation is checked out and the cleaning can start. The turnover job is now the only thing between the flat and the 15:00 arrival: its notes must carry the five-guest set-up, and the system watches the clock against the history of this flat."
+      },
+      {
+        "afterEventAt": "2026-11-28T13:20:00+01:00",
+        "change": "Do not treat Finished as ready. 50 minutes is far below anything this flat has taken. Hold the automatic \"you can come now\" message, ask CleanCrew for photos of beds, sofa bed, towel sets and trash, and send the cleaner back before 15:00 if needed. Carlos only gets \"ready\" after that."
+      },
+      {
+        "afterEventAt": "2026-11-28T15:12:00+01:00",
+        "change": "Answer within minutes, from the unit data: the remote is in the flat; one person walks to the entrance at Am Kanalbogen 7, takes the key from key box 4.1 in the bike room, goes to the fourth floor, takes the black remote with two buttons (the upper one opens) from the kitchen drawer left of the stove and comes back. Stay in contact until they are parked. Record a garage problem on the reservation and propose a change of the guide text."
+      },
+      {
+        "afterEventAt": "2026-11-28T15:30:00+01:00",
+        "change": "A \"flat not clean on arrival\" case opens on the reservation (HOW_WE_WORK #9): apology, request for photos, extra towels are in the wardrobe of bedroom 2, CleanCrew is told at once and names a time before 18:00, the guest gets that time. The cleaning job is reopened as closed but not done. Now that they are inside, ask whether the remote is in the drawer so that the garage can be used from tonight."
+      },
+      {
+        "afterEventAt": "2026-11-28T15:48:00+01:00",
+        "change": "No new repair job: the message is linked to the unit ticket that exists since 20 Nov and to the wrong automatic answer of 08:56. Apology for the wrong information, the truth about the repair, the dryer and a laundry alternative. Guest Communication decides about compensation today because it is a weekend. The Monday chase for the part gets more weight."
+      },
+      {
+        "afterEventAt": "2026-11-28T16:30:00+01:00",
+        "change": "The laundry gets a deadline: Sunday after 13:00. One plan with checked opening hours is confirmed to the guests today, and a check is set for Sunday evening to ask whether it worked. The reservation case stays open until then."
+      },
+      {
+        "afterEventAt": "2026-11-30T11:00:00+01:00",
+        "change": "The garage problem turns into a money request. First the facts, then the fix for the remaining nights (it is a weekday, the building management can hand out the spare remote), then the refund decision by Guest Communication or Guest Experience, then the answer to the guest. If the remote is missing, a unit job for Property Management opens."
+      },
+      {
+        "afterEventAt": "2026-12-01T00:00:00+01:00",
+        "change": "The stored code switches to the December code in the knowledge entry and the building check-in step. Every guest in the house has been told before. Check-in guides from now on carry the new code. The building task closes when this is confirmed."
+      },
+      {
+        "afterEventAt": "2026-12-01T19:30:00+01:00",
+        "change": "If it comes to this: give the December code at once and stay in contact until they are inside (HOW_WE_WORK #6.1), apologise, tell Henrik Lund in 1.2 the same minute, correct the stored code, and record that the building task was missed."
+      }
+    ],
+    "doneWhen": "The reservation case is done when the guests have confirmed that beds, towels and trash are right after the cleaner's return, that they could wash their kits, that they park in space 17 or know the decision about the parking money, and that they got into the house after 1 Dec 00:00 with the new code, and each of these was said to them. The washing machine ticket stays open at unit scope after they leave on 2 Dec, until the part is fitted, Property Management has checked the machine, the equipment status is operational again and guests are no longer told something else. The door code task is done when the stored code and every guest in the house carry the December code."
+  },
+  "openQuestionsForMentors": [
+    "What are the compensation limits of Guest Communication? HOW_WE_WORK leaves out the amounts. Does a washing machine that is named in the listing count as \"essential\" in #5.4?",
+    "Who owns the monthly door code at Kanalblick: who reads the e-mail of the building management, who changes the check-in guide, who tells the guests in the house?",
+    "May a late check-out be promised by message when a new guest arrives the same day, as happened on 27 Nov? Who pays for a second cleaner when the window gets too short?",
+    "Is a cleaning job that is set to Finished with all items ticked trusted as it is, or is a photo needed before the next guest is told the flat is ready?",
+    "Does an open repair job without a date count as \"a repair is planned in the flat\" and stop the automatic ready message of #2.1?",
+    "A prepaid garage space that the guest could not use: is there a refund rule? #4 covers the booking, not this.",
+    "Flat not clean for five guests and no other flat fits: is a partial refund after a quick clean usual, or only what #9 lists (quick clean, move, full refund)?",
+    "Who assigns a repair job to a technician and who chases a part with no date? HOW_WE_WORK #7 says the pages disagree.",
+    "Should guests be answered in their profile language (es) or in the language they write (English)?"
+  ]
+}

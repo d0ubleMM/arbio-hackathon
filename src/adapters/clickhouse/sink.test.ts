@@ -204,7 +204,7 @@ describe('ClickHouse sink: failure, retry and the bounded buffer', () => {
       {
         level: 'warn',
         message: 'clickhouse sink: write failed, will retry',
-        fields: { rows: 2, buffered: 2, attempt: 1, retryInMs: 500, errorName: 'ClickHouseError', errorCode: 'UNKNOWN_TABLE' },
+        fields: { rows: 2, buffered: 2, attempt: 1, retryInMs: 500, errorName: 'ClickHouseError', errorCode: 'UNKNOWN_TABLE', unreachable: false },
       },
     ])
     expect(log.text()).not.toContain('secret_text')
@@ -527,5 +527,49 @@ describe('ClickHouse sink: what may leave the server', () => {
   it('refuses an invalid database name before anything is written', () => {
     const fake = createFakeClickHouse()
     expect(() => createClickHouseSink({ ...CONFIG, database: 'a`; DROP' }, { logger: createRecordingLogger().logger }, { client: fake.client })).toThrow(/database name/)
+  })
+})
+
+describe('ClickHouse sink: newer actors, event types and an unreachable server', () => {
+  it('passes external and device actors and new event types through unchanged', async () => {
+    const { sink, fake } = setup()
+    await sink.write([
+      event(1, { type: 'external.message_interpreted', actorKind: 'external', category: 'heating', labels: { outcome: 'availability_offer' } }),
+      event(2, { type: 'device.event_received', actorKind: 'device', unitId: 'unit_12', labels: { reason: 'battery_low' }, numbers: { confidence: 1 } }),
+      event(3, { type: 'issue.detected', actorKind: 'agent', team: 'central_ops', priority: 'high' }),
+      event(4, { type: 'case.history_imported', actorKind: 'system', team: 'guest_experience' }),
+    ])
+    await sink.flush()
+    expect(fake.rows(TABLE).map(row => [row.type, row.actor_kind, row.team])).toEqual([
+      ['external.message_interpreted', 'external', ''],
+      ['device.event_received', 'device', ''],
+      ['issue.detected', 'agent', 'central_ops'],
+      ['case.history_imported', 'system', 'guest_experience'],
+    ])
+    expect(fake.rows(TABLE)[1]).toMatchObject({ labels: { reason: 'battery_low' }, numbers: { confidence: 1 } })
+    expect(sink.stats()).toMatchObject({ written: 4, rejected: 0, scrubbed: 0 })
+  })
+
+  it('names Cloud idling in the log when the server cannot be reached, and keeps the rows', async () => {
+    const { sink, fake, log } = setup({ maxBatchRows: 1 })
+    fake.failInserts(1)
+    await sink.write(events(1, 1))
+    await settle()
+    expect(log.entries).toHaveLength(1)
+    expect(log.entries[0]?.message).toMatch(/server unreachable, will retry.*idling/)
+    expect(log.entries[0]?.fields).toMatchObject({ errorCode: 'ECONNREFUSED', unreachable: true })
+    expect(sink.stats()).toMatchObject({ buffered: 1, failures: 1 })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(sink.stats()).toMatchObject({ buffered: 0, written: 1 })
+  })
+})
+
+describe('ClickHouse sink: second review', () => {
+  it('rejects a row whose time a DateTime64 column cannot hold on every server version', async () => {
+    const { sink, fake } = setup({ maxBatchRows: 10 })
+    await sink.write([event(1, { at: '2300-01-01T00:00:00.000Z' as IsoTime }), event(2, { at: '1850-06-01T00:00:00.000Z' as IsoTime }), event(3)])
+    await sink.flush()
+    expect(seqsOf(fake.rows(TABLE))).toEqual([3])
+    expect(sink.stats().rejected).toBe(2)
   })
 })

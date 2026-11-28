@@ -28,10 +28,10 @@ const speechToTextMessage = z.discriminatedUnion('type', [
   ready,
   error,
   endOfStream,
-  /** One recognised word or segment. Text is appended, never revised. */
-  z.object({ type: z.literal('text'), text: z.string().max(10_000) }),
-  /** Closes the previous text with its end time; carries nothing we use. */
-  z.object({ type: z.literal('end_text') }),
+  /** One recognised word or segment with its start time in seconds. Text is appended, never revised. */
+  z.object({ type: z.literal('text'), text: z.string().max(10_000), start_s: z.number().optional() }),
+  /** Closes the previous text with its end time. */
+  z.object({ type: z.literal('end_text'), stop_s: z.number().optional() }),
   /** Every 80 ms: how likely the speaker stays silent for the next horizon_s seconds. */
   z.object({
     type: z.literal('step'),

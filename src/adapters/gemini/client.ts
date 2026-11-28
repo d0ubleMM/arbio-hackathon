@@ -146,6 +146,8 @@ export function createSdkGeminiApi(apiKey: string, fetchImpl?: typeof fetch): Ge
         await pause(FILE_POLL_MS, signal)
         current = await sdk.files.get({ name: current.name, config: { abortSignal: signal } })
       }
+      // The provider could not process the file (typically a container or codec it does not take).
+      if (current.state === FileState.FAILED) throw new GeminiError('bad_request', { code: 'file_processing_failed' })
       if (current.state !== FileState.ACTIVE || current.name === undefined || current.uri === undefined) {
         throw new GeminiError('invalid_response')
       }

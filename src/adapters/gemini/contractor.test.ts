@@ -82,7 +82,7 @@ describe('interpretContractorMessage: prompt and schema', () => {
     const schema = contractorSchema(ATTRIBUTE_KEYS)
     expect(schema.properties?.intent?.enum).toEqual(['accept', 'decline', 'schedule', 'report', 'question', 'other'])
     expect(schema.properties?.outcome?.enum).toEqual(['done', 'partial', 'needs_part', 'wrong_team', 'no_access', 'not_done', 'none'])
-    expect(schema.properties?.other_team?.enum).toEqual(['maintenance', 'cleaning', 'local_ops', 'guest_comms', 'finance', 'none'])
+    expect(schema.properties?.other_team?.enum).toEqual(['maintenance', 'cleaning', 'local_ops', 'guest_comms', 'guest_experience', 'central_ops', 'finance', 'none'])
     expect(schema.properties?.learned?.items?.properties?.key?.enum).toEqual(ATTRIBUTE_KEYS)
     expect(schema.additionalProperties).toBe(false)
     expect(schema.required).toEqual(Object.keys(schema.properties ?? {}))

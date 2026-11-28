@@ -67,7 +67,7 @@ describe('parseTimestamp', () => {
     expect(parseTimestamp(raw)).toBe(seconds)
   })
 
-  it.each(['', 'at the start', '1:2', '-5', 'NaN', '99:99:99:99', null, undefined, -1, Number.POSITIVE_INFINITY, 1e9])('returns nothing for %j', (raw) => {
+  it.each(['', 'at the start', '1:2', '-5', 'NaN', '99:99:99:99', '00:75', '1:75:00', '0:07:60', null, undefined, -1, Number.POSITIVE_INFINITY, 1e9])('returns nothing for %j', (raw) => {
     expect(parseTimestamp(raw)).toBeUndefined()
   })
 })
@@ -109,17 +109,22 @@ describe('selecting and labelling items', () => {
 describe('inline or upload', () => {
   const sized = (id: string, megabytes: number, mime = 'video/mp4') => ({ ...video(id), mime, bytes: new Uint8Array(megabytes * 1024 * 1024) })
 
-  it('sends everything inline while the total fits the budget', () => {
-    const items = selectItems([sized('a', 5), sized('b', 6, 'image/jpeg')], 10)
+  it('sends photos inline while they fit the budget together', () => {
+    const items = selectItems([sized('a', 5, 'image/jpeg'), sized('b', 6, 'image/png')], 10)
     expect(chooseUploads(items).size).toBe(0)
     expect(INLINE_BYTES_BUDGET).toBe(14 * 1024 * 1024)
   })
 
-  it('uploads the largest items until the rest fits', () => {
-    const items = selectItems([sized('small', 2, 'image/jpeg'), sized('big', 20), sized('medium', 9)], 10)
+  it('always uploads a video, however small', () => {
+    const items = selectItems([video('clip'), photo('still')], 10)
+    expect([...chooseUploads(items)].map((item) => item.input.mediaId)).toEqual(['clip'])
+  })
+
+  it('uploads the largest photos until the rest fits', () => {
+    const items = selectItems([sized('small', 2, 'image/jpeg'), sized('big', 20, 'image/jpeg'), sized('medium', 9, 'image/jpeg')], 10)
     expect([...chooseUploads(items)].map((item) => item.input.mediaId)).toEqual(['big'])
 
-    const three = selectItems([sized('a', 10), sized('b', 10), sized('c', 10)], 10)
+    const three = selectItems([sized('a', 10, 'image/jpeg'), sized('b', 10, 'image/jpeg'), sized('c', 10, 'image/jpeg')], 10)
     expect(chooseUploads(three).size).toBe(2)
   })
 

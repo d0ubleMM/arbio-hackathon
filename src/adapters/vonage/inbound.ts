@@ -61,6 +61,8 @@ const statusSchema = z.object({
   message_uuid: messageId,
   status: z.enum(['submitted', 'delivered', 'read', 'rejected', 'undeliverable']),
   timestamp: z.string().max(64).optional().catch(undefined),
+  // Set by this adapter at send time (messaging.ts); anything else of that name is dropped, not trusted.
+  client_ref: z.string().regex(/^[A-Za-z0-9_.:-]{1,100}$/).optional().catch(undefined),
   error: z
     .object({ type: z.string().max(256).optional(), title: z.string().max(256).optional() })
     .optional()
@@ -68,6 +70,16 @@ const statusSchema = z.object({
 })
 
 const isoDateTime = z.iso.datetime({ offset: true })
+
+/**
+ * ChannelStatus plus what the Messages API adds: the client_ref given at send time ("present in every
+ * message status") and, for rejected or undeliverable messages, the provider's error code, e.g. "1340"
+ * (outside the 24-hour customer-care window). Both are closed tokens, never free text.
+ */
+export interface VonageChannelStatus extends ChannelStatus {
+  clientRef?: string
+  errorCode?: string
+}
 
 type Content = Pick<InboundChannelMessage, 'text' | 'media' | 'quickReplyId'>
 
@@ -102,25 +114,28 @@ export function parseInboundMessages(body: unknown, channel: ParsedChannel, deps
   return [message]
 }
 
-export function parseStatusUpdates(body: unknown, channel: ParsedChannel, deps: InboundDeps): ChannelStatus[] {
+export function parseStatusUpdates(body: unknown, channel: ParsedChannel, deps: InboundDeps): VonageChannelStatus[] {
   const status = statusSchema.safeParse(decodeBody(body))
   if (!status.success || status.data.channel !== channel) return []
-  if (status.data.status === 'rejected' || status.data.status === 'undeliverable') {
-    // ChannelStatus has no room for the reason, and "1340: outside the 24-hour window" is worth knowing.
+  const failed = status.data.status === 'rejected' || status.data.status === 'undeliverable'
+  // The documented example carries an error object on every status; only a failure's error means something.
+  const errorCode = failed ? safeCode(status.data.error?.type?.split('#')[1]) : undefined
+  if (failed) {
     deps.logger.warn('vonage message not delivered', {
       channel,
       status: status.data.status,
-      code: safeCode(status.data.error?.type?.split('#')[1]),
+      code: errorCode,
       detail: scrubDetail(status.data.error?.title),
     })
   }
-  return [
-    {
-      providerMessageId: status.data.message_uuid,
-      status: status.data.status,
-      at: toIsoTime(status.data.timestamp, deps.now),
-    },
-  ]
+  const parsed: VonageChannelStatus = {
+    providerMessageId: status.data.message_uuid,
+    status: status.data.status,
+    at: toIsoTime(status.data.timestamp, deps.now),
+  }
+  if (status.data.client_ref !== undefined) parsed.clientRef = status.data.client_ref
+  if (errorCode !== undefined) parsed.errorCode = errorCode
+  return [parsed]
 }
 
 /** SMS is text and nothing else; a picture message would arrive on the "mms" channel. */

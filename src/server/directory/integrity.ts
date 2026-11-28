@@ -106,7 +106,10 @@ function secretIssues(reference: SeedReference): ReferenceIssue[] {
   for (const key of supplied) {
     if (!listed.has(key)) issues.push({ code: 'secret_mismatch', subject: `secret ${key}`, detail: 'a value is supplied but the unit does not list it' })
   }
-  if (supplied.size !== reference.secrets.length) issues.push({ code: 'secret_mismatch', subject: 'secrets', detail: 'a secret is supplied more than once for the same unit' })
+  // A unit may hold several values of one name (personal codes per reservation and device, a code that
+  // changes at a given time); the same name, owner, device and validity twice is a mistake.
+  const distinct = new Set(reference.secrets.map((secret) => [secret.unitId, secret.name, secret.reservationId ?? '', secret.deviceId ?? '', secret.validFrom ?? '', secret.validUntil ?? ''].join('|')))
+  if (distinct.size !== reference.secrets.length) issues.push({ code: 'secret_mismatch', subject: 'secrets', detail: 'a secret is supplied more than once for the same unit, reservation, device and validity' })
   return issues
 }
 

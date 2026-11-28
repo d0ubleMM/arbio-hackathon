@@ -1,7 +1,7 @@
-import { RESERVED_FACTS } from '@core/contracts'
-import type { Condition, Playbook, PlaybookSet } from '@core/contracts'
+import type { Playbook, PlaybookSet } from '@core/contracts'
 import { formatPath, issueProblems } from './problems'
 import type { PathSegment, Problem } from './problems'
+import { referenceProblems } from './references'
 import { isRecord, playbookSchema } from './schema'
 
 /** Thrown by parse for the first problem found. The message names the playbook and the path. */
@@ -26,94 +26,8 @@ export class PlaybookParseError extends Error {
   }
 }
 
-const RESERVED_FACT_KEYS: ReadonlySet<string> = new Set(Object.values(RESERVED_FACTS))
-
 function at(path: PathSegment[], message: string): Problem[] {
   return [{ path, message }]
-}
-
-/** A problem if the entry at `index` reuses an identifier that an earlier entry of the same list has. */
-function repeated(list: string, field: string, ids: string[], index: number): Problem[] {
-  const id = ids[index]
-  const first = id === undefined ? index : ids.indexOf(id)
-  if (first === index) return []
-  return at([list, index, field], `duplicate ${field} "${id}", already used by ${formatPath([list, first])}`)
-}
-
-/** Every fact a condition names, with the path of the place that names it. */
-function factsNamedIn(condition: Condition, path: PathSegment[]): { fact: string; path: PathSegment[] }[] {
-  if ('all' in condition) return condition.all.flatMap((part, i) => factsNamedIn(part, [...path, 'all', i]))
-  if ('any' in condition) return condition.any.flatMap((part, i) => factsNamedIn(part, [...path, 'any', i]))
-  if ('not' in condition) return factsNamedIn(condition.not, [...path, 'not'])
-  if ('always' in condition) return []
-  return [{ fact: condition.fact, path: [...path, 'fact'] }]
-}
-
-function undeclared(fact: string, path: PathSegment[], declared: ReadonlySet<string>): Problem[] {
-  if (declared.has(fact)) return []
-  return at(path, `unknown fact "${fact}": it is neither declared under facts nor a reserved fact`)
-}
-
-function undeclaredIn(condition: Condition, path: PathSegment[], declared: ReadonlySet<string>): Problem[] {
-  return factsNamedIn(condition, path).flatMap(named => undeclared(named.fact, named.path, declared))
-}
-
-function factProblems(playbook: Playbook): Problem[] {
-  const keys = playbook.facts.map(fact => fact.key)
-  return playbook.facts.flatMap((fact, i) => [
-    ...repeated('facts', 'key', keys, i),
-    ...(fact.type === 'enum' && (fact.options === undefined || fact.options.length === 0)
-      ? at(['facts', i, 'options'], 'a fact of type "enum" needs at least one option')
-      : []),
-    ...(fact.source === 'unit_attribute' && (fact.attributeKey === undefined || fact.attributeKey.trim() === '')
-      ? at(['facts', i, 'attributeKey'], 'a fact with source "unit_attribute" needs an attributeKey')
-      : []),
-  ])
-}
-
-function selfHelpProblems(playbook: Playbook, declared: ReadonlySet<string>): Problem[] {
-  const ids = playbook.selfHelp.map(step => step.id)
-  return playbook.selfHelp.flatMap((step, i) => [
-    ...repeated('selfHelp', 'id', ids, i),
-    ...undeclaredIn(step.when, ['selfHelp', i, 'when'], declared),
-    ...(step.resolves === undefined ? [] : undeclared(step.resolves.fact, ['selfHelp', i, 'resolves', 'fact'], declared)),
-  ])
-}
-
-function evidenceProblems(playbook: Playbook): Problem[] {
-  const ids = playbook.evidence.map(spec => spec.id)
-  return playbook.evidence.flatMap((_spec, i) => repeated('evidence', 'id', ids, i))
-}
-
-function workProblems(playbook: Playbook, declared: ReadonlySet<string>): Problem[] {
-  const ids = playbook.work.map(rule => rule.id)
-  const evidenceIds = new Set(playbook.evidence.map(spec => spec.id))
-  return playbook.work.flatMap((rule, i) => [
-    ...repeated('work', 'id', ids, i),
-    ...undeclaredIn(rule.when, ['work', i, 'when'], declared),
-    ...rule.evidence.flatMap((id, j) =>
-      evidenceIds.has(id) ? [] : at(['work', i, 'evidence', j], `unknown evidence id "${id}": it is not listed under evidence`),
-    ),
-  ])
-}
-
-function compensationProblems(playbook: Playbook, declared: ReadonlySet<string>): Problem[] {
-  const ids = playbook.compensation.map(rule => rule.id)
-  return playbook.compensation.flatMap((rule, i) => [
-    ...repeated('compensation', 'id', ids, i),
-    ...undeclaredIn(rule.when, ['compensation', i, 'when'], declared),
-    ...(rule.basis.type === 'percent_of_nightly_rate' && rule.basis.nightsFact !== undefined
-      ? undeclared(rule.basis.nightsFact, ['compensation', i, 'basis', 'nightsFact'], declared)
-      : []),
-  ])
-}
-
-function systemActionProblems(playbook: Playbook, declared: ReadonlySet<string>): Problem[] {
-  const ids = playbook.systemActions.map(rule => rule.id)
-  return playbook.systemActions.flatMap((rule, i) => [
-    ...repeated('systemActions', 'id', ids, i),
-    ...undeclaredIn(rule.when, ['systemActions', i, 'when'], declared),
-  ])
 }
 
 /** Problems with ids and categories that must be unique across the whole set. */
@@ -125,20 +39,6 @@ function setProblems(playbook: Playbook, earlier: Playbook[]): Problem[] {
     ...(sameCategory === undefined
       ? []
       : at(['category'], `duplicate category "${playbook.category}", already used by playbook "${sameCategory.id}"`)),
-  ]
-}
-
-/** Checks what a schema cannot express: references between the parts of one playbook. In document order. */
-function referenceProblems(playbook: Playbook): Problem[] {
-  const declared = new Set([...playbook.facts.map(fact => fact.key), ...RESERVED_FACT_KEYS])
-  return [
-    ...factProblems(playbook),
-    ...selfHelpProblems(playbook, declared),
-    ...evidenceProblems(playbook),
-    ...workProblems(playbook, declared),
-    ...compensationProblems(playbook, declared),
-    ...systemActionProblems(playbook, declared),
-    ...playbook.handoverWhen.flatMap((condition, i) => undeclaredIn(condition, ['handoverWhen', i], declared)),
   ]
 }
 

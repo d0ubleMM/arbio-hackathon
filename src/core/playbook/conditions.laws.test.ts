@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { isConfirmed } from '@core/contracts'
-import type { Condition, FactProvenance, FactSet, FactSpec, FactValue } from '@core/contracts'
+import type { Condition, FactProvenance, FactSet, FactValue } from '@core/contracts'
 import { playbookApi } from './index'
+import { conditionSchema } from './schema'
 import { fact, wifiPlaybook } from './test-fixtures'
 
 /**
@@ -186,11 +187,9 @@ describe('laws of condition evaluation', () => {
     }
   })
 
-  it('every generated condition is a valid playbook condition and survives parse unchanged', () => {
-    const specs: FactSpec[] = KEYS.map(key => ({ key, type: 'text', description: 'generated', source: 'guest', requiredFor: [] }))
-    const raw = { ...wifiPlaybook(), facts: specs, handoverWhen: all.slice(0, 500).map(item => item.when) }
-    const [parsed] = playbookApi.parse([raw]).all
-    expect(parsed?.handoverWhen).toEqual(raw.handoverWhen)
+  it('every generated condition has a valid shape and survives the condition schema unchanged', () => {
+    // parse additionally checks that compared values fit the declared fact, which random values do not.
+    for (const { when } of all.slice(0, 500)) expect(conditionSchema.parse(when)).toEqual(when)
   })
 
   it('agrees with shouldHandOver, which is "any" over the handover conditions', () => {

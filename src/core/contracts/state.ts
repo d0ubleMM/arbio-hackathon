@@ -63,10 +63,11 @@ import type { VerificationPurpose } from './security'
  *   ticket.work_reported | declined | dispatch_failed        -> open
  *   case.handed_over, case.taken_over                        -> handed_over
  *   case.returned_to_agent                                   -> open
- *   case.resolved                                            -> resolved
+ *   case.resolved                                            -> resolved   (also from handed_over: staff may close it)
  *   case.reopened                                            -> open
- * A case that is handed_over or resolved only leaves that status through case.returned_to_agent or
- * case.reopened. Events not listed do not change the status.
+ * A case that is handed_over only leaves that status through case.returned_to_agent, case.resolved or
+ * case.reopened; a resolved case only through case.reopened or case.returned_to_agent. Events not listed do not
+ * change the status.
  */
 
 export interface TranscriptEntry {
@@ -362,7 +363,8 @@ export interface WorldState {
 }
 
 /**
- * An internal note on a case. The reducer adds notes as follows:
+ * An internal note on a case. "Open cases" below means cases whose status is not resolved (handed-over cases
+ * included). The reducer adds notes as follows:
  * - external.message_received: to relatesTo.caseId, else to every open case of relatesTo.reservationId,
  *   else of relatesTo.unitId, else of relatesTo.buildingId (cases whose unit is in that building);
  * - external.message_interpreted: next to the note of its message, with the summary;

@@ -1,0 +1,321 @@
+{
+  "id": "S14",
+  "title": "Questions in Italian",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": ["unt-a3bd2dc97b50", "unt-7c8c5824772c"],
+    "reservationResourceIds": ["rsv-0a334b7e3d49", "rsv-42e3c5922f83", "rsv-a461f8854adb", "rsv-17747da98c60"],
+    "buildingResourceId": "bld-9582c4544209",
+    "propertyResourceId": "prp-2a58d584daf5",
+    "city": "Wien"
+  },
+  "people": {
+    "guest": {
+      "name": "Laura Bianchi",
+      "language": "it",
+      "party": "2 adults and 1 infant (8 months) from Bologna (IT), arriving by rental car, Booking.com, leisure; 2 to 6 December 2026, expected arrival 22:30"
+    },
+    "teams": ["guest_comm_de_at", "property_management_at", "Sauber & Co Wien", "central_ops"],
+    "externals": ["Booking.com", "Public garages near Hofgartengasse (to be looked up)"]
+  },
+  "stateAt10": [
+    "Reservation rsv-0a334b7e3d49: Laura Bianchi, 2 adults and 1 infant, Booking.com, Hofgarten Classic 3 (Top 3, 1st floor, Hofgartengasse 12, 1050 Wien), 2 to 6 December (4 nights), confirmed, payment awaiting_charge (0 of 581.87 EUR paid), expected arrival 22:30, no booking notes.",
+    "09:05 she asked in Italian for a travel cot and whether there is parking nearby for her rental car. 09:06 the automatic reply answered in Italian that it is self check-in and they can arrive at any time, and handed the other questions over. At 10:00 no colleague has answered and her message is unseen.",
+    "Top 3 has no travel cot and no high chair in its equipment. In the same building Hofgarten Family 7 has a baby cot on request in its storage room. No flat in Vienna lists a high chair.",
+    "Hofgarten has no parking: the property has no parking information and the unit's parking field is empty.",
+    "Her personal code 675763 is scheduled for the building door and the Top 3 smart lock from 2 December 15:00 to 6 December 10:00. Top 3 lock battery 72%, online. The check-in message goes out automatically two days before arrival.",
+    "The flat is occupied by Arjun Mehta until 30 November (departure cleaning 30 November 11:00, Mirela Kovač). Arjun asked this morning to stay until 7 December in the same flat (S07).",
+    "Guest Communication: Lena Hartmann (de, en), Tomás Ribeiro (en, pt, es), Aylin Demir (de, tr, en, weekdays), Marek Nowak (en, pl, de, night phone Fri to Sun). Nobody in Guest Communication lists Italian."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "availability",
+      "what": "Nobody in Guest Communication speaks Italian. The only Italian speaker in the pack is Nadia Rossi in FinOps (weekdays). The automatic replies answer in Italian, but the colleagues who take over do not, and the automatic booking messages go out in English even to Italian guests.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/people.json", "id": "80204b2637f39f058f9823c3", "field": "attributes.languages", "value": "de, en" },
+        { "file": "data/arbio-pack/data/people.json", "id": "ce9f5895823b3860b75d7bc8", "field": "attributes.languages", "value": "en, pt, es" },
+        { "file": "data/arbio-pack/data/people.json", "id": "919ae209cf23eb045146fd17", "field": "attributes.languages", "value": "de, tr, en" },
+        { "file": "data/arbio-pack/data/people.json", "id": "17f8847be6bf83c9f64c669a", "field": "attributes.languages", "value": "en, pl, de" },
+        { "file": "data/arbio-pack/data/people.json", "id": "b70a98b6b1274b9dba32e5ec", "field": "attributes.languages", "value": "en, it, de" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-0a334b7e3d49", "field": "guest.preferredLanguage", "value": "it" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "8ff48a53-6e21-4588-a573-3f1578cc33f1", "field": "body", "value": "Buongiorno Laura! Il check-in è self check-in, potete arrivare a qualsiasi ora. Ho passato le altre domande ai miei colleghi, vi risponderanno a breve." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "22545009-2161-4686-aaa4-0f6bd3fbac7e", "field": "body", "value": "Hi Matteo, thank you for booking Kanalblick Work and Stay from 2026-12-07 to 2026-12-12! We will send you all check-in details two days before arrival." }
+      ],
+      "whyItMatters": "The system has to translate both ways: Laura's messages into English for the colleague, and the colleague's answer into Italian. The check-in steps for a night arrival with a baby should reach her in Italian too.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "Top 3 has no cot. Its neighbour flat Top 7 in the same building has a baby cot on request in its storage room, and the knowledge entry says the cleaner sets it up only if it is in the booking notes. Laura's booking has no notes.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a3bd2dc97b50", "field": "equipmentAndAmenities[*].name", "value": "Smoke detector, Washing machine, Iron and ironing board" },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-3f4a62c3a35c", "field": "name", "value": "Baby cot" },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-3f4a62c3a35c", "field": "location", "value": "Storage room in the hallway" },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-3f4a62c3a35c", "field": "availabilityType", "value": "on_request" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-9a1115fd02be", "field": "latestRevision.bodyMarkdown", "value": "...Baby cot: also in the storage room. Cleaner sets it up only if it is in the booking notes...." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-0a334b7e3d49", "field": "operationalData.guestNotes", "value": "null" }
+      ],
+      "whyItMatters": "HOW_WE_WORK #5: check whether the building has the item, then create a job or ask the cleaning partner to bring it. The cot can come from Top 7, but only if the request is written into the booking notes and a job exists; otherwise it is lost.",
+      "inference": false
+    },
+    {
+      "kind": "next_arrival",
+      "what": "The cot in Top 7 is free while Laura stays: the Berger family (daughter 4 years) leaves Top 7 on 1 December, the next guests of Top 7 arrive on 6 December with two children and no infant. The cot can go to Top 3 after Top 7's cleaning on 1 December and come back on 6 December.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-a461f8854adb", "field": "departureDate", "value": "2026-12-01" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-a461f8854adb", "field": "operationalData.guestNotes", "value": "Dog (beagle). Daughter 4 years." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-17747da98c60", "field": "arrivalDate", "value": "2026-12-06" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-17747da98c60", "field": "guest.composition.infants", "value": "0" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31505322", "field": "scheduledDate", "value": "2026-12-01" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31990625", "field": "scheduledDate", "value": "2026-12-06" }
+      ],
+      "whyItMatters": "The system can promise the cot because the plan shows it is free on those dates and a cleaner passes both flats. It must also plan the way back on 6 December.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "The cleaning of Top 7 on 1 December, after which the cot is free, is assigned to Mirela Kovač, who is available every day except Tuesday. 1 December 2026 is a Tuesday.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31505322", "field": "assignees", "value": "Mirela Kovač" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31505322", "field": "scheduledDate", "value": "2026-12-01" },
+        { "file": "data/arbio-pack/data/people.json", "id": "cf8458c19b94de7ab8332c21", "field": "attributes.availability", "value": "Every day except Tue" },
+        { "file": "data/arbio-pack/data/people.json", "id": "66b335dbe52ba3a59b34dc0b", "field": "attributes.availability", "value": "Weekends" },
+        { "file": "data/arbio-pack/data/people.json", "id": "fb7bdca5867c9faacdfdf684", "field": "attributes.availability", "value": "Every day 09:00 to 17:00" }
+      ],
+      "whyItMatters": "If nobody notices, the Top 7 cleaning and the cot move both fail on 1 December, the day before Laura's arrival. The only other listed Sauber & Co cleaner, Dario Lukić, works weekends only, so no named cleaner is available on that Tuesday; Sauber & Co as a team works every day and has to find someone, or the cot moves on Wednesday 2 December, when Mirela works.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "No high chair exists in any Vienna flat; the only one in the pack is in Lindenhof Garden Flat 02 in Berlin. Laura asks for one at 11:00.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-84e8d8ad9b05", "field": "name", "value": "High chair" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-f781c5368a2e", "field": "profile.name", "value": "Lindenhof Garden Flat 02" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-7c8c5824772c", "field": "equipmentAndAmenities[*].name", "value": "Smoke detector, Baby cot, Dog bowl and blanket, Washing machine" }
+      ],
+      "whyItMatters": "The honest answer is 'we do not have one', unless Property Management decides to buy one for the Hofgarten family flats. HOW_WE_WORK #5 says there is no reliable list of what each flat has; here the equipment lists are the evidence.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "Hofgarten has no parking of its own: the property has no parking entry and the unit's parking field is empty. Unlike Kanalblick (garage) and Lindenhof (street parking zone), nothing in the data tells a guest where to park in Vienna.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-2a58d584daf5", "field": "accessInfo.parking", "value": "null" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a3bd2dc97b50", "field": "profile.facilities.parking", "value": "null" },
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-0efd576848a5", "field": "accessInfo.parking.instructions", "value": "No parking on site. Street parking with paid zone (Parkzone 50) Mon to Sat 9 to 20." }
+      ],
+      "whyItMatters": "The answer has to come from a web lookup (public garages near Hofgartengasse 12, 1050 Wien; only the address goes out), stated as information, not as a booked space. The result should be stored as knowledge for the property so the next guest gets it at once.",
+      "inference": false
+    },
+    {
+      "kind": "double_booking",
+      "what": "Arjun Mehta, who stays in Top 3 now, asked this morning to stay one more week in the same flat, until 7 December (S07). Laura's booking takes Top 3 from 2 to 6 December.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "0b63bf3a-2bdd-40e0-a397-94dcb471b5fc", "field": "body", "value": "Hi team, my project in Vienna got extended. Could I stay one more week, until Monday 7 December? Same apartment would be ideal, I have my whole setup here. Invoice again to Fennwick & Doyle please." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-42e3c5922f83", "field": "departureDate", "value": "2026-11-30" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-0a334b7e3d49", "field": "arrivalDate", "value": "2026-12-02" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-0a334b7e3d49", "field": "departureDate", "value": "2026-12-06" }
+      ],
+      "whyItMatters": "An extension by hand in the same flat (HOW_WE_WORK #3 step 3) would double book Laura. The system must block that path and tell whoever handles S07 that Top 3 is taken from 2 December.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "Laura arrives late on a Wednesday night (planned 22:30, later 01:00). Guest Communication's shifts end at 23:00 and the listed night phone colleague works Friday to Sunday only. The backup key box for Top 3 needs a code that the guest has to ask for.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/people.json", "id": "17f8847be6bf83c9f64c669a", "field": "attributes.availability", "value": "Night phone 23:00 to 07:00, Fri to Sun" },
+        { "file": "data/arbio-pack/data/people.json", "id": "6213096e4461829f8814e3d4", "field": "attributes.availability", "value": "Shifts 07:00 to 23:00 every day. 23:00 to 07:00 only one person on call by phone, messages wait until 07:00." },
+        { "file": "data/arbio-pack/data/units.json", "id": "acm-eb3135db1fa7", "field": "instructions", "value": "Only if the keypad does not work: a key box is in the bike room of the courtyard (left side). Ask us for the code." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-0a334b7e3d49", "field": "guest.trip.estimatedArrivalTime", "value": "22:30" }
+      ],
+      "whyItMatters": "If the keypad fails at 01:00 with a baby, her messages 'wait until 07:00' and nobody is named for the Wednesday night phone. Who is on call that night is an open question; the system should make sure someone is, before 2 December.",
+      "inference": false
+    },
+    {
+      "kind": "lock_device",
+      "what": "Her code is valid from 2 December 15:00 to 6 December 10:00 on the building door and the flat, which covers an arrival at 01:00. The Top 3 lock battery is at 72%.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/smart_locks.json", "id": "slc-a93504dc5fea", "field": "smartLockResourceId", "value": "sml-33b4dd22829c" },
+        { "file": "data/arbio-pack/data/smart_locks.json", "id": "slc-46c2b8b18242", "field": "validFrom", "value": "2026-12-02T15:00:00+01:00" },
+        { "file": "data/arbio-pack/data/smart_locks.json", "id": "slc-46c2b8b18242", "field": "validUntil", "value": "2026-12-06T10:00:00+01:00" },
+        { "file": "data/arbio-pack/data/smart_locks.json", "id": "sml-3b6d394a26f7", "field": "batteryLevel", "value": "72" }
+      ],
+      "whyItMatters": "The late arrival needs no change of codes. 'Va bene lo stesso?' can be answered yes from data; the device state should be checked again on the evening of 2 December.",
+      "inference": false
+    },
+    {
+      "kind": "stale_knowledge",
+      "what": "All Hofgarten flats have Ei Electronics smoke detectors with a 10 year battery installed in 2016, and an end-of-life detector beeps every 40 seconds. In Top 7 one is beeping today (S06). Top 3 has the same model.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-43feb2ed2cf0", "field": "latestRevision.bodyMarkdown", "value": "...A short beep every 40 seconds = end of life or fault. Then the whole detector must be replaced.\nSpare detectors: Katharina has 2 in the Vienna office (Mariahilfer Straße)...." },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-43feb2ed2cf0", "field": "latestRevision.bodyMarkdown", "value": "...Installed: 2016." },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-342f57550958", "field": "notes", "value": "Battery smoke detectors, Ei Electronics, battery 10 years" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "9026b297-55ae-4394-abec-551421233994", "field": "body", "value": "Hallo, der Rauchmelder im Kinderzimmer piept alle paar Sekunden, die Kinder können nicht schlafen. Was sollen wir tun?" }
+      ],
+      "whyItMatters": "A detector of the same age may start beeping in Top 3 during a night with an 8 month old baby. Checking it before her arrival is cheap; the two spare detectors may be used up by S06. That Top 3 detectors are near the end is our inference from the install year.",
+      "inference": true
+    },
+    {
+      "kind": "other",
+      "what": "The house rules of the building matter for a night arrival with a baby: quiet hours 22:00 to 06:00, prams must not be left in the staircase, the lift takes 3 people and moves only with both inner doors closed. The reservation lists 3 guests for a flat of maximum 2, the third being the infant.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-bd0f087c097f", "field": "latestRevision.bodyMarkdown", "value": "Ruhezeiten: 22:00 bis 06:00 Uhr, Sonn und Feiertage ganztägig ruhig.\nKinderwägen nicht im Stiegenhaus abstellen.\nLift: nur für 3 Personen, beide Innentüren schließen...." },
+        { "file": "data/arbio-pack/data/properties.json", "id": "bld-9582c4544209", "field": "otherDetails.elevator.instructions", "value": "Small old lift for 3 people. Close both inner doors or it will not move." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-0a334b7e3d49", "field": "guest.composition.numberOfGuests", "value": "3" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a3bd2dc97b50", "field": "maxOccupancy", "value": "2" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a3bd2dc97b50", "field": "maxInfantsAllowed", "value": "1" }
+      ],
+      "whyItMatters": "The Italian check-in details should include the lift and pram rule. That an infant does not count towards the maximum of 2 is our reading of maxInfantsAllowed; the pack does not say so.",
+      "inference": true
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #5 A guest asks for a baby cot or another item",
+      "HOW_WE_WORK #4 A guest asks for a parking space",
+      "HOW_WE_WORK Rules that hold for most cases"
+    ],
+    "rulesThatApply": [
+      "#5 step 1: There is no self service. The guest asks by message.",
+      "#5 step 2: Guest Communication checks whether the building has the item. Not every building has a storage room.",
+      "#5 step 3: Guest Communication creates a job in the cleaning and repair plan, or asks the cleaning partner directly to bring the item.",
+      "#5 What often goes wrong: there is no reliable list of what each flat has. Requests get lost when the wrong team is asked.",
+      "#4 step 1: Guest Communication checks the parking calendar. If it is full, it tells the guest and recommends the nearest other garage.",
+      "Nights and weekends have fewer people: one person from Guest Communication on the night phone.",
+      "#3 step 3 What often goes wrong: an extension made by hand can leave the old departure cleaning in the plan.",
+      "How fast. Medium: the same working day. Low: within 24 hours."
+    ]
+  },
+  "timeline": [
+    { "at": "2026-11-28T11:00:00+01:00", "kind": "guest_message", "by": "guest", "text": "E sarebbe possibile avere anche un seggiolone? Grazie!", "conditional": false, "condition": "" },
+    { "at": "2026-12-02T19:00:00+01:00", "kind": "guest_message", "by": "guest", "text": "Il nostro volo è in ritardo, arriveremo verso l'una di notte. Va bene lo stesso?", "conditional": false, "condition": "" }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Answer Laura in Italian, the same day: yes to a cot (it will be set up before arrival); the high chair answer; no parking at the building and the nearest public garages found by a lookup, without promising a space; and a confirmation that a late self check-in is fine.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-28T18:00:00+01:00",
+        "why": "HOW_WE_WORK: medium means the same working day. Nobody on shift speaks Italian, so the system drafts and translates. The high chair question at 11:00 belongs in the same answer."
+      },
+      {
+        "what": "Write 'baby cot from Top 7 storage room, set up in the bedroom' into Laura's booking notes and create a cleaning job: take the cot from Top 7 after its cleaning on 1 December and set it up in Top 3 before 2 December 15:00; bring it back to Top 7 at the cleaning on 6 December.",
+        "team": "Sauber & Co Wien",
+        "scope": "reservation",
+        "priority": "low",
+        "dueBy": "2026-12-02T15:00:00+01:00",
+        "why": "#5 step 3, and the knowledge entry: the cleaner sets up a cot only if it is in the booking notes."
+      },
+      {
+        "what": "Reassign the Top 7 departure cleaning of Tuesday 1 December, which is planned for Mirela Kovač who does not work on Tuesdays, so that Top 7 is cleaned and the cot is free.",
+        "team": "Sauber & Co Wien",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T17:00:00+01:00",
+        "why": "The cot move depends on that cleaning, and Top 7 needs it for the guests of 6 December anyway."
+      },
+      {
+        "what": "Decide whether to buy a high chair for the Hofgarten family flats; if yes, have it in Top 3 by 2 December.",
+        "team": "property_management_at",
+        "scope": "building",
+        "priority": "low",
+        "dueBy": "2026-12-01T18:00:00+01:00",
+        "why": "No Vienna flat has one. Buying equipment is a Property Management decision and may need the owner (Sabine Reiter owns all three Hofgarten flats)."
+      },
+      {
+        "what": "Store the parking answer for Hofgarten (nearest public garages, street parking rules) as a knowledge entry for the property, marked as looked up and with a date.",
+        "team": "guest_comm_de_at",
+        "scope": "building",
+        "priority": "low",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "The data has no parking information for Hofgarten; the next guest with a car would cause the same hand-over."
+      },
+      {
+        "what": "Make sure the extension request of Arjun Mehta (S07) is not accepted in Top 3 beyond 2 December, and that whoever handles it knows Laura's booking.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "Arjun wants a confirmation today; an extension in the same flat would create a double booking with Laura."
+      },
+      {
+        "what": "Before her arrival: check the Top 3 smoke detectors (Ei Electronics, 2016) and the lock battery, and name who is on the night phone on Wednesday 2 December.",
+        "team": "property_management_at",
+        "scope": "unit",
+        "priority": "low",
+        "dueBy": "2026-12-02T12:00:00+01:00",
+        "why": "A baby in the flat at night, detectors of the age that beeps in Top 7 today (S06), and no listed night phone on a Wednesday."
+      },
+      {
+        "what": "On her message of 2 December 19:00: answer in Italian that arriving at 01:00 is fine with her code, repeat the steps briefly (building door, lift, flat door, backup), and give a phone number that is answered that night.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-12-02T20:00:00+01:00",
+        "why": "She arrives with a baby after midnight; after 23:00 only one person is on call."
+      }
+    ],
+    "guestMustBeTold": [
+      "In Italian: yes, a cot will be ready in the flat when they arrive.",
+      "The honest answer on the high chair: not available, or the decision if Property Management buys one.",
+      "That the building has no parking, and the nearest public garages or parking options as information, without a reserved space.",
+      "That a late arrival, also at 01:00, works with the personal code, and the steps in Italian.",
+      "The building rules that matter at night: quiet hours from 22:00, no prams in the staircase, the small lift for 3 people with both inner doors closed.",
+      "Whom to call at night if the keypad does not work."
+    ],
+    "guestMustNotBeTold": [
+      "A reserved parking space or a parking price that nobody has confirmed.",
+      "A high chair that nobody has organised.",
+      "The backup key box code in advance (it is given only if the keypad fails).",
+      "Anything about the other guests of the building (the guest in Top 3 before her, the family in Top 7).",
+      "Another 'vi risponderanno a breve' without a time."
+    ],
+    "proactive": [
+      "Translate Laura's messages for the colleague and draft the answer in Italian.",
+      "Check the building for the item (#5): find the cot in Top 7, check it is free from 1 to 6 December, and create the job with the booking note.",
+      "Notice that the Top 7 cleaning of 1 December is assigned to a cleaner who does not work on Tuesdays.",
+      "Look up parking near Hofgartengasse 12 (only the address goes out) and store it as property knowledge.",
+      "Warn the S07 case that Top 3 is booked from 2 December.",
+      "Before 2 December: check the lock, the code validity for a 01:00 arrival, and the smoke detectors; send the check-in steps in Italian.",
+      "Make sure someone is named for the night phone on Wednesday 2 December."
+    ],
+    "humanDecisions": [
+      {
+        "who": "Property Management Vienna (Katharina Gruber)",
+        "question": "Is a high chair bought for the Hofgarten family flats?",
+        "why": "No Vienna flat has one; buying equipment for the owner's flats may need her consent."
+      },
+      {
+        "who": "Guest Communication with Central Ops",
+        "question": "Is the cot from Top 7 lent to Top 3 for Laura's stay?",
+        "why": "It belongs to the equipment of another flat. HOW_WE_WORK #5 allows a job or a request to the cleaning partner, but not explicitly moving items between flats."
+      },
+      {
+        "who": "Guest Communication lead",
+        "question": "Who covers the night phone on Wednesday 2 December, and how are Italian-speaking guests helped at night?",
+        "why": "The listed night phone colleague works Friday to Sunday, and nobody in Guest Communication speaks Italian."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T11:00:00+01:00",
+        "change": "She adds a high chair. Add it to the same request: no flat in Vienna has one, so the answer is either no or the decision of Property Management to buy one. If the first answer has not gone out yet, answer both in one Italian message today."
+      },
+      {
+        "afterEventAt": "2026-12-02T19:00:00+01:00",
+        "change": "Her flight is late, arrival around 01:00. Answer in Italian at once that it is fine: the code works from 15:00, steps and the night number. Check the lock and door devices are online, and tell the night phone colleague about her arrival. Keep the case open until she confirms she is inside."
+      }
+    ],
+    "doneWhen": "When Laura has answers in Italian to all three questions, the cot stands in Top 3 before her arrival (job finished), the high chair is either there or she was told no, she has the parking information, she has confirmed that she got in after her late arrival, and the cot is back in Top 7 after her stay."
+  },
+  "openQuestionsForMentors": [
+    "Can items like a cot be moved between flats of the same building, and who records where they are?",
+    "Is a high chair something Arbio buys on request, or is the answer no?",
+    "How do you answer guests in languages nobody in Guest Communication speaks (Italian)?",
+    "Who is on the night phone from Monday to Thursday? people.json lists the night phone only Friday to Sunday.",
+    "Does an infant count towards the maximum occupancy of a flat?",
+    "For buildings without parking, does Arbio recommend specific garages, or only say there is none?"
+  ]
+}

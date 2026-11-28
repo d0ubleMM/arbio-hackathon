@@ -54,6 +54,86 @@ export const CANDIDATES: ClassifierCandidate[] = [
     description: 'No power in the apartment or in one room, a fuse has tripped, sockets or lights do not work.',
     examples: ['Der Strom ist weg', 'no electricity', 'Sicherung ist rausgeflogen', 'the lights do not work'],
   },
+  {
+    id: 'appliance',
+    title: 'Appliance broken',
+    description: 'A household appliance does not work: washing machine, dryer, dishwasher, fridge, oven or coffee machine.',
+    examples: ['Die Waschmaschine ist defekt', 'the washing machine does not work', 'Der Kühlschrank kühlt nicht', 'the oven does not heat'],
+  },
+]
+
+export const HEATING_SPECS: FactSpec[] = [
+  spec({
+    key: 'heating.status',
+    type: 'enum',
+    options: ['all_cold', 'some_cold', 'lukewarm', 'too_hot', 'noisy'],
+    description:
+      'What is wrong with the heating. all_cold: no radiator in the apartment gets warm. some_cold: some radiators stay cold while others work. lukewarm: radiators get slightly warm but the rooms stay too cold. too_hot: it cannot be turned down. noisy: it heats but gurgles, knocks or whistles.',
+    optionLabels: {
+      all_cold: { en: 'No radiator gets warm', de: 'Kein Heizkörper wird warm' },
+      some_cold: { en: 'Some radiators stay cold', de: 'Einzelne Heizkörper bleiben kalt' },
+      lukewarm: { en: 'Only lukewarm', de: 'Nur lauwarm' },
+      too_hot: { en: 'Too hot, cannot be turned down', de: 'Zu heiß, lässt sich nicht herunterregeln' },
+      noisy: { en: 'Gurgling or knocking', de: 'Gluckern oder Klopfen' },
+    },
+    requiredFor: ['self_help', 'plan'],
+  }),
+  spec({
+    key: 'heating.room_temperature_c',
+    type: 'number',
+    description: 'Room temperature in degrees Celsius, if the guest gives a number.',
+  }),
+  spec({
+    key: 'heating.boiler_error_code',
+    type: 'text',
+    description: 'The error code shown on the display of the boiler, for example F.28.',
+  }),
+]
+
+export const APPLIANCE_SPECS: FactSpec[] = [
+  spec({
+    key: 'appliance.kind',
+    type: 'enum',
+    options: ['washing_machine', 'dryer', 'dishwasher', 'fridge', 'oven'],
+    description: 'Which appliance is affected.',
+    optionLabels: {
+      washing_machine: { en: 'Washing machine', de: 'Waschmaschine' },
+      dryer: { en: 'Dryer', de: 'Trockner' },
+      dishwasher: { en: 'Dishwasher', de: 'Geschirrspüler' },
+      fridge: { en: 'Fridge', de: 'Kühlschrank' },
+      oven: { en: 'Oven', de: 'Backofen' },
+    },
+    requiredFor: ['plan'],
+  }),
+  spec({
+    key: 'appliance.marked_defective',
+    type: 'boolean',
+    description: 'true if there is a note or sign on the appliance saying it is broken or defective.',
+  }),
+]
+
+export const WIFI_SPECS: FactSpec[] = [
+  spec({
+    key: 'wifi.status',
+    type: 'enum',
+    options: ['no_connection', 'slow', 'password_needed'],
+    description: 'What is wrong: no_connection = the internet does not work at all, slow = it works but is slow, password_needed = the guest needs the password.',
+    requiredFor: ['self_help', 'plan'],
+  }),
+  spec({
+    key: 'wifi.router_restarted',
+    type: 'boolean',
+    description: 'true if the guest already restarted the router.',
+  }),
+]
+
+export const KEYPAD_SPECS: FactSpec[] = [
+  spec({
+    key: 'access.keypad_signal',
+    type: 'enum',
+    options: ['red', 'green', 'none'],
+    description: 'What the keypad shows after the code was entered: red = blinks or lights red, green = green light, none = no reaction.',
+  }),
 ]
 
 function spec(partial: Pick<FactSpec, 'key' | 'type' | 'description'> & Partial<FactSpec>): FactSpec {

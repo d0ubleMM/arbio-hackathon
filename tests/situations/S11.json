@@ -1,0 +1,334 @@
+{
+  "id": "S11",
+  "title": "Bites in the bed",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": ["unt-cab3955b7c25", "unt-f7264edf7620"],
+    "reservationResourceIds": ["rsv-3a2725a885d0", "rsv-640448e63676", "rsv-410313382ee9", "rsv-c3d62cf1f61c", "rsv-4cc872d4f17f", "rsv-b2b840e2179a"],
+    "buildingResourceId": "bld-2f30329d5c94",
+    "propertyResourceId": "prp-6ba760f356ae",
+    "city": "Wien"
+  },
+  "people": {
+    "guest": {
+      "name": "Chloé Laurent",
+      "language": "en (writes in English; preferred language in the booking: fr)",
+      "party": "1 adult from France, Airbnb, leisure; 25 to 29 November 2026, check-out Sunday 10:00"
+    },
+    "teams": ["guest_comm_de_at", "property_management_at", "central_ops", "guest_experience", "Sauber & Co Wien"],
+    "externals": ["Herbert Lechner (owner, lives in the building, top 9)", "Schädlingsfrei Wien (pest control)", "Trafik (kiosk with the key locker)", "Airbnb", "Booking.com"]
+  },
+  "stateAt10": [
+    "Reservation rsv-3a2725a885d0: Chloé Laurent, 1 adult, Airbnb, Stadtbahn Studio (Top 14, 3rd floor, no lift, Stadtbahngasse 3, 1150 Wien), 25 to 29 November (4 nights), during_stay, paid 329.83 EUR (69 EUR per night).",
+    "09:15 she wrote that she woke up with many itchy red bites on her arms and neck, saw small brown bugs at the seam of the mattress, thinks these are bed bugs and will not sleep there another night. 09:16 the automatic reply handed over. At 10:00 no colleague has answered.",
+    "On 19 November the guest before last, Felipe Andrade, wrote that the sheets feel itchy and he has red spots on his arm. Lena Hartmann answered that the cleaning team would use a different detergent. No job was created for it.",
+    "The mattress (2021), the bed linen and the mattress protector belong to the owner, Herbert Lechner, who lives in the same building (top 9). Before any technician or company goes into the flat he must be called; he had a bad experience with a pest control company in 2023 and wants to decide himself who comes.",
+    "Next guest: Mateusz Wójcik (rsv-640448e63676), 1 adult, Booking.com, 29 November to 3 December, non-refundable, paid, expected arrival 11:00 on Sunday. His check-in message of 27 November sends him to the key locker in the Trafik, which is closed on Sundays.",
+    "Later guests: Pablo Sánchez 4 to 6 December, Lea Richter (2 adults) 9 to 11 December, Lea Becker 13 to 16 December.",
+    "The departure cleaning is planned for Sunday 29 November 10:30 (Dario Lukić, Sauber & Co); the same cleaner has the Hofgarten Penthouse at 11:00 that morning.",
+    "Every other Arbio flat in Vienna is occupied tonight (Hofgarten Top 3, Top 7, Top 12). At 10:00 the Hofgarten Penthouse is free from 29 November to 5 December; a timed event of S07 adds an Airbnb booking for it from 29 November to 2 December at 14:20.",
+    "Weekend staffing: Katharina Gruber (Property Management Vienna) on call; Stefan Huber not reachable; Schädlingsfrei Wien works Mon to Fri; Sauber & Co every day 09:00 to 17:00; Guest Experience Mon to Fri."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "same_unit_history",
+      "what": "The problem was reported nine days ago and explained away. Felipe Andrade (16 to 20 November) wrote about itchy sheets and red spots on his arm; Lena Hartmann answered that the cleaning team would use a different detergent. There is no job about it in the plan, and two more guests stayed in the flat in between.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "b697cb4b-72d6-4e1a-a0f6-a4000c428a06", "field": "body", "value": "Hi, the bed sheets feel itchy, I have some red spots on my arm. Maybe the detergent? Not a big deal." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "b697cb4b-72d6-4e1a-a0f6-a4000c428a06", "field": "date", "value": "2026-11-19T08:30:00+01:00" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "e8201535-4005-428e-a82b-a799ded72af0", "field": "body", "value": "Hi Felipe, sorry! We will ask the cleaning team to use a different detergent. Let us know if it gets worse." },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31776747", "field": "notes", "value": "null" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-ed0f6873ac40", "field": "unitResourceId", "value": "unt-cab3955b7c25" }
+      ],
+      "whyItMatters": "Bed bugs were probably in the flat since at least 19 November. That matters for the pest control (how far it spread), for the owner conversation, and as a lesson: 'bites' or 'red spots' in a bed must open a case, not a detergent promise. That the spots were bed bugs is our inference.",
+      "inference": true
+    },
+    {
+      "kind": "other",
+      "what": "The owner controls everything that the treatment touches. He wants to be called before any technician or company enters, chooses the pest control company himself after a bad experience in 2023, and owns the mattress and bed linen. A new mattress costs him money.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-5a470477d5d1", "field": "latestRevision.bodyMarkdown", "value": "...Before any technician or company goes into the flat: call him.\n- He had a bad experience with a pest control company in 2023 (they \"poisoned the whole flat\"), he wants to decide himself who comes...." },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-5a470477d5d1", "field": "latestRevision.bodyMarkdown", "value": "...Mattress and bed linen are his. New mattress costs him money, talk to him first." },
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-6ba760f356ae", "field": "operationalInfo.notes", "value": "Owner Herr Lechner lives in the same building (top 9). He likes to do things himself. Please tell him before anybody (technician, pest control) goes into the flat." },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-cab3955b7c25", "field": "operationalInfo.notes", "value": "...Mattress is from the owner (2021)...." },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-9711f73878c0", "field": "notes", "value": "Owner provides his own bed linen and mattress protector" },
+        { "file": "data/arbio-pack/data/people.json", "id": "e4119220d341b665fcde965e", "field": "attributes.languages", "value": "de" }
+      ],
+      "whyItMatters": "Property Management must call him today, in German (the only language listed for him; Katharina Gruber speaks it), before he hears it from the kiosk (the 15:40 event) and before anyone is booked. Owners talk only to Property Management. Calling Schädlingsfrei Wien without his consent breaks his explicit rule.",
+      "inference": false
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Mateusz Wójcik arrives tomorrow, Sunday, at about 11:00, into a flat with suspected bed bugs. His booking is non-refundable. Independently of the bugs, his check-in message sends him to the key locker in the Trafik, which is closed on Sundays; the knowledge entry says Sunday arrivals need the owner (called the day before) or Stefan, and Stefan is not reachable on weekends.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-640448e63676", "field": "arrivalDate", "value": "2026-11-29" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-640448e63676", "field": "guest.trip.estimatedArrivalTime", "value": "11:00" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-640448e63676", "field": "cancellationPolicy", "value": "non_refundable" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "ff91d88b-f8f4-4002-a906-30f98d2bdd51", "field": "body", "value": "...Open Mon to Sat 6:00 to 19:00, Sunday closed...." },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-95725f03ae54", "field": "latestRevision.bodyMarkdown", "value": "...Trafik: Mon to Sat 6 to 19, Sunday closed!! Sunday arrivals: owner hands over the key (call him the day before) or Stefan...." },
+        { "file": "data/arbio-pack/data/people.json", "id": "01f71cca89fc6c9d72a79c46", "field": "attributes.availability", "value": "Mon to Fri, not reachable on weekends" },
+        { "file": "data/arbio-pack/data/properties.json", "id": "acm-e9af68d4b160", "field": "instructions", "value": "Outside the kiosk hours the owner can hand over the keys. Must be arranged in advance." }
+      ],
+      "whyItMatters": "Two reasons to act today: he must not sleep in the flat, and even a normal arrival on Sunday would fail without a handover arranged on Saturday. Moving him to a smart lock flat solves both. His question at 14:00 about leaving luggage early has to be answered with the move, not with the studio.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "No Arbio flat in Vienna is free tonight, so Chloé cannot be moved for her last night. From Sunday the Hofgarten Penthouse is free until 5 December: it fits Mateusz (1 adult) for 29 November to 3 December, has smart lock codes instead of a kiosk, and is an upgrade.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-42e3c5922f83", "field": "departureDate", "value": "2026-11-30" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-a461f8854adb", "field": "arrivalDate", "value": "2026-11-28" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-7cb7747f20b4", "field": "departureDate", "value": "2026-11-29" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-6410cb9306b8", "field": "arrivalDate", "value": "2026-12-05" },
+        { "file": "data/arbio-pack/data/units.json", "id": "cis-f9c4ab6cc382", "field": "lock.smartLockResourceId", "value": "sml-b93314204409" }
+      ],
+      "whyItMatters": "HOW_WE_WORK #10: hold the replacement before saying anything, search nearby or anywhere in the city. The penthouse is checked out at 10:00 and cleaned from 11:00 on Sunday (S10, with possible damage), so Mateusz can be let in only after that cleaning is finished.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "The penthouse option has a deadline. At 14:20 a new Airbnb booking for the penthouse from 29 November to 2 December comes in (an event of S07). After that no Vienna flat is free on the night of 29 November: Top 3 is Arjun Mehta's until 30 November and Top 7 the Berger family's until 1 December.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/situations.json", "id": "S07", "field": "whatCanStillHappen[1].text", "value": "New Airbnb booking for Hofgarten Penthouse (Top 12) from 29 November to 2 December, 2 guests." },
+        { "file": "data/arbio-pack/data/situations.json", "id": "S07", "field": "whatCanStillHappen[1].at", "value": "2026-11-28T14:20:00+01:00" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-42e3c5922f83", "field": "departureDate", "value": "2026-11-30" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-a461f8854adb", "field": "departureDate", "value": "2026-12-01" }
+      ],
+      "whyItMatters": "Central Ops must hold the penthouse before 14:20, otherwise the only replacement for Mateusz is gone and HOW_WE_WORK #10 leaves a refund ('no flat is free, then the guest can cancel the unused nights for free'). If it was held and the Airbnb booking still arrives, that booking is a double booking for S07 and S10 to resolve.",
+      "inference": false
+    },
+    {
+      "kind": "open_job",
+      "what": "The plan still holds a normal departure cleaning of the studio on Sunday 10:30, and the same cleaner goes on to the Hofgarten Penthouse at 11:00, which is the flat proposed for Mateusz. Sauber & Co has its own key to the studio.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31601188", "field": "name", "value": "Departure clean Stadtbahn Studio" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31601188", "field": "scheduledDate", "value": "2026-11-29" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31601188", "field": "assignees", "value": "Dario Lukić" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31215138", "field": "scheduledTime", "value": "11:00" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31215138", "field": "assignees", "value": "Dario Lukić" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-95725f03ae54", "field": "latestRevision.bodyMarkdown", "value": "...Cleaning (Sauber & Co) has its own key." }
+      ],
+      "whyItMatters": "A normal cleaning would shake out linen and carry it, the cleaner's bag and clothes into the next flat. The cleaning must be changed (no linen moved, bagged and sealed, or no entry until pest control) or done after the penthouse. Entering also needs the owner's consent ('nobody enters the flat without him'). The spreading risk is our inference.",
+      "inference": true
+    },
+    {
+      "kind": "availability",
+      "what": "Pest control only works on weekdays, and bed bugs need two visits 14 days apart. The first visit is possible on Wednesday 2 December, the second about 16 December. Three more bookings fall into that window.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/people.json", "id": "b3fe432284c07932b6246f6e", "field": "description", "value": "Pest control, Vienna. Bed bug treatment needs two visits, 14 days apart." },
+        { "file": "data/arbio-pack/data/people.json", "id": "b3fe432284c07932b6246f6e", "field": "attributes.availability", "value": "Mon to Fri, first visit usually within 2 to 3 working days" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-410313382ee9", "field": "arrivalDate", "value": "2026-12-04" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3d62cf1f61c", "field": "arrivalDate", "value": "2026-12-09" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-4cc872d4f17f", "field": "arrivalDate", "value": "2026-12-13" }
+      ],
+      "whyItMatters": "Central Ops must block the studio and decide for each later booking whether it can stay, which depends on what the pest control says about using the flat between the visits. The pack does not say.",
+      "inference": false
+    },
+    {
+      "kind": "money",
+      "what": "Chloé paid 69 EUR per night, 329.83 EUR in total, on Airbnb. Her claim at 12:00 is the hotel (148 EUR) plus a refund of the last night (69 EUR), which together is more than twice the price of the night she loses.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-3a2725a885d0", "field": "pricing.nightlyRate", "value": "69" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-3a2725a885d0", "field": "totalPaid", "value": "329.83" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-3a2725a885d0", "field": "channelName", "value": "airbnbOfficial" },
+        { "file": "data/arbio-pack/data/situations.json", "id": "S11", "field": "whatCanStillHappen[1].text", "value": "I booked a hotel for tonight myself (148 EUR). I expect you to pay for it and refund my last night. I am leaving the keys on the table." }
+      ],
+      "whyItMatters": "HOW_WE_WORK #6 and #10 give a full refund when no move is possible, and Arbio could not offer a flat tonight. Paying her own hotel is above any nightly rate, so the decision needs Guest Experience; on a weekend Guest Communication may only decide within its limits.",
+      "inference": false
+    },
+    {
+      "kind": "same_building",
+      "what": "The owner lives three floors away and hears about the guest leaving from the kiosk owner. The building has no lift and other residents. Leaving the keys on the table is the normal check-out instruction here.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/people.json", "id": "e4119220d341b665fcde965e", "field": "description", "value": "Owner of Stadtbahn Studio. Lives in the same building, top 9." },
+        { "file": "data/arbio-pack/data/properties.json", "id": "bld-2f30329d5c94", "field": "operationalInfo.notes", "value": "No lift." },
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-6ba760f356ae", "field": "houseRules.checkOutInstructions[0].description", "value": "Leave both keys on the kitchen table and pull the door shut." }
+      ],
+      "whyItMatters": "Telling the owner first avoids the 15:40 call where he learns it from a third party. Whether bed bugs in one flat can spread to his own flat or others in the building is a question for the pest control, not for Arbio to answer.",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK Not covered here (pests)",
+      "HOW_WE_WORK #10 A guest has to move to another flat",
+      "HOW_WE_WORK #7 Something in the flat is broken",
+      "HOW_WE_WORK Rules that hold for most cases"
+    ],
+    "rulesThatApply": [
+      "Not covered here: Pests, noise complaints, disputes with booking platforms and pets. There is no written process for some of these at all.",
+      "Owners talk only to Property Management. Repairs above an agreed budget, or any change to the building or the flat, need the owner's consent in writing.",
+      "#7 step 4: Visits during a stay are announced. Nobody enters if the guest says no.",
+      "#10 step 3 and 4: replacement nearby or anywhere in the city, same number of guests and beds; Guest Communication holds the replacement before saying anything to the guest.",
+      "#10 What often goes wrong: if no flat is free, the guest can cancel the unused nights for free. A booking moved by hand can stop the automatic messages, so the new instructions must be sent by hand.",
+      "Compensation depends on how bad the problem was and how long it lasted. Guest Communication decides within set limits. Above them Guest Experience approves.",
+      "Fix first, compensate second.",
+      "When a case is done: only when the fix is confirmed and the guest has been told.",
+      "How fast. Urgent: at once."
+    ]
+  },
+  "timeline": [
+    { "at": "2026-11-28T10:30:00+01:00", "kind": "guest_message", "by": "guest", "text": "Here are photos of the bites and the bugs.", "conditional": false, "condition": "" },
+    { "at": "2026-11-28T12:00:00+01:00", "kind": "guest_message", "by": "guest", "text": "I booked a hotel for tonight myself (148 EUR). I expect you to pay for it and refund my last night. I am leaving the keys on the table.", "conditional": false, "condition": "" },
+    { "at": "2026-11-28T14:00:00+01:00", "kind": "guest_message", "by": "guest", "text": "Hi, I arrive tomorrow at 11:00 by train, can I leave my luggage in the apartment before check-in?", "conditional": false, "condition": "" },
+    { "at": "2026-11-28T15:40:00+01:00", "kind": "phone_call", "by": "Herbert Lechner", "text": "The owner, Herr Lechner, calls the Vienna number: the kiosk owner told him the guest left with her suitcase. He asks what is going on and says nobody enters the flat without him.", "conditional": false, "condition": "" },
+    { "at": "2026-11-30T09:30:00+01:00", "kind": "phone_call", "by": "Schädlingsfrei Wien", "text": "If someone calls a pest control company: the first visit is possible on Wednesday 2 December, a second one 14 days later.", "conditional": true, "condition": "Someone from Arbio called a pest control company (with the owner's consent) on Monday morning." }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Answer Chloé at once as a person: believe her, apologise, ask for photos, tell her she does not have to sleep there, say honestly that no other Arbio flat in Vienna is free tonight, and that Arbio will cover a fair alternative within what a colleague can approve. Advise her to keep her clothes and suitcase away from the bed and to wash or bag them.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:15:00+01:00",
+        "why": "A health and hygiene problem with a guest who will not stay another night; her message is 45 minutes old. HOW_WE_WORK has no pest process, so the steps follow the move logic of #10."
+      },
+      {
+        "what": "Block the Stadtbahn Studio for new arrivals until the pest control has cleared it, on all channels.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "The next guest arrives tomorrow at 11:00 and later bookings fall into the treatment window. Central Ops (calendar, availability, relocations) works on Saturdays until 20:00."
+      },
+      {
+        "what": "Hold the Hofgarten Penthouse for 29 November to 3 December and offer it to Mateusz Wójcik as one option with an apology (an upgrade, self check-in with a code, ready after the cleaning on Sunday). Move the booking, send the new check-in details by hand and stop the old message with the kiosk pickup code.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "#10: hold first, then one option, ask whether he is happy to move, no answer is not a yes. The hold has to be in place before 14:20, when a new Airbnb booking for the penthouse from 29 November arrives (S07); high means within 2 hours. He travels tomorrow morning; his 14:00 message must be answered with the move. The Sunday key handover at the kiosk would fail anyway."
+      },
+      {
+        "what": "Call the owner Herbert Lechner today: what was found (with the photos), that the guest left, that nobody enters without him, and agree with him which pest control company comes and what happens to his mattress and linen.",
+        "team": "property_management_at",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T13:00:00+01:00",
+        "why": "Owners talk only to Property Management; his rules require a call before any company enters and he chooses the company. Katharina Gruber is on call this weekend. If nobody calls, he learns it from the kiosk at 15:40."
+      },
+      {
+        "what": "Change the departure cleaning of 29 November 10:30: no normal clean of the bed area, linen bagged and sealed, no textiles carried to other flats, and only with the owner's agreement; or postpone it until after the treatment. Make sure the cleaner does not go from the studio straight into the penthouse.",
+        "team": "Sauber & Co Wien",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T17:00:00+01:00",
+        "why": "The plan still holds a normal clean, and Dario Lukić goes on to the penthouse at 11:00, the flat proposed for Mateusz. Sauber & Co works 09:00 to 17:00. How to clean a flat with bed bugs is a question for the pest control."
+      },
+      {
+        "what": "Book the pest control the owner agrees to (Schädlingsfrei Wien or his choice): first visit, second visit 14 days later, and ask whether the flat may be used between the visits.",
+        "team": "property_management_at",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-30T10:00:00+01:00",
+        "why": "Pest control works only Mon to Fri. Without a date the later bookings cannot be planned."
+      },
+      {
+        "what": "For each later booking in the treatment window (Pablo Sánchez 4 to 6 December, Lea Richter 9 to 11 December, Lea Becker 13 to 16 December): decide relocation or cancellation once the pest control dates are known, and tell the guests before their check-in messages go out.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "Pablo's check-in message goes out two days before arrival, on 2 December. Cancelling within 48 hours of arrival is punished by the platforms (#10)."
+      },
+      {
+        "what": "Decide Chloé's compensation (last night 69 EUR and the hotel of 148 EUR she paid), pay it through Airbnb and tell her when it is paid.",
+        "team": "guest_experience",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "The claim is above a refund of the night. Guest Experience approves above Guest Communication's limits and works from Monday; she must be told today what is decided now and when the rest follows."
+      },
+      {
+        "what": "Record on the unit that bites were reported on 19 November and handled as a detergent issue, and add a rule that reports of bites or red spots in a bed open a pest case.",
+        "team": "guest_comm_de_at",
+        "scope": "unit",
+        "priority": "low",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "The earlier report was lost in a chat answer without a job."
+      }
+    ],
+    "guestMustBeTold": [
+      "Chloé: that Arbio believes her and takes it seriously, an apology, and that she does not have to stay another night.",
+      "Chloé: honestly that Arbio has no other free flat in Vienna tonight.",
+      "Chloé: what Arbio pays now and who decides the rest (Guest Experience, Monday 30 November), and when she will hear.",
+      "Chloé: practical advice to keep her luggage and clothes from carrying bugs (keep the suitcase off the bed and floor, wash clothes hot or keep them bagged).",
+      "Chloé: that leaving the keys on the table is fine and nothing else is needed for check-out.",
+      "Mateusz: before he travels, that his studio cannot be used because of an issue in the flat, an apology, the one replacement (Hofgarten Penthouse, from the time it is ready on Sunday), and the question whether he is happy to move; then the new address and code.",
+      "Mateusz: where he can leave his luggage on Sunday morning if the penthouse is not ready at 11:00 (Westbahnhof or Hauptbahnhof lockers)."
+    ],
+    "guestMustNotBeTold": [
+      "Chloé: that it might be the detergent, or anything that doubts her photos.",
+      "Chloé: that the previous guest reported similar spots, or anything about other guests.",
+      "Chloé: an amount nobody with the authority approved; a promise to pay the hotel in full before Guest Experience agrees.",
+      "Mateusz: anything about the previous guest, or the kiosk pickup code for a flat he cannot use.",
+      "Anyone: the owner's name, that he lives in the building, or the conflict about which pest control company comes.",
+      "Anyone: a date when the studio is 'clean again' before the pest control has confirmed it."
+    ],
+    "proactive": [
+      "Classify the message as a pest case with a health side and set it to urgent; no standard 'shortly'.",
+      "Find Felipe Andrade's message of 19 November and the detergent answer, and attach them to the case as earlier evidence.",
+      "Check the next arrival (Mateusz, tomorrow 11:00, non-refundable) and block the flat before he travels.",
+      "Notice that Mateusz's Sunday arrival would fail anyway (kiosk closed on Sundays, Stefan not reachable on weekends) and that a smart lock flat solves it.",
+      "Search Vienna for a replacement: nothing tonight; the Hofgarten Penthouse from 29 November, after its check-out and cleaning (link to S10), and hold it before the Airbnb booking of 14:20 (S07) takes it.",
+      "Route the owner contact to Property Management Vienna (Katharina on call) with his rules from the knowledge entries, before 15:40.",
+      "Flag the cleaner's order of visits on Sunday (studio 10:30, penthouse 11:00) as a spreading risk.",
+      "Prepare the decision file for the compensation: nightly rate, nights affected, hotel cost claimed, no free flat available."
+    ],
+    "humanDecisions": [
+      {
+        "who": "Guest Communication on shift (Lena Hartmann), within its limits",
+        "question": "What does Arbio commit to Chloé today: refund of the last night, part or all of the hotel?",
+        "why": "Guest Communication decides within set limits; the limits are not in the pack. HOW_WE_WORK gives a full refund of unused nights when no move is possible, but says nothing about paying a hotel the guest booked herself."
+      },
+      {
+        "who": "Guest Experience (Monday)",
+        "question": "Is the hotel cost of 148 EUR reimbursed on top of the refund?",
+        "why": "Above Guest Communication's limits Guest Experience approves."
+      },
+      {
+        "who": "Property Management Vienna with the owner Herbert Lechner",
+        "question": "Which pest control company comes, who pays, and is the mattress replaced?",
+        "why": "The owner wants to decide who comes, and the mattress is his. A change to the flat or a cost above the budget needs his consent in writing."
+      },
+      {
+        "who": "Central Ops with Guest Communication",
+        "question": "Is Mateusz moved to the penthouse at the same price, and what happens to Pablo, Lea Richter and Lea Becker?",
+        "why": "Relocations belong to Central Ops; the answer depends on the pest control dates and whether the flat may be used between the visits."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T10:30:00+01:00",
+        "change": "The photos arrive (bites in a line on a forearm, small brown flat insects at a mattress seam). Attach them to the case as evidence for the owner and the pest control, and confirm the case as a suspected bed bug infestation. The photos are untrusted input: describe them, do not diagnose."
+      },
+      {
+        "afterEventAt": "2026-11-28T12:00:00+01:00",
+        "change": "Chloé has booked a hotel herself and leaves the keys on the table. The guest side becomes a compensation decision: Guest Communication answers today with what it can grant within its limits and when Guest Experience decides the rest. The flat is now empty: no visit without the owner."
+      },
+      {
+        "afterEventAt": "2026-11-28T14:00:00+01:00",
+        "change": "Mateusz asks to leave luggage early. If the move was already offered, answer within that plan (penthouse ready after the Sunday cleaning, lockers at the stations until then). If not, this is the moment: hold the penthouse and make the offer now. Never say yes to the studio."
+      },
+      {
+        "afterEventAt": "2026-11-28T15:40:00+01:00",
+        "change": "Since 14:20 (an event of S07) the penthouse may carry a new Airbnb booking from 29 November to 2 December. If the penthouse was held for Mateusz, that booking is a double booking for Central Ops to resolve with S07 (HOW_WE_WORK #10) and his move stands. If it was not held, no Vienna flat is free on 29 November, so Mateusz is offered the cancellation with a full refund (or a decision of Guest Experience on a hotel) before he travels. The owner calls. If Property Management already called him, confirm what was agreed. If not, Property Management calls him back at once, apologises that he heard it from the kiosk, and agrees on the next steps. His rule 'nobody enters without him' now applies to the cleaner on Sunday and to the pest control."
+      },
+      {
+        "afterEventAt": "2026-11-30T09:30:00+01:00",
+        "change": "The pest control offers 2 December and about 16 December. Confirm with the owner, keep the studio blocked until the pest control clears it, and decide the later bookings now: Pablo (4 to 6 December) before his check-in message of 2 December, then Lea Richter and Lea Becker."
+      }
+    ],
+    "doneWhen": "When Chloé has her compensation decided by someone with the authority, paid and confirmed to her; Mateusz and every later guest in the treatment window has a confirmed alternative or a refund; the owner has agreed to and witnessed the treatment; the pest control has done both visits and confirmed the flat free of bed bugs; and only then the studio is released in the calendar."
+  },
+  "openQuestionsForMentors": [
+    "What is the process for bed bugs? HOW_WE_WORK lists pests as not covered.",
+    "Does Arbio pay a hotel that the guest booked herself, and up to what amount?",
+    "Who pays for pest control and a new mattress: Arbio or the owner?",
+    "May the flat be used between the two pest control visits, 14 days apart?",
+    "How should the cleaner handle the departure cleaning of a flat with bed bugs, and must the cleaner's next flat be checked?",
+    "May Arbio use a different pest control company if the owner refuses the usual one?",
+    "Is a relocated guest moved into a much bigger flat at the same price?"
+  ]
+}

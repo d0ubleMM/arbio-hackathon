@@ -1,5 +1,14 @@
 import type { CaseId, EventPayload, EventRefs, OutboundRequested, QuestionId, QuestionSubject, TicketId, WorldState } from '@core/contracts'
 import { isKnownEventType } from './handlers'
+import {
+  deviceEventTargets,
+  externalMessageTargets,
+  interpretedMessageTargets,
+  issueTargets,
+  jobTargets,
+  reservationTargets,
+  stayTargets,
+} from './notes'
 import { lookup, unique } from './util'
 
 /**
@@ -9,6 +18,8 @@ import { lookup, unique } from './util'
  * - An event about a ticket touches the ticket and, through the world, every case the ticket belongs to.
  * - An event about a question touches the question, the cases it lists and the ticket it is about.
  * - An outbox event touches what its request relates to.
+ * - An event about the world around the cases (outside messages, devices, bookings, stays, jobs, issues)
+ *   touches the cases it leaves a note on (notes.ts).
  *
  * Ids named by the payload are returned whether or not they exist in the world, so that the result is the
  * same for the world before and after the event (case.opened, ticket.created). Links only ever grow, so
@@ -56,6 +67,18 @@ function ofOutbound(request: OutboundRequested): EventRefs {
     ticketIds: ids(request.relatesTo.ticketId, contentTicket),
     questionIds: ids(request.relatesTo.questionId),
   }
+}
+
+function casesOnly(caseIds: readonly CaseId[]): EventRefs {
+  return { caseIds: ids(...caseIds), ticketIds: [], questionIds: [] }
+}
+
+/**
+ * The cases that name the issue, and the cases the issue lists. Both, so that the answer is the same before and
+ * after issue.detected (which takes the naming cases over into the issue).
+ */
+function ofIssue(world: WorldState, issueKey: string): EventRefs {
+  return casesOnly([...issueTargets(world, issueKey), ...(lookup(world.issues, issueKey)?.caseIds ?? [])])
 }
 
 /** Throws on a malformed payload; refsOf below does not. */
@@ -108,6 +131,24 @@ export function collectRefs(payload: EventPayload, world: WorldState): EventRefs
       const effect = lookup(world.effects, payload.effectId)
       return effect === undefined ? none() : ofOutbound(effect.request)
     }
+
+    case 'case.opened':
+      return { caseIds: ids(payload.caseId), ticketIds: [], questionIds: [] }
+    case 'issue.detected':
+    case 'issue.resolved':
+      return ofIssue(world, payload.issueKey)
+    case 'external.message_received':
+      return { caseIds: externalMessageTargets(world, payload), ticketIds: ids(payload.relatesTo.ticketId), questionIds: [] }
+    case 'external.message_interpreted':
+      return casesOnly(interpretedMessageTargets(world, payload.messageId))
+    case 'device.event_received':
+      return casesOnly(deviceEventTargets(world, payload))
+    case 'reservation.upserted':
+      return casesOnly(reservationTargets(world, payload))
+    case 'stay.changed':
+      return casesOnly(stayTargets(world, payload))
+    case 'job.updated':
+      return casesOnly(jobTargets(world, payload))
 
     case 'agent.message_sent':
       return { caseIds: ids(payload.caseId), ticketIds: ids(payload.relatesTo?.ticketId), questionIds: [] }

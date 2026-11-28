@@ -7,6 +7,7 @@ import { resolveSettings, type GradiumAdapterOptions, type Settings } from './op
 import { checkDuration, checkRecording, prepareUpload } from './recording'
 import { GradiumSttSession } from './stt-stream'
 import { gradiumLanguage, joinWords } from './text'
+import { SegmentCollector, type TimedSegment } from './timing'
 
 /**
  * Hearing: Gradium speech-to-text behind the SpeechToText port.
@@ -20,6 +21,22 @@ import { gradiumLanguage, joinWords } from './text'
 
 type StreamOptions = Parameters<NonNullable<SpeechToText['openStream']>>[0]
 
+/** A Transcript plus the timed words, for lining a narration up with video frames. */
+export interface GradiumTranscript extends Transcript {
+  segments: TimedSegment[]
+}
+
+/** The port's stream options plus an optional per-word callback with corrected timestamps. */
+export interface GradiumStreamOptions extends StreamOptions {
+  onWord?(segment: TimedSegment): void
+}
+
+/** The SpeechToText port with the two Gradium extensions; assignable to SpeechToText. */
+export interface GradiumSpeechToText extends SpeechToText {
+  transcribe(input: Parameters<SpeechToText['transcribe']>[0]): Promise<GradiumTranscript>
+  openStream(options: GradiumStreamOptions): SttStream
+}
+
 interface Context {
   settings: Settings
   http: GradiumHttp
@@ -30,9 +47,11 @@ const ACTION = 'transcription'
 const MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 const MAX_REQUEST_TIMEOUT_MS = 15 * 60_000
 
-function modelConfig(language: GradiumLanguage | undefined, keywords: readonly string[]): string {
+export function modelConfig(language: GradiumLanguage | undefined, keywords: readonly string[], delayInFrames: number): string {
   // "language" is mandatory; "any" lets the model detect it (https://docs.gradium.ai/guides/transcription-settings).
-  const config: Record<string, unknown> = { language: language ?? 'any' }
+  // delay_in_frames is always explicit: the REST default is far above the documented one, and the
+  // timestamp correction needs to know it.
+  const config: Record<string, unknown> = { language: language ?? 'any', delay_in_frames: delayInFrames }
   if (keywords.length > 0) config.keywords = { words: [...keywords], boost: 3 }
   return JSON.stringify(config)
 }
@@ -41,12 +60,12 @@ function modelConfig(language: GradiumLanguage | undefined, keywords: readonly s
 function requestTimeout(settings: Settings, durationSeconds: number | undefined): number {
   if (settings.requestTimeoutMs !== undefined) return settings.requestTimeoutMs
   if (durationSeconds === undefined) return 5 * 60_000
-  return Math.min(MAX_REQUEST_TIMEOUT_MS, 60_000 + durationSeconds * 1000)
+  return Math.min(MAX_REQUEST_TIMEOUT_MS, Math.ceil(60_000 + durationSeconds * 1000))
 }
 
 /** Reads the NDJSON answer: one "text" line per word, possibly an "error" line that ends everything. */
-async function collectTranscript(response: Response, apiKey: string): Promise<string> {
-  const words: string[] = []
+async function collectTranscript(response: Response, apiKey: string, delayInFrames: number): Promise<TimedSegment[]> {
+  const collector = new SegmentCollector(delayInFrames)
   let lines = 0
   let understood = 0
   const { skipped } = await readJsonLines(
@@ -56,7 +75,8 @@ async function collectTranscript(response: Response, apiKey: string): Promise<st
       const message = parseSpeechToTextMessage(value)
       if (message === undefined) return
       understood += 1
-      if (message.type === 'text') words.push(message.text)
+      if (message.type === 'text') collector.text(message.text, message.start_s)
+      if (message.type === 'end_text') collector.endText(message.stop_s)
       if (message.type === 'error') throw errorFromProviderMessage(message.message, message.code, ACTION, [apiKey])
     },
     { maxBytes: MAX_RESPONSE_BYTES, action: ACTION },
@@ -64,18 +84,22 @@ async function collectTranscript(response: Response, apiKey: string): Promise<st
   if (understood === 0 && lines + skipped > 0) {
     throw new GradiumError('bad_response', 'Gradium answered the transcription request in an unknown format')
   }
-  return joinWords(words)
+  return collector.segments()
 }
 
-function transcriptOf(text: string, language: GradiumLanguage | undefined, durationSeconds: number | undefined): Transcript {
-  const transcript: Transcript = { text }
+function transcriptOf(
+  segments: TimedSegment[],
+  language: GradiumLanguage | undefined,
+  durationSeconds: number | undefined,
+): GradiumTranscript {
+  const transcript: GradiumTranscript = { text: joinWords(segments.map((segment) => segment.text)), segments }
   // The language is only known if we told the model which one to expect.
   if (language !== undefined) transcript.language = language
   if (durationSeconds !== undefined) transcript.durationSeconds = durationSeconds
   return transcript
 }
 
-async function transcribe(context: Context, input: Parameters<SpeechToText['transcribe']>[0]): Promise<Transcript> {
+async function transcribe(context: Context, input: Parameters<SpeechToText['transcribe']>[0]): Promise<GradiumTranscript> {
   const { settings, http } = context
   const started = settings.clock.now().getTime()
   checkRecording(input.audio, settings)
@@ -83,17 +107,23 @@ async function transcribe(context: Context, input: Parameters<SpeechToText['tran
   const upload = await prepareUpload(input.audio, input.mime, settings, settings)
   checkDuration(upload.durationSeconds, settings)
   // Nothing to hear (no audio track, or an empty one): no request, no cost.
-  if (upload.durationSeconds === 0) return transcriptOf('', language, 0)
+  if (upload.durationSeconds === 0) return transcriptOf([], language, 0)
 
   const response = await http.post({
-    path: SPEECH_TO_TEXT_PATH,
-    query: { json_config: modelConfig(language, settings.keywords) },
+    path: settings.speechToTextPath,
+    query: { json_config: modelConfig(language, settings.keywords, settings.delayInFrames) },
     body: upload.body,
     contentType: upload.contentType,
     timeoutMs: requestTimeout(settings, upload.durationSeconds),
     action: ACTION,
   })
-  const text = await collectTranscript(response, settings.apiKey)
+  const segments = await collectTranscript(response, settings.apiKey, settings.delayInFrames)
+  const transcript = transcriptOf(segments, language, upload.durationSeconds)
+  const text = transcript.text
+  if (text === '' && (upload.durationSeconds === undefined || upload.durationSeconds > 2)) {
+    // Gradium answers a malformed json_config with an empty 200 and no error (gradium-ai/skills SKILL.md).
+    settings.logger.warn('gradium.stt.empty_transcript', { seconds: upload.durationSeconds === undefined ? undefined : Math.round(upload.durationSeconds) })
+  }
   settings.logger.info('gradium.stt.transcribed', {
     ms: settings.clock.now().getTime() - started,
     bytes: upload.body.byteLength,
@@ -104,7 +134,7 @@ async function transcribe(context: Context, input: Parameters<SpeechToText['tran
     chars: text.length,
     residency: response.headers.get('x-gradium-residency') ?? undefined,
   })
-  return transcriptOf(text, language, upload.durationSeconds)
+  return transcript
 }
 
 function asGradiumError(error: unknown): GradiumError {
@@ -117,7 +147,7 @@ const closedStream: SttStream = {
   close: () => undefined,
 }
 
-function openStream(settings: Settings, options: StreamOptions): SttStream {
+function openStream(settings: Settings, options: GradiumStreamOptions): SttStream {
   try {
     return new GradiumSttSession(
       {
@@ -127,7 +157,7 @@ function openStream(settings: Settings, options: StreamOptions): SttStream {
         logger: settings.logger,
         sampleRate: options.sampleRate,
         language: gradiumLanguage(options.languageHint) ?? 'any',
-        delayInFrames: settings.streamDelayInFrames,
+        delayInFrames: settings.delayInFrames,
         keywords: settings.keywords,
         turn: settings.turn,
         connectTimeoutMs: settings.connectTimeoutMs,
@@ -149,7 +179,11 @@ function openStream(settings: Settings, options: StreamOptions): SttStream {
   }
 }
 
-export function createGradiumSpeechToText(config: GradiumConfig, deps: AdapterDeps, options: GradiumAdapterOptions = {}): SpeechToText {
+export function createGradiumSpeechToText(
+  config: GradiumConfig,
+  deps: AdapterDeps,
+  options: GradiumAdapterOptions = {},
+): GradiumSpeechToText {
   const settings = resolveSettings(config, deps, options)
   const context: Context = { settings, http: createGradiumHttp(settings) }
   return {

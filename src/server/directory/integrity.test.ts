@@ -2,22 +2,22 @@ import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type { BuildingId, GuestId, SeedReference, StaffId, UnitId } from '@core/contracts'
 import { findReferenceIssues } from './index'
-import { at, fixture, ids, nth } from './test-fixture'
+import { at, buildTinyReference, ids, nth } from './test-support'
 
 /** Applies one change to the fixture and returns the codes of the issues that the change causes. */
 function codesAfter(change: (reference: SeedReference) => void): string[] {
-  const reference = fixture()
+  const reference = buildTinyReference()
   change(reference)
   return findReferenceIssues(reference).map((issue) => issue.code)
 }
 
 describe('findReferenceIssues', () => {
   it('finds nothing in consistent data', () => {
-    expect(findReferenceIssues(fixture())).toEqual([])
+    expect(findReferenceIssues(buildTinyReference())).toEqual([])
   })
 
   it('reports ids that are used twice, per kind', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     const [unit] = reference.units
     const [guest] = reference.guests
     if (!unit || !guest) throw new Error('fixture entries are missing')
@@ -32,7 +32,7 @@ describe('findReferenceIssues', () => {
   })
 
   it('reports references that do not resolve', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     const [unit] = reference.units
     const [stay] = reference.reservations
     const electrician = reference.contractors[1]
@@ -62,7 +62,7 @@ describe('findReferenceIssues', () => {
   })
 
   it('reports two active reservations for the same unit at the same time, but not a cancelled one', () => {
-    const doubleBooked = fixture()
+    const doubleBooked = buildTinyReference()
     const cancelled = doubleBooked.reservations.find((reservation) => reservation.id === 'r_cancelled_next')
     if (!cancelled) throw new Error('fixture has no r_cancelled_next')
     expect(findReferenceIssues(doubleBooked)).toEqual([])
@@ -98,7 +98,7 @@ describe('findReferenceIssues', () => {
   })
 
   it('never repeats names, phone numbers or secret values', () => {
-    const reference = fixture()
+    const reference = buildTinyReference()
     nth(reference.contractors, 0).contact.addressE164 = 'call me on 0155 5550 151'
     reference.secrets.push({ unitId: asId<UnitId>('u_gone'), name: 'door_code', value: 'TOP-SECRET-1234' })
     reference.guests.push({ ...nth(reference.guests, 0) })

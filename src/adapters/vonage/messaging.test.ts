@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ModuleManifest, ResolvedOutbound, VonageConfig } from '@core/contracts'
-import { VonageError } from './errors'
+import { InteractiveRejectedError, VonageError } from './errors'
 import * as adapter from './index'
 import { MESSAGES_ENDPOINT, MESSAGES_SANDBOX_ENDPOINT, createVonageMessaging, createVonageSms, type VonageMessagingOptions } from './messaging'
 import { WHATSAPP_LIMITS } from './outbound'
@@ -38,7 +38,18 @@ function setup(handler: FetchHandler = accepted, config: Partial<VonageConfig> =
 async function sendAndCapture(content: ResolvedOutbound, config: Partial<VonageConfig> = {}, options: VonageMessagingOptions = {}) {
   const context = setup(accepted, config, options)
   const result = await context.channel.send({ toE164: RECIPIENT, content })
-  return { ...context, result, call: context.http.calls[0] }
+  // The last message is the one that carries the text and the buttons; a picture goes before it.
+  return { ...context, result, call: context.http.calls.at(-1), calls: context.http.calls }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const HINT = 'Bitte mit der Nummer antworten / Reply with the number.'
+const numberedJob = `${'Tropfender Wasserhahn, Bad. Musterstraße 12, 2. OG. Bitte bis Donnerstag 12 Uhr.'}\n\n1. Annehmen\n2. Ablehnen\n\n${HINT}`
+/** The request body without client_ref, which is random unless the caller sets it. */
+const withoutRef = (body: unknown): unknown => {
+  if (typeof body !== 'object' || body === null) return body
+  const { client_ref: _ref, ...rest } = body as Record<string, unknown>
+  return rest
 }
 
 async function failure(promise: Promise<unknown>): Promise<VonageError> {
@@ -81,9 +92,10 @@ describe('module manifest', () => {
 describe('vonage send: request shape', () => {
   it('sends a text message as documented and returns the message UUID', async () => {
     const { call, result } = await sendAndCapture({ kind: 'text', text: 'Danke, Auftrag ist bestätigt.' })
-    expect(result).toEqual({ providerMessageId: MESSAGE_UUID })
+    expect(result).toEqual({ providerMessageId: MESSAGE_UUID, clientRef: expect.stringMatching(UUID), acceptedMessages: 1 })
     expect(call?.method).toBe('POST')
     expect(call?.body).toEqual({
+      client_ref: result.clientRef,
       message_type: 'text',
       text: 'Danke, Auftrag ist bestätigt.',
       to: '4915112345678',
@@ -106,7 +118,7 @@ describe('vonage send: request shape', () => {
 
   it('sends an image with its caption', async () => {
     const { call } = await sendAndCapture({ kind: 'image', imageUrl: 'https://cases.example.com/media/m_2', caption: 'Typenschild des Boilers' })
-    expect(call?.body).toEqual({
+    expect(withoutRef(call?.body)).toEqual({
       message_type: 'image',
       image: { url: 'https://cases.example.com/media/m_2', caption: 'Typenschild des Boilers' },
       to: '4915112345678',
@@ -121,28 +133,60 @@ describe('vonage send: request shape', () => {
     expect((call?.body as { image: object }).image).not.toHaveProperty('caption')
   })
 
-  it('sends a job card as a custom interactive message: image header by link, body, reply buttons with untouched ids', async () => {
-    const { call } = await sendAndCapture(jobCard)
-    expect(call?.body).toEqual({
-      message_type: 'custom',
-      custom: {
-        type: 'interactive',
-        interactive: {
-          type: 'button',
-          header: { type: 'image', image: { link: 'https://cases.example.com/media/m_1?exp=1&sig=abc' } },
-          body: { text: 'Tropfender Wasserhahn, Bad. Musterstraße 12, 2. OG. Bitte bis Donnerstag 12 Uhr.' },
-          action: {
-            buttons: [
-              { type: 'reply', reply: { id: 'accept:ticket_42', title: 'Annehmen' } },
-              { type: 'reply', reply: { id: 'decline:ticket_42', title: 'Ablehnen' } },
-            ],
+  it('sends a job card as two messages: the picture on its own, then body and reply buttons with untouched ids', async () => {
+    const { calls, result } = await sendAndCapture(jobCard)
+    expect(calls.map((call) => withoutRef(call.body))).toEqual([
+      { message_type: 'image', image: { url: 'https://cases.example.com/media/m_1?exp=1&sig=abc' }, to: '4915112345678', from: '14157386102', channel: 'whatsapp' },
+      {
+        message_type: 'custom',
+        custom: {
+          type: 'interactive',
+          interactive: {
+            type: 'button',
+            body: { text: 'Tropfender Wasserhahn, Bad. Musterstraße 12, 2. OG. Bitte bis Donnerstag 12 Uhr.' },
+            action: {
+              buttons: [
+                { type: 'reply', reply: { id: 'accept:ticket_42', title: 'Annehmen' } },
+                { type: 'reply', reply: { id: 'decline:ticket_42', title: 'Ablehnen' } },
+              ],
+            },
           },
         },
+        to: '4915112345678',
+        from: '14157386102',
+        channel: 'whatsapp',
       },
-      to: '4915112345678',
-      from: '14157386102',
-      channel: 'whatsapp',
-    })
+    ])
+    expect(result).toMatchObject({ providerMessageId: MESSAGE_UUID, acceptedMessages: 2 })
+  })
+
+  it('sets one client_ref on every message of a send, generated or given, so that statuses can be mapped', async () => {
+    const generated = await sendAndCapture(jobCard)
+    const refs = generated.calls.map((call) => (call.body as { client_ref: string }).client_ref)
+    expect(refs).toEqual([generated.result.clientRef, generated.result.clientRef])
+    expect(generated.result.clientRef).toMatch(UUID)
+
+    const context = setup()
+    const given = await context.channel.send({ toE164: RECIPIENT, content: { kind: 'text', text: 'a' }, clientRef: 'job:ticket_42.1' })
+    expect(given.clientRef).toBe('job:ticket_42.1')
+    expect(context.http.calls[0]?.body).toMatchObject({ client_ref: 'job:ticket_42.1' })
+  })
+
+  it('refuses a client_ref the provider would not take, without calling it', async () => {
+    for (const clientRef of ['', 'x'.repeat(101), 'has space', 'ümlaut']) {
+      const context = setup()
+      const error = await failure(context.channel.send({ toE164: RECIPIENT, content: { kind: 'text', text: 'a' }, clientRef }))
+      expect(error).toMatchObject({ kind: 'invalid_request', code: 'invalid_client_ref' })
+      expect(context.http.calls).toEqual([])
+    }
+  })
+
+  it('still sends the job when the provider refuses the picture', async () => {
+    const context = setup((call) => ((call.body as { message_type: string }).message_type === 'image' ? problem(422, 'https://developer.vonage.com/api-errors/messages#1000') : accepted(call, 0)))
+    const result = await context.channel.send({ toE164: RECIPIENT, content: jobCard })
+    expect(result).toMatchObject({ providerMessageId: MESSAGE_UUID, acceptedMessages: 1 })
+    expect(context.http.calls.map((call) => (call.body as { message_type: string }).message_type)).toEqual(['image', 'custom'])
+    expect(context.logger.entries).toContainEqual({ level: 'warn', message: 'vonage picture refused, sending the job without it', fields: { status: 422, code: '1000' } })
   })
 
   it('sends an interactive message without a header when there is no picture', async () => {
@@ -216,20 +260,36 @@ describe('vonage send: WhatsApp limits', () => {
     expect(title).not.toMatch(LONE_SURROGATE)
   })
 
-  it('sends at most three buttons and says so in the log', async () => {
+  it('sends more than three options as numbered text instead of dropping any, and says so in the log', async () => {
     const quickReplies = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, label: `Option ${id}` }))
-    const { call, logger } = await sendAndCapture({ ...jobCard, quickReplies })
-    expect(buttonsOf(call?.body).map((button) => button.reply.id)).toEqual(['a', 'b', 'c'])
-    expect(logger.entries).toContainEqual({ level: 'warn', message: 'vonage quick replies dropped', fields: { given: 5, limit: 3 } })
+    const { calls, logger } = await sendAndCapture({ ...jobCard, quickReplies })
+    expect(calls.map((call) => (call.body as { message_type: string }).message_type)).toEqual(['image'])
+    expect((calls[0]?.body as { image: { caption: string } }).image.caption).toContain('5. Option e')
+    expect(logger.entries).toContainEqual({ level: 'warn', message: 'vonage quick replies sent as numbered text', fields: { reason: 'too_many_options' } })
   })
 
-  it('shortens the body to 1024 characters at a word boundary and says so in the log', async () => {
-    const text = 'Wasserhahn tropft. '.repeat(80)
-    const { call, logger } = await sendAndCapture({ ...jobCard, text })
-    const body = bodyTextOf(call?.body)
-    expect(body.length).toBeLessThanOrEqual(WHATSAPP_LIMITS.interactiveBody)
-    expect(body.endsWith('tropft. Wasserhahn…')).toBe(true)
-    expect(logger.entries).toContainEqual({ level: 'warn', message: 'vonage interactive body truncated', fields: { length: text.length, limit: 1024 } })
+  it('sends at most nine numbered options and says so in the log', async () => {
+    const quickReplies = Array.from({ length: 11 }, (_, index) => ({ id: `o${index}`, label: `Option ${index}` }))
+    const { calls, logger } = await sendAndCapture({ ...jobCard, quickReplies })
+    const caption = (calls[0]?.body as { image: { caption: string } }).image.caption
+    expect(caption).toContain('9. Option 8')
+    expect(caption).not.toContain('10.')
+    expect(logger.entries).toContainEqual({ level: 'warn', message: 'vonage quick replies dropped', fields: { given: 11, limit: 9 } })
+  })
+
+  it('sends a body over 1024 characters in full as numbered text rather than cutting it, and says so in the log', async () => {
+    const text = 'Wasserhahn tropft. '.repeat(80).trim()
+    const { calls, logger } = await sendAndCapture({ ...jobCard, text })
+    // Fits the 3000-character caption, so it stays one message.
+    expect(calls.map((call) => (call.body as { message_type: string }).message_type)).toEqual(['image'])
+    expect((calls[0]?.body as { image: { caption: string } }).image.caption.startsWith(text)).toBe(true)
+    expect(logger.entries).toContainEqual({ level: 'warn', message: 'vonage quick replies sent as numbered text', fields: { reason: 'body_too_long' } })
+  })
+
+  it('keeps a body of exactly 1024 characters in the button message', async () => {
+    const text = 'x'.repeat(WHATSAPP_LIMITS.interactiveBody)
+    const { call } = await sendAndCapture({ ...jobCard, text })
+    expect(bodyTextOf(call?.body)).toBe(text)
   })
 
   it('shortens long texts and captions to the documented limits', async () => {
@@ -294,18 +354,42 @@ describe('vonage send: WhatsApp limits', () => {
     }
   })
 
-  it("can send quick replies as plain lines where interactive messages are refused (option interactive: 'plain')", async () => {
+  it("can send quick replies as numbered lines where interactive messages are refused (option interactive: 'plain')", async () => {
     const withImage = await sendAndCapture(jobCard, {}, { interactive: 'plain' })
-    expect(withImage.call?.body).toEqual({
+    expect(withImage.calls).toHaveLength(1)
+    expect(withoutRef(withImage.call?.body)).toEqual({
       message_type: 'image',
-      image: { url: jobCard.imageUrl, caption: `${jobCard.text}\n\n• Annehmen\n• Ablehnen` },
+      image: { url: jobCard.imageUrl, caption: numberedJob },
       to: '4915112345678',
       from: '14157386102',
       channel: 'whatsapp',
     })
     const { imageUrl: _imageUrl, ...withoutImage } = jobCard
     const textOnly = await sendAndCapture(withoutImage, {}, { interactive: 'plain' })
-    expect(textOnly.call?.body).toMatchObject({ message_type: 'text', text: `${jobCard.text}\n\n• Annehmen\n• Ablehnen` })
+    expect(textOnly.call?.body).toMatchObject({ message_type: 'text', text: numberedJob })
+  })
+
+  it('turns a typed number into the quick reply id of the latest numbered message to that person', async () => {
+    const { channel } = setup(accepted, {}, { interactive: 'plain' })
+    await channel.send({ toE164: RECIPIENT, content: jobCard })
+    const inbound = (text: string, from = '4915112345678', context?: string) => ({
+      channel: 'whatsapp',
+      message_type: 'text',
+      message_uuid: 'bbbbbbbb-bbbb-4ccc-8ddd-0123456789ab',
+      from,
+      to: '14157386102',
+      timestamp: '2026-11-28T12:01:00Z',
+      text,
+      ...(context === undefined ? {} : { context: { message_uuid: context } }),
+    })
+    expect(channel.parseInbound(inbound(' 2.'))).toEqual([
+      expect.objectContaining({ text: ' 2.', quickReplyId: 'decline:ticket_42', replyToProviderMessageId: MESSAGE_UUID }),
+    ])
+    expect(channel.parseInbound(inbound('1)'))[0]?.quickReplyId).toBe('accept:ticket_42')
+    // Out of range, from somebody else, a sentence, or a swipe-reply to another message: left as it is.
+    for (const message of [inbound('3'), inbound('1', '4915199999999'), inbound('1 Stunde später'), inbound('1', undefined, 'other-message')]) {
+      expect(channel.parseInbound(message)[0]).not.toHaveProperty('quickReplyId')
+    }
   })
 })
 
@@ -407,42 +491,45 @@ describe('vonage send: errors', () => {
 
   it('logs an accepted message without its content', async () => {
     const { logger } = await sendAndCapture({ kind: 'text', text: 'Der Türcode ist 4711' })
-    expect(logger.entries).toEqual([{ level: 'info', message: 'vonage message accepted', fields: { channel: 'whatsapp', contentKind: 'text' } }])
+    expect(logger.entries).toEqual([{ level: 'info', message: 'vonage message accepted', fields: { channel: 'whatsapp', contentKind: 'text', messages: 1 } }])
   })
 })
 
 describe('vonage send: interactive messages the provider refuses', () => {
   const refused = () => problem(422, 'https://developer.vonage.com/api-errors/messages#1440', 'Invalid message type')
   const messageTypes = (calls: { body: unknown }[]) => calls.map((call) => (call.body as { message_type: string }).message_type)
+  const isCustom = (body: unknown) => (body as { message_type: string }).message_type === 'custom'
 
-  it('sends the job once more as a plain message, by default', async () => {
-    const context = setup((_call, index) => (index === 0 ? refused() : jsonResponse(202, { message_uuid: MESSAGE_UUID })))
+  it('sends the options once more as numbered text, by default', async () => {
+    const context = setup((call, index) => (isCustom(call.body) ? refused() : accepted(call, index)))
     const result = await context.channel.send({ toE164: RECIPIENT, content: jobCard })
 
-    expect(result).toEqual({ providerMessageId: MESSAGE_UUID })
-    expect(messageTypes(context.http.calls)).toEqual(['custom', 'image'])
-    expect(context.http.calls[1]?.body).toMatchObject({
-      image: { url: jobCard.imageUrl, caption: `${jobCard.text}\n\n• Annehmen\n• Ablehnen` },
-      to: '4915112345678',
-    })
+    expect(result).toMatchObject({ providerMessageId: MESSAGE_UUID, acceptedMessages: 2 })
+    expect(messageTypes(context.http.calls)).toEqual(['image', 'custom', 'text'])
+    expect(context.http.calls[2]?.body).toMatchObject({ text: numberedJob, to: '4915112345678' })
     expect(context.logger.entries).toEqual([
-      { level: 'warn', message: 'vonage interactive message refused, sending it as a plain message', fields: { status: 422, code: '1440' } },
-      { level: 'info', message: 'vonage message accepted', fields: { channel: 'whatsapp', contentKind: 'interactive' } },
+      { level: 'warn', message: 'vonage interactive message refused, sending numbered text replies', fields: { status: 422, code: '1440' } },
+      { level: 'info', message: 'vonage message accepted', fields: { channel: 'whatsapp', contentKind: 'interactive', messages: 2 } },
     ])
   })
 
-  it('tries buttons again for the next job', async () => {
-    const context = setup((call) => ((call.body as { message_type: string }).message_type === 'custom' ? refused() : jsonResponse(202, { message_uuid: MESSAGE_UUID })))
-    await context.channel.send({ toE164: RECIPIENT, content: jobCard })
-    await context.channel.send({ toE164: RECIPIENT, content: jobCard })
-    expect(messageTypes(context.http.calls)).toEqual(['custom', 'image', 'custom', 'image'])
+  it('sends numbered text for the next jobs and tries buttons again after interactiveRetryAfterMs', async () => {
+    let at = FIXED_NOW.getTime()
+    const context = setup((call, index) => (isCustom(call.body) ? refused() : accepted(call, index)), {}, { now: () => new Date(at), interactiveRetryAfterMs: 60_000 })
+    const { imageUrl: _imageUrl, ...textJob } = jobCard
+    await context.channel.send({ toE164: RECIPIENT, content: textJob })
+    await context.channel.send({ toE164: RECIPIENT, content: textJob })
+    at += 60_000
+    await context.channel.send({ toE164: RECIPIENT, content: textJob })
+    expect(messageTypes(context.http.calls)).toEqual(['custom', 'text', 'text', 'custom', 'text'])
   })
 
-  it('reports the failure when the plain message is refused as well', async () => {
+  it('reports the failure when the numbered text is refused as well', async () => {
     const context = setup(() => problem(422, 'https://developer.vonage.com/api-errors/messages#1430', 'Invalid recipient'))
-    const error = await failure(context.channel.send({ toE164: RECIPIENT, content: jobCard }))
+    const { imageUrl: _imageUrl, ...textJob } = jobCard
+    const error = await failure(context.channel.send({ toE164: RECIPIENT, content: textJob }))
     expect(error).toMatchObject({ kind: 'invalid_request', retryable: false, code: '1430' })
-    expect(context.http.calls).toHaveLength(2)
+    expect(messageTypes(context.http.calls)).toEqual(['custom', 'text'])
   })
 
   it('does not send a second message when the first may be on its way or the refusal is not about the message', async () => {
@@ -470,22 +557,23 @@ describe('vonage send: interactive messages the provider refuses', () => {
     expect(context.http.calls).toHaveLength(2)
   })
 
-  it("leaves a refusal as an error with interactive: 'buttons'", async () => {
-    const context = setup(refused, {}, { interactive: 'buttons' })
+  it("reports a refusal as an InteractiveRejectedError with interactive: 'buttons'", async () => {
+    const context = setup((call, index) => (isCustom(call.body) ? refused() : accepted(call, index)), {}, { interactive: 'buttons' })
     const error = await failure(context.channel.send({ toE164: RECIPIENT, content: jobCard }))
-    expect(error).toMatchObject({ kind: 'invalid_request', code: '1440' })
-    expect(context.http.calls).toHaveLength(1)
+    expect(error).toBeInstanceOf(InteractiveRejectedError)
+    expect(error).toMatchObject({ kind: 'invalid_request', retryable: false, code: 'interactive_rejected', providerCode: '1440', status: 422 })
+    expect(messageTypes(context.http.calls)).toEqual(['image', 'custom'])
   })
 
   it('spaces the second message like any other send in the sandbox', async () => {
     const waits: number[] = []
     const context = setup(
-      (_call, index) => (index === 0 ? refused() : jsonResponse(202, { message_uuid: MESSAGE_UUID })),
+      (call, index) => (isCustom(call.body) ? refused() : accepted(call, index)),
       { sandbox: true },
       { minSendIntervalMs: undefined, sleep: async (ms) => void waits.push(ms) },
     )
     await context.channel.send({ toE164: RECIPIENT, content: jobCard })
-    expect(waits).toEqual([1100])
+    expect(waits).toEqual([1100, 2200])
   })
 })
 
@@ -529,19 +617,19 @@ describe('vonage sms (extension)', () => {
     const { channel, http } = sms({ sandbox: true }, { from: 'Arbio' })
     expect(channel.channel).toBe('sms')
     const result = await channel.send({ toE164: RECIPIENT, content: { kind: 'text', text: 'Ihr Auftrag wartet.' } })
-    expect(result).toEqual({ providerMessageId: MESSAGE_UUID })
+    expect(result).toMatchObject({ providerMessageId: MESSAGE_UUID, acceptedMessages: 1 })
     expect(http.calls[0]?.url).toBe('https://api.nexmo.com/v1/messages')
-    expect(http.calls[0]?.body).toEqual({ message_type: 'text', text: 'Ihr Auftrag wartet.', to: '4915112345678', from: 'Arbio', channel: 'sms' })
+    expect(withoutRef(http.calls[0]?.body)).toEqual({ message_type: 'text', text: 'Ihr Auftrag wartet.', to: '4915112345678', from: 'Arbio', channel: 'sms' })
   })
 
-  it('turns pictures into links and quick replies into lines', async () => {
+  it('turns pictures into links and quick replies into numbered lines', async () => {
     const { channel, http } = sms()
     await channel.send({ toE164: RECIPIENT, content: jobCard })
     await channel.send({ toE164: RECIPIENT, content: { kind: 'image', imageUrl: 'https://cases.example.com/m', caption: 'Foto' } })
     expect(http.calls[0]?.body).toMatchObject({
       channel: 'sms',
       from: '14157386102',
-      text: `${jobCard.text}\n\n• Annehmen\n• Ablehnen\n${jobCard.imageUrl}`,
+      text: `${numberedJob}\n${jobCard.imageUrl}`,
     })
     expect(http.calls[1]?.body).toMatchObject({ text: 'Foto\nhttps://cases.example.com/m' })
   })

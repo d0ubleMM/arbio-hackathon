@@ -294,7 +294,8 @@ describe('ClickHouse event store: one gapless sequence', () => {
     const { store, fake } = setup()
     await store.append([opened()], AT)
     fake.failInserts(1, { landed: true })
-    await expect(store.append([message('a'), message('b')], AT)).rejects.toThrow('append failed')
+    // Read back after the failed answer: the rows are there, so the append counts as written.
+    expect((await store.append([message('a'), message('b')], AT)).map(e => e.seq)).toEqual([2, 3])
     expect((await store.append([classified()], AT)).map(e => e.seq)).toEqual([4])
     expect((await store.readFrom(0)).map(e => e.seq)).toEqual([1, 2, 3, 4])
   })
@@ -509,5 +510,195 @@ describe('ClickHouse event store: set-up', () => {
     expect(fake.closeCalls()).toBe(0)
     const own = createClickHouseEventStore(CONFIG, { logger: createRecordingLogger().logger, ids: createSequentialIds(), payloadKey: KEY })
     await expect(own.close()).resolves.toBeUndefined()
+  })
+})
+
+describe('ClickHouse event store: newer actors and event types', () => {
+  const owner: Actor = { kind: 'external', partyRole: 'owner', partyName: 'Owner of unit 12' }
+  const lock: Actor = { kind: 'device', deviceId: 'lock_sml_7' }
+
+  function externalMessage(): NewEvent {
+    return {
+      actor: owner,
+      payload: {
+        type: 'external.message_received',
+        messageId: asId<MessageId>('msg_ext_1'),
+        party: { name: 'Owner of unit 12', role: 'owner' },
+        channel: 'email',
+        text: 'Please send me the quote before any repair',
+        relatesTo: { unitId: asId<UnitId>('unit_12') },
+        mediaIds: [],
+      },
+    }
+  }
+
+  function deviceEvent(): NewEvent {
+    return {
+      actor: lock,
+      payload: { type: 'device.event_received', deviceId: 'lock_sml_7', kind: 'battery_low', batteryLevel: 12, unitId: asId<UnitId>('unit_12'), text: 'battery 12%' },
+    }
+  }
+
+  function issue(causedBy: EventId): NewEvent {
+    return {
+      actor: { kind: 'agent', component: 'proactive' },
+      causedBy,
+      payload: {
+        type: 'issue.detected',
+        issueKey: 'lock_battery_low:lock_sml_7',
+        kind: 'lock_battery_low',
+        category: 'access',
+        unitId: asId<UnitId>('unit_12'),
+        reservationIds: [],
+        priority: 'high',
+        summary: 'Lock battery will not last until the next arrival.',
+        evidence: ['lock:lock_sml_7'],
+      },
+    }
+  }
+
+  it('stores external and device actors and new event types without any schema change', async () => {
+    const { store, fake } = setup()
+    const [, device] = await store.append([externalMessage(), deviceEvent()], AT)
+    const [detected] = await store.append([issue(device?.id ?? asId<EventId>('missing'))], AT)
+    expect(fake.rows(TABLE).map(row => [row.type, row.actor_kind])).toEqual([
+      ['external.message_received', 'external'],
+      ['device.event_received', 'device'],
+      ['issue.detected', 'agent'],
+    ])
+    expect(detected?.causedBy).toBe('event_2')
+    const read = await store.readFrom(0)
+    expect(read.map(e => e.actor)).toEqual([owner, lock, { kind: 'agent', component: 'proactive' }])
+    expect(read[0]?.payload).toEqual(externalMessage().payload)
+    // The owner's name and words are sealed like a guest's.
+    const wire = JSON.stringify(fake.inserts)
+    for (const secret of ['Owner of unit 12', 'quote before', 'lock_sml_7']) expect(wire).not.toContain(secret)
+  })
+
+  it('detects a device actor whose clear actor kind was edited', async () => {
+    const { store, fake } = setup()
+    await store.append([deviceEvent()], AT)
+    const row = fake.rows(TABLE)[0]
+    if (row !== undefined) row.actor_kind = 'staff'
+    const error = await violation(store.readFrom(0))
+    expect(error.seq).toBe(1)
+    expect(error.message).toContain('seq 1')
+  })
+})
+
+describe('ClickHouse event store: an unreachable server', () => {
+  it('says that a Cloud service may be idling when the server cannot be reached', async () => {
+    const { store, fake, log } = setup()
+    fake.failQueries(1)
+    await expect(store.lastSeq()).rejects.toThrow(/could not be reached.*idling/)
+    expect(log.entries.at(-1)).toMatchObject({ level: 'error', fields: { errorCode: 'ECONNREFUSED', unreachable: true } })
+  })
+
+  it('also for a request that timed out in the client', async () => {
+    const { store, fake } = setup()
+    await store.append([opened()], AT)
+    fake.failInserts(1, { error: new Error('Timeout error.') })
+    await expect(store.append([message()], AT)).rejects.toThrow(/append failed: the server could not be reached.*paused/)
+  })
+
+  it('does not blame idling for an error the server answered with', async () => {
+    const { store, fake } = setup()
+    fake.failQueries(1, serverError('UNKNOWN_TABLE'))
+    const outcome: unknown = await store.lastSeq().catch((error: unknown) => error)
+    expect(outcome).toBeInstanceOf(Error)
+    expect(outcome instanceof Error ? outcome.message : '').toBe('ClickHouse event store: reading the log position failed')
+  })
+})
+
+describe('ClickHouse event store: second review', () => {
+  it('treats a write that failed for the caller but reached the table as written, so the engine never retries it', async () => {
+    const { store, fake, log } = setup()
+    await store.append([opened()], AT)
+    fake.failInserts(1, { landed: true, error: new Error('Timeout error.') })
+    const written = await store.append([message('a'), message('b')], AT)
+    expect(written.map(e => e.seq)).toEqual([2, 3])
+    expect(await store.readFrom(1)).toEqual(written)
+    expect(await store.lastSeq()).toBe(3)
+    expect(log.entries.some(entry => entry.level === 'warn' && entry.message.includes('confirmed'))).toBe(true)
+  })
+
+  it('still fails a write that did not reach the table, and asks with a short deadline', async () => {
+    const { store, fake } = setup()
+    await store.append([opened()], AT)
+    fake.failInserts(1, { error: new Error('Timeout error.') })
+    await expect(store.append([message()], AT)).rejects.toThrow('append failed')
+    expect(fake.rows(TABLE)).toHaveLength(1)
+    const check = fake.queries.at(-1)
+    expect(check?.query).toContain('`payload_enc`')
+    expect(check?.params).toEqual({ after_seq: 1, page_size: 2 })
+    expect(check?.signal).toBeInstanceOf(AbortSignal)
+    expect((await store.append([message()], AT)).map(e => e.seq)).toEqual([2])
+  })
+
+  it('does not take rows that someone else put after lastSeq for its own', async () => {
+    const { store, fake } = setup()
+    await store.append([opened()], AT)
+    fake.failInserts(1, { landed: true })
+    const stored = fake.rows(TABLE)
+    const original = stored.push.bind(stored)
+    // The rows that land are not the ones that were sent.
+    stored.push = (...rows) => original(...rows.map(row => ({ ...row, payload_enc: 'AAAA' })))
+    await expect(store.append([message()], AT)).rejects.toThrow('append failed')
+  })
+
+  it('reports the original failure when the check after a failed write fails too', async () => {
+    const { store, fake } = setup()
+    await store.append([opened()], AT)
+    fake.failInserts(1, { landed: true })
+    fake.failQueries(1)
+    await expect(store.append([message()], AT)).rejects.toThrow(/append failed: the server could not be reached/)
+    expect((await store.append([classified()], AT)).map(e => e.seq)).toEqual([3])
+  })
+
+  it('refuses a time that a DateTime64 column cannot hold on every server version, before anything is written', async () => {
+    const { store, fake } = setup()
+    for (const at of ['2300-01-01T00:00:00.000Z', '1899-12-31T23:59:59.999Z']) {
+      await expect(store.append([opened()], at as IsoTime)).rejects.toThrow(RangeError)
+    }
+    expect(fake.inserts).toHaveLength(0)
+    const edge = await store.append([opened()], '2299-12-31T23:59:59.999Z' as IsoTime)
+    expect(await store.readFrom(0)).toEqual(edge)
+  })
+
+  it('does not report a log cleared during a read as damaged', async () => {
+    const fake = createFakeClickHouse()
+    let release: () => void = () => undefined
+    let gate: Promise<void> | undefined
+    const client = {
+      ...fake.client,
+      async query(params: Parameters<FakeClickHouse['client']['query']>[0]) {
+        await gate
+        return fake.client.query(params)
+      },
+    }
+    const { store } = setup({ fake, store: { client } })
+    await store.append([opened(), message()], AT)
+    gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const reading = store.readFrom(0)
+    await store.clear()
+    gate = undefined
+    release()
+    await expect(reading).resolves.toEqual([])
+  })
+
+  it('lets an append that is on its way finish before close resolves', async () => {
+    const { store, fake } = setup()
+    await store.lastSeq()
+    const release = fake.holdInserts()
+    const order: string[] = []
+    const appending = store.append([opened()], AT).then(() => order.push('append'))
+    await Promise.resolve()
+    const closing = store.close().then(() => order.push('close'))
+    await new Promise(resolve => setTimeout(resolve, 5))
+    release()
+    await Promise.all([appending, closing])
+    expect(order).toEqual(['append', 'close'])
   })
 })

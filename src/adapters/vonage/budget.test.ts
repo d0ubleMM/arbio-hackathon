@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isoTime, type MessagingChannel } from '@core/contracts'
+import { isoTime, type MessagingChannel, type ResolvedOutbound } from '@core/contracts'
 import { withSendBudget } from './budget'
 import { SendBudgetExceededError, VonageError, isVonageError } from './errors'
 import { createVonageMessaging } from './messaging'
@@ -44,7 +44,7 @@ describe('withSendBudget', () => {
     expect(sent).toHaveLength(2)
     expect(logger.entries).toEqual([
       { level: 'warn', message: 'send budget reached: further sends will be refused', fields: { channel: 'whatsapp', maxSends: 2 } },
-      { level: 'warn', message: 'send refused: send budget used up', fields: { channel: 'whatsapp', maxSends: 2 } },
+      { level: 'warn', message: 'send refused: send budget used up', fields: { channel: 'whatsapp', maxSends: 2, remaining: 0 } },
     ])
   })
 
@@ -55,6 +55,31 @@ describe('withSendBudget', () => {
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(3)
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(7)
     expect(sent).toHaveLength(3)
+  })
+
+  it('counts provider messages: a job card with a picture is two, and the channel\'s own count wins', async () => {
+    const http = fakeFetch((_call, index) => jsonResponse(202, { message_uuid: `uuid-${index}` }))
+    const real = createVonageMessaging(testConfig(), { logger: recordingLogger() }, { fetch: http.fetch, readPrivateKey: keyReader().read, now: fixedNow, minSendIntervalMs: 0 })
+    const budgeted = withSendBudget(real, 3, recordingLogger())
+    const jobCard: { toE164: string; content: ResolvedOutbound } = {
+      toE164: '+4915112345678',
+      content: { kind: 'interactive', text: 'Job', imageUrl: 'https://cases.example.com/m_1', quickReplies: [{ id: 'accept:t1', label: 'Annehmen' }] },
+    }
+    await budgeted.send(jobCard)
+    expect(budgeted.remainingSends()).toBe(1)
+    // Two more would overshoot: refused before the provider is called.
+    await expect(budgeted.send(jobCard)).rejects.toBeInstanceOf(SendBudgetExceededError)
+    expect(http.calls).toHaveLength(2)
+    await budgeted.send(text)
+    expect(budgeted.remainingSends()).toBe(0)
+  })
+
+  it('gives everything back when the adapter refused the send before calling the provider', async () => {
+    const own = new VonageError({ kind: 'invalid_request', retryable: false, operation: 'messages.send', code: 'invalid_recipient' })
+    const { channel } = innerChannel(() => own)
+    const budgeted = withSendBudget(channel, 2, recordingLogger())
+    await expect(budgeted.send({ toE164: 'x', content: { kind: 'interactive', text: 'a', imageUrl: 'https://e.example/p', quickReplies: [{ id: 'a', label: 'A' }] } })).rejects.toBe(own)
+    expect(budgeted.remainingSends()).toBe(2)
   })
 
   it('gives the unit back when the provider refused the message', async () => {
@@ -112,8 +137,8 @@ describe('withSendBudget', () => {
     const budgeted = withSendBudget(real, 2, logger)
 
     await expect(budgeted.send(text)).rejects.toMatchObject({ kind: 'rate_limited', retryable: true })
-    await expect(budgeted.send(text)).resolves.toEqual({ providerMessageId: 'uuid-1' })
-    await expect(budgeted.send(text)).resolves.toEqual({ providerMessageId: 'uuid-2' })
+    await expect(budgeted.send(text)).resolves.toMatchObject({ providerMessageId: 'uuid-1', acceptedMessages: 1 })
+    await expect(budgeted.send(text)).resolves.toMatchObject({ providerMessageId: 'uuid-2', acceptedMessages: 1 })
     await expect(budgeted.send(text)).rejects.toBeInstanceOf(SendBudgetExceededError)
     expect(http.calls).toHaveLength(3)
   })

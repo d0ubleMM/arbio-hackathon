@@ -20,7 +20,17 @@ const NONE = 'none'
 
 const INTENTS = ['accept', 'decline', 'schedule', 'report', 'question', 'other'] as const
 const OUTCOMES = ['done', 'partial', 'needs_part', 'wrong_team', 'no_access', 'not_done'] as const
-const TEAMS = ['maintenance', 'cleaning', 'local_ops', 'guest_comms', 'finance'] as const satisfies readonly Team[]
+/** Every team once; the Record makes a team added to the contract a compile error here until it is described. */
+const TEAM_NOTES: Record<Team, string> = {
+  maintenance: 'technicians who do repairs',
+  cleaning: 'cleaning partners and cleaners',
+  local_ops: 'Property Management, the local team on the ground (owners, visits, keys)',
+  guest_comms: 'Guest Communication, who talk to the guests',
+  guest_experience: 'Guest Experience (refunds, reviews, escalated guests)',
+  central_ops: 'Central Ops (calendar, availability, relocations)',
+  finance: 'Finance (payments, deposits)',
+}
+const TEAMS = Object.keys(TEAM_NOTES) as Team[]
 
 export const CONTRACTOR_INSTRUCTIONS = instructionBlock([
   'You read one reply from a craftsman or cleaner about a job in a rented apartment. The reply was typed, or it is the transcript of a voice note or of the narration of a video of the finished work.',
@@ -28,7 +38,7 @@ export const CONTRACTOR_INSTRUCTIONS = instructionBlock([
   '- intent: accept (takes the job, names no time), decline (will not do it), schedule (says when they will come), report (reports on work done, attempted or not possible), question (asks something), other.',
   `- outcome: only for the intent report: done, partial, needs_part, wrong_team, no_access or not_done. Otherwise "${NONE}".`,
   '- cause, work_done, part_needed, note: short phrases in the language of the reply, condensed from what it says. An empty string when the reply does not say.',
-  `- other_team: for the outcome wrong_team the team that should do the job, if the reply names it. Otherwise "${NONE}".`,
+  `- other_team: for the outcome wrong_team the team that should do the job, if the reply names it. Otherwise "${NONE}". Teams: ${TEAMS.map((team) => `${team} (${TEAM_NOTES[team]})`).join(', ')}.`,
   '- cost_estimate_eur: a cost in euros that the reply states, as a number. null when it states none. Never estimate one yourself.',
   '- window_from, window_to: for the intent schedule, when they will come. follow_up_from, follow_up_to: for a report that announces another visit, when they will come back.',
   '  Resolve expressions such as "tomorrow morning" or "Thursday at 10" against NOW and write local time in the given time zone as YYYY-MM-DDTHH:MM, without an offset. Use empty strings when the reply names no time.',

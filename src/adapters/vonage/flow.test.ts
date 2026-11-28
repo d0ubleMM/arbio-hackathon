@@ -49,7 +49,8 @@ describe('a job on WhatsApp, end to end through the adapter', () => {
       },
     })
     expect(sent.providerMessageId).toBe(JOB_MESSAGE)
-    expect(whatsapp.remainingSends()).toBe(99)
+    // The picture and the button message: two of the sandbox's messages.
+    expect(whatsapp.remainingSends()).toBe(98)
 
     const tap = signed({
       to: '14157386102',
@@ -98,6 +99,7 @@ describe('a job on WhatsApp, end to end through the adapter', () => {
     expect(Buffer.from(audio.bytes).toString('utf8')).toBe('OggS-voice-note')
 
     expect(http.calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      'POST https://messages-sandbox.nexmo.com/v1/messages',
       'POST https://messages-sandbox.nexmo.com/v1/messages',
       `GET ${VOICE_NOTE_URL}`,
     ])

@@ -2,13 +2,7 @@ import { createHash } from 'node:crypto'
 import { types } from 'node:util'
 import { z } from 'zod'
 import { asId } from '@core/contracts'
-import type { CaseId, IsoTime, MediaId, MediaKind, MediaOrigin, MediaStore, StoredMedia } from '@core/contracts'
-
-/** What the media stores of this module offer beyond the contract: emptying them for the demo reset. */
-export interface ClearableMediaStore extends MediaStore {
-  /** Removes every stored item. */
-  clear(): Promise<void>
-}
+import type { CaseId, IdGenerator, IsoTime, MediaId, MediaKind, MediaOrigin, MediaStore, StoredMedia } from '@core/contracts'
 
 export type MediaPutInput = Parameters<MediaStore['put']>[0]
 
@@ -48,6 +42,28 @@ const storedMediaSchema = z.object({
   durationSeconds: z.number().nonnegative().optional(),
   label: z.string().optional(),
 })
+
+const PREDETERMINED_ORIGIN: MediaOrigin = 'reference'
+
+/**
+ * The id of a new item. Reference media (pictures of the flat, known before any case) may bring its own id so
+ * that playbooks and briefs can name it; every other item gets one from the generator. A predetermined id
+ * passes the same file-name rule as a generated one. Messages do not quote the id.
+ */
+export function chooseMediaId(input: MediaPutInput, ids: IdGenerator): MediaId {
+  const given: unknown = input.id
+  if (given === undefined) return ids.next('media')
+  if (input.origin !== PREDETERMINED_ORIGIN) {
+    throw new TypeError('media cannot be stored: a predetermined id is only accepted for origin reference')
+  }
+  if (!isUsableMediaId(given)) {
+    throw new TypeError(
+      'media cannot be stored: invalid id (letters, digits, ".", "_" and "-", starting with a letter or digit, ' +
+        'at most 128 characters)',
+    )
+  }
+  return given
+}
 
 function toStoredMedia(data: z.infer<typeof storedMediaSchema>): StoredMedia {
   return {

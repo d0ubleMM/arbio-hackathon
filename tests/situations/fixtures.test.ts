@@ -77,7 +77,7 @@ const PRIORITIES = ['urgent', 'high', 'medium', 'low']
  * every element) and `value` is the value found there. A value may be cut with "..." at the start or the
  * end. Add an id here to opt a fixture in.
  */
-const RESOLVABLE_EVIDENCE = ['S01', 'S02', 'S03', 'S04']
+const RESOLVABLE_EVIDENCE = ['S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S10', 'S11', 'S12', 'S13', 'S14']
 
 interface Evidence {
   file: string
@@ -149,6 +149,11 @@ function textOf(value: unknown): string | undefined {
 
 function isTime(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && !Number.isNaN(Date.parse(value))
+}
+
+/** A time the replayer can place without guessing the zone: ISO date and time with an explicit offset. */
+function isZonedTime(value: unknown): value is string {
+  return isTime(value) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -304,6 +309,7 @@ function toPlace(record: Record<string, unknown>): Place | undefined {
 interface SituationEvent {
   at: string
   kind: string
+  text: string
 }
 
 interface Situation {
@@ -337,7 +343,7 @@ function loadPack() {
       const at = textOf(event.at)
       const kind = textOf(event.kind)
       if (at === undefined || kind === undefined) continue
-      events.push({ at, kind })
+      events.push({ at, kind, text: textOf(event.text) ?? '' })
       eventKinds.add(kind)
     }
     situations.set(id, { unitResourceIds: strings(refs.unitResourceIds), reservationResourceIds: strings(refs.reservationResourceIds), events })
@@ -346,7 +352,17 @@ function loadPack() {
   const meta = readPackJson('_meta.json')
   const snapshotAt = isRecord(meta) ? textOf(meta.snapshotAt) : undefined
 
-  return { places, reservations, situations, eventKinds, snapshotAt }
+  // people.json: team ids (README "Who is who") and every name, for the team fields of the fixtures.
+  const teamNames = new Set<string>()
+  const personNames = new Set<string>()
+  for (const record of recordsOf(readPackJson('people.json'))) {
+    const name = textOf(record.name)
+    if (name === undefined) continue
+    personNames.add(name)
+    if (record.type === 'Team') teamNames.add(name)
+  }
+
+  return { places, reservations, situations, eventKinds, snapshotAt, teamNames, personNames }
 }
 
 const pack = loadPack()
@@ -616,6 +632,42 @@ describe('situation fixtures', () => {
           const covered = fixture.timeline.some((entry) => isTime(entry.at) && Date.parse(entry.at) === Date.parse(event.at) && entry.kind === event.kind)
           if (!covered) found.push(`timeline lacks the ${event.kind} event of ${event.at} from situations.json`)
         }
+        expect(found).toEqual([])
+      })
+
+      it('quotes each follow-up event of situations.json word for word and keys changes to those events', () => {
+        if (fixture === undefined) return
+        const found: string[] = []
+        const events = pack.situations.get(fixture.id)?.events ?? []
+        fixture.timeline.forEach((entry, index) => {
+          if (!isZonedTime(entry.at)) found.push(`timeline[${index}].at ${entry.at} has no explicit offset`)
+          const event = events.find((candidate) => isTime(entry.at) && Date.parse(candidate.at) === Date.parse(entry.at) && candidate.kind === entry.kind)
+          // The replayer plays the pack's text; a paraphrase would test the system against an event that never happens.
+          if (event !== undefined && squeeze(event.text) !== squeeze(entry.text)) {
+            found.push(`timeline[${index}].text differs from situations.json: ${JSON.stringify(event.text.slice(0, 120))}`)
+          }
+        })
+        fixture.expected.changesOnEvents.forEach((change, index) => {
+          if (!isZonedTime(change.afterEventAt)) found.push(`expected.changesOnEvents[${index}].afterEventAt ${change.afterEventAt} has no explicit offset`)
+          else if (events.length > 0 && !events.some((event) => Date.parse(event.at) === Date.parse(change.afterEventAt))) {
+            found.push(`expected.changesOnEvents[${index}].afterEventAt ${change.afterEventAt} is not the time of a follow-up event`)
+          }
+        })
+        fixture.expected.work.forEach((work, index) => {
+          if (work.dueBy !== '' && !isZonedTime(work.dueBy)) found.push(`expected.work[${index}].dueBy ${work.dueBy} has no explicit offset`)
+        })
+        expect(found).toEqual([])
+      })
+
+      it('names teams by their people.json ids and work owners by people.json names', () => {
+        if (fixture === undefined) return
+        const found: string[] = []
+        fixture.people.teams.forEach((team, index) => {
+          if (typeof team !== 'string' || !pack.teamNames.has(team)) found.push(`people.teams[${index}] ${JSON.stringify(team)} is not a team of people.json`)
+        })
+        fixture.expected.work.forEach((work, index) => {
+          if (!pack.personNames.has(work.team)) found.push(`expected.work[${index}].team ${JSON.stringify(work.team)} is not a team, person or company of people.json`)
+        })
         expect(found).toEqual([])
       })
 

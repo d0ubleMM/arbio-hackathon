@@ -2,6 +2,8 @@ import type { AdapterDeps, GeminiConfig, Logger } from '@core/contracts'
 import { createSdkGeminiApi, pause } from './client'
 import type { GeminiApi, InputPart, InteractionRequest, InteractionResult, JsonSchema, ThinkingLevel } from './client'
 import { GeminiError, toGeminiError } from './errors'
+import { createFfmpegTranscoder } from './transcode'
+import type { Transcoder } from './transcode'
 
 /**
  * Everything a call needs besides its own prompt: the client, the models, the limits. Built once per
@@ -14,9 +16,11 @@ export type TaskName =
   | 'analyze_media'
   | 'contractor_message'
   | 'staff_answer'
+  | 'external_message'
   | 'decision'
   | 'decision_topic'
   | 'media_upload'
+  | 'media_transcode'
 
 export interface GeminiTimeouts {
   /** Text calls and decisions. */
@@ -25,6 +29,8 @@ export interface GeminiTimeouts {
   mediaMs: number
   /** Uploading media that is too large to send inline, including the provider's processing. */
   uploadMs: number
+  /** Re-encoding a rejected video with ffmpeg. */
+  transcodeMs: number
 }
 
 /** Optional third parameter of both factories. Everything in it is for tests and for tuning on site. */
@@ -37,6 +43,8 @@ export interface GeminiOverrides {
   /** Pause before the one retry after a network error or 5xx. */
   retryDelayMs?: number
   thinking?: { text?: ThinkingLevel; media?: ThinkingLevel }
+  /** Re-encodes a video the API rejected. Default: ffmpeg from PATH. null switches the retry off. */
+  transcode?: Transcoder | null
 }
 
 export interface Runtime {
@@ -49,9 +57,11 @@ export interface Runtime {
   thinking: { text: ThinkingLevel; media: ThinkingLevel }
   /** Models that rejected thinking_level; later calls leave it out. */
   thinkingRejected: Set<string>
+  /** Undefined: a rejected video is not re-encoded. */
+  transcode?: Transcoder
 }
 
-const DEFAULT_TIMEOUTS: GeminiTimeouts = { textMs: 10_000, mediaMs: 45_000, uploadMs: 60_000 }
+const DEFAULT_TIMEOUTS: GeminiTimeouts = { textMs: 10_000, mediaMs: 45_000, uploadMs: 60_000, transcodeMs: 60_000 }
 const DEFAULT_RETRY_DELAY_MS = 400
 
 export function createRuntime(config: GeminiConfig, deps: AdapterDeps, overrides: GeminiOverrides = {}): Runtime {
@@ -63,9 +73,11 @@ export function createRuntime(config: GeminiConfig, deps: AdapterDeps, overrides
     models: { fast: config.modelFast, strong: config.modelStrong, decision: config.modelDecision || undefined },
     timeouts: { ...DEFAULT_TIMEOUTS, ...overrides.timeouts },
     retryDelayMs: overrides.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS,
-    // 'low' is the lowest level every current model accepts ('minimal' is rejected by Gemini 4).
-    thinking: { text: overrides.thinking?.text ?? 'low', media: overrides.thinking?.media ?? 'medium' },
+    // 'low' is the lowest level every current model accepts ('minimal' is rejected by Gemini 4). Media
+    // analysis is on the guest's waiting path as well, so it is interactive too; tune it via overrides.
+    thinking: { text: overrides.thinking?.text ?? 'low', media: overrides.thinking?.media ?? 'low' },
     thinkingRejected: new Set(),
+    transcode: overrides.transcode === null ? undefined : (overrides.transcode ?? createFfmpegTranscoder()),
   }
 }
 

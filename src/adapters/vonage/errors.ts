@@ -89,6 +89,40 @@ export class SendBudgetExceededError extends VonageError {
   }
 }
 
+/**
+ * Thrown when the provider refuses a WhatsApp interactive (reply button) message as invalid. With the
+ * default interactive mode 'auto' the adapter catches it and sends numbered text replies instead; with
+ * 'buttons' it reaches the caller. Nothing of the button message was sent.
+ */
+export class InteractiveRejectedError extends VonageError {
+  /** The provider's own error code, e.g. "1440". */
+  readonly providerCode?: string
+
+  constructor(cause: VonageError) {
+    super({
+      kind: 'invalid_request',
+      retryable: false,
+      operation: cause.operation,
+      status: cause.status,
+      code: 'interactive_rejected',
+      detail: cause.detail,
+    })
+    this.name = 'InteractiveRejectedError'
+    this.providerCode = cause.code
+  }
+}
+
+/**
+ * HTTP 402: the account's credit is used up (on a trial account EUR 2 lasts a few dozen verifications).
+ * Not retryable until somebody tops up or redeems a coupon.
+ */
+export class CreditExhaustedError extends VonageError {
+  constructor(init: Omit<VonageErrorInit, 'kind' | 'retryable'>) {
+    super({ ...init, kind: 'payment', retryable: false })
+    this.name = 'CreditExhaustedError'
+  }
+}
+
 export function isVonageError(error: unknown): error is VonageError {
   return error instanceof VonageError
 }

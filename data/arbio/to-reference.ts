@@ -3,6 +3,7 @@ import {
   type Address,
   type Building,
   type BuildingId,
+  type CheckInStep,
   type Contractor,
   type ContractorId,
   type Guest,
@@ -10,9 +11,10 @@ import {
   type IsoTime,
   type Reservation,
   type ReservationId,
-  type SeedReference,
+  type SecretName,
   type SeedSecret,
   type StaffId,
+  type Team,
   type Unit,
   type UnitAttributeValue,
   type UnitId,
@@ -21,21 +23,19 @@ import {
 import { parseAvailability, type ParsedAvailability } from './availability'
 import { accessCodesOfReservation, allReservations, teamOf, type ResolvedReservation } from './indexes'
 import type { ArbioPack } from './load'
-import { buildingsOfProperty, resolveAllUnits, resolveBuilding, unitsOfBuilding, type ResolvedUnit } from './resolve'
+import { buildingsOfProperty, resolveBuilding, unitsOfBuilding, type ResolvedUnit } from './resolve'
 import type { ChannelName, LifecycleState, RawBuilding, RawCheckInStep, RawNamedText, RawPerson } from './schema'
 import { slugify } from './util'
 
 /**
- * Maps the pack into the reference data of our contract (SeedReference).
+ * Maps single records of the pack into the reference types of our contract (buildings, units, guests,
+ * reservations, contractors). snapshot.ts puts them together into the ReferenceSnapshot.
  *
- * What the contract cannot hold stays reachable through the pack itself and the helpers in indexes.ts:
- * check-in steps, lock devices, per-reservation door codes, the job plan, conversations, e-mails, knowledge
- * entries, teams, owners and building management. Nothing of that is squeezed into a field that means
- * something else.
- *
- * Secrets: wifi passwords and shared door codes become SeedSecret values and appear nowhere else in the
- * result. Notes, check-in hints, FAQs and knowledge entries are not mapped at all, because they are free
- * text in which codes occur (the notes of Lindenhof Studio 11 contain a key box code).
+ * Secrets never end up in these records: the wifi password stays in unitSecrets, codes are collected in
+ * secrets.ts, and every free text that is mapped (notes of buildings, check-in steps, attribute texts) goes
+ * through a scrub function that replaces secret values. The unit's own notes, check-in hints and FAQs are
+ * not mapped, because they are free text in which codes occur (the notes of Lindenhof Studio 11 contain a
+ * key box code).
  */
 
 // ---------------------------------------------------------------------------------------------------
@@ -62,9 +62,8 @@ const CHANNELS: Readonly<Record<ChannelName, Reservation['channel']>> = {
   bookingcom: 'booking',
   airbnbOfficial: 'airbnb',
   direct: 'direct',
-  // The contract has no value for Expedia and Vrbo (homeaway).
-  expedia: 'other',
-  homeaway: 'other',
+  expedia: 'expedia',
+  homeaway: 'vrbo',
 }
 
 export function mapChannel(channelName: ChannelName): Reservation['channel'] {
@@ -111,8 +110,13 @@ export function buildingName(pack: ArbioPack, building: RawBuilding): string {
   return `${property.profile.name} (${label})`
 }
 
-function toBuilding(pack: ArbioPack, building: RawBuilding): Building {
-  const { property, timezone } = resolveBuilding(pack, building.resourceId)
+/**
+ * A building of our contract: address inherited from the property, the city's zone, German as the
+ * operating language (every team of the pack works in German), the property it belongs to and the city's
+ * name as the pack writes it ("Berlin", "Wien"). scrub removes secret values from the internal notes.
+ */
+export function toBuilding(pack: ArbioPack, building: RawBuilding, scrub: (text: string) => string = (text) => text): Building {
+  const { property, city, timezone } = resolveBuilding(pack, building.resourceId)
   const source = building.profile.address ?? property.profile.address
   const address: Address = {
     street: `${source.street} ${source.houseNumber}`.trim(),
@@ -127,9 +131,12 @@ function toBuilding(pack: ArbioPack, building: RawBuilding): Building {
     address,
     timezone,
     operatingLanguage: 'de',
+    propertyId: property.resourceId,
+    propertyName: property.profile.name,
+    city: city.city,
   }
   // Internal notes of the building and of its property. They name owners and building managers.
-  if (notes.length > 0) mapped.notes = notes.join('\n')
+  if (notes.length > 0) mapped.notes = scrub(notes.join('\n'))
   return mapped
 }
 
@@ -318,24 +325,14 @@ export function unitAttributes(resolved: ResolvedUnit): Record<string, UnitAttri
 // ---------------------------------------------------------------------------------------------------
 
 /**
- * The unit-wide secrets the pack holds in structured fields:
- * - wifi_password: profile.wifiDetails.password (every unit);
- * - door_code: lock.defaultCode of a primary check-in step, a code shared by everybody who uses that door.
- *   Only the building door keypad of Kanalblick has one. It is the code of the snapshot: the building
- *   management changes it on the 1st of each month, and the contract cannot say until when a secret is
- *   valid.
- * Personal door codes are per reservation (see reservationDoorCodes). Key box codes exist only in free
- * text (check-in messages, notes, knowledge entries) and are not mapped.
+ * The wifi password of a unit (profile.wifiDetails.password). Every other secret of the pack (personal
+ * door codes, shared building codes, key box, pickup and backup codes) is collected in secrets.ts, because
+ * it needs more than the unit: access codes, messages, notes and e-mails.
  */
 export function unitSecrets(resolved: ResolvedUnit): SeedSecret[] {
   const unitId = asId<UnitId>(resolved.unit.resourceId)
-  const secrets: SeedSecret[] = []
   const password = resolved.wifi?.value.password
-  if (password !== undefined && password !== '') secrets.push({ unitId, name: 'wifi_password', value: password })
-  const shared = resolved.checkInSteps.find((step) => step.value.lock.classification === 'primary' && step.value.lock.defaultCode !== null && step.value.lock.defaultCode !== '')
-  const code = shared?.value.lock.defaultCode
-  if (code !== null && code !== undefined) secrets.push({ unitId, name: 'door_code', value: code })
-  return secrets
+  return password !== undefined && password !== '' ? [{ unitId, name: 'wifi_password', value: password }] : []
 }
 
 /**
@@ -415,8 +412,8 @@ export function skillsFromDescription(description: string | null | undefined): s
 export interface ArbioContractorProfile {
   contractor: Contractor
   person: RawPerson
-  kind: 'technician' | 'cleaner' | 'cleaning_partner'
-  /** The cleaning partner a cleaner works for. Cleaners have no contact of their own in the pack. */
+  kind: ContractorKind
+  /** The cleaning partner a cleaner works for, or the team of a staff member. Cleaners have no contact of their own. */
   partner?: RawPerson
   company?: string
   city?: string
@@ -427,6 +424,9 @@ export interface ArbioContractorProfile {
   /** Phone numbers as written in the pack. Invented numbers: never call or message them. */
   phones: string[]
 }
+
+/** The kinds of people of the pack who receive jobs. */
+export type ContractorKind = 'technician' | 'cleaner' | 'cleaning_partner' | 'staff'
 
 /** An employee with what the contract's staff entry has no field for. */
 export interface ArbioStaffProfile {
@@ -452,12 +452,64 @@ export interface SeedReferenceOptions {
   contractorContactsVerified?: boolean
 }
 
+/** Arbio's team names (people.json Team entries) in our vocabulary (common.ts, Team). */
+const TEAM_BY_ARBIO_NAME: Readonly<Record<string, Team>> = {
+  guest_comm_de_at: 'guest_comms',
+  property_management_de: 'local_ops',
+  property_management_at: 'local_ops',
+  guest_experience: 'guest_experience',
+  central_ops: 'central_ops',
+  finops: 'finance',
+}
+
+/** Our team for an internal team of the pack; cleaning partners are 'cleaning'. Undefined for anything else. */
+export function teamOfArbioTeam(pack: ArbioPack, team: RawPerson): Team | undefined {
+  if (team.type !== 'Team') return undefined
+  return TEAM_BY_ARBIO_NAME[team.name] ?? (isCleaningPartner(pack, team) ? 'cleaning' : undefined)
+}
+
+/** Property Management employees who go to the flats themselves ("Field Ops Berlin, on site"). */
+const FIELD_STAFF = /\bfield ops\b|\bon site\b/i
+
 function contactValues(person: RawPerson, type: string): string[] {
   return person.contacts.filter((contact) => contact.type === type).map((contact) => contact.value)
 }
 
 function isCleaningPartner(pack: ArbioPack, person: RawPerson): boolean {
   return person.type === 'Team' && pack.people.some((member) => member.parent === person._id && member.type === 'Cleaner')
+}
+
+function contractorKindOf(pack: ArbioPack, person: RawPerson): ContractorKind | undefined {
+  if (person.type === 'Technician') return 'technician'
+  if (person.type === 'Cleaner') return 'cleaner'
+  if (isCleaningPartner(pack, person)) return 'cleaning_partner'
+  if (person.type !== 'Employee' || !FIELD_STAFF.test(person.description ?? '')) return undefined
+  const team = teamOf(pack, person)
+  return team !== undefined && teamOfArbioTeam(pack, team) === 'local_ops' ? 'staff' : undefined
+}
+
+const TEAM_OF_KIND: Readonly<Record<ContractorKind, Team>> = {
+  technician: 'maintenance',
+  cleaner: 'cleaning',
+  cleaning_partner: 'cleaning',
+  staff: 'local_ops',
+}
+
+/** "call out 180 EUR" -> 18000 cents. */
+const CALL_OUT_FEE = /\bcall[- ]?out\s+(\d+(?:[.,]\d{1,2})?)\s*(?:EUR|€)/i
+
+/**
+ * What the availability text says about work outside the regular hours: an emergency or on-call clause
+ * ("Weekend emergency service with surcharge (call out 180 EUR plus hours)", "On call Sat 28.11. and
+ * Sun 29.11.") makes the contractor available after hours; a call-out fee is read where the text names one.
+ */
+export function afterHoursOf(availability: ParsedAvailability): Contractor['afterHours'] {
+  if (availability.onCall.length === 0) return undefined
+  const note = availability.onCall.join('; ')
+  const fee = CALL_OUT_FEE.exec(note)?.[1]
+  const afterHours: NonNullable<Contractor['afterHours']> = { available: true, note }
+  if (fee !== undefined) afterHours.callOutFee = { amountMinor: toMinorUnits(Number(fee.replace(',', '.'))), currency: 'EUR' }
+  return afterHours
 }
 
 /** The buildings in the city a person works in ("Berlin", "Wien"), or 'all' when the person names no city. */
@@ -469,14 +521,19 @@ function serviceBuildings(pack: ArbioPack, cityName: string | undefined): Buildi
     .map((building) => asId<BuildingId>(building.resourceId))
 }
 
+/** Field staff have no trade in their description; what they do on site is ours to name. */
+const STAFF_SKILLS: readonly string[] = ['site_visit', 'key_handover']
+
 /**
- * Technicians, cleaners and cleaning partners as contractors.
- * - team: 'maintenance' for technicians, 'cleaning' for cleaners and cleaning partners.
+ * Technicians, cleaners, cleaning partners and Property Management field staff as contractors.
+ * - team: 'maintenance' for technicians, 'cleaning' for cleaners and partners, 'local_ops' for field staff.
  * - external: true for technicians (README: "Technicians are external companies"), false otherwise.
  * - serviceBuildingIds: the buildings of the city in attributes.city. That a Berlin company serves all
  *   Berlin buildings and no Vienna building is our reading; the pack does not say which houses it serves.
  * - workingHours: parsed from the availability text (see availability.ts). A cleaner who names days but no
- *   times gets the hours of the cleaning partner.
+ *   times gets the hours of the cleaning partner, field staff the hours of their team ("Mon to Fri" of
+ *   Field Ops Vienna is 08:00 to 18:00 of Property Management Austria). availabilityText keeps the text.
+ * - afterHours: see afterHoursOf.
  * - contact: the first phone number in E.164. Cleaners have no contact in the pack; their address is the
  *   empty string, which no incoming message can match.
  */
@@ -489,26 +546,33 @@ export function contractorProfiles(pack: ArbioPack, options: SeedReferenceOption
 
   const profiles: ArbioContractorProfile[] = []
   for (const person of pack.people) {
-    const kind = person.type === 'Technician' ? 'technician' : person.type === 'Cleaner' ? 'cleaner' : isCleaningPartner(pack, person) ? 'cleaning_partner' : undefined
+    const kind = contractorKindOf(pack, person)
     if (kind === undefined) continue
-    const partner = kind === 'cleaner' ? teamOf(pack, person) : undefined
-    const fallback = partner === undefined ? undefined : partnerHours.get(partner._id)
+    const partner = kind === 'cleaner' || kind === 'staff' ? teamOf(pack, person) : undefined
+    // Days named without times take the hours of the cleaning partner or of the employee's own team.
+    const fallback = partner === undefined ? undefined : kind === 'cleaner' ? partnerHours.get(partner._id) : parseAvailability(partner.attributes.availability).hours
     const availability = parseAvailability(person.attributes.availability, fallback)
     const phones = contactValues(person, 'phone')
-    const skills = skillsFromDescription(person.description)
-    if (kind !== 'technician' && !skills.includes('cleaning')) skills.push('cleaning')
+    const skills = kind === 'staff' ? [...STAFF_SKILLS] : skillsFromDescription(person.description)
+    if ((kind === 'cleaner' || kind === 'cleaning_partner') && !skills.includes('cleaning')) skills.push('cleaning')
+
+    const contractor: Contractor = {
+      id: asId<ContractorId>(person._id),
+      name: person.name,
+      team: TEAM_OF_KIND[kind],
+      skills,
+      serviceBuildingIds: serviceBuildings(pack, person.attributes.city),
+      contact: { channel: 'whatsapp', addressE164: phones.map(toE164).find((phone) => phone !== undefined) ?? '', verified },
+      workingHours: availability.hours,
+      external: kind === 'technician',
+      kind,
+    }
+    const afterHours = afterHoursOf(availability)
+    if (afterHours !== undefined) contractor.afterHours = afterHours
+    if (availability.text !== '') contractor.availabilityText = availability.text
 
     const profile: ArbioContractorProfile = {
-      contractor: {
-        id: asId<ContractorId>(person._id),
-        name: person.name,
-        team: kind === 'technician' ? 'maintenance' : 'cleaning',
-        skills,
-        serviceBuildingIds: serviceBuildings(pack, person.attributes.city),
-        contact: { channel: 'whatsapp', addressE164: phones.map(toE164).find((phone) => phone !== undefined) ?? '', verified },
-        workingHours: availability.hours,
-        external: kind === 'technician',
-      },
+      contractor,
       person,
       kind,
       languages: [...(person.attributes.languages ?? [])],
@@ -549,20 +613,66 @@ export function staffProfiles(pack: ArbioPack): ArbioStaffProfile[] {
 // Units, guests, reservations
 // ---------------------------------------------------------------------------------------------------
 
-function toUnit(resolved: ResolvedUnit, secrets: readonly SeedSecret[]): Unit {
+function joinTexts(parts: readonly (string | null | undefined)[]): string {
+  return parts
+    .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
+    .map((part) => part.trim())
+    .join(' ')
+}
+
+/**
+ * The way in, layer by layer, as the guest walks it. instructions joins the step's description, the
+ * instructions of its access methods and its additional info; scrub removes any secret value.
+ */
+export function checkInStepsOf(resolved: ResolvedUnit, scrub: (text: string) => string): CheckInStep[] {
+  return resolved.checkInSteps.map((step) => {
+    const layer: CheckInStep['layer'] = step.layer === 'property' ? 'property' : step.layer === 'building' ? 'building' : 'unit'
+    const raw = step.value
+    const mapped: CheckInStep = {
+      order: raw.order,
+      layer,
+      title: scrub(raw.name),
+      instructions: scrub(joinTexts([raw.description, ...raw.accessMethods.map((method) => method.instructions), raw.additionalInfo, raw.lock.additionalInfo])),
+    }
+    if (raw.lock.smartLockResourceId !== null) mapped.deviceId = raw.lock.smartLockResourceId
+    return mapped
+  })
+}
+
+/** What the listing promises: name, occupancy, bedrooms, pets and the house rules guests rely on. */
+export function listingOf(resolved: ResolvedUnit): NonNullable<Unit['listing']> {
+  const { unit } = resolved
+  const rules = resolved.houseRules?.value
+  const parts: string[] = []
+  if (rules !== undefined) {
+    parts.push(`Check-out until ${rules.checkOutTime}.`)
+    for (const item of rules.checkOutInstructions) parts.push(`${item.name}: ${item.description}`)
+  }
+  parts.push(unit.maxPetsAllowed > 0 ? `Pets: up to ${unit.maxPetsAllowed}.` : 'Pets: not allowed.')
+  parts.push(`Maximum ${unit.maxOccupancy} guests.`)
+  return { name: unit.profile.name, maxOccupancy: unit.maxOccupancy, bedrooms: unit.bedrooms, maxPets: unit.maxPetsAllowed, houseRules: parts.join(' ') }
+}
+
+export function toUnit(resolved: ResolvedUnit, secretNames: readonly SecretName[], scrub: (text: string) => string = (text) => text): Unit {
+  const attributes: Record<string, UnitAttributeValue> = {}
+  for (const [key, value] of Object.entries(unitAttributes(resolved))) attributes[key] = typeof value === 'string' ? scrub(value) : value
+  const listing = listingOf(resolved)
+  if (listing.houseRules !== undefined) listing.houseRules = scrub(listing.houseRules)
   return {
     id: asId<UnitId>(resolved.unit.resourceId),
     buildingId: asId<BuildingId>(resolved.building.resourceId),
     label: resolved.unit.profile.name,
     floor: String(resolved.unit.profile.floor),
-    attributes: unitAttributes(resolved),
-    secrets: secrets.map((secret) => secret.name),
+    attributes,
+    secrets: [...new Set(secretNames)],
     // The pack has no pictures of the apartments.
     referenceMedia: [],
+    checkInSteps: checkInStepsOf(resolved, scrub),
+    listing,
   }
 }
 
-function toGuest(stay: ResolvedReservation): Guest {
+export function toGuest(stay: ResolvedReservation): Guest {
   const source = stay.reservation.guest
   const guest: Guest = {
     id: guestIdOf(stay.reservation.resourceId),
@@ -575,9 +685,10 @@ function toGuest(stay: ResolvedReservation): Guest {
   return guest
 }
 
-function toReservation(stay: ResolvedReservation): Reservation {
+export function toReservation(stay: ResolvedReservation): Reservation {
   const source = stay.reservation
-  return {
+  const { composition, trip } = source.guest
+  const mapped: Reservation = {
     id: asId<ReservationId>(source.resourceId),
     unitId: asId<UnitId>(source.unitResourceId),
     guestId: guestIdOf(source.resourceId),
@@ -585,33 +696,14 @@ function toReservation(stay: ResolvedReservation): Reservation {
     checkOut: stay.checkOut,
     channel: mapChannel(source.channelName),
     status: mapLifecycleState(source.lifecycleState),
-    guestCount: source.guest.composition.numberOfGuests,
+    guestCount: composition.numberOfGuests,
     nights: stay.nights,
     totalPrice: { amountMinor: toMinorUnits(source.totalPrice), currency: source.pricing.currency },
+    party: { adults: composition.adults, children: composition.children, infants: composition.infants, pets: composition.pets },
+    nightlyRate: { amountMinor: toMinorUnits(source.pricing.nightlyRate), currency: source.pricing.currency },
+    lifecycleState: source.lifecycleState,
+    paymentState: source.paymentState,
   }
-}
-
-/**
- * The pack as reference data of our contract. Ids are the pack's own resource ids (bld-, unt-, rsv-), the
- * people ids for contractors and staff, and gst- plus the reservation's hex part for guests.
- * The result is a fresh, unfrozen object on every call.
- */
-export function toSeedReference(pack: ArbioPack, options: SeedReferenceOptions = {}): SeedReference {
-  const units: Unit[] = []
-  const secrets: SeedSecret[] = []
-  for (const resolved of resolveAllUnits(pack)) {
-    const own = unitSecrets(resolved)
-    secrets.push(...own)
-    units.push(toUnit(resolved, own))
-  }
-  const stays = allReservations(pack)
-  return {
-    buildings: pack.buildings.map((building) => toBuilding(pack, building)),
-    units,
-    guests: stays.map(toGuest),
-    reservations: stays.map(toReservation),
-    contractors: contractorProfiles(pack, options).map((profile) => structuredClone(profile.contractor)),
-    secrets,
-    staff: staffProfiles(pack).map((profile) => ({ id: profile.staffId, name: profile.person.name })),
-  }
+  if (trip.purposeOfTravel !== null && trip.purposeOfTravel.trim() !== '') mapped.travelPurpose = trip.purposeOfTravel
+  return mapped
 }

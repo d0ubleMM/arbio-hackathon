@@ -157,6 +157,22 @@ describe('ClickHouse analytics: how answers are read', () => {
     ])
   })
 
+  it('knows every team of the contract, including guest experience and central operations', async () => {
+    const teams = ['maintenance', 'cleaning', 'local_ops', 'guest_comms', 'guest_experience', 'central_ops', 'finance']
+    const { analytics, log } = setup({
+      coverageGaps: teams.map(team => ({ team, weekday: 2, hour_of_day: 3, jobs: 1, median_minutes_to_accept: 4, unaccepted_share: 0 })),
+    })
+    expect((await analytics.coverageGaps(RANGE)).map(row => row.team)).toEqual(teams)
+    expect(log.entries).toEqual([])
+  })
+
+  it('says that a Cloud service may be idling when the server cannot be reached', async () => {
+    const { analytics, fake, log } = setup()
+    fake.failQueries(1)
+    await expect(analytics.questionRate(RANGE)).rejects.toThrow(/questionRate failed: the server could not be reached.*idling/)
+    expect(log.entries[0]?.fields).toMatchObject({ report: 'questionRate', errorCode: 'ECONNREFUSED', unreachable: true })
+  })
+
   it('leaves out rows that do not fit the report and says how many', async () => {
     const { analytics, log } = setup({
       coverageGaps: [
@@ -197,7 +213,7 @@ describe('ClickHouse analytics: how answers are read', () => {
       {
         level: 'error',
         message: 'clickhouse analytics: query failed',
-        fields: { report: 'resolutionTimes', errorName: 'ClickHouseError', errorCode: 'UNKNOWN_FUNCTION' },
+        fields: { report: 'resolutionTimes', errorName: 'ClickHouseError', errorCode: 'UNKNOWN_FUNCTION', unreachable: false },
       },
     ])
     expect(log.text()).not.toContain('secret_text')
@@ -252,5 +268,18 @@ describe('module manifest', () => {
     expect(Object.keys(manifest)).toEqual(expect.arrayContaining(['createClickHouseSink', 'createClickHouseAnalytics', 'createClickHouseEventStore', 'clickHouseSchema']))
     expect(adapter.ANALYTICS_LABEL_KEYS).toEqual(['outcome', 'reason', 'status', 'model'])
     expect(adapter.ANALYTICS_NUMBER_KEYS).toEqual(['minutes_to_accept', 'minutes_to_resolve', 'on_time', 'reopened', 'autonomous', 'amount_minor', 'confidence'])
+  })
+})
+
+describe('ClickHouse analytics: second review', () => {
+  it('places coverage slots in the local time of Berlin and Vienna, not in UTC', () => {
+    const sql = reportSelect('coverageGaps', 'arbio', { bounded: true })
+    expect(sql).toContain("toDayOfWeek(toTimeZone(job_dispatched_at, 'Europe/Berlin'), 2) AS weekday")
+    expect(sql).toContain("toHour(toTimeZone(job_dispatched_at, 'Europe/Berlin')) AS hour_of_day")
+  })
+
+  it('starts question-rate weeks on Monday in local time', () => {
+    const sql = reportSelect('questionRate', 'arbio', { bounded: true })
+    expect(sql).toContain("toString(toMonday(toTimeZone(`at`, 'Europe/Berlin'))) AS week_start")
   })
 })

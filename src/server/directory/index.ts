@@ -1,16 +1,14 @@
 /**
- * The directory: the read-only, in-memory view of the reference data (buildings, units, guests,
- * reservations, contractors) that the rest of the system reads through the Directory interface.
+ * The live directory: the reference data (buildings, units, guests, reservations, contractors, parties,
+ * knowledge, conversation history, the job plan and lock devices) as the engine reads it through the
+ * LiveDirectory interface, overlaid with what events changed.
  *
  * Usage at the composition root:
  *   const reference = applyDemoPhones(seedReference, process.env)
  *   const directory = createDirectory(reference)
- *
- * Where the reference data changes while the process runs (demo reset, replayed bookings), hand out
- * createReloadableDirectory(reference) instead and call reload() with the new data.
+ *   // the engine calls directory.applyEvent(event) for every stored event, directory.reset() on demo reset
  */
-export { createDirectory, createReloadableDirectory } from './directory'
-export type { ReloadableDirectory } from './directory'
+export { createDirectory, FALLBACK_SNAPSHOT_AT } from './directory'
 export { applyDemoPhones, normalizeE164, summarizeDemoPhones } from './phones'
 export type { DemoPhoneSummary } from './phones'
 export { findReferenceIssues } from './integrity'

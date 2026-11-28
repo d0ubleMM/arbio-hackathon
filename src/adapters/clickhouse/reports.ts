@@ -51,6 +51,13 @@ function where(bounded: boolean, ...conditions: string[]): string {
   return `WHERE ${(bounded ? [IN_RANGE, ...conditions] : conditions).join(' AND ')}`
 }
 
+/**
+ * Weekday, hour and week of the reports are read on the clock of the people who staff the shifts. Berlin
+ * and Vienna share this zone, so "Saturday 21:00" means the same evening in both cities; in UTC it would
+ * be off by one hour in winter and two in summer. Ranges stay absolute instants (from_ms / to_ms).
+ */
+export const REPORT_TIME_ZONE = 'Europe/Berlin'
+
 /** A missing key reads as 0 from a Map, so "has the number" is always tested separately from its value. */
 const has = (key: AnalyticsNumberKey): string => `mapContains(numbers, '${key}')`
 
@@ -81,13 +88,13 @@ GROUP BY contractor_key
 ORDER BY jobs DESC, contractor_key ASC`
 }
 
-/** One row per ticket dispatched in the range, placed in the weekly slot (UTC) of its first dispatch. */
+/** One row per ticket dispatched in the range, placed in the weekly slot (local time) of its first dispatch. */
 function coverageGaps(source: string, bounded: boolean): string {
   const dispatched = "`type` IN ('ticket.dispatch_requested', 'ticket.dispatched')"
   return `SELECT
     job_team AS team,
-    toDayOfWeek(job_dispatched_at, 2) AS weekday,
-    toHour(job_dispatched_at) AS hour_of_day,
+    toDayOfWeek(toTimeZone(job_dispatched_at, '${REPORT_TIME_ZONE}'), 2) AS weekday,
+    toHour(toTimeZone(job_dispatched_at, '${REPORT_TIME_ZONE}')) AS hour_of_day,
     count() AS jobs,
     quantileExactInclusiveIf(0.5)(job_minutes_to_accept, job_has_minutes_to_accept) AS median_minutes_to_accept,
     1 - avg(job_accepted) AS unaccepted_share
@@ -134,10 +141,10 @@ GROUP BY building_id, unit_id, category
 ORDER BY cases DESC, reopened DESC, building_id ASC, unit_id ASC, category ASC`
 }
 
-/** Weeks start on Monday (UTC). Counting distinct event ids makes a row that was delivered twice harmless. */
+/** Weeks start on Monday, local time. Counting distinct event ids makes a row that was delivered twice harmless. */
 function questionRate(source: string, bounded: boolean): string {
   return `SELECT
-    toString(toMonday(\`at\`)) AS week_start,
+    toString(toMonday(toTimeZone(\`at\`, '${REPORT_TIME_ZONE}'))) AS week_start,
     uniqExactIf(event_id, \`type\` = 'case.opened') AS cases,
     uniqExactIf(event_id, \`type\` = 'question.asked') AS questions,
     if(cases = 0, 0, round((100 * questions) / cases, 2)) AS questions_per_100_cases

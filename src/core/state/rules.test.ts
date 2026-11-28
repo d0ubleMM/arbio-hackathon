@@ -139,10 +139,33 @@ describe('facts', () => {
   it('does not mistake null, false, 0 and the empty string for one another', () => {
     const confirmed = fact('guest.requests_compensation', false, 'guest_confirmed', time(1))
     const base = after(worldOf(opened()), asserted([confirmed]))
-    for (const value of [null, 0, '', 'false']) {
+    for (const value of [0, 'false', 'no']) {
       const other = fact('guest.requests_compensation', value, 'inferred', time(2))
       expect(after(base, asserted([other])).cases[C1].facts['guest.requests_compensation']).toStrictEqual(other)
     }
+  })
+
+  it.each([null, '', '   '])('does not let an inferred "could not tell" (%j) erase a known value', (value) => {
+    const known = fact('tap.location', 'bathroom', 'inferred', time(1))
+    const unsure = fact('tap.location', value, 'inferred', time(2))
+    const c = after(worldOf(opened()), asserted([known]), asserted([unsure])).cases[C1]
+    expect(c.facts['tap.location']).toStrictEqual(known)
+    expect(c.factHistory).toStrictEqual([known, unsure])
+  })
+
+  it('records an unknown value for a key that has none yet, and lets a known value replace it', () => {
+    const unsure = fact('tap.location', null, 'inferred', time(1))
+    const known = fact('tap.location', 'kitchen', 'inferred', time(2))
+    const first = after(worldOf(opened()), asserted([unsure]))
+    expect(first.cases[C1].facts['tap.location']).toStrictEqual(unsure)
+    expect(after(first, asserted([known])).cases[C1].facts['tap.location']).toStrictEqual(known)
+  })
+
+  it('lets a confirmed "unknown" replace a known value', () => {
+    const known = fact('tap.location', 'bathroom', 'inferred', time(1))
+    const stated = fact('tap.location', null, 'staff_stated', time(2))
+    const c = after(worldOf(opened()), asserted([known]), asserted([stated], { source: 'staff_answer' })).cases[C1]
+    expect(c.facts['tap.location']).toStrictEqual(stated)
   })
 
   it('takes over summary, tone and wantsHuman only when the event carries them', () => {
@@ -355,10 +378,10 @@ describe('resolution', () => {
     expect(after(written, { type: 'case.reopened', caseId: C1, reason: 'guest_reported_again' }).cases[C1].status).toBe('open')
   })
 
-  it('records case.resolved on a handed-over case without changing who holds it', () => {
+  it('lets staff resolve a case they took over, without changing who holds it', () => {
     const handed = worldOf(opened(), { type: 'case.taken_over', caseId: C1, staffId: S1 })
     const next = after(handed, { type: 'case.resolved', caseId: C1, confirmedBy: 'guest' })
-    expect(next.cases[C1].status).toBe('handed_over')
+    expect(next.cases[C1].status).toBe('resolved')
     expect(next.cases[C1].owner).toStrictEqual({ kind: 'staff', staffId: S1 })
     expect(next.cases[C1].resolution).toStrictEqual({ reopenCount: 0, resolvedAt: time(3), confirmedBy: 'guest' })
   })

@@ -112,6 +112,22 @@ const EXPECTED_REFS: Record<EventType, EventRefs> = {
   'outbound.delivered': refs([], [T1]),
   'outbound.failed': refs([], [T1]),
   'security.flagged': refs([C1]),
+  'case.history_imported': refs([C1]),
+  // ISSUE2 is named by no case yet.
+  'issue.detected': refs(),
+  // ISSUE1 lists C2.
+  'issue.resolved': refs([C2]),
+  // Related to building B1 only: every open case in it.
+  'external.message_received': refs([C1, C2]),
+  // No case carries the note of X1 in the base world.
+  'external.message_interpreted': refs(),
+  // The lock of unit U2.
+  'device.event_received': refs([C2]),
+  // A booking of unit U1 that overlaps C1.
+  'reservation.upserted': refs([C1]),
+  // Both cases belong to RES1.
+  'stay.changed': refs([C1, C2]),
+  'job.updated': refs([C1, C2]),
 }
 
 describe('refsOf', () => {

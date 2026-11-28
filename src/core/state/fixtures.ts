@@ -12,12 +12,15 @@ import type {
   EventId,
   EventPayload,
   EventType,
+  ExternalMessageReceived,
   FactAssertion,
   FactProvenance,
   FactValue,
   GuestMediaReceived,
+  GuestId,
   GuestMessageReceived,
   IsoTime,
+  IssueDetected,
   KnowledgeId,
   KnowledgeScope,
   KnowledgeStored,
@@ -29,9 +32,11 @@ import type {
   PayloadOf,
   PlanId,
   PlanProposed,
+  PlannedJob,
   PolicyVerdict,
   QuestionAsked,
   QuestionId,
+  Reservation,
   ReservationId,
   RuleProposalId,
   RuleProposed,
@@ -81,6 +86,10 @@ export const M3 = asId<MediaId>('media_3')
 export const P1 = asId<PlanId>('plan_1')
 export const D1 = asId<DecisionId>('decision_1')
 export const COMP = 'comp_night_without_water'
+export const ISSUE1 = 'lock_battery_low|lock_1'
+export const ISSUE2 = 'equipment_out_of_order|unit_1|washing_machine'
+export const LOCK1 = 'lock_1'
+export const X1 = asId<MessageId>('external_1')
 
 export const message = (name: string): MessageId => asId<MessageId>(`message_${name}`)
 
@@ -259,6 +268,8 @@ export function questionAsked(questionId: QuestionId = Q1, caseIds: CaseId[] = [
     caseIds,
     kind: 'knowledge',
     subject: { kind: 'unit_attribute', attributeKey: 'bathroom.tap.model', unitId: U1 },
+    team: 'guest_comms',
+    urgency: 'next_shift',
     text: 'Which tap is installed in the bathroom of unit 1?',
     why: 'The plumber needs the model to bring the right cartridge.',
     bundleKey: `knowledge|bathroom.tap.model|${questionId}`,
@@ -278,6 +289,67 @@ export function knowledgeStored(knowledgeId: KnowledgeId = K1, over: Partial<Kno
     scope: UNIT_KNOWLEDGE,
     author: { kind: 'staff', staffId: S1 },
     trust: 'confirmed',
+    ...over,
+  }
+}
+
+export function issueDetected(issueKey: string = ISSUE1, over: Partial<IssueDetected> = {}): IssueDetected {
+  return {
+    type: 'issue.detected',
+    issueKey,
+    kind: 'lock_battery_low',
+    category: 'access',
+    unitId: U2,
+    buildingId: B1,
+    reservationIds: [RES1],
+    priority: 'high',
+    summary: 'Lock battery at 9 % will not last until the late arrival.',
+    evidence: [`lock:${LOCK1}`, `reservation:${RES1}`],
+    actBy: time(6 * 60),
+    ...over,
+  }
+}
+
+export function externalMessage(over: Partial<ExternalMessageReceived> = {}): ExternalMessageReceived {
+  return {
+    type: 'external.message_received',
+    messageId: X1,
+    party: { name: 'Hausverwaltung Kranz', role: 'building_management', partyId: 'party_kranz' },
+    channel: 'email',
+    subject: 'Wasser abgestellt',
+    text: 'Am Montag wird das Wasser\n von 8 bis 12 Uhr abgestellt.',
+    relatesTo: { buildingId: B1 },
+    mediaIds: [],
+    ...over,
+  }
+}
+
+export function reservation(over: Partial<Reservation> = {}): Reservation {
+  return {
+    id: RES2,
+    unitId: U1,
+    guestId: asId<GuestId>('guest_2'),
+    checkIn: time(24 * 60),
+    checkOut: time(4 * 24 * 60),
+    channel: 'airbnb',
+    status: 'upcoming',
+    guestCount: 2,
+    nights: 3,
+    totalPrice: eur(45_000),
+    ...over,
+  }
+}
+
+export function plannedJob(over: Partial<PlannedJob> = {}): PlannedJob {
+  return {
+    id: 'job_31917320',
+    unitId: U1,
+    reservationId: RES1,
+    department: 'housekeeping',
+    name: 'Departure cleaning',
+    status: 'not_started',
+    scheduledAt: time(2 * 24 * 60),
+    assignees: ['CleanCrew Berlin'],
     ...over,
   }
 }
@@ -311,13 +383,14 @@ export function outboundRequested(effectId: EffectId = E1, over: Partial<Outboun
 
 /**
  * A world in which everything exists that the samples below refer to: two cases of one reservation, a
- * ticket for each, an open question, stored knowledge, a rule proposal and a pending side effect.
- * Afterwards C1 waits for the back office (seq 11) and C2 is open.
+ * ticket for each, an open question, stored knowledge, a rule proposal, a pending side effect and an open
+ * proactive issue (ISSUE1) that C2 handles. Afterwards C1 waits for the back office (seq 11) and C2 is open.
  */
 export function baseLog(): EventPayload[] {
   return [
     opened(C1),
-    opened(C2, { unitId: U2 }),
+    // C2 is the proactive case for ISSUE1; the issue itself is detected last (seq 15) and finds C2 naming it.
+    opened(C2, { unitId: U2, channel: 'system', source: 'proactive', issueKey: ISSUE1 }),
     guestMessage(C1),
     mediaReceived(C1, M1),
     { type: 'self_help.attempted', caseId: C1, stepId: 'close_fully', attempt: 1, via: 'chat' },
@@ -330,6 +403,7 @@ export function baseLog(): EventPayload[] {
     knowledgeStored(K1),
     ruleProposed(R1),
     outboundRequested(E1),
+    issueDetected(ISSUE1),
   ]
 }
 
@@ -517,6 +591,51 @@ export const SAMPLES: { [T in EventType]: PayloadOf<T> } = {
   'outbound.delivered': { type: 'outbound.delivered', effectId: E1, providerMessageId: 'wamid.job.1' },
   'outbound.failed': { type: 'outbound.failed', effectId: E1, reason: 'undeliverable', retryable: false },
   'security.flagged': { type: 'security.flagged', caseId: C1, kind: 'injection_suspected', detail: 'instruction_in_guest_text' },
+  'case.history_imported': {
+    type: 'case.history_imported',
+    caseId: C1,
+    source: 'channel_manager',
+    messages: [
+      { at: time(-90), from: 'automation', sentBy: 'Auto-reply', text: 'Danke für Ihre Nachricht, wir melden uns.', attachments: [] },
+      { at: time(-120), from: 'guest', text: 'Der Hahn tropft seit gestern.', attachments: ['photo_tap.jpg'] },
+      { at: time(-60), from: 'staff', sentBy: 'Lena', text: 'Wir schicken jemanden vorbei.', attachments: [] },
+    ],
+  },
+  'issue.detected': issueDetected(ISSUE2, {
+    kind: 'equipment_out_of_order',
+    category: 'appliance',
+    unitId: U1,
+    reservationIds: [RES2],
+    priority: 'normal',
+    summary: 'Washing machine marked out of order; the next guests were told there is one.',
+    evidence: ['job:31917320'],
+    actBy: undefined,
+  }),
+  'issue.resolved': { type: 'issue.resolved', issueKey: ISSUE1, reason: 'handled' },
+  'external.message_received': externalMessage(),
+  'external.message_interpreted': {
+    type: 'external.message_interpreted',
+    messageId: X1,
+    intent: 'information',
+    category: 'hot_water',
+    summary: 'Water is shut off on Monday 08:00-12:00.',
+    options: [],
+    requiresDecision: false,
+    confidence: 0.9,
+    model: MODEL,
+  },
+  'device.event_received': {
+    type: 'device.event_received',
+    deviceId: LOCK1,
+    kind: 'battery_low',
+    batteryLevel: 9,
+    unitId: U2,
+    buildingId: B1,
+    text: 'Battery low',
+  },
+  'reservation.upserted': { type: 'reservation.upserted', reservation: reservation(), source: 'channel_manager' },
+  'stay.changed': { type: 'stay.changed', reservationId: RES1, change: 'check_out_moved', checkOut: time(3 * 24 * 60) },
+  'job.updated': { type: 'job.updated', job: plannedJob(), change: 'rescheduled', by: 'CleanCrew Berlin', reason: 'late check-out' },
 }
 
 export const EVENT_TYPES: EventType[] = Object.keys(SAMPLES).filter((key): key is EventType => key in SAMPLES)

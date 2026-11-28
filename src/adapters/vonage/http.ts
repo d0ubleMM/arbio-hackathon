@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { VonageError, safeCode, scrubDetail, type VonageErrorKind } from './errors'
+import { CreditExhaustedError, VonageError, safeCode, scrubDetail, type VonageErrorKind } from './errors'
 
 /**
  * One JSON call to a Vonage API and the mapping of what can go wrong to VonageError.
@@ -88,15 +88,15 @@ export function errorFromResponse(operation: string, response: Response, json: u
   const problem = problemSchema.safeParse(json)
   const type = problem.success ? problem.data.type : undefined
   const { kind, retryable } = classifyStatus(response.status)
-  return new VonageError({
-    kind,
-    retryable,
+  const init = {
     operation,
     status: response.status,
     code: safeCode(type?.split('#')[1]),
     retryAfterSeconds: response.status === 429 ? retryAfterSeconds(response.headers, now()) : undefined,
     detail: problem.success ? scrubDetail(problem.data.title, problem.data.detail) : undefined,
-  })
+  }
+  if (response.status === 402) return new CreditExhaustedError(init)
+  return new VonageError({ ...init, kind, retryable })
 }
 
 export function classifyStatus(status: number): { kind: VonageErrorKind; retryable: boolean } {

@@ -177,7 +177,7 @@ describe('applicableCompensation', () => {
     expect(ids(playbookApi.applicableCompensation(tap, inferred))).toEqual(['damage_voucher'])
   })
 
-  it('can be limited to confirmed facts (parameter beyond the contract)', () => {
+  it('can be limited to confirmed facts', () => {
     const facts = {
       ...factSet({ [RESERVED_FACTS.requestsCompensation]: true, [RESERVED_FACTS.nightsAffected]: 3 }, 'guest_confirmed'),
       ...factSet({ 'tap.visible_damage': true }, 'inferred'),
@@ -199,7 +199,7 @@ describe('applicableSystemActions', () => {
     expect(actions[0]).toBe(tap.systemActions[0])
   })
 
-  it('counts inferred facts unless limited to confirmed ones (parameter beyond the contract)', () => {
+  it('counts inferred facts unless limited to confirmed ones', () => {
     const inferred = factSet({ 'tap.location': 'kitchen' }, 'inferred')
     expect(ids(playbookApi.applicableSystemActions(tap, inferred))).toEqual(['send_valve_info'])
     expect(applicableSystemActions(tap, inferred, { confirmedOnly: true })).toEqual([])

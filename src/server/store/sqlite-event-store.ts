@@ -8,8 +8,11 @@ import type { EventRow } from './event-codec'
 
 /** The SQLite store additionally lets go of its file handle, for a clean shutdown and for tests. */
 export interface SqliteEventStore extends EventStore {
-  /** Closes the database. Idempotent; every later call of the other methods rejects. */
-  close(): void
+  /**
+   * Closes the database. Idempotent; every later call of the other methods rejects. The handle is released
+   * before the promise is returned, so a caller that cannot wait (a synchronous shutdown hook) loses nothing.
+   */
+  close(): Promise<void>
 }
 
 const IN_MEMORY = ':memory:'
@@ -170,7 +173,7 @@ export function createSqliteEventStore(options: { path: string; ids: IdGenerator
       emptyWriteAheadLog(db)
     },
 
-    close(): void {
+    async close(): Promise<void> {
       if (db.isOpen) db.close()
     },
   }

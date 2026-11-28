@@ -335,7 +335,7 @@ function bareNumber(analysis: Analysis): Found | undefined {
 
 const PROBLEM_LENGTH = 240
 const TEXT_FACT_LENGTH = 160
-const CODE_LIKE = /\b[A-Z]{1,3}[- ]?\d{1,4}\b/
+const CODE_LIKE = /\b[A-Z]{1,3}[.\- ]?\d{1,4}\b/
 
 /** The guest's own words, once, as soon as they name something ("Hallo, ich habe ein Problem" does not). */
 function extractProblem(analysis: Analysis): Found | undefined {
@@ -360,12 +360,26 @@ function extractText(spec: FactSpecLike, analysis: Analysis, known: Map<string, 
   if (RESERVED_KEYS.has(spec.key)) return undefined
   const requirements = requirementsOf(spec.description, 'en').filter(requirement => requirement.kind !== 'modifier')
   const wanted = requirements.map(requirement => requirement.key)
+  const wantsCode = wanted.includes('c:error') || wanted.includes('c:display') || wanted.includes('c:code')
+  if (wantsCode) {
+    const code = codeNear(wanted, analysis)
+    if (code !== undefined) return { value: code, confidence: 0.7 }
+  }
   const sentence = bestSentence(wanted, analysis)
   if (sentence === undefined) return undefined
-  const text = sentenceText(analysis, sentence)
-  const wantsCode = wanted.includes('c:error') || wanted.includes('c:display') || wanted.includes('c:code')
-  const code = wantsCode ? CODE_LIKE.exec(text) : null
-  return { value: code === null ? condense(text, TEXT_FACT_LENGTH) : code[0], confidence: 0.5 }
+  return { value: condense(sentenceText(analysis, sentence), TEXT_FACT_LENGTH), confidence: 0.5 }
+}
+
+/** An error code ("F.28", "E20") in a sentence that names one of the things the fact is about. */
+function codeNear(wanted: string[], analysis: Analysis): string | undefined {
+  const sentences = new Set(analysis.tokens.map(token => token.sentence))
+  for (const sentence of sentences) {
+    const keys = analysis.mentions.filter(mention => mention.sentence === sentence).map(mention => mention.key)
+    if (!wanted.some(wantedKey => keys.some(key => sameKey(key, wantedKey)))) continue
+    const code = CODE_LIKE.exec(sentenceText(analysis, sentence))
+    if (code !== null) return code[0]
+  }
+  return undefined
 }
 
 // ---------------------------------------------------------------------------------------------------

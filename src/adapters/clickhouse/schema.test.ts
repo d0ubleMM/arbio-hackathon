@@ -55,6 +55,7 @@ const KNOWN_CALLS = new Set([
   'toDayOfWeek',
   'toHour',
   'toMonday',
+  'toTimeZone',
   'toString',
   'if',
   'round',

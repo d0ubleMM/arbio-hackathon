@@ -205,10 +205,12 @@ function startBody(brand: string, workflow: WorkflowStep[], channelTimeout: numb
 
 /** Maps the documented answers of the check call to the reasons of the port. Undefined: not a verdict, rethrow. */
 function checkFailure(error: VonageError, endedBefore: boolean): CheckFailure | undefined {
-  if (error.status === 400 || error.status === 422 || error.code === 'invalid-code') return 'wrong_code'
-  // Code "expired" means "An incorrect code has been provided too many times. Workflow terminated."
-  if (error.status === 410 || error.code === 'expired') return 'too_many_attempts'
-  if (error.status === 404 || error.code === 'request-not-found') return endedBefore ? 'expired' : 'not_found'
+  // The status decides: the spec's 410 example carries the same "#invalid-code" type as the 400, so the
+  // code fragment cannot tell "wrong, try again" from "workflow terminated".
+  // 410: "An incorrect code has been provided too many times. Workflow terminated."
+  if (error.status === 410) return 'too_many_attempts'
+  if (error.status === 404) return endedBefore ? 'expired' : 'not_found'
+  if (error.status === 400 || error.status === 422) return 'wrong_code'
   return undefined
 }
 

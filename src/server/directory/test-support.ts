@@ -75,7 +75,7 @@ function contractor(id: ContractorId, team: Team, skills: string[], serves: Cont
  *   r_past             20.11. -> 24.11.  checked out
  * Flat B has no reservations. Flat C has one guest in house.
  */
-export function fixture(): SeedReference {
+export function buildTinyReference(): SeedReference {
   return {
     buildings: [
       { id: ids.north, name: 'North House', address: { street: 'Nordweg 1', postalCode: '10115', city: 'Berlin', country: 'DE' }, timezone: 'Europe/Berlin', operatingLanguage: 'de' },

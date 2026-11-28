@@ -2,6 +2,7 @@ import { tavily } from '@tavily/core'
 import type { SearchParameterValues } from '@tavily/core/parameters'
 import { z } from 'zod'
 import type { AdapterDeps, ApplianceHelp, ExternalLookup, ExternalProvider, LanguageTag, OutageHint, TavilyConfig } from '@core/contracts'
+import { buildDomainMap, hostWithin, manufacturerDomainsFor, OPEN_WEB_EXCLUDED_DOMAINS, type ManufacturerDomainMap } from './brands'
 import { LookupProviderError, type LookupProviderReason } from './errors'
 import { toQueryLanguage, validateApplianceInput, validateOutageInput, validateTradespeopleInput } from './inputs'
 import { applianceHelpQuery, outageQuery, tradespeopleQuery } from './queries'
@@ -20,7 +21,16 @@ import { extractPhone, hostOf, safeHttpUrl, sanitizeText, toIsoDate } from './sa
 export type TavilySearchOptions = Partial<
   Pick<
     SearchParameterValues,
-    'searchDepth' | 'topic' | 'maxResults' | 'includeAnswer' | 'includeRawContent' | 'includeImages' | 'includePublishedDate' | 'language'
+    | 'searchDepth'
+    | 'topic'
+    | 'maxResults'
+    | 'includeAnswer'
+    | 'includeRawContent'
+    | 'includeImages'
+    | 'includePublishedDate'
+    | 'language'
+    | 'includeDomains'
+    | 'excludeDomains'
   >
 > & {
   /** Seconds. */
@@ -52,6 +62,13 @@ export interface TavilyLookupSettings extends TavilyConfig {
   extractPassages?: boolean
   /** Repeated lookups are answered from memory for a while, which saves credits. Default true. */
   cacheResults?: boolean
+  /** Extra or corrected brand-to-domain entries for appliance help, e.g. { Stiebel: ['stiebel-eltron.de'] }. */
+  manufacturerDomains?: ManufacturerDomainMap
+  /**
+   * For a known brand whose own sites give nothing: search the open web instead. Default false, because the
+   * open web answers error codes with videos and forums (verify-partners.json, C7b).
+   */
+  applianceOpenWebFallback?: boolean
 }
 
 export interface TavilyLookupDeps extends AdapterDeps {
@@ -59,6 +76,8 @@ export interface TavilyLookupDeps extends AdapterDeps {
 }
 
 type LookupKind = 'tradespeople' | 'appliance_help' | 'area_outage'
+/** Where an appliance search looked: only the manufacturer's sites, or the open web. Logged as a label. */
+type SearchScope = 'manufacturer' | 'open_web'
 
 interface Hit {
   url: string
@@ -229,7 +248,9 @@ export function createTavilyLookup(config: TavilyLookupSettings, deps: TavilyLoo
     outage: createCache<OutageHint[]>(now, cacheEnabled),
   }
 
-  async function search(kind: LookupKind, query: string, options: TavilySearchOptions): Promise<Hit[]> {
+  const domainMap = buildDomainMap(config.manufacturerDomains)
+
+  async function search(kind: LookupKind, query: string, options: TavilySearchOptions, scope?: SearchScope): Promise<Hit[]> {
     const started = now()
     const request: TavilySearchOptions = {
       topic: 'general',
@@ -243,11 +264,11 @@ export function createTavilyLookup(config: TavilyLookupSettings, deps: TavilyLoo
     }
     try {
       const hits = parseHits(await withTimeout(client.search(query, request), hardTimeoutMs), maxResults)
-      deps.logger.info('tavily lookup done', { lookup: kind, results: hits.length, ms: now() - started })
+      deps.logger.info('tavily lookup done', { lookup: kind, scope, results: hits.length, ms: now() - started })
       return hits
     } catch (error) {
       const failure = toProviderError(error)
-      deps.logger.warn('tavily lookup failed', { lookup: kind, reason: failure.reason, status: failure.status })
+      deps.logger.warn('tavily lookup failed', { lookup: kind, scope, reason: failure.reason, status: failure.status })
       throw failure
     }
   }
@@ -264,6 +285,20 @@ export function createTavilyLookup(config: TavilyLookupSettings, deps: TavilyLoo
     }
   }
 
+  /**
+   * For a known brand: only the manufacturer's own sites, and hits outside them are dropped even if the
+   * provider returns them. For an unknown brand: the open web without video and social sites.
+   */
+  async function searchAppliance(query: string, language: string, domains: string[] | undefined): Promise<Hit[]> {
+    const base: TavilySearchOptions = { searchDepth: 'advanced', language }
+    if (domains !== undefined) {
+      const own = await search('appliance_help', query, { ...base, includeDomains: domains }, 'manufacturer')
+      const onDomain = own.filter(hit => hostWithin(hit.host, domains))
+      if (onDomain.length > 0 || config.applianceOpenWebFallback !== true) return onDomain
+    }
+    return search('appliance_help', query, { ...base, excludeDomains: [...OPEN_WEB_EXCLUDED_DOMAINS] }, 'open_web')
+  }
+
   return {
     async findTradespeople(input) {
       const { query, language } = tradespeopleQuery(validateTradespeopleInput(input), defaultLanguage)
@@ -275,9 +310,11 @@ export function createTavilyLookup(config: TavilyLookupSettings, deps: TavilyLoo
     },
 
     async findApplianceHelp(input) {
-      const { query, passageQuery, language } = applianceHelpQuery(validateApplianceInput(input))
+      const parts = validateApplianceInput(input)
+      const { query, passageQuery, language } = applianceHelpQuery(parts)
+      const domains = manufacturerDomainsFor(domainMap, parts.brand, parts.model)
       const found = await caches.appliance.through(`${language}|${query}`, TTL_MS.appliance, async () => {
-        const hits = await search('appliance_help', query, { searchDepth: 'advanced', language })
+        const hits = await searchAppliance(query, language, domains)
         const passages = await readPassages(hits.slice(0, PASSAGE_PAGES).map(hit => hit.url), passageQuery)
         return hits.map(hit => toApplianceHelp(hit, passages.get(hit.url))).filter(help => help.extract !== '')
       })

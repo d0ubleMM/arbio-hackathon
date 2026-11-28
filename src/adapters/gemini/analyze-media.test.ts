@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { FactSpec, MediaInput, MediaPurpose } from '@core/contracts'
 import { ANALYZE_MEDIA_INSTRUCTIONS, MAX_FINDINGS, analyzeMediaSchema, layoutMedia } from './analyze-media'
 import { UNKNOWN_OPTION, planFacts } from './facts'
+import { GeminiError } from './errors'
 import { createGeminiPerception } from './index'
 import { TEST_CONFIG, answer, fakeApi, fakeDeps, hang, httpError, photo, redacted, spec, textsOf, video } from './testkit'
 import type { FakeApiScript } from './testkit'
+import type { Transcoder } from './transcode'
 
 const SPECS: FactSpec[] = [spec('tap.drips_after_closing', 'boolean', { source: 'media' }), spec('tap.kind', 'enum', { options: ['mixer', 'two_handle'], source: 'media' })]
 
@@ -26,12 +28,18 @@ interface Options {
   purpose?: MediaPurpose
   narration?: string
   specs?: FactSpec[]
+  transcode?: Transcoder | null
 }
 
 function analyzeWith(script: FakeApiScript, options: Options = {}) {
   const api = fakeApi(script)
   const deps = fakeDeps()
-  const perception = createGeminiPerception(TEST_CONFIG, deps, { client: api, retryDelayMs: 1, timeouts: { mediaMs: 1000, uploadMs: 1000 } })
+  const perception = createGeminiPerception(TEST_CONFIG, deps, {
+    client: api,
+    retryDelayMs: 1,
+    timeouts: { mediaMs: 1000, uploadMs: 1000, transcodeMs: 1000 },
+    transcode: options.transcode ?? null,
+  })
   const result = perception.analyzeMedia({
     purpose: options.purpose ?? 'damage',
     submitted: options.submitted ?? [photo('guest-photo', { room: 'bathroom' }), video('guest-video')],
@@ -83,18 +91,28 @@ describe('analyzeMedia: what is sent', () => {
   it('uses the strong model, the media time limit and the fixed instruction block', async () => {
     const { api, result } = analyzeWith({ interactions: [answer(GOOD)] })
     await result
-    expect(api.interactions[0]).toMatchObject({ model: 'strong-model', system_instruction: ANALYZE_MEDIA_INSTRUCTIONS, store: false, generation_config: { thinking_level: 'medium' } })
+    expect(api.interactions[0]).toMatchObject({ model: 'strong-model', system_instruction: ANALYZE_MEDIA_INSTRUCTIONS, store: false, generation_config: { thinking_level: 'low' } })
     expect(ANALYZE_MEDIA_INSTRUCTIONS).toContain('[ymin, xmin, ymax, xmax] with integers normalised to 0-1000')
     expect(ANALYZE_MEDIA_INSTRUCTIONS).toContain('what cannot be determined from this media')
     expect(ANALYZE_MEDIA_INSTRUCTIONS).toContain('does not look like a fresh recording of a real room')
   })
 
-  it('sends a video without its sound track and photos as inline data', async () => {
+  it('sends a video through the Files API without its sound track, at high resolution, and photos inline', async () => {
     const { api, result } = analyzeWith({ interactions: [answer(GOOD)] })
     await result
     const parts = api.interactions[0]?.input ?? []
-    expect(parts.find((part) => part.type === 'video')).toMatchObject({ processing: { type: 'static', content_layers: ['frames'] }, data: expect.any(String) })
-    expect(api.uploads).toHaveLength(0)
+    const clip = parts.find((part) => part.type === 'video')
+    expect(clip).toMatchObject({ uri: 'https://files.example/f1', resolution: 'high', processing: { type: 'static', fps: 2, content_layers: ['frames'] } })
+    expect(clip).not.toHaveProperty('data')
+    expect(parts.filter((part) => part.type === 'image').every((part) => typeof part.data === 'string')).toBe(true)
+    expect(api.uploads).toEqual([{ bytes: 8, mimeType: 'video/mp4' }])
+    expect(api.deleted).toEqual(['files/f1'])
+  })
+
+  it('sends store false with the media request', async () => {
+    const { api, result } = analyzeWith({ interactions: [answer(GOOD)] })
+    await result
+    expect(api.interactions[0]?.store).toBe(false)
   })
 
   it('labels the items of a craftsman as such', async () => {
@@ -322,5 +340,118 @@ describe('analyzeMedia: large media', () => {
     const { api, result } = analyzeWith({ interactions: [answer({ ...GOOD, findings: [] })], files: false }, { submitted: [bigVideo()], reference: [] })
     await result
     expect(api.interactions[0]?.input.find((part) => part.type === 'video')).toHaveProperty('data')
+  })
+})
+
+describe('analyzeMedia: a video the API rejects', () => {
+  const movClip = (): MediaInput => ({ ...video('iphone-clip', { room: 'bathroom' }), mime: 'video/quicktime' })
+  const rejected = () => {
+    throw httpError(400, 'invalid_argument', 'Request contains an invalid argument.')
+  }
+  const fakeTranscoder = () => {
+    const calls: { bytes: number; mime: string }[] = []
+    const transcode: Transcoder = async (input) => {
+      calls.push({ bytes: input.bytes.byteLength, mime: input.mime })
+      return { bytes: new Uint8Array(32), mime: 'video/mp4' }
+    }
+    return { calls, transcode }
+  }
+
+  it('re-encodes the video once, sends it again and keeps the mapping to the media the guest sent', async () => {
+    const { calls, transcode } = fakeTranscoder()
+    const findings = [{ label: 'Leck', room: '', severity: 'defect', item: 1, timestamp: '00:03', box_2d: [0, 0, 500, 500] }]
+    const { api, result } = analyzeWith(
+      { interactions: [rejected, answer({ ...GOOD, findings, same_room: undefined })] },
+      { submitted: [movClip()], reference: [], transcode },
+    )
+    const analysis = await result
+    expect(calls).toEqual([{ bytes: 8, mime: 'video/mov' }])
+    expect(api.interactions).toHaveLength(2)
+    expect(api.uploads).toEqual([
+      { bytes: 8, mimeType: 'video/mov' },
+      { bytes: 32, mimeType: 'video/mp4' },
+    ])
+    expect(api.interactions[1]?.input.find((part) => part.type === 'video')).toMatchObject({ mime_type: 'video/mp4', uri: 'https://files.example/f2' })
+    expect(analysis.findings).toEqual([expect.objectContaining({ mediaId: 'iphone-clip', atSeconds: 3, box: { x: 0, y: 0, w: 0.5, h: 0.5 } })])
+    expect(api.deleted).toEqual(['files/f1', 'files/f2'])
+  })
+
+  it('also re-encodes when the Files API cannot process the upload', async () => {
+    const { calls, transcode } = fakeTranscoder()
+    const api = fakeApi({ interactions: [answer({ ...GOOD, findings: [], same_room: undefined })] })
+    const upload = api.uploadFile?.bind(api)
+    let first = true
+    api.uploadFile = async (file, options) => {
+      if (first) {
+        first = false
+        throw new GeminiError('bad_request', { code: 'file_processing_failed' })
+      }
+      if (!upload) throw new Error('no upload')
+      return upload(file, options)
+    }
+    const perception = createGeminiPerception(TEST_CONFIG, fakeDeps(), { client: api, retryDelayMs: 1, transcode })
+    const analysis = await perception.analyzeMedia({ purpose: 'damage', submitted: [movClip()], reference: [], specs: [], language: 'en' })
+    expect(analysis.verdict).toBe('significant')
+    expect(calls).toHaveLength(1)
+    expect(api.interactions).toHaveLength(1)
+  })
+
+  it('answers unclear when the re-encoded video is rejected as well, and does not try a third time', async () => {
+    const { calls, transcode } = fakeTranscoder()
+    const { api, result } = analyzeWith({ interactions: [rejected] }, { submitted: [movClip()], reference: [], transcode })
+    await expect(result).resolves.toMatchObject({ verdict: 'unclear', findings: [], openPoints: ['Die Aufnahme konnte nicht automatisch beurteilt werden.'] })
+    expect(calls).toHaveLength(1)
+    expect(api.interactions).toHaveLength(2)
+    expect(api.deleted).toEqual(['files/f1', 'files/f2'])
+  })
+
+  it('answers unclear when the video cannot be re-encoded', async () => {
+    const transcode: Transcoder = async () => {
+      throw new GeminiError('bad_request', { code: 'transcode_failed' })
+    }
+    const { api, result } = analyzeWith({ interactions: [rejected] }, { submitted: [movClip()], reference: [], transcode })
+    await expect(result).resolves.toMatchObject({ verdict: 'unclear' })
+    expect(api.interactions).toHaveLength(1)
+  })
+
+  it('does not hide a wrong model name behind a re-encode and an unclear result', async () => {
+    const { calls, transcode } = fakeTranscoder()
+    const notFound = () => {
+      throw httpError(404, 'not_found', 'models/strong-model is not found')
+    }
+    const { api, result } = analyzeWith({ interactions: [notFound] }, { submitted: [movClip()], reference: [], transcode })
+    await expect(result).rejects.toMatchObject({ kind: 'bad_request', status: 404 })
+    expect(calls).toHaveLength(0)
+    expect(api.interactions).toHaveLength(1)
+    expect(api.deleted).toEqual(['files/f1'])
+  })
+
+  it('rethrows a wrong model name that only shows up on the second attempt', async () => {
+    const { calls, transcode } = fakeTranscoder()
+    const notFound = () => {
+      throw httpError(404, 'not_found', 'models/strong-model is not found')
+    }
+    const { result } = analyzeWith({ interactions: [rejected, notFound] }, { submitted: [movClip()], reference: [], transcode })
+    await expect(result).rejects.toMatchObject({ kind: 'bad_request', status: 404 })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('does not re-encode for a request without video, or for an outage', async () => {
+    const { calls, transcode } = fakeTranscoder()
+    const photos = analyzeWith({ interactions: [rejected] }, { submitted: [photo('a')], reference: [], transcode })
+    await expect(photos.result).rejects.toMatchObject({ kind: 'bad_request' })
+
+    const outage = analyzeWith(
+      {
+        interactions: [
+          () => {
+            throw httpError(503)
+          },
+        ],
+      },
+      { submitted: [movClip()], reference: [], transcode },
+    )
+    await expect(outage.result).rejects.toMatchObject({ kind: 'server' })
+    expect(calls).toHaveLength(0)
   })
 })

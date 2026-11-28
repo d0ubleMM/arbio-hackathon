@@ -1,6 +1,6 @@
 import type { AdapterDeps, GradiumConfig, TextToSpeech } from '@core/contracts'
 import { SampleAligner, concatBytes, encodeWav, fromBase64, parseWav } from './audio'
-import { DEFAULT_VOICES, GRADIUM_PROVIDER, TEXT_TO_SPEECH_MODEL, TEXT_TO_SPEECH_PATH, type GradiumLanguage } from './constants'
+import { DEFAULT_VOICES, GRADIUM_PROVIDER, TEXT_TO_SPEECH_MODEL, type GradiumLanguage } from './constants'
 import { GradiumError, errorFromProviderMessage, isGradiumError } from './errors'
 import { createGradiumHttp, readBytes, readJsonLines, type GradiumHttp } from './http'
 import { parseTextToSpeechMessage } from './messages'
@@ -73,7 +73,7 @@ function requestTimeout(settings: Settings, chars: number): number {
 function post(context: Context, piece: string, voice: Voice, onlyAudio: boolean): Promise<Response> {
   const { settings, http } = context
   return http.post({
-    path: TEXT_TO_SPEECH_PATH,
+    path: settings.textToSpeechPath,
     body: requestBody(piece, voice, settings.speechSampleRate, onlyAudio),
     contentType: 'application/json',
     timeoutMs: requestTimeout(settings, piece.length),

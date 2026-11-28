@@ -6,7 +6,6 @@ import { asId } from '@core/contracts'
 import type { CaseId, IdGenerator, IsoTime, MediaId, MediaStore, StoredMedia } from '@core/contracts'
 import { resolveInside } from './fs-media-store'
 import { createFsMediaStore, createMemoryMediaStore } from './index'
-import type { ClearableMediaStore } from './index'
 import { cleanupStack, fixedClock, makeTempDir, removeTempDir, scriptedIds, sequentialIds } from './test-support'
 
 type PutInput = Parameters<MediaStore['put']>[0]
@@ -52,9 +51,9 @@ function tempDir(): string {
   return dir
 }
 
-const openFs = (dir: string, ids: IdGenerator): ClearableMediaStore => createFsMediaStore({ dir, ids, clock: fixedClock(NOW) })
+const openFs = (dir: string, ids: IdGenerator): MediaStore => createFsMediaStore({ dir, ids, clock: fixedClock(NOW) })
 
-const implementations: { name: string; open(ids: IdGenerator): ClearableMediaStore }[] = [
+const implementations: { name: string; open(ids: IdGenerator): MediaStore }[] = [
   { name: 'memory', open: ids => createMemoryMediaStore({ ids, clock: fixedClock(NOW) }) },
   { name: 'file', open: ids => openFs(join(tempDir(), 'media'), ids) },
 ]
@@ -195,6 +194,82 @@ describe.each(implementations)('$name media store', ({ open }) => {
     expect((await store.put(photo())).id).toBe('m2')
   })
 
+  describe('predetermined id', () => {
+    const reference = (id: string, overrides: Partial<PutInput> = {}): PutInput =>
+      photo({ origin: 'reference', id: mediaId(id), label: 'boiler plate', ...overrides })
+
+    it('stores reference media under the given id without drawing one from the generator', async () => {
+      const ids = sequentialIds()
+      const store = open(ids)
+      const stored = await store.put(reference('ref-u12.boiler_1'))
+
+      expect(stored).toMatchObject({ id: 'ref-u12.boiler_1', origin: 'reference', sha256: SHA256_ABC })
+      expect(ids.issued()).toBe(0)
+      expect(await store.getMeta(mediaId('ref-u12.boiler_1'))).toStrictEqual(stored)
+      expect(await store.read(mediaId('ref-u12.boiler_1'))).toStrictEqual(ABC)
+      expect((await store.put(photo())).id).toBe('media_1')
+    })
+
+    it('treats an id that is explicitly undefined as no id', async () => {
+      const store = open(sequentialIds())
+      expect((await store.put(photo({ id: undefined }))).id).toBe('media_1')
+    })
+
+    it.each(['guest', 'contractor', 'live_session', 'derived'] as const)(
+      'refuses a predetermined id for origin %s and stores nothing',
+      async origin => {
+        const ids = sequentialIds()
+        const store = open(ids)
+        const error: unknown = await store.put(reference('chosen', { origin })).catch((e: unknown) => e)
+
+        expect(error).toBeInstanceOf(TypeError)
+        expect(String(error)).toContain('only accepted for origin reference')
+        expect(await store.getMeta(mediaId('chosen'))).toBeUndefined()
+        expect(ids.issued()).toBe(0)
+      },
+    )
+
+    it.each(UNUSABLE_IDS)('refuses %j as a predetermined id, without quoting it', async id => {
+      const store = open(sequentialIds())
+      const error: unknown = await store.put(reference(id)).catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(TypeError)
+      expect(String(error)).toContain('invalid id')
+      if (id.length > 1) expect(String(error)).not.toContain(id)
+      expect(await store.getMeta(mediaId(id))).toBeUndefined()
+    })
+
+    it('refuses a predetermined id that is not a string', async () => {
+      const store = open(sequentialIds())
+      const input = { ...reference('x'), id: 42 } as unknown as PutInput
+      await expect(store.put(input)).rejects.toThrow(TypeError)
+    })
+
+    it('refuses an id that is taken, by reference media or by a generated item, and keeps the original', async () => {
+      const store = open(scriptedIds(['media_7']))
+      const first = await store.put(reference('ref_1'))
+      const generated = await store.put(photo())
+
+      await expect(store.put(reference('ref_1', { bytes: new TextEncoder().encode('other') }))).rejects.toThrow(
+        'media ref_1 is already stored',
+      )
+      await expect(store.put(reference('media_7'))).rejects.toThrow('media media_7 is already stored')
+
+      expect(await store.getMeta(first.id)).toStrictEqual(first)
+      expect(await store.read(first.id)).toStrictEqual(ABC)
+      expect(await store.getMeta(generated.id)).toStrictEqual(generated)
+    })
+
+    it('can store the same predetermined id again after it was deleted or cleared', async () => {
+      const store = open(sequentialIds())
+      const first = await store.put(reference('ref_1'))
+      await store.delete(first.id)
+      expect((await store.put(reference('ref_1'))).id).toBe('ref_1')
+      await store.clear()
+      expect((await store.put(reference('ref_1'))).id).toBe('ref_1')
+    })
+  })
+
   it.each(UNUSABLE_IDS)('refuses a generated id that is not usable as a file name: %j', async id => {
     const store = open(scriptedIds([id, 'good_id']))
     await expect(store.put(photo())).rejects.toThrow(TypeError)
@@ -271,7 +346,7 @@ describe.each(implementations)('$name media store', ({ open }) => {
 
 describe('memory and file media store', () => {
   it('answer the same calls with the same results', async () => {
-    const run = async (store: ClearableMediaStore) => {
+    const run = async (store: MediaStore) => {
       const first = await store.put(photo({ caseId: asId<CaseId>('case_1'), label: 'tap' }))
       const second = await store.put(photo({ bytes: binaryContent(1000), kind: 'video', mime: 'video/mp4', durationSeconds: 3 }))
       const duplicate = await store.put(photo()).catch((error: unknown) => String(error))
@@ -357,6 +432,20 @@ describe('file media store', () => {
     expect(await restarted.getMeta(first.id)).toStrictEqual(first)
     expect(await restarted.read(first.id)).toStrictEqual(ABC)
     expect(readdirSync(dir).sort()).toEqual(['m1.bin', 'm1.json'])
+  })
+
+  it('keeps reference media under its predetermined id across a restart and refuses to seed it twice', async () => {
+    const dir = join(tempDir(), 'media')
+    const seed = (): PutInput => photo({ origin: 'reference', id: mediaId('ref_boiler'), label: 'boiler' })
+    const first = await openFs(dir, sequentialIds()).put(seed())
+
+    const restarted = openFs(dir, sequentialIds())
+    expect(await restarted.getMeta(mediaId('ref_boiler'))).toStrictEqual(first)
+    await expect(restarted.put({ ...seed(), bytes: new TextEncoder().encode('other') })).rejects.toThrow(
+      'media ref_boiler is already stored',
+    )
+    expect(await restarted.read(first.id)).toStrictEqual(ABC)
+    expect(readdirSync(dir).sort()).toEqual(['ref_boiler.bin', 'ref_boiler.json'])
   })
 
   describe('resolveInside', () => {

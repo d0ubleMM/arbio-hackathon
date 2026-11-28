@@ -153,6 +153,7 @@ describe('a dripping tap, end to end', () => {
       unitId: U1,
       buildingId: B1,
       channel: 'web',
+      source: 'guest',
       language: 'de',
       status: 'resolved',
       owner: { kind: 'agent' },
@@ -179,6 +180,8 @@ describe('a dripping tap, end to end', () => {
         { id: message('a2'), from: 'agent', text: 'Der Installateur kommt morgen zwischen 10 und 12 Uhr.', at: time(23), kind: 'status', mediaIds: [], relatesTo: { ticketId: T1 } },
         { id: message('a3'), from: 'agent', text: 'Ist der Wasserhahn jetzt dicht?', at: time(27), kind: 'check', mediaIds: [] },
       ],
+      notes: [],
+      issueKeys: [],
       media: [
         {
           mediaId: M1,

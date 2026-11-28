@@ -101,9 +101,10 @@ function inHouseGuestIds(reference: SeedReference): Set<GuestId> {
  * in-house guest and DEMO_CONTRACTOR_PHONES (JSON object, contractor id -> E.164 number) replaces contractor
  * addresses. Real numbers therefore only ever live in the environment, never in the repository.
  * Invalid input is ignored: a malformed value, an unknown contractor id or a number that is not E.164
- * leaves the affected entry as it was. The input is not modified.
+ * leaves the affected entry as it was. The input is not modified. Works on a ReferenceSnapshot as well and
+ * returns the same kind of reference it was given.
  */
-export function applyDemoPhones(reference: SeedReference, env: Record<string, string | undefined>): SeedReference {
+export function applyDemoPhones<R extends SeedReference>(reference: R, env: Record<string, string | undefined>): R {
   const { guestPhone, contractorPhones } = readDemoPhones(reference, env)
   const inHouse = inHouseGuestIds(reference)
   const copy = structuredClone(reference)

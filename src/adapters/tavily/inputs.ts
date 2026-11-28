@@ -32,8 +32,9 @@ const RULES: Record<TextField, FieldRule> = {
   trade: { maxLength: 40, maxWords: 4, alphabet: new RegExp(`^[${LETTERS}][${LETTERS} .&/-]*$`, 'u') },
   city: { maxLength: 60, maxWords: 6, alphabet: new RegExp(`^[${LETTERS}][${LETTERS} .'()/-]*$`, 'u') },
   postalCode: { maxLength: 10, maxWords: 2, alphabet: /^(?=.*\d)[A-Za-z0-9][A-Za-z0-9 -]{1,8}[A-Za-z0-9]$/ },
-  brand: { maxLength: 40, maxWords: 4, alphabet: new RegExp(`^[${LETTERS}0-9][${LETTERS}0-9 .&'+-]*$`, 'u') },
-  model: { maxLength: 60, maxWords: 8, alphabet: new RegExp(`^[${LETTERS}0-9][${LETTERS}0-9 .,_+()/#-]*$`, 'u') },
+  // "!" for type names such as "FRITZ!Box".
+  brand: { maxLength: 40, maxWords: 4, alphabet: new RegExp(`^[${LETTERS}0-9][${LETTERS}0-9 .&'+!-]*$`, 'u') },
+  model: { maxLength: 60, maxWords: 8, alphabet: new RegExp(`^[${LETTERS}0-9][${LETTERS}0-9 .,_+()/#!-]*$`, 'u') },
   symptom: { maxLength: 80, maxWords: 10, alphabet: new RegExp(`^[${LETTERS}0-9][${LETTERS}0-9 .,:;!?%°'+()/-]*$`, 'u') },
   provider: { maxLength: 60, maxWords: 5, alphabet: new RegExp(`^[${LETTERS}0-9][${LETTERS}0-9 .&'+-]*$`, 'u') },
 }

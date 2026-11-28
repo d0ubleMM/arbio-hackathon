@@ -10,8 +10,12 @@ export type GeminiErrorKind =
   /** The provider answered 5xx, also after the one retry. */
   | 'server'
   | 'rate_limited'
-  /** The provider refuses this key or project (401, 402, 403). */
+  /** The provider does not accept the key (401). */
   | 'auth'
+  /** HTTP 402: the prepaid balance of the billing account is used up; every key on it fails until credits are added. */
+  | 'billing'
+  /** HTTP 403: the key is refused for this API, typically an unrestricted standard key or a project that still needs verification. */
+  | 'forbidden'
   /** The provider rejected the request (other 4xx): wrong model name, schema too complex, bad media. */
   | 'bad_request'
   /** A provider content filter stopped the request. */
@@ -52,12 +56,23 @@ export function isGeminiError(error: unknown): error is GeminiError {
   return error instanceof GeminiError
 }
 
+/** What the operator should do. Fixed text per kind: provider messages never become part of an error. */
+const OPERATOR_HINTS: Partial<Record<GeminiErrorKind, string>> = {
+  auth: 'The API key was not accepted. Check GEMINI_API_KEY.',
+  billing: 'The prepaid balance of the Gemini billing account is used up. Add credits or enable auto-reload in Google AI Studio (usage is deducted with about 10 minutes of lag).',
+  forbidden:
+    'The API key is refused for the Gemini API. Restrict the key to the Gemini API in Google AI Studio or create a new AI Studio key, and complete the project verification if AI Studio asks for it.',
+  rate_limited: 'The rate limit of the Gemini project is reached. Wait or raise the tier.',
+}
+
 function describe(kind: GeminiErrorKind, details: GeminiErrorDetails): string {
   const parts = [
     details.status === undefined ? undefined : `status ${details.status}`,
     details.code === undefined ? undefined : `code ${details.code}`,
   ].filter((part) => part !== undefined)
-  return parts.length === 0 ? `Gemini request failed: ${kind}` : `Gemini request failed: ${kind} (${parts.join(', ')})`
+  const head = parts.length === 0 ? `Gemini request failed: ${kind}` : `Gemini request failed: ${kind} (${parts.join(', ')})`
+  const hint = OPERATOR_HINTS[kind]
+  return hint === undefined ? head : `${head}. ${hint}`
 }
 
 /** Codes with which the API reports that a content filter stopped a request (docs: API errors, generation blocked codes). */
@@ -99,7 +114,9 @@ function kindForStatus(status: number, code: string | undefined): GeminiErrorKin
   if (status >= 500) return 'server'
   if (status < 300) return 'invalid_response'
   if (code !== undefined && BLOCKED_CODES.has(code)) return 'blocked'
-  if (status === 401 || status === 402 || status === 403) return 'auth'
+  if (status === 401) return 'auth'
+  if (status === 402) return 'billing'
+  if (status === 403) return 'forbidden'
   if (status === 408) return 'timeout'
   if (status === 429) return 'rate_limited'
   return 'bad_request'

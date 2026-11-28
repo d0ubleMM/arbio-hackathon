@@ -5,8 +5,9 @@ import { clamp, round } from './text'
 
 /**
  * Classification by keyword overlap: every content word of the text that also occurs in a candidate's
- * title, examples or description counts for that candidate. A word counts less the more candidates share
- * it, and the confidence follows from the margin between the best and the second-best candidate.
+ * title, examples or description counts for that candidate, the more fields mention it the more. A word
+ * shared by several candidates is split between them by that strength. The confidence follows from the
+ * margin between the best and the second-best candidate.
  */
 
 const TITLE_WEIGHT = 1.2
@@ -14,7 +15,9 @@ const EXAMPLE_WEIGHT = 1
 const DESCRIPTION_WEIGHT = 0.6
 const UNKNOWN_WORD_WEIGHT = 0.6
 /** A score of this size or more counts as solid evidence. */
-const FULL_EVIDENCE = 1.5
+const FULL_EVIDENCE = 2
+/** Caps how much one word can count for one candidate, however often its playbook repeats it. */
+const MAX_STRENGTH = 3
 
 interface CandidateField {
   weight: number
@@ -34,12 +37,13 @@ function candidateFields(candidate: ClassifierCandidate): CandidateField[] {
   ]
 }
 
-function fieldWeightFor(fields: CandidateField[], key: string): number {
-  let best = 0
+/** Summed weights of the fields that mention the key: a word in the title and in three examples is the topic. */
+function fieldStrengthFor(fields: CandidateField[], key: string): number {
+  let strength = 0
   for (const field of fields) {
-    if (field.weight > best && field.keys.some(candidateKey => sameKey(candidateKey, key))) best = field.weight
+    if (field.keys.some(candidateKey => sameKey(candidateKey, key))) strength += field.weight
   }
-  return best
+  return Math.min(MAX_STRENGTH, strength)
 }
 
 function keyWeight(key: string, kind: MentionKind): number {
@@ -59,12 +63,13 @@ function scoreCandidates(text: string, language: string | undefined, candidates:
   for (const { key, kind } of keysOf(analyze(text, language))) {
     const weight = keyWeight(key, kind)
     if (weight === 0) continue
-    const matches = fields.map(candidate => fieldWeightFor(candidate, key))
-    const shared = matches.filter(match => match > 0).length
-    if (shared === 0) continue
+    const matches = fields.map(candidate => fieldStrengthFor(candidate, key))
+    const total = matches.reduce((sum, match) => sum + match, 0)
+    if (total === 0) continue
+    // A word shared by several candidates is split between them by how strongly each one is about it.
     matches.forEach((match, index) => {
       if (match === 0) return
-      scored[index].score += (weight * match) / shared
+      scored[index].score += (weight * match * match) / total
       if (weight >= UNKNOWN_WORD_WEIGHT) scored[index].specific = true
     })
   }

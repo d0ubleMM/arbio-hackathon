@@ -164,7 +164,8 @@ export function mp4IndexAtEnd(bytes: Uint8Array): boolean {
   let offset = 0
   let sawMediaData = false
   for (let box = 0; box < 64 && offset + 8 <= bytes.byteLength; box += 1) {
-    const type = boxType(bytes, offset)
+    // A box is a 4-byte big-endian size followed by a 4-byte type.
+    const type = boxType(bytes, offset + 4)
     if (box === 0 && !MP4_FIRST_BOXES.has(type)) return false
     if (type === 'moov') return sawMediaData
     if (type === 'mdat') sawMediaData = true

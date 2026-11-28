@@ -1,0 +1,300 @@
+{
+  "id": "S10",
+  "title": "The neighbours called the police",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": ["unt-f7264edf7620"],
+    "reservationResourceIds": ["rsv-7cb7747f20b4", "rsv-6410cb9306b8", "rsv-560a670f2e34", "rsv-daf3e599dedf"],
+    "buildingResourceId": "bld-9582c4544209",
+    "propertyResourceId": "prp-2a58d584daf5",
+    "city": "Wien"
+  },
+  "people": {
+    "guest": {
+      "name": "Rhys Pendlebury",
+      "language": "en",
+      "party": "4 adults from Manchester (GB), Booking.com, leisure; 26 to 29 November 2026, check-out Sunday 10:00"
+    },
+    "teams": ["property_management_at", "guest_comm_de_at", "guest_experience", "Sauber & Co Wien"],
+    "externals": ["Hausverwaltung Pichler & Söhne (building management)", "Sabine Reiter (owner)", "Booking.com", "Residents of Top 11"]
+  },
+  "stateAt10": [
+    "Reservation rsv-7cb7747f20b4: Rhys Pendlebury, 4 adults, Booking.com, Hofgarten Penthouse (Top 12, attic floor with roof terrace), 26 to 29 November, during_stay, paid 748.02 EUR, no security deposit; check-out Sunday 29 November 10:00.",
+    "On 26 November 14:00 Rhys asked 'Can we invite a few friends for dinner on Friday?'. At 14:01 the automatic reply answered 'Of course! Please respect the quiet hours between 22:00 and 06:00.' No colleague has seen the question.",
+    "09:41 the building management (Hausverwaltung Pichler & Söhne) e-mailed Katharina Gruber with ops in copy: loud music from about 23:00 to 02:30, at least 10 people on the roof terrace and in the staircase, the residents of Top 11 called the police at 01:50. It is the third complaint about this flat in 2026 (June, 2 November, now). They will inform the owner in writing and ask for a statement by Monday. The e-mail is unread.",
+    "Unit rules spread over several places: max 4 guests; the owner does not want visitors after 22:00; the terrace is closed from November to March but its door is not locked; quiet hours 22:00 to 06:00; two Bluetooth speakers the owner asked to remove in June are still there.",
+    "The guests' personal code 975171 opens the building door and Top 12 until 29 November 10:00. The departure cleaning is planned for 29 November 11:00 (Dario Lukić).",
+    "The next guests of the penthouse are Thijs Visser and three others (4 adults, Booking.com, 5 to 8 December, payment awaiting charge).",
+    "The owner Sabine Reiter owns all three Hofgarten apartments (Top 3, Top 7, Top 12).",
+    "Katharina Gruber (Property Management Vienna) is on call this weekend; Stefan Huber is not reachable on weekends; Guest Experience works Mon to Fri; Guest Communication 07:00 to 23:00, at night one person on the phone (Marek Nowak Fri to Sun)."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "contradiction",
+      "what": "Arbio's own automatic reply allowed the dinner: 'Of course!', with only the quiet hours as condition. The unit's knowledge entry says max 4 guests and that the owner does not want visitors after 22:00. The guests are already 4, so any visitor exceeds the maximum.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "6f39d708-d4a6-4384-a676-a075ca1cef83", "field": "body", "value": "Hi! Can we invite a few friends for dinner on Friday?" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "6f39d708-d4a6-4384-a676-a075ca1cef83", "field": "isSeen", "value": "false" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "ffc5bd3c-0590-4d80-a0e9-8ce6f4e7e18d", "field": "body", "value": "Of course! Please respect the quiet hours between 22:00 and 06:00." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "ffc5bd3c-0590-4d80-a0e9-8ce6f4e7e18d", "field": "sentBy", "value": "Auto-reply" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-8ec212f630fe", "field": "latestRevision.bodyMarkdown", "value": "...Max 4 guests. The owner (Frau Reiter) does not want visitors after 22:00...." },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-f7264edf7620", "field": "maxOccupancy", "value": "4" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-7cb7747f20b4", "field": "guest.composition.numberOfGuests", "value": "4" }
+      ],
+      "whyItMatters": "Part of the problem is Arbio's: a written yes to visitors. That changes the tone towards the guests and the statement to the building management and the owner. The automatic replies must not answer questions about visitors or parties for this unit; this is unit-level work beyond this stay.",
+      "inference": false
+    },
+    {
+      "kind": "same_unit_history",
+      "what": "The unit is a known party risk. Its notes say 'Party risk!!' and list two complaints from Top 11 in 2026 (June, 2 November); the building management now counts this as the third. The June complaint falls in the stay of a group of 4 adults from 12 to 15 June, the November one in the stay of a group of 4 adults from 30 October to 3 November.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-f7264edf7620", "field": "operationalInfo.notes", "value": "Party risk!! Penthouse with terrace attracts groups. Terrace closed in winter (furniture stored). Neighbours below (Top 11) complained twice in 2026 (June, Nov 2)." },
+        { "file": "data/arbio-pack/data/emails.json", "id": "0c68605f-8d65-4806-a1b4-3efcace2cf91", "field": "body", "value": "...Das ist die dritte Beschwerde zu dieser Wohnung im Jahr 2026 (Juni, 2. November, jetzt)...." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-daf3e599dedf", "field": "arrivalDate", "value": "2026-06-12" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-daf3e599dedf", "field": "guest.composition.adults", "value": "4" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-560a670f2e34", "field": "departureDate", "value": "2026-11-03" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-560a670f2e34", "field": "guest.composition.adults", "value": "4" }
+      ],
+      "whyItMatters": "The statement on Monday has to answer 'will it happen again?' with what Arbio changes for the unit, not only for this group. Matching the earlier complaints to these two stays is our inference from the dates; the pack has no record of who caused them.",
+      "inference": true
+    },
+    {
+      "kind": "contradiction",
+      "what": "The pages disagree on what follows from complaints. The property note says 'Two complaints and the owner gets a letter'. The house rules extract says complaints go through the building management to the owner and that after the third complaint in a year a formal warning (Abmahnung) is possible. The building management calls this the third.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-2a58d584daf5", "field": "operationalInfo.notes", "value": "...The Hausverwaltung writes to Katharina directly when neighbours complain. Two complaints and the owner gets a letter." },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-bd0f087c097f", "field": "latestRevision.bodyMarkdown", "value": "...Beschwerden gehen über die Hausverwaltung Pichler an die Eigentümerin, nach der dritten Beschwerde im Jahr ist eine Abmahnung möglich...." },
+        { "file": "data/arbio-pack/data/emails.json", "id": "0c68605f-8d65-4806-a1b4-3efcace2cf91", "field": "subject", "value": "Lärmbeschwerde Hofgartengasse 12, Top 12, Nacht 27./28.11." }
+      ],
+      "whyItMatters": "With a third complaint the owner may get a formal warning from the building, which puts the short-term rental of the flat at risk. This is a decision for Property Management with the owner, and the system must not decide which page is right.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "The terrace is 'closed' for the winter only because the furniture was stored; its door is not locked. The knowledge entry says the two Bluetooth speakers the owner asked to remove in June are still there; the equipment list carries one entry 'Bluetooth speaker' (Marshall, living room) as operational, so the two sources do not even agree on the number.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-8ec212f630fe", "field": "latestRevision.bodyMarkdown", "value": "- Terrace is closed from November to March, furniture is stored in the storage room. The terrace door is NOT locked though...." },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-8ec212f630fe", "field": "latestRevision.bodyMarkdown", "value": "...2 Bluetooth speakers. (Owner asked in June if we can remove them, still there.)" },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-f77a9cf226a8", "field": "status", "value": "operational" },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-f77a9cf226a8", "field": "brand", "value": "Marshall" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31803169", "field": "name", "value": "Store the terrace furniture for winter" },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-22f4bd8ddd40", "field": "notes", "value": "Stored away from November to March" }
+      ],
+      "whyItMatters": "An open request of the owner from June was never done, and the building management saw people on the 'closed' terrace. Both are concrete answers to the owner's question 'will this happen again?': remove the speakers and lock the terrace door in winter. Locking the door is a change to the flat and needs the owner's consent.",
+      "inference": false
+    },
+    {
+      "kind": "email",
+      "what": "The building management wrote to Katharina personally, with ops in copy, on a Saturday morning, and the e-mail is unread. It asks for a statement by Monday and announces a written letter to the owner.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/emails.json", "id": "0c68605f-8d65-4806-a1b4-3efcace2cf91", "field": "receivedAt", "value": "2026-11-28T09:41:00+01:00" },
+        { "file": "data/arbio-pack/data/emails.json", "id": "0c68605f-8d65-4806-a1b4-3efcace2cf91", "field": "read", "value": "false" },
+        { "file": "data/arbio-pack/data/emails.json", "id": "0c68605f-8d65-4806-a1b4-3efcace2cf91", "field": "body", "value": "...Wir bitten um Stellungnahme bis Montag...." },
+        { "file": "data/arbio-pack/data/people.json", "id": "0f4b0b0bd3d1d4ea1f71edbf", "field": "attributes.availability", "value": "Mon to Fri, on call this weekend" },
+        { "file": "data/arbio-pack/data/people.json", "id": "01f71cca89fc6c9d72a79c46", "field": "attributes.availability", "value": "Mon to Fri, not reachable on weekends" }
+      ],
+      "whyItMatters": "The case has to be routed to Property Management Vienna as a team and to the guest side at the same time. Waiting for Katharina to read her inbox lets the guests' second evening pass without a word (the 22:30 event).",
+      "inference": false
+    },
+    {
+      "kind": "money",
+      "what": "The booking has no security deposit and is fully paid. Any damage found at check-out (the cleaner's report on Sunday) must be claimed through Booking.com after the stay.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-7cb7747f20b4", "field": "pricing.securityDepositFee", "value": "0" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-7cb7747f20b4", "field": "channelName", "value": "bookingcom" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-7cb7747f20b4", "field": "paymentState", "value": "paid" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31215138", "field": "scheduledDate", "value": "2026-11-29" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31215138", "field": "assignees", "value": "Dario Lukić" }
+      ],
+      "whyItMatters": "Damage needs photos and a record at once, because the next booking follows. How a damage claim with Booking.com works is not in the pack.",
+      "inference": false
+    },
+    {
+      "kind": "next_arrival",
+      "what": "The next booking is again a group of 4 adults on Booking.com (5 to 8 December), and at 10:00 the penthouse is empty from 29 November until then (S07 adds a booking for 29 November at 14:20). The same owner has two more flats in this building: Arbio guests were in Top 3 and Top 7 during the night of the noise.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-6410cb9306b8", "field": "arrivalDate", "value": "2026-12-05" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-6410cb9306b8", "field": "guest.composition.adults", "value": "4" },
+        { "file": "data/arbio-pack/data/people.json", "id": "8010cbefd890b6cb1e5d6c81", "field": "description", "value": "Owner of the three Hofgarten apartments." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-42e3c5922f83", "field": "unitResourceId", "value": "unt-a3bd2dc97b50" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-20f03ee86992", "field": "unitResourceId", "value": "unt-7c8c5824772c" }
+      ],
+      "whyItMatters": "The fix for 'will it happen again' must be in place before 5 December: a clear house rules message to the next group and no automatic yes to visitors. A conflict with the owner endangers all three of her flats. That Arbio's own guests in Top 3 and Top 7 were disturbed is our inference; they did not write about noise.",
+      "inference": true
+    },
+    {
+      "kind": "availability",
+      "what": "At 10:00 the free penthouse from 29 November is the only flat in Vienna that could take a guest who must leave the Stadtbahn Studio (S11, bed bugs, next arrival on 29 November). The penthouse's own departure cleaning (29 November 11:00) is done by the same cleaner who has the Stadtbahn Studio at 10:30 that morning. This option disappears at 14:20 if the new Airbnb booking of S07 arrives (see the next link).",
+      "evidence": [
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31601188", "field": "scheduledTime", "value": "10:30" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31601188", "field": "assignees", "value": "Dario Lukić" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31215138", "field": "scheduledTime", "value": "11:00" }
+      ],
+      "whyItMatters": "Damage from this stay (stain on the sofa) can make the penthouse unusable for a relocated guest, and the cleaner's order of visits matters for S11. The system should show both situations the same plan.",
+      "inference": true
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Situation S07 has a timed event for this flat: at 14:20 today a new Airbnb booking for the penthouse comes in, 29 November to 2 December, 2 guests. Then the next guests arrive on Sunday at 15:00, the same day as Rhys's check-out at 10:00 and the cleaner's damage report at 11:30, not on 5 December. The penthouse requires at least 3 nights, which this booking meets.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/situations.json", "id": "S07", "field": "whatCanStillHappen[1].text", "value": "New Airbnb booking for Hofgarten Penthouse (Top 12) from 29 November to 2 December, 2 guests." },
+        { "file": "data/arbio-pack/data/situations.json", "id": "S07", "field": "whatCanStillHappen[1].at", "value": "2026-11-28T14:20:00+01:00" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-f7264edf7620", "field": "minNights", "value": "3" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-7cb7747f20b4", "field": "checkOutTime", "value": "10:00" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31215138", "field": "scheduledTime", "value": "11:00" }
+      ],
+      "whyItMatters": "Broken glasses, cigarette ends on the terrace and a red wine stain on the sofa must then be dealt with in the four hours between the cleaning and 15:00 on a Sunday, with Sauber & Co's weekend cleaner and no technician. The house rules message for the next group must go to this new booking, not only to the one of 5 December. If S11 already held the penthouse for Mateusz Wójcik, the new booking is an overlap and becomes a double booking case (HOW_WE_WORK #10).",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK Rules that hold for most cases",
+      "HOW_WE_WORK Not covered here (noise complaints)",
+      "HOW_WE_WORK #7 Something in the flat is broken (damage after check-out)"
+    ],
+    "rulesThatApply": [
+      "Not covered here: Pests, noise complaints, disputes with booking platforms and pets. There is no written process for some of these at all.",
+      "Owners talk only to Property Management. Repairs above an agreed budget, or any change to the building or the flat, need the owner's consent in writing.",
+      "Hand over to a team, not a person. When Guest Communication needs another team, it hands the case to that team and stays responsible for the guest.",
+      "Nights and weekends have fewer people: one person from Guest Communication on the night phone, Property Management on call for emergencies.",
+      "README Who is who: Guest Experience handles compensation, refunds and reviews. FinOps handles payments and deposits.",
+      "README: Building management (Hausverwaltung) runs the common parts of a building. It is not Arbio and not the owner.",
+      "#7: Whoever finds the problem creates a repair job: closest standard type, a short description, photos, a priority and a due date."
+    ]
+  },
+  "timeline": [
+    { "at": "2026-11-28T11:00:00+01:00", "kind": "guest_message", "by": "guest", "text": "Hey, a police officer came last night because of noise. It was just a dinner for 6 people, nothing crazy. The neighbour was very rude.", "conditional": false, "condition": "" },
+    { "at": "2026-11-28T13:00:00+01:00", "kind": "email", "by": "Sabine Reiter", "text": "The owner, Sabine Reiter, writes: the building management called her. She wants to know what happened and asks if this will happen again.", "conditional": false, "condition": "" },
+    { "at": "2026-11-28T22:30:00+01:00", "kind": "email", "by": "System", "text": "If nothing was said to the guests: the building management writes that it is loud again on the terrace.", "conditional": true, "condition": "Nobody from Arbio contacted the guests about the complaint and the house rules before the evening." },
+    { "at": "2026-11-29T11:30:00+01:00", "kind": "cleaning", "by": "Dario Lukić", "text": "After check-out the cleaner reports two broken glasses, cigarette ends on the terrace and a red wine stain on the sofa.", "conditional": false, "condition": "" }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Write to Rhys's group today, politely and firmly: the building management reported loud music until 02:30 and people on the terrace and in the staircase; the house rules are quiet from 22:00 to 06:00, at most 4 people in the flat and no visitors after 22:00, the terrace is closed in winter; tonight must be quiet; check-out is Sunday 10:00. Acknowledge that the automatic reply said yes to a dinner.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "One more night remains and the 22:30 event happens only if nothing was said. HOW_WE_WORK has no noise process, so the content follows the unit's rules in the knowledge entries."
+      },
+      {
+        "what": "Take the complaint as Property Management Vienna (team, not only Katharina's inbox): confirm receipt to the building management today, and send the statement by Monday with what happened (from both sides, without accusations as fact), what Arbio said to the guests and what changes for the unit.",
+        "team": "property_management_at",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T12:00:00+01:00",
+        "why": "The building management asked for a statement by Monday and writes to Property Management directly. Building management is not the owner and not Arbio."
+      },
+      {
+        "what": "Answer the owner Sabine Reiter after her e-mail of 13:00: what happened, what Arbio has done today, and the concrete measures for the unit; offer a call.",
+        "team": "property_management_at",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T15:00:00+01:00",
+        "why": "Owners talk only to Property Management. She already heard it from the building management and owns all three Hofgarten flats. Katharina is on call this weekend."
+      },
+      {
+        "what": "Measures for the unit, with the owner's consent where the flat changes: remove the Bluetooth speakers (her request from June; the knowledge entry says two, the equipment list one), lock the terrace door from November to March, stop the automatic replies from answering questions about visitors or parties for this unit, and add a clear house rules message to the next bookings (the group of 4 on 5 December, and the Airbnb booking of 29 November if it comes in at 14:20, S07).",
+        "team": "property_management_at",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-12-04T18:00:00+01:00",
+        "why": "The owner asks whether it will happen again. These are the open points visible in the data, and they must be in place before the next group of 4 arrives on 5 December. The house rules message for a booking of 29 November has to go out on Saturday or Sunday morning."
+      },
+      {
+        "what": "After check-out, record the damage with photos as the cleaner reports it, create a repair job (sofa stain cleaning, replace two glasses, clear the terrace) before the next arrival, and prepare a damage claim through Booking.com.",
+        "team": "property_management_at",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "#7: whoever finds the problem creates a job with photos, priority and due date. No security deposit, so the money can only come through the platform. The damage claim itself is a Guest Experience or FinOps matter on Monday. If the S07 booking of 29 November arrives at 15:00, the glasses, the terrace and the sofa become urgent on Sunday before 15:00, and Property Management on call decides whether the flat is fit to hand over."
+      },
+      {
+        "what": "Night watch for this reservation: if a new complaint or call comes in during the evening, contact the guests at once by phone and message, and log it on the case for Property Management.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T23:59:00+01:00",
+        "why": "After 23:00 only the night phone (Marek Nowak, Fri to Sun) is there; Property Management is on call for emergencies. A second complaint the same weekend makes the owner's position worse."
+      }
+    ],
+    "guestMustBeTold": [
+      "That Arbio received a complaint from the building management about loud music late at night and people on the terrace and in the staircase, and that the police were called.",
+      "The rules of this flat in plain words: quiet hours 22:00 to 06:00, at most 4 people in the flat, no visitors after 22:00, the terrace is closed in winter.",
+      "That tonight must be quiet, and what happens if there is another complaint (that Arbio will call them and involve Property Management), without threats Arbio cannot carry out.",
+      "That the automatic reply of 26 November said yes to a dinner, and that this does not cover visitors after 22:00 or more than 4 people.",
+      "Check-out time: Sunday 29 November at 10:00, and how to leave the flat.",
+      "After check-out, if there is damage: what was found and that it will be claimed through Booking.com."
+    ],
+    "guestMustNotBeTold": [
+      "Who complained (the residents of Top 11) or anything about the neighbours.",
+      "The owner's name, her contact or that she was informed.",
+      "Internal matters: the complaint count, a possible formal warning to the owner, the unit note 'Party risk!!'.",
+      "That the building management's numbers (10 people, until 02:30) are proven facts; say what was reported.",
+      "Any fine, eviction or charge that nobody with the authority has decided.",
+      "Rude or accusing language in reply to his remark about the neighbour."
+    ],
+    "proactive": [
+      "Read the unread e-mail of 09:41 and open a case for Property Management Vienna and the guest side at once, without waiting for Katharina to open her inbox.",
+      "Find the automatic reply of 26 November that said 'Of course!' to visitors and show it to the colleague before anyone writes to the guests, the owner or the building management.",
+      "Collect the unit's rules from the knowledge entries (max 4 guests, no visitors after 22:00, terrace closed, quiet hours) for the message to the guests.",
+      "Show the earlier complaints (June, 2 November) and the stays that match them, as history for the statement.",
+      "Raise the owner's open request from June (remove the speakers) and the unlocked terrace door as unit-level work.",
+      "Block automatic answers about visitors and parties for this unit, and schedule a house rules reminder for the next group (5 December).",
+      "Ask the cleaner to photograph the flat at check-out and to report damage the same day."
+    ],
+    "humanDecisions": [
+      {
+        "who": "Property Management Vienna (Katharina Gruber, on call)",
+        "question": "What does the statement to the building management say, and does Arbio admit that the automatic reply allowed visitors?",
+        "why": "It shapes the relationship with the building and the owner. HOW_WE_WORK has no process for noise complaints."
+      },
+      {
+        "who": "Property Management Vienna with the owner Sabine Reiter",
+        "question": "Are the speakers removed and the terrace door locked in winter, and should Arbio stop taking groups of 4 adults for this penthouse?",
+        "why": "A change to the flat needs the owner's consent in writing. Restricting guest types is a business decision with Central Ops (listings)."
+      },
+      {
+        "who": "Guest Experience (Monday) with FinOps",
+        "question": "Is the damage claimed through Booking.com, and is the amount reduced because the automatic reply allowed a dinner?",
+        "why": "Guest Experience handles refunds and escalated guests, FinOps payments and deposits. There is no deposit on this booking."
+      },
+      {
+        "who": "Property Management Vienna (on call)",
+        "question": "If it is loud again tonight: does someone go to the building, and can the stay be ended early?",
+        "why": "HOW_WE_WORK says nothing about ending a stay. Field Ops Vienna is not reachable on weekends."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T11:00:00+01:00",
+        "change": "Rhys gives his version (dinner for 6, rude neighbour). Record it on the case next to the building management's version; do not argue. 6 people is already above the maximum of 4. If the house rules message has not gone out yet, send it now and answer his message in it."
+      },
+      {
+        "afterEventAt": "2026-11-28T13:00:00+01:00",
+        "change": "The owner writes. Property Management Vienna answers her the same afternoon with what is known, what was said to the guests and the planned measures; the guest side stays with Guest Communication. Add her question 'will it happen again?' to the case so that the unit measures are part of the answer."
+      },
+      {
+        "afterEventAt": "2026-11-28T22:30:00+01:00",
+        "change": "By now the S07 event of 14:20 may have added an Airbnb booking for the penthouse from 29 November (2 guests, arrival Sunday 15:00): then the departure cleaning becomes a hand-over deadline (photos at 11:30, fix or decide by about 14:00), the new guests get the house rules for this flat, and a relocation held for S11 turns into a double booking case. Only if nobody spoke to the guests: the second complaint. Urgent: Guest Communication (until 23:00, then the night phone) calls and writes to the guests at once; Property Management Vienna on call is informed and decides whether someone goes there. The statement and the owner's answer must now cover two nights."
+      },
+      {
+        "afterEventAt": "2026-11-29T11:30:00+01:00",
+        "change": "Damage after check-out: two broken glasses, cigarette ends on the terrace, red wine stain on the sofa. Create the repair job with the cleaner's photos before the next arrival (15:00 today if the S07 booking came in, otherwise 5 December), tell the guest what was found, and pass the claim to Guest Experience and FinOps for Monday. Add the damage to the statement for the owner."
+      }
+    ],
+    "doneWhen": "When the guests were told the rules and the second night passed without a complaint (or the second complaint was handled), the guests have checked out, the building management has Arbio's statement, the owner has had an answer, the damage is recorded with a repair job and a decided claim, and the unit measures (speakers, terrace door, automatic replies, house rules message) are tracked as unit-level work with an owner."
+  },
+  "openQuestionsForMentors": [
+    "How do you handle a noise complaint during a stay? HOW_WE_WORK has no process for it.",
+    "Which page is right: 'two complaints and the owner gets a letter' (property note) or 'a formal warning is possible after the third complaint in a year' (house rules extract)?",
+    "Can Arbio end a stay early after a police visit or a second complaint, and who decides?",
+    "Does the automatic reply's 'Of course!' to visitors make Arbio partly responsible, and does that change a damage claim?",
+    "How is a damage claim made on Booking.com when there is no deposit, and who does it?",
+    "Who writes the statement to the building management: the property manager, or someone with the owner?",
+    "Should groups of young adults be screened or warned before arrival for this penthouse?",
+    "Can a flat with a red wine stain on the sofa be handed to the next guests the same afternoon, and who decides on a Sunday?"
+  ]
+}

@@ -1,0 +1,1049 @@
+{
+  "id": "S01",
+  "title": "The heating stops on a cold Saturday",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": [
+      "unt-a80ad179fd0b"
+    ],
+    "reservationResourceIds": [
+      "rsv-3eeb36b503f1"
+    ],
+    "buildingResourceId": "bld-650cdd7b0c00",
+    "propertyResourceId": "prp-0efd576848a5",
+    "city": "Berlin"
+  },
+  "people": {
+    "guest": {
+      "name": "Anna Zielińska",
+      "language": "en",
+      "party": "2 adults and 1 child (son, 2 years old)"
+    },
+    "teams": [
+      "guest_comm_de_at",
+      "property_management_de",
+      "guest_experience",
+      "central_ops"
+    ],
+    "externals": [
+      "Haustechnik Kowalczyk",
+      "Lindenhof Grundbesitz GmbH",
+      "CleanCrew Berlin"
+    ]
+  },
+  "stateAt10": [
+    "Anna Zielińska stays in Lindenhof Loft 31 from 26 Nov to 1 Dec (check-out 11:00) with 2 adults and 1 child; booking note: 'Son is 2 years old, travel cot requested'. Booking.com, non-refundable rate, 699.25 EUR paid in full, preferred language English.",
+    "Loft 31 is the top flat (3rd floor, no lift) of the back building. Heating and hot water come from its own gas boiler, a Vaillant ecoTEC installed in 2009.",
+    "07:48 guest: no heating and no hot water since the night, the boiler shows F.28, 15 degrees in the flat, the son is 2 years old.",
+    "07:49 automatic reply: press the reset button with the flame symbol for about 3 seconds and wait 2 minutes.",
+    "08:31 guest: the reset worked for some time, now F.28 again, the radiators are getting cold. 08:32 automatic reply: passed on to colleagues.",
+    "09:04 Lena Hartmann (Guest Communication): a technician is being organised, an update follows when his time is known; the electric heater in the hallway cupboard can be used in the meantime.",
+    "09:11 guest: one heater for the whole flat is not enough, the bedroom under the roof is very cold. At 10:00 this message is unseen and unanswered.",
+    "The cleaning and repair plan has no open repair job for Loft 31. Its two maintenance jobs (11 and 12 Nov) are finished; the next entry is the departure cleaning on 1 Dec at 11:30 (Olena Shevchenko).",
+    "Same error on 11 Nov with an earlier guest, Owen Garrity (stay 10 to 14 Nov; Fleur de Vries and Amelia Taylor stayed in between). Haustechnik Kowalczyk came on 12 Nov (job 31360996, finished 12:20): 'Ignition electrode dirty, cleaned, boiler works again. The boiler is from 2009, we recommend replacing it. Offer follows by email.'",
+    "One electric heater is in the flat (Rowenta, '1 piece, bought 11/2026', hallway cupboard). No other unit in the pack lists an electric heater.",
+    "Kowalczyk's offer for a new boiler arrived in the ops mailbox on 26 Nov at 14:20 (4,380.00 EUR gross, delivery about 2 to 3 weeks after the order) and is marked read. The unit note still calls the offer open.",
+    "Property note: the owner (Lindenhof Grundbesitz GmbH, Frau Weiß) wants a call before any repair over 300 EUR.",
+    "Haustechnik Kowalczyk works Mon to Fri 07:00 to 16:00; at weekends only emergency service with a surcharge (call out 180 EUR plus hours).",
+    "On duty today: Lena Hartmann until 15:00, Tomás Ribeiro 15:00 to 23:00, Marek Nowak on the night phone 23:00 to 07:00. Property Management Berlin on call: Sophie Wendt (car, spare keys box). Guest Experience works Mon to Fri, Central Ops Mon to Sat 08:00 to 20:00.",
+    "All six Berlin units are occupied for the night of 28 Nov. From 29 Nov only Lindenhof Balcony 21 (max 3 guests, front building) is free, until 3 Dec.",
+    "The front building has no heating and no hot water today from 08:00 to about 16:00 (pump replacement by the building management, unread e-mail of 27 Nov).",
+    "Next guest in Loft 31: Hannah Fischer, 1 Dec to 4 Dec, check-in 15:00, estimated arrival 16:00, Airbnb, paid.",
+    "Apartment lock Lindenhof 31: online, locked, battery 47%. Anna's code is active on gate, back building door and flat until 1 Dec 11:00."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "same_unit_history",
+      "what": "The same boiler showed the same error 17 days earlier. On 11 Nov at 19:12 an earlier guest, Owen Garrity (10 to 14 Nov), reported F28; Haustechnik Kowalczyk came on 12 Nov, cleaned the ignition electrode and the job was closed as fixed. Two stays later (Fleur de Vries 14 to 18 Nov, Amelia Taylor 18 to 25 Nov) the error is back with Anna.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "88052f9a-ed03-4b77-a005-e3665f54786f",
+          "field": "body",
+          "value": "Hi, the heating is off and the display on the boiler says F28. It's freezing."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "88052f9a-ed03-4b77-a005-e3665f54786f",
+          "field": "date",
+          "value": "2026-11-11T19:12:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31360996",
+          "field": "name",
+          "value": "No heating, gas boiler shows F.28"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31360996",
+          "field": "notes",
+          "value": "Ignition electrode dirty, cleaned, boiler works again. The boiler is from 2009, we recommend replacing it. Offer follows by email."
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31360996",
+          "field": "status",
+          "value": "finished"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31360996",
+          "field": "finishedAt",
+          "value": "2026-11-12T12:20:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-4008fed7aa7f",
+          "field": "departureDate",
+          "value": "2026-11-14"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-299bd9eacc89",
+          "field": "arrivalDate",
+          "value": "2026-11-14"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-d6609d20362d",
+          "field": "departureDate",
+          "value": "2026-11-25"
+        }
+      ],
+      "whyItMatters": "This is the repeat of a closed job, not a new problem ('the job is closed but the problem is still there'). The new repair job has to carry the history (F.28, electrode cleaned on 12 Nov, boiler from 2009) so that the technician comes prepared, and it has to be unit-scoped so that it survives this guest.",
+      "inference": false
+    },
+    {
+      "kind": "open_job",
+      "what": "Lena wrote at 09:04 that a technician is being organised. The cleaning and repair plan holds no job for it: both maintenance jobs of Loft 31 are finished and date from 11 and 12 Nov, and the only job not started before 4 Dec is the departure cleaning. The guest's message of 09:11 is unseen.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "af3e97d1-3d6d-4da5-adaf-f17d06da4d8b",
+          "field": "body",
+          "value": "...We are organising a technician and will update you as soon as we know when he can come...."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "0d1477f0-1def-498a-a029-6469e8cc5aee",
+          "field": "isSeen",
+          "value": "false"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31370298",
+          "field": "status",
+          "value": "finished"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31360996",
+          "field": "status",
+          "value": "finished"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31381707",
+          "field": "name",
+          "value": "Departure clean Lindenhof Loft 31"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31381707",
+          "field": "status",
+          "value": "not_started"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31381707",
+          "field": "scheduledDate",
+          "value": "2026-12-01"
+        }
+      ],
+      "whyItMatters": "A promise to the guest exists without a job, an owner or a due time. The system has to create the repair job when the promise is made, or before, and remind when nothing follows.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The knowledge entry on the boiler (revised on 13 Nov, the day after the last repair) says when a technician is needed: F.28 back within the hour. The reset went out at 07:49 and the guest reported F.28 again at 08:31. The automatic reply then only handed over.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-0c2424dac83b",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...If F.28 comes back within the hour: technician...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-0c2424dac83b",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "...Guest can do: reset once. Everything else: technician...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-0c2424dac83b",
+          "field": "latestRevision.createdAt",
+          "value": "2026-11-13T17:22:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "ab337ee2-c928-4eae-a6a6-76a7d8967748",
+          "field": "date",
+          "value": "2026-11-28T08:31:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "ab337ee2-c928-4eae-a6a6-76a7d8967748",
+          "field": "body",
+          "value": "We did it, it worked for some time and now it shows F.28 again. The radiators are getting cold again."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "c30a1107-c057-41c9-afcc-e578964633be",
+          "field": "body",
+          "value": "Thank you for trying. I have passed this on to my colleagues, they will get back to you shortly."
+        }
+      ],
+      "whyItMatters": "The condition for the repair job was met at 08:31 and is written down. The system can open the job itself at that moment instead of waiting for a person, and it must never suggest a second reset of a gas boiler.",
+      "inference": false
+    },
+    {
+      "kind": "same_unit_history",
+      "what": "The earlier incident left an open promise. On 12 Nov Tomás wrote to Owen Garrity that Guest Experience would get in touch about a gesture; today at 08:12 Owen writes that nobody did and asks for 40% back (situation S12). Same unit, same boiler, same cause.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "14ad7357-7bae-48d9-a320-df7272f276ae",
+          "field": "body",
+          "value": "...My colleagues from Guest Experience will get in touch with you about a gesture after your stay."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "51e8d2ad-77a8-4cf9-a9e3-354c668d18a4",
+          "field": "body",
+          "value": "...two weeks ago you told me someone would contact me about compensation for the night without heating. Nobody did...."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-4008fed7aa7f",
+          "field": "unitResourceId",
+          "value": "unt-a80ad179fd0b"
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S12",
+          "field": "refs.unitResourceIds",
+          "value": "unt-a80ad179fd0b"
+        }
+      ],
+      "whyItMatters": "Two reservations hang on one unit problem. Compensation for Anna and for Owen should be decided with knowledge of each other, and whatever is promised to Anna today needs an owner and a date, because Guest Experience only works Monday to Friday.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "The flat has exactly one electric heater: the one Sophie brought for Owen Garrity on 11 Nov and left in the hallway cupboard. No other unit in the pack lists an electric heater. The guest says one heater does not warm the bedroom under the roof.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-e332928d871e",
+          "field": "name",
+          "value": "Electric heater"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-e332928d871e",
+          "field": "notes",
+          "value": "1 piece, bought 11/2026"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "ame-e332928d871e",
+          "field": "location",
+          "value": "Cupboard in the hallway"
+        },
+        {
+          "file": "data/arbio-pack/data/cleaning_and_repairs.json",
+          "id": "31370298",
+          "field": "notes",
+          "value": "Heater stays in the flat, hallway cupboard."
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "0d1477f0-1def-498a-a029-6469e8cc5aee",
+          "field": "body",
+          "value": "Thank you. One heater for the whole apartment? The bedroom is under the roof and very cold."
+        }
+      ],
+      "whyItMatters": "Pointing to the heater is not a fix. More heaters have to be brought, and bought if needed: a job for Property Management on call, today.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "Tomorrow is Sunday and shops in Berlin are closed on Sundays. Extra heaters can only be bought today.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "cty-a263a36bd223",
+          "field": "operationalInfo.notes",
+          "value": "Shops are closed on Sundays in Berlin, except some at train stations (Hbf, Ostbahnhof, Friedrichstr)...."
+        },
+        {
+          "file": "data/arbio-pack/data/knowledge.json",
+          "id": "kne-940f5a5a1162",
+          "field": "latestRevision.bodyMarkdown",
+          "value": "Shops are closed on Sundays and public holidays in Berlin...."
+        }
+      ],
+      "whyItMatters": "The heater job has a hard deadline on Saturday. If it waits for the technician's finding at 16:45 (no fix before Monday), the family may sit in the cold for two nights with one heater. The pack does not say where heaters are bought or when shops close on Saturday.",
+      "inference": true
+    },
+    {
+      "kind": "money",
+      "what": "The owner wants a call before any repair over 300 EUR. The weekend emergency service of Haustechnik Kowalczyk costs 180 EUR call out plus hours, and the owner is out of office until Monday.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/properties.json",
+          "id": "prp-0efd576848a5",
+          "field": "operationalInfo.notes",
+          "value": "...Wants a call BEFORE any repair over 300 EUR. Smaller stuff just do and send invoice...."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "b70fe5232d0d2703da973a5d",
+          "field": "attributes.availability",
+          "value": "Mon to Fri 07:00 to 16:00. Weekend emergency service with surcharge (call out 180 EUR plus hours)."
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-a80ad179fd0b",
+          "field": "operationalInfo.notes",
+          "value": "...Technician for both back building flats: Haustechnik Kowalczyk. Weekend only emergency service, surcharge...."
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S01",
+          "field": "whatCanStillHappen[1].text",
+          "value": "If someone calls Haustechnik Kowalczyk: they can come today at 16:00 with the weekend surcharge (180 EUR call out plus hours), or Monday at 08:00 at the normal rate."
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S01",
+          "field": "whatCanStillHappen[2].text",
+          "value": "If someone writes to the owner: automatic reply, out of office until Monday 30 November."
+        }
+      ],
+      "whyItMatters": "Call out, hours and a part will probably pass 300 EUR, so the weekend visit touches the owner rule while the owner cannot be reached. The system has to put this decision to Property Management on call at once, log the attempt to reach the owner and not let the emergency wait for Monday. That the bill passes 300 EUR is an estimate; the pack gives no hourly rate.",
+      "inference": true
+    },
+    {
+      "kind": "email",
+      "what": "The offer for a new boiler is already in the ops mailbox. Haustechnik Kowalczyk sent it on 26 Nov: 4,380.00 EUR gross, delivery about 2 to 3 weeks after the order. The unit note still says the offer is open.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+          "field": "subject",
+          "value": "Angebot Gastherme Lindenhofer Str. 38, HH 3. OG"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+          "field": "receivedAt",
+          "value": "2026-11-26T14:20:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+          "field": "body",
+          "value": "...Neue Therme Vaillant ecoTEC plus inkl. Montage und Entsorgung: 4.380,00 EUR brutto. Liefertermin ca. 2 bis 3 Wochen nach Auftrag...."
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+          "field": "read",
+          "value": "true"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-a80ad179fd0b",
+          "field": "operationalInfo.notes",
+          "value": "...Owner asked us in Nov to get an offer for a new boiler, open."
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-c1a5a38dd197",
+          "field": "arrivalDate",
+          "value": "2026-12-11"
+        }
+      ],
+      "whyItMatters": "Repair and replacement are two pieces of work. The repair is urgent and in the hands of Property Management; the replacement is a change to the flat far above 300 EUR and needs the owner in writing. With 2 to 3 weeks delivery the old boiler has to carry the booked stays of 1 to 4 Dec, 4 to 10 Dec and 11 to 17 Dec, so the electrode repair cannot be skipped. The unit note is out of date and should be corrected from the e-mail.",
+      "inference": false
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Hannah Fischer checks into Loft 31 on Tuesday 1 Dec (check-in 15:00, estimated arrival 16:00), four hours after Anna's check-out. The part for the boiler is expected on Monday 30 Nov.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-ab1caa1e96cf",
+          "field": "unitResourceId",
+          "value": "unt-a80ad179fd0b"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-ab1caa1e96cf",
+          "field": "arrivalDate",
+          "value": "2026-12-01"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-ab1caa1e96cf",
+          "field": "guest.trip.estimatedArrivalTime",
+          "value": "16:00"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-ab1caa1e96cf",
+          "field": "lifecycleState",
+          "value": "pre_checkin"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "slc-b70afbfc8c0d",
+          "field": "validFrom",
+          "value": "2026-12-01T15:00:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S01",
+          "field": "whatCanStillHappen[4].text",
+          "value": "If the technician came today: the ignition electrode is broken this time, the part arrives on Monday. No safe temporary fix."
+        }
+      ],
+      "whyItMatters": "The repair has one working day before the next guest. The repair ticket needs 1 Dec 15:00 as its outer due time, and on Monday someone has to decide whether Hannah Fischer can check in, must be warned or must be moved.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "Hannah Fischer's automatic check-in message is due on Sunday 29 Nov at 10:00, while the flat has no heating. All 23 check-in messages in the pack went out two days before arrival at 10:00, for example Anna's on 24 Nov.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "7398fb33-5738-4092-a1e9-cd7534a90cd0",
+          "field": "date",
+          "value": "2026-11-24T10:00:00+01:00"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "7398fb33-5738-4092-a1e9-cd7534a90cd0",
+          "field": "sentBy",
+          "value": "Arbio (automatic message)"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-3eeb36b503f1",
+          "field": "arrivalDate",
+          "value": "2026-11-26"
+        },
+        {
+          "file": "data/arbio-pack/data/conversations.json",
+          "id": "1452b19f-1bd8-45a4-af19-ce21010cc960",
+          "field": "messages[0].body",
+          "value": "...We will send you all check-in details two days before arrival."
+        }
+      ],
+      "whyItMatters": "An automatic message will invite the next guest into a flat with a broken boiler. The system should hold that message or add a note until the repair is confirmed. The send time is taken from the pattern in the conversations, not from a rule in the pack.",
+      "inference": true
+    },
+    {
+      "kind": "availability",
+      "what": "No Arbio flat in Berlin is free tonight: all six units are occupied for the night of 28 Nov. From Sunday 29 Nov only Lindenhof Balcony 21 is free, until Julia Brenner arrives on 3 Dec; it takes at most 3 guests.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-03585cf0370c",
+          "field": "departureDate",
+          "value": "2026-11-29"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-972e641d2606",
+          "field": "arrivalDate",
+          "value": "2026-12-03"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-6afae923ccc8",
+          "field": "maxOccupancy",
+          "value": "3"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-198d6c3f0eda",
+          "field": "arrivalDate",
+          "value": "2026-11-28"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-02979f46a940",
+          "field": "departureDate",
+          "value": "2026-12-02"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-7d4f21c4d58c",
+          "field": "arrivalDate",
+          "value": "2026-11-28"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-c3c3c18f9dec",
+          "field": "departureDate",
+          "value": "2026-12-03"
+        }
+      ],
+      "whyItMatters": "A move 'must be offered' (templates 6 and 10) and cannot be offered tonight. Nobody should promise the family a move before the calendar has been read. The honest options tonight are more heaters, a solution outside Arbio's flats that a person approves, or cancelling the unused nights free of charge.",
+      "inference": false
+    },
+    {
+      "kind": "same_building",
+      "what": "The only flat that becomes free, Balcony 21, is in the front building, whose central heating and hot water are off today because the building management replaces a pump (situation S04). A notice at 16:10 says the heating comes back on Monday.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-6afae923ccc8",
+          "field": "profile.technical.heating",
+          "value": "Radiators, central heating of the building (HV Brandl)"
+        },
+        {
+          "file": "data/arbio-pack/data/emails.json",
+          "id": "9acba215-6b9d-4140-afae-b387688639c7",
+          "field": "body",
+          "value": "...In dieser Zeit gibt es im Vorderhaus kein Warmwasser und keine Heizung...."
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S04",
+          "field": "whatCanStillHappen[2].text",
+          "value": "There is a new notice in the staircase that the heating will only work again on Monday. Is that true? We leave tomorrow but this is not OK."
+        }
+      ],
+      "whyItMatters": "A search that only reads the calendar would move a family with a two year old from one cold flat into another. The search has to read open building cases too.",
+      "inference": false
+    },
+    {
+      "kind": "same_building",
+      "what": "The other flat of the same back building, Garden Flat 02, is occupied until 2 Dec by a family that asks to move out because of mould (situation S03). Even empty it would be no replacement for a family with a small child.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-a80ad179fd0b",
+          "field": "parent",
+          "value": "7001.7101.7202"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f781c5368a2e",
+          "field": "parent",
+          "value": "7001.7101.7202"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-02979f46a940",
+          "field": "unitResourceId",
+          "value": "unt-f781c5368a2e"
+        },
+        {
+          "file": "data/arbio-pack/data/units.json",
+          "id": "unt-f781c5368a2e",
+          "field": "operationalInfo.notes",
+          "value": "!! Mould: corner of the bathroom ceiling and behind the washing machine. Came back several times...."
+        }
+      ],
+      "whyItMatters": "Two families in one building need a move on the same day and compete for replacement flats that do not exist. One person should see both cases side by side, and a replacement search has to look at the condition of a flat, not only at its calendar.",
+      "inference": false
+    },
+    {
+      "kind": "money",
+      "what": "The booking is a non-refundable Booking.com rate and fully paid: 699.25 EUR for 5 nights at 118 EUR, 65 EUR cleaning fee and 44.25 EUR tax.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-3eeb36b503f1",
+          "field": "cancellationPolicy",
+          "value": "non_refundable"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-3eeb36b503f1",
+          "field": "channelName",
+          "value": "bookingcom"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-3eeb36b503f1",
+          "field": "paymentState",
+          "value": "paid"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-3eeb36b503f1",
+          "field": "totalPaid",
+          "value": "699.25"
+        },
+        {
+          "file": "data/arbio-pack/data/reservations.json",
+          "id": "rsv-3eeb36b503f1",
+          "field": "pricing.nightlyRate",
+          "value": "118"
+        }
+      ],
+      "whyItMatters": "'Money back' (17:10) is not something this rate gives by itself. A free cancellation of the unused nights or a refund is a decision by a person and has to be carried out on the channel. If the family leaves today, three nights are unused (28, 29 and 30 Nov).",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "It is Saturday. Guest Experience, which approves compensation above the limits, works Monday to Friday. Property Management Berlin has one person on call, Sophie Wendt; the property manager Jonas Albrecht is back on Monday. Lena's shift ends at 15:00, Tomás takes over until 23:00, then only the night phone is left.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "b3ec11eccd4788afec67f392",
+          "field": "attributes.availability",
+          "value": "Mon to Fri 09:00 to 18:00."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "9b16942684b928b98f33f5f4",
+          "field": "attributes.availability",
+          "value": "Mon to Fri 08:00 to 18:00. Weekend: one person on call for emergencies."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ee1603d1d91df0af67ac0065",
+          "field": "attributes.availability",
+          "value": "On call Sat 28.11. and Sun 29.11. Has a car and the spare keys box."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "8f743b3dd2a2a18bd68c8663",
+          "field": "attributes.availability",
+          "value": "Mon to Fri. On call this weekend: Sophie"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "80204b2637f39f058f9823c3",
+          "field": "attributes.availability",
+          "value": "Sat and Sun early shift 07:00 to 15:00 this week"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ce9f5895823b3860b75d7bc8",
+          "field": "attributes.availability",
+          "value": "Late shift 15:00 to 23:00"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "6213096e4461829f8814e3d4",
+          "field": "attributes.availability",
+          "value": "Shifts 07:00 to 23:00 every day. 23:00 to 07:00 only one person on call by phone, messages wait until 07:00."
+        }
+      ],
+      "whyItMatters": "The technician's finding (16:45) and the request to move (17:10) land in the late shift, after the colleague who made the promise has gone home. The case needs a handover at 15:00, and decisions that normally go to Guest Experience need a weekend path.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "All four Lindenhof flats have an open situation today (S01 Loft 31, S02 Studio 11, S03 Garden Flat 02, S04 Balcony 21) and Property Management has one person on call for all of them.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S02",
+          "field": "refs.unitResourceIds",
+          "value": "unt-04d1cfc2733a"
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S03",
+          "field": "refs.unitResourceIds",
+          "value": "unt-f781c5368a2e"
+        },
+        {
+          "file": "data/arbio-pack/data/situations.json",
+          "id": "S04",
+          "field": "refs.unitResourceIds",
+          "value": "unt-6afae923ccc8"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ee1603d1d91df0af67ac0065",
+          "field": "attributes.availability",
+          "value": "On call Sat 28.11. and Sun 29.11. Has a car and the spare keys box."
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ee1603d1d91df0af67ac0065",
+          "field": "description",
+          "value": "Field Ops Berlin, on site"
+        }
+      ],
+      "whyItMatters": "Work on site should be planned as one trip in order of urgency: heaters for Loft 31 first (small child, 15 degrees), then the lock batteries of Studio 11 before the arrival tonight and the mould check in Garden Flat 02. She should not be sent to the locked boiler room of the front building.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "After 15:00 the only Guest Communication colleague on shift, Tomás Ribeiro, lists English, Portuguese and Spanish. Haustechnik Kowalczyk lists German and Polish, the owner German.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ce9f5895823b3860b75d7bc8",
+          "field": "attributes.languages",
+          "value": "en, pt, es"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "b70fe5232d0d2703da973a5d",
+          "field": "attributes.languages",
+          "value": "de, pl"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "7744564f62565b04b93a2314",
+          "field": "attributes.languages",
+          "value": "de"
+        },
+        {
+          "file": "data/arbio-pack/data/people.json",
+          "id": "ee1603d1d91df0af67ac0065",
+          "field": "attributes.languages",
+          "value": "de, en, fr"
+        }
+      ],
+      "whyItMatters": "The technician's note at 16:45 and any call to him in the late shift may be in German. The system should give the brief to the technician in German and the report to the colleague in English; a phone call in German falls to the on-call person. Whether Tomás manages in German is not in the pack.",
+      "inference": true
+    },
+    {
+      "kind": "lock_device",
+      "what": "Access is not the problem here. The apartment lock is online with 47% battery and Anna's code is active until 1 Dec 11:00. Every access code in the pack belongs to a reservation; there is none for a technician.",
+      "evidence": [
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "sml-988bfcce9a22",
+          "field": "status",
+          "value": "online"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "sml-988bfcce9a22",
+          "field": "batteryLevel",
+          "value": "47"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "slc-498e65ce5c6f",
+          "field": "reservationResourceId",
+          "value": "rsv-3eeb36b503f1"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "slc-498e65ce5c6f",
+          "field": "status",
+          "value": "active"
+        },
+        {
+          "file": "data/arbio-pack/data/smart_locks.json",
+          "id": "slc-498e65ce5c6f",
+          "field": "validUntil",
+          "value": "2026-12-01T11:00:00+01:00"
+        }
+      ],
+      "whyItMatters": "For the visit the technician gets in with the family at home or with the on-call person and the spare keys, and the guest has to be asked first ('Nobody enters if the guest says no'). If the family leaves early, the codes should end with the stay and the cleaning of 1 Dec has to move.",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #7 Something in the flat is broken",
+      "HOW_WE_WORK #10 A guest has to move to another flat (also for double bookings)",
+      "HOW_WE_WORK #11 A building emergency at night or on a weekend (only step 2: this flat only, so the normal repair way)"
+    ],
+    "rulesThatApply": [
+      "Fix first, compensate second. Guest Communication first tries to solve the problem itself.",
+      "Hand over to a team, not a person. Guest Communication hands the case to that team and stays responsible for the guest.",
+      "How fast. Urgent: at once. High: within 2 hours. Medium: the same working day. Low: within 24 hours.",
+      "A case is done only when the fix is confirmed and the guest has been told. A refund alone does not close a case.",
+      "Compensation depends on how bad the problem was and how long it lasted. Guest Communication decides within set limits. Above them Guest Experience approves. A threat of a bad review does not change the amount.",
+      "Owners talk only to Property Management. Repairs above an agreed budget, or any change to the building or the flat, need the owner's consent in writing.",
+      "Nights and weekends have fewer people: one person from Guest Communication on the night phone, Property Management on call for emergencies. Most other work waits until Monday.",
+      "#7.1 Guest Communication first tries to fix it remotely with the guest and writes down what it tried.",
+      "#7.2 Whoever finds the problem creates a repair job: closest standard type, a short description, photos, a priority and a due date. Urgent means the next day. Less urgent means after the guest leaves.",
+      "#7.3 Property Management decides whether to fix, postpone or replace, within budget. The technician does the work and reports back. Anything beyond the job or the budget goes back to Property Management.",
+      "#7.4 Visits during a stay are announced. Nobody enters if the guest says no.",
+      "#7.5 Over budget or a change to the flat: Property Management gets the owner's consent first.",
+      "#7.6 Property Management checks the work, closes the job and tells whoever reported the problem.",
+      "#7 What often goes wrong: the job is closed but the problem is still there. On weekends there are few technicians. Technicians should not promise guests dates or money. Our pages disagree on who assigns a repair job to a technician.",
+      "#10.2 Guest Communication checks that a move is really needed. If the problem can be fixed within 1 to 3 hours and the flat is usable, the guest stays.",
+      "#10.3 Replacement in this order: same building and same type, same building and equal or better, nearby and the same category, anywhere in the city. It must fit the same number of guests and beds.",
+      "#10.4 Guest Communication holds the replacement before saying anything to the guest.",
+      "#10.5 The guest gets one option, an honest apology, any downgrade said clearly, and the question whether they are happy to move.",
+      "#10.7 The case closes only when the guest confirms. No answer is not a yes.",
+      "#10 What often goes wrong: no flat is free, then the guest can cancel the unused nights for free. Our pages disagree on whether Guest Communication may start a move before Guest Experience agrees.",
+      "#11.2 Guest Communication works out whether it is the building or only this flat. Only this flat goes the normal repair way (template 7)."
+    ]
+  },
+  "timeline": [
+    {
+      "at": "2026-11-28T10:20:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Anna Zielińska)",
+      "text": "Any news? It is getting colder. The heater only warms the living room.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T11:40:00+01:00",
+      "kind": "phone_call",
+      "by": "Haustechnik Kowalczyk",
+      "text": "If someone calls Haustechnik Kowalczyk: they can come today at 16:00 with the weekend surcharge (180 EUR call out plus hours), or Monday at 08:00 at the normal rate.",
+      "conditional": true,
+      "condition": "Someone from Arbio calls Haustechnik Kowalczyk."
+    },
+    {
+      "at": "2026-11-28T12:10:00+01:00",
+      "kind": "email",
+      "by": "Lindenhof Grundbesitz GmbH",
+      "text": "If someone writes to the owner: automatic reply, out of office until Monday 30 November.",
+      "conditional": true,
+      "condition": "Someone from Arbio writes to the owner, Lindenhof Grundbesitz GmbH."
+    },
+    {
+      "at": "2026-11-28T13:30:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Anna Zielińska)",
+      "text": "Our son has a runny nose now. Can you book us a hotel for tonight? We would pay later if you do not.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T16:45:00+01:00",
+      "kind": "technician_note",
+      "by": "Haustechnik Kowalczyk",
+      "text": "If the technician came today: the ignition electrode is broken this time, the part arrives on Monday. No safe temporary fix.",
+      "conditional": true,
+      "condition": "The weekend visit was booked and the technician came today."
+    },
+    {
+      "at": "2026-11-28T17:10:00+01:00",
+      "kind": "guest_message",
+      "by": "guest (Anna Zielińska)",
+      "text": "So we will be cold until Monday?? We want to move to another apartment or get money back.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-30T09:15:00+01:00",
+      "kind": "email",
+      "by": "Lindenhof Grundbesitz GmbH",
+      "text": "If the owner was asked about a repair or a new boiler: Frau Weiß answers that she wants to talk about the boiler offer by phone first.",
+      "conditional": true,
+      "condition": "The owner was asked about a repair or a new boiler."
+    }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Answer Anna's open message of 09:11 in person: more heaters are coming and by when, the technician is not booked yet and when she will hear his time, no more resets. Ask whether someone is at home this afternoon or whether a technician may enter.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:00:00+01:00",
+        "why": "Trigger: snapshot 10:00. A two year old at 15 degrees and a message unanswered for 49 minutes. Guest Communication stays responsible for the guest; visits are announced and nobody enters if the guest says no."
+      },
+      {
+        "what": "Call the weekend emergency service of Haustechnik Kowalczyk, take the earliest visit and create the repair job with the history: gas boiler Vaillant ecoTEC (2009), F.28 again after one reset, ignition electrode cleaned on 12 Nov (job 31360996). Ask him to bring an ignition electrode.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T10:00:00+01:00",
+        "why": "Trigger: snapshot 10:00; the written condition 'F.28 back within the hour: technician' was met at 08:31. Lena promised a technician at 09:04 and no job exists. Property Management is the team for technicians; the pages disagree on who assigns a repair job, see the questions."
+      },
+      {
+        "what": "Repair the boiler of Loft 31 (heating and hot water) and report cause, work done and parts.",
+        "team": "Haustechnik Kowalczyk",
+        "scope": "unit",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T16:00:00+01:00",
+        "why": "Trigger: the call to the technician. The follow-up event of 11:40 offers today 16:00 with the weekend surcharge or Monday 08:00; 16:00 is the earliest slot the pack knows. The job is unit-scoped: second failure in 17 days and a new guest on 1 Dec."
+      },
+      {
+        "what": "Bring more electric heaters to Loft 31, the bedroom under the roof first; buy them if there are none.",
+        "team": "property_management_de",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "Trigger: snapshot 10:00 (guest message of 09:11). The equipment list has one heater and the guest says it is not enough. On 11 Nov the on-call colleague brought a heater the same evening (job 31370298). Shops are closed tomorrow."
+      },
+      {
+        "what": "Read the calendar for a replacement flat for 3 guests in the order of template 10 and hold it before anything is said to the guest. Result from the reservations: nothing tonight; Balcony 21 from Sunday, in the building without heating.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "Trigger: snapshot 10:00. The earliest repair is hours away, so template 10.2 (the guest stays only if it can be fixed within 1 to 3 hours and the flat is usable) points to a move. Central Ops, which handles calendars and relocations, is on duty on Saturday."
+      },
+      {
+        "what": "Hand the case over to the late shift with everything promised so far, the technician slot, the open decisions and the time of the next update for the guest.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-28T15:00:00+01:00",
+        "why": "Trigger: snapshot 10:00. The early shift ends at 15:00; the technician's finding (16:45) and the request to move (17:10) reach a colleague who has not seen the case."
+      },
+      {
+        "what": "Make the family one clear offer for the nights until the repair: cancel the unused nights free of charge with a refund, or stay with the extra heaters and compensation. Offer a move only if a suitable, heated flat is held.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "urgent",
+        "dueBy": "2026-11-28T17:10:00+01:00",
+        "why": "Trigger: technician note of 16:45 (part on Monday, no safe temporary fix) and guest message of 17:10. Template 10: one option, an honest apology, and the case closes only when the guest confirms. No flat is free tonight."
+      },
+      {
+        "what": "Decide the compensation for the time without heating and hot water and tell the guest. If it is above Guest Communication's limits, hand it to Guest Experience with an owner and a date.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-12-01T11:00:00+01:00",
+        "why": "Trigger: the guest asks for money back (17:10) at the latest. Fix first, compensate second; the amount depends on how long it lasted, so it is final only after the repair. It has to be told before check-out and must not end like the promise to Owen Garrity."
+      },
+      {
+        "what": "Tell the owner in writing about the repeated failure and the emergency repair, send Kowalczyk's offer for a new boiler (4,380.00 EUR gross) and get her decision in writing.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "low",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "Trigger: snapshot 10:00; it can only be finished when the owner is back on Monday (follow-up events of 12:10 and Monday 09:15). Owners talk only to Property Management; a new boiler is a change to the flat above 300 EUR."
+      },
+      {
+        "what": "After the repair: check on site that heating and hot water run, close the job, tell Guest Communication, and confirm the flat for the arrival of Hannah Fischer or raise the alarm.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-12-01T15:00:00+01:00",
+        "why": "Trigger: the technician's report after the part has arrived (expected Monday 30 Nov). Template 7.6: Property Management checks the work and closes the job. The next check-in is on 1 Dec at 15:00."
+      }
+    ],
+    "guestMustBeTold": [
+      "Now: a person has taken over, the fault is treated as urgent, and she does not have to reset the boiler again.",
+      "That more heaters are being brought today, and by when.",
+      "The honest state of the technician: not booked at 10:00; once booked, the exact time (today 16:00) and that the visit happens only with her consent or presence.",
+      "A time for the next update, and an update at that time even without news.",
+      "After the technician's visit: the part comes on Monday and there is no safe temporary fix, so no heating and no hot water from the boiler before Monday.",
+      "That no Arbio flat in Berlin is free tonight, said plainly, and what is offered instead.",
+      "Her options and what each means: stay with heaters and compensation, or leave and get the unused nights back; a hotel only once a person has approved it.",
+      "Who decides about money and when she gets the answer.",
+      "At the end: that heating and hot water work again, and what she gets as compensation."
+    ],
+    "guestMustNotBeTold": [
+      "To reset the boiler again or to do anything else at the gas boiler ('Guest can do: reset once. Everything else: technician.').",
+      "A time for the technician or the repair that Haustechnik Kowalczyk has not confirmed; no 'shortly' without a time.",
+      "A move, a hotel or an amount before a flat is held or a person has approved it.",
+      "Balcony 21 as a replacement while the front building has no heating.",
+      "Anything about the owner, the 300 EUR rule, the weekend surcharge, the price of a new boiler or who pays.",
+      "The earlier case of another guest in this flat, by name or as an excuse.",
+      "That one heater is enough for the flat.",
+      "That the technician will fix it today, before his finding is known."
+    ],
+    "proactive": [
+      "At 08:31 open the repair job itself: the knowledge entry says F.28 back within the hour means technician, and the guest reported exactly that.",
+      "Recognise the repeat: same unit, same error code, 16 days after a job that was closed as fixed. Link job 31360996 and tell the technician what was done then.",
+      "Notice that the promise of 09:04 has no job behind it and that the message of 09:11 is unanswered, and remind the shift.",
+      "Read the equipment list (one heater) and raise the heater job without waiting for the guest to complain again.",
+      "Read the calendar for a move before anyone mentions one, and show that nothing is free tonight and that Balcony 21 is in the building without heating.",
+      "Attach Kowalczyk's offer e-mail of 26 Nov to the unit and to the owner task, and correct the unit note that calls the offer open.",
+      "Link the open promise to Owen Garrity (S12) to the same unit problem.",
+      "Put the next arrival (Hannah Fischer, 1 Dec 15:00) on the repair ticket and watch her automatic check-in message, due on 29 Nov at 10:00.",
+      "Plan the work at Lindenhofer Straße 38 as one trip for the on-call person: heaters here, lock batteries in Studio 11, mould check in Garden Flat 02.",
+      "On Monday at 08:00 check that the technician has the part and is on site; after his report ask the guest whether the flat is warm and the water hot.",
+      "If the family leaves early: end the access codes with the stay and move the departure cleaning of 1 Dec."
+    ],
+    "humanDecisions": [
+      {
+        "who": "property_management_de (on call: Sophie Wendt)",
+        "question": "Take the weekend visit today at 16:00 (180 EUR call out plus hours) or wait for Monday 08:00 at the normal rate?",
+        "why": "Template 7.3: Property Management decides whether to fix, postpone or replace, within budget. The cost probably passes the owner's 300 EUR mark and the owner cannot be reached before Monday; a two year old is in a flat at 15 degrees without hot water."
+      },
+      {
+        "who": "guest_comm_de_at (Tomás Ribeiro from 15:00); above its limits guest_experience, which is back on Monday",
+        "question": "Does Arbio book or pay a hotel for tonight?",
+        "why": "The guest asks at 13:30. No Arbio flat is free and HOW_WE_WORK does not mention hotels. It costs money and is not for a model to promise."
+      },
+      {
+        "who": "guest_comm_de_at, with guest_experience above the limits",
+        "question": "After the finding of 16:45: free cancellation of the unused nights of a non-refundable booking, or a move to Balcony 21 once that building is heated again?",
+        "why": "Template 10: when no flat is free the guest can cancel the unused nights for free. The pages disagree on whether Guest Communication may start a move before Guest Experience agrees."
+      },
+      {
+        "who": "guest_comm_de_at within its limits, guest_experience above them",
+        "question": "How much compensation for the time without heating and hot water?",
+        "why": "Compensation depends on how bad it was and how long it lasted; limits and amounts are not in the pack. It should be decided with the open case of Owen Garrity in view."
+      },
+      {
+        "who": "Lindenhof Grundbesitz GmbH (Frau Weiß), through property_management_de",
+        "question": "Replace the boiler for 4,380.00 EUR gross?",
+        "why": "A change to the flat above the agreed budget needs the owner's consent in writing. On Monday she wants to talk about the offer by phone first."
+      },
+      {
+        "who": "property_management_de (Jonas Albrecht, from Monday)",
+        "question": "Can Hannah Fischer check in on 1 Dec, or must she be warned or moved?",
+        "why": "It depends on whether the repair on Monday is confirmed. Template 7.6: Property Management checks the work."
+      },
+      {
+        "who": "the guest",
+        "question": "May the technician enter at 16:00, and does the family stay, move or leave?",
+        "why": "Nobody enters if the guest says no. A move or a cancellation closes only when the guest confirms; no answer is not a yes."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T10:20:00+01:00",
+        "change": "Third guest contact about the same problem and the second one without an answer. The case goes to the top of the shift, the guest gets the status with a time for the next update, and the heater job becomes urgent. No change to the repair job."
+      },
+      {
+        "afterEventAt": "2026-11-28T11:40:00+01:00",
+        "change": "The repair job gets its window: today 16:00. Property Management on call decides to take it; the decision is logged with its cost and with the attempt to reach the owner. The guest is told the time and asked for consent or presence. If Monday were chosen instead, the questions of a move and a hotel would become urgent at once."
+      },
+      {
+        "afterEventAt": "2026-11-28T12:10:00+01:00",
+        "change": "The owner task gets the note 'out of office until Monday 30 Nov' and a follow-up for Monday morning. The emergency repair goes ahead. Nobody keeps writing to the owner over the weekend."
+      },
+      {
+        "afterEventAt": "2026-11-28T13:30:00+01:00",
+        "change": "A sick small child raises the severity. The hotel question goes to a person today, with the facts next to it: no Arbio flat free tonight, technician at 16:00, heaters delivered or not. The guest gets an answer with a time, even if it is 'we decide after the technician at 16:00'. What 'we would pay later' means is asked back, not guessed."
+      },
+      {
+        "afterEventAt": "2026-11-28T16:45:00+01:00",
+        "change": "The repair job changes to 'waiting for part' with the next visit on Monday 30 Nov; it stays open and unit-scoped, and its cause is now a broken ignition electrode, not a dirty one. The guest is told before she asks. The decision stay, move or leave is due now (template 10.2: not fixable within 1 to 3 hours). The arrival of 1 Dec is at risk and is flagged. The owner task gets the second failure as an argument for the offer."
+      },
+      {
+        "afterEventAt": "2026-11-28T17:10:00+01:00",
+        "change": "The guest asks for a move or money back and gets one clear offer today. The calendar says no flat tonight and only Balcony 21 from Sunday, in the building whose heating is off until Monday according to the notice of 16:10 in S04. Compensation is decided or gets an owner and a date. The case stays open until the guest answers."
+      },
+      {
+        "afterEventAt": "2026-11-30T09:15:00+01:00",
+        "change": "The property manager calls Frau Weiß. The boiler replacement continues as its own unit-scoped work and needs her consent in writing. The electrode repair does not wait for that call. After the repair: Property Management checks, the guest confirms a warm flat and hot water, the guest is told, compensation is settled, and the flat is confirmed for Hannah Fischer before 1 Dec 15:00."
+      }
+    ],
+    "doneWhen": "The guest's case: when Haustechnik Kowalczyk has repaired the boiler, heating and hot water are confirmed (by the guest, or by Property Management on site if the family has left), and Anna has been told and has her answer on compensation. If the family leaves instead: when the cancellation and the refund of the unused nights are confirmed to her and by her. A refund alone does not close it. The unit ticket stays open until the repair is confirmed and checked before Hannah Fischer's check-in on 1 Dec at 15:00. The boiler replacement is separate work that closes with the owner's written decision."
+  },
+  "openQuestionsForMentors": [
+    "The general rules say 'Urgent: at once', template 7.2 says for repair jobs 'Urgent means the next day'. Which holds for a flat without heating and with a two year old on a Saturday: is a same-day emergency visit with surcharge the expected step?",
+    "Who may approve the weekend surcharge (180 EUR call out plus hours) when the owner wants a call before any repair over 300 EUR and is out of office until Monday? HOW_WE_WORK asks for the owner's consent in writing above the agreed budget, the property note asks for a call.",
+    "Hotels are not mentioned in HOW_WE_WORK. When no Arbio flat is free: does Arbio book and pay a hotel, pay one back later, or only offer to cancel the unused nights? Who decides on a Saturday, when Guest Experience is off?",
+    "The booking is non-refundable. Does 'the guest can cancel the unused nights for free' override the rate, and who carries out the refund on Booking.com?",
+    "'Our pages disagree on who assigns a repair job to a technician.' On a weekend: Guest Communication or Property Management on call?",
+    "Is a flat at 15 degrees with a toddler 'usable' in the sense of template 10.2?",
+    "May Guest Communication start a move on a weekend before Guest Experience agrees? The pages disagree.",
+    "May the on-call person simply buy electric heaters ('Smaller stuff just do and send invoice'), and who pays for them: the owner or Arbio?",
+    "What are the limits within which Guest Communication decides compensation? The pack leaves out all amounts."
+  ]
+}

@@ -1,0 +1,380 @@
+{
+  "id": "S08",
+  "title": "A new booking for Kanalblick 1.2",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": ["unt-467bd4d4d64f", "unt-01c572fed84c"],
+    "reservationResourceIds": ["rsv-e4c67947410e", "rsv-35d51096e409", "rsv-c3c3c18f9dec", "rsv-7d4f21c4d58c", "rsv-92fda622ad05"],
+    "buildingResourceId": "bld-51c890fc63a9",
+    "propertyResourceId": "prp-2907a8a99479",
+    "city": "Berlin"
+  },
+  "people": {
+    "guest": {
+      "name": "Robert Kline",
+      "language": "en",
+      "party": "2 adults from Denver (US), Expedia, leisure; 3 to 6 December 2026. The second guest of the same nights is Mei Tanaka (2 adults from Osaka, JP, Airbnb, 4 to 7 December 2026)."
+    },
+    "teams": ["central_ops", "guest_comm_de_at", "guest_experience", "property_management_de", "CleanCrew Berlin"],
+    "externals": ["Expedia", "Airbnb", "Kanalbogen Hausverwaltung (Hr Sommer)", "Mehmet Aksoy (owner)"]
+  },
+  "stateAt10": [
+    "Unit unt-467bd4d4d64f is Kanalblick Work and Stay, apartment 1.2, ground floor, Am Kanalbogen 7, 12047 Berlin; 1 bedroom, max 2 guests, key box in the bike room, no smart lock.",
+    "Reservation rsv-e4c67947410e (Robert Kline): Expedia, created 26 November 22:14, 3 to 6 December (3 nights), 2 adults, lifecycleState confirmed, paymentState paid, 442.65 EUR paid, cancellation policy flexible_until_3_days.",
+    "Reservation rsv-35d51096e409 (Mei Tanaka): Airbnb, created 12 November 03:18, 4 to 7 December (3 nights), 2 adults, confirmed, paid, 426.52 EUR paid, cancellation policy moderate.",
+    "The two bookings share the nights of 4 and 5 December in the same one-bedroom flat. Both guests have paid.",
+    "Before them Henrik Lund (rsv-c3c3c18f9dec, direct, during_stay) stays until 3 December 11:00 (situation S09). After them Andreas Steiner arrives on 12 December.",
+    "The only message in Kline's conversation is the automatic booking confirmation of 26 November 22:15. Mei Tanaka's conversation holds only her confirmation of 12 November. Nobody at Arbio has written about the overlap.",
+    "The cleaning plan holds departure cleanings of 1.2 on 3 December (Henrik), 6 December (Kline) and 7 December (Mei), all at 11:30. There is no cleaning between Kline and Mei.",
+    "Kanalblick Loft 4.1 (unt-01c572fed84c) in the same building is booked until 2 December (Carlos Medina, S05) and again from 6 December (Tim Krüger); it is free from 2 to 6 December.",
+    "The building door code changes on 1 December: the e-mail from the building management with the new code arrived on 27 November and is unread. The knowledge entry and the check-in step still hold the November code.",
+    "Saturday staffing: Central Ops works Mon to Sat 08:00 to 20:00 (Felix Brandt Sat 09:00 to 17:00 this week); Guest Experience, which runs the daily double booking check, works Mon to Fri."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "double_booking",
+      "what": "The Expedia booking of 26 November (3 to 6 December) overlaps the Airbnb booking of 12 November (4 to 7 December) in the same one-bedroom flat for the nights of 4 and 5 December. Both are confirmed and fully paid. The later booking came in through Expedia, so the calendar block from the Airbnb booking did not reach Expedia.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-e4c67947410e", "field": "channelName", "value": "expedia" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-e4c67947410e", "field": "reservationCreatedAt", "value": "2026-11-26T22:14:00+01:00" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-e4c67947410e", "field": "arrivalDate", "value": "2026-12-03" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-e4c67947410e", "field": "departureDate", "value": "2026-12-06" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-e4c67947410e", "field": "paymentState", "value": "paid" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-35d51096e409", "field": "reservationCreatedAt", "value": "2026-11-12T03:18:00+01:00" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-35d51096e409", "field": "arrivalDate", "value": "2026-12-04" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-35d51096e409", "field": "departureDate", "value": "2026-12-07" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-35d51096e409", "field": "paymentState", "value": "paid" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-467bd4d4d64f", "field": "maxOccupancy", "value": "2" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-467bd4d4d64f", "field": "bedrooms", "value": "1" }
+      ],
+      "whyItMatters": "HOW_WE_WORK #10 counts a double booking only where both guests have paid, which is the case here. The situation text calls it 'a new booking' and says nothing about the overlap; the system has to find it from the calendar. Why the channel manager accepted the second booking is our reading (a sync gap), the pack does not say.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "The daily double booking check belongs to Guest Experience, which works Monday to Friday. The booking came in on a Thursday at 22:14, after hours, and the next check is Monday 30 November. Central Ops, which owns calendars, availability and relocations, is at work today.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/people.json", "id": "b3ec11eccd4788afec67f392", "field": "attributes.availability", "value": "Mon to Fri 09:00 to 18:00." },
+        { "file": "data/arbio-pack/data/people.json", "id": "d615bfffe2e77d0a4438ee2d", "field": "description", "value": "Central Ops. Calendar, availability, relocations, channel listings (Airbnb, Booking.com, Expedia)." },
+        { "file": "data/arbio-pack/data/people.json", "id": "d615bfffe2e77d0a4438ee2d", "field": "attributes.availability", "value": "Mon to Sat 08:00 to 20:00." },
+        { "file": "data/arbio-pack/data/people.json", "id": "b98583a0916569eacd8924b7", "field": "attributes.availability", "value": "Sat 09:00 to 17:00 this week" }
+      ],
+      "whyItMatters": "Every day that passes takes options away: the free flat in the same building can be sold, and cancelling within 48 hours of arrival is punished by the platforms (HOW_WE_WORK #10). The system should raise it to Central Ops today instead of waiting for Monday's manual check.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "Kanalblick Loft 4.1 in the same building is free exactly from 2 to 6 December: Carlos Medina leaves on 2 December, Tim Krüger arrives on 6 December. The loft sleeps 5, so it is 'same building and equal or better' for Kline's two guests on 3 to 6 December. For Mei's dates (4 to 7 December) it is free only until 6 December.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-7d4f21c4d58c", "field": "departureDate", "value": "2026-12-02" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-7d4f21c4d58c", "field": "unitResourceId", "value": "unt-01c572fed84c" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-92fda622ad05", "field": "arrivalDate", "value": "2026-12-06" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-92fda622ad05", "field": "unitResourceId", "value": "unt-01c572fed84c" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-01c572fed84c", "field": "maxOccupancy", "value": "5" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-01c572fed84c", "field": "parent", "value": "7001.7102.7203" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-467bd4d4d64f", "field": "parent", "value": "7001.7102.7203" }
+      ],
+      "whyItMatters": "HOW_WE_WORK #10 orders the search: same building and same type, then same building and equal or better. Moving Kline into the loft keeps both guests in the building without a downgrade, but only if the loft is held before anyone else books it.",
+      "inference": false
+    },
+    {
+      "kind": "open_job",
+      "what": "The cleaning plan follows the bookings as they stand. There is no cleaning between Kline's stay and Mei's arrival, and the departure cleaning for Kline on 6 December at 11:30 would fall into the middle of Mei's stay if Kline stays in 1.2. If Kline is moved, the loft needs a cleaning after his stay on 6 December, the day Tim Krüger arrives, and the loft's cleaning plan has nothing on that day.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31089141", "field": "scheduledDate", "value": "2026-12-03" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31089141", "field": "reservationResourceId", "value": "rsv-c3c3c18f9dec" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31926581", "field": "reservationResourceId", "value": "rsv-e4c67947410e" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31926581", "field": "scheduledDate", "value": "2026-12-06" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31706776", "field": "scheduledDate", "value": "2026-12-07" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31598099", "field": "scheduledDate", "value": "2026-12-02" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31392534", "field": "scheduledDate", "value": "2026-12-08" }
+      ],
+      "whyItMatters": "HOW_WE_WORK #10 step 6: after a move Central Ops makes sure the cleanings of both flats are right. Template #3 names the typical failure: an old departure cleaning stays and a cleaner turns up in the middle of a stay.",
+      "inference": false
+    },
+    {
+      "kind": "lock_device",
+      "what": "Kanalblick has no smart lock and no per-reservation codes. Every guest of 1.2 gets the same key box code in the check-in message (box 1.2, code 8852). Kline and Mei would both receive it, so on 4 December Mei can open the box and the flat while Kline lives there, which is what the conditional event of 4 December describes.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "ed518afc-d74d-4274-a026-709fdb74e91b", "field": "body", "value": "...Key box in the bike room (ground floor, right of the elevator), box 1.2, code 8852...." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "ed63dcf0-347c-4377-a216-0b0c9b829b35", "field": "body", "value": "...Key box in the bike room (ground floor, right of the elevator), box 1.2, code 8852...." },
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-2907a8a99479", "field": "profile.smartLockCompatible", "value": "false" },
+        { "file": "data/arbio-pack/data/properties.json", "id": "cis-99b8101ff0e4", "field": "accessMethods[0].instructions", "value": "...Find the box with your apartment number and open it with the code from your check-in message." }
+      ],
+      "whyItMatters": "Nothing technical stops the second guest. The only safe barrier is that Mei's check-in message (2 December 10:00) does not send her to 1.2 while someone else is booked there. The check-out rule of Kanalblick is to put the keys back into the key box, so the box is the only handover. That the code never changes between guests is our reading of two check-in messages; whether a second key lies in the box while Kline holds his is not in the pack.",
+      "inference": true
+    },
+    {
+      "kind": "email",
+      "what": "The December building door code also hits guests who are already in the house on 1 December 00:00: Henrik Lund in 1.2 (until 3 December, S09) and Carlos Medina's group in the loft (until 2 December, S05). Both received only 4471# in their check-in messages. S05 has a timed event for the loft guests standing outside on 1 December at 19:30; nothing in the plan tells Henrik.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "ed63dcf0-347c-4377-a216-0b0c9b829b35", "field": "body", "value": "...Building door code: 4471#..." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "departureDate", "value": "2026-12-03" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "78709173-7e62-4851-ad71-c55b37c29eb3", "field": "body", "value": "...Building door code: 4471#..." },
+        { "file": "data/arbio-pack/data/emails.json", "id": "809c7b4d-424e-4c9c-a73a-828c40769c48", "field": "body", "value": "...Der alte Code ist ab dann ungültig...." },
+        { "file": "data/arbio-pack/data/situations.json", "id": "S05", "field": "whatCanStillHappen[8].text", "value": "The building door code changes to the December code." }
+      ],
+      "whyItMatters": "The code change is building-level work with more than one guest behind it. The system has to message every guest who is inside on 1 December, not only the next arrivals, before 30 November ends.",
+      "inference": false
+    },
+    {
+      "kind": "stale_knowledge",
+      "what": "The building door code entry is kept by Central Ops: its latest revision (number 11, 29 October, the November code) was written by Felix Brandt of Central Ops, who works today until 17:00. Eleven revisions fit a monthly update.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-703be3faee5d", "field": "latestRevision.createdBy", "value": "b98583a0916569eacd8924b7" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-703be3faee5d", "field": "latestRevision.revision", "value": "11" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-703be3faee5d", "field": "latestRevision.createdAt", "value": "2026-10-29T10:00:00+01:00" },
+        { "file": "data/arbio-pack/data/people.json", "id": "b98583a0916569eacd8924b7", "field": "description", "value": "Central Ops, calendar and relocations" }
+      ],
+      "whyItMatters": "The property note says only 'somebody has to update the check-in guide'. The authorship gives the update a likely owning team (Central Ops) instead of a guess. That Felix also wrote the earlier revisions is our inference; only the latest revision is in the pack.",
+      "inference": true
+    },
+    {
+      "kind": "equipment_status",
+      "what": "The loft is bigger than 1.2 but not better in every point: its washing machine is out of order since 20 November, the spare part has no delivery date and the repair job is not started. 1.2 has a working washing machine. The move to the loft therefore carries a small downgrade that must be said.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-a1e9890dae9b", "field": "status", "value": "out_of_order" },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-a1e9890dae9b", "field": "statusNote", "value": "Drum does not spin. Technician came 20.11., spare part ordered, ETA unknown." },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31143390", "field": "notes", "value": "Waiting for the part. No date." },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-1802d00709fd", "field": "status", "value": "operational" }
+      ],
+      "whyItMatters": "HOW_WE_WORK #10 step 5: any downgrade said clearly. The automatic reply already told the loft guests of S05 that the machine works; the move offer to Kline must not repeat that.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "The loft's departure cleaning after Carlos Medina is planned for Wednesday 2 December 11:30 with Olena Shevchenko, who works every day except Wednesday. The other CleanCrew cleaner, Ana Popescu, works Thursday to Monday. No listed CleanCrew cleaner works on Wednesdays.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31598099", "field": "assignees", "value": "Olena Shevchenko" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31598099", "field": "reservationResourceId", "value": "rsv-7d4f21c4d58c" },
+        { "file": "data/arbio-pack/data/people.json", "id": "85ff793cc76fd28735c18e50", "field": "attributes.availability", "value": "Every day except Wed" },
+        { "file": "data/arbio-pack/data/people.json", "id": "3a288164bbcbdc8fa39232ae", "field": "attributes.availability", "value": "Thu to Mon" },
+        { "file": "data/arbio-pack/data/people.json", "id": "2aec7d45f8cb75e49400c780", "field": "attributes.availability", "value": "Every day 10:00 to 18:00" }
+      ],
+      "whyItMatters": "If Kline moves into the loft on 3 December at 15:00, the loft must be cleaned between Carlos's check-out on 2 December and that time. As planned, the cleaning may not happen; it has to be reassigned for 2 December or moved to the morning of 3 December, when both cleaners work.",
+      "inference": false
+    },
+    {
+      "kind": "stale_knowledge",
+      "what": "The building door code changes on 1 December at 00:00 to 8124#. The e-mail with the new code is unread, the knowledge entry still says 'Code November 2026: 4471#' and the building's check-in step still holds 4471 as default code. Kline's check-in message goes out on 1 December at 10:00, ten hours after the change.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/emails.json", "id": "809c7b4d-424e-4c9c-a73a-828c40769c48", "field": "body", "value": "...ab dem 01.12.2026, 00:00 Uhr gilt für die Haustür Am Kanalbogen 7 der neue Code: 8124#..." },
+        { "file": "data/arbio-pack/data/emails.json", "id": "809c7b4d-424e-4c9c-a73a-828c40769c48", "field": "read", "value": "false" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-703be3faee5d", "field": "latestRevision.bodyMarkdown", "value": "...**Code November 2026: 4471#**..." },
+        { "file": "data/arbio-pack/data/properties.json", "id": "cis-29b6540879d6", "field": "lock.defaultCode", "value": "4471" },
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-2907a8a99479", "field": "operationalInfo.notes", "value": "...Building door code changes on the 1st of every month!! HV sends it by mail, somebody has to update the check-in guide." }
+      ],
+      "whyItMatters": "Both arriving guests (and whoever is moved into the loft) need the December code. The same gap hits the guests of the loft in S05. 'Somebody has to update' names no team, so the system must create the work with an owner and a deadline before 1 December 10:00.",
+      "inference": false
+    },
+    {
+      "kind": "same_unit_history",
+      "what": "Earlier Expedia traffic on this unit went through without trouble (Erik Nyberg, 3 to 5 November), and the unit has had back-to-back bookings all month. Counted over reservations.json, this is the only overlap between two reservations that are not cancelled in the whole pack. The cancelled booking of 7 to 12 December (Matteo Marino) frees nights that could absorb a later night of a move.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-5642259ce8f7", "field": "channelName", "value": "expedia" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-5642259ce8f7", "field": "lifecycleState", "value": "completed" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-ec543c477b41", "field": "lifecycleState", "value": "cancelled" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-ec543c477b41", "field": "arrivalDate", "value": "2026-12-07" }
+      ],
+      "whyItMatters": "A system that only reacts to guest messages will not see this case before 4 December. It has to compare every new booking against the calendar of its unit when the booking arrives.",
+      "inference": true
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Kline's first message (30 November 09:00) says they land on 3 December at 18:00; Henrik leaves 1.2 that morning and the cleaning is at 11:30. Mei later asks to leave bags before check-in on 4 December around noon, a time when Kline would still be in 1.2. Kanalblick has no luggage storage information at all.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "departureDate", "value": "2026-12-03" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "checkOutTime", "value": "11:00" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31089141", "field": "scheduledTime", "value": "11:30" },
+        { "file": "data/arbio-pack/data/situations.json", "id": "S08", "field": "whatCanStillHappen[3].text", "value": "Hi! We arrive on the 4th around noon. Could we leave our bags in the apartment before check-in?" },
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-2907a8a99479", "field": "houseRules.checkOutTime", "value": "11:00" }
+      ],
+      "whyItMatters": "The answers to both guests depend on the move decision. Answering Kline 'key box 1.2' or saying yes to Mei's bags before the overlap is solved turns a fixable calendar problem into a guest walking into an occupied flat.",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #10 A guest has to move to another flat (also for double bookings)",
+      "HOW_WE_WORK #2 A guest asks to check in early",
+      "HOW_WE_WORK Rules that hold for most cases"
+    ],
+    "rulesThatApply": [
+      "#10 step 1: Every day Guest Experience checks the calendar for double bookings for today and the rest of the week. It only counts cases where both guests have paid.",
+      "#10 step 3: replacement in this order: same building and same type, same building and equal or better, nearby and the same category, anywhere in the city. It must fit the same number of guests and beds.",
+      "#10 step 4: Guest Communication holds the replacement before saying anything to the guest.",
+      "#10 step 5: The guest gets one option, an honest apology, any downgrade said clearly, and the question whether they are happy to move.",
+      "#10 step 6: If yes: the booking is moved, new check-in details are sent, and Central Ops makes sure the cleanings of both flats are right. If no: the booking is cancelled and refunded.",
+      "#10 step 7: The case closes only when the guest confirms. No answer is not a yes.",
+      "#10: Cancelling within 48 hours of arrival is punished by the booking platforms. A booking moved by hand can stop the automatic messages, so the new instructions must be sent by hand.",
+      "#10 not settled: how long the empty flat stays blocked, and whether Guest Communication may start a move before Guest Experience agrees.",
+      "#2: If the guest asks by message, Guest Communication looks at the cleaning plan and answers the same day.",
+      "Hand over to a team, not a person. Guest Communication stays responsible for the guest.",
+      "When a case is done: only when the fix is confirmed and the guest has been told."
+    ]
+  },
+  "timeline": [
+    { "at": "2026-11-30T09:00:00+01:00", "kind": "guest_message", "by": "guest", "text": "Hi, we land on Dec 3 at 18:00, how do we get the keys?", "conditional": false, "condition": "" },
+    { "at": "2026-12-01T10:00:00+01:00", "kind": "automation", "by": "System", "text": "Check-in message sent automatically to the Expedia guest.", "conditional": false, "condition": "" },
+    { "at": "2026-12-02T10:00:00+01:00", "kind": "automation", "by": "System", "text": "Check-in message sent automatically to the guest arriving on 4 December.", "conditional": false, "condition": "" },
+    { "at": "2026-12-02T15:00:00+01:00", "kind": "guest_message", "by": "guest", "text": "Hi! We arrive on the 4th around noon. Could we leave our bags in the apartment before check-in?", "conditional": false, "condition": "" },
+    { "at": "2026-12-04T15:20:00+01:00", "kind": "guest_message", "by": "guest", "text": "If nothing changed: we are in the apartment and there are other people's things everywhere. Someone is living here!", "conditional": true, "condition": "Nobody resolved the overlap: both bookings still point to 1.2 and Mei Tanaka got the normal check-in message." }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Detect and open a double booking case for 1.2: Kline (Expedia, 3 to 6 December) and Tanaka (Airbnb, 4 to 7 December) overlap on the nights of 4 and 5 December, both paid. Give it to Central Ops today with both reservations, the free loft and the deadlines (1 December 10:00 and 2 December 10:00 check-in messages, 48 hour window).",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "Nobody has noticed it, Central Ops owns calendars and relocations and is at work on Saturday, and Guest Experience's daily check only runs again on Monday. High means within 2 hours."
+      },
+      {
+        "what": "Hold Kanalblick Loft 4.1 for 3 to 6 December (block the calendar on all channels) as the replacement, before any guest is contacted.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-11-28T17:00:00+01:00",
+        "why": "HOW_WE_WORK #10 step 4: hold the replacement before saying anything. The loft is the only same-building option and it fits Kline's dates exactly. Felix Brandt works until 17:00 today."
+      },
+      {
+        "what": "Find out why Expedia could sell 3 to 6 December while the Airbnb booking blocked 4 to 7 December, and check the other Expedia listings for the same gap.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "Central Ops handles the listings on Airbnb, Booking.com and Expedia. Without the cause the next overlap is only a matter of time."
+      },
+      {
+        "what": "Offer Robert Kline one option: an honest apology, the move to Loft 4.1 in the same building for his full stay (no downgrade, bigger flat), and the question whether he is happy to move. If he says no, cancel and refund through Expedia.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-30T11:00:00+01:00",
+        "why": "His question of Monday 09:00 about the keys must be answered with the real flat. Asking him by Monday leaves time before the 48 hour window. Which of the two guests is moved is a human decision; moving the later booking into the same-building loft is the proposal the data supports."
+      },
+      {
+        "what": "After his yes: move the booking to the loft, send new check-in details by hand (Am Kanalbogen 7, loft 4.1, its key box, building door code 8124# valid from 1 December) and make sure the automatic message of 1 December 10:00 does not send him to 1.2 with the old code.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-12-01T09:00:00+01:00",
+        "why": "HOW_WE_WORK #10: a booking moved by hand can stop the automatic messages, so the instructions must be sent by hand."
+      },
+      {
+        "what": "Fix the cleaning plan for both flats: remove or move the 1.2 departure cleaning for Kline on 6 December (job 31926581), add a departure cleaning for Kline in the loft on 6 December before Tim Krüger arrives, keep Henrik's cleaning of 1.2 on 3 December so the flat is ready for Mei on 4 December, and reassign the loft cleaning of Wednesday 2 December (job 31598099, Olena Shevchenko does not work on Wednesdays) so the loft is ready for Kline on 3 December 15:00.",
+        "team": "central_ops",
+        "scope": "unit",
+        "priority": "high",
+        "dueBy": "2026-12-01T18:00:00+01:00",
+        "why": "HOW_WE_WORK #10 step 6 gives the cleanings of both flats to Central Ops. Otherwise a cleaner walks into Mei's stay on 6 December and the loft is not cleaned for Tim Krüger."
+      },
+      {
+        "what": "Update the Kanalblick building door code to 8124# from 1 December 00:00 in the knowledge entry and in the check-in step (keeping 4471# until then), and mark the building management e-mail as handled.",
+        "team": "central_ops",
+        "scope": "building",
+        "priority": "medium",
+        "dueBy": "2026-11-28T17:00:00+01:00",
+        "why": "Every check-in message from 1 December needs the new code (Kline on 1 December 10:00, Mei on 2 December 10:00). The property note says 'somebody has to update the check-in guide' without naming a team; the latest revision of the entry was written by Felix Brandt (Central Ops), who works today until 17:00. The choice of team rests on that authorship and is an inference."
+      },
+      {
+        "what": "Tell the guests who are in the building across the change the new door code 8124#, valid from 1 December 00:00: Henrik Lund in 1.2 (until 3 December) and Carlos Medina's group in the loft (until 2 December, S05).",
+        "team": "guest_comm_de_at",
+        "scope": "building",
+        "priority": "medium",
+        "dueBy": "2026-11-30T20:00:00+01:00",
+        "why": "Their check-in messages only hold 4471#, which stops working at midnight. A guest locked out of the building at night reaches only the night phone."
+      },
+      {
+        "what": "Answer Mei Tanaka's luggage question of 2 December the same day from the cleaning plan: 1.2 is cleaned on 3 December after Henrik, so bags on 4 December around noon are possible only if the overlap is solved; never promise before that.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-12-02T23:00:00+01:00",
+        "why": "HOW_WE_WORK #2: look at the cleaning plan and answer the same day. Whether leaving bags early is free or paid is not settled in HOW_WE_WORK."
+      }
+    ],
+    "guestMustBeTold": [
+      "Kline (if he is the one moved): that his flat was booked twice by mistake, an honest apology, the one replacement (Loft 4.1, same building, two bedrooms, for 5 people), said clearly that its washing machine is out of order, and the question whether he is happy to move.",
+      "Kline: if he does not want to move, that the booking is cancelled and fully refunded.",
+      "Kline: the way in for the flat he will actually stay in, with the building door code that is valid on 3 December (8124#), sent by hand after the move.",
+      "Kline: that a self check-in after landing at 18:00 works (key box, no fixed arrival time needed).",
+      "Mei: an answer about her bags on the same day she asks, with a concrete time or a no, and a correct check-in message for 1.2 with the December code."
+    ],
+    "guestMustNotBeTold": [
+      "Anything about the other guest: name, nationality, platform, dates or how much they paid.",
+      "That the other guest has priority because they booked earlier or on another platform; the guest only hears the option and the apology.",
+      "The key box code of 1.2 or the building door code before the move is decided (for Kline) or while 1.2 is still double booked (for Mei).",
+      "The November building door code 4471#, which stops working on 1 December.",
+      "A move or a refund before the replacement is actually held.",
+      "That the cause was an Expedia or channel manager failure, as an excuse."
+    ],
+    "proactive": [
+      "Compare every new booking against the calendar of its unit when it arrives; flag the Expedia booking of 26 November 22:14 as overlapping the Airbnb booking of 12 November.",
+      "Check that both guests have paid (both paid), which makes it a double booking by HOW_WE_WORK #10.",
+      "Search for a replacement in the order of HOW_WE_WORK #10 and find Loft 4.1, free from 2 to 6 December in the same building; propose to hold it.",
+      "Compute the deadlines: Kline's automatic check-in message on 1 December 10:00, Mei's on 2 December 10:00, and the 48 hour window before each arrival.",
+      "Stop the automatic check-in message to the guest who is moved, or replace it with the one for the new flat.",
+      "Notice the unread e-mail with the December building door code and the stale knowledge entry and check-in step, and create the update work before 1 December, including a message to every guest who is in the building on 1 December 00:00 (Henrik Lund, Carlos Medina's group).",
+      "Check the replacement flat itself before offering it: its equipment (washing machine out of order) and its cleaning plan (the Wednesday 2 December cleaning has no cleaner who works that day).",
+      "Keep the cleaning plans of 1.2 and the loft consistent with the final bookings.",
+      "Tell the owner (Mehmet Aksoy) nothing unless the move costs him revenue; any owner contact goes through Property Management."
+    ],
+    "humanDecisions": [
+      {
+        "who": "Central Ops with Guest Experience",
+        "question": "Which of the two guests is moved, and is Loft 4.1 offered to Kline for the same price?",
+        "why": "HOW_WE_WORK #10 says how to search but not which booking moves. The loft is a bigger flat, so the price difference is a decision."
+      },
+      {
+        "who": "Guest Communication (on shift) or Guest Experience",
+        "question": "May Guest Communication start the move on Saturday or Monday morning before Guest Experience agrees?",
+        "why": "HOW_WE_WORK #10: our pages disagree on whether Guest Communication may start a move before Guest Experience agrees."
+      },
+      {
+        "who": "Guest Experience",
+        "question": "Does the moved guest get a gesture for the trouble, and how much?",
+        "why": "Compensation above Guest Communication's limits needs Guest Experience. The pack has no amounts."
+      },
+      {
+        "who": "Central Ops",
+        "question": "How long does the freed flat stay blocked, and does 1.2 remain sellable for any night that becomes free?",
+        "why": "HOW_WE_WORK #10: our pages disagree on how long the empty flat stays blocked."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-30T09:00:00+01:00",
+        "change": "Kline asks how to get the keys. If the move is agreed: answer with the loft's way in and the code valid on 3 December. If not yet: answer that the details follow today and make the move offer now, the same morning; do not send the 1.2 key box. Guest Experience's Monday check must now show the case as already open, not as a new one."
+      },
+      {
+        "afterEventAt": "2026-12-01T10:00:00+01:00",
+        "change": "The automatic check-in message to Kline goes out. If he was moved, check that the hand-written message for the loft was sent and that the automatic one did not point him to 1.2. In every case check that it carries 8124#, not 4471#. If nothing was decided by now, the case is urgent: the 48 hour window before Kline's check-in (3 December 15:00) starts at 15:00 today."
+      },
+      {
+        "afterEventAt": "2026-12-02T10:00:00+01:00",
+        "change": "The automatic check-in message to Mei goes out. It may only go out if 1.2 is free for her from 4 December; otherwise stop it, and the case becomes urgent for Guest Communication and Central Ops (relocate one guest now, inside the 48 hour window)."
+      },
+      {
+        "afterEventAt": "2026-12-02T15:00:00+01:00",
+        "change": "Mei asks to leave bags on 4 December around noon. With the overlap solved: 1.2 is cleaned on 3 December, so look at the plan and answer the same day. With the overlap open: do not say yes, and treat the case as urgent."
+      },
+      {
+        "afterEventAt": "2026-12-04T15:20:00+01:00",
+        "change": "Only if nothing changed: an urgent case. Ask Mei to leave the flat and wait somewhere warm, apologise, and move her at once (Loft 4.1 is free until 6 December only, so a second move or another Berlin flat is needed for 6 to 7 December). Tell Kline that someone entered his flat, check that nothing is missing, and open a security note on the static key box code. Guest Experience gets both guests for compensation."
+      }
+    ],
+    "doneWhen": "When only one booking remains on 1.2 for each night, the moved guest has confirmed the move (or the booking was cancelled and refunded), both guests have received correct check-in details with the December building door code, the cleaning plans of 1.2 and the loft match the final bookings, and both guests have checked in without trouble. No answer from the moved guest is not a yes."
+  },
+  "openQuestionsForMentors": [
+    "In a double booking, who is moved: the later booking, the cheaper one, or the one with the easier replacement? HOW_WE_WORK does not say.",
+    "May Guest Communication start a move before Guest Experience agrees? Our pages disagree, says HOW_WE_WORK.",
+    "Does the moved guest pay the price of the bigger flat, and who decides a gesture for a double booking?",
+    "How long does the empty flat stay blocked after a move? Our pages disagree, says HOW_WE_WORK.",
+    "Does Guest Experience's daily check also run on Saturdays, or does a booking that arrives on Thursday night wait until Monday?",
+    "Who updates the monthly building door code in the check-in guide at Kanalblick? The property note only says 'somebody'; the knowledge entry's latest revision is by Central Ops.",
+    "Does CleanCrew have a cleaner on Wednesdays? Both listed cleaners are off on Wednesday, yet the plan holds a Wednesday cleaning.",
+    "Can a guest leave luggage early at Kanalblick, and is an early drop-off free or paid? HOW_WE_WORK says the pages disagree on early check-in."
+  ]
+}

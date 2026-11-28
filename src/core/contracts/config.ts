@@ -16,6 +16,11 @@ export interface GeminiConfig {
 export interface GradiumConfig {
   apiKey: string
   voiceId?: string
+  /** e.g. https://eu.api.gradium.ai/api. Default: the adapter's documented base URL. */
+  baseUrl?: string
+  /** REST path of file transcription; Gradium's own scripts use /post/speech/asr (GRADIUM_STT_PATH). */
+  speechToTextPath?: string
+  textToSpeechPath?: string
 }
 
 export interface VonageConfig {
@@ -40,12 +45,27 @@ export interface ClickHouseConfig {
 
 export interface TavilyConfig {
   apiKey: string
+  /** Brand to manufacturer domain for manual lookups, e.g. { vaillant: 'vaillant.de' }. Overrides the built-in map. */
+  manufacturerDomains?: Record<string, string>
 }
 
 export interface LocalModelConfig {
   /** Base URL of an OpenAI-compatible or Ollama endpoint on this machine or network. */
   url: string
   model: string
+  api?: 'openai' | 'ollama'
+  /** Hosts allowed besides localhost and private networks. */
+  allowedHosts?: string[]
+  apiKey?: string
+  timeoutMs?: number
+}
+
+/** Speech to text on this machine (whisper.cpp), for audio that must not leave the building. */
+export interface LocalWhisperConfig {
+  /** LOCAL_WHISPER_MODEL */
+  modelPath: string
+  /** LOCAL_WHISPER_BIN; default whisper-cli on PATH. */
+  executable?: string
 }
 
 export interface FeatureFlags {
@@ -75,5 +95,6 @@ export interface AppConfig {
   clickhouse?: ClickHouseConfig
   tavily?: TavilyConfig
   localModel?: LocalModelConfig
+  localWhisper?: LocalWhisperConfig
   features: FeatureFlags
 }

@@ -4,6 +4,7 @@ import { classify } from './classify'
 import { interpretContractorMessage } from './contractor'
 import { decide } from './decision'
 import { extractFacts } from './extract-facts'
+import { interpretExternalMessage } from './external'
 import { createRuntime } from './runtime'
 import type { GeminiOverrides } from './runtime'
 import { restateStaffAnswer } from './staff-answer'
@@ -20,6 +21,9 @@ import { restateStaffAnswer } from './staff-answer'
  *   a GeminiError when the provider could not be reached in time (an outage is not a judgement).
  *   The decision model rejects with a GeminiError on every failure, so the caller's fallback applies.
  * - Time limits: 10 s for text and decisions, 45 s for media, one retry after a network error or a 5xx.
+ * - Every interaction is sent with store false, so the provider keeps neither request nor answer. Videos go
+ *   through the Files API and are deleted after use; a video the API rejects is re-encoded with ffmpeg
+ *   (H.264/AAC in MP4) and sent once more.
  * - The API key lives in one closure (client.ts). It is on no returned object and in no log line or error.
  */
 
@@ -40,6 +44,7 @@ export function createGeminiPerception(config: GeminiConfig, deps: AdapterDeps, 
     analyzeMedia: (input) => analyzeMedia(runtime, input),
     interpretContractorMessage: (input) => interpretContractorMessage(runtime, input),
     restateStaffAnswer: (input) => restateStaffAnswer(runtime, input),
+    interpretExternalMessage: (input) => interpretExternalMessage(runtime, input),
   }
 }
 
@@ -55,3 +60,5 @@ export { GeminiError, isGeminiError } from './errors'
 export type { GeminiErrorKind } from './errors'
 export type { GeminiApi } from './client'
 export type { GeminiOverrides, GeminiTimeouts } from './runtime'
+export { createFfmpegTranscoder } from './transcode'
+export type { Transcoder } from './transcode'

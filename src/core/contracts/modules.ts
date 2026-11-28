@@ -11,7 +11,8 @@ import type {
   StateApi,
   VisibilityApi,
 } from './api'
-import type { AppConfig, ClickHouseConfig, GeminiConfig, GradiumConfig, LocalModelConfig, TavilyConfig, VonageConfig } from './config'
+import type { AppConfig, ClickHouseConfig, GeminiConfig, GradiumConfig, LocalModelConfig, LocalWhisperConfig, TavilyConfig, VonageConfig } from './config'
+import type { CaseVariantGenerator, EvalsApi } from './evals'
 import type { ModelDecision } from './actions'
 import type { Playbook, PlaybookSet } from './playbook'
 import type { PolicyRules } from './policy'
@@ -257,6 +258,8 @@ export interface ModuleManifest {
   '@adapters/gradium': {
     createGradiumSpeechToText(config: GradiumConfig, deps: AdapterDeps): SpeechToText
     createGradiumTextToSpeech(config: GradiumConfig, deps: AdapterDeps): TextToSpeech
+    /** Transcription on this machine, wrapping the guest-voice team's whisper.cpp runner. */
+    createLocalSpeechToText(config: LocalWhisperConfig, deps: AdapterDeps): SpeechToText
   }
   '@adapters/vonage': {
     createVonageMessaging(config: VonageConfig, deps: AdapterDeps): MessagingChannel
@@ -267,7 +270,7 @@ export interface ModuleManifest {
     createClickHouseAnalytics(config: ClickHouseConfig, deps: AdapterDeps): Analytics
     /** ClickHouse as the system of record. payloadKey encrypts event payloads before they leave the server. */
     createClickHouseEventStore(config: ClickHouseConfig, deps: AdapterDeps & { ids: IdGenerator; payloadKey: string }): EventStore
-    /** CREATE statements for tables and materialized views, in order. */
+    /** CREATE statements for the database, tables and report views, in order. */
     clickHouseSchema(database: string): string[]
   }
   '@adapters/tavily': {
@@ -275,6 +278,13 @@ export interface ModuleManifest {
   }
   '@adapters/local-model': {
     createLocalDecisionModel(config: LocalModelConfig, deps: AdapterDeps): DecisionModel
+  }
+  '@adapters/authenticity': {
+    createC2paAuthenticity(deps: AdapterDeps): MediaAuthenticity
+  }
+  '@evals': {
+    evalsApi: EvalsApi
+    createPerturbationVariantGenerator(): CaseVariantGenerator
   }
   '@adapters/mock': {
     createMockPerception(): PerceptionModel

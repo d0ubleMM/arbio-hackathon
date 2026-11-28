@@ -162,6 +162,8 @@ export interface Transcript {
   text: string
   language?: LanguageTag
   durationSeconds?: number
+  /** Timed segments where the provider returns them (corrected for the provider's delay). */
+  segments?: { text: string; startSeconds?: number; stopSeconds?: number }[]
 }
 
 export interface SttStream {
@@ -224,6 +226,10 @@ export interface ChannelStatus {
   providerMessageId: string
   status: 'submitted' | 'delivered' | 'read' | 'rejected' | 'undeliverable'
   at: IsoTime
+  /** The clientRef given at send time. */
+  clientRef?: string
+  /** Closed provider code for rejections, e.g. '1340'. */
+  errorCode?: string
 }
 
 /** Content with addresses and secrets already resolved, ready for the provider. Never stored. */
@@ -234,7 +240,8 @@ export type ResolvedOutbound =
 
 export interface MessagingChannel {
   readonly channel: 'whatsapp' | 'sms'
-  send(input: { toE164: string; content: ResolvedOutbound }): Promise<{ providerMessageId: string }>
+  /** clientRef: up to 100 characters of [A-Za-z0-9_.:-], never personal data; echoed in status callbacks. */
+  send(input: { toE164: string; content: ResolvedOutbound; clientRef?: string }): Promise<{ providerMessageId: string; acceptedMessages?: number }>
   /** Authenticity check of an incoming webhook. A request that fails is dropped and flagged. */
   verifyWebhook(request: WebhookRequest): boolean
   parseInbound(body: unknown): InboundChannelMessage[]
@@ -438,7 +445,8 @@ export interface ExternalLookup {
 /** Checks media for machine-readable signs of generation or editing. A missing signal proves nothing. */
 export interface MediaAuthenticity {
   check(input: { bytes: Uint8Array; mime: string }): Promise<{
-    verdict: 'no_signal' | 'ai_watermark_found' | 'provenance_present' | 'unavailable'
+    /** ai_declared: the file's Content Credentials declare it as generated (IPTC trainedAlgorithmicMedia). */
+    verdict: 'no_signal' | 'ai_watermark_found' | 'ai_declared' | 'provenance_present' | 'unavailable'
     detail?: string
   }>
 }

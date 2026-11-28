@@ -7,8 +7,11 @@ import type { FactPlan } from './facts'
 import { labelFor, parseTimestamp, prepareMedia, selectItems, toNormalizedBox } from './media'
 import type { SentItem } from './media'
 import { instructionBlock, paragraphs } from './prompts'
+import { toGeminiError } from './errors'
+import type { GeminiError } from './errors'
 import { generateJson, logFailure, orSafe, rejectShape, withPolicy } from './runtime'
 import type { Runtime } from './runtime'
+import type { Transcoder } from './transcode'
 import { cleanLine, cleanLines, languageTag, referenceLine, untrustedSection } from './text'
 
 type AnalyzeInput = Parameters<PerceptionModel['analyzeMedia']>[0]
@@ -236,6 +239,97 @@ async function deleteUploads(runtime: Runtime, names: string[]): Promise<void> {
   }
 }
 
+/** One full attempt: media parts (inline or uploaded), then the model call. */
+async function attemptAnalysis(runtime: Runtime, input: AnalyzeInput, layout: MediaLayout, plan: FactPlan, uploadedNames: string[]): Promise<MediaAnalysis> {
+  const media = await prepareParts(runtime, layout, uploadedNames)
+  const raw = await generateJson(runtime, {
+    task: 'analyze_media',
+    model: runtime.models.strong,
+    system: ANALYZE_MEDIA_INSTRUCTIONS,
+    input: analyzeMediaParts(layout, media, analyzeMediaDetails(input, layout, plan)),
+    schema: analyzeMediaSchema(layout, plan),
+    timeoutMs: runtime.timeouts.mediaMs,
+    thinking: runtime.thinking.media,
+  })
+  return readAnalysis(raw, layout, plan, input.language)
+}
+
+function hasVideo(layout: MediaLayout): boolean {
+  return [...layout.reference, ...layout.submitted].some((item) => item.kind === 'video')
+}
+
+/**
+ * A rejection that a re-encoded video can cure. 404 (unknown model or endpoint) is a configuration error
+ * and must surface as one instead of ending as an "unclear" judgement after a pointless re-encode.
+ */
+function isMediaRejection(failure: GeminiError): boolean {
+  return failure.kind === 'bad_request' && failure.status !== 404
+}
+
+/** Runs the transcoder under its own deadline. Not retried: ffmpeg failing twice on the same bytes is not flaky. */
+async function transcodeOne(runtime: Runtime, transcode: Transcoder, item: SentItem): Promise<SentItem> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), runtime.timeouts.transcodeMs)
+  try {
+    const output = await transcode({ bytes: item.input.bytes, mime: item.mime }, controller.signal)
+    return { ...item, input: { ...item.input, bytes: output.bytes, mime: output.mime }, mime: output.mime }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * The same layout with every video re-encoded to H.264/AAC in MP4. Numbers and media ids stay as they
+ * are, so findings still map to the media the guest sent. Undefined if a video cannot be re-encoded.
+ */
+async function transcodeLayout(runtime: Runtime, transcode: Transcoder, layout: MediaLayout): Promise<MediaLayout | undefined> {
+  const started = runtime.now().getTime()
+  const convert = async (items: SentItem[]): Promise<SentItem[]> => {
+    const converted: SentItem[] = []
+    for (const item of items) converted.push(item.kind === 'video' ? await transcodeOne(runtime, transcode, item) : item)
+    return converted
+  }
+  try {
+    const result = { ...layout, reference: await convert(layout.reference), submitted: await convert(layout.submitted) }
+    runtime.logger.info('gemini video re-encoded after rejection', { task: 'media_transcode', ms: runtime.now().getTime() - started })
+    return result
+  } catch (error) {
+    logFailure(runtime, 'media_transcode', runtime.models.strong, error, started)
+    return undefined
+  }
+}
+
+/**
+ * If the provider rejects a request that carries a video (HTTP 400, or an upload it cannot process), the
+ * videos are re-encoded once and the request is sent again. A second rejection, or a video that cannot
+ * be re-encoded, gives the unclear result: a person or a live session has to look.
+ */
+async function analyzeWithTranscodeRetry(
+  runtime: Runtime,
+  input: AnalyzeInput,
+  layout: MediaLayout,
+  plan: FactPlan,
+  uploadedNames: string[],
+): Promise<MediaAnalysis> {
+  try {
+    return await attemptAnalysis(runtime, input, layout, plan, uploadedNames)
+  } catch (error) {
+    const failure = toGeminiError(error)
+    const transcode = runtime.transcode
+    if (!isMediaRejection(failure) || transcode === undefined || !hasVideo(layout)) throw failure
+    const converted = await transcodeLayout(runtime, transcode, layout)
+    if (converted === undefined) return unclear(UNREADABLE, input.language)
+    try {
+      return await attemptAnalysis(runtime, input, converted, plan, uploadedNames)
+    } catch (second) {
+      const again = toGeminiError(second)
+      if (!isMediaRejection(again)) throw again
+      runtime.logger.warn('gemini rejected the video also after re-encoding, unclear result used', { task: 'analyze_media', code: again.code })
+      return unclear(UNREADABLE, input.language)
+    }
+  }
+}
+
 export async function analyzeMedia(runtime: Runtime, input: AnalyzeInput): Promise<MediaAnalysis> {
   const layout = layoutMedia(input)
   if (layout.submitted.length === 0) return unclear(NOTHING_USABLE, input.language)
@@ -245,19 +339,7 @@ export async function analyzeMedia(runtime: Runtime, input: AnalyzeInput): Promi
     return await orSafe(
       runtime,
       'analyze_media',
-      async () => {
-        const media = await prepareParts(runtime, layout, uploadedNames)
-        const raw = await generateJson(runtime, {
-          task: 'analyze_media',
-          model: runtime.models.strong,
-          system: ANALYZE_MEDIA_INSTRUCTIONS,
-          input: analyzeMediaParts(layout, media, analyzeMediaDetails(input, layout, plan)),
-          schema: analyzeMediaSchema(layout, plan),
-          timeoutMs: runtime.timeouts.mediaMs,
-          thinking: runtime.thinking.media,
-        })
-        return readAnalysis(raw, layout, plan, input.language)
-      },
+      () => analyzeWithTranscodeRetry(runtime, input, layout, plan, uploadedNames),
       () => unclear(UNREADABLE, input.language),
     )
   } finally {

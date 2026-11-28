@@ -1,0 +1,289 @@
+{
+  "id": "S09",
+  "title": "Internet down before an important call",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": ["unt-467bd4d4d64f", "unt-01c572fed84c"],
+    "reservationResourceIds": ["rsv-c3c3c18f9dec", "rsv-b4009559be7f", "rsv-e4c67947410e"],
+    "buildingResourceId": "bld-51c890fc63a9",
+    "propertyResourceId": "prp-2907a8a99479",
+    "city": "Berlin"
+  },
+  "people": {
+    "guest": {
+      "name": "Henrik Lund",
+      "language": "en",
+      "party": "1 adult from Aarhus (DK), business traveller working from the flat, direct booking, 21 November to 3 December 2026 (12 nights), writes on WhatsApp"
+    },
+    "teams": ["guest_comm_de_at", "property_management_de", "guest_experience"],
+    "externals": ["Internet provider (fiber)", "ElektroBlitz Berlin"]
+  },
+  "stateAt10": [
+    "Reservation rsv-c3c3c18f9dec: Henrik Lund, 1 adult, direct booking, Kanalblick Work and Stay (1.2), 21 November to 3 December (12 nights), during_stay, paid 1300.50 EUR; long stay rate of 95 EUR per night; guest note 'Long stay rate. Remote worker.'",
+    "The conversation runs on WhatsApp. On 22 November he wrote 'Wifi is super fast, thanks!'.",
+    "08:52 he wrote that the internet is down since about 08:30 and he has a client call at 11:00. 08:53 the automatic reply told him to unplug the Vodafone Station.",
+    "09:20 he wrote that there is no Vodafone Station but a FRITZ!Box, that he restarted it, that the Internet light stays off, and that his phone shows a network called Kanalblick-12 he cannot join. 09:21 the automatic reply handed over. At 10:00 no colleague has answered and both of his messages are unseen.",
+    "The router was replaced on 15 November (job 31906841, ElektroBlitz Berlin): FRITZ!Box 5590 Fiber, network KB12-5G, 500 Mbit measured. The unit data and the check-in message Henrik received name KB12-5G.",
+    "The knowledge entry 'Kanalblick 1.2 internet' (revision 1, June 2025, AI eligible) still describes the Vodafone Station, the network Kanalblick-12 and its password.",
+    "The flat is at Am Kanalbogen 7, 12047 Berlin. Kanalblick Loft 4.1 is in the same building: its guests (Tobias Keller) leave today at 12:30 and Carlos Medina arrives around 15:00.",
+    "No open repair job exists for 1.2. Guest Communication on Saturday: Lena Hartmann 07:00 to 15:00, Tomás Ribeiro 15:00 to 23:00. Property Management Berlin is on call through Sophie Wendt; ElektroBlitz Berlin works Mon to Fri."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "stale_knowledge",
+      "what": "The automatic reply sent instructions for a router that is no longer there. The knowledge entry for 1.2 still describes the Vodafone Station, network Kanalblick-12 and password Neukoelln2020. The unit data and the equipment list were updated after the router change of 15 November; the knowledge entry was not.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-4ce8284acf81", "field": "latestRevision.bodyMarkdown", "value": "...Router: Vodafone Station, hallway cupboard, top shelf...." },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-4ce8284acf81", "field": "latestRevision.createdAt", "value": "2025-06-12T12:30:00+02:00" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-4ce8284acf81", "field": "aiEligible", "value": "true" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "e25979ad-41a1-4c1d-a315-7106c51313d3", "field": "body", "value": "Sorry about that! Please unplug the Vodafone Station in the hallway cupboard (black cable at the back), wait 30 seconds and plug it in again. It takes about 5 minutes until the lights are white." },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-5bdcdd085228", "field": "notes", "value": "Replaced 15.11.2026, old one was a Vodafone Station" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-467bd4d4d64f", "field": "profile.wifiDetails.instructions", "value": "New router since 15.11.2026 (FRITZ!Box 5590 Fiber). Fiber, 500 Mbit." }
+      ],
+      "whyItMatters": "The same fact lives in three places and they disagree. The unit data is newer and confirmed by the repair job, so it wins. The entry must be corrected or switched off for the automatic replies before the next guest (Kline, 3 December, S08) asks, and the system must not repeat the restart advice.",
+      "inference": false
+    },
+    {
+      "kind": "same_unit_history",
+      "what": "Kanalblick-12 is the name of the old Vodafone network, which earlier guests received with its password in their check-in messages. Henrik's own check-in message named KB12-5G. That a network with the old name is still visible from the flat means the old router or a device with its name is still running somewhere nearby; the pack does not say where.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "80d6a81c-a682-46bc-a508-a038f060d997", "field": "body", "value": "...Wifi: Kanalblick-12 / Neukoelln2020..." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "ed63dcf0-347c-4377-a216-0b0c9b829b35", "field": "body", "value": "...Wifi: KB12-5G / Kanal-7419-Blick..." },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31906841", "field": "notes", "value": "Old Vodafone Station replaced by a FRITZ!Box 5590 Fiber. New network KB12-5G. 500 Mbit measured." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "24879989-6a75-4c00-ade4-0a2e19d9d75e", "field": "body", "value": "There is no Vodafone Station, there is a FRITZ!Box. I restarted it anyway, the Internet light stays off. Also my phone shows a network called Kanalblick-12 that I can't join, is that yours?" }
+      ],
+      "whyItMatters": "The honest answer to 'is that yours?' is 'not any more, do not use it'. Sending the old password to a network whose owner and line are unknown would be a security risk, and it is no fix: the outage is on the fiber line. Where the old router is now is unknown; Property Management should find out on the next visit.",
+      "inference": true
+    },
+    {
+      "kind": "contradiction",
+      "what": "The FRITZ!Box restarted and its Internet light stays off while the router itself works. That points to the line, not the device. The provider's status page at 10:50 confirms a fiber outage in 12047 Berlin Neukölln, the postcode of Kanalblick, expected fix 13:00.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-2907a8a99479", "field": "profile.address.zipCode", "value": "12047" },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-5bdcdd085228", "field": "model", "value": "FRITZ!Box 5590 Fiber" },
+        { "file": "data/arbio-pack/data/situations.json", "id": "S09", "field": "whatCanStillHappen[1].text", "value": "The provider's status page shows a fiber outage in 12047 Berlin Neukölln, expected fix 13:00." }
+      ],
+      "whyItMatters": "No technician can fix this, so no repair job should be sent to ElektroBlitz (who does not work on weekends anyway). Before 10:50 the system can already check the provider's status page itself (a web lookup with only the postcode, no guest data) instead of waiting for the guest to find out.",
+      "inference": false
+    },
+    {
+      "kind": "same_building",
+      "what": "Sharing the wifi of a neighbouring flat (HOW_WE_WORK #8 step 3) is not a real option. The only other Arbio flat in the building is Loft 4.1 on the 4th floor, its guests change today, and a fiber outage in the whole postcode most likely takes its line down as well.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-01c572fed84c", "field": "profile.locationInBuilding", "value": "4th floor, left of the lift" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-467bd4d4d64f", "field": "profile.locationInBuilding", "value": "Ground floor, second door on the right" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-01c572fed84c", "field": "profile.wifiDetails.ssid", "value": "Kanalblick-41" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-844fbcc19919", "field": "departureDate", "value": "2026-11-28" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-7d4f21c4d58c", "field": "arrivalDate", "value": "2026-11-28" }
+      ],
+      "whyItMatters": "The system should not hand out another guest's wifi password, and should know that the step does not help here. That the loft's line is on the same fiber is our inference; the pack does not name the loft's provider.",
+      "inference": true
+    },
+    {
+      "kind": "money",
+      "what": "Henrik booked this flat to work from it (business, remote worker, 12 nights at a long stay rate of 95 EUR). The precedent in the same unit: Nina Petrova, slow wifi with dropping video calls on 12 November, got one night refunded (her nightly rate, 97 EUR) because the router could only be replaced after her stay.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "guest.trip.purposeOfTravel", "value": "business" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "operationalData.guestNotes", "value": "Long stay rate. Remote worker." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "pricing.nightlyRate", "value": "95" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "totalPaid", "value": "1300.5" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "channelName", "value": "direct" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "43d59e54-2f45-41cc-a880-5af1ac37d543", "field": "body", "value": "Hi Nina, we are sorry. Our electrician will replace the router, earliest date is Sunday after your stay. As a small gesture we refund one night." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-b4009559be7f", "field": "pricing.nightlyRate", "value": "97" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-b4009559be7f", "field": "paymentState", "value": "partially_refunded" }
+      ],
+      "whyItMatters": "HOW_WE_WORK #8: more urgent for guests who work from the flat and stay three nights or more, and Guest Communication offers compensation within the limits. Henrik's outage lasted about 4 hours 45 minutes (08:30 to 13:15) on one day, caused by the provider; Nina's lasted days and was Arbio's router. The precedent is a reference, not a rule. Henrik booked directly, so any refund goes through Arbio's own payment, not a platform.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "The message has waited since 09:20 behind the hand-over sentence. The call is at 11:00. Lena Hartmann is on shift until 15:00; Guest Experience and the electrician do not work on Saturdays.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "0c16af49-65de-4d8e-a755-6152994ba923", "field": "body", "value": "Thank you for checking. I have passed this on to my colleagues, they will get back to you shortly." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "24879989-6a75-4c00-ade4-0a2e19d9d75e", "field": "isSeen", "value": "false" },
+        { "file": "data/arbio-pack/data/people.json", "id": "80204b2637f39f058f9823c3", "field": "attributes.availability", "value": "Sat and Sun early shift 07:00 to 15:00 this week" },
+        { "file": "data/arbio-pack/data/people.json", "id": "dd54e7d341657b56b714fe19", "field": "attributes.availability", "value": "Mon to Fri 08:00 to 17:00" },
+        { "file": "data/arbio-pack/data/people.json", "id": "b3ec11eccd4788afec67f392", "field": "attributes.availability", "value": "Mon to Fri 09:00 to 18:00." }
+      ],
+      "whyItMatters": "The useful window is before 11:00: tell him to stop troubleshooting, to use his phone's hotspot, and where to work. The compensation on Sunday falls on a weekend, when only Guest Communication is there.",
+      "inference": false
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Henrik leaves on 3 December, and the Expedia guest Robert Kline arrives the same day (S08, double booked with Mei Tanaka from 4 December). The automatic replies will give the next guests the same stale router advice unless the knowledge entry is fixed.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "departureDate", "value": "2026-12-03" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-e4c67947410e", "field": "arrivalDate", "value": "2026-12-03" }
+      ],
+      "whyItMatters": "The correction is unit-level work that outlives Henrik's case.",
+      "inference": false
+    },
+    {
+      "kind": "email",
+      "what": "Henrik is still in the flat when the building door code changes on 1 December 00:00. The unread e-mail of the building management gives the new code 8124# and says the old one stops working; Henrik's check-in message holds only 4471#.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/emails.json", "id": "809c7b4d-424e-4c9c-a73a-828c40769c48", "field": "body", "value": "...ab dem 01.12.2026, 00:00 Uhr gilt für die Haustür Am Kanalbogen 7 der neue Code: 8124#..." },
+        { "file": "data/arbio-pack/data/emails.json", "id": "809c7b4d-424e-4c9c-a73a-828c40769c48", "field": "read", "value": "false" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "ed63dcf0-347c-4377-a216-0b0c9b829b35", "field": "body", "value": "...Building door code: 4471#..." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c3c3c18f9dec", "field": "departureDate", "value": "2026-12-03" }
+      ],
+      "whyItMatters": "Henrik's conversation is open today anyway. Telling him the December code now, with the date it starts, avoids a second problem for the same guest on 1 December. The building-level update itself belongs to S08 and S05.",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK #8 The wifi does not work",
+      "HOW_WE_WORK #7 Something in the flat is broken",
+      "HOW_WE_WORK Rules that hold for most cases"
+    ],
+    "rulesThatApply": [
+      "#8 step 1: Guest Communication sends the wifi name and password again.",
+      "#8 step 2: If the router is in the flat, the guest restarts it and enters the password again.",
+      "#8 step 3: If it still does not work, Guest Communication shares the wifi of a neighbouring flat where that is possible.",
+      "#8 step 4: Guest Communication reports it to the local repair team and creates a repair job.",
+      "#8 step 5: Guest Communication offers compensation within the limits.",
+      "#8 What often goes wrong: it is not a same day fix (next working day, Monday on weekends). It is more urgent for guests who work from the flat and stay three nights or more. This guide is older than the others.",
+      "Fix first, compensate second.",
+      "Compensation depends on how bad the problem was and how long it lasted. Guest Communication decides within set limits. Above them Guest Experience approves.",
+      "When a case is done: only when the fix is confirmed and the guest has been told. A refund alone does not close a case.",
+      "How fast. Urgent: at once. High: within 2 hours."
+    ]
+  },
+  "timeline": [
+    { "at": "2026-11-28T10:25:00+01:00", "kind": "guest_message", "by": "guest", "text": "Still nothing. Is there anything else I can try? Otherwise I need to find a café with good wifi.", "conditional": false, "condition": "" },
+    { "at": "2026-11-28T10:50:00+01:00", "kind": "outside_world", "by": "System", "text": "The provider's status page shows a fiber outage in 12047 Berlin Neukölln, expected fix 13:00.", "conditional": false, "condition": "" },
+    { "at": "2026-11-28T11:10:00+01:00", "kind": "guest_message", "by": "guest", "text": "I took the call from my phone in the staircase. Not great.", "conditional": false, "condition": "" },
+    { "at": "2026-11-28T13:15:00+01:00", "kind": "guest_message", "by": "guest", "text": "It is back.", "conditional": false, "condition": "" },
+    { "at": "2026-11-29T09:00:00+01:00", "kind": "guest_message", "by": "guest", "text": "Can I get something back for yesterday? I paid for an apartment with internet to work from.", "conditional": false, "condition": "" }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Answer Henrik as a person before his call: the FRITZ!Box is the right router and KB12-5G the right network; the light staying off means the line, not the device; Kanalblick-12 is not Arbio's network any more and should not be used; suggest his phone's hotspot for the 11:00 call; say that Arbio is checking the provider.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T10:30:00+01:00",
+        "why": "He works from the flat on a 12 night stay (HOW_WE_WORK #8: more urgent). His message has waited since 09:20 and the call is at 11:00, which is tighter than the 2 hours of 'high'."
+      },
+      {
+        "what": "Check the provider's status for 12047 Berlin (only the postcode goes out, no guest data) and record the outage on the unit with the expected fix time.",
+        "team": "guest_comm_de_at",
+        "scope": "building",
+        "priority": "high",
+        "dueBy": "2026-11-28T10:50:00+01:00",
+        "why": "The cause decides whether a technician is needed. A postcode-wide outage affects the whole building, not only 1.2."
+      },
+      {
+        "what": "Report the outage to Property Management Berlin as a building-level note, not as a technician job: no repair is possible, nobody is sent. Close it when the line is back.",
+        "team": "property_management_de",
+        "scope": "building",
+        "priority": "low",
+        "dueBy": "2026-11-29T10:00:00+01:00",
+        "why": "HOW_WE_WORK #8 step 4 asks for a report and a repair job, but sending ElektroBlitz for a provider outage is useless (and they do not work on weekends). How Arbio records provider outages is an open question."
+      },
+      {
+        "what": "Correct the knowledge entry 'Kanalblick 1.2 internet' to the FRITZ!Box 5590 Fiber and KB12-5G (or switch it off for the automatic replies), and remove the old password from every place it still appears.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "The automatic reply used it on 12 November (still right then, the Vodafone Station was replaced on 15 November) and again today, when it was wrong; the next guest arrives on 3 December. Who maintains knowledge entries is not written down; the router change was a Property Management job."
+      },
+      {
+        "what": "Find out where the old Vodafone Station is and whether it still broadcasts 'Kanalblick-12'; switch it off or rename it.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "low",
+        "dueBy": "2026-12-03T18:00:00+01:00",
+        "why": "A network with Arbio's old name and an old password known to earlier guests confuses guests and is a risk. The next visit to the flat is the departure cleaning of 3 December."
+      },
+      {
+        "what": "Offer Henrik compensation within Guest Communication's limits after the fix, before he asks, based on the outage window (about 08:30 to 13:15 on Saturday) and his work purpose; pay it through the direct booking and tell him when it is paid.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-28T23:00:00+01:00",
+        "why": "HOW_WE_WORK #8 step 5: Guest Communication offers compensation within the limits. Fix first, compensate second: the offer comes after the line is back. On the weekend nobody from Guest Experience is there. On a direct booking there is no platform to refund through; FinOps (payments, Mon to Fri) probably makes the payout, which is our inference."
+      },
+      {
+        "what": "Tell Henrik the new building door code 8124#, valid from 1 December 00:00 (4471# stops working then), in the same conversation.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "low",
+        "dueBy": "2026-11-29T10:00:00+01:00",
+        "why": "He stays until 3 December and only has the November code. The e-mail with the new code is unread in the ops mailbox."
+      }
+    ],
+    "guestMustBeTold": [
+      "That his router and network (FRITZ!Box, KB12-5G) are correct and that he does not need to restart anything again.",
+      "That 'Kanalblick-12' is the name of the old router's network and he should not use it.",
+      "What he can do for the 11:00 call: his phone's hotspot, or a place to work.",
+      "Once known: that it is a fiber outage of the provider in the area, with the provider's expected fix time of 13:00 said as the provider's estimate.",
+      "When it is back: a short confirmation that it works again and a request to tell us if it drops.",
+      "The compensation decision in concrete terms, who made it and when it will be paid."
+    ],
+    "guestMustNotBeTold": [
+      "Again to restart a 'Vodafone Station' or any other step from the stale knowledge entry.",
+      "The old password Neukoelln2020, or the wifi name and password of another flat (Loft 4.1).",
+      "A promised fix time as Arbio's own promise; 13:00 is the provider's estimate.",
+      "That a technician is coming: none can fix a provider outage, and none works on Saturday.",
+      "Another 'we will get back to you shortly' without a name and a time.",
+      "Personal data of other guests in the building."
+    ],
+    "proactive": [
+      "Recognise from his 09:20 message that the automatic reply contradicted the unit data, trust the unit data and repair job of 15 November, and stop the stale advice.",
+      "Read 'Internet light off after a restart' as a line problem and check the provider's status for postcode 12047 before 10:50.",
+      "Flag the knowledge entry kne-4ce8284acf81 as stale, with the newer unit data and the repair job as evidence.",
+      "See that the guest works from the flat and has a call at 11:00, and give the reply a deadline before the call.",
+      "Notice that the outage covers the whole postcode and record it on the building, so that a message from the loft guests (arriving 15:00) is answered with the same facts.",
+      "Offer compensation within the limits after the fix, using the outage window and the Nina Petrova precedent as reference, before the guest asks.",
+      "See from the unread building management e-mail that Henrik's building door code stops working on 1 December during his stay, and send him the December code."
+    ],
+    "humanDecisions": [
+      {
+        "who": "Guest Communication on shift (Lena Hartmann until 15:00, then Tomás Ribeiro; Sunday the early shift)",
+        "question": "What compensation does Henrik get for about 5 hours without internet on one working day, caused by the provider?",
+        "why": "HOW_WE_WORK #8 step 5 says Guest Communication offers compensation within the limits; the limits are not in the pack. Guest Experience only works on weekdays."
+      },
+      {
+        "who": "Property Management Berlin (Jonas Albrecht, Monday)",
+        "question": "Should a work-from-home flat get a backup (mobile router) for line outages?",
+        "why": "The flat is sold for remote work ('fast wifi'), and a provider outage cannot be fixed by Arbio. Any change to the flat that costs money may need the owner (Mehmet Aksoy)."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T10:25:00+01:00",
+        "change": "If nobody has answered yet, the reply is now overdue against his call: answer at once with the hotspot advice and what is known; nothing else to try on the router. If an answer went out, follow up with the café or hotspot suggestion and the status check in progress."
+      },
+      {
+        "afterEventAt": "2026-11-28T10:50:00+01:00",
+        "change": "The cause is known: provider fiber outage in 12047, expected fix 13:00. Tell Henrik, mark the case as waiting for the provider, no technician job. Record it on the building so other guests of Kanalblick get the same answer."
+      },
+      {
+        "afterEventAt": "2026-11-28T11:10:00+01:00",
+        "change": "He took the call in the staircase. Apologise briefly, record the impact on his working day for the compensation decision, and keep him updated around 13:00."
+      },
+      {
+        "afterEventAt": "2026-11-28T13:15:00+01:00",
+        "change": "The line is back, which is the fix confirmed by the guest. Close the technical part and the building note. The case stays open for the compensation offer; Guest Communication offers it the same day."
+      },
+      {
+        "afterEventAt": "2026-11-29T09:00:00+01:00",
+        "change": "If compensation was already offered: confirm it and when it is paid. If not: Guest Communication decides on Sunday within its limits and answers the same morning; above the limits it goes to Guest Experience for Monday, and Henrik is told that date. The request does not change the amount beyond what the outage justifies."
+      }
+    ],
+    "doneWhen": "When the internet works again (Henrik confirmed at 13:15), he has been told the cause, the compensation was decided by someone with the authority, paid on the direct booking and he has been told so. The stale knowledge entry and the old network name are tracked as unit-level work and do not keep his case open."
+  },
+  "openQuestionsForMentors": [
+    "Does a guest get compensation for an outage of the provider that Arbio cannot fix, and how much for a few hours on a working day?",
+    "What are Guest Communication's compensation limits, and who decides on a Sunday?",
+    "HOW_WE_WORK #8 says to create a repair job. Is that also done for a provider outage, and who records outages that affect a whole building?",
+    "Who keeps knowledge entries up to date after a repair changes the equipment? Is there a rule that the entry is checked when a job is closed?",
+    "Is sharing the wifi of a neighbouring flat allowed when another guest stays there?",
+    "Should work-from-home flats have a mobile backup router?",
+    "Who pays out compensation on a direct booking (Guest Experience, FinOps or Guest Communication), and can it happen on a weekend?"
+  ]
+}

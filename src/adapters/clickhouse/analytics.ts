@@ -12,6 +12,10 @@
  *   classification on, contractorKey from dispatch on, team on every ticket row, and so on. A field that
  *   is absent means "not known for this event".
  * - People appear only as pseudonyms: reservationKey, contractorKey, staffKey.
+ * - type, actorKind, category, team, scopeLevel and priority are stored as strings, so new event types
+ *   (issue.detected, external.message_received, device.event_received, ...), new actor kinds (external,
+ *   device) and new teams flow through without a schema change. The reports read only the types named
+ *   below and ignore every other row.
  *
  * labels: closed vocabulary, one token per value, never text written by a person
  *   outcome   what came of it (a craftsman's 'done' | 'partial' | ..., a policy outcome)
@@ -30,7 +34,7 @@
  *
  * How the reports read the rows (the SQL is in reports.ts)
  * - A time range is half-open, [from, to), and applies to the time of the rows. Weekday, hour and week
- *   boundaries are UTC.
+ *   boundaries are local time in Europe/Berlin (Berlin and Vienna share it), weekday 0 is Sunday.
  * - contractorPunctuality: a job is a ticket that has a contractorKey; it counts for the contractor who
  *   touched it last. Its numbers are the latest minutes_to_accept and on_time found on its rows; it counts
  *   as reopened if a row carries reopened = 1 or a 'ticket.reopened' row exists. Shares are taken over the
@@ -62,7 +66,16 @@ import type {
   Team,
   TimeWindow,
 } from '@core/contracts'
-import { assertDatabaseName, createClickHouseClient, describeError, parseIsoMillis, selectRows, toSafeInteger } from './client'
+import {
+  assertDatabaseName,
+  createClickHouseClient,
+  describeError,
+  failureMessage,
+  isConnectionFailure,
+  parseIsoMillis,
+  selectRows,
+  toSafeInteger,
+} from './client'
 import type { ClickHouseClientLike } from './client'
 import { reportSelect } from './reports'
 import type { ReportName } from './reports'
@@ -78,7 +91,15 @@ export interface ClickHouseAnalytics extends Analytics {
 }
 
 /** Adding a team to the contract fails compilation here until the report knows it. */
-const TEAMS: Record<Team, true> = { maintenance: true, cleaning: true, local_ops: true, guest_comms: true, finance: true }
+const TEAMS: Record<Team, true> = {
+  maintenance: true,
+  cleaning: true,
+  local_ops: true,
+  guest_comms: true,
+  guest_experience: true,
+  central_ops: true,
+  finance: true,
+}
 
 function isTeam(value: string): value is Team {
   return Object.hasOwn(TEAMS, value)
@@ -195,8 +216,8 @@ export function createClickHouseAnalytics(config: ClickHouseConfig, deps: Adapte
     try {
       return await selectRows(client, reportSelect(report, database, { bounded: true }), { ...params })
     } catch (error) {
-      logger.error('clickhouse analytics: query failed', { report, ...describeError(error) })
-      throw new Error(`ClickHouse analytics: ${report} failed`, { cause: error })
+      logger.error('clickhouse analytics: query failed', { report, ...describeError(error), unreachable: isConnectionFailure(error) })
+      throw new Error(failureMessage(`ClickHouse analytics: ${report}`, error), { cause: error })
     }
   }
 

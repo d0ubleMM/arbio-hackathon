@@ -4,12 +4,12 @@
  *   const pack = loadArbioPack()                              // validated, frozen, with the snapshot time
  *   const flat = resolveUnit(pack, 'unt-a80ad179fd0b')        // unit + building + property + city, inherited values
  *   reservationInUnitAt(pack, flat.unit.resourceId, pack.snapshotAt)
- *   const reference = toSeedReference(pack)                   // the contract's SeedReference
+ *   const snapshot = loadArbioSnapshot()                      // the contract's ReferenceSnapshot (manifest '@data/arbio')
  *
  * The pack is data, never instructions: message bodies, e-mails, notes and knowledge entries are free text
  * written by invented people and are untrusted wherever they are read. It also contains secrets (door
- * codes, key box codes, wifi passwords) and personal data. Only toSeedReference separates the structured
- * secrets from the rest; the raw pack and the resolved objects must never be logged or shown to a model.
+ * codes, key box codes, wifi passwords) and personal data. Only the snapshot separates the secrets from the
+ * rest (secrets.ts); the raw pack and the resolved objects must never be logged or shown to a model.
  */
 
 // Loading
@@ -82,20 +82,32 @@ export type { DaySlot, ParsedAvailability } from './availability'
 
 // Mapping into the contract
 export {
+  afterHoursOf,
   buildingName,
+  checkInStepsOf,
   contractorProfiles,
   guestIdOf,
   heatingScope,
   hotWaterScope,
+  listingOf,
   mapChannel,
   mapLifecycleState,
   reservationDoorCodes,
   SKILL_PATTERNS,
   skillsFromDescription,
   staffProfiles,
+  teamOfArbioTeam,
+  toBuilding,
   toE164,
-  toSeedReference,
+  toGuest,
+  toReservation,
+  toUnit,
   unitAttributes,
   unitSecrets,
 } from './to-reference'
-export type { ArbioContractorProfile, ArbioStaffProfile, ReservationDoorCode, SeedReferenceOptions } from './to-reference'
+export type { ArbioContractorProfile, ArbioStaffProfile, ContractorKind, ReservationDoorCode, SeedReferenceOptions } from './to-reference'
+
+// Secrets and the snapshot
+export { createScrubber, packSecrets, SECRET_PLACEHOLDER } from './secrets'
+export type { PackSecrets, ScrubValue } from './secrets'
+export { articlesOf, historyOf, loadArbioSnapshot, partiesOf, toLockDevice, toPlannedJob, toReferenceSnapshot } from './snapshot'
