@@ -8,7 +8,7 @@ import { CrewReportForm } from './CrewReportForm'
 import './crew.css'
 
 type Role = 'maintenance' | 'cleaning'
-type Job = {arrival?:Arrival; id:string; title:string; unit:string; street:string; priority:string; status:string; details:string[]; access:string; allowVideo?:boolean; requireCompletionVideo?:boolean; asOf:string; accessWindow?:{from:string;to:string}; window?:{from:string;to:string}; dueBy?:string}
+type Job = {whatsappUrl?:string;arrival?:Arrival; id:string; title:string; unit:string; street:string; priority:string; status:string; details:string[]; access:string; allowVideo?:boolean; requireCompletionVideo?:boolean; asOf:string; accessWindow?:{from:string;to:string}; window?:{from:string;to:string}; dueBy?:string}
 type Notice = {id:string;at:string;text:string;availability?:'open'|'replied'|'closed'}
 type Desk = {name:string;role:Role;crewId?:string;jobs:Job[];notices?:Notice[];pushKey:string}
 const roles:Record<Role,string>={maintenance:'Haustechnik',cleaning:'Reinigung'}
@@ -65,6 +65,7 @@ function JobCard({job,refresh}:{job:Job;refresh:()=>Promise<void>}){
     (job.window && (job.window.from < consent.from || job.window.to > consent.to)))
   const offered=['dispatched','dispatching'].includes(job.status)
   return <article className="crew-job"><div className="crew-meta"><strong>{states[job.status]}</strong>{['emergency','high'].includes(job.priority)&&<span>Dringend</span>}</div><h2>{job.unit}</h2><p>{job.street}</p><h3>{job.title}</h3>{job.details.length>0&&<ul>{job.details.map((line,i)=><li key={i}>{line}</li>)}</ul>}<p>{job.access==='entry_consented' && consent ? 'Vom Gast freigegeben · '+date(consent.from)+' bis '+date(consent.to) : access[job.access]??'Zutritt mit dem Team abstimmen'}</p>{reconfirm&&<p><strong>Vor Betreten eine neue Zutrittsfreigabe einholen.</strong></p>}{job.window?<p>Termin · {date(job.window.from)} bis {date(job.window.to)}</p>:job.dueBy&&<p>Fällig · {date(job.dueBy)}</p>}
+  {job.whatsappUrl && <p><a href={job.whatsappUrl} target="_blank" rel="noreferrer">Auftrag in WhatsApp öffnen</a></p>}
   {job.arrival && <ArrivalForm arrival={job.arrival} offered={offered} save={async body=>{
     try {await request('/api/crew/jobs/'+encodeURIComponent(job.id)+'/arrival',body)} finally {await refresh()}
   }}/>}

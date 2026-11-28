@@ -91,6 +91,9 @@ export function fileUrl(value: unknown) {
   )
     return url.href
 }
+export class CallbackRejected extends Error {}
+
+/** The caller supplies the case's verified handset and a server-generated UUID. No callback URLs come from clients. */
 export function phoneProvider(config: PhoneConfig, deps: Pick<HttpDeps, 'logger' | 'clock'>, send = fetch) {
   const auth = createVonageAuth(config, { logger: deps.logger, now: () => deps.clock.now() })
   const authHeader = () => {
@@ -99,6 +102,40 @@ export function phoneProvider(config: PhoneConfig, deps: Pick<HttpDeps, 'logger'
     return h
   }
   return {
+    async dialGuest(number: string, call: string): Promise<string> {
+      if (
+        phoneDigits(number) !== number ||
+        !legId.safeParse(call).success ||
+        number === config.desk ||
+        number === config.number
+      )
+        throw new CallbackRejected('Invalid callback destination')
+      const authorization = auth.mediaAuthorization()
+      if (!authorization) throw new CallbackRejected('Voice application credentials unavailable')
+      const hook = config.origin + '/api/phone/' + call
+      const response = await send('https://api.nexmo.com/v1/calls', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+        headers: { authorization, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          to: [{ type: 'phone', number }],
+          from: { type: 'phone', number: config.number },
+          answer_url: [hook + '/callback-answer'],
+          answer_method: 'POST',
+          event_url: [hook + '/callback-event'],
+          event_method: 'POST',
+          ringing_timer: 40,
+          length_timer: 3600,
+        }),
+      })
+      if ([400, 401, 403, 404, 422, 429].includes(response.status))
+        throw new CallbackRejected('Voice provider rejected the request')
+      if (!response.ok) throw Error('Voice provider submission unconfirmed')
+      const leg = z.object({ uuid: legId }).safeParse(await response.json())
+      if (!leg.success) throw Error('Voice provider submission unconfirmed')
+      return leg.data.uuid
+    },
     async transcript(url: string): Promise<unknown> {
       if (!fileUrl(url)) throw Error('Invalid transcript reference')
       const response = await send(url, {

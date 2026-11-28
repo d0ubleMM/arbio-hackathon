@@ -1,3 +1,4 @@
+import { signedWebhookFixture } from '@adapters/vonage/testing'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -52,7 +53,7 @@ const stay = deps.directory
 const messages: { from: 'guest' | 'team'; text: string; at: string; id: string }[] = []
 const guestNumber = '447700900091',
   businessNumber = '447700900092',
-  key = randomUUID()
+  signatureSecret = randomUUID()
 const channel = openWhatsApp(
   http,
   store,
@@ -63,7 +64,7 @@ const channel = openWhatsApp(
     sandbox: true,
     apiKey: 'local',
     apiSecret: 'local',
-    webhookKey: key,
+    signatureSecret,
     applicationId: '',
     privateKeyPath: '',
   },
@@ -86,10 +87,9 @@ async function guest(text: string, quoted?: string) {
   syncClock()
   const id = randomUUID(),
     at = clock.now().toISOString()
-  const r = await channel.app.request('/webhooks/whatsapp/inbound/' + key, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
+  const r = await channel.app.request(
+    '/webhooks/whatsapp/inbound',
+    signedWebhookFixture({
       channel: 'whatsapp',
       from: guestNumber,
       to: businessNumber,
@@ -98,8 +98,8 @@ async function guest(text: string, quoted?: string) {
       timestamp: at,
       text,
       ...(quoted ? { context: { message_uuid: quoted } } : {}),
-    }),
-  })
+    }, { secret: signatureSecret }),
+  )
   if (!r.ok) throw Error('Local handset rejected')
   messages.push({ from: 'guest', text, at, id })
   await channel.flush()

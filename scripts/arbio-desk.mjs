@@ -13,7 +13,7 @@ process.chdir(data)
 const directory = statSync('.')
 if ((process.getuid && directory.uid !== process.getuid()) || (directory.mode & 0o022))
   throw Error('The desk data directory must be owned by the operator and writable only by its owner.')
-const credentialFiles = new Set(['app-key', 'privacy-key', 'staff-passcode', 'whatsapp-webhook-key'])
+const credentialFiles = new Set(['app-key', 'privacy-key', 'staff-passcode'])
 function localSecret(file) {
   if (!credentialFiles.has(file)) throw Error('Unknown desk credential')
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
@@ -63,8 +63,6 @@ env.PILOT_MAIN_EVENT_DB ||= join(data, 'events.sqlite')
 env.ARBIO_TICKET_DESK = '1'
 env.DEMO_MODE = '0'
 env.PILOT_SIMULATED_JOBS = '0'
-if (env.ARBIO_WHATSAPP === '1' && env.VONAGE_WHATSAPP_SANDBOX === '1')
-  env.ARBIO_WHATSAPP_WEBHOOK_KEY ||= localSecret('whatsapp-webhook-key')
 const children = new Set()
 let stopping = false
 function stop(code) {

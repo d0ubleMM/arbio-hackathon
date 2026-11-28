@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { crewChatState,type CrewScope } from './crew-state'
 import { DatabaseSync } from 'node:sqlite'
 import { PrivateSqliteDatabase } from '../../shared/private-sqlite-file'
 import type { AgentMessageSent, CaseId, ReservationId } from '@core/contracts'
@@ -14,8 +15,11 @@ type Row = {
   attempt: number
   claim: string | null
   arrival: string | null
+  pinRequest: string | null
   askKey: string | null
   reason: string | null
+  crewScope: string | null
+  crewExpires: number | null
 }
 export function openWhatsAppStore(path: string) {
   const db = path === ':memory:' ? new DatabaseSync(path) : new PrivateSqliteDatabase(path)
@@ -65,9 +69,16 @@ export function openWhatsAppStore(path: string) {
   if (!db.prepare('PRAGMA table_info(outbound)').all().some(c => c.name === 'askKey'))
     db.exec('ALTER TABLE outbound ADD COLUMN askKey TEXT')
   db.exec("UPDATE outbound SET state='held' WHERE state='cancelled' AND reason='handset_changed'")
+  for(const [column,type] of [['crewScope','TEXT'],['crewExpires','INTEGER'],['pinRequest','TEXT']]) {
+    if(!db.prepare('PRAGMA table_info(outbound)').all().some(c=>c.name===column)) db.exec('ALTER TABLE outbound ADD COLUMN '+column+' '+type)
+  }
   const peer = (phone: string) => db.prepare('SELECT * FROM peers WHERE phone=?').get(phone) as Peer | undefined
   return {
     peer,
+    crew:crewChatState(db),
+    enqueueCrew(key:string,phone:string,body:string,scope:CrewScope,expires:number){
+      db.prepare("INSERT OR IGNORE INTO outbound(ref,phone,stay,body,crewScope,crewExpires) VALUES(?,?,'',?,?,?)").run(fingerprint(key),phone,body,JSON.stringify(scope),expires)
+    },
     accept(key: string, body: string, now: number) {
       db.prepare('DELETE FROM inbound WHERE processed=1 AND received < ?').run(now - 2 * 86_400_000)
       db.prepare('INSERT OR IGNORE INTO inbound(ref,body,received) VALUES(?,?,?)').run(key, body, now)
@@ -168,11 +179,11 @@ export function openWhatsAppStore(path: string) {
       return !!db.prepare('SELECT 1 FROM outbound WHERE ref=?').get(fingerprint(key))
     },
     prompt(phone: string, stay: string, at:number, provider?: string) {
-      const base = "SELECT caseId,arrival,askKey,state FROM outbound WHERE phone=? AND stay=? AND state IN ('submitted','delivered','read','sending','uncertain')"
+      const base = "SELECT caseId,arrival,askKey,pinRequest,state FROM outbound WHERE phone=? AND stay=? AND state IN ('submitted','delivered','read','sending','uncertain')"
       const row = provider ? db.prepare(base+' AND provider=?').get(phone,stay,provider) :
         db.prepare(base+' AND submittedAt<=? ORDER BY rowid DESC LIMIT 1').get(phone,stay,at)
       if (!row?.caseId) return undefined
-      return {ambiguous:row.state==='sending' || row.state==='uncertain',caseId: String(row.caseId) as CaseId, askKey:row.askKey ? String(row.askKey) : undefined, tag: row.arrival ? JSON.parse(String(row.arrival)) as AgentMessageSent['arrivalNotice'] : undefined}
+      return {pinRequest:row.pinRequest ? String(row.pinRequest) : undefined,ambiguous:row.state==='sending' || row.state==='uncertain',caseId: String(row.caseId) as CaseId, askKey:row.askKey ? String(row.askKey) : undefined, tag: row.arrival ? JSON.parse(String(row.arrival)) as AgentMessageSent['arrivalNotice'] : undefined}
     },
     enqueue(
       key: string,
@@ -183,8 +194,9 @@ export function openWhatsAppStore(path: string) {
       claim: string | null = null,
       arrival?: AgentMessageSent['arrivalNotice'],
       askKey?:string,
+      pinRequest?:string,
     ) {
-      db.prepare('INSERT OR IGNORE INTO outbound(ref,phone,stay,body,caseId,claim,arrival,askKey) VALUES(?,?,?,?,?,?,?,?)').run(
+      db.prepare('INSERT OR IGNORE INTO outbound(ref,phone,stay,body,caseId,claim,arrival,askKey,pinRequest) VALUES(?,?,?,?,?,?,?,?,?)').run(
         fingerprint(key),
         phone,
         stay,
@@ -193,6 +205,7 @@ export function openWhatsAppStore(path: string) {
         claim,
         arrival ? JSON.stringify(arrival) : null,
         askKey ?? null,
+        pinRequest ?? null,
       )
     },
     cursor: () => Number(db.prepare('SELECT seq FROM cursor').get()!.seq),
