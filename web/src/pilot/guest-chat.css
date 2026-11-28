@@ -80,3 +80,9 @@
   .gc-footer { padding:7px 8px calc(7px + env(safe-area-inset-bottom)); }
   .gc-composer { gap:3px; }
 }
+
+.gc-team-call { display:grid; justify-items:start; gap:5px; padding:10px 13px; margin:0 0 7px; border-radius:11px; border:1px solid #becfbf; background:#eaf2e4; color:#203d2e; }
+.gc-team-call strong { font-size:14px; line-height:1.3; }
+.pilot-app .gc-team-call p { margin:0; font-size:12px; line-height:1.4; color:#445b4d; }
+.gc-team-call button { display:inline-flex; align-items:center; gap:8px; min-height:44px; padding:6px 13px; border:1px solid #b3c6b4; border-radius:9px; background:#fffefa; color:#214b38; font:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+.gc-team-call .gc-join-team { background:#215b44; color:#fffefa; border-color:#215b44; }
