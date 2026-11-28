@@ -33,8 +33,8 @@ const frameInterval = 1_000
 // visual check as soon as playback finishes, at the next incoming 1 Hz frame.
 const quietObservationInterval = 4_000
 const maxFrame = 512 * 1024
-const firstView = 'The guest enabled the camera. In one brief sentence, give the specific visible observation needed for this case from the latest live frame, such as the value or indicator on the device. If you cannot see the target, ask how to point the camera.'
-const changedView = 'Compare the current live image with what you last described. If a reading or indicator has changed, say its new value. If the relevant state is unchanged, call keep_watching silently.'
+const firstView = 'The guest enabled the camera. Lead with the visible reading relevant to this case. If important evidence is still missing, ask one short, specific follow-up from the case guidance. If the target is out of view, tell the guest where to point the camera.'
+const changedView = 'Compare the current live image with what you last described. When a relevant reading or indicator changes, immediately say its new value. If the change still leaves the ticket unresolved, say what remains to be checked in one short sentence. Do not repeat a question the guest already answered. When the relevant state stays unchanged, call keep_watching silently.'
 const instruction = [
   'You are an apartment guest-service assistant speaking LIVE with a guest.',
   'Use one or two short natural sentences per turn. Listen to the guest first, inspect their device only while the camera is on, and answer against the latest frame. Differentiate what is visibly demonstrated from what the guest reported.',
