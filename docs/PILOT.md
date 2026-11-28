@@ -40,6 +40,10 @@ A partner can send `status: "offered"` to the job receipt endpoint with `externa
 
 ## Narrated technician reports
 
+New approved maintenance jobs in the simulator appear in the assigned technician’s crew inbox when the directory has a local provider with the required trade. For example, a dripping tap in Berlin goes to Haustechnik Kowalczyk. A simulated assignment is recorded in the ticket history. If the trade or area has no match, the job stays with the maintenance queue. An external connector continues to process jobs through the configured provider.
+
+Older jobs already registered to the simulated team queue keep their existing technician links and evidence permissions. Staff can use **Share technician link** on that job. To rehearse the named crew login, start a new case and approve its work.
+
 On a dispatched field job, choose **Share technician link** in the service desk. The link opens a mobile job page for 24 hours and stops working after reissue, reassignment, closure or transfer to the main service. The technician can record with camera and microphone or choose an MP4/WebM up to 30 seconds and 16 MiB. Use the configured HTTPS pilot origin for a phone.
 
 The pilot uses FFmpeg and FFprobe to strip location and device metadata from guest uploads and technician evidence before storage. Speech recognition runs locally with whisper.cpp. Reusing identical uploaded or normalized footage across jobs is rejected. A replacement technician link invalidates the prior link immediately. It drafts the work performed, cause, component, next step and outcome. The technician can edit every field before confirming. An unclear or silent recording can still be documented manually. The private clip is available to authorized staff, while the guest receives a status update. Only a guest-confirmed resolution closes the normal work flow. By default, the pilot removes media 30 days after resolution of all linked cases. Reopening before the cutoff keeps it available. After deletion, the timeline and the original evidence receipt remain. Old accepted files are sanitized for playback and expire under the same retention setting.

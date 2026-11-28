@@ -33,6 +33,9 @@ jobs:
       - name: Check web types
         if: ${{ hashFiles('web/tsconfig.json') != '' }}
         run: npm run typecheck:web
+      - name: Test web app
+        if: ${{ hashFiles('web/vite.config.ts') != '' }}
+        run: npm exec -- vitest run --config web/vite.config.ts
       - name: Build web app
         if: ${{ hashFiles('web/index.html') != '' && hashFiles('web/vite.config.ts') != '' }}
         run: npm run build:web
