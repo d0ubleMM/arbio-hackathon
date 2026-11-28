@@ -5,6 +5,8 @@ import { GuestEntryConsent } from './EntryConsent'
 import { GuestPlaybackControls } from '../voice/GuestVoicePlayback'
 import { VoiceHandover } from '../voice/VoiceHandover'
 import { GuestChatAttachment } from './GuestChatAttachment'
+import { IconVideo } from '../app/icons'
+import { RealtimeGuestCall } from './RealtimeGuestCall'
 import { GuestChatThread } from './GuestChatThread'
 import './guest-chat.css'
 import { Chip, Feedback, Loading } from './Common'
@@ -61,6 +63,7 @@ function ScopedGuestView({
   useEffect(() => {
     if (guestLanguage) prefer(guestLanguage.startsWith('en') ? 'en' : 'de')
   }, [guestLanguage, prefer])
+  const [liveOpen, setLiveOpen] = useState(false)
   const [attachment, setAttachment] = useState<'camera' | 'menu'>()
   const [phase, setPhase] = useState<'assistant' | 'waiting' | 'staff'>('assistant')
   const resumeAttempted = useRef(false)
@@ -90,18 +93,27 @@ function ScopedGuestView({
   useEffect(() => {
     if (!canConfirm) setOutcome(undefined)
   }, [canConfirm])
+  useEffect(() => {
+    if (phase !== 'assistant' || !data || data.handedToMain || data.ownershipUnavailable || data.status === 'resolved' || data.handledBy === 'team') setLiveOpen(false)
+  }, [phase, !!data, data?.handedToMain, data?.ownershipUnavailable, data?.status, data?.handledBy])
   if (!data) return <main className="pl-main">
     {localeControl}<LinkFeedback t={t} error={record.error} retry={record.refresh} />
     {!record.error && <Loading t={t} />}
   </main>
   const readOnly = data.ownershipUnavailable || data.handedToMain
   const isTeam = data.handedToMain || data.handledBy === 'team' || phase === 'staff'
+  const canCall = !readOnly && !isTeam && phase === 'assistant' && data.status !== 'resolved'
+  const openLive = () => { setAttachment(undefined); setLiveOpen(true) }
   const owner = phase === 'waiting' ? t('Serviceteam angefragt', 'Waiting for the team')
     : isTeam ? t('Serviceteam', 'Service team') : t('Digitaler Assistent', 'Digital assistant')
   return <main className="gc-page"><div className="gc-shell">
     <header className="gc-header">
       <span className="gc-avatar" aria-hidden="true"><span className="pl-mark"><i/><i/><i/></span></span>
       <div className="gc-contact"><h1>{t('Arbio Gästeservice', 'Arbio Guest Service')}</h1><p>{owner}</p></div>
+      {canCall && <button type="button" className="gc-live-start"
+        aria-label={t('Live-Assistenten anrufen', 'Call live assistant')} onClick={openLive}>
+        <IconVideo size={22}/><span>{t('Anrufen', 'Call')}</span>
+      </button>}
       <details className="gc-details"><summary aria-label={t('Falldetails und Einstellungen', 'Case details and settings')} title={t('Falldetails', 'Case details')}>
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>
       </summary><div className="gc-info">
@@ -109,7 +121,7 @@ function ScopedGuestView({
         {data.headline && <strong>{data.headline}</strong>}
         {data.status && <div><Chip status={data.status} t={t}/></div>}
         {localeControl}
-        {!readOnly && <GuestPlaybackControls caseApiBase={api} caseId={id} token={token} language={language} messages={data.messages} handledBy={isTeam || phase === 'waiting' ? 'team' : 'assistant'} available={data.speechAvailable}/>}
+        {!readOnly && <GuestPlaybackControls caseApiBase={api} caseId={id} token={token} language={language} messages={data.messages} handledBy={liveOpen || isTeam || phase === 'waiting' ? 'team' : 'assistant'} available={data.speechAvailable}/>}
         {!readOnly && <div className="gc-case-tools">
               {!!data.tasks.length && (
                 <section className="pl-panel">
@@ -143,7 +155,7 @@ function ScopedGuestView({
         </div>}
       </div></details>
     </header>
-    <GuestChatThread data={data} api={api} t={t} language={language} recordVideo={!attachment && !readOnly && !isTeam && phase === 'assistant' && data.status !== 'resolved' ? () => setAttachment('camera') : undefined}>
+    <GuestChatThread data={data} api={api} t={t} language={language} callLive={canCall && !attachment ? openLive : undefined} recordVideo={!attachment && canCall ? () => setAttachment('camera') : undefined}>
       <LinkFeedback t={t} error={record.error} retry={refresh}/>
       <Feedback t={t} error={resume.error} retry={() => void resume.run(resumeChat)} />
       {!readOnly && <div className="gc-actions">
@@ -222,9 +234,11 @@ function ScopedGuestView({
         {attachment && <GuestChatAttachment api={api} t={t} routerPhoto={data.routerPhoto} openCamera={attachment === 'camera'}
           onSent={() => void refresh()} onClose={() => setAttachment(undefined)}/>}
         <VoiceHandover caseId={id} token={token} language={language} basePath={api + '/call'} onPhaseChange={setPhase}
-          guestChat={{ attach: () => setAttachment('menu'), attachmentOpen: !!attachment, delivered: () => void refresh() }}/>
+          guestChat={{ attach: () => setAttachment('menu'), attachmentOpen: liveOpen || !!attachment, delivered: () => void refresh() }}/>
       </>}
     </footer>
+    {liveOpen && canCall && <RealtimeGuestCall api={api} t={t}
+      onClose={() => setLiveOpen(false)} onHandoff={() => { setLiveOpen(false); void refresh() }}/>}
   </div></main>
 }
 

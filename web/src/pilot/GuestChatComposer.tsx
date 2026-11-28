@@ -2,13 +2,14 @@ import { useRef, useState, type FormEvent } from 'react'
 import { IconMic, IconSend } from '../app/icons'
 import type { Text } from './api'
 
-export function GuestChatComposer({ t, message, change, send, attach, disabled, microphone, opening, start, stop, suspend }: {
+export function GuestChatComposer({ t, message, change, send, attach, disabled, microphone, opening, start, stop, suspend, humanCall }: {
   t: Text
   message: string
   change: (text: string) => void
   send: (event: FormEvent) => void
   attach: () => void
   disabled: boolean
+  humanCall: boolean
   microphone: boolean
   opening: boolean
   start: () => void
@@ -19,13 +20,13 @@ export function GuestChatComposer({ t, message, change, send, attach, disabled, 
   const form = useRef<HTMLFormElement>(null)
   const typing = Boolean(message.trim())
   return <>
-    {!suspend && (askMic || microphone || opening) && <div className="gc-mic-panel">
+    {humanCall && !suspend && (askMic || microphone || opening) && <div className="gc-mic-panel">
       {microphone || opening ? <>
         <span role="status">{opening ? t('Mikrofon wird geöffnet …', 'Opening microphone …') : t('Mikrofon an · Deine Worte werden transkribiert.', 'Microphone on · Your words are being transcribed.')}</span>
         <button type="button" onClick={stop}>{t('Ausschalten', 'Turn off')}</button>
       </> : <>
         <p>{t('Wir schreiben deine Worte im Chat mit. Im Teamgespräch hört dich dein Gegenüber.', 'Your words appear in the chat. During a team call, the other person can hear you.')}</p>
-        <div><button type="button" onClick={() => { setAskMic(false); start() }}>{t('Mikrofon einschalten', 'Turn on microphone')}</button>
+        <div><button type="button" onClick={() => { setAskMic(false); start() }}>{t('Am Teamgespräch teilnehmen', 'Join the team call')}</button>
         <button type="button" onClick={() => setAskMic(false)}>{t('Abbrechen', 'Cancel')}</button></div>
       </>}
     </div>}
@@ -40,8 +41,8 @@ export function GuestChatComposer({ t, message, change, send, attach, disabled, 
             if (typing && !disabled && !suspend) form.current?.requestSubmit()
           }
         }} />
-      {typing ? <button type="submit" className="gc-send" title={t('Nachricht senden', 'Send message')} aria-label={t('Nachricht senden', 'Send message')} disabled={disabled || suspend}><IconSend size={22} /></button>
-        : <button type="button" className="gc-send" title={t('Mikrofon', 'Microphone')} aria-label={microphone || opening ? t('Mikrofon ausschalten', 'Turn off microphone') : t('Sprachnachricht aufnehmen', 'Record a voice message')}
+      {typing || !humanCall ? <button type="submit" className="gc-send" title={t('Nachricht senden', 'Send message')} aria-label={t('Nachricht senden', 'Send message')} disabled={!typing || disabled || suspend}><IconSend size={22} /></button>
+        : <button type="button" className="gc-send" title={t('Mikrofon', 'Microphone')} aria-label={microphone || opening ? t('Mikrofon ausschalten', 'Turn off microphone') : t('Am Teamgespräch teilnehmen', 'Join the team call')}
           aria-pressed={microphone} disabled={disabled || suspend} onClick={() => { if (microphone || opening) stop(); else setAskMic(x => !x) }}><IconMic size={21} /></button>}
     </form>
   </>

@@ -374,7 +374,7 @@ function CallControls({ base, role, compact, language, onPhaseChange, guestChat 
   const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && t[view.phase]
   const chat = role === 'guest' ? guestChat : undefined
   return <section className={chat ? 'gc-controls' : 'voice-handover'} aria-label={title}>
-    {chat ? <GuestChatComposer t={(de, en) => t === strings.de ? de : en}
+    {chat ? <GuestChatComposer humanCall={view?.phase === 'waiting' || view?.phase === 'staff'} t={(de, en) => t === strings.de ? de : en}
       message={message} change={setMessage} send={e => sendText(e)} attach={chat.attach}
       disabled={!view || busy || count >= 6} microphone={!!stream} opening={opening}
       suspend={chat.attachmentOpen} start={() => void startMic()} stop={() => void stopMic()} /> : <>

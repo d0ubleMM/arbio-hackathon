@@ -32,7 +32,7 @@ export class VoiceSegments {
   private silence = 0
   private floor = 0.003
 
-  constructor(private readonly emit: (blob: Blob) => void, private readonly rate = RATE) {}
+  constructor(private readonly emit: (blob: Blob) => void, private readonly rate = RATE, private readonly speechStarted?: () => void) {}
 
   push(frame: Float32Array) {
     let square = 0
@@ -45,6 +45,7 @@ export class VoiceSegments {
       if (this.before.length > 7) this.before.shift()
       this.speech = loud ? this.speech + 1 : 0
       if (this.speech >= 3) {
+        this.speechStarted?.()
         this.active = this.before
         this.before = []
       }
@@ -70,7 +71,7 @@ export interface CallMicrophone {
 }
 
 /** Call from a user gesture. The caller owns the microphone and both peer and transcript use this same stream. */
-export async function openCallMicrophone(onTurn: (blob: Blob) => void, onLost: () => void): Promise<CallMicrophone> {
+export async function openCallMicrophone(onTurn: (blob: Blob) => void, onLost: () => void, onSpeechStarted?: () => void): Promise<CallMicrophone> {
   const context = new AudioContext({ sampleRate: RATE })
   let stream: MediaStream | undefined
   let source: MediaStreamAudioSourceNode | undefined
@@ -83,7 +84,7 @@ export async function openCallMicrophone(onTurn: (blob: Blob) => void, onLost: (
     await resumed
     await context.audioWorklet.addModule(new URL('./turnCapture.worklet.js?no-inline', import.meta.url).href)
     if (context.sampleRate !== RATE) throw new Error('Microphone sample rate unavailable')
-    const segments = new VoiceSegments(onTurn, context.sampleRate)
+    const segments = new VoiceSegments(onTurn, context.sampleRate, onSpeechStarted)
     source = context.createMediaStreamSource(stream)
     node = new AudioWorkletNode(context, 'arbio-call-microphone')
     const silent = context.createGain()
