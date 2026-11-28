@@ -10,6 +10,8 @@ export type RealtimeProviderEvent =
 export interface RealtimeProvider {
   /** One transient, sanitized JPEG from the camera the guest explicitly enabled. */
   frame(jpeg: Uint8Array): void
+  /** A guest-reviewed, locally screened still starts one spoken turn in the same call. */
+  selectedFrame(jpeg: Uint8Array): void
   /** Only locally transcribed, reservation-redacted speech or text may enter this boundary. */
   text(value: RedactedText): void
   interrupt?(): void
@@ -62,10 +64,13 @@ export async function connectRealtimeProvider(options: RealtimeProviderOptions, 
   let spokenThisTurn = false
   let holdOutputUntil = 0
   let requestHuman = false
+  let selectedPending = false
+  let selectedDeadline: ReturnType<typeof setTimeout> | undefined
   function close() {
     if (stopped) return
     stopped = true
     clearTimeout(scheduledCheck)
+    clearTimeout(selectedDeadline)
     options.signal.removeEventListener('abort', close)
     try { socket?.close() } catch { /* The upstream socket may already be gone. */ }
   }
@@ -118,6 +123,7 @@ export async function connectRealtimeProvider(options: RealtimeProviderOptions, 
               if (part.thought || !data || !/^audio\/pcm(?:;\s*rate=24000)?$/i.test(part.inlineData?.mimeType ?? '') ||
                   data.length > 512 * 1024 || data.length % 4 || Buffer.byteLength(data, 'base64') % 2 ||
                   !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) continue
+              clearTimeout(selectedDeadline)
               spokenThisTurn = true
               options.onEvent({ type: 'audio', data })
             }
@@ -152,7 +158,7 @@ export async function connectRealtimeProvider(options: RealtimeProviderOptions, 
   return {
     frame(jpeg) {
       const now = Date.now()
-      if (stopped || jpeg.length < 4 || jpeg.length > maxFrame || now - lastFrameAt < frameInterval) return
+      if (stopped || selectedPending || jpeg.length < 4 || jpeg.length > maxFrame || now - lastFrameAt < frameInterval) return
       lastFrameAt = now
       write(s => s.sendRealtimeInput({ video: { mimeType: 'image/jpeg', data: Buffer.from(jpeg).toString('base64') } }))
       if (stopped) return
@@ -172,8 +178,38 @@ export async function connectRealtimeProvider(options: RealtimeProviderOptions, 
         turn(prompt)
       }, 700)
     },
+    selectedFrame(jpeg) {
+      if (stopped || !socket || jpeg.length < 4 || jpeg.length > maxFrame) throw new Error('Call unavailable')
+      clearTimeout(scheduledCheck)
+      scheduledCheck = undefined
+      clearTimeout(selectedDeadline)
+      // Use the same video input and decode interval as the continuous camera. Protect this
+      // frame from replacement until its turn starts; guest speech always takes priority.
+      selectedPending = true
+      lastFrameAt = Date.now()
+      try { socket.sendRealtimeInput({video:{mimeType:'image/jpeg',data:Buffer.from(jpeg).toString('base64')}}) }
+      catch { disconnected(); throw new Error('Call unavailable') }
+      observed = createHash('sha256').update(jpeg).digest('hex')
+      scheduledCheck = setTimeout(() => {
+        scheduledCheck = undefined
+        selectedPending = false
+        if (stopped) return
+        holdOutputUntil = 0
+        lastObservation = Date.now()
+        turn('The guest explicitly shared this one still. Describe only a clearly visible indicator relevant to the case in one short spoken sentence. If you cannot identify one reliably, call request_human now. Do not infer a cause or silently keep watching.')
+        if (stopped) return
+        selectedDeadline = setTimeout(() => {
+          if (stopped) return
+          options.onEvent({type:'handoff'})
+          close()
+        }, 18_000)
+        selectedDeadline.unref?.()
+      }, 700)
+    },
     text(value) {
       if (stopped || !value.trim()) return
+      selectedPending = false
+      clearTimeout(selectedDeadline)
       clearTimeout(scheduledCheck)
       scheduledCheck = undefined
       holdOutputUntil = 0
@@ -182,6 +218,8 @@ export async function connectRealtimeProvider(options: RealtimeProviderOptions, 
     },
     interrupt() {
       if (stopped) return
+      selectedPending = false
+      clearTimeout(selectedDeadline)
       // Speech is recognized locally; silence queued speech while its redacted replacement is prepared.
       clearTimeout(scheduledCheck)
       scheduledCheck = undefined

@@ -100,3 +100,34 @@ test('a peer closing between a frame and its delayed visual turn tears down the 
   call.frame(picture(2))
   expect(f.socket.sendRealtimeInput).toHaveBeenCalledTimes(1)
 })
+
+test('a selected still starts a single spoken visual turn and a silent provider requests a human once',async()=>{
+  vi.useFakeTimers()
+  const f=fixture(), call=await f.open()
+  call.frame(picture(1))
+  call.selectedFrame(picture(2))
+  call.frame(picture(3))
+  expect(f.socket.sendRealtimeInput).toHaveBeenCalledTimes(2)
+  expect(f.socket.sendRealtimeInput.mock.lastCall?.[0].video.data).toBe(Buffer.from(picture(2)).toString('base64'))
+  vi.advanceTimersByTime(700)
+  expect(f.socket.sendClientContent).toHaveBeenCalledTimes(1)
+  expect(f.socket.sendClientContent.mock.lastCall?.[0].turns[0].parts[0].text).toContain('request_human')
+  vi.advanceTimersByTime(18_000)
+  expect(f.events.filter(e=>e.type==='handoff')).toHaveLength(1)
+  expect(f.socket.close).toHaveBeenCalledOnce()
+})
+
+test.each(['speech','close','answer'])('a selected picture never triggers a late handoff following %s',async action=>{
+  vi.useFakeTimers()
+  const f=fixture(), call=await f.open()
+  call.selectedFrame(picture(1))
+  if (action==='speech') {call.interrupt?.();vi.advanceTimersByTime(700);expect(f.socket.sendClientContent).not.toHaveBeenCalled()}
+  else {
+    vi.advanceTimersByTime(700)
+    if (action==='close') call.close()
+    else f.server({modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAABAA=='}}]},turnComplete:true})
+  }
+  vi.advanceTimersByTime(19_000)
+  expect(f.events.some(e=>e.type==='handoff')).toBe(false)
+  f.controller.abort()
+})

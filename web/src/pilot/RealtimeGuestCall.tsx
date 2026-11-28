@@ -3,6 +3,7 @@ import { IconClose, IconMic, IconPerson, IconVideo } from '../app/icons'
 import { openCallMicrophone, type CallMicrophone } from '../voice/turnCapture'
 import { HttpError, request, type Text } from './api'
 import { base64Blob, liveFrame, LiveSpeaker } from './realtime-media'
+import { AssistantCallCamera } from './AssistantCallCamera'
 import './realtime-call.css'
 
 type Event = {seq:number} & (
@@ -54,6 +55,7 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
   const [fallback, setFallback] = useState(false)
   const [soundPaused, setSoundPaused] = useState(false)
   const [sentPicture, setSentPicture] = useState(false)
+  const [stillOpen, setStillOpen] = useState(false)
   const [withCamera, setWithCamera] = useState(true)
   const [sendingText, setSendingText] = useState(false)
   const active = (s:Session) => !s.stopped && session.current === s
@@ -145,10 +147,8 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
         if (!active(s) || !s.id || version !== s.micVersion) return
         s.speaking = true
         setHearing(true)
-        if (s.output.playing) {
-          s.output.interrupt()
-          void command(s,'send',{kind:'interrupt'}).catch(() => {})
-        }
+        s.output.interrupt()
+        void command(s,'send',{kind:'interrupt'}).catch(() => {})
       })
       if (!active(s) || version !== s.micVersion) { await device.stop(false); return }
       s.mic = device
@@ -240,7 +240,7 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
   }
   async function start() {
     if (session.current) return
-    setNotice(''); setReframe(''); setCaption(''); setTarget(''); setFallback(false); setAskingTeam(false); setSentPicture(false)
+    setStillOpen(false); setNotice(''); setReframe(''); setCaption(''); setTarget(''); setFallback(false); setAskingTeam(false); setSentPicture(false)
     let context:AudioContext
     try { context = new AudioContext() } catch { setStage('failed'); return }
     const resumed = context.resume()
@@ -328,13 +328,16 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
       {running && caption && <p className="rt-caption" aria-label={t('Antwort des Assistenten', 'Assistant reply')}>{caption}</p>}
       {running && <div className="rt-controls">
         <button type="button" onClick={toggleMic} aria-pressed={mic==='on'} disabled={stage==='connecting'}><IconMic size={20}/>{mic==='on'?t('Stumm','Mute'):mic==='opening'?t('Öffnet …','Opening …'):t('Mikro an','Mic on')}</button>
-        <button type="button" onClick={toggleCamera} aria-pressed={camera==='on'} disabled={stage==='connecting'}><IconVideo size={20}/>{camera==='on'?t('Kamera aus','Camera off'):camera==='opening'?t('Öffnet …','Opening …'):t('Kamera an','Camera on')}</button>
+        <button type="button" onClick={toggleCamera} aria-pressed={camera==='on'} disabled={stage==='connecting' || stillOpen}><IconVideo size={20}/>{camera==='on'?t('Kamera aus','Camera off'):camera==='opening'?t('Öffnet …','Opening …'):t('Live-Kamera an','Live camera on')}</button>
         <button type="button" className="rt-end" onClick={closeCall}>{t('Auflegen','Hang up')}</button>
       </div>}
       {running && (notice || camera==='failed' || mic==='failed') && <p className="rt-notice" role="alert">{notice || (mic==='failed'
         ? t('Mikrofon nicht verfügbar. Du kannst deine Frage auch tippen.', 'Microphone unavailable. You can also type your question.')
         : t('Kamera nicht verfügbar. Du kannst im Gespräch bleiben.', 'Camera unavailable. You can stay on the call.'))}</p>}
+      {stage==='live' && stillOpen && session.current?.id && <AssistantCallCamera url={url} callId={session.current.id} t={t}
+        onClose={()=>setStillOpen(false)} onShared={() => {setStillOpen(false); setNotice('')}}/>}
       {stage==='live' && <div className="rt-secondary">
+        {!stillOpen && (camera==='off' || camera==='failed') && <button type="button" onClick={()=>setStillOpen(true)}>{t('Einzelbild zeigen','Share one picture')}</button>}
         <button type="button" onClick={()=>setFallback(value=>!value)} aria-expanded={fallback}>{t('Frage tippen', 'Type a question')}</button>
         <button type="button" onClick={()=>void handoff()} disabled={askingTeam}><IconPerson size={16}/>{t('Person hinzuholen','Ask for a person')}</button></div>}
       {stage==='live' && fallback && <form className="rt-input" onSubmit={sendText}><input aria-label={t('Frage an den Assistenten', 'Question for the assistant')} value={text} maxLength={1200} onChange={e=>setText(e.target.value)}/><button disabled={sendingText || !text.trim()}>{t('Senden','Send')}</button></form>}
