@@ -226,7 +226,11 @@ async function analysisEvents(
   const { analysis, submitted } = input
   const events: NewEvent[] = []
   const suspicious = analysis.suspectedManipulation === true || analysis.verdict === 'suspicious'
-  const verdict: MediaVerdict = suspicious ? 'suspicious' : (oneOf(analysis.verdict, VERDICTS) ?? 'unclear')
+  let verdict: MediaVerdict = suspicious ? 'suspicious' : (oneOf(analysis.verdict, VERDICTS) ?? 'unclear')
+  if (!suspicious && caseState.playbookId === 'wifi' && verdict !== 'unclear') {
+    const observations = checkFacts(analysis.facts, input.specs, {}).facts
+    if (!observations.some(f => f.key === 'wifi.router_light' && f.confidence >= 0.65)) verdict = 'unclear'
+  }
   const rawFindings: unknown[] = Array.isArray(analysis.findings) ? analysis.findings : []
   const findings = rawFindings.map(raw => checkFinding(raw, submitted.mediaId)).filter((finding): finding is MediaFinding => finding !== undefined).slice(0, MAX_FINDINGS)
   if (findings.length < Math.min(rawFindings.length, MAX_FINDINGS)) events.push(flag('model_output_rejected', 'media_finding_invalid', caseState.id, event))

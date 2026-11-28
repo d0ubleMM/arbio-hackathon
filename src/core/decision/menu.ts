@@ -35,9 +35,12 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   if (playbook.id === 'wifi') {
     const c = view.case
     const latest = c.transcript.at(-1)
+    const step = c.selfHelp.at(-1)
     const report = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(turn => turn.from === 'guest')?.text ?? ''
     if (c.resolution.reportedWorked === true) return [entry(view, {type:'resolve'})]
     const checking = ticketsOf(view).some(t => t.derivedFrom.workRuleId === WIFI_CHECK && t.status !== 'closed')
+    if (!checking && step?.stepId === WIFI_FIRST_STEP && step.worked === undefined &&
+        latest?.from === 'agent' && latest.kind === 'info' && latest.relatesTo?.factKey === 'wifi.router_light') return []
     if (checking && failedWifiCheck(c) && !c.facts['guest.requests_compensation']?.value) {
       if (latest?.from !== 'guest') return []
       if (reportsWifiFault(report) || stillBroken.test(report) || reportsFailedWifiStep(report))

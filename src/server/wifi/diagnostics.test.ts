@@ -25,7 +25,8 @@ it('checks a fresh apartment measurement, any providers and other reservations a
   const say = async (id: Awaited<ReturnType<typeof open>>, text: string) => engine.submit([{ actor:{kind:'guest',reservationId:engine.world().cases[id].reservationId},
     payload:{type:'guest.message_received',messageId:h.deps.ids.next('message'),caseId:id,text,mediaIds:[],via:'chat'} }])
   const other = await open(S06.berger)
-  await say(other, 'Das WLAN funktioniert nicht.')
+  // A failed connection is a prior report even when the previous guest did not answer a repair question.
+  await say(other, 'Ich komme nicht ins WLAN.')
   const id = await open(S06.hoffmann)
   await say(id,'Das WLAN funktioniert nicht.')
   expect(engine.world().cases[id].selfHelp).toHaveLength(1)
@@ -62,4 +63,61 @@ it('only accepts fresh unit-bound probe readings', async () => {
   const stale = configuredWifiProbe(config,async () => Response.json({unitId:unit,challenge:'old',dns:true,https:true}))!
   expect(await stale(unit)).toBe('unreachable')
   expect(await reader(asId('other-unit'))).toBe('unconfigured')
+})
+
+it.each([
+  ['de','Nein.',false], ['en','No!',false], ['de','Ja!',true], ['en','Yes.',true],
+] as const)('applies the guest’s %s reconnect answer %s without asking for the same information again', async (language,answer,worked) => {
+  const h = createHarness()
+  Object.assign(h.deps.core,{decision:decisionApi,reconciler:reconcilerApi,visibility:visibilityApi})
+  h.deps.extensions.wifiPublicReports = null
+  const engine = createEngine(h.deps)
+  await engine.start()
+  try {
+    const reservationId = S06.hoffmann
+    const id = await engine.openCase({reservationId,language,channel:'web'})
+    const say = (text:string) => engine.submit([{actor:{kind:'guest',reservationId},payload:{
+      type:'guest.message_received',messageId:h.deps.ids.next('message'),caseId:id,text,mediaIds:[],via:'chat',
+    }}])
+    await say(language === 'de' ? 'Das WLAN funktioniert nicht.' : 'The Wi-Fi is not working.')
+    if (language === 'en') {
+      h.deps.models.perception.analyzeMedia = async () => ({verdict:'significant',sameRoom:null,findings:[],openPoints:[],
+        suspectedManipulation:false,facts:[{key:'wifi.router_light',value:'all_normal',confidence:worked ? 0.91 : 0.4}]})
+      const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOjAAAAACXBIWXMAAAABAAAAAQBPJcTWAAAAFklEQVR4nGNkYPjPQApgIUn1qAYiAQCcCgEdQ89xQwAAAABJRU5ErkJggg==','base64')
+      const uploaded = await engine.ingestGuestMedia({caseId:id,kind:'photo',declaredMime:'image/png',bytes,capturedLive:false})
+      expect(uploaded.ok).toBe(true)
+      expect(engine.world().cases[id].transcript.at(-1)?.text).toContain(worked ? 'visible indicators look normal' : 'can’t read the router lights clearly')
+    }
+    await say(answer)
+    const c = engine.world().cases[id]
+    expect(c.selfHelp).toMatchObject([{stepId:'reconnect_device',worked}])
+    if (worked) {
+      expect(c.status).toBe('resolved')
+      expect(c.ticketIds).toHaveLength(0)
+    } else {
+      expect(c.ticketIds).toHaveLength(1)
+      expect(engine.world().tickets[c.ticketIds[0]]).toMatchObject({team:'central_ops',derivedFrom:{workRuleId:WIFI_CHECK}})
+    }
+  } finally {await engine.stop()}
+})
+
+it('does not treat a short answer after a different question as a Wi-Fi repair outcome', async () => {
+  const h = createHarness()
+  Object.assign(h.deps.core,{decision:decisionApi,reconciler:reconcilerApi,visibility:visibilityApi})
+  const engine = createEngine(h.deps)
+  await engine.start()
+  try {
+    const reservationId = S06.hoffmann
+    const id = await engine.openCase({reservationId,language:'de',channel:'web'})
+    const say = (text:string) => engine.submit([{actor:{kind:'guest',reservationId},payload:{type:'guest.message_received',
+      caseId:id,messageId:h.deps.ids.next('message'),text,mediaIds:[],via:'chat'}}])
+    await say('Das WLAN funktioniert nicht.')
+    await engine.submit([{actor:{kind:'agent',component:'decision'},payload:{type:'agent.message_sent',caseId:id,
+      messageId:h.deps.ids.next('message'),kind:'question',text:'Möchtest du ein Bild zeigen?',relatesTo:{mediaPurpose:'device_error'}}}])
+    await say('Ja.')
+    const c = engine.world().cases[id]
+    expect(c.selfHelp.at(-1)?.worked).toBeUndefined()
+    expect(c.status).not.toBe('resolved')
+    expect(c.ticketIds).toHaveLength(0)
+  } finally {await engine.stop()}
 })
