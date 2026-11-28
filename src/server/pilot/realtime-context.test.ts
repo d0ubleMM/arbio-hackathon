@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { baseWorld, C1 } from '../../core/state/fixtures'
+import { after, baseWorld, C1, T1, ticketCreated } from '../../core/state/fixtures'
 import { getRealtimeTicketContext } from './realtime-context'
 import { realtimePcm } from './realtime-transcribe'
 
@@ -16,12 +16,29 @@ test('heating guidance follows system ownership, established facts and previous 
   expect(ctx.guidance).toContain('avoid repeating')
   expect(ctx.guidance).not.toMatch(/private|internet_light_red/)
 })
+test('known boiler fault changes the guest target and keeps extraneous text local', () => {
+  const w = baseWorld(), c = w.cases[C1]
+  c.playbookId = 'heating'; c.language = 'de'
+  c.facts['heating.error_code'] = {key:'heating.error_code',value:'F.28',provenance:'staff_stated',at:c.openedAt}
+  const ctx = getRealtimeTicketContext(c,w,{attributes:{'heating.description':'gas boiler, serial ABC-SECRET'}})
+  expect(ctx.target).toContain('Fehleranzeige')
+  expect(ctx.guidance).toMatch(/gas boiler.*F.28/)
+  expect(ctx.guidance).not.toMatch(/ABC-SECRET/)
+})
 test('Wi-Fi and unknown cases get different instructions and do not expose free-form text', () => {
   const w = baseWorld(), c = w.cases[C1]
   c.language = 'en'; c.playbookId = 'wifi'
   expect(getRealtimeTicketContext(c,w).target).toMatch(/router/)
   c.playbookId = '__proto__'
   expect(getRealtimeTicketContext(c,w).target).toMatch(/issue/)
+})
+test('live call verifies the original issue when a linked ticket was reported done', () => {
+  const w = after(baseWorld(), ticketCreated()), c = w.cases[C1]
+  w.tickets[T1].status = 'done_unconfirmed'
+  w.tickets[T1].title = 'private job description'
+  const ctx = getRealtimeTicketContext(c, w)
+  expect(ctx.guidance).toContain('reported completion')
+  expect(ctx.guidance).not.toContain('private job description')
 })
 test('only canonical 24 kHz mono live speech enters local transcription', () => {
   const wav = Buffer.alloc(48)

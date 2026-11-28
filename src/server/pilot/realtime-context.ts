@@ -1,6 +1,6 @@
 import { isConfirmed } from '../../core/contracts/facts'
 import type { Unit } from '../../core/contracts/reference'
-import type { CaseState, WorldState } from '../../core/contracts/state'
+import type { CaseState, TicketStatus, WorldState } from '../../core/contracts/state'
 
 type Focus = { de: string; en: string; instructions: string }
 const focus: Record<string, Focus> = {
@@ -45,16 +45,27 @@ const stepNames: Record<string, string> = {
   set_room_thermostat: 'adjust room thermostat', heating_video: 'show thermostat',
   wifi_lights: 'inspect router lights', hot_water_scope: 'compare hot-water fixtures',
 }
+const workStages: Partial<Record<TicketStatus, string>> = {
+  open: 'This job is open.', dispatching: 'Dispatch is pending.', dispatched: 'The job has been sent.',
+  accepted: 'A contractor has accepted.', scheduled: 'A visit is scheduled.',
+  awaiting_follow_up: 'A follow-up visit or further action is pending.',
+  done_unconfirmed: 'The contractor has reported completion. Ask the guest to verify the original symptom before claiming it is resolved.',
+  declined: 'The last assignment was declined.',
+}
 // Never serialize ticket titles, guest transcripts, equipment descriptions, staff notes or identifiers.
 export function getRealtimeTicketContext(c: CaseState, world: WorldState, unit?: Pick<Unit, 'attributes'>) {
   const topic = c.playbookId ?? c.category ?? ''
   const active = Object.hasOwn(focus, topic) ? focus[topic] : generic
+  const de = c.language.toLowerCase().startsWith('de')
+  let target = de ? active.de : active.en
   const guidance = [active.instructions]
   for (const [key, values] of Object.entries(safeEnums)) {
+    if (!key.startsWith(topic + '.')) continue
     const f = c.facts[key]
     if (isConfirmed(f) && typeof f.value === 'string' && values.includes(f.value)) guidance.push('Established: ' + key + '=' + f.value + '.')
   }
   for (const key of safeBooleans) {
+    if (!key.startsWith(topic + '.') && !(topic === 'tap' && key === 'water.on_floor')) continue
     const f = c.facts[key]
     if (isConfirmed(f) && typeof f.value === 'boolean') guidance.push('Established: ' + key + '=' + f.value + '.')
   }
@@ -64,14 +75,35 @@ export function getRealtimeTicketContext(c: CaseState, world: WorldState, unit?:
   const scope = unit?.attributes[topic === 'hot_water' ? 'hot_water.scope' : 'heating.scope']
   if (['heating','hot_water'].includes(topic) && (scope === 'unit' || scope === 'building'))
     guidance.push(scope === 'building' ? 'This system is building-managed. Observe the room control only. Escalate central equipment issues to the team.' : 'This system serves the apartment. Inspect only external displays and ordinary guest controls.')
+  if (topic === 'heating' || topic === 'hot_water') {
+    const description = String(unit?.attributes['heating.description'] ?? '')
+    if (/\b(?:underfloor heating|floor heating|fußbodenheizung)\b/i.test(description))
+      guidance.push('The apartment has underfloor heating. Focus on its room controller; warmth changes slowly.')
+    else if (/\b(?:night storage|nachtspeicher)/i.test(description))
+      guidance.push('The apartment has storage heating. Focus on its external control and do not expect immediate warmth.')
+    else if (/\b(?:gas boiler|gastherme)\b/i.test(description))
+      guidance.push('The apartment has a gas boiler. For a boiler fault check only the external display.')
+    const error = c.facts['heating.error_code']
+    if (isConfirmed(error) && typeof error.value === 'string' && /^F[.]?\d{1,3}$/i.test(error.value)) {
+      target = de ? 'Fehleranzeige am Heizgerät abgleichen' : 'Compare the boiler error display'
+      guidance.push('A previously confirmed boiler display code was ' + error.value.toUpperCase() + '. Check whether it is still visible, blank or different. Do not suggest a reset.')
+    }
+  }
   for (const step of c.selfHelp.slice(-5)) {
     if (!Object.hasOwn(stepNames, step.stepId)) continue
     const outcome = step.worked === true ? 'worked' : step.worked === false ? 'failed; avoid repeating' : 'result unknown; ask only for its outcome'
     guidance.push('Prior step: ' + stepNames[step.stepId] + ' (' + outcome + ').')
   }
-  if (c.ticketIds.some(id => {
-    const job = world.tickets[id]
-    return job?.caseIds.includes(c.id) && !job.mergedInto && job.status !== 'closed'
-  })) guidance.push('Work is already on file. Collect only the missing observation. Do not promise a new dispatch or arrival time.')
-  return {target: c.language.toLowerCase().startsWith('de') ? active.de : active.en, guidance: guidance.join(' ')}
+  const linked = c.ticketIds.map(id => world.tickets[id]).filter(job => job?.caseIds.includes(c.id) && !job.mergedInto && job.status !== 'closed')
+  if (linked.length) {
+    guidance.push('Work is already on file. Collect the missing observation without promising another dispatch or arrival time.')
+    for (const job of linked.slice(0, 3)) {
+      const state = workStages[job.status]
+      if (state) guidance.push(state)
+      if (job.reports.at(-1)?.outcome === 'needs_part')
+        guidance.push('The last contractor report says a part is needed. Check only whether the symptom has changed.')
+      if (job.team === 'cleaning' || job.team === 'maintenance') guidance.push('Assigned team: ' + job.team + '.')
+    }
+  }
+  return {target, guidance: guidance.join(' ')}
 }

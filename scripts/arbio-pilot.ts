@@ -14,6 +14,7 @@ import { createPilotApp, pilotOrigin } from '../src/server/pilot/app'
 import { localPilotLoginKey } from '../src/server/pilot/login-proxy-key'
 import { createPilotVerifyProvider } from '../src/server/pilot/verify-provider'
 import { mainSqliteOwnership } from '../src/server/pilot/main-ownership'
+import { localFrameScreen } from '../src/server/pilot/realtime-privacy'
 import { openRealtimeProvider } from '../src/server/pilot/realtime-provider'
 import { createRealtimeTranscriber } from '../src/server/pilot/realtime-transcribe'
 import { openPilotStore } from '../src/server/pilot/store'
@@ -114,6 +115,7 @@ const pilot = createPilotApp({
   localPractice,
   realtime: realtimeKey && env.PILOT_REALTIME_ENABLED !== '0' ? {
     open: options => openRealtimeProvider({ ...options, apiKey: realtimeKey, model: env.GEMINI_MODEL_REALTIME?.trim() || undefined }),
+    screenFrame: localFrameScreen(env.PILOT_VISION_GUARD_BIN?.trim() || join(root, 'var', 'pilot-realtime-vision')),
     transcribe: whisperModel ? createRealtimeTranscriber(whisperModel) : undefined,
   } : undefined,
   origin: origin.origin,

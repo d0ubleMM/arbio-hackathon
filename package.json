@@ -12,6 +12,7 @@
     "room:recover-archives": "node --env-file-if-exists=.env scripts/recover-room-archives.ts",
     "room:archives": "node --env-file-if-exists=.env scripts/room-archives.ts",
     "wifi:pair": "node --env-file-if-exists=.env --import tsx scripts/wifi-pair.ts",
+    "pilot:build-vision": "mkdir -p var && swiftc -O src/server/pilot/realtime-privacy.swift -o var/pilot-realtime-vision",
     "pilot": "node --env-file-if-exists=.env --import tsx scripts/arbio-pilot.ts",
     "demo:workload": "node --env-file-if-exists=.env --import tsx scripts/arbio-workload-demo.ts",
     "demo:voice": "node --env-file-if-exists=.env --import tsx scripts/voice-handover-demo.ts",
