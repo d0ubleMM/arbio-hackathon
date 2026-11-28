@@ -53,9 +53,9 @@ test('streams changed and unchanged frames on one socket and checks a changed sc
 test('receives only spoken 24 kHz PCM and display transcription; accepts a single argument-free handoff', async () => {
   const f = fixture()
   await f.open()
-  f.server({modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'cGNt'}},{thought:true,text:'private reasoning'}]},
+  f.server({modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AAABAA=='}},{thought:true,text:'private reasoning'}]},
     outputTranscription:{text:'Das Display zeigt 17 Grad.'},turnComplete:true})
-  expect(f.events).toEqual([{type:'audio',data:'cGNt'},{type:'caption',text:'Das Display zeigt 17 Grad.'},{type:'turn_end'}])
+  expect(f.events).toEqual([{type:'audio',data:'AAABAA=='},{type:'caption',text:'Das Display zeigt 17 Grad.'},{type:'turn_end'}])
   f.tool('request_human', {caseId:'unauthorized argument'})
   expect(f.socket.close).not.toHaveBeenCalled()
   f.tool('request_human', {})
@@ -86,4 +86,17 @@ test('aborting during setup closes a late socket without emitting an obsolete re
 test('provider errors contain no socket URLs, credentials or case data', async () => {
   await expect(connectRealtimeProvider({apiKey:'dummy',language:'en',signal:new AbortController().signal,onEvent:vi.fn()},
     async () => { throw new Error('upstream URL with private details') })).rejects.toThrow(/^Live session unavailable$/)
+})
+
+test('a peer closing between a frame and its delayed visual turn tears down the call once', async () => {
+  vi.useFakeTimers()
+  const f = fixture()
+  const call = await f.open()
+  f.socket.sendClientContent.mockImplementationOnce(() => { throw new Error('socket closed') })
+  call.frame(picture(1))
+  vi.advanceTimersByTime(1000)
+  expect(f.events).toEqual([{type:'closed'}])
+  expect(f.socket.close).toHaveBeenCalledOnce()
+  call.frame(picture(2))
+  expect(f.socket.sendRealtimeInput).toHaveBeenCalledTimes(1)
 })

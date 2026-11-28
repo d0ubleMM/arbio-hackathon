@@ -67,25 +67,29 @@ export async function connectRealtimeProvider(options: RealtimeProviderOptions, 
     stopped = true
     clearTimeout(scheduledCheck)
     options.signal.removeEventListener('abort', close)
-    socket?.close()
+    try { socket?.close() } catch { /* The upstream socket may already be gone. */ }
   }
   function disconnected() {
     if (stopped) return
     close()
     if (ready) options.onEvent({ type: 'closed' })
   }
+  function write(operation: (transport: Socket) => void) {
+    if (stopped || !socket) return
+    try { operation(socket) } catch { disconnected() }
+  }
   function turn(text: string) {
     if (!socket || stopped) return
     busySince = Date.now()
     spokenThisTurn = false
-    socket.sendClientContent({ turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true })
+    write(s => s.sendClientContent({ turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true }))
   }
   options.signal.addEventListener('abort', close, { once: true })
   try {
     socket = await connect({
       model: options.model?.trim() || 'gemini-3.8-live',
       config: {
-        responseModalities: [Modality.AUDIO], outputAudioTranscription: {},
+        responseModalities: [Modality.AUDIO], outputAudioTranscription: {}, abortSignal: options.signal,
         systemInstruction: [instruction, options.language === 'de' ? 'Speak German and address the guest as du.' : 'Speak English.'].join(' '),
         tools: [{ functionDeclarations: [
           { name: 'request_human', description: 'Request that a human from guest service take over this conversation.', parameters: { type: Type.OBJECT, properties: {} } },
@@ -106,13 +110,14 @@ export async function connectRealtimeProvider(options: RealtimeProviderOptions, 
               close()
               return
             }
-            socket.sendToolResponse({ functionResponses: [{ id: call.id, name: call.name, response: { observing: true }, scheduling: FunctionResponseScheduling.SILENT }] })
+            write(s => s.sendToolResponse({ functionResponses: [{ id: call.id, name: call.name, response: { observing: true }, scheduling: FunctionResponseScheduling.SILENT }] }))
           }
           if (Date.now() >= holdOutputUntil && !content?.interrupted) {
             for (const part of content?.modelTurn?.parts ?? []) {
               const data = part.inlineData?.data
               if (part.thought || !data || !/^audio\/pcm(?:;\s*rate=24000)?$/i.test(part.inlineData?.mimeType ?? '') ||
-                  data.length > 512 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) continue
+                  data.length > 512 * 1024 || data.length % 4 || Buffer.byteLength(data, 'base64') % 2 ||
+                  !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) continue
               spokenThisTurn = true
               options.onEvent({ type: 'audio', data })
             }
@@ -149,7 +154,8 @@ export async function connectRealtimeProvider(options: RealtimeProviderOptions, 
       const now = Date.now()
       if (stopped || jpeg.length < 4 || jpeg.length > maxFrame || now - lastFrameAt < frameInterval) return
       lastFrameAt = now
-      socket!.sendRealtimeInput({ video: { mimeType: 'image/jpeg', data: Buffer.from(jpeg).toString('base64') } })
+      write(s => s.sendRealtimeInput({ video: { mimeType: 'image/jpeg', data: Buffer.from(jpeg).toString('base64') } }))
+      if (stopped) return
       // Realtime frames maintain the conversation's visual history. Prompt only when the scene may
       // have changed, leave time for replies, and let the model silently ignore ordinary camera noise.
       if (scheduledCheck || holdOutputUntil > now || now - lastObservation < quietObservationInterval || (busySince !== undefined && now - busySince < 20_000)) return
