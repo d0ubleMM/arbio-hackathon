@@ -130,12 +130,17 @@ const NO_SDK_RETRY = { strategy: 'none' } as const
  * The SDK object holds the API key as a plain property, so it stays inside this closure and is never
  * returned, stored on an object or logged.
  */
-export function createSdkGeminiApi(apiKey: string, fetchImpl?: typeof fetch): GeminiApi {
+export function createSdkGeminiApi(apiKey: string, fetchImpl: typeof fetch = fetch): GeminiApi {
+  const providerFetch: typeof fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.origin !== BASE_URL || url.username || url.password) throw new GeminiError('invalid_response')
+    return fetchImpl(input, { ...init, redirect: 'error' })
+  }
   const sdk = new GoogleGenAI({
     apiKey,
     vertexai: false,
     apiVersion: INTERACTIONS_VERSION,
-    httpOptions: fetchImpl ? { baseUrl: BASE_URL, fetch: fetchImpl } : { baseUrl: BASE_URL },
+    httpOptions: { baseUrl: BASE_URL, fetch: providerFetch },
   })
 
   return {

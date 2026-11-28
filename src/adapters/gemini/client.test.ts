@@ -15,6 +15,8 @@ function filesTransport(stateAfterUpload: string, stateWhenPolled: string): { fe
     const request = input instanceof Request ? input : undefined
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const method = (init?.method ?? request?.method ?? 'GET').toUpperCase()
+    expect(new URL(url).origin).toBe('https://generativelanguage.googleapis.com')
+    expect(init?.redirect ?? request?.redirect).toBe('error')
     const command = new Headers(init?.headers ?? request?.headers).get('x-goog-upload-command') ?? ''
     calls.push(`${method} ${new URL(url).pathname} ${command}`.trim())
     if (init?.signal?.aborted) throw new DOMException('aborted', 'AbortError')
