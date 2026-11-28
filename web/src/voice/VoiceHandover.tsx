@@ -125,6 +125,7 @@ function CallControls({ base, role, language, onPhaseChange }: {
   const [message, setMessage] = useState('')
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const phase = view?.phase
+  const credentials = role === 'guest' && base.startsWith('/api/pilot/g/') ? 'omit' : 'same-origin'
   useEffect(() => { if (phase) onPhaseChange?.(phase) }, [phase, onPhaseChange])
 
   async function request(path: string, init: RequestInit = {}) {
@@ -133,7 +134,7 @@ function CallControls({ base, role, language, onPhaseChange }: {
     const headers = new Headers(init.headers)
     if (role === 'staff' && init.method === 'POST') headers.set('x-requested-with', 'backoffice')
     const response = await fetch(url, {
-      ...init, headers, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+      ...init, headers, credentials, redirect: 'error', cache: 'no-store',
       signal: init.signal ?? AbortSignal.timeout(35_000),
     })
     if (!response.ok) throw new Error(String(response.status))
@@ -282,7 +283,7 @@ function CallControls({ base, role, language, onPhaseChange }: {
         const headers = new Headers(init.headers)
         headers.set('x-call-id', callId)
         if (role === 'staff') headers.set('x-requested-with', 'backoffice')
-        return fetch(url, { ...init, headers })
+        return fetch(url, { ...init, headers, credentials })
       },
       onState(value) { if (current) setPeerState(value) },
       onRemoteStream(remote) {

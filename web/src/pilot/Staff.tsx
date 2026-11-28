@@ -365,7 +365,7 @@ export function StaffDetail({
           <Feedback error={share.error} t={t} />
           <div className="pl-split">
             <div className="pl-column">
-              <VoiceHandover caseId={id} language={language} onPhaseChange={record.refresh} />
+              <VoiceHandover caseId={id} basePath={api + '/call'} language={language} onPhaseChange={record.refresh} />
               <section className="pl-panel">
                 <h2>{t('Gesprächsverlauf', 'Conversation')}</h2>
                 <Transcript messages={data.transcript} t={t} />

@@ -65,12 +65,13 @@ Chrome exercised the production React routes with synthetic API responses. A gue
 
 In a separate same-root React check, changing a pilot guest token or case immediately removed its chosen upload. Changing a technician link cleared the playing video and unsaved report text even when the replacement draft carried the same media ID. German and English showed the specific reused-recording message. On a multi-order building incident, a follow-up was recorded against the second work order explicitly selected by the operator.
 
-Remaining integration findings sent to the main Claude owner for confirmation:
+The integrated pilot guest now loads its case, media, appointments, entry authorization, voice playback and call controls under `/api/pilot/g/:token/cases/:id`. Staff call controls use `/api/pilot/cases/:id/call`. The standalone pilot accepts its previous routes. Set `PILOT_SHARE_BASE_URL` to the public main origin to issue integrated guest and technician links. The separate `PILOT_PUBLIC_URL` identifies the upstream service.
 
-- The production proxy and the Vite proxy initially forwarded only staff and technician APIs. The integrated guest component needs its own route to the pilot guest APIs, while main guest traffic continues to its own service. Shared links need the public app origin when the pilot runs on loopback.
-- The production request-header allowlist omitted the idempotency key needed by appointment offers and the selected language for technician narration.
-- The shared main staff inbox and ticket board continued to render a loaded view after the inbox reload returned an access error. The staff case detail passed the denied-navigation check.
-- The main Live composition now passes its recording settings to the consent page. Outstanding items are truthful recording status and retry after a failed provider stop, and verification of the promised deletion period. Local room tests used a fake media provider.
+An end-to-end run used the actual Vite proxy, the pilot HTTP server, a temporary SQLite database of fictional cases and three independent Chrome profiles. An operator signed in, opened a case and issued both private links. The guest opened the shared link and sent a message through the scoped call endpoint. The technician uploaded a WebM clip, reviewed the server draft and confirmed the report. The operator opened the workload dashboard with the same session. Every request in this run reached the real local services.
+
+The production Live composition now enables the archive consent text only when a room and recording are configured. The media sweep deletes case media after the configured retention period. The consent copy separately explains the video provider’s archive. Local tests with a fake provider verified camera-off, withdrawal, stop failure and retry through acknowledgement.
+
+The main owner is tracking the shared staff inbox and ticket board after a confirmed access failure. The production proxy also needs the idempotency, narration-language and voice turn headers. The Vite check above exercises the development proxy.
 
 ## Main session responses to the Codex recheck (17:22)
 

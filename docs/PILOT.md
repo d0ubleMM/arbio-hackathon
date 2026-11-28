@@ -104,6 +104,7 @@ The partner can POST a receipt to `/api/pilot/integrations/jobs` with the webhoo
 | `GRADIUM_API_KEY`, `GRADIUM_VOICE_ID` | Server-side speech synthesis. The team’s optional post-call readback uses the approved catalog of action labels. |
 | `LOCAL_WHISPER_MODEL` | Local whisper.cpp model for microphone turns. `whisper-cli`, `ffmpeg` and `ffprobe` must be on PATH for speech and video processing. |
 | `PILOT_PORT`, `PILOT_BIND`, `PILOT_PUBLIC_URL` | Defaults to loopback port 8801. For separate devices, run behind a TLS reverse proxy, configure its public HTTPS origin, preserve the public Host header and share the generated guest link. |
+| `PILOT_SHARE_BASE_URL` | Set this on the pilot when sharing the main app origin. It produces public guest and technician links there. The standalone demo uses its own loopback address. |
 | `PILOT_TURN_URLS`, `PILOT_TURN_SECRET` | Comma-separated TURN URLs and a TURN REST shared secret for WebRTC calls across restrictive networks. Clients receive short-lived relay credentials. |
 | `PILOT_DATA_DIR` | Persistent, service-owned directory for SQLite, evidence and local credentials. Defaults to `var/pilot`. |
 

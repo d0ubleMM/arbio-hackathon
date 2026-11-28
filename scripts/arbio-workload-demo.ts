@@ -223,6 +223,7 @@ const env = process.env
 for (const name of [
   'GEMINI_API_KEY',
   'GRADIUM_API_KEY',
+  'PILOT_SHARE_BASE_URL',
   'PILOT_TICKET_URL',
   'PILOT_TICKET_TOKEN',
   'PILOT_TICKET_WEBHOOK_TOKEN',

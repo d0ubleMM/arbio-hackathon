@@ -21,6 +21,7 @@ export interface PilotVerifyProvider {
 
 type Options = {
   origin: string
+  shareOrigin?: string
   bind: string
   external: boolean
   env: Record<string, string | undefined>
@@ -100,6 +101,7 @@ function credentials(env: Options['env']): VonageConfig | undefined {
 export function createPilotVerifyProvider({
   env,
   origin,
+  shareOrigin,
   bind,
   external,
   now = () => new Date(),
@@ -119,7 +121,8 @@ export function createPilotVerifyProvider({
     env.VONAGE_APPLICATION_ID ||
     env.VONAGE_PRIVATE_KEY_PATH,
   )
-  const allowDemo = !external && loopback.has(bind) && loopback.has(new URL(origin).hostname)
+  const allowDemo = !external && loopback.has(bind) && loopback.has(new URL(origin).hostname) &&
+    (!shareOrigin || loopback.has(new URL(shareOrigin).hostname))
 
   if (!auth && (!allowDemo || intendedLive)) return
   const bundled = !pack || realpathSync(pack) === realpathSync(DEFAULT_PACK_DIR)

@@ -38,6 +38,8 @@ it('isolates the local handset and destroys codes after use, cancellation, faile
   expect(await p.verification.check({requestId:expired,code:'000000'})).toEqual({ok:false,reason:'expired'})
   expect(p.demoCodeFor!(expired)).toBeUndefined()
   expect(createPilotVerifyProvider({...publicHost, env:{}})).toBeUndefined()
+  expect(createPilotVerifyProvider({...local, shareOrigin:'https://guests.example', env:{}})).toBeUndefined()
+  expect(createPilotVerifyProvider({...local, shareOrigin:'http://localhost:8787', env:{}})?.mode).toBe('demo')
   expect(createPilotVerifyProvider({...local, bind:'0.0.0.0', env:{}})).toBeUndefined()
   expect(createPilotVerifyProvider({...local, external:true, env:{}})).toBeUndefined()
   expect(createPilotVerifyProvider({...local, env:{PILOT_VERIFY_TEST_PHONE:testPhone}})).toBeUndefined()

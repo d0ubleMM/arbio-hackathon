@@ -43,6 +43,7 @@ export function createRepairRoutes(deps: {
   store: PilotStore
   media: MediaStore
   origin: string
+  shareOrigin?: string
   limiter: RateLimiter
   validator: UploadValidator
   redactor: Redactor
@@ -190,7 +191,7 @@ export function createRepairRoutes(deps: {
     if (!scope) return c.body(null, 404)
     if (!deps.limiter.take('issue-repair-link:' + job.id).ok) return c.body(null, 429)
     const grant = repairs.issue(scope)
-    return c.json({ technicianUrl: deps.origin + '/t/' + grant.token, expiresAt: grant.expiresAt }, 201)
+    return c.json({ technicianUrl: (deps.shareOrigin ?? deps.origin) + '/t/' + grant.token, expiresAt: grant.expiresAt }, 201)
   })
   router.get(`${staffBase}/proof/:id`, async (c) => {
     const w = store.engine.world(),

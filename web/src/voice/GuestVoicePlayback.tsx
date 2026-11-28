@@ -5,6 +5,7 @@ import { CasePlayback, type CaseHandler, type PlaybackStatus, type VoiceMessage 
 interface VoiceProps {
   token: string
   caseId: string
+  caseApiBase?: string
   language: string
   messages: readonly VoiceMessage[]
   handledBy?: CaseHandler
@@ -16,30 +17,31 @@ const copy = {
     label: 'Sprachausgabe', auto: 'Neue Antworten vorlesen', replay: 'Letzte Antwort anhören',
     stop: 'Vorlesen stoppen', blocked: 'Tippe auf „Letzte Antwort anhören“, um die Wiedergabe zu starten.',
     unavailable: 'Sprachausgabe ist gerade nicht verfügbar. Du kannst die Antwort im Chat lesen.',
-    team: 'Das Team hat übernommen. Die Sprachausgabe pausiert.',
+    team: 'Die Sprachausgabe des Assistenten pausiert.',
   },
   en: {
     label: 'Voice playback', auto: 'Read new replies aloud', replay: 'Play latest reply',
     stop: 'Stop reading', blocked: 'Tap “Play latest reply” to start playback.',
     unavailable: 'Voice playback is currently unavailable. You can read the reply in the chat.',
-    team: 'The team has taken over. Voice playback is paused.',
+    team: 'Assistant voice playback is paused.',
   },
 }
 
 /** Mount after the initial GuestCaseView is loaded; an existing conversation opens silently. */
 export function GuestVoicePlayback(props: VoiceProps) {
-  return <GuestCall key={JSON.stringify([props.token, props.caseId])} {...props} />
+  return <GuestCall key={JSON.stringify([props.token, props.caseId, props.caseApiBase])} {...props} />
 }
 
 function GuestCall(props: VoiceProps) {
   const [phase, setPhase] = useState<'assistant' | 'waiting' | 'staff'>('assistant')
   return <>
     <CaseControls {...props} handledBy={phase === 'assistant' ? props.handledBy : 'team'} />
-    <VoiceHandover caseId={props.caseId} token={props.token} language={props.language} onPhaseChange={setPhase} />
+    <VoiceHandover caseId={props.caseId} token={props.token} language={props.language}
+      basePath={props.caseApiBase ? props.caseApiBase + '/call' : undefined} onPhaseChange={setPhase} />
   </>
 }
 
-function CaseControls({ token, caseId, language, messages, handledBy = 'assistant', available = true }: VoiceProps) {
+function CaseControls({ token, caseId, caseApiBase, language, messages, handledBy = 'assistant', available = true }: VoiceProps) {
   const t = language.toLowerCase().startsWith('de') ? copy.de : copy.en
   const [automatic, setAutomatic] = useState(false)
   const [status, setStatus] = useState<PlaybackStatus>('idle')
@@ -48,13 +50,13 @@ function CaseControls({ token, caseId, language, messages, handledBy = 'assistan
   const paused = handledBy === 'team'
 
   useLayoutEffect(() => {
-    const control = new CasePlayback(token, caseId, setStatus, () => new Audio())
+    const control = new CasePlayback(token, caseId, setStatus, () => new Audio(), caseApiBase)
     player.current = control
     return () => {
       control.stop()
       player.current = null
     }
-  }, [token, caseId])
+  }, [token, caseId, caseApiBase])
 
   useLayoutEffect(() => {
     if (available) return

@@ -114,10 +114,10 @@ export class HttpError extends Error {
 
 export async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(url, {
-    credentials: 'same-origin',
     redirect: 'error',
     cache: 'no-store',
     ...init,
+    credentials: url.startsWith('/api/pilot/g/') ? 'omit' : init.credentials ?? 'same-origin',
   })
   if (!response.ok) {
     const body = response.headers.get('content-type')?.includes('application/json')
@@ -299,6 +299,7 @@ export function displayEta(value: string, t: Text) {
 
 export function privateLink(raw: string, prefix: '/g/' | '/t/') {
   const link = new URL(raw, location.href)
-  if (link.origin !== location.origin || !link.pathname.startsWith(prefix)) throw new Error('Invalid link')
+  const validPath = link.pathname.startsWith(prefix) || (prefix === '/g/' && link.pathname.startsWith('/pilot/g/'))
+  if (link.origin !== location.origin || !validPath) throw new Error('Invalid link')
   return link.href
 }

@@ -1,0 +1,88 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import { createPilotApp, pilotOrigin } from './app'
+import { openPilotStore } from './store'
+
+const upstream = 'http://127.0.0.1:8801'
+const outside = 'https://guests.example.test'
+const forwarded = { 'x-forwarded-host': 'other.example.test', 'x-forwarded-proto': 'http', forwarded: 'host=other.example.test;proto=http' }
+
+it.each([undefined, outside])('shares case and job links on the configured origin and authorizes both Pilot namespaces independently (%s)', async shareBaseUrl => {
+  const store = openPilotStore(':memory:')
+  const mediaDir = mkdtempSync(join(tmpdir(), 'pilot-integrated-'))
+  try {
+    const passcode = 'one-pilot-staff-password'
+    const pilot = createPilotApp({origin:upstream, shareBaseUrl, store, mediaDir, passcode})
+    const call = (path: string, init: RequestInit = {}) => pilot.app.request(upstream + path, init)
+    const json = (path: string, data: unknown, headers: Record<string,string> = {}) => call(path, {
+      method:'POST', headers:{origin:upstream, 'content-type':'application/json', ...headers},body:JSON.stringify(data),
+    })
+    const login = await json('/api/pilot/login', {passcode}, {'x-requested-with':'backoffice'})
+    expect(login.status).toBe(200)
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]
+    const staff = {cookie, 'x-requested-with':'backoffice', ...forwarded}
+    const desk = await (await call('/api/pilot/desk', {headers:staff})).json() as { reservations: {id:string}[] }
+    const open = async (i: number) => {
+      const r = await json('/api/pilot/cases', {reservationId:desk.reservations[i].id, language:'en'}, staff)
+      expect(r.status).toBe(201)
+      const {caseId, guestUrl} = await r.json() as {caseId:string;guestUrl:string}
+      const link = new URL(guestUrl)
+      expect(link.origin).toBe(shareBaseUrl ?? upstream)
+      expect(link.pathname.startsWith(shareBaseUrl ? '/pilot/g/' : '/g/')).toBe(true)
+      const token = link.pathname.split('/').at(-2)!
+      expect(link.pathname.split('/').at(-1)).toBe(caseId)
+      return {caseId, token, api:'/api/pilot/g/' + token + '/cases/' + caseId}
+    }
+    const guest = await open(0), other = await open(1)
+    const oldGuest = guest.api.replace('/api/pilot/g/', '/api/g/')
+    expect(await (await call(guest.api + '/pilot')).json()).toEqual(await (await call(oldGuest + '/pilot')).json())
+    const staffCall = '/api/pilot/cases/' + guest.caseId + '/call'
+    expect((await call(staffCall)).status).toBe(401)
+    expect((await call(staffCall, {headers:staff})).status).toBe(200)
+    expect((await json(staffCall + '/join', {}, {cookie})).status).toBe(403)
+    expect((await json(staffCall + '/join', {}, staff)).status).toBe(400)
+    expect((await call(guest.api + '/call')).status).toBe(200)
+    for (const path of ['/pilot','/call','/messages/not-a-message/speech']) {
+      expect((await call(guest.api.replace(guest.token,'unknown') + path, {headers:staff})).status).toBe(401)
+      expect((await call(guest.api.replace(guest.caseId,other.caseId) + path, {headers:staff})).status).toBe(404)
+    }
+    expect((await json(guest.api + '/pilot/inspection/start', {}, {origin:outside})).status).toBe(403)
+    const started = await json(guest.api + '/pilot/inspection/start', {})
+    expect(started.status).toBe(200)
+    const {sessionId} = await started.json() as {sessionId:string}
+    expect((await json(guest.api + '/pilot/inspection/finish', {sessionId,observation:'cancel',stillIds:[],askTeam:false})).status).toBe(204)
+    // The actual media handler checks the format; these >32 KiB requests must bypass the staff JSON limit.
+    expect((await call(guest.api + '/pilot/media', {method:'POST',headers:{origin:upstream,'content-type':'image/png'},body:new Uint8Array(40_000)})).status).toBe(415)
+    expect((await json(guest.api + '/appointments/select', {})).status).toBe(400)
+    expect((await json(guest.api + '/entry/confirm', {})).status).toBe(400)
+    expect((await json(guest.api + '/call/turn', {key:randomUUID(), text:'The bed linen is dirty.'})).status).toBe(200)
+    const view = await (await call(guest.api + '/pilot')).json() as {plan:{id:string;version:number};messages:{id:string;from:string}[]}
+    const message = view.messages.findLast(m => m.from === 'assistant')!
+    expect((await call(guest.api + '/messages/' + message.id + '/speech?format=wav')).status).toBe(503)
+    expect((await json(guest.api + '/plan-confirm', {id:view.plan.id,version:view.plan.version})).status).toBe(200)
+    await pilot.bridge.sync()
+    const ticketId = Object.values(store.engine.world().tickets)[0].id
+    const ride = await json('/api/pilot/cases/' + guest.caseId + '/jobs/' + ticketId + '/technician-link', {}, staff)
+    expect(ride.status).toBe(201)
+    const tech = new URL(((await ride.json()) as {technicianUrl:string}).technicianUrl)
+    expect(tech.origin).toBe(shareBaseUrl ?? upstream)
+    expect(tech.pathname).toMatch(/^\/t\/[A-Za-z0-9_-]+$/)
+    expect((await call('/api' + tech.pathname)).status).toBe(200)
+    expect((await call(guest.api + '/pilot',{headers:{host:'other.example.test',...forwarded}})).status).toBe(403)
+  } finally {
+    store.close()
+    rmSync(mediaDir, {recursive:true,force:true})
+  }
+})
+
+it('accepts only complete HTTPS or loopback HTTP origins for generated Pilot links', () => {
+  for (const value of [outside, 'http://localhost:5173', 'http://[::1]:8787/']) {
+    expect(pilotOrigin(value,'PILOT_SHARE_BASE_URL').origin).toBe(new URL(value).origin)
+  }
+  for (const value of ['ftp://localhost', 'http://example.test', 'https://user:secret@example.test', outside + '/pilot', outside + '?key=demo', outside + '#now', 'bad']) {
+    expect(() => pilotOrigin(value, 'PILOT_SHARE_BASE_URL')).toThrow('PILOT_SHARE_BASE_URL')
+  }
+})

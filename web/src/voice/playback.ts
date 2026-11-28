@@ -35,10 +35,11 @@ export class CasePlayback {
   private detach?: () => void
 
   constructor(
-    private readonly token: string,
-    private readonly caseId: string,
+    token: string,
+    caseId: string,
     private readonly status: (value: PlaybackStatus) => void,
     private readonly createAudio: () => SpeechAudio,
+    private readonly caseApiBase = '/api/g/' + encodeURIComponent(token) + '/cases/' + encodeURIComponent(caseId),
   ) {}
 
   update(messages: readonly VoiceMessage[], handledBy: CaseHandler = 'assistant'): string | undefined {
@@ -101,8 +102,7 @@ export class CasePlayback {
     this.busy = true
     this.status('playing')
     const audio = this.audio ??= this.createAudio()
-    const path = [this.token, this.caseId, id].map(encodeURIComponent)
-    const url = `/api/g/${path[0]}/cases/${path[1]}/messages/${path[2]}/speech`
+    const url = this.caseApiBase + '/messages/' + encodeURIComponent(id) + '/speech'
 
     const play = (wav: boolean) => {
       this.detach?.()

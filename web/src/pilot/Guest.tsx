@@ -104,8 +104,8 @@ function ScopedGuestView({
   language: Language
   prefer: (language: Language) => void
 }) {
-  const api = '/api/g/' + encodeURIComponent(token) + '/cases/' + encodeURIComponent(id),
-    record = usePoll<GuestCase>(api + '/pilot'),
+  const api = '/api/pilot/g/' + encodeURIComponent(token) + '/cases/' + encodeURIComponent(id),
+    record = usePoll<GuestCase>(api + '/pilot', 3200, 'omit'),
     data = record.data
   const planAction = useAction(),
     resolveAction = useAction(),
@@ -224,6 +224,7 @@ function ScopedGuestView({
               )}
               <div className="pl-guest-call">
                 <GuestVoicePlayback
+                  caseApiBase={api}
                   caseId={id}
                   token={token}
                   language={language}

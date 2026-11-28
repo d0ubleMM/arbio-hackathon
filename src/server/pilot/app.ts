@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { Hono } from 'hono'
+import { getPath } from 'hono/utils/url'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
@@ -40,6 +41,8 @@ import { transcribeLocally } from '../../adapters/gradium/local-stt'
 
 export interface PilotConfig {
   origin: string
+  /** Public main application origin when the pilot is mounted behind the main proxy. */
+  shareBaseUrl?: string
   store: PilotStore
   mediaDir: string
   passcode: string
@@ -59,10 +62,19 @@ export interface PilotConfig {
 const hash = (s: string) => createHash('sha256').update(s).digest()
 const same = (a: string, b: string) => timingSafeEqual(hash(a), hash(b))
 const logger = { info() {}, warn() {}, error() {} }
+export function pilotOrigin(value: string, setting: 'PILOT_PUBLIC_URL' | 'PILOT_SHARE_BASE_URL') {
+  const url = URL.canParse(value) && new URL(value)
+  if (!url || url.href !== url.origin + '/' || (url.protocol !== 'https:' &&
+      !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))) {
+    throw new Error('Use a local HTTP origin or a public HTTPS origin for ' + setting)
+  }
+  return url
+}
 export function createPilotApp(config: PilotConfig) {
   const store = config.store,
     clock = store.clock
-  const url = new URL(config.origin)
+  const url = pilotOrigin(config.origin, 'PILOT_PUBLIC_URL')
+  const shared = config.shareBaseUrl ? pilotOrigin(config.shareBaseUrl, 'PILOT_SHARE_BASE_URL') : undefined
   if (config.passcode.length < 12) throw new Error('The operator password must be at least 12 characters')
   const { reference, partnerJobs, scopeRedactor } = loadPilotReference(config.packDir)
   const directory = createDirectory(reference)
@@ -178,7 +190,15 @@ export function createPilotApp(config: PilotConfig) {
     directory,
   }
   type Vars = { Variables: { staffId: StaffId; guestCase: CaseState } }
-  const app = new Hono<Vars>()
+  const app = new Hono<Vars>({
+    getPath(request) {
+      // Both public namespaces reach the same token checks, upload limits and call coordinator.
+      // Rewrite only route matching; the original request body, headers and origin are preserved.
+      const path = getPath(request)
+      if (path.startsWith('/api/pilot/g/')) return '/api/g/' + path.slice('/api/pilot/g/'.length)
+      return path.replace(/^\/api\/pilot\/cases\/([^/]+)\/call(?=\/|$)/, '/api/staff/cases/$1/call')
+    },
+  })
   app.onError((err, c) => {
     if (err instanceof WorkloadOperationError) return c.json({error:'operation_rejected'},err.status)
     if (err instanceof EntryConsentError) return c.json({ error: err.code }, err.status)
@@ -261,7 +281,7 @@ export function createPilotApp(config: PilotConfig) {
     setCookie(c, 'arbio_staff', grant.sessionId, {
       httpOnly: true,
       sameSite: 'Strict',
-      secure: url.protocol === 'https:',
+      secure: url.protocol === 'https:' || shared?.protocol === 'https:',
       path: '/',
       expires: new Date(grant.expiresAt),
     })
@@ -329,7 +349,7 @@ export function createPilotApp(config: PilotConfig) {
     const grant = store.tokens.issueGuestToken(r)
     return {
       caseId: id,
-      guestUrl: url.origin + '/g/' + encodeURIComponent(grant.token) + '/' + encodeURIComponent(id),
+      guestUrl: (shared ? shared.origin + '/pilot/g/' : url.origin + '/g/') + encodeURIComponent(grant.token) + '/' + encodeURIComponent(id),
       expiresAt: grant.expiresAt,
     }
   }
@@ -356,7 +376,7 @@ export function createPilotApp(config: PilotConfig) {
     const cs = store.engine.world().cases[asId<CaseId>(c.req.param('id'))]
     return cs ? c.json(invite(cs.id, cs.reservationId)) : c.body(null, 404)
   })
-  const repair = createRepairRoutes({store, media, origin: url.origin, limiter: rateLimiter,
+  const repair = createRepairRoutes({store, media, origin: url.origin, shareOrigin: shared?.origin, limiter: rateLimiter,
     validator: createUploadValidator({maxUploadBytes: 16 * 1024 * 1024}), redactor, assignee: bridge.assignee,
     unitLabel: cs => directory.getUnit(cs.unitId)?.label ?? '',
   })

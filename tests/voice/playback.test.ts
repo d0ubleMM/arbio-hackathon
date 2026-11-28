@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CasePlayback, type PlaybackStatus, type VoiceMessage } from '../../web/src/voice/playback'
 
-function setup(oggSupported = true) {
+function setup(oggSupported = true, caseApiBase?: string) {
   const status = vi.fn<(value: PlaybackStatus) => void>()
   const audio = new class extends EventTarget {
     src = ''
@@ -12,7 +12,7 @@ function setup(oggSupported = true) {
     load = vi.fn()
     removeAttribute = () => { this.src = '' }
   }()
-  const player = new CasePlayback('guest/token', 'case one', status, () => audio)
+  const player = new CasePlayback('guest/token', 'case one', status, () => audio, caseApiBase)
   return { audio, player, status }
 }
 
@@ -22,6 +22,14 @@ const message = (id: string, from: VoiceMessage['from'] = 'assistant'): VoiceMes
 const base = '/api/g/guest%2Ftoken/cases/case%20one/messages/'
 
 describe('guest voice playback', () => {
+  it('plays pilot speech from the same scoped case as the guest conversation', () => {
+    const caseApiBase = '/api/pilot/g/grant/cases/case-1'
+    const { player, audio } = setup(true, caseApiBase)
+    player.update([message('reply/1')])
+    player.replay('reply/1')
+    expect(audio.src).toBe(caseApiBase + '/messages/reply%2F1/speech')
+  })
+
   it('opens silently, ignores guest and team content, and reads successive new replies once', () => {
     const { player, audio } = setup()
     const history = [message('old'), message('hello', 'guest'), message('human', 'team')]

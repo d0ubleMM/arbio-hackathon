@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAdaptorServer } from '@hono/node-server'
 import { build } from 'vite'
-import { createPilotApp } from '../src/server/pilot/app'
+import { createPilotApp, pilotOrigin } from '../src/server/pilot/app'
 import { createPilotVerifyProvider } from '../src/server/pilot/verify-provider'
 import { openPilotStore } from '../src/server/pilot/store'
 import { createHttpPilotTicketConnector } from '../src/server/pilot/ticket-bridge'
@@ -12,18 +12,8 @@ import { createHttpPilotTicketConnector } from '../src/server/pilot/ticket-bridg
 const env = process.env
 const port = Number(env.PILOT_PORT || 8801)
 if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PILOT_PORT')
-const origin = new URL(env.PILOT_PUBLIC_URL || 'http://127.0.0.1:' + port)
-if (
-  origin.pathname !== '/' ||
-  origin.search ||
-  origin.hash ||
-  origin.username ||
-  origin.password ||
-  (origin.protocol !== 'https:' &&
-    !(origin.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname)))
-) {
-  throw new Error('Use a local HTTP origin or a public HTTPS origin for PILOT_PUBLIC_URL')
-}
+const origin = pilotOrigin(env.PILOT_PUBLIC_URL || 'http://127.0.0.1:' + port, 'PILOT_PUBLIC_URL')
+const shareOrigin = env.PILOT_SHARE_BASE_URL ? pilotOrigin(env.PILOT_SHARE_BASE_URL, 'PILOT_SHARE_BASE_URL') : undefined
 const host = env.PILOT_BIND || '127.0.0.1'
 if (!['127.0.0.1', 'localhost', '::1'].includes(host) && origin.protocol !== 'https:')
   throw new Error('A network bind requires a public HTTPS origin')
@@ -102,9 +92,10 @@ const bundles = await build({
   },
 })
 const store = openPilotStore(join(data, 'cases.sqlite'))
-const verifyProvider = createPilotVerifyProvider({ env, origin: origin.origin, bind: host, external: Boolean(external) })
+const verifyProvider = createPilotVerifyProvider({ env, origin: origin.origin, shareOrigin: shareOrigin?.origin, bind: host, external: Boolean(external) })
 const pilot = createPilotApp({
   origin: origin.origin,
+  shareBaseUrl: shareOrigin?.origin,
   store,
   passcode,
   mediaDir: join(data, 'media'),
