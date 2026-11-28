@@ -1,3 +1,5 @@
+import { createFfmpegTranscoder } from '../../../adapters/gemini/transcode'
+
 /**
  * Photos are stored without the data a camera writes next to the picture: position, device, capture time,
  * owner name, embedded thumbnail, comments. Everyone who later reads the stored file (the back office, the
@@ -210,4 +212,20 @@ export function isCleanPhoto(bytes: Uint8Array, mime: string): boolean {
   if (!cleanable(mime)) return false
   const cleaned = withoutPhotoMetadata(bytes, mime)
   return cleaned.byteLength === bytes.byteLength && cleaned.every((value, index) => value === bytes[index])
+}
+
+
+const convertPhoto = createFfmpegTranscoder()
+
+/** All three intake paths store only the display image; the original HEIF container stays out of the store. */
+export async function prepareStoredPhoto(bytes: Uint8Array, mime: string) {
+  if (mime === 'image/heic' || mime === 'image/heif') {
+    try {
+      const jpeg = await convertPhoto({bytes, mime}, AbortSignal.timeout(15_000))
+      return {bytes: withoutPhotoMetadata(jpeg.bytes, jpeg.mime), mime: jpeg.mime}
+    } catch {
+      return undefined
+    }
+  }
+  return {bytes: withoutPhotoMetadata(bytes, mime), mime}
 }

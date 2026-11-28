@@ -1,3 +1,4 @@
+import { SAMPLE_HEIC, SAMPLE_HEIC_MAKER } from '../../../adapters/gemini/media-samples'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -331,6 +332,22 @@ describe('media-3: photos are stored and handed out without camera metadata', ()
     expect(Buffer.from(cleanedWebp).readUInt32LE(4)).toBe(cleanedWebp.length - 8)
     // The extended header no longer announces EXIF and XMP.
     expect(cleanedWebp[20]).toBe(0)
+  })
+
+  it('stores a HEIC upload as a JPEG and records the derivative type and size', async () => {
+    const { harness, log } = ioSetup()
+    const io = createEngineIoWith(harness.deps, { mediaTools:harness.tools })
+    const stored = await io.storeGuestMedia({ caseId:CASE, bytes:SAMPLE_HEIC, declaredMime:'image/heic', kind:'photo', capturedLive:false }, log.world)
+    // Some ffmpeg builds do not support HEIF. They must decline it without recording or storing the original.
+    if (!stored.ok) {
+      expect(stored.reason).toBe('type_not_allowed')
+      return
+    }
+    const image = await harness.deps.media.read(stored.mediaId)
+    expect(image?.subarray(0,2)).toEqual(new Uint8Array([255,216]))
+    expect(Buffer.from(image!).includes(SAMPLE_HEIC_MAKER)).toBe(false)
+    expect((await harness.deps.media.getMeta(stored.mediaId))?.mime).toBe('image/jpeg')
+    expect(ofType(stored.events,'guest.media_received')[0]).toMatchObject({mime:'image/jpeg', bytes:image!.length})
   })
 
   it('stores the cleaned upload, and the job card hands the craftsman a link to exactly that file', async () => {

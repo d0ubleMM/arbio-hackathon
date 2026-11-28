@@ -22,7 +22,7 @@ import type {
 import { attempt, errorKind, newEvent, PERCEPTION_ACTOR, type IoContext } from './context'
 import { flag, type AuthenticityLabel } from './flags'
 import { guestFactSpecs, playbookOf } from './lookup'
-import { withoutPhotoMetadata } from './photo-metadata'
+import { prepareStoredPhoto } from './photo-metadata'
 import { checkBox, checkFacts, cleanLines, cleanText, oneOf, onlyNews } from './validate'
 
 const VERDICTS: readonly MediaVerdict[] = ['significant', 'minor', 'normal', 'unclear', 'suspicious']
@@ -324,13 +324,14 @@ export async function storeGuestMedia(
     return { ok: false, reason: 'type_not_allowed' }
   }
   if (!verdict.ok) return { ok: false, reason: verdict.reason }
-  const mime = verdict.mime
   // A photo is stored without position, device, capture time and thumbnail: whoever reads the stored file
   // later (the craftsman through the job card's picture link, the back office) gets the picture only.
-  const cleaned = input.kind === 'photo' ? withoutPhotoMetadata(input.bytes, mime) : input.bytes
-  const bytes = sameBytes(cleaned, input.bytes) ? input.bytes : cleaned
+  const prepared = input.kind === 'photo' ? await prepareStoredPhoto(input.bytes, verdict.mime) : {bytes:input.bytes, mime:verdict.mime}
+  if (!prepared) return { ok:false, reason:'type_not_allowed' }
+  const {mime} = prepared
+  const bytes = sameBytes(prepared.bytes, input.bytes) ? input.bytes : prepared.bytes
   const checksCredentials = bytes !== input.bytes && deps.config.features.mediaAuthenticity && deps.extensions.authenticity !== undefined
-  const label = checksCredentials ? await authenticityLabel(ctx, { bytes: input.bytes, mime }) : undefined
+  const label = checksCredentials ? await authenticityLabel(ctx, { bytes: input.bytes, mime: verdict.mime }) : undefined
   const stored = await attempt(
     ctx,
     'media store',

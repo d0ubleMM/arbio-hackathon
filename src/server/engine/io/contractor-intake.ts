@@ -27,7 +27,7 @@ import { attempt, newEvent, PERCEPTION_ACTOR, type IoContext } from './context'
 import { flag } from './flags'
 import { transcribeRecording } from './guest-media'
 import { attributeVocabulary, operatingLanguageOf, timezoneOf } from './lookup'
-import { withoutPhotoMetadata } from './photo-metadata'
+import { prepareStoredPhoto } from './photo-metadata'
 import { redactOutside, staysOfCases } from './redact'
 import { contractorCostQuestionText, contractorQuestionText, lateDeclineQuestionText } from './texts'
 import { localNow } from './time'
@@ -145,15 +145,17 @@ async function downloadMedia(ctx: IoContext, message: InboundChannelMessage, tic
   }
   const caseId = ticket?.caseIds[0]
   // A proof photo is shown to the guest and the back office: position, device and capture time stay out.
-  const bytes = kind === 'photo' ? withoutPhotoMetadata(download.bytes, checked.mime) : download.bytes
+  const prepared = kind === 'photo' ? await prepareStoredPhoto(download.bytes, checked.mime) : {bytes:download.bytes, mime:checked.mime}
+  if (!prepared) return undefined
+  const {bytes, mime} = prepared
   const stored = await attempt(
     ctx,
     'contractor media store',
     fields,
-    () => ctx.deps.media.put({ bytes, mime: checked.mime, kind, origin: 'contractor', capturedLive: false, ...(caseId === undefined ? {} : { caseId }) }),
+    () => ctx.deps.media.put({ bytes, mime, kind, origin: 'contractor', capturedLive: false, ...(caseId === undefined ? {} : { caseId }) }),
     undefined,
   )
-  return stored === undefined ? undefined : { mediaId: stored.id, kind, bytes, mime: checked.mime }
+  return stored === undefined ? undefined : { mediaId: stored.id, kind, bytes, mime }
 }
 
 function awaitsAcceptance(ticket: TicketState): boolean {

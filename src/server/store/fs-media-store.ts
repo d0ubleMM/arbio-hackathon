@@ -1,3 +1,5 @@
+import { mediaQuotaFromEnv, withMediaQuota } from './media-quota'
+import { createHash } from 'node:crypto'
 import { constants, mkdirSync } from 'node:fs'
 import { mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
@@ -101,6 +103,7 @@ function isOwnFileName(name: string): boolean {
  */
 export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clock: Clock }): MediaStore {
   const root = resolve(options.dir)
+  const quota = mediaQuotaFromEnv(root)
   // Here already, so that an unusable directory stops the start-up and not the first upload.
   mkdirSync(root, { recursive: true, mode: OWNER_ONLY_DIR })
 
@@ -128,7 +131,9 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
     // The directory may have been removed while the server runs (a reset by hand); uploads go on regardless.
     await mkdir(root, { recursive: true, mode: OWNER_ONLY_DIR })
     try {
-      await writeItem(paths, input.bytes, meta)
+      const write = () => writeItem(paths, input.bytes, meta)
+      if (quota) await withMediaQuota(quota, input.bytes.byteLength + Buffer.byteLength(encodeStoredMedia(meta)), write)
+      else await write()
     } catch (error) {
       throw errorCode(error) === 'EEXIST' ? mediaAlreadyStored(meta.id, error) : error
     }
@@ -147,6 +152,34 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
     if (paths === undefined || (await getMeta(id)) === undefined) return undefined
     const content = await readOwnFile(paths.content)
     return content === undefined ? undefined : toPlainBytes(content)
+  }
+
+  async function readRange(id: MediaId, start: number, end: number, expectedDigest?: string) {
+    const meta = await getMeta(id)
+    const paths = pathsOf(id)
+    if (!meta || !paths || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > meta.bytes) return
+    let file
+    try {
+      file = await open(paths.content, READ_OWN_FILE | constants.O_NONBLOCK)
+      const stat = await file.stat()
+      if (!stat.isFile() || stat.size !== meta.bytes) return
+      const digest = expectedDigest === undefined ? undefined : createHash('sha256')
+      const output = new Uint8Array(end - start)
+      const until = digest ? stat.size : end
+      const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, until))
+      for (let pos = digest ? 0 : start; pos < until;) {
+        const {bytesRead} = await file.read(chunk, 0, Math.min(until-pos, chunk.length), pos)
+        if (bytesRead === 0) return
+        digest?.update(chunk.subarray(0, bytesRead))
+        const from = Math.max(start, pos), to = Math.min(end, pos + bytesRead)
+        if (from < to) output.set(chunk.subarray(from-pos, to-pos), from-start)
+        pos += bytesRead
+      }
+      if (digest && digest.digest('hex') !== expectedDigest) return
+      return output
+    } catch (error) {
+      if (!NOT_OWN_FILE.has(errorCode(error) ?? '')) throw error
+    } finally { await file?.close() }
   }
 
   async function remove(id: MediaId): Promise<void> {
@@ -169,5 +202,5 @@ export function createFsMediaStore(options: { dir: string; ids: IdGenerator; clo
     }
   }
 
-  return { put, getMeta, read, delete: remove, clear }
+  return { put, getMeta, read, readRange, delete: remove, clear }
 }

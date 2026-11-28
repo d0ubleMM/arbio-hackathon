@@ -58,6 +58,7 @@ export interface PilotConfig {
   readRouterPhoto?: ReadRouterPhoto
   wifi?: PilotWifiOptions
   mediaDir: string
+  inactiveMediaRetentionDays?: number
   mediaRetentionDays?: number
   passcode: string
   packDir?: string
@@ -104,7 +105,7 @@ export function createPilotApp(config: PilotConfig) {
   const rateLimiter = createRateLimiter({ capacity: 45, refillPerSecond: 1, clock })
   const loginLimit = createRateLimiter({ capacity: 10, refillPerSecond: 1 / 15, clock })
   const media = createFsMediaStore({ dir: config.mediaDir, ids: store.ids, clock })
-  const pruneClosedMedia = createMediaRetention(store, media, config.mediaRetentionDays)
+  const pruneClosedMedia = createMediaRetention(store, media, config.mediaRetentionDays, config.inactiveMediaRetentionDays)
   const readRouterPhoto = config.readRouterPhoto ?? (config.gemini ? routerPhotoReader(createGeminiPerception(config.gemini,{logger,clock})) : undefined)
   const cases = createPilotCases(
     store,

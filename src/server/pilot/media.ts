@@ -170,6 +170,10 @@ export async function servePrivateMedia(ctx: Context, media: MediaStore, meta: S
   ctx.header('Content-Length',String(part ? part.end - part.start + 1 : size))
   const status = part ? 206 : 200
   if (ctx.req.raw.method === 'HEAD') return ctx.body(null,status)
+  if (prepared && part && media.readRange) {
+    const slice = await media.readRange(meta.id, part.start, part.end+1, meta.sha256)
+    return slice ? ctx.body(Uint8Array.from(slice), status) : new Response(null,{status:404,headers:{'cache-control':'no-store'}})
+  }
   const content = legacy ?? await verifiedBytes()
   if (!content) return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
   return ctx.body(Uint8Array.from(part ? content.subarray(part.start,part.end+1) : content),status)

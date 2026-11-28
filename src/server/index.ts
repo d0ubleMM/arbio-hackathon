@@ -1,3 +1,4 @@
+import { inactiveRetentionDays } from './engine/retention'
 import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monitoring'
 import { publicWifiReports } from './wifi/public-reports'
 import { configuredWifiProbe } from './wifi/probe'
@@ -422,7 +423,9 @@ async function main(): Promise<void> {
   keepServing(logger)
 
   // Media of resolved cases is deleted after the retention period the live consent text promises.
-  const retention = createRetentionSweep({ media: runtime.httpDeps.media, clock: runtime.clock, logger, retentionDays: runtime.live?.retentionDays ?? DEFAULT_RETENTION_DAYS })
+  const retention = createRetentionSweep({ media: runtime.httpDeps.media, clock: runtime.clock, logger, retentionDays: runtime.live?.retentionDays ?? DEFAULT_RETENTION_DAYS,
+    currentWorld:()=>engine.world(),
+    idle: {days:inactiveRetentionDays(process.env.MEDIA_INACTIVE_RETENTION_DAYS), lastEventAt:id=>engine.eventsOfCase(id).at(-1)?.at} })
   const ticker = setInterval(() => {
     engine
       .tick()

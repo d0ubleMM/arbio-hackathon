@@ -1,18 +1,18 @@
 import type { CaseId, MediaId } from '../../core/contracts/ids'
 import type { MediaStore } from '../../core/contracts/ports'
 import type { WorldState } from '../../core/contracts/state'
-import { caseMediaIds } from '../engine/retention'
+import { caseMediaIds, idleMediaExpired, type InactiveMediaPolicy } from '../engine/retention'
 import type { PilotStore } from './store'
 
 const day = 86_400_000
 export const defaultMediaRetentionDays = 30
 
 /** A communal proof belongs to every case in its original recording scope, including after later regrouping. */
-function dueMedia(world: WorldState, reviews: ReturnType<PilotStore['repairs']['retentionScopes']>, cutoff: number) {
+function dueMedia(world: WorldState, reviews: ReturnType<PilotStore['repairs']['retentionScopes']>, now: number, days: number, idle?: InactiveMediaPolicy) {
   const due = new Set<MediaId>(), protectedIds = new Set<MediaId>()
   const expired = (id: CaseId) => {
     const c = world.cases[id]
-    return c?.status === 'resolved' && Date.parse(c.resolution.resolvedAt ?? '') <= cutoff
+    return !!c && ((days > 0 && c.status === 'resolved' && Date.parse(c.resolution.resolvedAt ?? '') <= now - days * day) || idleMediaExpired(world,c,now,idle))
   }
   for (const c of Object.values(world.cases)) {
     if (expired(c.id)) {
@@ -37,13 +37,14 @@ function dueMedia(world: WorldState, reviews: ReturnType<PilotStore['repairs']['
 }
 
 /** Commit loss of access under the same writer lock as reopen/confirm, then unlink. Crashes resume at unlink. */
-export function createMediaRetention(store: PilotStore, media: MediaStore, days = defaultMediaRetentionDays) {
+export function createMediaRetention(store: PilotStore, media: MediaStore, days = defaultMediaRetentionDays, idleDays = 0) {
   if (!Number.isSafeInteger(days) || days < 0 || days > 36_500) throw Error('Invalid PILOT_MEDIA_RETENTION_DAYS')
   let running: Promise<void> | undefined
   async function sweep() {
-    if (days) {
+    if (days || idleDays) {
       await store.transact(world => {
-        const due = dueMedia(world, store.repairs.retentionScopes(), store.clock.now().getTime() - days * day)
+        const due = dueMedia(world, store.repairs.retentionScopes(), store.clock.now().getTime(), days,
+          {days:idleDays, lastEventAt:id=>store.engine.eventsOfCase(id).at(-1)?.at})
         for (const id of due) store.repairs.retireMedia(id)
         return []
       })

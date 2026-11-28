@@ -418,6 +418,8 @@ export interface MediaStore {
   }): Promise<StoredMedia>
   getMeta(id: MediaId): Promise<StoredMedia | undefined>
   read(id: MediaId): Promise<Uint8Array | undefined>
+  /** Read [start,end) without loading the full object. An optional expected SHA-256 authenticates the entire object. */
+  readRange?(id: MediaId, start: number, end: number, expectedDigest?: string): Promise<Uint8Array | undefined>
   delete(id: MediaId): Promise<void>
   /** Removes everything. Only used by the demo reset. */
   clear(): Promise<void>

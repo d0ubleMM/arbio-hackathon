@@ -375,6 +375,17 @@ describe('file media store', () => {
   const modeOf = (path: string): number => statSync(path).mode & 0o777
   const onPosix = process.platform !== 'win32'
 
+  it('reads a bounded range, including integrity checks and missing data', async () => {
+    const dir = tempDir(), store = openFs(dir, sequentialIds())
+    const meta = await store.put(photo())
+    expect(await store.readRange!(meta.id,1,2,meta.sha256)).toEqual(new Uint8Array([98]))
+    expect(await store.readRange!(meta.id,0,0)).toEqual(new Uint8Array())
+    expect(await store.readRange!(meta.id,0,1,'wrong')).toBeUndefined()
+    expect(await store.readRange!(meta.id,-1,0)).toBeUndefined()
+    await store.delete(meta.id)
+    expect(await store.readRange!(meta.id,0,0)).toBeUndefined()
+  })
+
   it('writes two files per item, named after the generated id and nothing else', async () => {
     const dir = join(tempDir(), 'media')
     const store = openFs(dir, sequentialIds())

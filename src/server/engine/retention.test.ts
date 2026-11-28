@@ -13,6 +13,7 @@ function withCase(world: WorldState, id: string, status: CaseState['status'], re
   const caseState = {
     id: asId(id),
     status,
+    owner: { kind: 'agent' }, ticketIds: [], questionIds: [], compensation: [], systemActions: [], verifications: [],
     media: media.map((mediaId) => ({ mediaId })),
     transcript: [{ mediaIds: transcriptMedia }],
     resolution: { reopenCount: 0, ...(resolvedAt === undefined ? {} : { resolvedAt }) },
@@ -28,6 +29,21 @@ describe('media retention', () => {
     world = withCase(world, 'case_reopened', 'waiting_guest', new Date(NOW - 90 * DAY).toISOString(), [asId('m_4')])
     world = withCase(world, 'case_open', 'waiting_guest', undefined, [asId('m_5')])
     expect(mediaDueForDeletion(world, NOW, 30).sort()).toEqual(['m_1', 'm_2'])
+  })
+
+  it('expires abandoned agent intake only when explicitly enabled and all referenced cases release the file', () => {
+    const old = new Date(NOW - 40*DAY).toISOString(), recent = new Date(NOW-DAY).toISOString()
+    let world=withCase(emptyWorld(),'stale','waiting_guest',undefined,[asId('abandoned'),asId('shared')])
+    world=withCase(world,'active','open',undefined,[asId('shared'),asId('active')])
+    world=withCase(world,'waiting','waiting_contractor',undefined,[asId('job')])
+    expect(mediaDueForDeletion(world,NOW,0)).toEqual([])
+    const idle={days:30,lastEventAt:(id:string)=>id==='active' ? recent : old}
+    expect(mediaDueForDeletion(world,NOW,0,idle)).toEqual(['abandoned'])
+    world.cases[asId('stale')]!.wantsHuman = true
+    expect(mediaDueForDeletion(world, NOW, 0, idle)).toEqual([])
+    world.cases[asId('stale')]!.wantsHuman = false
+    world.cases[asId('stale')]!.compensation = [{status:'offered'} as CaseState['compensation'][number]]
+    expect(mediaDueForDeletion(world, NOW, 0, idle)).toEqual([])
   })
 
   it('keeps shared photos and job proof until every associated case is past retention', () => {
