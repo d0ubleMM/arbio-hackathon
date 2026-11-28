@@ -3,6 +3,7 @@ import { ECDH, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { generateVAPIDKeys, sendNotification, type PushSubscription } from 'web-push'
 import { z } from 'zod'
+import { deliveredEnquiry } from './availability'
 
 const providerUrl = z.string().min(1).max(2048).refine(value => {
   try {
@@ -155,12 +156,15 @@ export function crewPushRecipients(initial: WorldState, isVisible: (status: Tick
     'ticket.updated','ticket.scheduled','ticket.work_reported','ticket.reminder_sent','ticket.closed','ticket.reopened'])
   return (batch:readonly EventEnvelope[],world:WorldState) => {
     const changed = new Map<TicketId,string>()
+    const recipients = new Map<ContractorId,string>()
     for (const {payload:p,id} of batch) {
-      if (p.type === 'ticket.merged') {
+      if (p.type === 'outbound.delivered') {
+        const enquiry = deliveredEnquiry(world,world.effects[p.effectId])
+        if (enquiry) recipients.set(enquiry.contractorId,id)
+      } else if (p.type === 'ticket.merged') {
         for (const ticket of [p.survivorTicketId,...p.mergedTicketIds]) changed.set(ticket,id)
       } else if ('ticketId' in p && p.ticketId && relevant.has(p.type)) changed.set(p.ticketId,id)
     }
-    const recipients = new Map<ContractorId,string>()
     for (const [id,revision] of changed) {
       const previous = owners.get(id), ticket = world.tickets[id]
       const current = ticket && isVisible(ticket.status) && !ticket.mergedInto ? ticket.contractorId : undefined

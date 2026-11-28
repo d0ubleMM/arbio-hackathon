@@ -211,13 +211,17 @@ const TEXTS = {
     en: '{{name}} serves this building, has the skill and is available in time.',
     de: '{{name}} betreut dieses Haus, hat die nötige Fachrichtung und ist rechtzeitig verfügbar.',
   },
+  availabilityEnquiry: {
+    en: 'Could you offer the earliest emergency visit and the next regular appointment? Please include the call-out fee, hourly rate and any surcharges. Please wait for a separate booking before travelling.',
+    de: 'Welche Termine können Sie im Notdienst und zum regulären Tarif anbieten? Bitte nennen Sie Anfahrt, Stundensatz und Zuschläge. Bitte warten Sie vor der Anfahrt auf einen gesonderten Auftrag.',
+  },
   qAfterHoursTwo: {
-    en: '{{name}} can come now with a call-out fee of {{fee}}, or at the normal rate on {{slot}}, for: {{work}} in {{place}}. Which one?',
-    de: 'Für „{{work}}“ in {{place}} kann {{name}} jetzt kommen, mit {{fee}} Anfahrtspauschale, oder zum normalen Tarif am {{slot}}. Welche Variante?',
+    en: 'For {{work}} in {{place}}, the directory lists an after-hours fee of {{fee}} for {{name}} and the next regular shift on {{slot}}. Availability is unconfirmed. Which option may we book?',
+    de: 'Für „{{work}}“ in {{place}} sind bei {{name}} {{fee}} Anfahrtspauschale im Notdienst hinterlegt. Der nächste reguläre Dienst beginnt am {{slot}}. Die Verfügbarkeit ist unbestätigt. Welche Variante dürfen wir beauftragen?',
   },
   qAfterHoursOne: {
-    en: '{{name}} can only come outside working hours, with a call-out fee of {{fee}}, for: {{work}} in {{place}}. Approve the fee?',
-    de: 'Für „{{work}}“ in {{place}} kann {{name}} nur außerhalb der Arbeitszeit kommen, mit {{fee}} Anfahrtspauschale. Pauschale freigeben?',
+    en: 'For {{work}} in {{place}}, the directory lists an after-hours fee of {{fee}} for {{name}}. Availability is unconfirmed. Approve this fee?',
+    de: 'Für „{{work}}“ in {{place}} sind bei {{name}} {{fee}} Anfahrtspauschale im Notdienst hinterlegt. Die Verfügbarkeit ist unbestätigt. Pauschale freigeben?',
   },
   qAfterHoursWhy: {
     en: 'It is outside {{name}}’s working hours and the call-out fee needs approval{{rules}}.',

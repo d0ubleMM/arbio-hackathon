@@ -119,7 +119,7 @@ export function dispatchEvents(
   ticket: TicketState,
   contractor: Contractor,
   deps: CoreDeps,
-  options: { window?: TimeWindow; windowReason?: string; callOutFee?: Money } = {},
+  options: { window?: TimeWindow; windowReason?: string; callOutFee?: Money; quoteTerms?: string } = {},
 ): NewEvent[] {
   const language = operatingLanguage(ticket.scope, deps)
   const events: NewEvent[] = []
@@ -142,7 +142,7 @@ export function dispatchEvents(
       content: {
         kind: 'job_card',
         ticketId: ticket.id,
-        text: jobCardText(world, ticket, deps, options.window, options.callOutFee),
+        text: [jobCardText(world, ticket, deps, options.window, options.callOutFee), options.quoteTerms].filter(Boolean).join('\n'),
         mediaIds: unique(ticket.brief.evidence.map((e) => e.mediaId)),
         quickReplies: [
           { id: `accept:${ticket.id}`, label: say('accept', language) },

@@ -1,4 +1,4 @@
-import type { CaseId, ContractorId, IsoTime, MediaId, TicketId, UnitId } from './ids'
+import type { CaseId, ContractorId, EffectId, IsoTime, MediaId, TicketId, UnitId } from './ids'
 import type { CaseCategory, LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
 import type { DecisionContext, ModelDecision, QuestionKind } from './actions'
 import type { FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
@@ -221,6 +221,8 @@ export interface InboundChannelMessage {
   /** Set by the authenticated crew page, never taken from a submitted identity. */
   contractorId?: ContractorId
   ticketId?: TicketId
+  /** Delivered availability enquiry addressed to the authenticated contractor. */
+  availabilityReplyTo?: EffectId
   crewAction?: CrewAction
   /** Only the authenticated report handler can supply a freshly stored video. */
   crewVideoId?: MediaId

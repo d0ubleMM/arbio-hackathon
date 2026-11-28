@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type { KnowledgeId, ReservationId, NewEvent, PayloadOf, QuestionId, StaffId, TicketState } from '@core/contracts'
 import { reconcilerApi } from './index'
-import { ARBIO, Log, S01_FACTS, assertFacts, confirmPlan, mediaId, openCase, s01, SNAPSHOT, testDeps, type TestDeps } from './test-support'
+import { ARBIO, Log, legacyRosterEvents, S01_FACTS, assertFacts, confirmPlan, mediaId, openCase, s01, SNAPSHOT, testDeps, type TestDeps } from './test-support'
 
 function ofType<T extends NewEvent['payload']['type']>(events: readonly NewEvent[], type: T): PayloadOf<T>[] {
   return events.map((e) => e.payload).filter((p): p is PayloadOf<T> => p.type === type)
@@ -85,7 +85,7 @@ describe('reconcile: S01 Lindenhof Loft 31, F.28 on the Vaillant boiler', () => 
 
   it('S01: the guest confirms the marked spot ("Ist es das?" - yes): it moves to the top of the brief, marked, with the reason', () => {
     const { deps, log, caseId } = s01()
-    settle(log, deps)
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const repair = ticketByRule(log, 'repair_boiler_urgent')
     log.add({ type: 'finding.confirmed', caseId, mediaId: mediaId('media_display'), index: 0, confirmed: true })
     const events = settle(log, deps)
@@ -167,7 +167,7 @@ describe('reconcile: S01 Lindenhof Loft 31, F.28 on the Vaillant boiler', () => 
     expect(question).toBeDefined()
     if (question === undefined) return
     expect(question.kind).toBe('approval')
-    expect(question.subject).toEqual({ kind: 'contractor_cost', ticketId: repair.id, contractorId: ARBIO.kowalczyk })
+    expect(question.subject).toEqual({ kind: 'contractor_cost', ticketId: repair.id, contractorId: ARBIO.kowalczyk, awaitingOffer: true })
     expect(question.ticketId).toBe(repair.id)
     expect(question.amount).toEqual({ amountMinor: 18_000, currency: 'EUR' })
     expect(question.team).toBe('local_ops')

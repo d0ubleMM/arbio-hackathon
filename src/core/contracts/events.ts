@@ -131,6 +131,15 @@ export type RuleEffect =
   | { kind: 'auto_approve_compensation'; category: string; max: Money }
   | { kind: 'auto_answer'; key: string; value: FactValue; scope: KnowledgeScope }
 
+export interface ContractorQuote {
+  enquiryEffectId: EffectId
+  messageId: MessageId
+  receivedAt: IsoTime
+  /** Sanitized original wording the office sees when choosing a quote. */
+  source: string
+  options: { label: string; window: TimeWindow; cost?: Money; note?: string }[]
+}
+
 /**
  * What a back-office question is about, so that the answer can be routed without a model:
  * the decision module handles compensation and system_action, the reconciler handles contractor_cost,
@@ -145,8 +154,8 @@ export type QuestionSubject =
    * An approval never sends anyone else; if that contractor or amount no longer applies, the back office is asked
    * again. Missing on questions stored before it existed: such an approval leads to a new question.
    */
-  | { kind: 'contractor_cost'; ticketId: TicketId; contractorId?: ContractorId }
-  | { kind: 'external_contractor'; ticketId: TicketId; contractorId?: ContractorId }
+  | { kind: 'contractor_cost'; ticketId: TicketId; contractorId?: ContractorId; awaitingOffer?: boolean }
+  | { kind: 'external_contractor'; ticketId: TicketId; contractorId?: ContractorId; quote?: ContractorQuote }
   | { kind: 'no_contractor'; ticketId: TicketId; contractorId?: ContractorId; window?: TimeWindow }
   | { kind: 'free' }
 
@@ -756,8 +765,15 @@ export interface IssueResolved {
 }
 
 /** A message from an outside party: an owner, the building management, a technician by phone, a status page. */
+export interface AvailabilityEnquiry {
+  ticketId: TicketId
+  contractorId: ContractorId
+  effectId: EffectId
+}
+
 export interface ExternalMessageReceived {
   type: 'external.message_received'
+  availabilityEnquiry?: AvailabilityEnquiry
   messageId: MessageId
   party: { name: string; role: PartyRole; partyId?: string }
   channel: 'email' | 'phone' | 'web' | 'review' | 'other'
@@ -781,6 +797,7 @@ export type ExternalIntent =
 /** What the system read out of an outside message. */
 export interface ExternalMessageInterpreted {
   type: 'external.message_interpreted'
+  availabilityEnquiry?: AvailabilityEnquiry
   messageId: MessageId
   intent: ExternalIntent
   category?: CaseCategory
@@ -910,6 +927,8 @@ export interface SystemActionCompleted {
 
 export interface OutboundRequested {
   type: 'outbound.requested'
+  /** A request for a quote grants no assignment or permission to enter. */
+  purpose?: 'availability_enquiry'
   effectId: EffectId
   to: Recipient
   channel: 'web' | 'whatsapp' | 'sms'

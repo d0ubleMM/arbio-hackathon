@@ -3,7 +3,7 @@ import { asId } from '@core/contracts'
 import type { Contractor, ContractorId, EventEnvelope, MessageId, NewEvent, PayloadOf, QuestionAnswered, QuestionState, ReservationId, StaffId, TicketState, WeeklyHours } from '@core/contracts'
 import { reconcilerApi } from './index'
 import { firstWorkingWindow, localToUtc, workingIntervals } from './time'
-import { ARBIO, Log, S01_FACTS, changingContractors, confirmPlan, kowalczyk, mediaId, openCase, s01, testDeps, type TestDeps } from './test-support'
+import { ARBIO, Log, legacyRosterEvents, S01_FACTS, changingContractors, confirmPlan, kowalczyk, mediaId, openCase, s01, testDeps, type TestDeps } from './test-support'
 
 /** Regression tests for the defects of the Codex review of the reconciler (R1 to R4). */
 
@@ -92,9 +92,9 @@ function openQuestion(log: Log, kind: QuestionState['subject']['kind'], ticketId
 }
 
 describe('R2: work reported done is not reused for a new occurrence', () => {
-  it('S01: Kowalczyk reports the boiler done, the guest confirms nothing; a day later she confirms F.28 again: a new repair ticket with a fresh due time is dispatched', () => {
+  it('S01: Kowalczyk reports the boiler done, the guest confirms nothing; a day later she confirms F.28 again: a new repair ticket with a fresh due time asks for current availability', () => {
     const { deps, log, caseId } = s01()
-    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const first = ticketByRule(log, 'repair_boiler_urgent')
     const callOut = openQuestion(log, 'contractor_cost', first.id)
     store(log, deps, log.add(answer(callOut, { decision: 'approve', answerText: callOut.options?.[0] ?? '', understoodAs: 'Approve the call-out now' })))
@@ -119,11 +119,12 @@ describe('R2: work reported done is not reused for a new occurrence', () => {
     const note = ofType(events, 'ticket.updated').find((u) => u.ticketId === first.id)
     expect(note?.reason).toMatch(/erneut gemeldet/)
     expect(log.world.tickets[first.id]?.status).toBe('done_unconfirmed')
-    // Sunday: Kowalczyk only with the call-out fee, asked anew for the new ticket; approved, he gets the new job.
+    // Sunday: Kowalczyk only with the call-out fee, asked anew for the new ticket; a roster preference cannot accept a new offer.
     const again = openQuestion(log, 'contractor_cost', second.ticketId)
     const dispatched = store(log, deps, log.add(answer(again, { decision: 'approve', answerText: again.options?.[0] ?? '', understoodAs: 'Approve the call-out now' })))
-    expect(ofType(dispatched, 'ticket.dispatch_requested')).toEqual([expect.objectContaining({ ticketId: second.ticketId, contractorId: KOWALCZYK })])
-    expect(jobCards(dispatched, second.ticketId)).toHaveLength(1)
+    expect(again.subject).toMatchObject({ awaitingOffer: true })
+    expect(ofType(dispatched, 'ticket.dispatch_requested')).toEqual([])
+    expect(jobCards(dispatched, second.ticketId)).toEqual([])
     expect(reconcilerApi.reconcile(log.world, deps)).toEqual([])
   })
 
@@ -177,7 +178,7 @@ describe('R2: work reported done is not reused for a new occurrence', () => {
 describe('R3: an approval dispatches exactly the contractor and the amount it named', () => {
   it('S01 Saturday: approving Kowalczyk’s weekend call-out sends Kowalczyk, with the approved 180 EUR fee on the job card', () => {
     const { deps, log } = s01()
-    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const question = openQuestion(log, 'contractor_cost')
     expect(question.amount).toEqual({ amountMinor: 18_000, currency: 'EUR' })
     const events = store(log, deps, log.add(answer(question, { decision: 'approve', answerText: question.options?.[0] ?? '', understoodAs: 'Now with the call-out fee' })))
@@ -191,7 +192,7 @@ describe('R3: an approval dispatches exactly the contractor and the amount it na
   it('S01 Saturday: another emergency service comes up before the answer; the approval of Kowalczyk sends Kowalczyk at 180 EUR, not the other one', () => {
     const { deps, log } = s01()
     const directory = changingContractors(deps)
-    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const question = openQuestion(log, 'contractor_cost')
     // In-house and therefore first in line now, with a higher fee.
     directory.add({
@@ -211,7 +212,7 @@ describe('R3: an approval dispatches exactly the contractor and the amount it na
   it('S01 Saturday: Kowalczyk declines by phone before the answer; the other emergency service is not sent on his approval, the back office is asked about it at its own fee', () => {
     const { deps, log } = s01()
     const directory = changingContractors(deps)
-    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const question = openQuestion(log, 'contractor_cost')
     const ticketId = question.ticketId ?? ''
     const other: Contractor = {
@@ -233,17 +234,18 @@ describe('R3: an approval dispatches exactly the contractor and the amount it na
     expect(asked).toHaveLength(1)
     expect(asked[0]?.text).toContain('Heizungsnotdienst Nord')
     expect(asked[0]?.amount).toEqual({ amountMinor: 25_000, currency: 'EUR' })
-    // Approved in turn, the new question sends the contractor it named, at its amount.
+    // The office preference names the replacement. Booking still waits for that firm's own quote.
     const again = openQuestion(log, 'contractor_cost')
     const dispatched = store(log, deps, log.add(answer(again, { decision: 'approve', answerText: again.options?.[0] ?? '', understoodAs: 'Now with the call-out fee' })))
-    expect(ofType(dispatched, 'ticket.dispatch_requested').map((d) => d.contractorId)).toEqual([other.id])
-    expect(jobCards(dispatched, ticketId)[0]?.text).toContain('Anfahrtspauschale freigegeben: 250,00 EUR')
+    expect(again.subject).toMatchObject({ contractorId: other.id, awaitingOffer: true })
+    expect(ofType(dispatched, 'ticket.dispatch_requested')).toEqual([])
+    expect(jobCards(dispatched, ticketId)).toEqual([])
   })
 
   it('S01 Saturday: Kowalczyk’s call-out fee changes before the answer; nobody is sent at the old amount, the back office is asked again', () => {
     const { deps, log } = s01()
     const directory = changingContractors(deps)
-    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const question = openQuestion(log, 'contractor_cost')
     directory.change(ARBIO.kowalczyk, { afterHours: { available: true, callOutFee: { amountMinor: 22_000, currency: 'EUR' } } })
     const events = store(log, deps, log.add(answer(question, { decision: 'approve', answerText: question.options?.[0] ?? '', understoodAs: 'Now with the call-out fee' })))

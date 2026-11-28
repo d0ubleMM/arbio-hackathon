@@ -13,6 +13,7 @@ import type {
   WorkRule,
   WorldState,
 } from '@core/contracts'
+import { operatingLanguage } from './brief'
 import { contractorPool, earliestContractor, namedContractor, nextWorkingSlot, pickContractor, timeZoneOf, windowInTime } from './contractors'
 import { dispatchEvents, primaryCase } from './dispatch-events'
 import { byAge, CREW_TEAMS, isFieldWork, RECONCILER } from './keys'
@@ -84,6 +85,10 @@ export function withoutUnreachable(world: WorldState, ticket: TicketState): Tick
 function dispatchTicket(world: WorldState, ticket: TicketState, deps: CoreDeps): NewEvent[] {
   if (!goesToCrew(ticket, deps) || waitsForEquipment(world, ticket, deps)) return []
   if (hasOpenQuestion(world, ticket, ['external_contractor', 'contractor_cost', 'no_contractor'])) return []
+  const visitDecisions = [...questionsOfTicket(world, ticket, 'external_contractor'), ...questionsOfTicket(world, ticket, 'contractor_cost')]
+    .filter(q => q.status !== 'withdrawn' && (!ticket.dispatchedAt || q.askedAt >= ticket.dispatchedAt))
+  if (visitDecisions.some(q => q.subject.kind === 'external_contractor' && q.subject.quote ||
+    q.subject.kind === 'contractor_cost' && q.subject.awaitingOffer)) return []
   // The back office said no: the ticket waits for a person instead of being offered around.
   // Choosing the next working slot is a "no" to the fee only: if that slot is gone, the back office is asked again.
   const costRejected = questionsOfTicket(world, ticket, 'contractor_cost').some((q) => q.status === 'answered' && q.answer?.decision === 'reject' && !choseNextSlot(q))
@@ -168,7 +173,22 @@ function afterHours(world: WorldState, ticket: TicketState, contractor: Contract
   if (verdict === undefined) return []
   if (verdict.outcome === 'needs_staff_approval') {
     const slot = nextWorkingSlot(contractor, timeZoneOf(ticket, deps), deps.clock.now().getTime())
-    return [afterHoursCostQuestion(world, ticket, contractor, fee, slot, verdict, deps)]
+    const approval = afterHoursCostQuestion(world, ticket, contractor, fee, slot, verdict, deps)
+    // The roster and fee are known, but only the firm can confirm its next visit. Asking costs nothing.
+    if (!contractor.external || approval.payload.type !== 'question.asked') return [approval]
+    if (approval.payload.subject.kind !== 'contractor_cost') return [approval]
+    approval.payload.subject = { ...approval.payload.subject, awaitingOffer: true }
+    const earlier = Object.values(world.effects).some(e => e.request.purpose === 'availability_enquiry' &&
+      e.request.relatesTo.ticketId === ticket.id && e.request.to.kind === 'contractor' && e.request.to.contractorId === contractor.id &&
+      (!ticket.dispatchedAt || e.requestedAt >= ticket.dispatchedAt))
+    if (earlier) return [approval]
+    const enquiry: NewEvent = { actor: RECONCILER, payload: {
+      type: 'outbound.requested', effectId: deps.ids.next('effect'), purpose: 'availability_enquiry',
+      to: { kind: 'contractor', contractorId: contractor.id }, channel: 'web',
+      content: { kind: 'text', text: say('availabilityEnquiry', operatingLanguage(ticket.scope, deps)) },
+      relatesTo: { ticketId: ticket.id, questionId: approval.payload.questionId },
+    } }
+    return [enquiry, approval]
   }
   if (verdict.outcome === 'allow' || verdict.outcome === 'allow_clipped') return viaDispatchPolicy(world, ticket, contractor, undefined, deps)
   return onceNoContractor(world, ticket, undefined, say('whyFeeDenied', L, { rules: ruleLabels(verdict, deps) }), deps)

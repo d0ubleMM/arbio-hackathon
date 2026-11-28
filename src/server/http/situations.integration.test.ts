@@ -187,6 +187,36 @@ describe('Arbio situations through the HTTP layer', () => {
   })
 })
 
+describe('S01 emergency availability before booking', () => {
+  it('requests one quote, then routes the actual two slots and qualified fee to local operations', async () => {
+    const { engine, simDeps } = await rig()
+    const sim = createSimRoutes(simDeps)
+    const enquiries = () => Object.values(engine.world().effects).filter(e => e.request.purpose === 'availability_enquiry')
+    const enquiry = enquiries().find(e => e.request.to.kind === 'contractor' && e.request.to.contractorId === 'b70fe5232d0d2703da973a5d')
+    expect(enquiry?.status).toBe('delivered')
+    const ticketId = enquiry!.request.relatesTo.ticketId!
+    expect(engine.world().tickets[ticketId].contractorId).toBeUndefined()
+    for (const index of [0, 1]) {
+      const event = packEvent('S01#' + index)
+      expect((await sim.fetch(request('POST', SIM_ROUTES.clock.path, { body: { now: event.at } }))).status).toBe(200)
+      expect(await (await sim.fetch(request('POST', SIM_ROUTES.event.path, { body: event }))).json()).toMatchObject({ ok: true })
+    }
+    const quotes = Object.values(engine.world().questions).filter(q => q.ticketId === ticketId && q.status === 'open' && q.subject.kind === 'external_contractor')
+    expect(quotes).toHaveLength(1)
+    const q = quotes[0]
+    expect(q.team).toBe('local_ops')
+    if (q.subject.kind !== 'external_contractor') throw Error('expected a contractor quote')
+    expect(q.subject.quote?.enquiryEffectId).toBe(enquiry!.id)
+    expect(q.subject.quote?.options).toMatchObject([
+      { window: { from: '2026-11-28T15:00:00.000Z', to: '2026-11-28T15:00:00.000Z' }, cost: { amountMinor: 18000, currency: 'EUR' }, note: expect.stringContaining('plus hours') },
+      { window: { from: '2026-11-30T07:00:00.000Z', to: '2026-11-30T07:00:00.000Z' } },
+    ])
+    expect(enquiries().filter(e => e.request.relatesTo.ticketId === ticketId)).toHaveLength(1)
+    expect(engine.world().tickets[ticketId].contractorId).toBeUndefined()
+    expect(engine.world().tickets[ticketId].window).toBeUndefined()
+  })
+})
+
 describe('S04 central heating maintenance across stays', () => {
   it('uses the dated notice, escalates after the estimate and informs both stays through one building ticket', async () => {
     const { engine, simDeps } = await rig()

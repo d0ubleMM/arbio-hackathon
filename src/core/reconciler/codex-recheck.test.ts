@@ -6,7 +6,7 @@ import { incidentPhase } from './incidents'
 import { ticketPhase } from './tickets'
 import { undash } from './texts'
 import { formatWindow } from './time'
-import { ARBIO, Log, S01_FACTS, changingContractors, confirmPlan, mediaId, openCase, s01, testDeps, type TestDeps } from './test-support'
+import { ARBIO, Log, legacyRosterEvents, S01_FACTS, changingContractors, confirmPlan, mediaId, openCase, s01, testDeps, type TestDeps } from './test-support'
 
 /** Regression tests for Codex's recheck of main at d542c34 (F1 to F5, docs/PILOT-HANDOFF.md). */
 
@@ -54,7 +54,7 @@ describe('F1: choosing the next regular visit authorizes only the regular slot',
     it(`S01 Saturday: the back office taps "next regular visit" (${decision}), Kowalczyk loses all regular shifts before the answer; nobody is sent with the 180 EUR fee, the back office is asked again, also after a replay`, () => {
       const { deps, log } = s01()
       const directory = changingContractors(deps)
-      log.addAll(reconcilerApi.reconcile(log.world, deps))
+      log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
       const question = openQuestion(log.world, 'contractor_cost')
       expect(question.options).toHaveLength(2)
       expect(question.amount).toEqual({ amountMinor: 18_000, currency: 'EUR' })
@@ -74,7 +74,7 @@ describe('F1: choosing the next regular visit authorizes only the regular slot',
         expect(jobCardTexts(events)).toEqual([])
         const asked = ofType(events, 'question.asked').filter((q) => q.subject.kind === 'contractor_cost')
         expect(asked).toHaveLength(1)
-        expect(asked[0]?.subject).toEqual({ kind: 'contractor_cost', ticketId: question.ticketId, contractorId: KOWALCZYK })
+        expect(asked[0]?.subject).toEqual({ kind: 'contractor_cost', ticketId: question.ticketId, contractorId: KOWALCZYK, awaitingOffer: true })
         expect(asked[0]?.amount).toEqual({ amountMinor: 18_000, currency: 'EUR' })
         // No regular slot to offer any more: only "now with the fee" or no.
         expect(asked[0]?.options).toEqual([expect.any(String), 'Ablehnen'])
@@ -82,17 +82,17 @@ describe('F1: choosing the next regular visit authorizes only the regular slot',
       }
       expect(reconcilerApi.reconcile(log.world, deps)).toEqual([])
 
-      // Only an explicit "now" on the new question sends him at the fee.
+      // A new preference still waits for the contractor's actual offer.
       const again = openQuestion(log.world, 'contractor_cost')
       const approved = store(log, deps, log.add(answer(again, { decision: 'approve', value: again.options?.[0] ?? '', answerText: again.options?.[0] ?? '', understoodAs: 'Now with the call-out fee' })))
-      expect(ofType(approved, 'ticket.dispatch_requested').map((d) => d.contractorId)).toEqual([KOWALCZYK])
-      expect(jobCardTexts(approved)[0]).toContain('Anfahrtspauschale freigegeben: 180,00 EUR')
+      expect(ofType(approved, 'ticket.dispatch_requested')).toEqual([])
+      expect(jobCardTexts(approved)).toEqual([])
     })
   }
 
   it('S01 Saturday: "next regular visit" books Monday at the normal rate, without the fee, and the rebuilt world dispatches nothing more', () => {
     const { deps, log } = s01()
-    log.addAll(reconcilerApi.reconcile(log.world, deps))
+    log.addAll(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const question = openQuestion(log.world, 'contractor_cost')
     const next = question.options?.[1] ?? ''
     const events = store(log, deps, log.add(answer(question, { decision: 'approve', value: next, answerText: next, understoodAs: next })))
@@ -126,12 +126,12 @@ describe('F2: an approval pins the contractor named in QuestionSubject.contracto
     log.addAll(next)
     expect(ofType(next, 'ticket.dispatch_requested')).toEqual([])
     const asked = ofType(next, 'question.asked').filter((q) => q.subject.kind === 'contractor_cost')
-    expect(asked.map((q) => q.subject)).toEqual([{ kind: 'contractor_cost', ticketId: legacy.ticketId, contractorId: KOWALCZYK }])
-    // The new question has the plain bundle key; its approval sends Kowalczyk.
+    expect(asked.map((q) => q.subject)).toEqual([{ kind: 'contractor_cost', ticketId: legacy.ticketId, contractorId: KOWALCZYK, awaitingOffer: true }])
+    // The new question has the plain bundle key; it waits for an actual offer from Kowalczyk.
     expect(asked[0]?.bundleKey).not.toContain('|contractor:')
     const pinned = openQuestion(log.world, 'contractor_cost')
     const dispatched = store(log, deps, log.add(answer(pinned, { decision: 'approve', value: pinned.options?.[0] ?? '', answerText: pinned.options?.[0] ?? '', understoodAs: 'Now with the call-out fee' })))
-    expect(ofType(dispatched, 'ticket.dispatch_requested').map((d) => d.contractorId)).toEqual([KOWALCZYK])
+    expect(ofType(dispatched, 'ticket.dispatch_requested')).toEqual([])
   })
 
   it('S01 Loft 31: an external-firm question without contractorId is not an approval of anyone: nobody is sent, the firm is asked about again', () => {
@@ -441,10 +441,11 @@ describe('F5: ticket titles and texts for guests, staff and craftsmen contain no
       log.addAll(events)
       return events
     }
-    run(reconcilerApi.reconcile(log.world, deps))
+    run(legacyRosterEvents(reconcilerApi.reconcile(log.world, deps)))
     const question = openQuestion(log.world, 'contractor_cost')
     const next = question.options?.[1] ?? ''
-    run(reconcilerApi.react(log.world, log.add(answer(question, { decision: 'approve', value: next, answerText: next, understoodAs: next })), deps))
+    const selected = log.add(answer(question, { decision: 'approve', value: next, answerText: next, understoodAs: next }))
+    run(reconcilerApi.react(log.world, selected, deps))
     // The boiler repair for Kowalczyk, and the extra heater for the colleague on call.
     expect(jobCardTexts(all)).toHaveLength(2)
     const texts = readableTexts(all).filter((t) => t !== '')
@@ -462,7 +463,8 @@ describe('F5: ticket titles and texts for guests, staff and craftsmen contain no
     const events = reconcilerApi.reconcile(log.world, deps)
     log.addAll(events)
     const question = openQuestion(log.world, 'external_contractor')
-    const approved = reconcilerApi.react(log.world, log.add(answer(question, { decision: 'approve', answerText: 'Ja', understoodAs: 'Freigeben' })), deps)
+    const selected = log.add(answer(question, { decision: 'approve', answerText: 'Ja', understoodAs: 'Freigeben' }))
+    const approved = reconcilerApi.react(log.world, selected, deps)
     const texts = readableTexts([...events, ...approved]).filter((t) => t !== '')
     expect(jobCardTexts(approved)).toHaveLength(1)
     for (const text of texts) expect(text, text).not.toMatch(DASH_PUNCTUATION)

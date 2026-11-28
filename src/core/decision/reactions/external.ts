@@ -227,6 +227,8 @@ function outageFacts(input: ReactionInput<ExternalMessageInterpreted>): NewEvent
 
 export function onExternalMessageInterpreted(input: ReactionInput<ExternalMessageInterpreted>): NewEvent[] {
   const p = input.event.payload
+  // The reconciler puts a verified contractor reply on its own price approval.
+  if (p.availabilityEnquiry) return []
   // The reducer has already noted the absence; nobody will act on the message before they are back.
   if (p.intent === 'out_of_office') {
     const { cases, note } = notedCases(input.world, p.messageId)
