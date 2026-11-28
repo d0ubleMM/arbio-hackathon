@@ -376,3 +376,37 @@ test('capture: a failed stop at the end of the call is retried, not skipped', as
   assert.equal(room.calls.filter((c) => c === 'stopAttempt').length, 2)
   assert.deepEqual(r.roomRecording, { recordingId: 'rec-room-1', durationSeconds: 42 })
 })
+
+test('capture: the indicator shows "starting" before the provider answers', async (t) => {
+  const room = new FakeRoom()
+  const real = room.startRecording.bind(room)
+  let release: () => void = () => {}
+  room.startRecording = async (id: string) => {
+    await new Promise<void>((r) => (release = r))
+    return real(id)
+  }
+  const { manager, sock, sessionId } = await start({ room, recording: true, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true }) })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  await sock.waitFor('recording', (m) => m.active && /startet/.test(m.label ?? ''))
+  assert.equal(manager.status(sessionId)?.recording, true, 'marked while the provider has not answered')
+  release()
+  await sock.waitFor('recording', (m) => m.active && /Aufzeichnung/.test(m.label ?? ''))
+})
+
+test('capture: a failed archive start switches the indicator off again and logs an error', async (t) => {
+  const room = new FakeRoom()
+  room.startRecording = async () => {
+    await sleep(30)
+    throw new Error('provider refused the archive')
+  }
+  const { manager, sock, sessionId, logger } = await start({ room, recording: true, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true }) })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  await sock.waitFor('recording', (m) => m.active && /startet/.test(m.label ?? ''))
+  await sock.waitFor('recording', (m) => !m.active, 1000)
+  assert.equal(manager.status(sessionId)?.recording, false)
+  assert.ok(logger.lines.some((l) => l.level === 'error' && l.msg === 'room recording did not start'))
+})

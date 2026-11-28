@@ -366,3 +366,60 @@ test('a clip stop the device does not confirm is asked again; the indicator stay
   const r = await sink.done
   assert.ok(r.clips.some((c) => c.evidenceId === 'drip_clip'))
 })
+
+test('a failing opening is tried once more, then the guest is greeted without the brain', async (t) => {
+  let calls = 0
+  const { manager } = makeManager({ brainFactory: () => ({ name: 'down', async decide(ev) { if (ev.kind === 'start') { calls++; throw new Error('model timeout') } return [] } }) })
+  t.after(() => manager.close())
+  const { sessionToken } = await manager.create(drippingTapBrief('de'))
+  const sock = new FakeSocket()
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, true))
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text), 2000)
+  assert.equal(calls, 2)
+})
+
+test('consent withdrawn during a clip: the stop waits for the device, is re-sent, late bytes are dropped', async (t) => {
+  const { manager, sink, logger } = makeManager({ config: testConfig({ captureTimeoutMs: 150, stopRetryBaseMs: 20 }) })
+  t.after(() => manager.close())
+  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'))
+  const sock = new FakeSocket()
+  let stops = 0
+  let frames: ReturnType<typeof setInterval> | null = null
+  t.after(() => frames && clearInterval(frames))
+  sock.onServer = (m: LiveServerMessage) => {
+    if (m.type !== 'capture') return
+    if (m.kind === 'still') setTimeout(() => sock.deliver({ type: 'still', captureId: m.captureId, width: 1920, height: 1080, jpegBase64: TINY_JPEG_B64 }), 5)
+    // The device ignores the first stop and only answers the second one.
+    if (m.kind === 'clip_stop' && ++stops === 2)
+      setTimeout(() => sock.deliver({ type: 'clip', captureId: m.captureId, mime: 'video/webm;codecs=vp8', durationMs: 4000, dataBase64: Buffer.from('late-webm-bytes').toString('base64') }), 5)
+  }
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, true))
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+  sock.deliver({ type: 'text', text: 'Der Wasserhahn im Bad tropft.' })
+  await sock.waitFor('state', (m) => m.state.cameraRequested)
+  sock.deliver({ type: 'camera', on: true })
+  let ts = 1
+  frames = setInterval(() => sock.deliver({ type: 'frame', ts: ts++, width: 640, height: 480, jpegBase64: TINY_JPEG_B64 }), 250)
+  await sock.waitFor('choices')
+  sock.deliver({ type: 'choice', id: 'closed' })
+  await sock.waitFor('capture', (m) => m.kind === 'clip_start')
+
+  const before = sock.json().length
+  manager.get(sessionId)!.withdrawConsent()
+  await sock.waitFor('capture', (m) => m.kind === 'clip_stop')
+  await sleep(100) // first stop unanswered
+  assert.equal(manager.status(sessionId)?.recording, true, 'indicator stays on until the device confirms')
+  assert.ok(!sock.json().slice(before).some((m) => m.type === 'recording' && !m.active), 'never switched off early')
+  // Only messages after the withdrawal count (an earlier still switched the indicator off before).
+  for (let i = 0; i < 100 && !sock.json().slice(before).some((m) => m.type === 'recording' && !m.active); i++) await sleep(20)
+  assert.ok(sock.json().slice(before).some((m) => m.type === 'recording' && !m.active), 'indicator off after the device confirmed')
+  assert.equal(stops, 2, 'clip_stop was sent again')
+  assert.equal(manager.status(sessionId)?.recording, false)
+  assert.ok(logger.lines.some((l) => l.msg === 'clip discarded: consent withdrawn'))
+  await manager.end(sessionId, 'guest_ended')
+  const r = await sink.done
+  assert.equal(r.clips.length, 0, 'the late bytes were not kept')
+  assert.ok(!sink.media.some((x) => x.kind === 'video'), 'nothing stored')
+})

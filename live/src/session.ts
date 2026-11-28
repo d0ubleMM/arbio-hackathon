@@ -64,6 +64,8 @@ interface PendingCapture {
   box?: LiveBox
   requestedAt: number
   timer: ReturnType<typeof setTimeout>
+  /** Consent was withdrawn: the device must still confirm the stop, but its bytes are never kept. */
+  discard?: boolean
 }
 
 interface ActiveClip {
@@ -73,6 +75,8 @@ interface ActiveClip {
   startedAtSeconds: number
   stopTimer: ReturnType<typeof setTimeout>
   stopRequested: boolean
+  /** Consent was withdrawn while the clip ran: its bytes are dropped when they arrive. */
+  discard?: boolean
 }
 
 const CLIP_MIME = /^video\/(webm|mp4|quicktime)(;.*)?$/i
@@ -353,9 +357,8 @@ export class LiveSession {
   private onHello(recordingConsent: boolean): void {
     this.helloSeen = true
     if (this.helloTimer) clearTimeout(this.helloTimer)
-    const withdrawn = this.consent && !recordingConsent
+    if (this.consent && !recordingConsent) this.withdrawConsent()
     this.consent = recordingConsent
-    if (withdrawn) this.stopAllCapture('consent withdrawn')
     this.send({ type: 'audio_format', encoding: 'pcm16', sampleRate: this.deps.voiceOut.sampleRate, channels: 1 })
     if (!this.started) {
       this.started = true
@@ -492,16 +495,20 @@ export class LiveSession {
   private async startRoomRecording(): Promise<void> {
     if (!this.deps.config.recordRoom || !this.deps.room || !this.roomId || this.roomRecording || !this.consent || !this.state.cameraOn) return
     this.roomRecording = { recordingId: '', active: true } // reserve, avoid a double start
+    // The archive may be running before the provider answers: the indicator goes on first.
+    const en = this.brief.language.startsWith('en')
+    this.setRecording(true, en ? 'Recording is starting' : 'Aufnahme startet')
     try {
       const { recordingId } = await this.deps.room.startRecording(this.roomId)
       this.roomRecording = { recordingId, active: true }
       // Camera off or consent withdrawn while the archive was starting: stop it right away.
       if (!this.state.cameraOn || !this.consent || this.ended) return void this.stopRoomRecording()
-      this.setRecording(true, this.brief.language.startsWith('en') ? 'Call recording' : 'Aufzeichnung des Gesprächs')
+      this.setRecording(true, en ? 'Call recording' : 'Aufzeichnung des Gesprächs')
       this.log.info('room recording started', { sessionId: this.id })
     } catch (err) {
       this.roomRecording = null
-      this.log.warn('room recording failed', { sessionId: this.id, error: String(err).slice(0, 200) })
+      this.log.error('room recording did not start', { sessionId: this.id, error: String(err).slice(0, 200) })
+      if (!this.ended) this.setRecording(this.recordingActive())
     }
   }
 
@@ -541,10 +548,25 @@ export class LiveSession {
   }
 
   /** Camera off or consent withdrawn: nothing may keep capturing. */
-  private stopAllCapture(reason: string): void {
-    if (this.clip) void this.stopClip(reason)
-    for (const p of [...this.pending.values()]) this.failCapture(p, reason)
+  private stopAllCapture(reason: string, opts: { discard?: boolean } = {}): void {
+    // Stills (and anything else not yet taken) are cancelled at once.
+    for (const p of [...this.pending.values()]) if (p.captureId !== this.clip?.captureId) this.failCapture(p, reason)
+    // A running clip gets a stop that the device has to confirm; the indicator stays on until then.
+    if (this.clip) {
+      const pendingStop = this.pending.get(this.clip.captureId)
+      if (opts.discard && pendingStop) pendingStop.discard = true
+      if (opts.discard) this.clip.discard = true
+      void this.stopClip(reason)
+    }
     void this.stopRoomRecording()
+  }
+
+  /** The guest withdraws consent: nothing new is captured, running captures stop, clip bytes are not kept. */
+  withdrawConsent(): void {
+    if (!this.consent) return
+    this.consent = false
+    this.log.info('recording consent withdrawn', { sessionId: this.id })
+    this.stopAllCapture('consent withdrawn', { discard: true })
   }
 
   /** For a team screen: is anything being captured right now, is the camera on, is a colleague in the room. */
@@ -690,6 +712,14 @@ export class LiveSession {
         } catch (err) {
           this.brainFailures++
           this.log.warn('brain failed', { sessionId: this.id, event: event.kind, error: String(err), failures: this.brainFailures })
+          // The guest must never sit in silence at the start: try the opening once more, then greet without the brain.
+          if (event.kind === 'start' && this.brainFailures < 3) {
+            if (this.brainFailures === 1) this.events.unshift(event)
+            else
+              this.queueSay(this.brief.language.startsWith('en')
+                ? 'Hello, I am the digital assistant of your apartment. What happened? You can also turn on the camera right away.'
+                : 'Hallo, ich bin der digitale Assistent deiner Unterkunft. Was ist passiert? Du kannst auch gleich die Kamera einschalten.')
+          }
           if (this.brainFailures >= 3) {
             this.queueSay(this.brief.language.startsWith('en')
               ? 'Sorry, I am having technical trouble. Our team will take over from here.'
@@ -969,6 +999,7 @@ export class LiveSession {
       evidenceId: c.evidenceId,
       requestedAt: this.now(),
       timer: setTimeout(() => this.retryClipStop(p, 1), this.deps.config.captureTimeoutMs),
+      ...(c.discard ? { discard: true } : {}),
     }
     this.pending.set(c.captureId, p)
     // Camera off on the device ends its recorder, so nothing is left to confirm.
@@ -1062,6 +1093,13 @@ export class LiveSession {
     this.pending.delete(m.captureId)
     clearTimeout(p.timer)
     this.clip = null
+    if (p.discard || c.discard) {
+      // The device confirmed the stop; consent was withdrawn, so the bytes are dropped unseen.
+      this.log.info('clip discarded: consent withdrawn', { sessionId: this.id })
+      this.setRecording(this.recordingActive())
+      this.enqueue({ kind: 'captured', what: 'clip', label: p.label, evidenceId: p.evidenceId, ok: false, reason: 'consent withdrawn' })
+      return
+    }
     const bytes = Buffer.from(m.dataBase64, 'base64')
     const mime = m.mime.toLowerCase()
     if (!CLIP_MIME.test(mime) || bytes.byteLength === 0 || bytes.byteLength > this.deps.config.limits.maxClipBytes) {

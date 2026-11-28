@@ -114,7 +114,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && m && commands[m[1]!]) {
       // Same-origin check for state-changing requests.
       const origin = req.headers.origin
-      if (origin && origin !== `http://localhost:${port}` && origin !== `http://127.0.0.1:${port}`) return send(res, 403, { ok: false })
+      if (origin && !originAllowed(origin)) return send(res, 403, { ok: false })
       await commands[m[1]!]!(await body(req))
       return send(res, 200, { ok: true })
     }
@@ -129,6 +129,21 @@ const server = createServer(async (req, res) => {
     send(res, 400, { ok: false, error: String(err instanceof Error ? err.message : err).slice(0, 200) })
   }
 })
+/** localhost, plus SIM_ALLOWED_ORIGINS (comma list; `https://*.example.com` allows its subdomains, e.g. a tunnel). */
+function originAllowed(origin: string): boolean {
+  if (origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`) return true
+  return String(process.env.SIM_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .some((allowed) => {
+      const m = /^https:\/\/\*\.(.+)$/.exec(allowed)
+      if (!m) return origin === allowed
+      const host = /^https:\/\/([^/:]+)$/.exec(origin)?.[1] ?? ''
+      return host.endsWith(`.${m[1]}`) && /^[a-z0-9-]+$/.test(host.slice(0, -(m[1]!.length + 1)))
+    })
+}
+
 server.listen(port, '127.0.0.1', () => console.log(`day replayer on http://localhost:${port} -> target ${target}`))
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.on(sig, () => {
