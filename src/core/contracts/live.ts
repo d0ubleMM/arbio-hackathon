@@ -338,7 +338,15 @@ export interface LiveSocket {
 
 /** Implemented by the live engine, called by the server. */
 export interface LiveInspectionService {
-  create(brief: LiveSessionBrief): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }>
+  /**
+   * opts.redact: the reservation's redactor of the host. The session applies it to everything the guest says or
+   * types before captions, transcript, history and the model see it (its own pattern redaction stays as a second
+   * layer), so names and codes of this stay never reach a provider.
+   */
+  create(
+    brief: LiveSessionBrief,
+    opts?: { redact?: (text: string) => string },
+  ): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }>
   /** Attach one guest connection to a session. Re-attaching with the same token resumes the session. */
   attach(sessionToken: string, socket: LiveSocket): void
   end(sessionId: LiveSessionId, reason: LiveEndReason): Promise<void>

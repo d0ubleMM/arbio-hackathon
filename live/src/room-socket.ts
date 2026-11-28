@@ -5,6 +5,7 @@
 import type { Server, IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer } from 'ws'
+import { refuseUpgrade, requestPath } from './ws.ts'
 
 export interface RoomAudioEndpoint {
   verifyAudioUpgrade(headers: IncomingMessage['headers']): boolean
@@ -15,14 +16,13 @@ export function attachRoomAudioWebSocket(server: Server, room: RoomAudioEndpoint
   // 20 ms frames are 640 bytes at 16 kHz; control messages are small JSON.
   const wss = new WebSocketServer({ noServer: true, maxPayload: opts.maxPayloadBytes ?? 64 * 1024, perMessageDeflate: false })
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const url = new URL(req.url ?? '/', 'http://localhost')
-    if (url.pathname !== opts.path) return // someone else's upgrade
-    if (!room.verifyAudioUpgrade(req.headers)) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-      socket.destroy()
-      return
+    try {
+      if (requestPath(req.url) !== opts.path) return // someone else's upgrade
+      if (!room.verifyAudioUpgrade(req.headers)) return refuseUpgrade(socket, '401 Unauthorized')
+      wss.handleUpgrade(req, socket, head, (ws) => room.acceptAudioSocket(req.headers, ws))
+    } catch {
+      refuseUpgrade(socket, '400 Bad Request')
     }
-    wss.handleUpgrade(req, socket, head, (ws) => room.acceptAudioSocket(req.headers, ws))
   })
   return wss
 }

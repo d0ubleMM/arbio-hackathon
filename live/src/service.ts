@@ -80,21 +80,23 @@ export class LiveInspectionManager implements LiveInspectionService {
     return { sessionId: session.id, sessionToken: token, expiresAt: new Date(expiresAt).toISOString() }
   }
 
-  attach(sessionToken: string, socket: LiveSocket): void {
+  /** Returns false when the token is unknown or expired (the socket is closed); the transport can then drop it. */
+  attach(sessionToken: string, socket: LiveSocket): boolean {
     const ext = socket
     const id = this.byToken.get(hashToken(sessionToken))
     const entry = id ? this.sessions.get(id) : undefined
     if (!entry) {
       ext.send({ type: 'error', code: 'invalid_token', message: 'Unknown or expired session' })
       ext.close(4401)
-      return
+      return false
     }
     if (!entry.session.hasStarted && Date.now() > entry.expiresAt) {
       ext.send({ type: 'error', code: 'token_expired', message: 'Session link expired' })
       ext.close(4401)
-      return
+      return false
     }
     entry.session.attach(ext)
+    return true
   }
 
   async end(sessionId: LiveSessionId, reason: LiveEndReason): Promise<void> {
