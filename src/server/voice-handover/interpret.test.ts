@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest'
+import type { RedactedText } from '../../core/contracts/security'
+import { classifyGuestTurn, interpretStaffSteps, interpretStaffTurn } from './interpret'
+
+// All fixtures contain fictional, non-personal utterances.
+const safe = (fixture: string) => fixture as RedactedText
+
+describe('guest requests and emotion', () => {
+  it.each([
+    'I want to speak to a real person please.',
+    'Can I talk to a human?',
+    'Please transfer me to a supervisor.',
+    'I am not upset, but I want a human.',
+    'Ich möchte jetzt mit einem Menschen sprechen.',
+    'Könnte ich bitte mit jemandem vom Team reden?',
+    'Bitte verbinden Sie mich mit einem Mitarbeiter.',
+  ])('recognizes a direct request: %s', text => {
+    expect(classifyGuestTurn(safe(text))).toBe('human_requested')
+  })
+  it.each(["I'm absolutely furious!", 'I am extremely upset.', 'Ich bin stinksauer!', 'Das ist völlig inakzeptabel.'])(
+    'recognizes explicitly intense emotion: %s', text => expect(classifyGuestTurn(safe(text))).toBe('severe_upset'),
+  )
+  it.each([
+    'WLAN STILL DOWN!!!', 'Ich bin etwas genervt.', "I don't want a human.", 'Ich bin nicht wütend.',
+    'Er sagte: Ich möchte mit einem Menschen sprechen.', 'My friend says she wants to talk to a human.',
+    'She wants to talk to a human.', 'Do all guests talk to a human?', 'The handbook says “I am furious”.',
+    "If I want to speak to a human, how does it work?", 'Can I talk to a human? Never mind.',
+  ])('keeps the current conversation: %s', text => expect(classifyGuestTurn(safe(text))).toBeNull())
+})
+
+describe('draft follow-up instructions from staff speech', () => {
+  it.each([
+    ['Could you please send the plumber to the unit?', 'maintenance'],
+    ['Ich schicke einen Techniker.', 'maintenance'],
+    ['Bitte schick die Reinigungskraft vorbei.', 'cleaning'],
+    ['We will contact the on-site team.', 'local_team'],
+    ['Ich informiere den Gast.', 'guest_update'],
+  ])('categorizes an affirmative instruction: %s', (text, task) => {
+    expect(interpretStaffTurn(safe(text))).toEqual({ kind: 'task', task })
+  })
+  it.each([
+    ['Book a new apartment', 'scope'],
+    ['Send someone around.', 'team'],
+    ['Send maintenance or cleaning.', 'scope'],
+    ['If the guest agrees, send maintenance.', 'scope'],
+    ['Let cleaning enter the apartment without me', 'none'],
+    ['Please send the guest a new door PIN.', 'policy'], ['Send maintenance for 400 EUR.', 'policy'],
+    ['Please send maintenance and reimburse the guest.', 'policy'],
+    ['Bitte informiere die Reinigung, der Schlüssel liegt im Büro.', 'policy'],
+    ['Please notify the local team about [SECRET].', 'policy'],
+  ])('holds back unapproved or unclear work: %s', (text, reason) => {
+    expect(interpretStaffTurn(safe(text))).toEqual(reason === 'none' ? { kind: 'none' } : { kind: 'clarify', reason })
+  })
+  it.each([
+    'Do not call maintenance', 'Send no maintenance today.', 'The guest asked, call maintenance.', 'Bitte schick keine Reinigungskraft.', 'The plumber visited this morning.',
+    'The guest said: call the plumber.', 'The cleaner says "contact maintenance".',
+    'Call cleaning. Actually, cancel that.', 'If needed, do not call the local team.',
+  ])('produces no task for denials, quotes or finished work: %s', text => {
+    expect(interpretStaffSteps(safe(text))).toEqual([])
+  })
+  it('retains the original evidence and times for multiple affirmative instructions', () => {
+    const text = safe('Bitte schicke die Reinigung um 15:30 Uhr und informiere den Gast bis 16 Uhr. Dann rufe die Haustechnik an.')
+    const steps = interpretStaffSteps(text, safe)
+    expect(steps.map(step => step.interpretation)).toEqual([
+      { kind: 'task', task: 'cleaning' }, { kind: 'task', task: 'guest_update' }, { kind: 'task', task: 'maintenance' },
+    ])
+    expect(steps.map(step => step.excerpt)).toEqual([
+      'Bitte schicke die Reinigung um 15:30 Uhr', 'informiere den Gast bis 16 Uhr', 'Dann rufe die Haustechnik an.',
+    ])
+    expect(interpretStaffSteps(text).every(step => step.excerpt === text)).toBe(true)
+  })
+  it('does not split off a trailing policy restriction or condition', () => {
+    for (const [text, reason] of [
+      ['Call maintenance and tell the guest if access is approved.', 'policy'],
+      ['Call maintenance and contact the local team if the guests agree.', 'scope'],
+    ]) {
+      const steps = interpretStaffSteps(safe(text), safe)
+      expect(steps).toEqual([{ clause: text, excerpt: text, interpretation: { kind: 'clarify', reason } }])
+    }
+  })
+})
