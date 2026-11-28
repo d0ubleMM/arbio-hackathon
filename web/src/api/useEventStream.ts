@@ -11,7 +11,7 @@ export interface EventStreamOptions<T> {
   /** SSE event name that carries the view ("view" for guest cases, "inbox" for the staff inbox). */
   event: string
   onView: (view: T) => void
-  readView: () => Promise<ApiResult<T>>
+  readView: (signal: AbortSignal) => Promise<ApiResult<T>>
   /** Called when the server answers with an error the client cannot fix by reconnecting (e.g. logged out). */
   onFatal?: () => void
 }
@@ -45,22 +45,23 @@ export function useEventStream<T>({ url, event, onView, readView, onFatal }: Eve
     let stopped = false
 
     let lastFrame = 0
-    let deliveries = 0
-    let reading = false
+    let reading: AbortController | undefined
     const refreshIfSilent = async () => {
       if (stopped || reading || document.visibilityState === 'hidden' || handlers.current.url !== url) return
-      // Healthy streams send a heartbeat every 20 seconds. Some mobile proxies buffer the entire response.
-      if (lastFrame && Date.now() - lastFrame < 25_000) return
-      reading = true
-      const before = deliveries
+      // Only a delivered view establishes freshness. A proxy can pass heartbeats while delaying case changes.
+      if (lastFrame && Date.now() - lastFrame < 5_000) return
+      const controller = new AbortController()
+      reading = controller
+      const deadline = setTimeout(() => controller.abort(), 8_000)
       try {
-        const result = await handlers.current.readView()
-        if (stopped || handlers.current.url !== url) return
+        const result = await handlers.current.readView(controller.signal)
+        if (controller.signal.aborted || stopped || handlers.current.url !== url) return
         if (result.ok) {
-          if (deliveries === before) handlers.current.onView(result.data)
+          handlers.current.onView(result.data)
         } else if (isAccessError(result.error)) handlers.current.onFatal?.()
       } finally {
-        reading = false
+        clearTimeout(deadline)
+        reading = undefined
       }
     }
 
@@ -75,14 +76,10 @@ export function useEventStream<T>({ url, event, onView, readView, onFatal }: Eve
         if (stopped || source !== current) return
         attempt = 0
       })
-      current.addEventListener('ping', () => {
-        if (!stopped && source === current) lastFrame = Date.now()
-      })
       current.addEventListener(event, (message) => {
         if (stopped || source !== current || handlers.current.url !== url) return
         try {
           handlers.current.onView(JSON.parse((message as MessageEvent<string>).data) as T)
-          deliveries++
           lastFrame = Date.now()
           setStatus('live')
         } catch {
@@ -116,6 +113,7 @@ export function useEventStream<T>({ url, event, onView, readView, onFatal }: Eve
     return () => {
       stopped = true
       clearInterval(poll)
+      reading?.abort()
       clearTimeout(timer)
       source?.close()
       document.removeEventListener('visibilitychange', onVisible)

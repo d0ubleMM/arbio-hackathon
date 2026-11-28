@@ -124,7 +124,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
   const stream = useEventStream<GuestCaseView>({
     url: fixture ? null : urls.guestCaseStream(token, caseId),
     event: 'view',
-    readView: () => api.guestCase(token, caseId),
+    readView: signal => api.guestCase(token, caseId, signal),
     onView: (next) => setView(scope, next),
     onFatal: () => setAttempt((n) => n + 1),
   })
