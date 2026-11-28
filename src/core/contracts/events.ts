@@ -1,3 +1,4 @@
+import type { VisitArrival } from './arrival'
 import type {
   BuildingId,
   CaseId,
@@ -180,6 +181,7 @@ export interface CaseOpened {
 }
 
 export interface GuestMessageReceived {
+  arrivalReply?: TicketId
   type: 'guest.message_received'
   caseId: CaseId
   messageId: MessageId
@@ -279,6 +281,7 @@ export interface DecisionRecorded {
 }
 
 export interface AgentMessageSent {
+  arrivalNotice?: { ticketId: TicketId; revision: string; kind: 'plan' | 'info' | 'reply' | 'overdue' }
   type: 'agent.message_sent'
   caseId: CaseId
   messageId: MessageId
@@ -476,6 +479,7 @@ export interface TicketUpdated {
   type: 'ticket.updated'
   ticketId: TicketId
   changes: {
+    arrival?: VisitArrival
     team?: Team
     deskProgress?: 'working' | 'blocked' | 'queued'
     priority?: TicketPriority
@@ -519,6 +523,7 @@ export interface TicketDispatchFailed {
 }
 
 export interface TicketAccepted {
+  includesArrival?: boolean
   type: 'ticket.accepted'
   ticketId: TicketId
   contractorId: ContractorId

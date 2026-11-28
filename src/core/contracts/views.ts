@@ -177,6 +177,7 @@ export interface RuleProposalCard {
 }
 
 export interface TicketRow {
+  attention?: { reason:'missed_update'|'timing_conflict'|'guest_concern'; rank:number; by?:IsoTime }
   sourceChannel?: 'whatsapp'
   revision?: number
   deskProgress?: 'working' | 'blocked' | 'queued'

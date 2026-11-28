@@ -89,6 +89,7 @@ export function onTicketScheduled(input: ReactionInput<TicketScheduled>): NewEve
 }
 
 export function onTicketAccepted(input: ReactionInput<TicketAccepted>): NewEvent[] {
+  if (input.event.payload.includesArrival) return []
   const ticket = ticketOf(input, input.event.payload.ticketId)
   return ticket?.window === undefined ? [] : announceWindow(input, ticket, ticket.window)
 }

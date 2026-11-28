@@ -2,6 +2,7 @@ import { asId, isoTime, type Contractor, type CrewAction, type HttpDeps, type Ti
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { z } from 'zod'
+import { arrivalCommand, crewArrival, reportArrival } from './arrival'
 import { readVideoReport, saveReportVideo } from './report-video'
 import { pilotRepairs } from './repair-bridge'
 import { availabilityNotice, registerAvailabilityReply, type CrewNotice } from './availability'
@@ -123,7 +124,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext) {
         return cs && deps.redactor ? String(deps.redactor.forReservation(cs.reservationId)(text)) : ''
       },line)
       return {id:t.id,title:scrub(v.title),unit:v.unitLabel,street:v.address.street,priority:t.priority,status:t.status,
-        allowVideo:t.caseIds.length===1,details:v.brief.problem.map(scrub).filter(Boolean),access:v.brief.access.mode,accessWindow:v.brief.access.window,asOf:deps.clock.now().toISOString(),window:v.window,dueBy:v.dueBy}
+        arrival:crewArrival(deps,world,t),allowVideo:t.caseIds.length===1,details:v.brief.problem.map(scrub).filter(Boolean),access:v.brief.access.mode,accessWindow:v.brief.access.window,asOf:deps.clock.now().toISOString(),window:v.window,dueBy:v.dueBy}
     })
     const notices = Object.values(world.effects).reverse().flatMap<CrewNotice>(effect => {
       if (effect.request.purpose === 'availability_enquiry') {
@@ -154,6 +155,14 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext) {
     if (!member) return fail(c,'unauthorized')
     const result=await pilotRepairs(member.id,c.req.param('id')).catch(()=>undefined)
     return result?.path && /^\/t\/[a-zA-Z0-9_-]+$/.test(result.path) ? c.json({path:result.path}) : fail(c,'not_found')
+  })
+  app.post('/api/crew/jobs/:id/arrival',async c=>{
+    const member=contractor(c)
+    if (!member) return fail(c,'unauthorized')
+    const body=await readJson(c,arrivalCommand)
+    if (!body.ok) return body.response
+    const result=await reportArrival(deps,asId<TicketId>(c.req.param('id')),member.id,body.data,()=>store().identity(session(c))===member.id)
+    return result==='ok' ? c.json({ok:true}) : result==='missing' ? fail(c,'not_found') : conflict(c)
   })
   app.post('/api/crew/jobs/:id/actions',async c=>{
     const member=contractor(c)

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { preparePrivateSqliteFile } from '../../shared/private-sqlite-file'
-import type { CaseId, ReservationId } from '@core/contracts'
+import type { AgentMessageSent, CaseId, ReservationId } from '@core/contracts'
 
 export const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex')
 export type Peer = { phone: string; stay: ReservationId; guest: string; seen: number }
@@ -13,6 +13,7 @@ type Row = {
   caseId: CaseId | null
   attempt: number
   claim: string | null
+  arrival: string | null
 }
 export function openWhatsAppStore(path: string) {
   if (path !== ':memory:') preparePrivateSqliteFile(path)
@@ -54,6 +55,14 @@ export function openWhatsAppStore(path: string) {
     db.exec('ALTER TABLE chats ADD COLUMN guest TEXT')
     db.exec('UPDATE chats SET guest=(SELECT guest FROM peers WHERE peers.stay=chats.stay AND peers.phone=chats.phone)')
   }
+  if (!db.prepare('PRAGMA table_info(outbound)').all().some(c => c.name === 'arrival'))
+    db.exec('ALTER TABLE outbound ADD COLUMN arrival TEXT')
+  if (!db.prepare('PRAGMA table_info(outbound)').all().some(c => c.name === 'submittedAt'))
+    db.exec('ALTER TABLE outbound ADD COLUMN submittedAt INTEGER')
+  if (!db.prepare('PRAGMA table_info(outbound)').all().some(c => c.name === 'reviewed'))
+    db.exec('ALTER TABLE outbound ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0')
+  if (!db.prepare('PRAGMA table_info(outbound)').all().some(c => c.name === 'askKey'))
+    db.exec('ALTER TABLE outbound ADD COLUMN askKey TEXT')
   const peer = (phone: string) => db.prepare('SELECT * FROM peers WHERE phone=?').get(phone) as Peer | undefined
   return {
     peer,
@@ -155,6 +164,13 @@ export function openWhatsAppStore(path: string) {
     hasReply(key: string) {
       return !!db.prepare('SELECT 1 FROM outbound WHERE ref=?').get(fingerprint(key))
     },
+    prompt(phone: string, stay: string, at:number, provider?: string) {
+      const base = "SELECT caseId,arrival,askKey FROM outbound WHERE phone=? AND stay=? AND state IN ('submitted','delivered','read')"
+      const row = provider ? db.prepare(base+' AND provider=?').get(phone,stay,provider) :
+        db.prepare(base+' AND submittedAt<=? ORDER BY rowid DESC LIMIT 1').get(phone,stay,at)
+      if (!row?.caseId) return undefined
+      return {caseId: String(row.caseId) as CaseId, askKey:row.askKey ? String(row.askKey) : undefined, tag: row.arrival ? JSON.parse(String(row.arrival)) as AgentMessageSent['arrivalNotice'] : undefined}
+    },
     enqueue(
       key: string,
       phone: string,
@@ -162,14 +178,18 @@ export function openWhatsAppStore(path: string) {
       body: string,
       caseId: CaseId | null = null,
       claim: string | null = null,
+      arrival?: AgentMessageSent['arrivalNotice'],
+      askKey?:string,
     ) {
-      db.prepare('INSERT OR IGNORE INTO outbound(ref,phone,stay,body,caseId,claim) VALUES(?,?,?,?,?,?)').run(
+      db.prepare('INSERT OR IGNORE INTO outbound(ref,phone,stay,body,caseId,claim,arrival,askKey) VALUES(?,?,?,?,?,?,?,?)').run(
         fingerprint(key),
         phone,
         stay,
         body.slice(0, 3990),
         caseId,
         claim,
+        arrival ? JSON.stringify(arrival) : null,
+        askKey ?? null,
       )
     },
     cursor: () => Number(db.prepare('SELECT seq FROM cursor').get()!.seq),
@@ -183,8 +203,8 @@ export function openWhatsAppStore(path: string) {
         )
         .all(now) as Row[]
     },
-    sending(ref: string) {
-      return db.prepare("UPDATE outbound SET state='sending',attempt=attempt+1 WHERE ref=? AND state='queued'").run(ref).changes===1
+    sending(ref: string, at:number) {
+      return db.prepare("UPDATE outbound SET state='sending',attempt=attempt+1,submittedAt=? WHERE ref=? AND state='queued'").run(at,ref).changes===1
     },
     retry(ref: string, when: number) {
       db.prepare("UPDATE outbound SET state='queued',retryAt=? WHERE ref=? AND state='sending'").run(when, ref)
@@ -198,6 +218,10 @@ export function openWhatsAppStore(path: string) {
     hold(ref: string, reason = 'provider') {
       db.prepare("UPDATE outbound SET state='held',reason=? WHERE ref=?").run(reason, ref)
     },
+    failedVisits() {
+      return db.prepare("SELECT ref,caseId,arrival FROM outbound WHERE reviewed=0 AND arrival IS NOT NULL AND state IN ('held','failed','uncertain') ORDER BY rowid LIMIT 32").all() as {ref:string;caseId:CaseId;arrival:string}[]
+    },
+    reviewed(ref:string) { db.prepare('UPDATE outbound SET reviewed=1 WHERE ref=?').run(ref) },
     issues() {
       return db
         .prepare(
@@ -205,12 +229,12 @@ export function openWhatsAppStore(path: string) {
         )
         .all()
     },
-    sent(ref: string, id: string) {
+    sent(ref: string, id: string, at:number) {
       db.prepare(
-        "UPDATE outbound SET provider=?,state=CASE WHEN state IN ('delivered','read','failed') THEN state ELSE 'submitted' END WHERE ref=?",
-      ).run(id, ref)
+        "UPDATE outbound SET provider=?,submittedAt=COALESCE(submittedAt,?),state=CASE WHEN state IN ('delivered','read','failed') THEN state ELSE 'submitted' END WHERE ref=?",
+      ).run(id, at, ref)
     },
-    receipt(id: string, ref: string | undefined, phone: string, status: string) {
+    receipt(id: string, ref: string | undefined, phone: string, status: string, at:number) {
       const row = db
         .prepare(
           'SELECT ref,state,provider FROM outbound WHERE phone=? AND (provider=? OR (ref=? AND (provider IS NULL OR provider=?)))',
@@ -223,7 +247,7 @@ export function openWhatsAppStore(path: string) {
           ? 'failed'
           : 'submitted'
       if (row.state === 'failed' && state === 'submitted') return
-      db.prepare('UPDATE outbound SET provider=?,state=? WHERE ref=?').run(id, state, row.ref)
+      db.prepare('UPDATE outbound SET provider=?,state=?,submittedAt=COALESCE(submittedAt,?) WHERE ref=?').run(id, state, at, row.ref)
     },
     status() {
       return db

@@ -1,3 +1,4 @@
+import type { VisitArrival } from './arrival'
 import type {
   BuildingId,
   CaseId,
@@ -251,6 +252,7 @@ export type TicketStatus =
  *   ticket.merged -> every merged ticket becomes closed with mergedInto set; the survivor keeps its status.
  */
 export interface TicketState {
+  arrival?: VisitArrival
   deskProgress?: 'working' | 'blocked' | 'queued'
   deskPriority?: TicketPriority
   deskDueBy?: IsoTime | null

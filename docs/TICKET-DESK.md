@@ -33,6 +33,16 @@ In the desk, **Guest WhatsApp** creates a private booking invitation. Sending it
 
 Both sides of delivery have durable receipts. A successful callback means the inbound message is safely queued. The first issue opens one native ticket, including on a retry. When an optionally attached photo, video or voice note cannot be read, the guest gets a private case upload link. An uncertain outbound submission remains visible for operator review. A provider delivery or read callback reconciles it. The desk checks active booking access and the guest’s WhatsApp service window before sending updates.
 
+## Keeping a guest updated during a visit
+
+In the crew portal, open an assigned WhatsApp job and choose **Übernehmen und Gast informieren**. Enter the earliest and latest arrival in minutes, promise a time for the next update, or report that you are on site. The guest sees property-local times in their booking language (German or English). An arrival estimate is separate from a booked appointment and entry permission.
+
+For a heating visit, try **30–45 minutes** and reply from the guest conversation with **Ich muss um 15 Uhr los.** The crew sees the availability constraint on the job. Guest communications receives a task to coordinate a revised time. The acknowledgment promises a reply within 15 minutes or by the previously promised deadline, whichever comes first. Once the crew revises the time, the guest gets the replacement. A missed deadline raises a staff task and sends a holding update. An uncertain or rejected delivery also raises a task to check the status and contact the guest through their booking if needed.
+
+The ticket board retains its operational priority order. Within a priority, missed guest updates come first, followed by availability conflicts and then guest concern. A completed field report asks the guest whether the issue is fixed.
+
+Run the offline scenarios with `npm run test:guest-visit`. They exercise the production WhatsApp handlers, SQLite stores, crew login and staff desk with a simulated handset. The heating fixture supplies an approved assignment. Existing dispatch policy continues to handle assignment and cost approval in the application.
+
 ## Test one case
 
 1. Send a message about the apartment from a paired WhatsApp handset. Open the new WhatsApp ticket in the desk. Reply under the case and check the handset for delivery.

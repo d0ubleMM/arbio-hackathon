@@ -1,3 +1,4 @@
+import { checkArrivalDeadlines } from './crew/arrival'
 import { createCasePhoneHandoff, phoneConfigFromEnv } from './phone-handoff'
 import { openWhatsApp } from './whatsapp'
 import { whatsappConfig } from './whatsapp/provider'
@@ -473,6 +474,7 @@ async function main(): Promise<void> {
   const ticker = setInterval(() => {
     engine
       .tick()
+      .then(() => checkArrivalDeadlines(runtime.httpDeps))
       .then(() => retention.run(engine.world()))
       .catch((error: unknown) => logger.error('engine.tick_failed', { error: error instanceof Error ? error.name : 'unknown' }))
   }, TICK_MS)

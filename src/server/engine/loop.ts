@@ -1,3 +1,4 @@
+import { endedArrivalEvents } from '@core/arrival-ended'
 import { isDeepStrictEqual } from 'node:util'
 import { EventStoreRecoveryError, isoTime } from '@core/contracts'
 import type { CaseId, CoreDeps, EngineDeps, EngineIo, EventEnvelope, EventId, NewEvent, WorldState } from '@core/contracts'
@@ -26,6 +27,10 @@ const NOT_A_REASON_TO_STEP: ReadonlySet<string> = new Set(['decision.recorded', 
 function givesReasonToStep(event: EventEnvelope): boolean {
   const { actor, payload } = event
   if (actor.kind === 'agent' && actor.component === 'decision') return false
+  if ((actor.kind === 'system' && actor.component === 'visit-coordination') ||
+      (payload.type === 'guest.message_received' && payload.arrivalReply) ||
+      (payload.type === 'ticket.updated' && payload.changes.arrival) ||
+      (payload.type === 'ticket.accepted' && payload.includesArrival)) return false
   if (NOT_A_REASON_TO_STEP.has(payload.type)) return false
   if (payload.type === 'case.opened') return payload.source === 'proactive'
   return true
@@ -194,8 +199,11 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
   async function reactToStored(run: Run, stored: EventEnvelope[], fromMirror: boolean) {
     const batch: { event: EventEnvelope; after: WorldState }[] = []
     const batchCases = new Set<CaseId>()
+    const visitEvents:NewEvent[]=[]
     for (const event of stored) {
+      const before=world
       const { after, caseIds } = fold(event)
+      visitEvents.push(...causedBy(endedArrivalEvents(before,after,event,deps.ids),event.id))
       batch.push({ event, after })
       run.stored.push(event)
       if (isEffectRequest(event)) unperformed.push(event)
@@ -207,7 +215,7 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
         if (reason) run.dueForStep.add(caseId)
       }
     }
-    return reactTo(batch, batchCases)
+    return [...visitEvents,...await reactTo(batch, batchCases)]
   }
 
   /** Step 5: the agent's turn on every case that has something new. */

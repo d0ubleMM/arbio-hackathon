@@ -12,6 +12,9 @@ import {
   type TicketId,
   type ContractorId,
 } from '@core/contracts'
+import { compareTicketUrgency } from '../../core/ticket-urgency'
+import { ticketRow } from '../../core/visibility/staff-rows'
+import { viewDeps } from '../http/guards'
 import { visibilityApi } from '@core/visibility'
 import { decisionApi } from '@core/decision'
 import { createEngine, createIdGenerator } from '../engine'
@@ -19,6 +22,7 @@ import { fakeCore, testDeps } from '../engine/test-support'
 import { createHarness } from '../http/test-support'
 import { createApp } from '../http/app'
 import { createSqliteEventStore } from '../store'
+import { checkArrivalDeadlines } from '../crew/arrival'
 import { openWhatsApp } from './index'
 import { SendError, type WhatsAppConfig } from './provider'
 
@@ -143,7 +147,7 @@ async function service(
     }
   }
   cleanups.push(close)
-  return { dir, app, headers, channel, engine, stay, callback, incoming, sent, phone, staff, close, clock }
+  return { dir, app, headers, channel, engine, http, stay, callback, incoming, sent, phone, staff, close, clock }
 }
 
 it('files WhatsApp directly into the desk, de-duplicates simultaneous deliveries and restart, and routes service, video, and phone through the same case', async () => {
@@ -393,4 +397,296 @@ it('sends one confirmation after field work during a human handover and closes o
   await h.callback('inbound', h.incoming('Ja'))
   expect(h.engine.world().cases[cs.id]?.status).toBe('resolved')
   expect(h.sent.filter((s) => s.text.includes('abgeschlossen'))).toHaveLength(1)
+})
+
+async function openHeatingVisit(attempt?: Parameters<typeof service>[2]) {
+  const h = await service(undefined, undefined, attempt)
+  await h.callback('inbound', h.incoming('Hallo, die Heizung in meiner Ferienwohnung bleibt kalt.'))
+  const c = Object.values(h.engine.world().cases)[0]!,
+    id = c.ticketIds[0]!
+  const post = (path: string, body: unknown, headers: Record<string, string>) =>
+    h.app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    })
+  await h.staff(c.id, 'Ich kümmere mich um den Heizungsbesuch.')
+  const transfer = await post(
+    '/api/staff/ticket-desk/' + id + '/actions',
+    {
+      requestId: randomUUID(),
+      revision: h.engine.world().cases[c.id]!.lastSeq,
+      note: 'Heizung vor Ort prüfen.',
+      action: { kind: 'transfer', team: 'maintenance' },
+    },
+    h.headers,
+  )
+  expect(transfer.status).toBe(200)
+  const partner = h.http.directory.listContractors({ team: 'maintenance', buildingId: c.buildingId })[0]!
+  // The fixture replaces dispatch policy and the external model. Begin with its approved assignment.
+  await h.engine.submit([
+    {
+      actor: { kind: 'system', component: 'fixture-dispatch' },
+      payload: {
+        type: 'ticket.dispatched',
+        ticketId: id,
+        contractorId: partner.id,
+        channelMessageId: 'fixture-assignment',
+      },
+    },
+  ])
+  const login = async (person: ContractorId) => {
+    const r = await post('/api/staff/crew/' + person + '/invite', {}, h.headers)
+    const res = await post('/api/crew/login', await r.json(), { 'x-requested-with': 'crew' })
+    expect(res.status).toBe(200)
+    return { cookie: res.headers.get('set-cookie')!.split(';')[0]!, 'x-requested-with': 'crew' }
+  }
+  const crew = await login(partner.id),
+    path = '/api/crew/jobs/' + id
+  const send = (body: unknown) => post(path + '/arrival', body, crew)
+  return { ...h, c, id, post, login, crew, send, path }
+}
+
+it('takes a WhatsApp heating ticket through ETA, availability conflict, reminder, arrival, work report and guest-confirmed closure', async () => {
+  const h = await openHeatingVisit()
+  const first = { requestId: randomUUID(), previousRevision: null, plan: { kind: 'window', earliest: 30, latest: 45 } }
+  const responses = await Promise.all([h.send(first), h.send(first)])
+  expect(responses.map((r) => r.status)).toEqual([200, 200])
+  expect(h.engine.world().tickets[h.id]?.status).toBe('accepted')
+  await h.channel.flush()
+  expect(h.sent.filter((r) => r.text.includes('rechnet mit der Ankunft'))).toHaveLength(1)
+  const reply = h.incoming('Ich muss um 15 Uhr los.')
+  await h.callback('inbound', reply)
+  await h.callback('inbound', reply)
+  expect(h.sent.filter((s) => s.text.includes('klärt deinen Zeitwunsch'))).toHaveLength(1)
+  const getJob = async () => {
+    const r = await h.app.request('/api/crew/jobs', { headers: h.crew })
+    return (
+      (await r.json()) as {
+        jobs: { id: string; arrival: { responses: { answer: string; constraint: string; overdue: boolean }[] } }[]
+      }
+    ).jobs.find((j) => j.id === h.id)!
+  }
+  expect((await getJob()).arrival.responses[0]).toMatchObject({
+    answer: 'change',
+    constraint: 'Ich muss um 15 Uhr los.',
+  })
+  const desk = async () =>
+    (await (await h.app.request('/api/staff/ticket-desk/' + h.id, { headers: h.headers })).json()) as {
+      ticket: { attention?: { reason: string } }
+    }
+  expect((await desk()).ticket.attention?.reason).toBe('timing_conflict')
+  h.clock.set(new Date(+h.clock.now() + 16 * 60_000))
+  await checkArrivalDeadlines(h.http)
+  await checkArrivalDeadlines(h.http)
+  await h.channel.flush()
+  expect((await getJob()).arrival.responses[0]?.overdue).toBe(true)
+  expect((await desk()).ticket.attention?.reason).toBe('missed_update')
+  expect(h.sent.filter((s) => s.text.includes('keine neue Bestätigung'))).toHaveLength(1)
+  expect(
+    Object.values(h.engine.world().questions).filter((q) => q.ticketId === h.id && q.status === 'open'),
+  ).toHaveLength(1)
+  const change = {
+    requestId: randomUUID(),
+    previousRevision: first.requestId,
+    plan: { kind: 'window', earliest: 5, latest: 10 },
+  }
+  expect((await h.send(change)).status).toBe(200)
+  await h.channel.flush()
+  expect(h.sent.filter((s) => s.text.includes('Einsatzzeit hat sich geändert'))).toHaveLength(1)
+  await h.callback('inbound', h.incoming('Ja, passt'))
+  expect(h.engine.world().tickets[h.id]?.arrival?.guests[0]?.answer).toBe('fits')
+  expect(h.engine.world().cases[h.c.id]?.status).not.toBe('resolved')
+  expect(h.engine.world().tickets[h.id]?.brief.access.mode).toBe('unknown')
+  expect(
+    (await h.send({ requestId: randomUUID(), previousRevision: change.requestId, plan: { kind: 'arrived' } })).status,
+  ).toBe(200)
+  await h.channel.flush()
+  expect(h.sent.filter((s) => s.text.includes('jetzt vor Ort'))).toHaveLength(1)
+  const report = await h.post(
+    h.path + '/actions',
+    { requestId: randomUUID(), action: { kind: 'report', outcome: 'done', note: 'Thermostatventil ersetzt.' } },
+    h.crew,
+  )
+  expect(report.status).toBe(200)
+  await h.channel.flush()
+  expect(h.engine.world().tickets[h.id]?.status).toBe('done_unconfirmed')
+  expect(h.sent.filter((s) => s.text.includes('(Ja/Nein)'))).toHaveLength(1)
+  await h.callback('inbound', h.incoming('Ja'))
+  expect(h.engine.world().cases[h.c.id]?.status).toBe('resolved')
+})
+
+it('keeps an unknown ETA honest, supersedes queued estimates and rejects stale or foreign crew commands after restart', async () => {
+  const h = await openHeatingVisit()
+  const a = { requestId: randomUUID(), previousRevision: null, plan: { kind: 'window', earliest: 30, latest: 45 } }
+  const b = { requestId: randomUUID(), previousRevision: a.requestId, plan: { kind: 'callback', minutes: 10 } }
+  expect((await h.send(a)).status).toBe(200)
+  expect((await h.send(b)).status).toBe(200)
+  expect((await h.send({ ...b, plan: { kind: 'callback', minutes: 25 } })).status).toBe(409)
+  expect((await h.send({ ...b, requestId: randomUUID() })).status).toBe(409)
+  const other = h.http.directory.listContractors().find((c) => c.id !== h.engine.world().tickets[h.id]?.contractorId)!
+  expect((await h.post(h.path + '/arrival', b, await h.login(other.id))).status).toBe(404)
+  await h.channel.flush()
+  expect(h.sent.some((s) => s.text.includes('rechnet mit der Ankunft'))).toBe(false)
+  expect(h.sent.filter((s) => s.text.includes('noch nicht fest'))).toHaveLength(1)
+  await h.close()
+  const resumed = await service(h.dir)
+  const again = await resumed.app.request(h.path + '/arrival', {
+    method: 'POST',
+    headers: { ...h.crew, 'content-type': 'application/json' },
+    body: JSON.stringify(b),
+  })
+  expect(again.status).toBe(200)
+  resumed.clock.set(new Date(+resumed.clock.now() + 11 * 60_000))
+  await checkArrivalDeadlines(resumed.http)
+  await resumed.channel.flush()
+  expect(resumed.sent.filter((s) => s.text.includes('keine neue Bestätigung'))).toHaveLength(1)
+  expect(resumed.sent.some((s) => s.text.includes('noch nicht fest'))).toBe(false)
+})
+
+it('preserves unrelated issue intake and sends an explicit correction if an announced visit is cancelled', async () => {
+  const h = await openHeatingVisit()
+  const a = { requestId: randomUUID(), previousRevision: null, plan: { kind: 'window', earliest: 5, latest: 15 } }
+  await h.send(a)
+  await h.channel.flush()
+  await h.callback('inbound', h.incoming('No hot water again'))
+  await h.callback('inbound', h.incoming('Ich kann nicht ins Apartment.'))
+  expect(h.engine.world().tickets[h.id]?.arrival?.guests[0]?.answer).toBe('pending')
+  const quoted = h.sent.find((s) => s.text.includes('rechnet mit der Ankunft'))!
+  await h.callback(
+    'inbound',
+    h.incoming('Ich muss um 15 Uhr los. Mein privater Türcode ist 4972.', randomUUID(), {
+      context: { message_uuid: quoted.id },
+    }),
+  )
+  expect(h.engine.world().tickets[h.id]?.arrival?.guests[0]?.constraint).toBe('Ich muss um 15 Uhr los.')
+  expect(
+    (
+      await h.post(
+        '/api/staff/ticket-desk/' + h.id + '/actions',
+        {
+          requestId: randomUUID(),
+          revision: h.engine.world().cases[h.c.id]!.lastSeq,
+          note: 'Versehentliche Doppelbeauftragung',
+          action: { kind: 'close' },
+        },
+        h.headers,
+      )
+    ).status,
+  ).toBe(200)
+  await h.channel.flush()
+  expect(h.sent.filter((s) => s.text.includes('angekündigte Einsatz wurde abgesagt'))).toHaveLength(1)
+  expect(
+    Object.values(h.engine.world().questions).filter((q) => q.status === 'open' && q.ticketId === h.id),
+  ).toHaveLength(0)
+})
+it('routes quoted timing to its original case and does not apply a delayed reply to a newer ETA', async () => {
+  const h = await openHeatingVisit()
+  const old = { requestId: randomUUID(), previousRevision: null, plan: { kind: 'window', earliest: 10, latest: 20 } }
+  await h.send(old)
+  await h.channel.flush()
+  const first = h.sent.find((s) => s.text.includes('rechnet mit der Ankunft'))!
+  const late = h.incoming('Ja')
+  h.clock.set(new Date(+h.clock.now() + 60_000))
+  const revised = { ...old, requestId: randomUUID(), previousRevision: old.requestId }
+  await h.send(revised)
+  await h.channel.flush()
+  await h.callback('inbound', late)
+  expect(h.engine.world().tickets[h.id]?.arrival?.guests[0]?.answer).toBe('pending')
+  const quote = h.incoming('Ja', randomUUID(), { context: { message_uuid: first.id } })
+  await h.callback('inbound', quote)
+  expect(h.engine.world().tickets[h.id]?.arrival?.guests[0]?.answer).toBe('pending')
+  const callback = {
+    requestId: randomUUID(),
+    previousRevision: revised.requestId,
+    plan: { kind: 'callback', minutes: 10 },
+  }
+  await h.send(callback)
+  await h.channel.flush()
+  const before = h.sent.length
+  await h.callback('inbound', h.incoming('OK'))
+  expect(h.sent).toHaveLength(before)
+  expect(h.engine.world().cases[h.c.id]?.status).not.toBe('resolved')
+})
+
+it('keeps two cases from a single stay separate when a guest quotes a prior visit, with one message per linked stay', async () => {
+  const h = await openHeatingVisit(),
+    actor = { kind: 'system', component: 'fixture' } as const
+  await h.engine.submit([{ actor, payload: { type: 'case.resolved', caseId: h.c.id, confirmedBy: 'staff' } }])
+  await h.callback('inbound', h.incoming('Die Waschmaschine funktioniert auch nicht.'))
+  const other = Object.values(h.engine.world().cases).find((c) => c.id !== h.c.id)!
+  await h.engine.submit([{ actor, payload: { type: 'case.reopened', caseId: h.c.id, reason: 'staff' } }])
+  const a = { requestId: randomUUID(), previousRevision: null, plan: { kind: 'window', earliest: 10, latest: 20 } }
+  expect((await h.send(a)).status).toBe(200)
+  await h.channel.flush()
+  const msg = h.sent.find((s) => s.text.includes('rechnet mit der Ankunft'))!
+  await h.staff(other.id, 'Welche Waschmaschine ist betroffen?')
+  await h.channel.flush()
+  await h.callback(
+    'inbound',
+    h.incoming('Ich muss um 15 Uhr los.', randomUUID(), { context: { message_uuid: msg.id } }),
+  )
+  expect(h.engine.world().tickets[h.id]?.arrival?.guests[0]?.answer).toBe('change')
+  expect(h.engine.world().cases[other.id]?.transcript.some((t) => t.text.includes('um 15 Uhr'))).toBe(false)
+  await h.engine.submit([{ actor, payload: { type: 'ticket.case_linked', ticketId: h.id, caseId: other.id } }])
+  await h.send({ ...a, requestId: randomUUID(), previousRevision: a.requestId })
+  await h.channel.flush()
+  expect(h.sent.filter((s) => s.text.includes('Einsatzzeit hat sich geändert'))).toHaveLength(1)
+})
+
+it('raises one staff task for an uncertain WhatsApp submission and recovers its prompt from the provider receipt', async () => {
+  const delivered: { ref: string; id: string; text: string }[] = []
+  const h = await openHeatingVisit(async (_phone, text, ref) => {
+    const id = randomUUID()
+    delivered.push({ ref, id, text })
+    if (text.includes('rechnet mit der Ankunft')) throw new SendError('unknown')
+    return id
+  })
+  expect(
+    (
+      await h.send({
+        requestId: randomUUID(),
+        previousRevision: null,
+        plan: { kind: 'window', earliest: 10, latest: 20 },
+      })
+    ).status,
+  ).toBe(200)
+  await h.channel.flush()
+  await h.channel.flush()
+  const q = Object.values(h.engine.world().questions).filter((q) => q.bundleKey.startsWith('visit-delivery/'))
+  expect(q).toHaveLength(1)
+  expect(q[0]).toMatchObject({ team: 'guest_comms', urgency: 'now', ticketId: h.id })
+  const msg = delivered.find((m) => m.text.includes('rechnet mit der Ankunft'))!
+  await h.callback('status', {
+    channel: 'whatsapp',
+    from: sender,
+    to: handset,
+    message_uuid: msg.id,
+    client_ref: msg.ref,
+    status: 'delivered',
+  })
+  await h.callback('inbound', h.incoming('Ja, passt'))
+  expect(h.engine.world().tickets[h.id]!.arrival?.guests[0]?.answer).toBe('fits')
+  expect(h.engine.world().questions[q[0]!.id]?.status).toBe('withdrawn')
+})
+
+it('uses guest concern and overdue promises within operational priority while keeping an emergency first', async () => {
+  const h = await openHeatingVisit()
+  const s = h.engine.world(),
+    t = s.tickets[h.id]!,
+    c = s.cases[h.c.id]!,
+    d = viewDeps(h.http)
+  const plain = ticketRow(s, t, d)
+  const worried = ticketRow({ ...s, cases: { ...s.cases, [c.id]: { ...c, tone: 'frustrated' } } }, t, d)
+  expect(worried.attention?.reason).toBe('guest_concern')
+  const conflict = { ...plain, attention: { rank: 2, reason: 'timing_conflict' as const } }
+  const late = { ...plain, attention: { rank: 3, reason: 'missed_update' as const } }
+  const emergency = { ...plain, priority: 'emergency' as const }
+  expect([plain, worried, emergency, conflict, late].sort(compareTicketUrgency)).toEqual([
+    emergency,
+    late,
+    conflict,
+    worried,
+    plain,
+  ])
 })

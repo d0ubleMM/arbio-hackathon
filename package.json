@@ -19,6 +19,7 @@
     "dev:web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
     "test": "vitest run",
+    "test:guest-visit": "vitest run src/server/whatsapp/channel.test.ts src/server/ticketing/desk.test.ts",
     "test:coach": "vitest run src/server/pilot/live-coach-situations.test.ts src/server/voice-handover",
     "test:pilot": "vitest run src/server/pilot src/server/voice-handover src/server/voice tests/voice",
     "test:watch": "vitest",

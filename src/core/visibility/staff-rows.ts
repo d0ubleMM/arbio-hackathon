@@ -1,3 +1,4 @@
+import { compareTicketUrgency, guestAttention } from '../ticket-urgency'
 import { bundleKey } from '../knowledge/bundle'
 import { isCallOutQuestion } from '../reconciler/questions'
 import { deskRevision } from '../ticket-desk'
@@ -317,10 +318,12 @@ function lastChange(world: WorldState, t: TicketState, deps: ViewDeps, events: r
 /** events: the log or part of it; with it the latest change says exactly what changed. */
 export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, events: readonly EventEnvelope[] = []): TicketRow {
   const step = nextStep(world, t, deps.directory, deps.policyRules, deps.clock.now())
+  const attention = guestAttention(world,t,deps.clock.now())
   const name = contractorName(deps.directory, t.contractorId)
   const change = lastChange(world, t, deps, events)
   return {
     ticketId: t.id,
+    ...(attention ? {attention} : {}),
     revision:deskRevision(world,t),
     ...(t.caseIds.some(id=>world.cases[id]?.channel==='whatsapp') ? {sourceChannel:'whatsapp' as const} : {}),
     ...(t.deskProgress ? {deskProgress:t.deskProgress} : {}),
@@ -343,9 +346,4 @@ export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, eve
   }
 }
 
-const PRIORITY_ORDER: Record<TicketState['priority'], number> = { emergency: 0, high: 1, normal: 2, low: 3 }
-
-export function compareTicketRows(a: TicketRow, b: TicketRow): number {
-  const due = (row: TicketRow): number => (row.dueBy === undefined ? Number.POSITIVE_INFINITY : Date.parse(row.dueBy))
-  return PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || due(a) - due(b)
-}
+export const compareTicketRows = compareTicketUrgency

@@ -17,6 +17,7 @@ const phone = z
 const inbound = z.object({
   channel: z.literal('whatsapp'),
   message_uuid: z.uuid(),
+  context: z.object({message_uuid:z.uuid().optional()}).optional(),
   from: phone,
   to: phone,
   timestamp: z.iso.datetime({ offset: true }),
@@ -30,6 +31,7 @@ const status = z.object({
   from: phone,
   to: phone,
   status: z.enum(['submitted', 'delivered', 'read', 'rejected', 'undeliverable', 'failed']),
+  timestamp: z.iso.datetime({offset:true}).optional(),
   client_ref: z.string().max(100).optional(),
 })
 export function openWhatsApp(
@@ -71,7 +73,7 @@ export function openWhatsApp(
       const parsed = status.safeParse(body)
       if (!parsed.success) return c.body(null, 400)
       if (parsed.data.from === cfg.whatsappNumber)
-        db.receipt(parsed.data.message_uuid, parsed.data.client_ref, parsed.data.to, parsed.data.status)
+        db.receipt(parsed.data.message_uuid, parsed.data.client_ref, parsed.data.to, parsed.data.status, parsed.data.timestamp ? Date.parse(parsed.data.timestamp) : +deps.clock.now())
     } else {
       const parsed = inbound.safeParse(body)
       if (!parsed.success) return c.body(null, 400)
