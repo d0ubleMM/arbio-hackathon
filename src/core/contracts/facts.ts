@@ -16,6 +16,7 @@ export type FactProvenance = 'inferred' | 'guest_confirmed' | 'contractor_report
 export interface FactAssertion {
   /** Namespaced key, e.g. "hot_water.status" or "tap.drips_after_closing". */
   key: string
+  /** null (or blank text) means "could not tell": the fact counts as unknown in conditions and in missingFacts. */
   value: FactValue
   provenance: FactProvenance
   /** 0..1, only meaningful for inferred facts. */
@@ -26,6 +27,22 @@ export interface FactAssertion {
 
 /** Current facts of a case: the latest assertion per key. */
 export type FactSet = Record<string, FactAssertion>
+
+/** Fact keys the engine itself understands, independent of any playbook. */
+export const RESERVED_FACTS = {
+  /** text: the guest's own description when no playbook matched yet. ask_guest with this key means "what is wrong?". */
+  problem: 'case.problem',
+  /** boolean: the guest explicitly asks for money back or a discount. */
+  requestsCompensation: 'guest.requests_compensation',
+  /** 'guest_present' | 'entry_consented': how a craftsman gets in. Set from the plan card answer. */
+  accessMode: 'access.mode',
+  /** ISO time: start of the window in which the guest is at home or entry is allowed. */
+  accessFrom: 'access.window_from',
+  /** ISO time: end of that window. */
+  accessTo: 'access.window_to',
+  /** number: nights affected by the problem so far (input for compensation). */
+  nightsAffected: 'problem.nights_affected',
+} as const
 
 /** Tickets and money decisions may only build on facts with one of these provenances. */
 export const CONFIRMED_PROVENANCES: readonly FactProvenance[] = [
@@ -40,7 +57,8 @@ export function isConfirmed(assertion: FactAssertion | undefined): boolean {
 }
 
 export type MediaKind = 'photo' | 'video' | 'audio'
-export type MediaPurpose = 'cleanliness' | 'damage' | 'device_error' | 'general'
+/** 'work_proof': a craftsman's picture or narrated video of the finished work. */
+export type MediaPurpose = 'cleanliness' | 'damage' | 'device_error' | 'general' | 'work_proof'
 export type MediaOrigin = 'guest' | 'contractor' | 'reference' | 'live_session' | 'derived'
 
 /**

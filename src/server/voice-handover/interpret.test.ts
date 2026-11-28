@@ -11,17 +11,20 @@ describe('guest requests and emotion', () => {
     'Can I talk to a human?',
     'Please transfer me to a supervisor.',
     'I am not upset, but I want a human.',
+    'There is no hot water and I want to speak to a human.',
+    'Ich habe kein warmes Wasser und ich möchte mit einem Menschen sprechen.',
     'Ich möchte jetzt mit einem Menschen sprechen.',
     'Könnte ich bitte mit jemandem vom Team reden?',
     'Bitte verbinden Sie mich mit einem Mitarbeiter.',
   ])('recognizes a direct request: %s', text => {
     expect(classifyGuestTurn(safe(text))).toBe('human_requested')
   })
-  it.each(["I'm absolutely furious!", 'I am extremely upset.', 'Ich bin stinksauer!', 'Das ist völlig inakzeptabel.'])(
+  it.each(["I'm absolutely furious!", 'I am extremely upset.', 'Ich bin stinksauer!', 'Ich bin richtig sauer!', 'Das ist völlig inakzeptabel.'])(
     'recognizes explicitly intense emotion: %s', text => expect(classifyGuestTurn(safe(text))).toBe('severe_upset'),
   )
   it.each([
     'WLAN STILL DOWN!!!', 'Ich bin etwas genervt.', "I don't want a human.", 'Ich bin nicht wütend.',
+    'Ich bin sauer.', 'I have no hot water and I do not want a human.',
     'Er sagte: Ich möchte mit einem Menschen sprechen.', 'My friend says she wants to talk to a human.',
     'She wants to talk to a human.', 'Do all guests talk to a human?', 'The handbook says “I am furious”.',
     "If I want to speak to a human, how does it work?", 'Can I talk to a human? Never mind.',

@@ -1,0 +1,244 @@
+{
+ "topic": "ClickHouse, Aikido, Tavily and the hackathon rules (BIG BERLIN HACK, 28-29 Nov 2026)",
+ "summary": "The event is the public BIG BERLIN HACK (28-29 Nov 2026, {Tech: Europe}). Its official page lists the Arbio track, six optional side challenges and their prizes, but not the minimum number of partner technologies or the video and repository rules; precedent from the same organiser is two to three technologies, a 2-minute video and a public GitHub repo, not all six. ClickHouse starts in minutes (Cloud trial with $300 or a local binary) and fits the append-only event log and analytics; mutable ticket state should go through ReplacingMergeTree or the now-GA lightweight UPDATE, not transactions. Langfuse belongs to ClickHouse and, with the official MCP server, is the cheapest way to add an agent-observability angle. Aikido's free plan connects a GitHub repo in about a minute but rescans only every 3 days with no manual scan, and its Zen firewall explicitly does not cover prompt injection; Tavily search and extract work today (checked with free keyless calls), with appliance error-code lookup the most convincing of the three uses.",
+ "claims": [
+  {
+   "id": "C1",
+   "question": "Fastest ways to get a ClickHouse instance, and the official JS/TS and Python clients?",
+   "answer": "Cloud trial: $300 credits for 30 days per new organization; a service provisions in about a minute. Local: `curl https://clickhouse.com/ | sh`, then `./clickhouse server` (HTTP port 8123). Docker: `clickhouse/clickhouse-server`. Embedded: chDB (`pip install chdb`, `npm install chdb`). Clients: `@clickhouse/client` (Node 20/22/24), `@clickhouse/client-web` (browser, Workers), Python `clickhouse-connect` (3.10-3.15, HTTP, sync and async).",
+   "evidence": "official_docs",
+   "sources": [
+    "https://clickhouse.com/pricing",
+    "https://clickhouse.com/docs/get-started/setup/cloud.md",
+    "https://clickhouse.com/docs/get-started/setup/self-managed/quick-install.md",
+    "https://clickhouse.com/docs/get-started/setup/self-managed/docker.md",
+    "https://clickhouse.com/docs/chdb/index.md",
+    "https://clickhouse.com/docs/chdb/install/python.md",
+    "https://clickhouse.com/docs/chdb/install/nodejs.md",
+    "https://clickhouse.com/docs/integrations/language-clients/js/index.md",
+    "https://clickhouse.com/docs/integrations/language-clients/python/index.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Setup is 5-10 minutes either way. The local binary stores table data in the current directory and is the zero-wait fallback. Cloud sign-up is self-serve; the pricing FAQ treats a payment method as optional during the trial (an explicit 'no credit card' line was only seen in a search snippet). Create a small service (Basic tier: 1 replica, 8-12 GiB); the CLI example in the docs creates 3 replicas of 16 GB. chDB Python wheels are macOS/Linux only and chDB tracks ClickHouse 25.8, so keep it as an offline fallback. The event page promises free credits from all technology partners; amount for ClickHouse is not stated."
+  },
+  {
+   "id": "C2a",
+   "question": "Recommended ClickHouse table design for an append-only agent event log with real-time analytics?",
+   "answer": "One `MergeTree` events table; `ORDER BY` the columns you filter on, lower cardinality first (for example event_type, case_id, ts); 4-5 key columns suffice and the key cannot be changed later. Fixed fields as typed columns, variable payload in a `JSON` column (production-ready since 25.3; add type hints). Incremental materialized views are insert triggers that maintain aggregates. Batch inserts, or set `async_insert=1, wait_for_async_insert=1`.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://clickhouse.com/docs/concepts/best-practices/choosing-a-primary-key.md",
+    "https://clickhouse.com/docs/reference/data-types/newjson.md",
+    "https://clickhouse.com/docs/concepts/best-practices/json-type.md",
+    "https://clickhouse.com/docs/concepts/features/materialized-views/incremental-materialized-view.md",
+    "https://clickhouse.com/docs/concepts/best-practices/selecting-an-insert-strategy.md",
+    "https://clickhouse.com/docs/concepts/features/operations/insert/asyncinserts.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "The example key is our suggestion that follows the documented rules, not a quote. At hackathon volume any key is fast; choose it for per-case timeline reads and for the story. The real pitfall is single-row inserts from an agent loop: docs recommend batches of at least 1,000 rows or about one insert query per second, otherwise async inserts (flush after 200 ms, 1,000 ms on Cloud; rows are not queryable until flushed). Repeat-report detection for the 'offer a human' rule is a windowed count per guest, unit and category, a natural materialized view. Docs advise JSON only for truly dynamic parts; store opaque blobs as String."
+  },
+  {
+   "id": "C2b",
+   "question": "What is ClickHouse bad at, and what is the 2026 status of updates, deletes and transactions?",
+   "answer": "`ALTER TABLE ... UPDATE/DELETE` mutations rewrite whole parts asynchronously; avoid them for row-level changes. Lightweight `UPDATE` (patch parts, immediately visible) became GA in 26.10 (PR merged 2026-10-14); it needs table settings `enable_block_number_column` and `enable_block_offset_column`, targets up to ~10% of a table, and frequent tiny updates risk 'too many parts'. `ReplacingMergeTree` plus `FINAL` gives upserts. Multi-statement transactions are experimental and unsupported in Cloud.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://clickhouse.com/docs/concepts/features/operations/update/overview.md",
+    "https://clickhouse.com/docs/reference/statements/update.md",
+    "https://github.com/ClickHouse/ClickHouse/pull/125719",
+    "https://clickhouse.com/docs/reference/settings/merge-tree-settings/enable-block.md",
+    "https://clickhouse.com/docs/concepts/best-practices/avoid-mutations.md",
+    "https://clickhouse.com/docs/concepts/features/operations/update/replacing-merge-tree.md",
+    "https://clickhouse.com/docs/reference/statements/transactions.md",
+    "https://clickhouse.com/docs/concepts/features/operations/insert/transactions.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Do not model tickets as rows that are updated in a loop. Either derive current state from events (argMax, or ReplacingMergeTree with a version column read with FINAL; docs quote 21-550% FINAL overhead, irrelevant at this size) or keep mutable state in Postgres/SQLite and mirror every change into ClickHouse. ReplacingMergeTree cannot change sorting-key values and deduplicates only eventually. Money-relevant decisions that must be atomic belong in application code or an OLTP store; ClickHouse docs themselves point to Managed Postgres for that. Before 26.10 lightweight UPDATE was labelled Beta although enabled by default. Latest stable server is 26.11 per a GitHub releases search result."
+  },
+  {
+   "id": "C3a",
+   "question": "Official ClickHouse MCP server: what is it and is it usable within a day?",
+   "answer": "Open-source `mcp-clickhouse` (`uv run --with mcp-clickhouse --python 3.12 mcp-clickhouse`) exposes `run_query`, `list_databases`, `list_tables` and optional `run_chdb_select_query`; read-only by default; stdio or HTTP transport. ClickHouse Cloud also hosts a managed remote MCP server at `https://mcp.clickhouse.cloud/mcp` (enable per service; OAuth 2.0 or Cloud API key; read-only SELECT plus schema and service tools). Usable within an hour.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://github.com/ClickHouse/mcp-clickhouse",
+    "https://clickhouse.com/docs/products/cloud/features/ai-ml/remote-mcp.md",
+    "https://clickhouse.com/docs/concepts/features/connect-to-clickhouse/native-tools/mcp.md"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "Fits the back-office 'ask the data' feature: any MCP-capable agent can query the event log without us writing an analytics API. Use a dedicated read-only database user; writes need `CLICKHOUSE_ALLOW_WRITE_ACCESS=true` and destructive statements additionally `CLICKHOUSE_ALLOW_DROP=true`. HTTP transport requires an auth token. The remote server needs a Cloud service and a toggle under Connect > MCP. The docs comparison table still calls the tool `run_select_query` while the current README says `run_query`; check the installed version. The one-hour estimate is ours."
+  },
+  {
+   "id": "C3b",
+   "question": "Is Langfuse part of ClickHouse, and is it usable for agent observability within a day?",
+   "answer": "Yes. ClickHouse acquired Langfuse; clickhouse.com lists it as 'ClickHouse AI Engineering by Langfuse'. Core stays MIT-licensed and self-hostable; Langfuse Cloud continues as a standalone service. Hobby plan: free, 50k units/month, 2 users, 30 days data access, no credit card. Gemini tracing is documented for Python via `openinference-instrumentation-google-genai` and `GoogleGenAIInstrumentor().instrument()`. A Langfuse AI Gateway is in public beta. Usable within a day.",
+   "evidence": "official_blog",
+   "sources": [
+    "https://clickhouse.com/blog/clickhouse-acquires-langfuse-open-source-llm-observability",
+    "https://clickhouse.com/docs/products/cloud/features/ai-ml/langfuse.md",
+    "https://langfuse.com/pricing",
+    "https://langfuse.com/integrations/model-providers/google-gemini",
+    "https://clickhouse.com/blog/clickhouse-unifies-enterprise-ai-data-stack",
+    "https://clickhouse.com/pricing"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "Cheapest credible 'observe' angle for the ClickHouse prize: sign up for Langfuse Cloud, set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`, instrument the Gemini calls; roughly 30-60 minutes in Python. The Gemini page documents only Python; a JS/TS path for `@google/genai` was not confirmed (manual spans would be needed). Langfuse Cloud keeps traces in its own managed ClickHouse, not in our service; self-hosting needs ClickHouse, Postgres, Redis and blob storage and is too heavy for 24 hours. The acquisition post's metadata shows 2026-07-14 while a search result dates the announcement to January 2026; the fact itself is not in doubt."
+  },
+  {
+   "id": "C3c",
+   "question": "Other ClickHouse products relevant to AI agents (ClickStack, Agents, vector search, managed Postgres with CDC): usable within a day?",
+   "answer": "ClickStack: open-source logs/traces/metrics/session UI on ClickHouse with an MCP server; one Docker image `clickhouse/clickstack-all-in-one` - usable. ClickHouse Agents: no-code agent builder in Cloud, beta - usable for 'ask the data'. Vector search: exact via distance functions, HNSW `vector_similarity` index from 25.8 - usable. Managed Postgres: GA on AWS, CDC into ClickHouse via ClickPipes - usable, extra setup. ClickHouse Security: private preview - not usable.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://clickhouse.com/docs/clickstack/overview.md",
+    "https://clickhouse.com/docs/clickstack/getting-started/oss.md",
+    "https://clickhouse.com/docs/agents/index.md",
+    "https://clickhouse.com/docs/agents/quickstart.md",
+    "https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/annindexes.md",
+    "https://clickhouse.com/docs/products/managed-postgres/overview.md",
+    "https://clickhouse.com/blog/clickhouse-unifies-enterprise-ai-data-stack",
+    "https://clickhouse.com/docs/guides/use-cases/ai-ml/loom.md"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "Pick at most one. Vector search over the stored staff answers is the most natural fit and needs no extra service: an `Array(Float32)` column ordered by a distance function such as `L2Distance`; no index is needed at this size, and the HNSW index is refused on ReplacingMergeTree by default. Managed Postgres plus CDC is a strong OLTP+OLAP story but costs hours and replication is asynchronous. ClickHouse Agents is a console feature, not an API to embed in our app. ClickStack's all-in-one image needs ports 8080, 4317, 4318 and 8123. Loom (agent-memory MCP server) needs ClickHouse 26.4+ and Docker Compose. ClickHouse Observability (managed) is public beta."
+  },
+  {
+   "id": "C4",
+   "question": "What did earlier ClickHouse hackathon winners do and what do ClickHouse staff say they look for?",
+   "answer": "No winner list for a 'Best Build on ClickHouse' prize found. ClickHouse's Click-a-thon rubric: use of ClickHouse and OSS stack 25%, problem fit 20%, technical implementation 20%, innovation 20%, scalability and impact 10%, presentation 5%; advice: 'Judges can smell a slide deck', benchmark and make speed the story, show an adoption path. NYC AI Agents Hackathon winners VitalSignal and RedBot stored agent events in ClickHouse and sliced them fast.",
+   "evidence": "official_blog",
+   "sources": [
+    "https://clickhouse.com/clickathon/india2026",
+    "https://clickhouse.com/blog/click-a-thon-2026",
+    "https://clickhouse.com/blog/nyc-ai-agents-hackathon",
+    "https://triggerdev.clickhouse.com/",
+    "https://hackathons.techeurope.io/events/big-berlin-hack-350-builders-from-all-over-europe"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "This event publishes no criteria for the ClickHouse prize (Fulham FC shirts with the ClickHouse logo, $1,000 credits, EUR 500 Amazon card); its blurb says ClickHouse helps teams 'build, observe, and secure apps and AI agents'. Assume the same taste as elsewhere: ClickHouse as the primary, visibly load-bearing store, real queries on real event data, a live dashboard and one measured latency number. At the ClickHouse x Trigger.dev hackathon 'ClickHouse must be your primary database' was a disqualification rule. The Click-a-thon recommended Langfuse, ClickStack and LibreChat as stack. At the NYC event ClickHouse staff paired with teams on schema design, so ask them on site early."
+  },
+  {
+   "id": "C5a",
+   "question": "What does Aikido scan, what is in the free tier, and how long does connecting a GitHub repository take?",
+   "answer": "Connecting a repository starts six scans (SCA, SAST, secrets, licenses, IaC, malware); container images, cloud accounts and domains (DAST) are connected separately. GitHub login plus repository selection; first results after about 1 minute. Free 'Developer' plan: 2 users, 10 repos, 2 container images, 1 domain, 1 cloud account, 10 AI AutoFixes/month, 250k protected requests/month. Free workspaces are rescanned every 3 days and cannot trigger scans manually.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://help.aikido.dev/getting-started/setting-up-your-account/create-account-and-connect-your-repositories.md",
+    "https://help.aikido.dev/code-scanning/connect-your-source-code/connect-github-account-to-aikido.md",
+    "https://www.aikido.dev/pricing",
+    "https://help.aikido.dev/code-scanning/miscellaneous/scanning-frequencies.md",
+    "https://help.aikido.dev/getting-started/core-functionalities/aikido-security-checks.md",
+    "https://help.aikido.dev/dast-surface-monitoring/dast-surface-monitoring-overview.md",
+    "https://www.aikido.dev/aikido-for-students"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Connect the repository in the first hour for a baseline (free, no card, read-only GitHub App; access can be limited to one repo). The 3-day rescan on the free plan means fixes may not show as solved before Sunday 14:00: ask Aikido on site for a hackathon upgrade or credits, or use the IDE plugin and PR checks for immediate feedback (PR Security Review is listed under the paid Basic plan). Paid plans allow a manual 'Start Scan'. The pricing page lists Malware Detection under Pro although the docs count it among the six repo scans. Enrolled students get broader free access with a school e-mail address. Keep secrets in `.env` from the first commit."
+  },
+  {
+   "id": "C5b",
+   "question": "Aikido AutoFix, Zen runtime firewall, protection for LLM apps or prompt injection, and Safe Chain: what exists?",
+   "answer": "AutoFix opens PRs for dependency, SAST, IaC and container issues. Zen (`@aikidosec/firewall`, Node 16+; also Python) blocks SQL/NoSQL/command injection, path traversal and SSRF in-app, rate-limits routes and tracks LLM token usage (`@google/genai`, `openai`, `ai`); its README says prompt injection is not covered. Prompt-injection testing exists only in paid Aikido Pentest. Safe Chain: free, tokenless wrapper for npm/pnpm/yarn/bun/pip/uv; blocks malware and packages younger than 48 hours.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://help.aikido.dev/autofix-and-remediation/overview-aikido-autofix.md",
+    "https://github.com/AikidoSec/firewall-node",
+    "https://help.aikido.dev/zen-firewall/getting-started-with-zen-firewall.md",
+    "https://help.aikido.dev/zen-firewall/protect-your-app-with-zen-firewall.md",
+    "https://help.aikido.dev/zen-firewall/zen-features/tracking-ai-llm-usage-with-zen-firewall.md",
+    "https://github.com/AikidoSec/safe-chain",
+    "https://help.aikido.dev/ai-and-dev-tools/securing-ai-generated-code.md",
+    "https://www.aikido.dev/pricing"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Zen: `npm install --save-exact @aikidosec/firewall`, set `AIKIDO_TOKEN`, and `AIKIDO_BLOCK=true` (default only detects). Listed support: Express, Fastify, Hono, NestJS, Next.js 12/13/14/16 (15 is not listed), Linux and macOS; it also instruments `@clickhouse/client` 1.x, so injection protection covers our ClickHouse queries. Rate limiting is unavailable in serverless. Licence is AGPL or commercial. Safe Chain's 48-hour minimum package age can block a just-released SDK version (configurable; an Aikido help page says 24 hours). Prompt-injection defence must be our own design: closed action list, deterministic policy, untrusted-input isolation. Aikido Pentest runs on paid credits and was not checked for hackathon availability."
+  },
+  {
+   "id": "C6",
+   "question": "How were Aikido 'Most Secure Build' side challenges judged at earlier hackathons?",
+   "answer": "Not published. This event's page says only: 'Use Aikido to identify and fix security vulnerabilities in your hackathon project' (prize EUR 1,000). Precedent: an earlier Big Berlin Hack submission form listed 'Aikido (Side Challenge)' with an optional upload 'Screenshot of your Aikido Dashboard'. Aikido staff were judges at the organiser's Barcelona event (29 Aug 2026). No scoring formula (score, open-issue count, required features) was found.",
+   "evidence": "could_not_confirm",
+   "sources": [
+    "https://hackathons.techeurope.io/events/big-berlin-hack-350-builders-from-all-over-europe",
+    "https://forms.techeurope.io/submission/big-berlin-hack",
+    "https://hackathons.techeurope.io/events/tech-europe-x-cala-hackathon-the-summer-lock-in",
+    "https://hackthekitty.com/rules"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "Working assumption: evidence is the Aikido dashboard. Connect early, fix or justifiably ignore every finding, keep before and after screenshots, and name Zen and Safe Chain in README and video. A past participant reported winning this side track among more than 50 submissions (LinkedIn search snippet, page not readable). At an unrelated Aikido-sponsored hackathon (Hack the Kitty) security counted 15% with bonus points for an attached Aikido scan report. Ask the Aikido staff on site what they score and whether a dashboard screenshot is again part of the submission form."
+  },
+  {
+   "id": "C7a",
+   "question": "Tavily API capabilities, pricing and free credits today?",
+   "answer": "REST at `https://api.tavily.com`: `POST /search` (basic/fast/ultra-fast 1 credit, advanced 2; `country`, `include_domains`, `time_range`, `topic`), `/extract` (up to 20 URLs, 1 credit per 5), `/crawl`, `/map`, `/research` (mini 4-110, pro 15-250 credits). Free: 1,000 credits/month, no card, 100 requests/minute. Search and extract also work without a key via header `X-Tavily-Access-Mode: keyless`. SDKs: Python `TavilyClient`, JS `@tavily/core`. Tavily belongs to Nebius.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://docs.tavily.com/llms.txt",
+    "https://docs.tavily.com/documentation/api-credits.md",
+    "https://docs.tavily.com/documentation/rate-limits.md",
+    "https://docs.tavily.com/documentation/api-reference/endpoint/search.md",
+    "https://docs.tavily.com/documentation/api-reference/endpoint/extract.md",
+    "https://docs.tavily.com/documentation/api-reference/endpoint/research.md",
+    "https://docs.tavily.com/documentation/keyless.md",
+    "https://docs.tavily.com/agents.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "A free key takes about 2 minutes at app.tavily.com; 1,000 credits are roughly 500 advanced searches, and paid usage is $0.008 per credit. Keep `/research` out of the live path: 20 requests/minute and up to 250 credits per call. `/extract` takes a `query` and returns only the relevant chunks (up to 5 per source); `/research` accepts an `output_schema` for structured results. On free plans, forcing live fetches with `max_age_hours` can return HTTP 434 under load. There is also a remote MCP server at `https://mcp.tavily.com/mcp/`. The side challenge 'Best use of Tavily' lists no prize or criteria."
+  },
+  {
+   "id": "C7b",
+   "question": "Which of the three candidate Tavily uses is most convincing: external tradespeople, appliance manual or error-code lookup, or area-wide outage check?",
+   "answer": "Most convincing: (ii) appliance manual and error-code lookup. Live keyless tests today: an error-code query returned the manufacturer's official help page plus German explainers in under 1 second, and `/extract` returned text from a PDF URL. (i) works technically (local firms with phone numbers) but returns unvetted, SEO-driven emergency services. (iii) is weak: outage queries returned only Instagram posts or irrelevant hits.",
+   "evidence": "secondary",
+   "sources": [
+    "https://docs.tavily.com/documentation/keyless.md",
+    "https://docs.tavily.com/documentation/api-reference/endpoint/search.md",
+    "https://docs.tavily.com/documentation/api-reference/endpoint/extract.md",
+    "https://docs.haystack.deepset.ai/docs/tavilyfetcher"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Evidence is six free keyless calls with generic queries made on 2026-11-28 plus our judgement, not vendor documentation. Design for (ii): search the exact model plus code (optionally `include_domains` for the manufacturer), `/extract` with `query`, let Gemini turn the cited text into guest-safe steps or a craftsman brief, cache per model and code in ClickHouse. Limit guest instructions to user-level steps such as reset or pressure check, never gas or electrical work. It depends on appliance models being in the unit data. Tavily's own docs do not mention PDFs (Haystack's docs do; one test PDF worked). For (i) present a shortlist for staff approval, never auto-dispatch. For (iii) a demo would need a real outage at demo time."
+  },
+  {
+   "id": "C8a",
+   "question": "Which event is this, and what do the published schedule, Arbio track and prizes say?",
+   "answer": "BIG BERLIN HACK, 28-29 Nov 2026, organiser {Tech: Europe} with Google DeepMind, CODE and The Delta Campus; the event page is public. Deadline Sun 29 Nov 14:00 ('Competition Opt-In Deadline'), live demos 15:30, awards 16:30. Arbio track 'From Guest Problem to Fixed': prize PlayStation 5 (max. 4) or cash equivalent; judged on technical complexity, user experience, creativity, and 'would we use it on Monday'. Prize pool EUR 10,000.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://hackathons.techeurope.io/events/big-berlin-hack-350-builders-from-all-over-europe",
+    "https://luma.com/bbh",
+    "https://thedelta.io/events/big-berlin-hack-350-builders-from-all-over-europe",
+    "https://hackathons.techeurope.io/",
+    "https://hackathons.techeurope.io/events/nebius-build-week-hackathon-in-partnership-with-nvidia"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Side challenges are separate optional prizes: Vonage 'Lock It Down with 2FA' (Divoom speaker plus $100 credits; a working 2FA flow via Vonage APIs that verifies identity beyond a password), ClickHouse 'Best Build' (shirts, $1,000 credits, EUR 500 Amazon), Aikido 'Most Secure Build' (EUR 1,000), 'Best use of Gemini' ($3,000/$1,000/$500 Google Cloud credits per member; Gemini in the live core path), Gradium (1,000,000 credits plus startup programme), Tavily (no prize listed). Arbio offers three layers (pick one to three), says look and feel 'counts as much as what it does', and provides mock units, reservations and example cases but not the handling rules. The Nebius Build Week hackathon was a separate event on 18 Oct 2026."
+  },
+  {
+   "id": "C8b",
+   "question": "Minimum number of partner technologies and submission requirements (video, repository): published, or only precedent?",
+   "answer": "The public page states no minimum number of partner technologies, video length or repository rule. Precedent: the organiser's partner page says tools count toward 'the minimum three partner technologies teams must use'; its Zurich event (10 Oct 2026) required at least 2, a 2-minute video, a public GitHub repo, teams up to 5; an earlier Big Berlin Hack form: video 'MAX 2 MINUTES', repo 'Must be public'.",
+   "evidence": "secondary",
+   "sources": [
+    "https://hackathons.techeurope.io/events/big-berlin-hack-350-builders-from-all-over-europe",
+    "https://partner.techeurope.io/distribution/",
+    "https://github.com/yyyuanfish/pawse/issues/9",
+    "https://forms.techeurope.io/submission/big-berlin-hack",
+    "https://github.com/ibxibx/berlin-hackathon-prep",
+    "https://gzvqcrohgpzewcnfecrk.supabase.co/storage/v1/object/public/techeurope-assets/track-media/ad07e4f51869.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "PRECEDENT, not this event's rule: the real rule sits behind the participant login (dashboard or Resources) or with the organisers. Nothing found requires all six; plan three load-bearing technologies (for example Gemini, Gradium, ClickHouse) and treat the others as cheap extras tied to their side challenges. Prepare a demo video of at most 2 minutes, a public GitHub repo whose README names each partner technology, no committed secrets, and a short pitch for the 15:30 demos. The Zurich checklist (a participant's GitHub issue) also required a project created at the hackathon, boilerplates allowed. The Reonic track brief for this event says of partner tech: 'You don't have to use any of them'."
+  }
+ ],
+ "recommendation": "Make ClickHouse the system of record for the event log: one MergeTree `events` table (typed columns plus a JSON payload), current ticket state derived with ReplacingMergeTree or argMax, and three materialized views for punctuality, uncovered slots and repeat reports; the repeat-report count also drives the 'offer a human' escalation. Show SQL-backed live dashboards; add Langfuse traces or the ClickHouse MCP server only if time remains. Use Tavily for appliance error-code and manual lookup (search, extract, cited steps), cached in ClickHouse. For Aikido, connect the repository in the first hour, screenshot the baseline, install Safe Chain, fix findings and add Zen in blocking mode; do not rely on it against prompt injection. Plan three load-bearing partner technologies, a 2-minute video and a public repository by Sunday 14:00. Fallbacks: local ClickHouse binary or Docker instead of Cloud, Tavily keyless mode, and dropping Zen if the framework is unsupported.",
+ "open_questions": [
+  "What does the participant dashboard or Resources section state as the minimum number of partner technologies, the demo video length, the repository rule and the team size for this edition, and what exactly must be done by the 'Competition Opt-In Deadline' on Sunday 14:00?",
+  "Do side challenges need a separate opt-in or field in the submission form, and can one project enter the Arbio track plus several side challenges at once?",
+  "Aikido: how is 'Most Secure Build' scored (dashboard screenshot, zero open issues, use of Zen or Safe Chain), and do hackathon participants get an upgrade or credits that allow manual 'Start Scan' and more than 10 AI AutoFixes?",
+  "ClickHouse: what do the on-site ClickHouse staff judge 'Best Build on ClickHouse' on, do they expect ClickHouse Cloud rather than a local binary or chDB, do Langfuse, ClickStack or MCP count in our favour, and are extra credits handed out beyond the $300 trial?",
+  "Tavily: what are the prize and criteria for 'Best use of Tavily' (the page lists none), and is there a participant credit code?",
+  "Arbio mock data: does it contain appliance make and model per unit (needed for manual and error-code lookup) and a roster of in-house craftsmen with availability, or do we have to invent both?",
+  "Arbio mentors: would the company actually let an agent contact external tradespeople found on the web, or only produce a shortlist for staff approval?",
+  "Are live demos at 15:30 for finalists only, and how are finalists chosen per track (the Wildcard track is described as 'Qualification for the Final')?"
+ ]
+}

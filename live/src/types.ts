@@ -1,0 +1,185 @@
+/**
+ * Local types of the live engine. The wire types come from the shared contract src/core/contracts/live.ts.
+ */
+import type { LiveFactValue, LiveSessionBrief, LiveSessionState, LiveEndReason } from '../../src/core/contracts/live.ts'
+
+export type * from '../../src/core/contracts/live.ts'
+
+// ---------------------------------------------------------------------------------------------
+// Logging (never pass frames, audio, keys or guest personal data)
+// ---------------------------------------------------------------------------------------------
+
+export interface Logger {
+  debug(msg: string, meta?: Record<string, unknown>): void
+  info(msg: string, meta?: Record<string, unknown>): void
+  warn(msg: string, meta?: Record<string, unknown>): void
+  error(msg: string, meta?: Record<string, unknown>): void
+}
+
+export const silentLogger: Logger = { debug() {}, info() {}, warn() {}, error() {} }
+
+export function consoleLogger(prefix = 'live'): Logger {
+  const out = (level: string) => (msg: string, meta?: Record<string, unknown>) => {
+    const line = `${new Date().toISOString()} ${level} [${prefix}] ${msg}`
+    if (meta && Object.keys(meta).length) console.log(line, JSON.stringify(meta))
+    else console.log(line)
+  }
+  return { debug: process.env.LIVE_DEBUG ? out('debug') : () => {}, info: out('info'), warn: out('warn'), error: out('error') }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Brain: sees the latest frame and the transcript, decides tool calls
+// ---------------------------------------------------------------------------------------------
+
+export type BrainEvent =
+  | { kind: 'start' }
+  | { kind: 'utterance'; text: string }
+  | { kind: 'camera'; on: boolean }
+  | { kind: 'choice'; id: string; label: string }
+  /** Periodic look at the picture while the camera is on and the assistant is waiting for something visible. */
+  | { kind: 'observe' }
+  | { kind: 'captured'; what: 'still' | 'clip'; label: string; evidenceId?: string; ok: boolean; reason?: string }
+  | { kind: 'time_low'; secondsLeft: number }
+
+export interface BrainFrame {
+  jpegBase64: string
+  ts: number
+  width: number
+  height: number
+  /** Milliseconds since the frame arrived. */
+  ageMs: number
+}
+
+export interface HistoryLine {
+  role: 'guest' | 'assistant' | 'event'
+  text: string
+}
+
+/** Read-only snapshot handed to the brain with every event. Contains no personal data. */
+export interface BrainContext {
+  brief: LiveSessionBrief
+  state: LiveSessionState
+  facts: { key: string; value: LiveFactValue; confidence: number }[]
+  instructedSteps: string[]
+  stepResults: { stepId: string; worked: boolean | null; observation: string }[]
+  capturedEvidence: string[]
+  stillsTaken: number
+  clipActive: boolean
+  choices: { prompt: string; choices: { id: string; label: string }[] } | null
+  history: HistoryLine[]
+  frame: BrainFrame | null
+  elapsedSeconds: number
+  secondsLeft: number
+  recordingConsent: boolean
+}
+
+export interface Brain {
+  readonly name: string
+  /**
+   * Returns raw, untrusted tool calls. The session validates every one of them.
+   * `emit` delivers calls that become ready later (for example a highlight box that needs a second model
+   * call on the frozen frame); they are validated the same way and ignored once the session has ended.
+   */
+  decide(event: BrainEvent, ctx: BrainContext, signal: AbortSignal, emit: (calls: unknown[]) => void): Promise<unknown[]>
+  close?(): void
+}
+
+export type BrainFactory = (brief: LiveSessionBrief) => Brain
+
+// ---------------------------------------------------------------------------------------------
+// Voice in (speech to text with turn detection) and voice out (text to speech)
+// ---------------------------------------------------------------------------------------------
+
+export interface VoiceInHandlers {
+  /** Guest started talking (used for barge-in). */
+  onSpeechStart(): void
+  onPartial(text: string): void
+  /** End of the guest's turn with the full text. */
+  onFinal(text: string): void
+  onError(err: Error): void
+}
+
+export interface VoiceInSession {
+  /** 16 kHz, 16-bit little-endian mono PCM. */
+  push(pcm: Uint8Array): void
+  /** The guest's turn is over (push-to-talk released): finalise what was heard. */
+  endTurn(): void
+  close(): void
+}
+
+export interface VoiceIn {
+  readonly name: string
+  /** category is only used by the mock to pick scripted lines. */
+  open(opts: { language: string; category?: string | null }, handlers: VoiceInHandlers): VoiceInSession
+}
+
+export interface VoiceOutStream {
+  /** Resolves when all audio was delivered or the stream was cancelled. Rejects on provider errors. */
+  readonly done: Promise<void>
+  cancel(): void
+}
+
+export interface VoiceOut {
+  readonly name: string
+  /** Default sample rate of the PCM16 mono audio this voice produces. */
+  readonly sampleRate: number
+  /** Other rates the voice can produce directly (a media room wants 16 kHz). */
+  readonly supportedRates?: readonly number[]
+  speak(text: string, opts: { language: string; sampleRate?: number }, onAudio: (pcm: Uint8Array) => void): VoiceOutStream
+  close?(): void
+}
+
+// ---------------------------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------------------------
+
+export interface LiveLimits {
+  /** Largest JPEG preview frame (decoded bytes). */
+  maxFrameBytes: number
+  maxStillBytes: number
+  maxClipBytes: number
+  maxTextChars: number
+  framesPerSecond: number
+  messagesPerSecond: number
+  audioBytesPerSecond: number
+  /** Close the socket after this many rate-limit violations. */
+  maxViolations: number
+}
+
+export interface LiveConfig {
+  brain: 'mock' | 'gemini'
+  voice: 'mock' | 'gradium'
+  gemini?: { apiKey: string; model: string; boxModel: string; thinkingLevel: string; baseUrl: string; timeoutMs: number }
+  gradium?: {
+    apiKey: string
+    voiceId: string
+    ttsModel: string
+    sttUrl: string
+    ttsUrl: string
+    /** Index into the STT "step" vad array (horizons 0.5, 1, 2, 3 s) used for end of turn. */
+    turnHorizonIndex: number
+    turnThreshold: number
+  }
+  /** Lifetime of a fresh session token before the first attach. */
+  tokenTtlSeconds: number
+  /** How long a session survives a dropped connection. */
+  resumeGraceSeconds: number
+  helloTimeoutMs: number
+  brainTimeoutMs: number
+  /** Look at the picture this often while waiting for something visible. */
+  observeEveryMs: number
+  /** How long after a visual request the brain keeps looking. */
+  watchWindowMs: number
+  captureTimeoutMs: number
+  /** Media room only: how long to wait for the room's audio bridge (the guest has to join and publish). */
+  roomConnectTimeoutMs: number
+  tickMs: number
+  /** Mock voice: speaking time per character (0 = instant, for tests). */
+  mockMsPerChar: number
+  limits: LiveLimits
+}
+
+export interface SessionEndInfo {
+  sessionId: string
+  reason: LiveEndReason
+}

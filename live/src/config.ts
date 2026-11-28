@@ -1,0 +1,81 @@
+import type { LiveConfig } from './types.ts'
+
+/** Defaults for the live engine. Keys come only from the environment and are never logged. */
+export function defaultConfig(overrides: Partial<LiveConfig> = {}): LiveConfig {
+  const base: LiveConfig = {
+    brain: 'mock',
+    voice: 'mock',
+    tokenTtlSeconds: 15 * 60,
+    resumeGraceSeconds: 60,
+    helloTimeoutMs: 10_000,
+    brainTimeoutMs: 15_000,
+    observeEveryMs: 2_000,
+    watchWindowMs: 25_000,
+    captureTimeoutMs: 12_000,
+    roomConnectTimeoutMs: 45_000,
+    tickMs: 1_000,
+    mockMsPerChar: 55,
+    limits: {
+      maxFrameBytes: 400_000,
+      maxStillBytes: 6_000_000,
+      maxClipBytes: 12_000_000,
+      maxTextChars: 500,
+      framesPerSecond: 4,
+      messagesPerSecond: 40,
+      audioBytesPerSecond: 48_000,
+      maxViolations: 50,
+    },
+  }
+  return { ...base, ...overrides, limits: { ...base.limits, ...(overrides.limits ?? {}) } }
+}
+
+function pick(env: NodeJS.ProcessEnv, name: string): string {
+  return (env[name] ?? '').trim()
+}
+
+/** Reads the configuration from environment variables (see .env.example). */
+export function configFromEnv(env: NodeJS.ProcessEnv = process.env, overrides: Partial<LiveConfig> = {}): LiveConfig {
+  const geminiKey = pick(env, 'GEMINI_API_KEY')
+  const gradiumKey = pick(env, 'GRADIUM_API_KEY')
+  const wantBrain = pick(env, 'LIVE_BRAIN') || 'auto'
+  const wantVoice = pick(env, 'LIVE_VOICE') || 'auto'
+
+  const brain: LiveConfig['brain'] =
+    wantBrain === 'gemini' || (wantBrain === 'auto' && geminiKey) ? 'gemini' : 'mock'
+  const voice: LiveConfig['voice'] =
+    wantVoice === 'gradium' || (wantVoice === 'auto' && gradiumKey) ? 'gradium' : 'mock'
+
+  if (brain === 'gemini' && !geminiKey) throw new Error('LIVE_BRAIN=gemini needs GEMINI_API_KEY')
+  if (voice === 'gradium' && !gradiumKey) throw new Error('LIVE_VOICE=gradium needs GRADIUM_API_KEY')
+
+  return defaultConfig({
+    brain,
+    voice,
+    gemini: geminiKey
+      ? {
+          apiKey: geminiKey,
+          // Team default (research 2026-11-28): gemini-4-hydrogen, GA, multimodal, function calling.
+          // Gemini 4 rejects thinking level MINIMAL and ignores temperature; LOW keeps it interactive.
+          // Faster and cheaper alternative: GEMINI_MODEL_LIVE_BRAIN=gemini-3.5-flash-lite (MINIMAL thinking).
+          model: pick(env, 'GEMINI_MODEL_LIVE_BRAIN') || 'gemini-4-hydrogen',
+          // Bounding boxes (box_2d, 0..1000) are documented on gemini-4-hydrogen.
+          boxModel: pick(env, 'GEMINI_MODEL_BOXES') || 'gemini-4-hydrogen',
+          thinkingLevel: pick(env, 'GEMINI_THINKING_LEVEL') || (/^gemini-4/.test(pick(env, 'GEMINI_MODEL_LIVE_BRAIN') || 'gemini-4') ? 'LOW' : ''),
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          timeoutMs: 12_000,
+        }
+      : undefined,
+    gradium: gradiumKey
+      ? {
+          apiKey: gradiumKey,
+          voiceId: pick(env, 'GRADIUM_VOICE_ID'),
+          ttsModel: pick(env, 'GRADIUM_TTS_MODEL') || 'default',
+          sttUrl: 'wss://api.gradium.ai/api/speech/asr',
+          ttsUrl: 'wss://api.gradium.ai/api/speech/tts',
+          turnHorizonIndex: 1,
+          turnThreshold: 0.7,
+        }
+      : undefined,
+    ...overrides,
+  })
+}

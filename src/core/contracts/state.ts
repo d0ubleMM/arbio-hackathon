@@ -24,10 +24,12 @@ import type {
   ContractorOutcome,
   CraftsmanBrief,
   GuestTone,
+  KnowledgeAuthor,
   LiveEndReasonCode,
   OutboundRequested,
   PlanAsk,
   PlanStep,
+  QuestionSubject,
   RuleEffect,
   TicketClosed,
   WorkReportDetails,
@@ -265,6 +267,7 @@ export interface QuestionState {
   caseIds: CaseId[]
   ticketId?: TicketId
   kind: QuestionKind
+  subject: QuestionSubject
   text: string
   why: string
   proposal?: { answer: string; basis: string }
@@ -294,9 +297,11 @@ export interface KnowledgeEntry {
   key: string
   value: FactValue
   scope: KnowledgeScope
-  authorStaffId: StaffId
+  author: KnowledgeAuthor
+  trust: 'confirmed' | 'reported'
   at: IsoTime
   sourceQuestionId?: QuestionId
+  sourceTicketId?: TicketId
   supersedes?: KnowledgeId
   note?: string
   retired: boolean

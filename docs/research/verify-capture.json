@@ -1,0 +1,207 @@
+{
+ "verdicts": [
+  {
+   "id": "M1a",
+   "verdict": "confirmed",
+   "reason": "Every element matches a primary source. MDN: getUserMedia needs a secure context, navigator.mediaDevices is undefined otherwise, no gesture requirement is documented, and iframes need allow='camera; microphone'. WebKit blog (2020): MediaRecorder is on by default from iOS 14.3 and records MP4 with H.264 and AAC. WebKit Safari 18.4 post: WebM with Opus and VP8 or VP9 added. Chrome Platform Status: MP4 muxing enabled by default in 126 on desktop, Android and WebView. Chromium source: H.264 needs an available encoder and AAC needs the platform audio encoder, which is on by default on Android. One addition: per Chromium source, a bare 'video/mp4' without codecs falls back to Opus audio and a device-dependent video codec (VP9 if no hardware profile matches). Pass 'video/mp4;codecs=avc1,mp4a.40.2' to the constructor as well as to isTypeSupported. Nothing here was tested on a phone.",
+   "sources": [
+    "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/mediadevices/getusermedia/index.md",
+    "https://raw.githubusercontent.com/mdn/browser-compat-data/main/api/MediaRecorder.json",
+    "https://webkit.org/blog/11353/mediarecorder-api/",
+    "https://webkit.org/blog/16574/webkit-features-in-safari-18-4/",
+    "https://chromestatus.com/api/v0/features/5163469011943424",
+    "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/modules/mediarecorder/media_recorder_handler.cc",
+    "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/modules/mediarecorder/video_track_recorder.cc",
+    "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/modules/mediarecorder/audio_track_recorder.cc",
+    "https://raw.githubusercontent.com/chromium/chromium/main/media/base/media_switches.cc"
+   ]
+  },
+  {
+   "id": "M1b",
+   "verdict": "confirmed",
+   "reason": "Bug 315091 read in full: status NEW, last modified 2026-09-30. Reports cover iPhone 26.5, iPad 26.4.2 and 26.5, iOS 26.6.1 and iOS 27.0. Video stops at 13 to 16 s while audio continues. Two reporters confirm start(1000) gives continuous video, including a 300 s take of 362 MB (about 9.7 Mbps, which matches the 10 Mbps default in WebKit source). Apple's 27.2 notes (released 2026-10-26) list no MediaRecorder fix; the 27.3 beta notes (2026-11-16) list three. Bug 290223 confirms rotated WebM on 18.4 and that the fix missed 18.5. Two nuances. An Apple engineer did triage 315091 ('looks similar to bug 299164 ... the fix may not have been comprehensive enough'), but no cause or fix is confirmed. The reason given for preferring MP4 is outdated: 290223 is resolved (WebKit now rotates frames before encoding), WebM does not freeze, and one reporter ships WebM on iOS 27. MP4 with start(1000) is still a sound choice. Nobody in the bug tested iOS 27.2, so assume the freeze is still there.",
+   "sources": [
+    "https://bugs.webkit.org/show_bug.cgi?id=315091",
+    "https://bugs.webkit.org/show_bug.cgi?id=299164",
+    "https://bugs.webkit.org/show_bug.cgi?id=290223",
+    "https://developer.apple.com/documentation/safari-release-notes/safari-27_3-release-notes.md",
+    "https://developer.apple.com/documentation/safari-release-notes/safari-27_2-release-notes.md",
+    "https://developer.apple.com/documentation/safari-release-notes/safari-27-release-notes.md",
+    "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebCore/platform/mediarecorder/MediaRecorderPrivate.cpp"
+   ]
+  },
+  {
+   "id": "M1c",
+   "verdict": "confirmed",
+   "reason": "WebKit blog: getUserMedia is exposed in WKWebView from iOS 14.3 if the embedding app can capture natively. Android reference: if onPermissionRequest is not overridden, the permission is denied. Infobip (undated, live today) and Wati (updated 2025-11-18) both say only CTA-button links open in WhatsApp's webview and body links open in the default browser; Infobip includes CTA buttons of free-form interactive messages. Meta's own CTA-URL page still says 'default web browser'. WABetaInfo (2026-10-19): an opt-in in-app browser for all links on iOS is in development. Limits: the routing rests on provider pages, not Meta. The Wati page is a year old and said Meta planned to extend the webview to body links. Both providers state an eligibility threshold of 1,000 or more daily business-initiated conversations per number, so a hackathon number may never trigger the webview (my inference). Instagram and booking-app webviews stay unconfirmed; I found only anecdotal reports.",
+   "sources": [
+    "https://webkit.org/blog/11353/mediarecorder-api/",
+    "https://developer.android.com/reference/android/webkit/WebChromeClient",
+    "https://www.infobip.com/docs/whatsapp/manage-integration/additional-functionalities",
+    "https://support.wati.io/en/articles/12867737-meta-introduces-in-app-browser-iab-experience-for-whatsapp",
+    "https://wabetainfo.com/whatsapp-is-testing-an-in-app-browser-for-chats-on-ios/",
+    "https://developers.facebook.com/docs/whatsapp/cloud-api/messages/interactive-cta-url-messages"
+   ]
+  },
+  {
+   "id": "M2a",
+   "verdict": "confirmed",
+   "reason": "MDN compatibility data: ImageCapture in Chrome 59 and Safari 18.4, grabFrame in Safari 26, Firefox only behind a preference. The MDN still-photo guide uses exactly the canplay, videoWidth and drawImage pattern. The WebKit 18.4 post confirms Image Capture, and the Safari 27 notes list the takePhoto queuing fix. Not device-tested.",
+   "sources": [
+    "https://raw.githubusercontent.com/mdn/browser-compat-data/main/api/ImageCapture.json",
+    "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/media_capture_and_streams_api/taking_still_photos/index.md",
+    "https://webkit.org/blog/16574/webkit-features-in-safari-18-4/",
+    "https://developer.apple.com/documentation/safari-release-notes/safari-27-release-notes.md"
+   ]
+  },
+  {
+   "id": "M3a",
+   "verdict": "confirmed",
+   "reason": "WebKit's WKFileUploadPanel.mm: when a capture value is set and a camera exists, it shows the camera and returns before the picker menu. Chromium's SelectFileDialog.java: capture plus a single accepted media type launches the camera or camcorder intent directly, and a denied permission ends the request. Device tests by Addpipe (2025-07-15, Chrome 134 and 135 on Android 14 and 15) report 'no option for the user to select an existing file'. W3C: the user agent SHOULD invoke the capture control, and the facing mode is a hint. MDN data: no desktop browser supports the attribute. The Android 11 camera-intent rule and the WebView default ('WebView will cancel all file requests') also match. That in-page capture gives better freshness assurance is the note's reasoning, not a sourced fact; I agree with it.",
+   "sources": [
+    "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebKit/UIProcess/ios/forms/WKFileUploadPanel.mm",
+    "https://chromium.googlesource.com/chromium/src/+/refs/heads/main/ui/android/java/src/org/chromium/ui/base/SelectFileDialog.java",
+    "https://www.w3.org/TR/html-media-capture/",
+    "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/html/reference/attributes/capture/index.md",
+    "https://raw.githubusercontent.com/mdn/browser-compat-data/main/html/elements/input.json",
+    "https://developer.android.com/about/versions/11/behavior-changes-11",
+    "https://developer.android.com/reference/android/webkit/WebChromeClient",
+    "https://blog.addpipe.com/html-file-input-accept-video-camera-option-is-missing-android-14-15/"
+   ]
+  },
+  {
+   "id": "M4a",
+   "verdict": "confirmed",
+   "reason": "The sourced parts check out. webrtc.org documents --use-file-for-fake-video-capture. IOActive (2026-04-02) says to 'assume that the capture device itself may be untrusted' and lists timestamping, challenge-response and mobile-only. The arXiv paper treats virtual-camera injection as an established attack. The rest is reasoning, as the note says, and I find it sound. One caveat for the pitch: IOActive's mobile-only advice relies on native-app features (trusted execution environment, sensor telemetry) that a browser page does not get, so a user-agent gate adds almost nothing. No mitigation was measured.",
+   "sources": [
+    "https://webrtc.org/getting-started/testing",
+    "https://www.ioactive.com/virtual-assistant-defeating-liveness-detection-with-the-help-of-virtual-devices/",
+    "https://arxiv.org/abs/2512.10653v1",
+    "https://ai.google.dev/gemini-api/docs/image-understanding.md.txt"
+   ]
+  },
+  {
+   "id": "M5a",
+   "verdict": "partly_correct",
+   "reason": "I ran every command with ffmpeg 8.1.1 on a synthetic 30 s 720p clip. Audio extraction, fps=1/5 (6 frames), keyframe extraction, the normalize command and automatic rotation (a clip with 90 degree metadata gave 720x1280 frames) all work, and the ffmpeg docs contain the quoted wording. Two corrections. The scene-change command wrote no file and exited with code 234 on a clip without hard cuts, which is what a single-take phone clip usually is; it worked on a clip with cuts. And Gradium's docs state that json_config with language is required and requests without it are rejected, so 'takes the WAV as is' is incomplete.",
+   "corrected_statement": "Use fps=1/5 as the frame extractor. Treat select='gt(scene,0.3)' as optional: on a clip without scene changes it selects no frame, writes no file and returns a non-zero exit code. Gradium STT: POST https://api.gradium.ai/api/speech/asr with x-api-key, Content-Type audio/wav and the query parameter json_config={\"language\":\"de\"} (or \"any\"); documented languages are en, fr, de, es and pt. The other commands are correct as written.",
+   "sources": [
+    "https://ffmpeg.org/ffmpeg.html",
+    "https://ffmpeg.org/ffmpeg-filters.html",
+    "https://docs.gradium.ai/guides/speech-to-text-rest.md",
+    "https://docs.gradium.ai/guides/transcription-settings.md",
+    "https://ai.google.dev/gemini-api/docs/video-understanding.md.txt"
+   ]
+  },
+  {
+   "id": "M5b",
+   "verdict": "confirmed",
+   "reason": "Chromium source (2.5 Mbps video, 128 kbps audio) and WebKit source (10 Mbps, 192 kbps) match, and MDN states the same two video defaults. My synthetic 30 s clip at the Chrome targets was 9.89 MB; bug 315091 reports 362 MB for 300 s on an iPhone, about 36 MB per 30 s. The Cloudflare, Supabase, W3C and Gemini statements are quoted correctly. Caveats: both vendors recommend resumable upload when the connection is unreliable, so 'not required' is a judgment. Server-side concatenation only works if every chunk arrives and is joined in order, so keep chunks on the client until acknowledged; this was not tested on an iPhone. MDN warns that timeslice intervals are not exact, so do not measure duration by counting chunks.",
+   "sources": [
+    "https://raw.githubusercontent.com/chromium/chromium/main/third_party/blink/renderer/modules/mediarecorder/media_recorder.cc",
+    "https://raw.githubusercontent.com/WebKit/WebKit/main/Source/WebCore/platform/mediarecorder/MediaRecorderPrivate.cpp",
+    "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/mediarecorder/mediarecorder/index.md",
+    "https://developers.cloudflare.com/stream/uploading-videos/direct-creator-uploads/index.md",
+    "https://supabase.com/docs/guides/storage/uploads/resumable-uploads.md",
+    "https://www.w3.org/TR/mediastream-recording/",
+    "https://ai.google.dev/gemini-api/docs/video-understanding.md.txt",
+    "https://bugs.webkit.org/show_bug.cgi?id=315091",
+    "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/mediarecorder/dataavailable_event/index.md"
+   ]
+  },
+  {
+   "id": "M6a",
+   "verdict": "confirmed",
+   "reason": "All parts match: compatibility data (AudioWorklet in Chrome 66, Safari 14.1, Firefox 76), MDN (128-frame blocks), the Gemini Live docs (audio/pcm;rate=16000, server-side resampling, ephemeral tokens) and the Gradium docs (endpoint, pcm = 24 kHz, pcm_16000 and pcm_48000, token exchange, 3 STT and 2 TTS sessions and 1,500 characters per TTS session on Free). Safari lacking noiseSuppression is also in the MDN data. Additions: Gradium rejects STT requests without json_config.language (en, fr, de, es, pt or 'any'). Gemini's best-practices page recommends 20 to 40 ms chunks (up to 100 ms) and resampling to 16 kHz on the client. Gradium's recipe uses the deprecated ScriptProcessorNode and itself recommends AudioWorklet. End-to-end not tested.",
+   "sources": [
+    "https://docs.gradium.ai/guides/recipes/browser-microphone-stt.md",
+    "https://docs.gradium.ai/guides/speech-to-text.md",
+    "https://docs.gradium.ai/guides/browser-websockets.md",
+    "https://docs.gradium.ai/guides/limits.md",
+    "https://docs.gradium.ai/guides/transcription-settings.md",
+    "https://ai.google.dev/gemini-api/docs/live-api.md.txt",
+    "https://ai.google.dev/gemini-api/docs/live-api/capabilities.md.txt",
+    "https://ai.google.dev/gemini-api/docs/live-api/best-practices.md.txt",
+    "https://ai.google.dev/gemini-api/docs/live-api/ephemeral-tokens.md.txt",
+    "https://raw.githubusercontent.com/mdn/browser-compat-data/main/api/AudioWorklet.json",
+    "https://raw.githubusercontent.com/mdn/browser-compat-data/main/api/MediaStreamTrack.json",
+    "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/audioworkletprocessor/process/index.md"
+   ]
+  },
+  {
+   "id": "M6b",
+   "verdict": "confirmed",
+   "reason": "Gradium limits page: pcm is 48 kHz in 3840-sample (80 ms) chunks, with pcm_24000 and pcm_16000 variants. Gemini Live: 24 kHz output and serverContent.interrupted, with the instruction to stop playback and clear the queue. Chrome autoplay post and the Safari note in MDN data: contexts stay suspended until resume() in a user action. Gradium STT: step messages every 80 ms. Latency is unmeasured. See the missed item on echo cancellation scope before relying on open-mic.",
+   "sources": [
+    "https://docs.gradium.ai/guides/limits.md",
+    "https://docs.gradium.ai/guides/browser-websockets.md",
+    "https://docs.gradium.ai/guides/speech-to-text.md",
+    "https://ai.google.dev/gemini-api/docs/live-api/capabilities.md.txt",
+    "https://ai.google.dev/gemini-api/docs/live-api.md.txt",
+    "https://developer.chrome.com/blog/autoplay",
+    "https://raw.githubusercontent.com/mdn/browser-compat-data/main/api/AudioContext.json"
+   ]
+  },
+  {
+   "id": "M6c",
+   "verdict": "confirmed",
+   "reason": "Bug 326286 read in full: NEW, last modified 2026-11-23. Crackle with echoCancellation true on iOS 27.0 and 27.0.1, clean but routed to the earpiece with false. Reproduced by several reporters in Safari, a home-screen app and Brave. The original reporter's retest on 27.2 was clean. Apple's 27.2 notes (released 2026-10-26) do not mention it. Bug 311451 is NEW and matches. Bug 237322: an Apple engineer says to set navigator.audioSession.type = 'playback' (iOS 17 and later), because the default type is muted by the silent switch. Unknown: iOS 26.3 to 26.6 and 27.1 were not tested in the bug; its title gives the regression window as 26.2 to 27.",
+   "sources": [
+    "https://bugs.webkit.org/show_bug.cgi?id=326286",
+    "https://bugs.webkit.org/show_bug.cgi?id=311451",
+    "https://bugs.webkit.org/show_bug.cgi?id=237322",
+    "https://developer.apple.com/documentation/safari-release-notes/safari-27_2-release-notes.md",
+    "https://developer.apple.com/documentation/safari-release-notes/safari-27-release-notes.md",
+    "https://raw.githubusercontent.com/mdn/browser-compat-data/main/api/AudioSession.json"
+   ]
+  },
+  {
+   "id": "M7a",
+   "verdict": "partly_correct",
+   "reason": "Everything stated is correct: the WebKit policy post on playsinline, box_2d as [ymin, xmin, ymax, xmax] on a 0 to 1000 scale, and JPEG frames at up to 1 FPS in Gemini Live. One material limit is missing: without context window compression a Live session with audio plus video ends after 2 minutes (audio-only after 15), and a connection lasts about 10 minutes. Live native-audio models also answer in audio only, so boxes need a separate generateContent call or a function call, which fits the note's frozen-frame design. The overlay itself was not device-tested.",
+   "corrected_statement": "Nothing documented prevents a canvas overlay on a playsinline camera preview. Gemini returns box_2d as [ymin, xmin, ymax, xmax] on a 0 to 1000 scale. Gemini Live accepts JPEG frames at up to 1 FPS, but a session with audio plus video is limited to 2 minutes (audio-only 15 minutes) unless contextWindowCompression is enabled, and each connection lasts about 10 minutes unless session resumption is used.",
+   "sources": [
+    "https://webkit.org/blog/6784/new-video-policies-for-ios/",
+    "https://ai.google.dev/gemini-api/docs/image-understanding.md.txt",
+    "https://ai.google.dev/gemini-api/docs/live-api.md.txt",
+    "https://ai.google.dev/gemini-api/docs/live-api/capabilities.md.txt",
+    "https://ai.google.dev/gemini-api/docs/live-api/session-management.md.txt"
+   ]
+  },
+  {
+   "id": "M8a",
+   "verdict": "confirmed",
+   "reason": "Article 13 text read: purposes, legal basis, recipients and storage period are all required at collection. EDPB Guidelines 02/2021: recordings may contain other individuals' voices, data must be stored no longer than necessary, and retention periods should be tied to purposes. Section 201 StGB: up to three years or a fine for recording another person's non-public spoken word without authorization. Addition: Article 13(2)(f) also requires disclosing automated decision-making, which is relevant because the agent proposes refunds. The opt-in advice is the note's inference from the statute, not legal advice.",
+   "sources": [
+    "https://gdpr-info.eu/art-13-gdpr/",
+    "https://www.edpb.europa.eu/system/files/2021-07/edpb_guidelines_202102_on_vva_v2.0_adopted_en.pdf",
+    "https://www.gesetze-im-internet.de/stgb/__201.html"
+   ]
+  },
+  {
+   "id": "M8b",
+   "verdict": "confirmed",
+   "reason": "EDPB paragraph 31 contains the quoted sentence, and paragraphs 82 and 128 name explicit consent for voice identification. Gradium's article (updated 2026-11-25) contains the consent sentence and '3 Instant Voice Clones ... for non-commercial use'. The Commission page (last update 2026-11-27) says chatbot users must be made aware they are interacting with a machine, that the AI Act became applicable on 2 August 2026, and that the AI Omnibus entered into force on 27 July 2026. That Article 50(1) was not postponed is stated only by law-firm commentary; the same commentary gives Article 50(2) marking a grace period to 2 December 2026 for systems already on the market. Plan limits the note omits: zero data retention needs a paid plan and the EU residency guarantee needs the S plan or above; on Free the EU endpoint works only as best effort.",
+   "sources": [
+    "https://www.edpb.europa.eu/system/files/2021-07/edpb_guidelines_202102_on_vva_v2.0_adopted_en.pdf",
+    "https://gradium.ai/content/how-to-clone-a-voice-create-custom-voice",
+    "https://docs.gradium.ai/guides/limits.md",
+    "https://docs.gradium.ai/guides/data-residency.md",
+    "https://docs.gradium.ai/guides/zero-data-retention.md",
+    "https://gradium.ai/pricing",
+    "https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai",
+    "https://usercentrics.com/knowledge-hub/eu-ai-act-high-risk-delay-article-50-transparency-consent/",
+    "https://www.gibsondunn.com/eu-ai-act-omnibus-agreement-postponed-high-risk-deadlines-and-other-key-changes/"
+   ]
+  }
+ ],
+ "missed": [
+  "Gemini Live session limits. Without context window compression, an audio-only session ends after 15 minutes and an audio-plus-video session after 2 minutes; a connection lasts about 10 minutes unless session resumption is configured. For voice guidance with camera frames, set contextWindowCompression: {slidingWindow: {}} and handle the GoAway message. Source: https://ai.google.dev/gemini-api/docs/live-api/session-management.md.txt",
+  "Gradium hard limits for a fresh account. STT requests without json_config.language are rejected, and the documented languages are en, fr, de, es, pt or 'any', so guests speaking other languages are outside the documented set. The Free plan has 20,000 credits per month (TTS 1 credit per character, STT 2 credits per second), which is about 27 minutes of speech output in total and easy to use up in a day of testing. Sources: https://docs.gradium.ai/guides/transcription-settings.md , https://docs.gradium.ai/guides/credits.md , https://gradium.ai/pricing",
+  "Gradbot. Gradium's open-source framework (pip install gradbot) already handles streaming audio, turn-taking, barge-in and tool calls with any OpenAI-compatible LLM endpoint (Gemini documents one), and its demos are FastAPI plus WebSocket browser apps. Gradium names hackathons as a use and marks it as prototyping-only. It could replace the half day budgeted for a hand-built voice loop; I did not run it. Sources: https://docs.gradium.ai/integrations/agent-frameworks/gradbot.md , https://github.com/gradium-ai/gradbot , https://ai.google.dev/gemini-api/docs/openai.md.txt",
+  "Server normalization is mandatory, not optional. MediaRecorder MP4 from Chrome and Safari is fragmented and carries zero duration fields (Addpipe test, 2026-05-15), so remux and measure duration on the server. WhatsApp's Cloud API accepts only H.264 plus AAC in MP4 or 3GP up to 16 MB and images up to 5 MB, so a raw Safari clip (about 38 MB) or a Chrome WebM cannot be forwarded to a craftsman unconverted. Vonage's own limits were not checked. Sources: https://blog.addpipe.com/duration-in-mp4-files-produced-by-chrome-safari/ , https://developers.facebook.com/docs/whatsapp/cloud-api/reference/media",
+  "Capture interruptions. WebKit lets only one tab capture at a time; when capture is paused or taken over it delivers black frames and silence and fires a mute event, so a recording can look complete and be empty. MDN adds that pausing the camera in Safari or locking the screen in Chrome on Android delays dataavailable and produces oversized chunks. Listen for mute, unmute and visibilitychange, discard interrupted takes, and time recordings with a clock. Sources: https://webkit.org/blog/7763/a-closer-look-into-webrtc/ , https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/mediarecorder/dataavailable_event/index.md",
+  "Echo cancellation scope. Per MDN, echoCancellation: true only has to cancel audio from RTCPeerConnection remote tracks ('at least as much as remote-only'). Agent speech played through Web Audio from a WebSocket is not guaranteed to be cancelled. Chrome 141 and later has an experimental value 'all'; Safari does not. This supports push-to-talk as the default and means open-mic must be tested on each demo phone. Sources: https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/api/mediatrackconstraints/echocancellation/index.md , https://raw.githubusercontent.com/mdn/browser-compat-data/main/api/MediaStreamTrack.json"
+ ],
+ "overall": "The team can rely on this note: I opened nearly every cited source, including both 2026 WebKit bug threads and Apple's 27.x release notes, and found no invented or misread claim. Twelve of fourteen claims are confirmed and two need small corrections: the scene-change ffmpeg command fails on single-take clips and Gradium STT needs a language parameter (M5a), and Gemini Live sessions with audio plus video stop after 2 minutes unless context window compression is enabled (M7a). The real gap is that nothing was tested on a phone, by the researcher or by me. Before building on them, test on the actual demo devices: the MP4 freeze on iOS 27.2, chunked upload with server-side concatenation, echo cancellation of the agent's voice, and camera access inside in-app webviews. The idea of marking things in the guest's camera picture and asking them to go closer is feasible as the note describes (frozen frame, boxes, spoken guidance); a real WhatsApp call with the agent is not covered by this note."
+}

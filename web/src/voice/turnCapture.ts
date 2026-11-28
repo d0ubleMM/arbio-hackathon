@@ -1,0 +1,138 @@
+const RATE = 24_000
+const FRAME_MS = 40
+
+function pcmWave(frames: Float32Array[], sampleRate: number) {
+  const count = frames.reduce((size, frame) => size + frame.length, 0)
+  const data = new ArrayBuffer(44 + count * 2)
+  const header = new DataView(data)
+  const ascii = (offset: number, label: string) => {
+    for (let i = 0; i < label.length; i++) header.setUint8(offset + i, label.charCodeAt(i))
+  }
+  ascii(0, 'RIFF'); header.setUint32(4, 36 + count * 2, true)
+  ascii(8, 'WAVE'); ascii(12, 'fmt '); header.setUint32(16, 16, true)
+  header.setUint16(20, 1, true); header.setUint16(22, 1, true); header.setUint32(24, sampleRate, true)
+  header.setUint32(28, sampleRate * 2, true); header.setUint16(32, 2, true); header.setUint16(34, 16, true)
+  ascii(36, 'data'); header.setUint32(40, count * 2, true)
+  let offset = 44
+  for (const frame of frames) {
+    for (const value of frame) {
+      const sample = Math.max(-1, Math.min(1, value))
+      header.setInt16(offset, Math.round(sample * (sample < 0 ? 32768 : 32767)), true)
+      offset += 2
+    }
+  }
+  return new Blob([data], { type: 'audio/wav' })
+}
+
+/** A short pre-roll preserves initial consonants. A click or a permission prompt does not create a turn. */
+export class VoiceSegments {
+  private before: Float32Array[] = []
+  private active: Float32Array[] | null = null
+  private speech = 0
+  private silence = 0
+  private floor = 0.003
+
+  constructor(private readonly emit: (blob: Blob) => void, private readonly rate = RATE) {}
+
+  push(frame: Float32Array) {
+    let square = 0
+    for (const sample of frame) square += sample * sample
+    const rms = Math.sqrt(square / Math.max(1, frame.length))
+    const loud = rms > Math.max(0.009, this.floor * 3)
+    if (!loud && !this.active) this.floor = Math.max(0.001, Math.min(0.015, this.floor * 0.96 + rms * 0.04))
+    if (this.active === null) {
+      this.before.push(frame)
+      if (this.before.length > 7) this.before.shift()
+      this.speech = loud ? this.speech + 1 : 0
+      if (this.speech >= 3) {
+        this.active = this.before
+        this.before = []
+      }
+      return
+    }
+    this.active.push(frame)
+    this.silence = loud ? 0 : this.silence + 1
+    if (this.silence * FRAME_MS >= 640 || this.active.length * FRAME_MS >= 20_000) this.flush()
+  }
+
+  flush() {
+    if (this.active?.length) this.emit(pcmWave(this.active, this.rate))
+    this.active = null
+    this.before = []
+    this.speech = 0
+    this.silence = 0
+  }
+}
+
+export interface CallMicrophone {
+  stream: MediaStream
+  stop(flush: boolean): Promise<void>
+}
+
+/** Call from a user gesture. The caller owns the microphone and both peer and transcript use this same stream. */
+export async function openCallMicrophone(onTurn: (blob: Blob) => void, onLost: () => void): Promise<CallMicrophone> {
+  const context = new AudioContext({ sampleRate: RATE })
+  let stream: MediaStream | undefined
+  let source: MediaStreamAudioSourceNode | undefined
+  let node: AudioWorkletNode | undefined
+  try {
+    // Resume in the gesture's call stack (especially important on iOS).
+    const resumed = context.resume()
+    void resumed.catch(() => {})
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
+    await resumed
+    await context.audioWorklet.addModule(new URL('./turnCapture.worklet.js?no-inline', import.meta.url).href)
+    if (context.sampleRate !== RATE) throw new Error('Microphone sample rate unavailable')
+    const segments = new VoiceSegments(onTurn, context.sampleRate)
+    source = context.createMediaStreamSource(stream)
+    node = new AudioWorkletNode(context, 'arbio-call-microphone')
+    const silent = context.createGain()
+    silent.gain.value = 0
+    source.connect(node).connect(silent).connect(context.destination)
+    const worklet = node
+    let done: (() => void) | undefined
+    let stopping: Promise<void> | undefined
+    let accepting = true
+    worklet.port.onmessage = event => {
+      if (event.data === 'flushed') done?.()
+      else if (accepting && event.data instanceof Float32Array) segments.push(event.data)
+    }
+    const microphone = stream
+    const track = microphone.getAudioTracks()[0]
+    track.addEventListener('ended', onLost)
+    worklet.addEventListener('processorerror', onLost)
+    return {
+      stream: microphone,
+      stop(flush) {
+        if (stopping) return stopping
+        stopping = (async () => {
+          accepting = flush
+          track.removeEventListener('ended', onLost)
+          worklet.removeEventListener('processorerror', onLost)
+          microphone.getTracks().forEach(t => t.stop())
+          source?.disconnect()
+          if (flush) {
+            await new Promise<void>(resolve => {
+              const timer = setTimeout(resolve, 200)
+              done = () => { clearTimeout(timer); resolve() }
+              worklet.port.postMessage('flush')
+            })
+            segments.flush()
+          }
+          accepting = false
+          worklet.port.close()
+          worklet.disconnect()
+          silent.disconnect()
+          await context.close().catch(() => {})
+        })()
+        return stopping
+      },
+    }
+  } catch (error) {
+    stream?.getTracks().forEach(track => track.stop())
+    source?.disconnect()
+    node?.disconnect()
+    await context.close().catch(() => {})
+    throw error
+  }
+}

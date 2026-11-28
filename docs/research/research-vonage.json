@@ -1,0 +1,242 @@
+{
+ "topic": "Vonage: WhatsApp messaging, calling, Verify (2FA) and Voice",
+ "summary": "Two-way WhatsApp with craftsmen works today without any Meta approval through the Vonage Messages API Sandbox, but only for allow-listed phones, inside the 24-hour window, without templates and under a cap of 100 messages per month. Text, images, voice notes, locations and button replies arrive on one webhook with media URLs that live 48 hours, and replies can be tied to a job through button ids or the quoted message UUID. Calling a bot inside WhatsApp exists (Meta Calling API, Vonage beta) but needs a provisioned production number and is documented as voice-only, so it is not a weekend option; agent voice and camera belong in the browser page. Verify v2 gives a one-time-code step-up in two API calls and matches the published text of the \"Lock It Down with 2FA\" side challenge, with trial accounts limited to registered test numbers. Several sandbox behaviours (interactive messages, inbound media, whether inbound counts against the cap) are not officially documented and need a ten-minute smoke test before the design relies on them.",
+ "claims": [
+  {
+   "id": "V1a",
+   "question": "Messages API Sandbox for WhatsApp: setup steps, endpoint host, authentication, webhook requirements?",
+   "answer": "Dashboard, Messages API Sandbox (dashboard.nexmo.com/messages/sandbox): choose the API key, click 'Add to sandbox' under WhatsApp; each phone scans the QR code or sends the passphrase to sandbox number 14157386102. Send with POST https://messages-sandbox.nexmo.com/v1/messages, from=14157386102, auth Bearer JWT (application ID + private key) or Basic (API key:secret). Inbound and Status webhook URLs are set on the sandbox page, separate from application webhooks; non-200 answers are retried for 24 hours.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/messages/concepts/messages-api-sandbox",
+    "https://developer.vonage.com/en/messages/code-snippets/whatsapp/send-image",
+    "https://developer.vonage.com/en/blog/chatgpt-whatsapp-integration-in-5-easy-steps-how-to-guide",
+    "https://developer.vonage.com/en/blog/introducing-the-messages-api-sandbox",
+    "https://developer.vonage.com/llms.txt"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "About 15-20 minutes (my estimate), no Meta business account needed. Needs a public HTTPS endpoint (ngrok or deployed backend); re-save both sandbox webhook URLs whenever the tunnel URL changes. Set the sandbox to Messages API v1 so payloads match the v1 schema. Answer 200 immediately and process asynchronously, otherwise retries duplicate events (dedupe on message_uuid). Webhooks carry Authorization: Bearer JWT (HS256, account signature secret, payload_hash = SHA-256 of the raw body); verifying it is a cheap point for the security challenge. The official sandbox example uses JWT; a Vonage blog tutorial uses Basic auth against the same sandbox URL. Vonage also publishes llms.txt and an MCP server for its docs, useful for coding agents."
+  },
+  {
+   "id": "V1b",
+   "question": "Sandbox limits: who can talk to it, rate limits, 24-hour window, templates?",
+   "answer": "The sandbox is free but capped: fair-use limit of 100 messages per month (then HTTP 429) and 1 message per second. Only allow-listed numbers work, and a number belongs to one API key at a time. WhatsApp's 24-hour customer-care window applies: free-form messages only within 24 hours of the user's last message. Templates are not enabled in the sandbox. Vonage says it is not intended for QA or staging.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/messages/concepts/messages-api-sandbox",
+    "https://api.support.vonage.com/hc/en-us/articles/11679887237276-What-is-the-Messages-API-sandbox-rate-limit",
+    "https://developer.vonage.com/en/messages/concepts/whatsapp",
+    "https://api.support.vonage.com/hc/en-us/articles/31055547542044-Getting-Started-with-Vonage-s-WhatsApp-Business-API-New-V4-Embedded-Sign-Up-flow",
+    "https://developer.vonage.com/en/messages/getting-started"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "The 100-message cap is the main risk: development plus rehearsal can use it up within hours, and Vonage does not say whether inbound messages count. Mock the send call in tests, put each developer on their own account (each account needs its own signup phone number; each test phone can sit on one key only), and ask Vonage staff on site for a higher cap or a real number. No templates means a closed window cannot be reopened: every craftsman phone must message the sandbox within 24 hours before the demo. Messages come from Vonage's shared sandbox number, not a branded profile. Escape hatch: Vonage's Embedded Sign-Up claims a real WhatsApp number 'in as little as 10 minutes' (Facebook account, Business Manager, a number that receives SMS or voice and is not in the personal WhatsApp app); whether that works on a trial account was not confirmed."
+  },
+  {
+   "id": "V2a",
+   "question": "Which outbound WhatsApp message types exist and how do we send a job card (text + photo + two quick-reply buttons)?",
+   "answer": "Messages API v1 WhatsApp outbound types: text (max 4096 chars), image (public URL, caption max 3000), audio (.aac .m4a .amr .mp3 .opus), video (.mp4/.3gpp, H.264 + AAC), file, sticker, reaction, template, custom. Job card: message_type 'custom' with custom={type:'interactive', interactive:{type:'button', header:{type:'image', image:{link:URL}}, body:{text}, action:{buttons:[...]}}}. Meta limits: max 3 reply buttons, title max 20 chars, id max 256 chars, body max 1024, footer max 60.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/api/messages",
+    "https://developer.vonage.com/api/v1/developer/api/docs/messages",
+    "https://developer.vonage.com/en/messages/guides/working-with-whatsapp-interactive-messages",
+    "https://developer.vonage.com/en/messages/concepts/custom-objects",
+    "https://developer.vonage.com/en/messages/guides/whatsapp-carousel-interactive-messages",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/interactive-reply-buttons-messages.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "One request does it all: photo as header, job text as body, 'Accept' and 'Decline' as buttons. Encode the job id in each button id (for example accept:JOB123). The header image must be a public HTTPS link (a signed bucket URL is fine, localhost is not); Meta calls links 'not recommended' versus uploaded media ids, but the sandbox offers no upload, and Vonage's own carousel guide uses image links in custom interactive messages. Store the message_uuid from the 202 response per job. Outside the 24-hour window production needs an approved template with quick-reply buttons; those taps arrive as message_type 'button' with a payload instead of 'reply'."
+  },
+  {
+   "id": "V2b",
+   "question": "Which of these outbound types are confirmed to work in the sandbox?",
+   "answer": "Sandbox specifically: text is covered by Vonage's sandbox snippets, image by a Vonage blog tutorial posting message_type 'image' to messages-sandbox.nexmo.com; the sandbox doc names only templates as disabled. Interactive reply buttons through 'custom' are confirmed only by a third-party demo repo (two buttons sent via the sandbox; the tap arrives as message_type 'reply' with the button id). Audio, video and file in the sandbox: not explicitly confirmed.",
+   "evidence": "secondary",
+   "sources": [
+    "https://developer.vonage.com/en/messages/concepts/messages-api-sandbox",
+    "https://github.com/Vonage/vonage-node-code-snippets/tree/main/messages/sandbox/whatsapp",
+    "https://developer.vonage.com/en/blog/chatgpt-whatsapp-integration-in-5-easy-steps-how-to-guide",
+    "https://github.com/FloPMT/vonage-demos",
+    "https://developer.vonage.com/en/messages/code-snippets/whatsapp/send-button-quick-reply"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Smoke-test in the first hour: one interactive message with image header and two buttons, one audio message, one file. If interactive fails in the sandbox, fall back to an image message with caption 'Reply 1 to accept, 2 to decline' and parse free text; the agent has to understand free text anyway. Vonage's own 'Send a Quick Reply Button' snippet is a template message and therefore not usable in the sandbox."
+  },
+  {
+   "id": "V3a",
+   "question": "Which inbound WhatsApp message types reach the webhook, and how do we map a reply to a job?",
+   "answer": "Inbound WhatsApp webhook (v1) message_type values: text, image, audio, video, file, location (lat, long, name, address), contacts, reply (interactive button or list: reply.id, reply.title), button (template quick replies, Flows), order, sticker, reaction, unsupported. All carry message_uuid, from, to, timestamp, profile.name, context_status (none/available/unavailable) and, when the user quotes a message, context.message_uuid plus context.message_from. 'from' may be a BSUID instead of a phone number.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/api/messages",
+    "https://developer.vonage.com/api/v1/developer/api/docs/messages",
+    "https://developer.vonage.com/en/messages/guides/working-with-whatsapp-interactive-messages",
+    "https://developer.vonage.com/en/messages/guides/handling-whatsapp-usernames-and-bsuids",
+    "https://developer.vonage.com/en/messages/guides/whatsapp-outbound-reply-messages"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Mapping order: (1) reply.id from the button; (2) context.message_uuid when the craftsman swipes to reply on the job card, looked up against the message_uuid stored at send time; (3) otherwise the most recent open job for that sender, and let the agent ask when two jobs are open. Voice notes and photos usually arrive without context, so (3) is mandatory. Key craftsmen on whatsapp.sender.wa_id and user_id as well as 'from', because 'from' can become a BSUID once a user sets a WhatsApp username. Contacts and reactions are marked beta in the reference."
+  },
+  {
+   "id": "V3b",
+   "question": "How are inbound media (photos, WhatsApp voice notes) delivered: format, URL, auth, expiry?",
+   "answer": "Media arrives as a URL (image.url, audio.url, video.url, file.url) on Vonage media servers, e.g. https://api-us.nexmo.com/v3/media/{id}, valid 48 hours and by default readable with a plain GET. Only if 'Secure Inbound Media' is switched on for the application does the GET need Authorization: Bearer JWT of that application. WhatsApp voice notes are audio/ogg; codecs=opus with voice=true at Meta level; Vonage's webhook schema exposes only audio.url and an optional name.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/messages/concepts/secure-inbound-media",
+    "https://developer.vonage.com/en/blog/secure-your-inbound-media-files-with-the-vonage-messages-api",
+    "https://developer.vonage.com/api/v1/developer/api/docs/messages",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/audio.md",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/audio-messages.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Download inside the webhook worker and store the bytes yourself; the link dies after 48 hours and is unauthenticated by default, so never hand it to the browser. Vonage does not document the Content-Type it serves for voice notes: read the response header or sniff the 'OggS' magic bytes, and transcode with ffmpeg if your speech-to-text does not take OGG/Opus. Inbound media through the sandbox is not explicitly documented anywhere I found: send yourself a voice note and a photo before building on it."
+  },
+  {
+   "id": "V4a",
+   "question": "Can a bot receive or place WhatsApp voice calls programmatically today, via Vonage, and is that realistic in 24 hours?",
+   "answer": "Meta's WhatsApp Business Calling API (voice) is live. Vonage exposes it as Voice API feature 'WhatsApp Business Calling [Beta]': endpoint type 'whatsapp' in NCCO connect and POST /v1/calls; inbound calls reach the answer webhook with endpoint_type 'whatsapp'. Requires your own WABA number on Vonage plus Voice activation via account manager or support ticket; self-serve enablement is 'not yet available'. Sandbox docs cover messaging only. Realistic in 24 hours: no.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/voice/voice-api/concepts/whatsapp-business-calling",
+    "https://developer.vonage.com/en/voice/voice-api/guides/whatsapp-business-calling-managing",
+    "https://developer.vonage.com/en/voice/voice-api/ncco-reference",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/calling.md",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/calling/faq.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Requirements in detail: the Vonage number must be validated by Meta; for business-initiated calls the user must first tap Allow on a call_permission_request message, and business numbers from USA, Canada, Turkey, Egypt, Vietnam and Nigeria cannot place them; inbound calls need no consent. Meta asks production numbers for a messaging limit of at least 2,000 recipients per day; its FAQ says business verification is not required. Bridging to PSTN is forbidden, WebSocket and SIP are allowed, so an AI agent on the call is a documented use case. Only path this weekend: Vonage staff on site lend a number that is already voice-provisioned."
+  },
+  {
+   "id": "V4b",
+   "question": "Is video supported in WhatsApp business calls, and does anything work on a test number?",
+   "answer": "Video in WhatsApp business calls is not documented as available: Meta's Calling overview marks video as 'planned or in development', its FAQ allows only one audio track in the SDP, and Vonage's docs describe voice only. A 'Video calling' page in Meta's docs index could not be opened. Meta allows testing voice calls on a public test number once calling is enabled in its call settings.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/calling.md",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/calling/faq.md",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/calling/sandbox.md",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/llms.txt",
+    "https://developer.vonage.com/en/voice/voice-api/concepts/whatsapp-business-calling",
+    "https://docs.pipecat.ai/pipecat/features/whatsapp.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "The idea 'the agent sees my camera in the WhatsApp call and marks what it needs' cannot be built in WhatsApp today; put it in the browser case page (camera stream plus overlay) or in a Vonage Video session. A WhatsApp voice call purely for show is possible outside Vonage: Pipecat documents a WhatsApp transport on Meta's Cloud API with a free 90-day test number. That is a separate Meta developer setup of several hours (my estimate), test numbers only reach phones on a recipient list (Meta's sandbox doc: up to 5), and callers must use the mobile app (WhatsApp Web and Desktop cannot place business calls)."
+  },
+  {
+   "id": "V5a",
+   "question": "Vonage Voice API with a phone number and WebSocket audio: format, sample rates, how to attach third-party STT/TTS?",
+   "answer": "Voice API: NCCO connect with endpoint type 'websocket' streams the call to your wss:// server. Format: audio/l16;rate=8000 or 16000 (the WebSockets guide also lists 24000), 16-bit signed little-endian PCM in roughly 20 ms binary frames; send the same format back to speak. JSON text frames: websocket:connected, websocket:dtmf, commands {action:'clear'} for barge-in and {action:'notify'}. Buffer: 3072 packets, about 60 seconds. STT and TTS are bridged in your own server.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/voice/voice-api/concepts/websockets",
+    "https://developer.vonage.com/en/voice/voice-api/ncco-reference",
+    "https://developer.vonage.com/en/voice/voice-api/guides/voice-ai-agent-deepgram",
+    "https://api.support.vonage.com/hc/en-us/articles/115011761808-Voice-Numbers-Features-Overview",
+    "https://api.support.vonage.com/hc/en-us/articles/212554438-What-are-the-limitations-of-a-trial-account"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "There is an official step-by-step guide (Node, ngrok, Deepgram agent); swap in your own STT/TTS. The blocker is the number: trial credit cannot buy numbers, trial outbound calls reach only your registered number, German numbers are 'on request' with proof of address (1-3 business days); UK landline numbers are instant via dashboard or API (UK address required). Asking a guest to call a foreign number is weak UX; treat this path as an optional add-on, not as the main voice channel."
+  },
+  {
+   "id": "V5b",
+   "question": "Voice in the browser without a phone number: Client SDK or Video API, and which is quickest to demo?",
+   "answer": "Without a phone number: (1) Client SDK In-App Calling (@vonage/client-sdk 2.11.3; Chrome 70+, Firefox 60+, Safari 14.1+): client.serverCall() hits your answer webhook, whose NCCO can connect the same WebSocket. (2) Video API in the browser with Audio Connector (WebSocket, 16-bit PCM at 8000/16000/24000 Hz, bidirectional option, CLEAR for barge-in) or Video Connector 1.0 (Python or Node, Linux only) delivering raw audio and video frames (max 1080p, 1-30 FPS).",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/voice/voice-api/guides/in-app-calling/first-outbound-call",
+    "https://developer.vonage.com/en/voice/voice-api/guides/in-app-calling/prerequisites",
+    "https://developer.vonage.com/en/voice/voice-api/concepts/in-app-calling",
+    "https://developer.vonage.com/en/video/guides/audio-connector",
+    "https://developer.vonage.com/en/video/guides/vonage-video-connector",
+    "https://registry.npmjs.org/@vonage%2Fclient-sdk",
+    "https://api.support.vonage.com/hc/en-us/articles/10980449078428-Video-API-in-unified-environment-Trial"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Quickest Vonage route for the guest page (my estimate, 2-4 hours): Client SDK in the page, backend mints the user JWT, answer webhook returns connect-to-websocket, your server bridges PCM to STT/TTS. The Video API is the only Vonage route that gives the agent live camera frames; its trial has 75,000 participant minutes and 5,000 Audio Connector minutes but needs a positive cash balance, and the Video Connector runs on Linux x86_64/ARM64 only (container or cloud, not natively on a Mac). Fewest moving parts overall is no Vonage for in-page voice at all (browser microphone straight to your own WebSocket); Vonage then earns its place through WhatsApp dispatch and Verify. This ranking is my judgment, not a documented comparison."
+  },
+  {
+   "id": "V6a",
+   "question": "Verify API current version: channels, request and check flow, code length, expiry, fallback workflow?",
+   "answer": "Verify v2: POST https://api.nexmo.com/v2/verify with brand (max 18 chars) and workflow (max 3 steps; channels silent_auth, sms, whatsapp, voice, email, rcs); optional code_length 4-10 (default 4), channel_timeout 15-900 s (default 180), locale (default en-us, de-de supported). Returns 202 with request_id. Check: POST /v2/verify/{request_id} with {code}, 200 = completed, max three tries. DELETE cancels (only after 30 s); POST .../next_workflow jumps to the next channel. Auth: JWT or Basic.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/api/verify.v2",
+    "https://developer.vonage.com/api/v1/developer/api/docs/verify.v2",
+    "https://developer.vonage.com/en/verify/getting-started",
+    "https://developer.vonage.com/en/verify/concepts/workflow",
+    "https://developer.vonage.com/en/verify/guides/verify-v2-languages"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "About one hour including UI (my estimate). Suggested: workflow sms then voice, code_length 6, channel_timeout around 60. Pitfalls: 409 while a verification to the same number is still running (cancel works only after 30 s and before the second step), so reuse the open request_id instead of starting a new one; after three wrong codes the workflow is terminated; brand must not contain / { } : $. Keep request_id server-side, bound to the case and to the specific action (resend door code, accept refund), single use, and write request and result to the event log. For the side challenge: the case link is the first factor, the code to the reservation's phone the second; craftsman and staff logins can reuse the same two endpoints."
+  },
+  {
+   "id": "V6b",
+   "question": "Verify: pricing, which channels are usable in a hackathon, and trial-account restrictions?",
+   "answer": "'Verify Conversion' (default pricing): EUR 0.052 per successful verification plus channel fees per attempt. Trial: EUR 2 credit, SMS only to the registered number plus 4 verified test numbers, '[FREE SMS DEMO, TEST MESSAGE]' appended, voice calls only to the registered number. WhatsApp channel needs your own WABA configured through Sales; Silent Authentication needs Network Registry approval and mobile data. High-risk countries and Vonage virtual numbers are blocked destinations.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://www.vonage.co.uk/communications-apis/verify/pricing/",
+    "https://api.support.vonage.com/hc/en-us/articles/14842100202268-What-are-the-charges-for-using-Verify-API-V2",
+    "https://api.support.vonage.com/hc/en-us/articles/212554438-What-are-the-limitations-of-a-trial-account",
+    "https://api.support.vonage.com/hc/en-us/articles/204014853-How-do-I-add-test-numbers-during-my-Vonage-API-trial",
+    "https://developer.vonage.com/en/verify/concepts/workflow",
+    "https://developer.vonage.com/en/verify/concepts/silent-authentication",
+    "https://developer.vonage.com/en/verify/concepts/silent-auth-registration",
+    "https://api.support.vonage.com/hc/en-us/articles/203823236-Can-I-use-Verify-API-with-any-number-in-the-world",
+    "https://developer.vonage.com/en/verify/guides/v2-anti-fraud",
+    "https://developer.vonage.com/en/messages/getting-started"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Vonage documents the trial limits for SMS and voice in general, not for Verify specifically; assume they apply and that the demo suffix may appear in the code SMS. Before the demo, add every phone that must receive a code as a test number (only the account's primary user can; each is confirmed by PIN) or leave demo mode by adding credit. Another Vonage page says demo mode allows up to 10 destination numbers, so check the dashboard. The anti-fraud engine blocks a mobile network when many requests stay unconverted: always finish test verifications with a correct check and never loop requests. The email channel needs no phone number and is the safe backup; numbers starting +990 simulate Silent Authentication through the Virtual Operator. Verify Success pricing is enterprise-only."
+  },
+  {
+   "id": "V7a",
+   "question": "How is the side challenge 'Lock It Down with 2FA' described and judged, now and at earlier hackathons?",
+   "answer": "Big Berlin Hack page: 'Lock It Down with 2FA - Add a working two-factor authentication (2FA) flow to their app using one or more of the Vonage APIs. Your 2FA must verify a user's identity beyond just a password.' Prize: Divoom MiniToo Retro Pixel Bluetooth plus 100 $ Vonage API credits. No rubric published; no earlier event with this name found. Closest precedent: Vonage's API World 2025 authentication challenge.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://hackathons.techeurope.io/events/big-berlin-hack-350-builders-from-all-over-europe",
+    "https://luma.com/bbh",
+    "https://devnetwork--api-cloud-2025.devpost.com/details/sponsors",
+    "https://developer.vonage.com/en/blog/secure-experiences-at-api-world-hackathon-with-vonage",
+    "https://www.hackbarna.com/en/events/aisummit26",
+    "https://luma.com/paris-hack",
+    "https://luma.com/munich-hackathon",
+    "https://luma.com/londonhack"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "The challenge text comes from the organiser's event page; the bar is a working second factor through a Vonage API, and Verify v2 is the obvious fit. To stand out, tie it to the product (step-up right before door-code resend or refund acceptance, plus 2FA login for craftsmen and staff) and show the sms-to-voice fallback. Precedent, API World 2025 ('Secure Your App with Enhanced Authentication Using Vonage APIs'): judged on creativity, technical execution, potential to grow, thoughtful use of multiple Vonage APIs, public GitHub repo required; prizes 750 $ cash plus 750 $ credits; a WordPress 2FA plugin on Verify won. A 2026 Vonage rubric (HackBarna, Video API) lists functionality, creativity, depth of API use, user experience. Vonage was not listed as technology partner at the {Tech: Europe} Paris, Munich or London editions of May-June 2026."
+  },
+  {
+   "id": "V8a",
+   "question": "What credit does a new account get and what does a hackathon coupon typically unlock?",
+   "answer": "New Vonage API account: EUR 2 free test credit, demo mode; trial credit cannot buy virtual numbers. The Messages sandbox is free regardless of credit. Video API trial: 75,000 participant minutes, usable only with a positive cash balance. Earlier hackathon coupons gave EUR 10 account credit (DeveloperWeek 2024, Spark Tomorrow 2024). Big Berlin Hack promises 'free credits from all technology providers'; the Vonage amount is not published.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://developer.vonage.com/en/messages/getting-started",
+    "https://api.support.vonage.com/hc/en-us/articles/204014853-How-do-I-add-test-numbers-during-my-Vonage-API-trial",
+    "https://api.support.vonage.com/hc/en-us/articles/212554438-What-are-the-limitations-of-a-trial-account",
+    "https://api.support.vonage.com/hc/en-us/articles/212107987-How-can-I-get-full-account-features-enabled",
+    "https://developer.vonage.com/en/messages/concepts/messages-api-sandbox",
+    "https://api.support.vonage.com/hc/en-us/articles/10980449078428-Video-API-in-unified-environment-Trial",
+    "https://developerweek-2024-hackathon.devpost.com/details/sponsors",
+    "https://developer.vonage.com/en/events/register/spark-tomorrow-hackathon-2024",
+    "https://luma.com/bbh"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "Ask the Vonage booth for the coupon and whether redeeming it ends demo mode (test-number limit, SMS demo suffix, number purchase); Vonage's docs only say demo mode ends when you add credit or funds, coupon behaviour is not documented. Money is not the constraint this weekend (a verification costs about EUR 0.05 plus the SMS); the constraints are the trial destination limits and the sandbox message cap."
+  }
+ ],
+ "recommendation": "(a) Craftsmen: Vonage Messages API Sandbox. Send each job as a custom interactive message (image header by link, body, two reply buttons whose ids carry the job id) to messages-sandbox.nexmo.com; receive text, photos and voice notes on the sandbox inbound webhook, download media immediately, transcribe, update the ticket. Map replies by reply.id, then context.message_uuid, then latest open job per sender. Guard the 100-messages-per-month cap: mock sends in tests, each developer on their own account, ask Vonage staff for a higher cap. Fallbacks: image with caption and numbered replies; a web 'craftsman chat' behind the same interface; a real number through Embedded Sign-Up. (b) Step-up: Verify v2, workflow sms then voice, six digits, checked server-side and bound to case and action; register demo phones as test numbers beforehand. Fallback: email channel. Keep the agent voice call and camera marking in the browser page, not in WhatsApp calls.",
+ "open_questions": [
+  "How much Vonage credit does the hackathon coupon give, and does redeeming it end demo mode (test-number limit, '[FREE SMS DEMO, TEST MESSAGE]' suffix, ability to buy a number)?",
+  "Can Vonage staff raise the sandbox cap of 100 messages per month, or lend a pre-provisioned WhatsApp Business number (and one with WhatsApp voice calling enabled)? Do inbound messages count against the cap?",
+  "Ten-minute smoke test in the sandbox: does an interactive message with image header and two reply buttons go through, and do an inbound voice note and photo arrive with a downloadable URL? Which Content-Type does the media URL return for a voice note?",
+  "What do the Vonage judges actually score in 'Lock It Down with 2FA' (is a step-up code for guests enough, must it be the Verify API, is there credit for fallback channels, Silent Authentication or Identity Insights), and how is the side challenge submitted?",
+  "Do Verify v2 code SMS on a trial account reach German mobile numbers of the demo phones, and do they carry the demo suffix?",
+  "Is video in WhatsApp business calls available to any partner yet? Meta's docs index lists a 'Video calling' page that could not be opened, while the overview says 'planned or in development'.",
+  "Does onboarding a real WhatsApp number through Vonage Embedded Sign-Up work on a trial or coupon-funded account within the weekend?"
+ ]
+}

@@ -1,0 +1,211 @@
+// Device media: microphone (AudioWorklet, 16 kHz PCM16), assistant audio playback with barge-in,
+// camera preview with low-rate JPEG frames, full-resolution stills and short clips (MediaRecorder).
+
+export async function startMic(ctx, onChunk) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+  })
+  await ctx.audioWorklet.addModule('/client/mic-worklet.js')
+  const src = ctx.createMediaStreamSource(stream)
+  const node = new AudioWorkletNode(ctx, 'mic-processor')
+  const sinkGain = ctx.createGain()
+  sinkGain.gain.value = 0 // keep the node pulled without hearing yourself
+  src.connect(node).connect(sinkGain).connect(ctx.destination)
+  node.port.onmessage = (e) => {
+    if (e.data?.type === 'pcm') onChunk(e.data.buffer, e.data.level)
+  }
+  return {
+    /** The raw microphone track, for publishing into a media room. */
+    track: stream.getAudioTracks()[0] ?? null,
+    stop() {
+      node.port.onmessage = null
+      stream.getTracks().forEach((t) => t.stop())
+      src.disconnect()
+      node.disconnect()
+    },
+  }
+}
+
+/** Plays streamed PCM16 mono at the rate announced by the server. flush() = barge-in. */
+export class PcmPlayer {
+  constructor(ctx) {
+    this.ctx = ctx
+    this.rate = 24000
+    this.next = 0
+    this.sources = new Set()
+  }
+  setRate(rate) {
+    this.rate = rate
+  }
+  get playing() {
+    return this.sources.size > 0
+  }
+  enqueue(arrayBuffer) {
+    const n = Math.floor(arrayBuffer.byteLength / 2)
+    if (!n) return
+    const pcm = new Int16Array(arrayBuffer, 0, n)
+    const buf = this.ctx.createBuffer(1, n, this.rate)
+    const ch = buf.getChannelData(0)
+    for (let i = 0; i < n; i++) ch[i] = pcm[i] / 0x8000
+    const src = this.ctx.createBufferSource()
+    src.buffer = buf
+    src.connect(this.ctx.destination)
+    const at = Math.max(this.ctx.currentTime + 0.04, this.next)
+    src.start(at)
+    this.next = at + buf.duration
+    this.sources.add(src)
+    src.onended = () => this.sources.delete(src)
+  }
+  flush() {
+    for (const s of this.sources) {
+      try {
+        s.stop()
+      } catch {}
+    }
+    this.sources.clear()
+    this.next = 0
+  }
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(String(r.result).split(',')[1] || '')
+    r.onerror = () => reject(r.error)
+    r.readAsDataURL(blob)
+  })
+}
+
+function canvasJpeg(canvas, quality) {
+  return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/jpeg', quality))
+}
+
+/**
+ * Camera with a low-rate JPEG frame stream (for the brain) and a ring buffer of recent frames so a
+ * highlight can be drawn on exactly the frame the assistant looked at (freeze-frame highlight).
+ */
+export class Camera {
+  constructor(video, onFrame) {
+    this.video = video
+    this.onFrame = onFrame
+    this.stream = null
+    this.timer = null
+    this.ring = [] // { ts, url }
+    this.small = document.createElement('canvas')
+  }
+  get on() {
+    return !!this.stream
+  }
+  async start() {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false,
+    })
+    this.video.srcObject = this.stream
+    await this.video.play().catch(() => {})
+    this.timer = setInterval(() => void this.sendFrame(), 1000)
+  }
+  stop() {
+    clearInterval(this.timer)
+    this.timer = null
+    this.stream?.getTracks().forEach((t) => t.stop())
+    this.stream = null
+    this.video.srcObject = null
+    for (const f of this.ring) URL.revokeObjectURL(f.url)
+    this.ring = []
+  }
+  /** WebKit delivers black frames while capture is paused (other tab, locked screen): send nothing then. */
+  get usable() {
+    const track = this.stream?.getVideoTracks()[0]
+    return !!track && !track.muted && track.readyState === 'live' && !document.hidden
+  }
+  async sendFrame() {
+    const v = this.video
+    if (!v.videoWidth || !this.usable) return
+    const scale = Math.min(1, 640 / v.videoWidth)
+    const w = Math.round(v.videoWidth * scale)
+    const h = Math.round(v.videoHeight * scale)
+    this.small.width = w
+    this.small.height = h
+    this.small.getContext('2d').drawImage(v, 0, 0, w, h)
+    const blob = await canvasJpeg(this.small, 0.6)
+    if (!blob || !this.stream) return
+    const ts = Date.now()
+    this.ring.push({ ts, url: URL.createObjectURL(blob) })
+    while (this.ring.length > 10) URL.revokeObjectURL(this.ring.shift().url)
+    this.onFrame({ ts, width: w, height: h, jpegBase64: await blobToBase64(blob) })
+  }
+  /** Picture the assistant referred to; falls back to a fresh grab. */
+  frameUrl(ts) {
+    const hit = this.ring.find((f) => f.ts === ts)
+    if (hit) return hit.url
+    return this.ring.length ? this.ring[this.ring.length - 1].url : null
+  }
+  async still() {
+    const v = this.video
+    if (!v.videoWidth || !this.usable) throw new Error('no picture')
+    const c = document.createElement('canvas')
+    c.width = v.videoWidth
+    c.height = v.videoHeight
+    c.getContext('2d').drawImage(v, 0, 0)
+    const blob = await canvasJpeg(c, 0.9)
+    return { width: c.width, height: c.height, jpegBase64: await blobToBase64(blob) }
+  }
+}
+
+/** Short evidence clips. iOS Safari records MP4 and needs a timeslice (start(1000)) to avoid freezing. */
+export class ClipRecorder {
+  constructor() {
+    this.rec = null
+    this.chunks = []
+    this.startedAt = 0
+    this.stopTimer = null
+  }
+  get active() {
+    return !!this.rec
+  }
+  start(stream, maxSeconds) {
+    if (this.rec || typeof MediaRecorder === 'undefined') return false
+    // A take that was paused (mute, page hidden) can look complete and be empty: mark it and discard it.
+    this.interrupted = false
+    const track = stream.getVideoTracks()[0]
+    this.onMute = () => (this.interrupted = true)
+    this.onHidden = () => document.hidden && (this.interrupted = true)
+    track?.addEventListener('mute', this.onMute)
+    document.addEventListener('visibilitychange', this.onHidden)
+    this.track = track
+    const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp8', 'video/webm']
+    const mimeType = types.find((t) => MediaRecorder.isTypeSupported?.(t)) || ''
+    const videoOnly = new MediaStream(stream.getVideoTracks())
+    this.rec = new MediaRecorder(videoOnly, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 2_500_000 })
+    this.chunks = []
+    this.rec.ondataavailable = (e) => e.data && e.data.size && this.chunks.push(e.data)
+    this.startedAt = Date.now()
+    this.rec.start(1000)
+    this.stopTimer = setTimeout(() => this.rec?.state === 'recording' && this.rec.stop(), (maxSeconds + 1) * 1000)
+    return true
+  }
+  async stop() {
+    const rec = this.rec
+    if (!rec) return null
+    clearTimeout(this.stopTimer)
+    await new Promise((resolve) => {
+      if (rec.state === 'inactive') return resolve()
+      rec.onstop = () => resolve()
+      rec.stop()
+    })
+    this.rec = null
+    this.track?.removeEventListener('mute', this.onMute)
+    document.removeEventListener('visibilitychange', this.onHidden)
+    const mime = (rec.mimeType || 'video/webm').split(';')[0]
+    const durationMs = Date.now() - this.startedAt
+    if (this.interrupted) {
+      this.chunks = []
+      return { mime, durationMs, dataBase64: '', size: 0, interrupted: true }
+    }
+    const blob = new Blob(this.chunks, { type: mime })
+    this.chunks = []
+    // Note: MediaRecorder MP4 is fragmented without a duration; the case engine should remux (ffmpeg) before forwarding.
+    return { mime, durationMs, dataBase64: await blobToBase64(blob), size: blob.size }
+  }
+}

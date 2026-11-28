@@ -138,12 +138,28 @@ export interface LiveSessionState {
 /** Server to client. Binary frames (assistant audio) may be sent alongside these JSON messages. */
 export type LiveServerMessage =
   | { type: 'state'; state: LiveSessionState }
+  /**
+   * Sent after hello when a media room is used: the guest's credentials for the room. The device then joins
+   * the room instead of capturing and playing audio itself. A fresh token is sent on resume.
+   */
+  | { type: 'room'; applicationId: string; sessionId: string; token: string; expiresAt: string }
+  /** A colleague joined or left the room. While present, the assistant only listens. */
+  | { type: 'colleague'; present: boolean }
   | { type: 'caption'; speaker: 'assistant' | 'guest'; text: string; final: boolean }
   | { type: 'audio_format'; encoding: 'pcm16'; sampleRate: number; channels: 1 }
   | { type: 'guide'; instruction: LiveGuidance; target?: string }
   | { type: 'instruction'; stepId: string; text: string }
+  /**
+   * Freeze-frame highlight: frameTs is the timestamp of a preview frame the device sent earlier. The device
+   * keeps its last few frames, shows that exact frame frozen and draws the box on it, so the box stays
+   * correct while the camera moves.
+   */
   | { type: 'highlight'; box: LiveBox; label: string; frameTs: number; ttlMs: number }
   | { type: 'clear_highlight' }
+  /** The server asks the device to capture: a full-resolution still, or to start or stop a clip. */
+  | { type: 'capture'; captureId: string; kind: 'still' | 'clip_start' | 'clip_stop'; label: string; maxSeconds?: number }
+  /** Barge-in: drop assistant audio that is still queued on the device. */
+  | { type: 'audio_flush' }
   | { type: 'recording'; active: boolean; label?: string }
   | { type: 'still_captured'; label: string; evidenceId?: string }
   | { type: 'choices'; prompt: string; choices: LiveChoice[] }
@@ -154,7 +170,14 @@ export type LiveServerMessage =
 export type LiveClientMessage =
   | { type: 'hello'; sessionToken: string; consent: { recording: boolean }; capabilities: { camera: boolean; microphone: boolean } }
   | { type: 'audio_format'; encoding: 'pcm16'; sampleRate: number; channels: 1 }
+  /** Low-rate, low-resolution preview frame. */
   | { type: 'frame'; ts: number; width: number; height: number; jpegBase64: string }
+  /** Full-resolution answer to a capture request of kind 'still'. */
+  | { type: 'still'; captureId: string; width: number; height: number; jpegBase64: string }
+  /** Recorded clip for a capture request. Empty dataBase64 means the take was interrupted and is discarded. */
+  | { type: 'clip'; captureId: string; mime: string; durationMs: number; dataBase64: string }
+  /** End of a push-to-talk turn: the server flushes speech-to-text instead of waiting for silence. */
+  | { type: 'turn_end' }
   | { type: 'camera'; on: boolean }
   | { type: 'choice'; id: string }
   | { type: 'text'; text: string }
@@ -190,6 +213,11 @@ export interface LiveInspectionResult {
   selfHelp: { stepId: string; worked: boolean | null; observation: string }[]
   stills: LiveStill[]
   clips: LiveClip[]
+  /**
+   * Set when the media room was recorded. The case engine downloads it later through
+   * LiveMediaRoom.fetchRecording and stores it as media of the case.
+   */
+  roomRecording?: { recordingId: string; durationSeconds?: number }
   transcript: { speaker: 'assistant' | 'guest'; text: string; at: string }[]
   /** What was seen, as short lines in the guest's language. Shown back to the guest for confirmation. */
   summary: string[]
@@ -199,6 +227,9 @@ export interface LiveInspectionResult {
 
 export type LiveProgressEvent =
   | { type: 'started'; sessionId: LiveSessionId; caseRef: string; at: string }
+  /** A media room exists. The case engine mints staff tokens for it itself; the live engine never does. */
+  | { type: 'room_ready'; sessionId: LiveSessionId; caseRef: string; at: string; roomId: string }
+  | { type: 'colleague_changed'; sessionId: LiveSessionId; caseRef: string; at: string; present: boolean }
   | { type: 'camera_changed'; sessionId: LiveSessionId; caseRef: string; at: string; on: boolean }
   | { type: 'evidence_captured'; sessionId: LiveSessionId; caseRef: string; at: string; evidenceId?: string; mediaRef: string }
   | { type: 'fact_reported'; sessionId: LiveSessionId; caseRef: string; at: string; key: string }
@@ -211,6 +242,67 @@ export interface LiveSessionSink {
   loadMedia(mediaRef: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>
   progress(event: LiveProgressEvent): void
   completed(result: LiveInspectionResult): Promise<void>
+}
+
+/**
+ * Optional real-time media room for a live session (Vonage Video). Without it the guest's browser talks to
+ * the live engine directly over its own socket. With it:
+ * - the guest joins a video room from the browser and publishes camera and microphone;
+ * - the room's audio is bridged to the live engine in both directions, so the assistant is heard as a
+ *   normal participant (echo cancellation and barge-in then work like in any call);
+ * - a colleague from the back office can join the same room, see what the guest shows and take over;
+ * - the room can be recorded as evidence for the ticket.
+ * Camera frames for the model still come from the guest's device (see LiveClientMessage 'frame'/'still').
+ */
+export interface LiveMediaRoom {
+  create(input: { caseRef: string }): Promise<{ roomId: string }>
+  /** Short-lived credentials for one participant. Never hand a staff token to a guest. */
+  token(input: { roomId: string; role: 'guest' | 'staff'; ttlSeconds: number }): Promise<{
+    applicationId: string
+    sessionId: string
+    token: string
+    expiresAt: string
+  }>
+  /**
+   * Bridges the room's audio. Resolves once the provider has connected the audio stream (for include
+   * 'guest': once the guest publishes). May be called again for the same room after the bridge closed.
+   * include 'guest' (default) carries only the guest's microphone, so that a colleague who joined is not
+   * transcribed; 'all' carries every participant.
+   */
+  connectAudio(input: { roomId: string; sampleRate: 16000 | 24000; include?: 'guest' | 'all' }): Promise<LiveRoomAudio>
+  /**
+   * Who is in the room right now, by the role in their token. Called on every change and once immediately.
+   * Returns an unsubscribe function. The live engine goes listen-only while staff is greater than zero.
+   */
+  onParticipants(roomId: string, handler: (participants: { guests: number; staff: number }) => void): () => void
+  /** Only after the guest has consented to recording; the device shows the indicator the whole time. */
+  startRecording(roomId: string): Promise<{ recordingId: string }>
+  stopRecording(recordingId: string): Promise<{ durationSeconds?: number }>
+  /** Server-side download of a finished recording. undefined while the provider is still processing it. */
+  fetchRecording(recordingId: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>
+  close(roomId: string): Promise<void>
+}
+
+export interface LiveRoomAudio {
+  /**
+   * Audio of the other participants only, as 16-bit little-endian mono PCM at the agreed sample rate.
+   * It never contains what was written through this bridge: the assistant must not hear itself.
+   */
+  onAudio(handler: (pcm16: Uint8Array) => void): void
+  /**
+   * Audio written here is heard by everyone in the room. The bridge queues it, re-frames it to the
+   * provider's frame size and sends it in real time; callers do not pace.
+   */
+  write(pcm16: Uint8Array): void
+  /**
+   * Resolves when everything written so far has been sent to the room. Because the bridge paces in real time,
+   * the devices play it out within network latency (typically 100 to 300 ms) after this resolves.
+   */
+  whenPlayed(): Promise<void>
+  /** Barge-in: drop audio that was written but not sent yet and tell the provider to drop what it buffered. */
+  clear(): void
+  onClose(handler: () => void): void
+  close(): void
 }
 
 /** A WebSocket-like duplex connection to one guest device. */

@@ -8,6 +8,7 @@
 | Repository infrastructure (this handoff) | Private GitHub repository, collaborator access, GitHub Actions and checks that keep local configuration and runtime data out of Git. Files owned here are `.github/workflows/checks.yml`, `tests/infrastructure/repository.test.ts` and this handoff. |
 | Live inspection session | The separate `live/` project. |
 | Gradium guest voice | Guest playback in `src/adapters/gradium/guest-*` and `local-stt.ts`, authenticated Hono routes in `src/server/voice/`, and `GuestVoicePlayback` in `web/src/voice/`. The main session owns the shared provider entry point and additional streaming adapters. Mount the guest routes with the same reservation redactor used by the case engine. |
+| Voice call handover | `src/server/voice-handover/`, `web/src/voice/`, `scripts/voice-handover-demo.ts`. Human-led guest call, authenticated speaker turns, automatic operational follow-up and targeted staff questions; routes mounted by the existing guest voice router. |
 
 ## From a fresh checkout
 
@@ -35,9 +36,10 @@ Parallel build agents of the main session are writing these directories. Please 
 | `src/core/decision/`, `src/core/reconciler/`, `src/core/knowledge/`, `src/core/signals/`, `src/core/visibility/` | agent turn, tickets, knowledge, signals, audience views |
 | `src/adapters/gemini/`, `src/adapters/vonage/`, `src/adapters/clickhouse/`, `src/adapters/tavily/`, `src/adapters/local-model/`, `src/adapters/authenticity/`, `src/adapters/mock/` | partner adapters and mocks |
 | `src/adapters/vonage-video/` | Vonage Video room for live sessions (two-way audio bridge, staff can join, recording) |
-| `src/adapters/gradium-port/` | the main session's Gradium port implementation (moved here because `src/adapters/gradium/` is taken by "Gradium guest voice") |
+| `src/adapters/gradium/index.ts` and the main session's own files in that directory | Gradium port implementations (speech to text, text to speech). The files `guest-audio.ts`, `guest-speech.ts`, `guest-speech.test.ts` and `local-stt.ts` there belong to "Gradium guest voice". |
 | `src/server/store/`, `src/server/security/`, `src/server/directory/`, `src/server/engine/`, `src/server/http/`, `src/server/config.ts`, `src/server/index.ts` | storage, security, engine, HTTP, composition root |
 | `data/seed/`, `data/arbio/`, `tests/situations/` | seed data, loader for Arbio's pack, situation fixtures |
+| `src/evals/`, `data/evals/`, `scripts/evals/` | gap mining, generated test cases, evaluation runner |
 | `web/` except `web/src/voice/` | web client skeleton |
 | `sim/` | day replayer (built by the live inspection session) |
 

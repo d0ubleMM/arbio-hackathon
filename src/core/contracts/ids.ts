@@ -59,3 +59,8 @@ export interface IdGenerator {
 export interface Clock {
   now(): Date
 }
+
+/** The clock of the demo replayer: it only moves forward, except through a reset of the whole system. */
+export interface SettableClock extends Clock {
+  set(now: Date): void
+}

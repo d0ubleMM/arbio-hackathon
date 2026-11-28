@@ -1,0 +1,25 @@
+{
+  "name": "arbio-live-inspection",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Live voice + camera inspection engine (session manager, brain, voice) for the Arbio case engine.",
+  "engines": { "node": ">=24" },
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "dev": "node --env-file-if-exists=../.env --watch dev/server.ts",
+    "start": "node --env-file-if-exists=../.env dev/server.ts",
+    "tunnel": "cloudflared tunnel --url http://localhost:8796",
+    "test": "node --test --test-force-exit test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "ws": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/ws": "8.18.2",
+    "typescript": "7.0.2"
+  }
+}

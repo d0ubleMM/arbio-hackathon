@@ -39,16 +39,22 @@ export interface Redactor {
  */
 export type VerificationPurpose = 'reveal_access_secret' | 'accept_compensation' | 'entry_consent' | 'change_reservation'
 
-export type SecretName = 'door_code' | 'wifi_password' | 'lockbox_code'
+/** door_code with a reservationId is the guest's personal code; building_code is a shared house-door code. */
+export type SecretName = 'door_code' | 'wifi_password' | 'lockbox_code' | 'backup_code' | 'building_code'
 
 export interface SecretRef {
   unitId: UnitId
   name: SecretName
+  /** For personal access codes: the reservation the code belongs to. */
+  reservationId?: ReservationId
+  /** For codes bound to one lock device (gate, house door, apartment door). */
+  deviceId?: string
 }
 
 /** Looks up a secret value at the moment it is delivered. Results must never be stored or logged. */
 export interface SecretResolver {
-  resolve(ref: SecretRef): string | undefined
+  /** at: the instant the code must be valid (codes change, e.g. monthly building codes). Default: now. */
+  resolve(ref: SecretRef, at?: IsoTime): string | undefined
 }
 
 export type PseudonymKind = 'guest' | 'reservation' | 'contractor' | 'staff'
@@ -67,7 +73,7 @@ export interface AnalyticsEvent {
   seq: number
   at: IsoTime
   type: string
-  actorKind: 'guest' | 'agent' | 'staff' | 'contractor' | 'system'
+  actorKind: 'guest' | 'agent' | 'staff' | 'contractor' | 'system' | 'external' | 'device'
   caseId?: string
   ticketId?: string
   questionId?: string

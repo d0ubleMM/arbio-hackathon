@@ -1,0 +1,216 @@
+{
+ "verdicts": [
+  {
+   "id": "R1a",
+   "verdict": "confirmed",
+   "reason": "Gradium's own fact page states all of it: founded September 2025 by the researchers behind Kyutai, public launch 2 December 2025, the four named founders, $70M at launch extended to $100M in July 2026 with NVIDIA, five languages (en, fr, de, es, pt), and the products listed, including stt-translate, s2s-translate, Phonon and Gradbot. Wording nuance only: Gradium says \"founded by the researchers behind Kyutai\", not \"spun out\".",
+   "sources": [
+    "https://gradium.ai/llm-info",
+    "https://gradium.ai/llms.txt",
+    "https://docs.gradium.ai/guides/faq.md"
+   ]
+  },
+  {
+   "id": "R2a",
+   "verdict": "confirmed",
+   "reason": "The STT WebSocket guide, the lifecycle page, the browser-token page and the OpenAPI spec match the claim: wss://api.gradium.ai/api/speech/asr, x-api-key header, single-use ?token= from GET /api/api-keys/token, JSON setup followed by base64 audio, the listed formats, and a required language in json_config (en, fr, de, es, pt or any). Unknown json_config keys are ignored and log_level reports them, as stated. Two additions: if input_format is omitted the WebSocket assumes wav, and a request without a key gets HTTP 401 with a JSON body on every /api path, which is not the \"HTTP 500 plain text\" error shape the docs describe, so handle both. \"No card\" is on the pricing page; I did not create an account, so \"no approval wait\" is not tested.",
+   "sources": [
+    "https://docs.gradium.ai/guides/speech-to-text.md",
+    "https://docs.gradium.ai/guides/websocket-lifecycle.md",
+    "https://docs.gradium.ai/guides/browser-websockets.md",
+    "https://docs.gradium.ai/guides/transcription-settings.md",
+    "https://docs.gradium.ai/api-reference/openapi.json",
+    "https://gradium.ai/pricing"
+   ]
+  },
+  {
+   "id": "R2b",
+   "verdict": "confirmed",
+   "reason": "Docs confirm a step message every 80 ms with 0.5/1/2/3 s horizons, the 0.5 threshold on the 2 to 3 s horizon, flush, default delay 10, start_s/stop_s and no confidence scores. The Cekura page (updated 23 Nov 2026) shows 219 ms final-text delay and 1.78 s to first text; Gradium's own page quotes the Coval run with 1,560 ms versus 992 ms for Nova-3. Three details to adjust. (1) Two Gradium pages list only discrete delay values (7, 8, 10, 12, 14, 16, 20, 24, 32, 36, 48), so use 16, 20 or 24 rather than any number between 7 and 56. (2) Gradium's skill file says the timestamps run ahead of the audio by about delay_in_frames x 80 ms. (3) Pipecat closes turns with its own local VAD by default and uses Gradium's signal only with enable_turn_detection=True, so \"no second VAD\" holds for Gradbot but not for Pipecat's default setup. The \"off by default\" sentence in the product FAQ exists and contradicts the docs; check it in the first test, as the note says.",
+   "sources": [
+    "https://docs.gradium.ai/guides/speech-to-text.md",
+    "https://docs.gradium.ai/guides/recipes/turn-taking.md",
+    "https://gradium.ai/content/semantic-vad-voice-agents-turn-detection-2026",
+    "https://benchmarks.cekura.ai/stt/gradium-default",
+    "https://gradium.ai/content/stt-api-benchmark-2026-latency-accuracy",
+    "https://gradium.ai/speech-to-text",
+    "https://docs.pipecat.ai/api-reference/server/services/stt/gradium.md",
+    "https://raw.githubusercontent.com/gradium-ai/skills/main/gradium/gradium-speech-to-text/SKILL.md"
+   ]
+  },
+  {
+   "id": "R2c",
+   "verdict": "unconfirmed",
+   "reason": "Every figure in the claim matches its source: Cekura 3.83% overall (rank 23 of 27) and 3.47% on real calls (rank 9), Coval 2.4% as quoted by Gradium, new STT model on 3 November and accuracy update on 10 November, and no Gradium row in Famulor's German STT table. But the question itself, how good German is, has no public measurement; I found none either, so it stays unknown until the on-site test. The same Cekura page adds two things the note leaves out: on clean clips Gradium ranks 26 of 27 (4.02%), and 60% of its errors on real calls are dropped words (median across models 49%). Cekura's test sets are English.",
+   "sources": [
+    "https://benchmarks.cekura.ai/stt/gradium-default",
+    "https://docs.gradium.ai/guides/release-notes/2026-11.md",
+    "https://gradium.ai/content/stt-api-benchmark-2026-latency-accuracy",
+    "https://gradium.ai/speech-to-text",
+    "https://www.famulor.io/blog/voice-ai-german-vs-english-benchmark-2026"
+   ]
+  },
+  {
+   "id": "R3a",
+   "verdict": "partly_correct",
+   "corrected_statement": "A REST file endpoint for WAV, raw PCM and Ogg/Opus is documented (docs and OpenAPI: POST https://api.gradium.ai/api/speech/asr, Content-Type audio/ogg or audio/opus, required json_config with language, NDJSON reply, session cap 3000 s). The 401 probe does not show that it is live, the path is ambiguous because Gradium's own tested scripts use POST /api/post/speech/asr, and no real WhatsApp file has been sent through it yet.",
+   "reason": "The documented request is as the note describes, and Meta's reference confirms voice notes arrive as audio/ogg; codecs=opus. Four corrections. (1) I repeated the keyless probe: every path under /api, including an invented one, returns the same 401 {\"detail\":\"No authentication provided.\"}, so the probe says nothing about this endpoint. (2) Gradium's skill files (August 2026, marked as tested) call /api/post/speech/asr with redirects disabled and warn against following redirects with the key header, while the docs call /api/speech/asr and use curl -L. Test the docs path first with redirects off and switch if a 3xx comes back. (3) The 300 s cap in the skill file is outdated: the release notes of 2 September 2026 raised sessions to 3000 s, so the 5-minute limit is not needed. (4) The skill file reports that a malformed json_config value (for example keywords as a plain array) returns an empty 200 with no error; an empty transcript should make you check json_config first. If REST misbehaves, both SDKs can transcribe a finished buffer over the WebSocket with input_format opus.",
+   "sources": [
+    "https://docs.gradium.ai/guides/speech-to-text-rest.md",
+    "https://docs.gradium.ai/api-reference/openapi.json",
+    "https://docs.gradium.ai/guides/limits.md",
+    "https://docs.gradium.ai/guides/release-notes/2026-09.md",
+    "https://raw.githubusercontent.com/gradium-ai/skills/main/gradium/gradium-api/SKILL.md",
+    "https://raw.githubusercontent.com/gradium-ai/skills/main/gradium/gradium-speech-to-text/scripts/transcribe.py",
+    "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/audio/",
+    "https://registry.npmjs.org/@gradium%2Fsdk"
+   ]
+  },
+  {
+   "id": "R3b",
+   "verdict": "confirmed",
+   "reason": "The docs list only WAV, raw PCM, Ogg/Opus and the telephony formats; the skill file says MP3, M4A and video are rejected and gives the ffmpeg line; the npm README says the SDK examples decode with FFmpeg to 24 kHz mono PCM16; stt-translate is documented for both transports at 4 credits per second. Nothing here was run by me.",
+   "sources": [
+    "https://docs.gradium.ai/guides/limits.md",
+    "https://docs.gradium.ai/guides/speech-to-text-overview.md",
+    "https://docs.gradium.ai/guides/credits.md",
+    "https://raw.githubusercontent.com/gradium-ai/skills/main/gradium/gradium-speech-to-text/SKILL.md",
+    "https://registry.npmjs.org/@gradium%2Fsdk"
+   ]
+  },
+  {
+   "id": "R4a",
+   "verdict": "confirmed",
+   "reason": "Endpoints, request shape, model names (default, and gradium-tts-beta-202611 since 24 Nov 2026), output formats without MP3 and the 1,500-character Free-plan cap match the docs. Caveats: Gradium's skill files use POST /api/post/speech/tts instead of /api/speech/tts, the same path ambiguity as for STT. The 50 ms and 53 ms figures are both quoted by Gradium (the Coval board is not readable without a browser), and Gradium's benchmark page still shows a 214 ms median for the model that was in production until 30 September, so plan for a few hundred milliseconds end to end. Famulor's 1,128 ms German pipeline median is confirmed (four calls, Gradium as voice only). Whether an opus reply shows up as a real WhatsApp voice note is untested.",
+   "sources": [
+    "https://docs.gradium.ai/guides/text-to-speech.md",
+    "https://docs.gradium.ai/guides/text-to-speech-rest.md",
+    "https://docs.gradium.ai/guides/limits.md",
+    "https://docs.gradium.ai/guides/release-notes/2026-11.md",
+    "https://docs.gradium.ai/guides/release-notes/2026-09.md",
+    "https://gradium.ai/llm-info",
+    "https://gradium.ai/content/tts-latency-benchmark-2026",
+    "https://www.famulor.io/blog/voice-ai-german-vs-english-benchmark-2026",
+    "https://raw.githubusercontent.com/gradium-ai/skills/main/gradium/gradium-api/SKILL.md"
+   ]
+  },
+  {
+   "id": "R4b",
+   "verdict": "confirmed",
+   "reason": "The German library page shows Femke, Alexander, Christian and Florian with those ids plus \"another 57\" Standard German voices and a separate Austrian set; the Lorena and Mats ids are on LiveKit's Gradium page; the list filters locale, gender and use_case exist since 23 Oct 2026; padding_bonus, temp, rewrite_rules, the break and flush tags and WebSocket-only dictionaries are in the docs. cfg_coef is not on Gradium's voice-settings page; it is documented on LiveKit's Gradium page (1.0 to 4.0, default 2.0) and in Gradium's skill files. There is no emotion parameter. Extra: the voice list also accepts channel=telephony for voices tested at 8 kHz.",
+   "sources": [
+    "https://gradium.ai/voices/library/standard-german",
+    "https://docs.livekit.io/agents/models/tts/gradium.md",
+    "https://docs.gradium.ai/guides/voice-settings.md",
+    "https://docs.gradium.ai/guides/release-notes/2026-10.md",
+    "https://docs.gradium.ai/api-reference/openapi.json",
+    "https://docs.gradium.ai/guides/recipes/telephony-audio.md"
+   ]
+  },
+  {
+   "id": "R5a",
+   "verdict": "confirmed",
+   "reason": "Docs, FAQ, the voice-cloning page and the terms match: a sample of 10 s or more via POST /api/voices/ (audio_file, name, language), 3 custom voices on Free, consent of the voice owner required and impersonation without authorization prohibited, Pro clones need 30+ minutes, the M plan, 1M credits and a manual review, Voice Design takes up to 500 characters and returns candidates in 3 to 5 s. One correction to the accent remark: Voice Localization is out of beta (API and Studio) and creates a version of a clone or designed voice in another language or accent, so one brand voice can serve German, English and Spanish instead of one unrelated voice per language.",
+   "sources": [
+    "https://docs.gradium.ai/guides/voices/custom-voices.md",
+    "https://docs.gradium.ai/guides/voices/voice-design.md",
+    "https://docs.gradium.ai/guides/voices/voice-localization.md",
+    "https://docs.gradium.ai/guides/limits.md",
+    "https://docs.gradium.ai/guides/faq.md",
+    "https://gradium.ai/voice-cloning",
+    "https://gradium.ai/terms-of-service"
+   ]
+  },
+  {
+   "id": "R6a",
+   "verdict": "confirmed",
+   "reason": "PyPI shows gradium 0.6.5 uploaded 13 Nov 2026 for Python 3.10 and later. npm shows @gradium/sdk 0.2.0 from 16 Nov 2026 (first release 6 Oct 2026), Node 18 and later, with TTS, STT, S2S, voices, credits and browser tokens. The gradium-js repository returns 404, the MCP server is in the November release notes, the skills repository exists, and the installation page covers Python only.",
+   "sources": [
+    "https://pypi.org/pypi/gradium/json",
+    "https://registry.npmjs.org/@gradium%2Fsdk",
+    "https://docs.gradium.ai/guides/release-notes/2026-11.md",
+    "https://github.com/gradium-ai/skills",
+    "https://docs.gradium.ai/guides/installation.md"
+   ]
+  },
+  {
+   "id": "R6b",
+   "verdict": "partly_correct",
+   "corrected_statement": "Gradbot is as described, but paired with Gemini's OpenAI-compatible endpoint it will, on current evidence, hold a plain conversation and fail at tool calls: tool calls are likely to be dropped silently, the request after a tool call may be rejected, and with the base URL written with a trailing slash every LLM request returns 404. Build the tool-driven guest call on Pipecat or LiveKit Agents with Gradium STT/TTS and the native Gemini plugin, or keep Gradbot and put a small translating proxy in front of Gemini that adds the missing index and the thought signature (or Google's documented placeholder skip_thought_signature_validator).",
+   "reason": "I did not run it. This comes from Gradbot's source (llm.rs is identical in the PyPI 0.2.0 source archive and on main), Google's docs and recent bug reports from other projects. (1) Base URL: Gradbot builds the request URL from the untrimmed base URL, so the URL in the note, ending in /openai/, becomes .../openai//chat/completions. A keyless request to that path returns 404, while .../openai/chat/completions reaches the API. Set LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai without the trailing slash. (2) Tool calls: Gradbot's stream parser requires an index field on every streamed tool call. Gemini's OpenAI-compatible endpoint sends tool calls without it, reported again on 26 Oct and 20 Nov 2026. Gradbot then fails to parse the chunk, logs \"failed to parse SSE chunk\" and carries on, so the tool never runs and the agent goes quiet. (3) Thought signatures: Gradbot keeps only id, name and arguments of a tool call. Google's docs say Gemini 3 and 4 answer with a 4xx when a function call of the current turn comes back without its signature, and other OpenAI-style clients hit exactly this 400 in October 2026. Gradbot adds an empty user message after the tool result, which may or may not avoid the check. (4) Gemini 2.5, where signatures are optional and thinking can be switched off, is limited to accounts that used it before. Confirmed parts: version 0.2.0 from 31 Jul 2026, Python 3.12 and later, wheels only for macOS arm64, Linux x86_64 and Windows, handle_session with bundled browser audio, barge-in with fade-out, the LLM_* variables, max_completion_tokens (default 4096), the reasoning_effort advice and the text-only LLM path. Gradium's own page for this hackathon points real-time agents to LiveKit and Pipecat, not to Gradbot.",
+   "sources": [
+    "https://raw.githubusercontent.com/gradium-ai/gradbot/main/gradbot_lib/src/llm.rs",
+    "https://raw.githubusercontent.com/gradium-ai/gradbot/main/gradbot_lib/src/multiplex.rs",
+    "https://pypi.org/pypi/gradbot/json",
+    "https://github.com/gradium-ai/gradbot",
+    "https://aistudio.google.com/docs/openai.md",
+    "https://aistudio.google.com/docs/thought-signatures.md?generate-content=true",
+    "https://aistudio.google.com/docs/models.md",
+    "https://github.com/milind-soni/OpenMausBot/issues/3540",
+    "https://github.com/BerriAI/litellm/pull/53182",
+    "https://github.com/open-webui/open-webui/issues/28492",
+    "https://github.com/dagger/dagger/issues/14877",
+    "https://discuss.ai.google.dev/t/gemini-openai-compatibility-issue-with-tool-call-streaming/59886",
+    "https://gradium.link/big-berlin-hack"
+   ]
+  },
+  {
+   "id": "R6c",
+   "verdict": "confirmed",
+   "reason": "The LiveKit, Pipecat, Vapi, Agora and telephony statements match the linked docs, and Vonage's WebSocket page confirms 16-bit PCM at 8, 16 or 24 kHz in roughly 20 ms packets with the clear command. Gradbot's Twilio server sits in the Rust server binary, not in the Python package. Two additions. Pipecat, which has Gradium STT and TTS services, also ships a Vonage serializer (for the Vonage Video Audio Connector), a WhatsApp Business Calling transport and a browser WebRTC transport that needs no provider, so a browser or WhatsApp call with Gradium voices does not need a hand-written bridge there. LiveKit Inference offers Gradium TTS only and runs on LiveKit's account instead of your Gradium key; ask Gradium staff whether that counts as \"working API calls to Gradium\" for the side challenge.",
+   "sources": [
+    "https://docs.livekit.io/agents/models/stt/gradium.md",
+    "https://docs.livekit.io/agents/models/tts/gradium.md",
+    "https://docs.pipecat.ai/api-reference/server/services/stt/gradium.md",
+    "https://docs.pipecat.ai/api-reference/server/services/tts/gradium.md",
+    "https://docs.pipecat.ai/api-reference/server/services/serializers/vonage.md",
+    "https://docs.pipecat.ai/pipecat/features/whatsapp.md",
+    "https://docs.gradium.ai/integrations/agent-frameworks/vapi.md",
+    "https://docs.agora.io/en/ai/models/tts/gradium.md",
+    "https://docs.gradium.ai/guides/recipes/telephony-audio.md",
+    "https://developer.vonage.com/en/voice/voice-api/concepts/websockets"
+   ]
+  },
+  {
+   "id": "R7a",
+   "verdict": "partly_correct",
+   "corrected_statement": "The plan facts are right: Free has 20k credits a month, 2 TTS and 3 STT sessions in parallel and 1,500 characters per TTS session; XS costs $9 for 180k credits. For this event each participant gets 100K Gradium credits through a coupon posted in the hackathon Discord, redeemed in Gradium Studio with the email used for the hackathon registration, and Gradium staff give more on request. Whether coupon accounts keep the Free-plan caps is not stated.",
+   "reason": "Pricing page, limits page, credits page and the pricing post of 26 Nov 2026 confirm every plan number in the claim, including the cut from 45k to 20k and STT at 2 credits per second. What is outdated is the event part: the note says no amount is published and suggests the $9 plan as the fix. Gradium's page for this hackathon states 100K credits per participant and \"Ran out of credits? Reach out to our staff\". At roughly 500 credits per minute of live call, that is about three hours per participant. Still open: whether the 2 parallel TTS sessions and the 1,500-character cap apply to coupon accounts. Note also that when credits reach zero the API stops unless pay-as-you-go is switched on.",
+   "sources": [
+    "https://gradium.ai/pricing",
+    "https://docs.gradium.ai/guides/limits.md",
+    "https://docs.gradium.ai/guides/credits.md",
+    "https://gradium.ai/blog/new-pricing-2026",
+    "https://gradium.link/big-berlin-hack",
+    "https://gradium.link/how-to-redeem",
+    "https://luma.com/bbh"
+   ]
+  },
+  {
+   "id": "R8a",
+   "verdict": "partly_correct",
+   "corrected_statement": "A Gradium side challenge for this event is published: \"Best use of voice with Gradium · Big Berlin Hack, November 28–29, 2026\". To qualify: redeem the credits with the hackathon email, make working Gradium API calls during judging, select the Gradium side challenge in the submission, and show the feature end to end in the demo. Judges look at usefulness, interaction and execution. The prize is 1M credits per team plus a fast track into the startup programme. The facts about earlier events are right; the \"Smoothy\" attribution remains unverified.",
+   "reason": "The earlier events check out: Gradium was a partner of the April 2026 edition, the Paris event on 9 July 2026 had \"Best Use of Gradium\" with $500 plus 10M credits at Gradium's discretion, the Berlin event on 29 May gave 900k credits for first place, and the TensorTonic contest gives 145K credits per participant. The LinkedIn posts about Smoothy are not readable without login, though Gradium's page lists \"a companion that calls older adults every day and alerts family\" among ideas from past hackathons. The statements \"no published Gradium judging criteria found\" and \"the public pages list no Gradium side challenge\" are wrong: Gradium's short link gradium.link/big-berlin-hack leads to the challenge page with rules, credits, prizes and criteria. The Luma and venue pages indeed do not mention it.",
+   "sources": [
+    "https://gradium.link/big-berlin-hack",
+    "https://mesquite-pyrite-bca.notion.site/Best-use-of-voice-with-Gradium-Big-Berlin-Hack-4151bc0a34a381bf84beceb42c58a827",
+    "https://gradium.link/how-to-redeem",
+    "https://luma.com/bigberlinhack",
+    "https://iterate.inc/agentic-gtm",
+    "https://luma.com/juded1wb",
+    "https://www.tensortonic.com/contests/gradium-voice-challenge",
+    "https://luma.com/bbh",
+    "https://thedelta.io/events/big-berlin-hack-350-builders-from-all-over-europe"
+   ]
+  }
+ ],
+ "missed": [
+  "The side challenge page for this weekend is public at https://gradium.link/big-berlin-hack. It says one working voice feature is enough to qualify, and that projects which do not select the Gradium side challenge in the submission form may not be judged. It recommends a backup demo video. What sets a project apart, in Gradium's words: a voice designed for the product, a conversation translated live between two speakers, or offline speech with Phonon. Two of its own examples match our product: \"turn a spoken field note into a report\" and \"read the next repair step aloud while someone's hands are busy\". A designed brand voice and a translated hand-off between guest and craftsman (stt-translate or s2s-translate) are therefore worth more than the note assumes.",
+  "A documented route for the guest call that handles Gemini tool calling natively: Pipecat with GradiumSTTService, GoogleLLMService and GradiumTTSService. Pipecat's Gemini adapter stores and re-sends thought signatures (https://raw.githubusercontent.com/pipecat-ai/pipecat/main/src/pipecat/adapters/llm/services/gemini_adapter.py), and its SmallWebRTCTransport connects a phone browser without a WebRTC provider and carries audio, video and data, which also fits the live camera idea (https://docs.pipecat.ai/api-reference/server/services/transport/small-webrtc.md). Start from examples/voice/voice-gradium.py and replace OpenAILLMService with GoogleLLMService. LiveKit Agents is the equivalent; its Google plugin also stores thought signatures and its Gradium plugin is Python only. The public project EchoClaim combined Gradium STT/TTS with a native Gemini client through LiveKit, not through Gradbot's LLM path (https://github.com/IamHetPatel/EchoClaim). I did not run any of this.",
+  "Timestamps are offset. Gradium's skill file says STT timestamps run ahead of the audio by about delay_in_frames x 80 ms (the same file at delay 10 and 40 shifted by 2.4 s) and that the REST default delay is much larger than the documented 10. To line up a guest's narration with video frames, set delay_in_frames explicitly and subtract delay x 0.08 s from every timestamp. Source: https://raw.githubusercontent.com/gradium-ai/skills/main/gradium/gradium-speech-to-text/SKILL.md",
+  "Gradbot pitfalls from Gradium's own Gradbot skill file: the default silence_timeout_s of 5 s makes the agent prompt itself again when the user is quiet, so set it to 0.0 unless that is wanted, and keep browser echo cancellation on or the agent hears its own voice (https://raw.githubusercontent.com/gradium-ai/gradbot/main/skills/gradbot-voice-agent/SKILL.md). The PyPI wheel dates from 31 July 2026, before the new STT model of 3 November, and main contains later STT protocol changes that are not released, so run the simple_chat demo against today's API before building on it (https://pypi.org/pypi/gradbot/json).",
+  "German and numbers need their own test. In Famulor's run of 13 Oct 2026 (one interruption per language, LiveKit with Soniox STT) the stack with Gradium as voice went silent 1,410 ms after a German interruption versus 463 ms in English. Gradium's STT FAQ warns that people slow down when reading digits and the model can end the turn too early, which matters for door codes and phone numbers (https://gradium.ai/speech-to-text). In the same Famulor test Gemini 3.5 Transcribe Live reached 1.24% German word error rate on eight clips, and Google lists gemini-3.5-transcribe as a speech-to-text model with language detection, speaker separation and word timestamps (https://aistudio.google.com/docs/models.md). That is the natural comparison for the on-site test and the path for languages outside Gradium's five.",
+  "Submission checklist from Gradium's hackathon guide (https://gradium.link/how-to-redeem): the repository and demo link must be visible to the judges, the submission must say where Gradium is used and name the model, voice or feature, and every team member should use the same email for the hackathon and Gradium Studio. The guide also says private beta features still require access, which covers speaker separation. Outside the event, the API stops when plan credits run out unless pay-as-you-go is switched on (https://gradium.ai/pricing)."
+ ],
+ "overall": "On Gradium's own API the note is reliable: endpoints, formats, limits, prices, SDK versions and benchmark figures match the primary sources I opened. It is wrong in three places that change the plan: the Gradium side challenge is in fact published (qualification rules, 100K credits per participant, judging on usefulness, interaction and execution); the recommended guest call on Gradbot with Gemini's OpenAI-compatible endpoint has documented failure points at tool calls and returns 404 with the base URL as written; and the 401 probe does not show that the file endpoint is live, while Gradium's own scripts use a different REST path. German STT accuracy is still unmeasured, so the 10-minute comparison on site remains necessary. Because one working voice feature is enough to qualify, build voice-note transcription and a spoken next step first, test Gradbot with Gemini and one tool call in the first 30 minutes, and move the call to Pipecat or LiveKit with the native Gemini plugin if tool calls vanish."
+}

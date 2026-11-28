@@ -29,16 +29,17 @@ export type GradiumLanguage = (typeof GRADIUM_LANGUAGES)[number]
 
 /**
  * Default voices by language, used when neither the call nor the configuration names a voice.
- * Each is the featured voice of its accent page in Gradium's voice library:
- *   de  Lorena  "German · Young Adult · Female"  https://gradium.ai/voices/library/standard-german
- *   en  Harper  "English · Adult · Female"       https://gradium.ai/voices/library/general-american
- * Both also appear in the list of Gradium flagship voices at https://docs.livekit.io/agents/models/tts/gradium.
- * Nobody has listened to them for this project yet: pick by ear in Gradium Studio and set GRADIUM_VOICE_ID.
+ *   de  Annika  Standard German; the customer-service voice in the comparison on
+ *               https://gradium.ai/blog/more-than-1000-voices
+ *   en  Taylor  "A warm and efficient American adult voice that fits perfectly for automated customer
+ *               support", from the voice catalogue in https://docs.gradium.ai/api-reference/openapi.json
+ * These are the same two voices the guest playback in guest-speech.ts uses, so that a guest hears one
+ * assistant voice everywhere; change them together. GRADIUM_VOICE_ID overrides both.
  * Other languages use the English voice (Gradium voices read all five languages, with an accent).
  */
 export const DEFAULT_VOICES: Readonly<Record<'de' | 'en', string>> = {
-  de: 'aBNlTApBeOlVKa23',
-  en: '4SZHfMpw-p46Ywgs',
+  de: 'p6Uutkyi3j2iNAUu',
+  en: 'EfuzJVuTmw_mA7PC',
 }
 
 /**

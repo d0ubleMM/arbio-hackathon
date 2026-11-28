@@ -1,3 +1,5 @@
+import { callLifecycle } from '../voice-handover/coordinator'
+import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { Hono } from 'hono'
 import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
 import type { HttpDeps } from '../../core/contracts/modules'
@@ -6,7 +8,7 @@ import type { Redactor } from '../../core/contracts/security'
 
 type VoiceDeps = Pick<HttpDeps,
   'tokens' | 'engine' | 'core' | 'clock' | 'directory' | 'playbooks' | 'policyRules' |
-  'config' | 'logger' | 'rateLimiter'>
+  'config' | 'logger' | 'rateLimiter' | 'ids'>
 
 /** Only a message already delivered to this guest can be selected for synthesis. */
 export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, request?: typeof fetch) {
@@ -24,6 +26,8 @@ export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, requ
     const caseId = asId<CaseId>(c.req.param('caseId'))
     if (world.cases[caseId]?.reservationId !== access.reservationId) return c.body(null, 404)
     const view = deps.core.visibility.guestCase(world, caseId, deps)
+    if (view.handledBy === 'team' || world.cases[caseId]?.status === 'handed_over' ||
+        callLifecycle(deps.engine.eventsOfCase(caseId)).phase !== 'assistant') return c.body(null, 409)
     const message = view.messages.find(m => m.id === c.req.param('messageId') && m.from === 'assistant')
     if (!message?.text.trim()) return c.body(null, 404)
 
@@ -66,5 +70,6 @@ export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, requ
       return c.body(null, 502)
     }
   })
+  app.route('/', createVoiceCallRoutes(deps, redactor))
   return app
 }

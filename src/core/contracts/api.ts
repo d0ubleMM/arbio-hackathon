@@ -122,6 +122,8 @@ export interface KnowledgeApi extends Reactor {
 }
 
 export interface DecisionApi extends Reactor {
+  /** Specs of the RESERVED_FACTS that a perception model should also look for in every guest message. */
+  globalFactSpecs(): FactSpec[]
   /** The menu for the agent's next move. Deterministic and ordered by preference. */
   allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps): AllowedAction[]
   buildContext(world: WorldState, caseId: CaseId, deps: CoreDeps, redactor: Redactor): DecisionContext
@@ -184,6 +186,36 @@ export interface VisibilityApi {
 // ---------------------------------------------------------------------------------------------------
 // Engine (src/server/engine): the only place where core logic meets I/O
 // ---------------------------------------------------------------------------------------------------
+
+/**
+ * The I/O half of the engine (src/server/engine/io): model calls, media handling, messaging, verification,
+ * mirroring. Every method turns outside work into events and never throws: failures become events
+ * (outbound.failed, security.flagged, ...) or an { ok: false } result. The loop half calls these and owns
+ * ordering, appending and the world.
+ */
+export interface EngineIo {
+  /** Model and media work that a stored event calls for (classification, fact extraction, media analysis). */
+  perceive(event: EventEnvelope, world: WorldState): Promise<NewEvent[]>
+  /** Carries out one requested side effect (outbound.requested, verification.requested, system_action.requested). */
+  perform(event: EventEnvelope, world: WorldState): Promise<NewEvent[]>
+  /** Mirrors ticket changes into the company's ticket system and writes analytics rows. */
+  mirror(batch: EventEnvelope[], world: WorldState): Promise<NewEvent[]>
+  /** Turns raw contractor messages into events (sender check, media download, transcription, interpretation). */
+  intakeContractorMessages(messages: InboundChannelMessage[], world: WorldState): Promise<NewEvent[]>
+  /** Validates and stores an upload and returns the event announcing it. */
+  storeGuestMedia(
+    input: { caseId: CaseId; bytes: Uint8Array; declaredMime: string; kind: MediaKind; capturedLive: boolean; durationSeconds?: number },
+    world: WorldState,
+  ): Promise<{ ok: true; mediaId: MediaId; events: NewEvent[] } | { ok: false; reason: string }>
+  checkVerification(
+    input: { caseId: CaseId; purpose: VerificationPurpose; code: string },
+    world: WorldState,
+  ): Promise<{ ok: boolean; reason?: string; events: NewEvent[] }>
+  interpretStaffAnswer(
+    input: { questionId: QuestionId; text?: string; audio?: { bytes: Uint8Array; mime: string } },
+    world: WorldState,
+  ): Promise<StaffAnswerDraft>
+}
 
 /**
  * The engine owns the loop: append events, fold them into the world, let the reactors and reconcilers

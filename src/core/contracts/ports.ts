@@ -102,12 +102,17 @@ export interface PerceptionModel {
     specs: FactSpec[]
     language: LanguageTag
   }): Promise<MediaAnalysis>
-  /** Reads a craftsman's free-text or transcribed reply. nowLocal and timezone resolve "Thursday morning". */
+  /**
+   * Reads a craftsman's free-text or transcribed reply (also the narration of a video of the finished
+   * work). nowLocal and timezone resolve "Thursday morning". attributeKeys is the vocabulary of unit
+   * attributes; details.learned may only use these keys.
+   */
   interpretContractorMessage(input: {
     text: RedactedText
     ticket: { title: string; team: Team; status: TicketStatus }
     nowLocal: string
     timezone: string
+    attributeKeys: string[]
     language?: LanguageTag
   }): Promise<ContractorInterpretation>
   restateStaffAnswer(input: {
@@ -319,12 +324,19 @@ export interface TicketSystem {
 // Storage
 // ---------------------------------------------------------------------------------------------------
 
-/** Synchronous, append-only, totally ordered. */
+/**
+ * Append-only, totally ordered log: the system of record. There is exactly one writer (the engine), so the
+ * store assigns seq as lastSeq + 1 without gaps. Implementations: SQLite (default, zero set-up), memory
+ * (tests) and ClickHouse (payload encrypted before it leaves the server).
+ */
 export interface EventStore {
-  /** Atomically appends and assigns id and seq. */
-  append(events: NewEvent[], at: IsoTime): EventEnvelope[]
-  readFrom(afterSeq: number, limit?: number): EventEnvelope[]
-  lastSeq(): number
+  /** Atomically appends the batch and assigns id and seq. */
+  append(events: NewEvent[], at: IsoTime): Promise<EventEnvelope[]>
+  /** Events with seq greater than afterSeq, in order. */
+  readFrom(afterSeq: number, limit?: number): Promise<EventEnvelope[]>
+  lastSeq(): Promise<number>
+  /** Removes everything. Only used by the demo reset. */
+  clear(): Promise<void>
 }
 
 export interface StoredMedia {

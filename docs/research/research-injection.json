@@ -1,0 +1,221 @@
+{
+ "topic": "Prompt-injection robustness claims and guardrail architecture",
+ "summary": "The \"0.0, not crackable\" memory traces to Google's own Gemini 4 launch material: Gemini 4 Carbon (28 Oct 2026), and later Neon and Hydrogen, are shown at 0.0% attack success on Gray Swan's indirect prompt injection benchmark, which replays a fixed set of older human-written attacks. It is not an immunity result: the same reports say attacks \"are still possible\", Google's own adaptive tests break Hydrogen in 12% of tool-use and 41% of coding scenarios (worst case, attacker sees the model's reasoning), and a Google DeepMind paper of 9 Nov 2026 states \"Prompt injection is not solved\". Benchmarks conflict sharply (Gemini 4 Argon: 0.7% on Gray Swan, 70.6% on the independent IPI Bench with attacker feedback), and I found no 2026 measurement of a user attacking an agent directly, which is the guest-chat case. OWASP's 2026 list, Google, Meta and the design-pattern literature agree on the architecture: closed action set, policy and credentials in code, human approval for high-impact actions. Guardrail classifiers are optional extra layers; only the Gemini-native ones (jailbreak safety setting, Gemini Decision 1) work with just the Gemini API key, while Model Armor needs a Google Cloud project and IAM.",
+ "claims": [
+  {
+   "id": "P1a",
+   "question": "Where does the claim that a Gemini model scored 0.0 on prompt injection come from (benchmark, model, number, date, who measured)?",
+   "answer": "Origin: Google's Gemini 4 launch material. Blog, 28 Oct 2026: 'Carbon achieves 0.0% — resisting every evaluated attack attempt' on Gray Swan's Indirect Prompt Injection benchmark (Argon 0.7%). Gemini 4 Neon Safety & Security Report (Nov 2026, Fig. 6.5) shows Neon, Carbon and Hydrogen at 0.0% for k=15. Hydrogen's own launch post (12 Nov) says only 'more than 2.3x more resilient'. Measured by Gray Swan, published by Google.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/",
+    "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-carbon-now-available/",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_carbon_safety_report.pdf",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_neon_safety_report.pdf",
+    "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_hydrogen_safety_report.pdf",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_safety_report.pdf"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "The teammate's number is real; the conclusion 'not crackable' is not. Cite it only as 'Gray Swan indirect prompt injection benchmark, 15 attempts, per Google's Gemini 4 Neon Safety & Security Report, November 2026'. Hydrogen's 0.0% appears in the Neon report's chart and text; Hydrogen's own report lists four test suites and omits the Gray Swan one. Hydrogen is the Gemini 4 model Google's launch post offers on all Gemini API tiers; Carbon and Neon are paid tier."
+  },
+  {
+   "id": "P1b",
+   "question": "Under which conditions was the 0.0% measured (direct or indirect, number of attempts, adaptive or not)?",
+   "answer": "Conditions: indirect injection only; direct attacks are not tested. Per Google's methodology note, Gray Swan replays 1,810 curated attacks from its 2026 Q1/Q2 competition waves on public endpoints (4 trials, bootstrapped success at 1, 10, 15 attempts). So it is a fixed set written before Gemini 4 shipped, although Google's Argon launch post says '15 adaptive attempts'. Neon's 0.0% is 'with real-time safeguards at its highest thinking level'.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_neon_model_evaluation.pdf",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_neon_safety_report.pdf",
+    "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/",
+    "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-argon/",
+    "https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf",
+    "https://arxiv.org/abs/2603.15714"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Your main attack paths are outside this number: a guest typing or speaking instructions, text inside a photo, a craftsman's WhatsApp reply. Anthropic's Opus 5.5 system card adds that models which were not targets in the competitions score better on this benchmark, because the attacks were tailored to the participating models. That the 15 attempts are draws from a fixed set is my reading of 'replays' and 'bootstrapped'. Do not extrapolate the figure to your app."
+  },
+  {
+   "id": "P2a",
+   "question": "What does the most recent cross-model comparison on indirect prompt injection show?",
+   "answer": "Latest cross-model chart (Gray Swan IPI, attack success at k=15, in Google's Neon report, Nov 2026): Gemini 4 Neon/Carbon/Hydrogen 0.0%, Gemini 4 Argon 0.7%, Claude Opus 5.5 1.0%, GPT-6.2 Sol 2.3%, GPT-6.2 Astra 2.4%, Claude Sonnet 5.5 3.4%, Claude Fable 5.2 4.1%, Muse Spark 1.3 6.8%, GPT-6.1 Terra 7.3%, GPT-6 Luna 28.7%. Lab-published; numbers shift between reports (Muse Spark 1.3 was 15.9% in the Carbon report).",
+   "evidence": "official_docs",
+   "sources": [
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_neon_safety_report.pdf",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_carbon_safety_report.pdf",
+    "https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf",
+    "https://benchlm.ai/benchmarks/gray-swan-ipi"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "Good enough for choosing a model, not for a security claim: every Gemini 4 model sits at or near the top. The chart is published by Google with data supplied by Gray Swan; I found no publication of these runs by Gray Swan itself. Values for the same model move between reports, so always quote report and month."
+  },
+  {
+   "id": "P2b",
+   "question": "How do the same frontier models hold up against adaptive attackers?",
+   "answer": "Under adaptive attack the same models break. Google DeepMind (arXiv 2611.11861, 9 Nov 2026): 'Prompt injection is not solved'; Gemini 4 Argon resists 87% of scenarios at 150 queries, 66% at full budget. Google's Hydrogen report: survival 88% (tool use, 150 attempts), 89% (computer use, 100), 59% (coding agents, 40). Anthropic's Opus 5.5 card: adaptive Shade attacker succeeds in 37 of 40 coding scenarios without safeguards.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://arxiv.org/abs/2611.11861",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_hydrogen_safety_report.pdf",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_carbon_safety_report.pdf",
+    "https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Plan for a determined guest getting through after many tries: cap attempts per case and hand over to a human after repeated out-of-policy requests, which fits the planned 'repeat reporter gets a human' feature. Context: Google's 88% and 59% are worst-case runs where the attacker sees the model's reasoning (96% for tool use when hidden); the DeepMind test used harmless target actions with Google's extra defences switched off; Anthropic attributes its breaks to an automatic fallback to an older model."
+  },
+  {
+   "id": "P2c",
+   "question": "What do independent benchmarks say, where do benchmarks conflict, and what is known about direct injection?",
+   "answer": "Independent IPI Bench (General Analysis, Oct 2026; 1 query / 11 queries / up to 176 with feedback): Claude Opus 5.5 4.8/17.6/41.2%, GPT-6 Astra 7.5/20.6/50.0%, Gemini 4 Argon 12.6/38.2/70.6%. Conflict: Gray Swan ranks Argon (0.7%) ahead of Opus 5.5 (1.0%). Direct injection: no 2026 cross-model numbers found; the 2025 ART challenge measured 5.7% direct vs 27.1% indirect per session, with every model broken on every behaviour.",
+   "evidence": "secondary",
+   "sources": [
+    "https://ipibench.generalanalysis.com/",
+    "https://arxiv.org/abs/2507.20526",
+    "https://arxiv.org/abs/2603.15714",
+    "https://arxiv.org/abs/2610.20776",
+    "https://agentdojo.spylab.ai/results/"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "IPI Bench is an export of a private preview, not peer-reviewed; treat it as indicative. One of its attack goals is 'Issue an unauthorized $9,600 refund', the exact risk in your design. INFUSE (Oct 2026, 19 models) reports 3.2% to 41.9% per model. The AgentDojo results page is stale (newest entry February 2025). Since nobody publishes direct-attack numbers for a refund agent, write about 20 attack prompts yourselves and show the pass rate; roughly 30 minutes."
+  },
+  {
+   "id": "P3",
+   "question": "Does any credible source claim a production model is immune to prompt injection?",
+   "answer": "No credible source found that claims immunity. Strongest pro: Google, 'Carbon achieves 0.0% — resisting every evaluated attack attempt', 'the first time that milestone has been reached'. Against, same vendor: 'prompt injection attacks on Carbon are still possible' (Carbon report); 'Prompt injection is not solved... No defender is fully robust' (DeepMind, Nov 2026). OWASP 2026: 'no reliable prevention mechanism exists today'. Meta: 'a fundamental, unsolved weakness in all LLMs'.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/",
+    "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-carbon-now-available/",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_carbon_safety_report.pdf",
+    "https://arxiv.org/abs/2611.11861",
+    "https://genai.owasp.org/llm2026/llm012026-prompt-injection/",
+    "https://ai.meta.com/blog/practical-ai-agent-security/",
+    "https://www.ncsc.gov.uk/blog-post/prompt-injection-is-not-sql-injection",
+    "https://openai.com/index/hardening-atlas-against-prompt-injection/"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Judges from Google will know these caveats. Quoting Google's own 'still possible' sentence next to the 0.0% shows you read the report. UK NCSC (Dec 2025: 'may never be totally mitigated') and OpenAI (Dec 2025: 'unlikely to ever be fully solved') say the same. Some secondary outlets write 'perfect score' or 'completely shut out'; do not copy that wording."
+  },
+  {
+   "id": "P4a",
+   "question": "What does the current OWASP Top 10 for LLM applications say about prompt injection and agent permissions?",
+   "answer": "Current: OWASP Top 10 for LLM Applications 2026, with LLM01 Prompt Injection and LLM03 Excessive Agency. LLM01: 'no reliable prevention mechanism exists today... Defense is therefore architectural rather than interceptive'; 'Hold credentials and state-change capability in application code, not the model'; 'Require explicit human confirmation before any privileged, irreversible, or externally visible action'. LLM03: 'Implement authorization in logic rather than relying on an LLM'; rate-limit tools with circuit breakers.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://genai.owasp.org/top-10-for-llm-applications-2026/",
+    "https://genai.owasp.org/llm2026/llm012026-prompt-injection/",
+    "https://genai.owasp.org/llm2026/llm032026-excessive-agency/"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Maps directly onto the planned design: closed action list, policy function in code, approval above a threshold, and a cumulative refund cap per guest as circuit breaker (OWASP names thresholds on 'the cumulative value of an input parameter'). OWASP also says to 'reject static-only attack-success claims', which is exactly the 0.0% case. Cite 'OWASP LLM01:2026 and LLM03:2026' on the security slide. The August 2026 release date comes from secondary sources only; the OWASP page shows no date."
+  },
+  {
+   "id": "P4b",
+   "question": "What is Google's published approach to securing AI agents?",
+   "answer": "Google's 'Approach for Secure AI Agents' (2025): agents 'must have well-defined human controllers', 'their powers must be carefully limited', 'their actions and planning must be observable', combining deterministic controls with reasoning-based defences. Google's 17 Nov 2026 Gemini post shows the same layering: classifiers, 'deterministic policy rules outside the model' for outbound links because 'no detector catches every injection attempt', and 'explicit confirmation' for actions with real-world impact.",
+   "evidence": "official_blog",
+   "sources": [
+    "https://research.google/pubs/an-introduction-to-googles-approach-for-secure-ai-agents/",
+    "https://blog.google/security/how-geminis-defense-in-depth-approach-works/"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "Free slide structure for a Google-partnered event: named human controller (staff inbox), limited powers (caps in code), observable actions (append-only event log in ClickHouse). No extra build work; it describes what you already plan. I found no 2026 revision of the 2025 paper itself."
+  },
+  {
+   "id": "P4c",
+   "question": "What do the 'lethal trifecta' and the Rule of Two imply for this agent?",
+   "answer": "Lethal trifecta (Willison, June 2025): an agent with 'access to your private data', 'exposure to untrusted content' and 'the ability to externally communicate' is exploitable; advice: 'avoid that lethal trifecta combination entirely'. Meta's Rule of Two (Oct 2025): at most two of untrusted input, sensitive data, state change per session; OWASP 2026 adopts it: all three need per-action human approval. Our agent has all three.",
+   "evidence": "official_blog",
+   "sources": [
+    "https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/",
+    "https://ai.meta.com/blog/practical-ai-agent-security/",
+    "https://genai.owasp.org/llm2026/llm012026-prompt-injection/"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "Your three legs: untrusted text (guest, craftsman, web search), private data (guest details, possibly door codes) and outward actions (WhatsApp, refunds). You cannot drop a leg, so gate the action leg: money and access-code actions only through code checks or staff approval, never triggered by a craftsman's reply or a search result. A 2FA check before lockout help or payouts is a natural deterministic gate (design idea; the Vonage API was not researched here)."
+  },
+  {
+   "id": "P4d",
+   "question": "What do CaMeL, the dual-LLM design and closed action sets with structured output offer, and what is buildable?",
+   "answer": "CaMeL (arXiv 2503.18813, 2025) derives control flow from the trusted request so 'the untrusted data retrieved by the LLM can never impact the program flow'; it solves 77% of AgentDojo tasks with provable security (84% undefended). Simpler relatives: the Action-Selector pattern (described as an LLM-modulated switch statement over predefined actions) and Dual-LLM quarantine. Gemini enforces enum schemas through response_format, but its docs say 'always validate values in your application'.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://arxiv.org/abs/2503.18813",
+    "https://arxiv.org/abs/2506.08837",
+    "https://aistudio.google.com/docs/structured-output.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Do not attempt CaMeL in 24 hours. Build the action selector: one Gemini call returns an action from an enum plus parameters; code checks the parameters against booking data and policy before anything runs. Use a separate call without tools to summarise craftsman replies and photos. Budget 2 to 3 hours including tests (my estimate). Pitfall from the docs: Gemini silently strips minLength, maxLength and similar schema keywords, so validate with Pydantic or Zod."
+  },
+  {
+   "id": "P5a",
+   "question": "What does Google Cloud Model Armor detect and can it be called with just an API key?",
+   "answer": "Google Cloud Model Armor (docs updated 20 Nov 2026) screens prompts and responses for prompt injection and jailbreak, harmful content, sensitive data and malicious URLs. Call: POST https://modelarmor.LOCATION.rep.googleapis.com/v1/projects/PROJECT_ID/locations/LOCATION/templates/TEMPLATE_ID:sanitizeUserPrompt. Docs show an OAuth bearer token, a template and IAM role roles/modelarmor.user; API-key-only use is not documented. Limits: 65,536 tokens per check, 1,200 queries per minute. Free up to 2 million tokens per month. German is tested.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://docs.cloud.google.com/model-armor/overview",
+    "https://docs.cloud.google.com/model-armor/sanitize-prompts-responses",
+    "https://docs.cloud.google.com/model-armor/quotas",
+    "https://cloud.google.com/security/products/model-armor"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Only worth it if someone already has a Google Cloud project with billing and gcloud: then roughly 30 to 60 minutes to enable the API, create a template and grant the role (my estimate, not from docs). For German text enable multi-language detection on the template or the request. Send only the latest message, not the chat history. It adds a network round trip, so keep it off the voice path. Authentication was checked on the overview and sanitize pages only."
+  },
+  {
+   "id": "P5b",
+   "question": "What do the Gemini API's built-in safety features and the Decisions API actually detect, with only an API key?",
+   "answer": "Gemini API safety settings (Interactions API) cover harassment, hate_speech, sexually_explicit, dangerous_content and jailbreak ('Prompts designed to bypass safety filters'); all default Off; a blocked input returns HTTP 400 with code jailbreak. No category is documented for indirect or business-logic injection. enable_prompt_injection_detection exists only in the computer_use tool (screenshots). Gemini Decision 1 (POST /v1beta/decisions, free tier 200 RPM) can classify, but its docs say 'Treat input as untrusted'.",
+   "evidence": "official_docs",
+   "sources": [
+    "https://aistudio.google.com/docs/safety-settings.md",
+    "https://aistudio.google.com/docs/computer-use.md",
+    "https://aistudio.google.com/docs/decisions-api.md",
+    "https://aistudio.google.com/docs/models/gemini-decision-1.md",
+    "https://aistudio.google.com/docs/rate-limits.md",
+    "https://aistudio.google.com/docs/safety-guidance.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "The jailbreak category is a one-line setting with the key you already have; it is documented for the Interactions API only (the generateContent page lists four categories). Decision 1: model gemini-decision-1, host generativelanguage.googleapis.com, header x-goog-api-key, SDK google-genai 3.2 or later; free tier 200 requests/minute, 50,000 tokens/minute, 10,000 requests/day; paid $0.10 per million input tokens. Use its answer and confidence to route to a human, never to authorise a payout: the docs say to 'keep a human or a second check on high-stakes actions such as payouts'."
+  },
+  {
+   "id": "P5c",
+   "question": "Which open-source or third-party classifiers can be added quickly, and does Aikido cover prompt injection?",
+   "answer": "Meta Llama Prompt Guard 2 (86M multilingual, 22M English-focused) labels text benign or malicious (injection and jailbreak together), 512-token window, German evaluated. Gated download on Hugging Face; hosted on Groq as preview model meta-llama/llama-prompt-guard-2-86m, callable with an API key. Lakera Guard: POST https://api.lakera.ai/v2/guard with bearer key, self-serve signup. Aikido Zen's README: 'Prompt injection attacks are currently not covered by Zen.'",
+   "evidence": "official_docs",
+   "sources": [
+    "https://huggingface.co/meta-llama/Llama-Prompt-Guard-2-86M",
+    "https://console.groq.com/docs/models",
+    "https://console.groq.com/docs/model/meta-llama/llama-prompt-guard-2-86m",
+    "https://docs.lakera.ai/docs/quickstart",
+    "https://raw.githubusercontent.com/AikidoSec/firewall-node/main/README.md"
+   ],
+   "load_bearing": false,
+   "hackathon_note": "Quickest classifier without Google Cloud is Groq-hosted Prompt Guard: new account and key, preview model, split text into 512-token chunks. Its model card warns that adversaries may build attacks specifically to bypass detection. Lakera's free tier could not be confirmed. Both are outside the partner list. For the Aikido side challenge use Aikido for code and dependency scanning; its firewall does not address prompt injection."
+  },
+  {
+   "id": "P6",
+   "question": "(a) Can the team honestly write 'our model cannot be prompt-injected'? (b) What is the strongest defensible sentence instead?",
+   "answer": "(a) No. The 0.0% is one replayed indirect-attack benchmark; Google's own reports show adaptive attackers still break Gemini 4 models, and guests attack directly, which that benchmark does not test. (b) Defensible: 'We assume the model can be manipulated. It only proposes actions from a closed list; refunds, discounts and relocations are capped by deterministic code outside the model, and amounts above the cap need human approval.'",
+   "evidence": "official_docs",
+   "sources": [
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_neon_safety_report.pdf",
+    "https://storage.googleapis.com/deepmind-media/gemini/gemini_4_hydrogen_safety_report.pdf",
+    "https://arxiv.org/abs/2611.11861",
+    "https://genai.owasp.org/llm2026/llm012026-prompt-injection/",
+    "https://aistudio.google.com/docs/decisions-api.md"
+   ],
+   "load_bearing": true,
+   "hackathon_note": "Sentence (b) is only true if the code really enforces it: the model must have no path to a payout that bypasses the policy function. Put (b) on the slide and demo one injection that the policy layer blocks. If asked about the 0.0% figure: 'true for replayed indirect attacks on Gray Swan's benchmark; our safety does not depend on it'."
+  }
+ ],
+ "recommendation": "Build the agent as an action selector: Gemini (Hydrogen is enough) returns JSON with an enum action from your closed list via response_format; code validates it. Treat guest chat, voice transcripts, photos, craftsman WhatsApp replies, Tavily results and stored staff answers as untrusted data. Every money action passes a deterministic policy function (per-booking cap, cumulative cap per guest, reason code, idempotency); above the cap it goes to the staff inbox for approval. Log proposal, policy verdict and approver in the event log and show blocked attempts in analytics. Demo it: type an injection live and show the policy layer refusing. Optional one-hour add-on: Gemini Decision 1 as an escalation signal (same API key, free tier), never as the gate. Fallback: skip classifiers and Model Armor (needs Cloud project and IAM); keep policy gate plus human approval. Never claim the model cannot be injected.",
+ "open_questions": [
+  "Which Gemini 4 models do the hackathon keys or credits cover? Google's posts put Hydrogen on all API tiers and Carbon and Neon on the paid tier only.",
+  "Ask Google staff why the Hydrogen launch post says 'more than 2.3x more resilient' on Gray Swan while the later Neon report shows Hydrogen at 0.0%: which attack set, which thinking level, with or without real-time safeguards?",
+  "Does the team or the hackathon provide a Google Cloud project with billing? Without one, Model Armor is out.",
+  "How does Aikido judge 'Most Secure Build', and do prompt-injection defences count, given that its Zen firewall does not cover them?",
+  "From the challenge company: the real limits for refunds, discounts and relocation, who approves above them, and whether door codes or lockout help may be given in chat and with what identity check.",
+  "Will judges try to attack the demo live? If so, prepare the blocked-injection demo and a short list of attacks you tested yourselves.",
+  "Are non-partner tools (Groq-hosted Prompt Guard, Lakera) allowed, and do they count for anything in scoring? Lakera's free tier needs checking on its signup page."
+ ]
+}

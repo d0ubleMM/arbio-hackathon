@@ -105,4 +105,48 @@ describe('guest voice playback', () => {
     player.replay('last')
     expect(audio.src).toBe(base + 'last/speech')
   })
+
+  it('stops when staff take over, then resumes auto-read only for fresh assistant turns', async () => {
+    const { player, audio, status } = setup()
+    player.setAutomatic(true)
+    const active = [message('speaking'), message('queued')]
+    let rejectInterrupted!: (reason: Error) => void
+    audio.play.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectInterrupted = reject }))
+    player.update(active, 'assistant')
+    expect(audio.src).toBe(base + 'speaking/speech')
+
+    const pending = { ...message('handover-notice'), text: '' }
+    const during = [...active, message('staff', 'team'), pending]
+    expect(player.update(during, 'team')).toBeUndefined()
+    rejectInterrupted(new DOMException('stale', 'NotSupportedError'))
+    await Promise.resolve()
+    expect(status).toHaveBeenLastCalledWith('idle')
+    expect(audio.src).toBe('')
+    expect(audio.pause).toHaveBeenCalledOnce()
+    player.setAutomatic(true)
+    player.replay('handover-notice')
+    player.update(during, 'team')
+    expect(audio.play).toHaveBeenCalledTimes(2)
+
+    const after = [...active, message('staff', 'team'), message('handover-notice')]
+    expect(player.update(after, 'assistant')).toBeUndefined()
+    player.replay('queued')
+    player.replay('handover-notice')
+    expect(audio.play).toHaveBeenCalledTimes(2)
+    expect(player.update([...after, message('new')], 'assistant')).toBe('new')
+    expect(audio.src).toBe(base + 'new/speech')
+    expect(audio.play).toHaveBeenCalledTimes(3)
+  })
+
+  it('opens an already human-led case silently and keeps auto-read opt-in after the team leaves', () => {
+    const { player, audio } = setup()
+    const history = [message('old')]
+    expect(player.update(history, 'team')).toBeUndefined()
+    player.setAutomatic(true)
+    player.replay('old')
+    expect(player.update([...history, message('fresh')], 'assistant')).toBe('fresh')
+    expect(audio.play).not.toHaveBeenCalled()
+    player.replay('fresh')
+    expect(audio.src).toBe(base + 'fresh/speech')
+  })
 })

@@ -49,12 +49,27 @@ export type LiveEndReasonCode = 'complete' | 'guest_ended' | 'cannot_see' | 'nee
 
 export interface WorkReportDetails {
   cause?: string
+  /** What was done, in the craftsman's words, condensed. */
+  workDone?: string
   partNeeded?: string
   followUpWindow?: TimeWindow
   otherTeam?: Team
   costEstimate?: Money
   note?: string
+  /**
+   * What the report reveals about the apartment (e.g. bathroom.tap.model = "Grohe Eurosmart, new cartridge").
+   * Stored as knowledge with trust 'reported', so the next craftsman and the next case start with it.
+   */
+  learned?: { attributeKey: string; value: string }[]
+  /** Pictures or narrated videos of the finished work. */
+  proofMediaIds?: MediaId[]
 }
+
+/** Who a piece of knowledge comes from. */
+export type KnowledgeAuthor =
+  | { kind: 'staff'; staffId: StaffId }
+  | { kind: 'contractor'; contractorId: ContractorId }
+  | { kind: 'agent' }
 
 export interface PlanStep {
   id: string
@@ -106,6 +121,20 @@ export type RuleEffect =
   | { kind: 'auto_approve_compensation'; category: string; max: Money }
   | { kind: 'auto_answer'; key: string; value: FactValue; scope: KnowledgeScope }
 
+/**
+ * What a back-office question is about, so that the answer can be routed without a model:
+ * the decision module handles compensation and system_action, the reconciler handles contractor_cost,
+ * external_contractor and no_contractor, the knowledge module handles unit_attribute.
+ */
+export type QuestionSubject =
+  | { kind: 'unit_attribute'; attributeKey: string; unitId: UnitId }
+  | { kind: 'compensation'; ruleId: string }
+  | { kind: 'system_action'; ruleId: string }
+  | { kind: 'contractor_cost'; ticketId: TicketId }
+  | { kind: 'external_contractor'; ticketId: TicketId }
+  | { kind: 'no_contractor'; ticketId: TicketId }
+  | { kind: 'free' }
+
 // ---------------------------------------------------------------------------------------------------
 // Case
 // ---------------------------------------------------------------------------------------------------
@@ -127,6 +156,11 @@ export interface GuestMessageReceived {
   text: string
   via: 'chat' | 'voice' | 'video_narration' | 'plan_correction' | 'live_session'
   mediaIds: MediaId[]
+  /**
+   * Set when the guest tapped an answer option instead of typing. The engine then asserts this fact as
+   * guest_confirmed directly and does not send the text through a model.
+   */
+  structured?: { factKey: string; value: FactValue }
 }
 
 export interface GuestMediaReceived {
@@ -531,6 +565,7 @@ export interface QuestionAsked {
   caseIds: CaseId[]
   ticketId?: TicketId
   kind: QuestionKind
+  subject: QuestionSubject
   /** The question, one sentence, in the back-office language. */
   text: string
   /** Why the agent cannot go on without the answer. */
@@ -584,8 +619,14 @@ export interface KnowledgeStored {
   key: string
   value: FactValue
   scope: KnowledgeScope
-  authorStaffId: StaffId
+  author: KnowledgeAuthor
+  /**
+   * 'confirmed': stated or confirmed by the back office. 'reported': taken from a craftsman's report;
+   * usable for briefing, shown to the back office for review, never a basis for money decisions.
+   */
+  trust: 'confirmed' | 'reported'
   sourceQuestionId?: QuestionId
+  sourceTicketId?: TicketId
   supersedes?: KnowledgeId
   note?: string
 }

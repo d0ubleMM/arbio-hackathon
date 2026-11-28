@@ -1,0 +1,513 @@
+import { describe, expect, it } from 'vitest'
+import { asId } from '@core/contracts'
+import type {
+  Actor,
+  BuildingId,
+  CaseId,
+  ClickHouseConfig,
+  EventEnvelope,
+  EventId,
+  IsoTime,
+  MessageId,
+  NewEvent,
+  ReservationId,
+  UnitId,
+} from '@core/contracts'
+import { createClickHouseEventStore, EventLogIntegrityError } from './event-store'
+import type { ClickHouseEventStoreOptions } from './event-store'
+import { createFakeClickHouse, createRecordingLogger, createSequentialIds, serverError } from './testing'
+import type { FakeClickHouse } from './testing'
+
+const CONFIG: ClickHouseConfig = { url: 'http://clickhouse.invalid:8123', username: 'default', password: '', database: 'arbio' }
+const KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+const AT = '2026-11-28T13:05:00.000Z' as IsoTime
+const TABLE = '`arbio`.`events`'
+const GUEST_TEXT = 'Der Wasserhahn im Bad tropft, bitte rufen Sie mich an'
+
+const guest: Actor = { kind: 'guest', reservationId: asId<ReservationId>('res_4711') }
+const agent: Actor = { kind: 'agent', component: 'perception' }
+
+function opened(): NewEvent {
+  return {
+    actor: guest,
+    payload: {
+      type: 'case.opened',
+      caseId: asId<CaseId>('case_1'),
+      reservationId: asId<ReservationId>('res_4711'),
+      unitId: asId<UnitId>('unit_12'),
+      buildingId: asId<BuildingId>('building_3'),
+      channel: 'web',
+      language: 'de',
+    },
+  }
+}
+
+function message(text = GUEST_TEXT, causedBy?: EventId): NewEvent {
+  return {
+    actor: guest,
+    ...(causedBy === undefined ? {} : { causedBy }),
+    payload: { type: 'guest.message_received', caseId: asId<CaseId>('case_1'), messageId: asId<MessageId>('msg_1'), text, via: 'chat', mediaIds: [] },
+  }
+}
+
+function classified(causedBy?: EventId): NewEvent {
+  return {
+    actor: agent,
+    ...(causedBy === undefined ? {} : { causedBy }),
+    payload: { type: 'case.classified', caseId: asId<CaseId>('case_1'), playbookId: 'tap', category: 'tap', confidence: 0.93, model: { provider: 'mock', model: 'rules' } },
+  }
+}
+
+function setup(options: { fake?: FakeClickHouse; store?: ClickHouseEventStoreOptions; key?: string; quote64BitIntegers?: boolean } = {}) {
+  const fake = options.fake ?? createFakeClickHouse({ quote64BitIntegers: options.quote64BitIntegers })
+  const log = createRecordingLogger()
+  const store = createClickHouseEventStore(
+    CONFIG,
+    { logger: log.logger, ids: createSequentialIds(), payloadKey: options.key ?? KEY },
+    { client: fake.client, ...options.store },
+  )
+  return { fake, log, store }
+}
+
+async function violation(promise: Promise<unknown>): Promise<EventLogIntegrityError> {
+  const outcome: unknown = await promise.then(
+    value => ({ resolvedWith: value }),
+    (error: unknown) => error,
+  )
+  expect(outcome).toBeInstanceOf(EventLogIntegrityError)
+  if (!(outcome instanceof EventLogIntegrityError)) throw new Error('expected an integrity violation')
+  return outcome
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null) {
+    for (const member of Object.values(value)) deepFreeze(member)
+    Object.freeze(value)
+  }
+  return value
+}
+
+describe('ClickHouse event store: append and read', () => {
+  it('assigns id, seq and time and returns the stored envelopes', async () => {
+    const { store } = setup()
+    const envelopes = await store.append([opened(), message()], AT)
+    expect(envelopes.map(e => [e.seq, e.id, e.at, e.payload.type])).toEqual([
+      [1, 'event_1', AT, 'case.opened'],
+      [2, 'event_2', AT, 'guest.message_received'],
+    ])
+    expect(envelopes[1]).toEqual({ id: 'event_2', seq: 2, at: AT, actor: guest, payload: message().payload })
+    expect(envelopes[0]).not.toHaveProperty('causedBy')
+  })
+
+  it('writes the batch as one acknowledged INSERT into the qualified table', async () => {
+    const { store, fake } = setup()
+    await store.append([opened(), message(), classified()], AT)
+    expect(fake.inserts).toHaveLength(1)
+    expect(fake.inserts[0]?.table).toBe(TABLE)
+    expect(fake.inserts[0]?.settings).toEqual({ async_insert: 0, wait_for_async_insert: 1 })
+    expect(fake.inserts[0]?.rows).toHaveLength(3)
+  })
+
+  it('keeps type, time, actor kind and cause in clear columns and nothing else', async () => {
+    const { store, fake } = setup()
+    const [first] = await store.append([opened()], AT)
+    await store.append([message(GUEST_TEXT, first?.id)], AT)
+    const row = fake.rows(TABLE)[1] ?? {}
+    expect(Object.keys(row).sort()).toEqual(['actor_kind', 'at', 'caused_by', 'id', 'payload_enc', 'seq', 'type'])
+    expect(row).toMatchObject({
+      seq: 2,
+      id: 'event_2',
+      at: '2026-11-28 13:05:00.000',
+      type: 'guest.message_received',
+      actor_kind: 'guest',
+      caused_by: 'event_1',
+    })
+    expect(fake.rows(TABLE)[0]).toMatchObject({ caused_by: '' })
+  })
+
+  it('lets neither the payload nor the identity of the actor leave the server in the clear', async () => {
+    const { store, fake, log } = setup()
+    await store.append([opened(), message()], AT)
+    await store.readFrom(0)
+    const wire = JSON.stringify([fake.inserts, fake.queries, fake.commands])
+    for (const secret of ['Wasserhahn', 'tropft', 'res_4711', 'case_1', 'msg_1', 'unit_12', 'building_3', KEY]) {
+      expect(wire).not.toContain(secret)
+      expect(log.text()).not.toContain(secret)
+    }
+    const sealed = String(fake.rows(TABLE)[1]?.payload_enc)
+    expect(Buffer.from(sealed, 'base64').toString('latin1')).not.toContain('Wasserhahn')
+  })
+
+  it('reads back exactly what append returned', async () => {
+    const { store } = setup()
+    const first = await store.append([opened(), message()], AT)
+    const second = await store.append([classified(first[1]?.id)], '2026-11-28T13:05:01.250Z' as IsoTime)
+    expect(await store.readFrom(0)).toEqual([...first, ...second])
+    expect(second[0]).toMatchObject({ seq: 3, causedBy: 'event_2', at: '2026-11-28T13:05:01.250Z', actor: agent })
+  })
+
+  it('reads the same whether the server quotes 64-bit integers or not', async () => {
+    for (const quote64BitIntegers of [true, false]) {
+      const { store } = setup({ quote64BitIntegers })
+      const written = await store.append([opened(), message()], AT)
+      expect(await store.readFrom(0)).toEqual(written)
+      expect(await store.lastSeq()).toBe(2)
+    }
+  })
+
+  it('returns events after a position, limited, in order', async () => {
+    const { store } = setup()
+    const all = [
+      ...(await store.append([opened(), message('a'), message('b')], AT)),
+      ...(await store.append([message('c'), message('d')], AT)),
+    ]
+    expect((await store.readFrom(2)).map(e => e.seq)).toEqual([3, 4, 5])
+    expect(await store.readFrom(1, 2)).toEqual(all.slice(1, 3))
+    expect(await store.readFrom(5)).toEqual([])
+    expect(await store.readFrom(99)).toEqual([])
+    expect(await store.readFrom(0, 0)).toEqual([])
+  })
+
+  it('pages through a long log with bound parameters', async () => {
+    const { store, fake } = setup({ store: { pageSize: 2 } })
+    await store.append([opened(), message('a'), message('b'), message('c'), message('d')], AT)
+    fake.queries.length = 0
+    expect((await store.readFrom(0)).map(e => e.seq)).toEqual([1, 2, 3, 4, 5])
+    expect(fake.queries.map(q => q.params)).toEqual([
+      { after_seq: 0, page_size: 2 },
+      { after_seq: 2, page_size: 2 },
+      { after_seq: 4, page_size: 2 },
+    ])
+    for (const query of fake.queries) {
+      expect(query.query).toContain('WHERE `seq` > {after_seq:UInt64}')
+      expect(query.query).toContain('LIMIT {page_size:UInt64}')
+      expect(query.query).toContain(`FROM ${TABLE}`)
+      expect(query.settings).toEqual({ select_sequential_consistency: '1' })
+    }
+    fake.queries.length = 0
+    expect((await store.readFrom(0, 3)).map(e => e.seq)).toEqual([1, 2, 3])
+    expect(fake.queries.map(q => q.params)).toEqual([
+      { after_seq: 0, page_size: 2 },
+      { after_seq: 2, page_size: 1 },
+    ])
+  })
+
+  it('neither changes nor shares the events it is given', async () => {
+    const { store } = setup()
+    const input = deepFreeze([opened(), message()])
+    const [, stored] = await store.append(input, AT)
+    expect(stored?.payload).toEqual(input[1]?.payload)
+    expect(stored?.payload).not.toBe(input[1]?.payload)
+    expect(stored?.actor).not.toBe(input[1]?.actor)
+  })
+
+  it('stores the time as UTC whatever offset it was given in', async () => {
+    const { store, fake } = setup()
+    const [envelope] = await store.append([opened()], '2026-11-28T14:05:00+01:00' as IsoTime)
+    expect(envelope?.at).toBe(AT)
+    expect(fake.rows(TABLE)[0]?.at).toBe('2026-11-28 13:05:00.000')
+    expect((await store.readFrom(0))[0]?.at).toBe(AT)
+  })
+
+  it('does nothing for an empty batch', async () => {
+    const { store, fake } = setup()
+    expect(await store.append([], AT)).toEqual([])
+    expect(fake.queries).toHaveLength(0)
+    expect(fake.inserts).toHaveLength(0)
+  })
+
+  it('rejects what cannot be stored before anything is written', async () => {
+    const { store, fake } = setup()
+    await expect(store.append([opened()], 'yesterday' as IsoTime)).rejects.toThrow(RangeError)
+    const broken: unknown = { actor: guest, payload: { caseId: 'case_1' } }
+    await expect(store.append([opened(), broken as NewEvent], AT)).rejects.toThrow(TypeError)
+    await expect(store.readFrom(-1)).rejects.toThrow(RangeError)
+    await expect(store.readFrom(0.5)).rejects.toThrow(RangeError)
+    await expect(store.readFrom(0, -1)).rejects.toThrow(RangeError)
+    expect(fake.inserts).toHaveLength(0)
+    expect(await store.append([opened()], AT)).toMatchObject([{ seq: 1 }])
+  })
+})
+
+describe('ClickHouse event store: one gapless sequence', () => {
+  it('starts at 1 and continues across batches without a gap', async () => {
+    const { store } = setup()
+    expect(await store.lastSeq()).toBe(0)
+    const seqs: number[] = []
+    for (const batch of [[opened()], [message('a'), message('b')], [classified()], [message('c'), message('d'), message('e')]]) {
+      seqs.push(...(await store.append(batch, AT)).map(e => e.seq))
+    }
+    expect(seqs).toEqual([1, 2, 3, 4, 5, 6, 7])
+    expect(await store.lastSeq()).toBe(7)
+  })
+
+  it('loads the position once and then keeps it in memory', async () => {
+    const { store, fake } = setup()
+    await store.append([opened()], AT)
+    await store.append([message()], AT)
+    await store.lastSeq()
+    const headQueries = fake.queries.filter(q => q.query.includes('max(`seq`)'))
+    expect(headQueries).toHaveLength(1)
+    expect(headQueries[0]?.query).toBe(`SELECT max(\`seq\`) AS last_seq, count() AS row_count FROM ${TABLE}`)
+    expect(headQueries[0]?.settings).toEqual({ select_sequential_consistency: '1' })
+  })
+
+  it('continues where an earlier process stopped', async () => {
+    const first = setup()
+    await first.store.append([opened(), message()], AT)
+    const second = setup({ fake: first.fake })
+    expect(await second.store.lastSeq()).toBe(2)
+    expect((await second.store.append([classified()], AT)).map(e => e.seq)).toEqual([3])
+    expect((await second.store.readFrom(0)).map(e => e.seq)).toEqual([1, 2, 3])
+  })
+
+  it('serialises appends that are started at the same time', async () => {
+    const { store, fake } = setup()
+    const results = await Promise.all([
+      store.append([opened(), message('a')], AT),
+      store.append([message('b')], AT),
+      store.lastSeq(),
+      store.append([message('c'), message('d')], AT),
+    ])
+    expect(results[0].map(e => e.seq)).toEqual([1, 2])
+    expect(results[1].map(e => e.seq)).toEqual([3])
+    expect(results[2]).toBe(3)
+    expect(results[3].map(e => e.seq)).toEqual([4, 5])
+    expect(fake.rows(TABLE).map(row => row.seq)).toEqual([1, 2, 3, 4, 5])
+    expect(new Set(fake.rows(TABLE).map(row => row.id)).size).toBe(5)
+  })
+
+  it('reports a failed write and reuses its seqs only after asking the server', async () => {
+    const { store, fake, log } = setup()
+    await store.append([opened()], AT)
+    fake.failInserts(1, { error: serverError('MEMORY_LIMIT_EXCEEDED', '241') })
+    await expect(store.append([message()], AT)).rejects.toThrow('ClickHouse event store: append failed')
+    expect(fake.rows(TABLE)).toHaveLength(1)
+    expect(log.entries.at(-1)).toMatchObject({ level: 'error', fields: { events: 1, errorName: 'ClickHouseError', errorCode: 'MEMORY_LIMIT_EXCEEDED' } })
+    expect(log.text()).not.toContain('secret_text')
+
+    expect((await store.append([message()], AT)).map(e => e.seq)).toEqual([2])
+    expect(fake.queries.filter(q => q.query.includes('max(`seq`)'))).toHaveLength(2)
+  })
+
+  it('does not hand out a seq twice when a write failed for the caller but reached the table', async () => {
+    const { store, fake } = setup()
+    await store.append([opened()], AT)
+    fake.failInserts(1, { landed: true })
+    await expect(store.append([message('a'), message('b')], AT)).rejects.toThrow('append failed')
+    expect((await store.append([classified()], AT)).map(e => e.seq)).toEqual([4])
+    expect((await store.readFrom(0)).map(e => e.seq)).toEqual([1, 2, 3, 4])
+  })
+
+  it('surfaces a failing read without partial data and without the server message in the log', async () => {
+    const { store, fake, log } = setup()
+    await store.append([opened(), message()], AT)
+    fake.failQueries(1, serverError('UNKNOWN_TABLE'))
+    await expect(store.readFrom(0)).rejects.toThrow('ClickHouse event store: read failed')
+    expect(log.entries.at(-1)).toMatchObject({ level: 'error', fields: { errorCode: 'UNKNOWN_TABLE' } })
+    expect(log.text()).not.toContain('secret_text')
+    expect(await store.readFrom(0)).toHaveLength(2)
+  })
+
+  it('clears the log and starts again at 1', async () => {
+    const { store, fake } = setup()
+    await store.append([opened(), message()], AT)
+    await store.clear()
+    expect(fake.commands).toEqual([`TRUNCATE TABLE ${TABLE}`])
+    expect(await store.lastSeq()).toBe(0)
+    expect(await store.readFrom(0)).toEqual([])
+    expect((await store.append([opened()], AT)).map(e => e.seq)).toEqual([1])
+  })
+
+  it('asks the server again after a clear that failed', async () => {
+    const { store, fake } = setup()
+    await store.append([opened(), message()], AT)
+    fake.failCommands(1)
+    await expect(store.clear()).rejects.toThrow('ClickHouse event store: clearing the log failed')
+    expect((await store.append([classified()], AT)).map(e => e.seq)).toEqual([3])
+  })
+})
+
+describe('ClickHouse event store: tamper detection', () => {
+  async function filled(): Promise<ReturnType<typeof setup> & { written: EventEnvelope[] }> {
+    const context = setup()
+    const first = await context.store.append([opened(), message()], AT)
+    const second = await context.store.append([classified(first[1]?.id)], AT)
+    return { ...context, written: [...first, ...second] }
+  }
+
+  it('detects a changed ciphertext', async () => {
+    const { store, fake, log } = await filled()
+    const row = fake.rows(TABLE)[1] ?? {}
+    const raw = Buffer.from(String(row.payload_enc), 'base64')
+    raw[20] = (raw[20] ?? 0) ^ 0xff
+    row.payload_enc = raw.toString('base64')
+    const error = await violation(store.readFrom(0))
+    expect(error.seq).toBe(2)
+    expect(error.message).toBe('Event log integrity violation at seq 2: the payload failed authentication')
+    expect(log.entries.at(-1)).toMatchObject({ level: 'error', fields: { seq: 2 } })
+  })
+
+  it('detects ciphertexts that were swapped between two rows', async () => {
+    const { store, fake } = await filled()
+    const rows = fake.rows(TABLE)
+    const first = rows[0] ?? {}
+    const second = rows[1] ?? {}
+    ;[first.payload_enc, second.payload_enc] = [second.payload_enc, first.payload_enc]
+    expect((await violation(store.readFrom(0))).seq).toBe(1)
+  })
+
+  it('detects rows that swapped their places in the sequence', async () => {
+    const { store, fake } = await filled()
+    const rows = fake.rows(TABLE)
+    const first = rows[0] ?? {}
+    const second = rows[1] ?? {}
+    ;[first.seq, second.seq] = [second.seq, first.seq]
+    const error = await violation(store.readFrom(0))
+    expect(error.seq).toBe(1)
+    expect(error.message).toContain('failed authentication')
+  })
+
+  it('detects a payload that was moved under another event id', async () => {
+    const { store, fake } = await filled()
+    const rows = fake.rows(TABLE)
+    const first = rows[0] ?? {}
+    const second = rows[1] ?? {}
+    ;[first.id, second.id] = [second.id, first.id]
+    expect((await violation(store.readFrom(0))).seq).toBe(1)
+  })
+
+  it.each([
+    ['type', 'case.resolved'],
+    ['actor_kind', 'staff'],
+    ['caused_by', 'event_1'],
+    ['at', '2026-11-28 13:05:00.001'],
+  ])('detects an edited clear column: %s', async (column, value) => {
+    const { store, fake } = await filled()
+    const row = fake.rows(TABLE)[0] ?? {}
+    row[column] = value
+    const error = await violation(store.readFrom(0))
+    expect(error.seq).toBe(1)
+    expect(error.message).toContain('clear columns differ from the authenticated content')
+  })
+
+  it('detects a removed row and names the missing seq', async () => {
+    const { store, fake } = await filled()
+    fake.rows(TABLE).splice(1, 1)
+    const error = await violation(store.readFrom(0))
+    expect(error.seq).toBe(2)
+    expect(error.message).toContain('found seq 3 where seq 2 belongs')
+    expect((await violation(store.readFrom(1))).seq).toBe(2)
+  })
+
+  it('detects a removed first row', async () => {
+    const { store, fake } = await filled()
+    fake.rows(TABLE).shift()
+    expect((await violation(store.readFrom(0))).seq).toBe(1)
+  })
+
+  it('detects a duplicated row', async () => {
+    const { store, fake } = await filled()
+    const rows = fake.rows(TABLE)
+    rows.push({ ...rows[0] })
+    expect((await violation(store.readFrom(0))).seq).toBe(2)
+  })
+
+  it('detects an inserted row that this server never wrote', async () => {
+    const { store, fake } = await filled()
+    const rows = fake.rows(TABLE)
+    rows.push({ ...rows[2], seq: 4, id: 'event_4' })
+    const error = await violation(store.readFrom(0))
+    expect(error.seq).toBe(4)
+    expect(error.message).toContain('failed authentication')
+  })
+
+  it('detects a log that ends before the last acknowledged event', async () => {
+    const { store, fake } = await filled()
+    fake.rows(TABLE).pop()
+    const error = await violation(store.readFrom(0))
+    expect(error.seq).toBe(3)
+    expect(error.message).toContain('although seq 3 was acknowledged')
+    expect((await violation(store.readFrom(2))).seq).toBe(3)
+  })
+
+  it('detects a row that is not shaped like a row of the log', async () => {
+    const { store, fake } = await filled()
+    const row = fake.rows(TABLE)[0] ?? {}
+    row.payload_enc = 42
+    const error = await violation(store.readFrom(0))
+    expect(error.seq).toBe(1)
+    expect(error.message).toContain('the row is malformed')
+  })
+
+  it('cannot be read with another key', async () => {
+    const { fake } = await filled()
+    const stranger = setup({ fake, key: 'another-secret-of-sufficient-length-000000' })
+    expect((await violation(stranger.store.readFrom(0))).seq).toBe(1)
+  })
+
+  it('never returns the rows before the damaged one', async () => {
+    const { store, fake } = await filled()
+    const row = fake.rows(TABLE)[2] ?? {}
+    row.payload_enc = String(row.payload_enc).slice(0, -8)
+    const outcome = await store.readFrom(0).then(
+      events => events,
+      () => 'rejected',
+    )
+    expect(outcome).toBe('rejected')
+    expect((await store.readFrom(0, 2)).map(e => e.seq)).toEqual([1, 2])
+  })
+
+  it('refuses to continue a log whose length does not match its last seq', async () => {
+    const { fake } = await filled()
+    fake.rows(TABLE).splice(1, 1)
+    const restarted = setup({ fake })
+    const error = await violation(restarted.store.lastSeq())
+    expect(error.message).toContain('the log ends at seq 3 but holds 2 rows')
+    await violation(restarted.store.append([message()], AT))
+    expect(fake.inserts).toHaveLength(2)
+  })
+
+  it('returns intact data again once the log is intact', async () => {
+    const { store, fake, written } = await filled()
+    const row = fake.rows(TABLE)[1] ?? {}
+    const original = row.type
+    row.type = 'ticket.created'
+    await violation(store.readFrom(0))
+    row.type = original
+    expect(await store.readFrom(0)).toEqual(written)
+  })
+})
+
+describe('ClickHouse event store: set-up', () => {
+  it('refuses a missing or short payload key and an invalid database name', () => {
+    const deps = { logger: createRecordingLogger().logger, ids: createSequentialIds() }
+    const client = createFakeClickHouse().client
+    expect(() => createClickHouseEventStore(CONFIG, { ...deps, payloadKey: '' }, { client })).toThrow(/payloadKey/)
+    expect(() => createClickHouseEventStore(CONFIG, { ...deps, payloadKey: 'too-short' }, { client })).toThrow(/payloadKey/)
+    expect(() => createClickHouseEventStore({ ...CONFIG, database: 'a b' }, { ...deps, payloadKey: KEY }, { client })).toThrow(/database name/)
+  })
+
+  it('warns about a weak payload key without printing it', () => {
+    const weak = 'weak-key-17-chars'
+    const { log } = setup({ key: weak })
+    expect(log.entries).toEqual([{ level: 'warn', message: 'clickhouse event store: payloadKey is shorter than 32 characters', fields: {} }])
+    expect(log.text()).not.toContain(weak)
+  })
+
+  it('sends other settings when the server profile needs them', async () => {
+    const { store, fake } = setup({ store: { insertSettings: { async_insert: 1, wait_for_async_insert: 1 }, readSettings: {} } })
+    await store.append([opened()], AT)
+    expect(await store.readFrom(0)).toHaveLength(1)
+    expect(fake.inserts[0]?.settings).toEqual({ async_insert: 1, wait_for_async_insert: 1 })
+    expect(fake.queries.map(query => query.settings)).toEqual([{}, {}])
+  })
+
+  it('leaves a client it was given open and closes one it created itself', async () => {
+    const { store, fake } = setup()
+    await store.close()
+    expect(fake.closeCalls()).toBe(0)
+    const own = createClickHouseEventStore(CONFIG, { logger: createRecordingLogger().logger, ids: createSequentialIds(), payloadKey: KEY })
+    await expect(own.close()).resolves.toBeUndefined()
+  })
+})

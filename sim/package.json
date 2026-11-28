@@ -1,0 +1,22 @@
+{
+  "name": "arbio-day-replayer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Replays Arbio's day (situations.json) against the server on a simulated clock and shows how the system reacts.",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "node --watch src/main.ts --mock",
+    "start": "node src/main.ts --mock",
+    "replay": "node src/main.ts",
+    "test": "node --test --test-force-exit test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

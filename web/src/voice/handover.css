@@ -1,0 +1,70 @@
+body:has(> #call) {
+  margin: 0;
+  min-height: 100vh;
+  background: #f4f5ee;
+  color: #203a31;
+}
+
+#call { max-width: 860px; margin-inline: auto; padding: clamp(16px, 4vw, 48px); }
+.voice-handover {
+  --call-ink: #173c31;
+  --call-accent: #176750;
+  --call-line: #c2cec5;
+  font: 450 16px/1.5 Inter, "Helvetica Neue", system-ui, sans-serif;
+  color: var(--call-ink);
+  background: #fffefa;
+  border: 1px solid var(--call-line);
+  border-radius: 18px;
+  padding: clamp(16px, 4vw, 36px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.voice-handover *, .voice-handover *::before { box-sizing: border-box; }
+.voice-handover h2, .voice-handover h3, .voice-handover p, .voice-handover ul,
+.voice-handover ol, .voice-handover dl { margin-block: 0 .75em; }
+.voice-handover h2 {
+  font: 620 clamp(28px, 4vw, 40px)/1.06 "Bricolage Grotesque", Inter, system-ui, sans-serif;
+  letter-spacing: -.045em; margin-bottom: 10px;
+}
+.voice-handover h3 { font-size: 1.17em; letter-spacing: -.025em; }
+.voice-handover > p[role="status"]:first-of-type { padding-bottom: 1em; border-bottom: 1px solid var(--call-line); }
+.voice-handover [role="alert"] { color: #8d3e22; }
+.voice-handover > aside, .voice-handover .call-work-plan {
+  margin-block: 20px; padding: clamp(18px, 3vw, 28px); background: #eaf3ec;
+  border-left: 4px solid var(--call-accent); border-radius: 4px 14px 14px 4px;
+}
+.voice-handover > aside > span { display: inline-block; color: var(--call-accent); font-size: .85em; margin-bottom: 15px; }
+.voice-handover > aside > span::before {
+  content: ""; display: inline-block; border-radius: 50%; width: 8px; height: 8px; background: #237953; margin-right: 7px;
+}
+.voice-handover .call-suggestion {
+  padding-block: 14px; border-block: 1px solid #b7cdbb; font-size: clamp(17px, 2vw, 21px); line-height: 1.4;
+}
+.voice-handover summary { cursor: pointer; font-weight: 630; }
+.voice-handover details { margin-block: 12px; }
+.voice-handover details ul, .voice-handover ol, .voice-handover ul { padding-inline-start: 24px; }
+.voice-handover li + li { margin-top: 5px; }
+.voice-handover dl div { display: grid; grid-template-columns: minmax(100px,1fr) 2fr; gap: 12px; padding-block: 6px; }
+.voice-handover dd { margin: 0; }
+.voice-handover dt { color: #486658; }
+.voice-handover button {
+  font: inherit; font-size: .92em; font-weight: 600; line-height: 1.25;
+  cursor: pointer; border: 1px solid var(--call-line); border-radius: 8px; color: var(--call-ink);
+  background: #fffefa; padding: 11px 15px; margin: 3px 6px 6px 0; min-height: 42px;
+}
+.voice-handover button:hover:enabled { background: #edf3ec; border-color: var(--call-accent); }
+.voice-handover .call-work-plan button:first-of-type, .voice-handover > button:first-of-type {
+  color: white; background: var(--call-accent); border-color: var(--call-accent);
+}
+.voice-handover .call-work-plan button:first-of-type:hover:enabled, .voice-handover > button:first-of-type:hover:enabled { background: #114c3e; }
+.voice-handover button:disabled { opacity: .54; cursor: default; }
+.voice-handover :focus-visible { outline: 3px solid #4c9188; outline-offset: 3px; }
+.voice-handover > section, .voice-handover > form { margin-block: 18px; }
+.voice-handover form label { display: block; font-size: .9em; font-weight: 600; }
+.voice-handover input, .voice-handover textarea {
+  display: block; width: 100%; margin-block: 5px; padding: 10px; font: inherit; font-weight: 400; color: inherit;
+  border: 1px solid var(--call-line); background: #fff; border-radius: 7px;
+}
+.voice-handover textarea { min-height: 62px; resize: vertical; }
+.voice-handover blockquote { margin-inline: 0; border-left: 2px solid var(--call-line); padding-left: 12px; }
+.voice-handover audio { display: none; }

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tages-Replayer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/client/styles.css">
+  <script type="module" src="/client/app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="clock"><span id="clock-day"></span> <strong id="clock-time"></strong></div>
+    <div class="controls">
+      <button id="btn-play"></button>
+      <button id="btn-next">Nächstes Ereignis</button>
+      <label>Tempo
+        <select id="speed">
+          <option value="1">1 Min/s</option>
+          <option value="5">5 Min/s</option>
+          <option value="15">15 Min/s</option>
+          <option value="60">1 Std/s</option>
+          <option value="240">4 Std/s</option>
+        </select>
+      </label>
+      <button id="btn-reset">Zurücksetzen</button>
+    </div>
+    <div class="meta"><span id="target"></span> <span id="error" class="error"></span></div>
+  </header>
+
+  <nav class="select">
+    <span class="label">Situationen</span>
+    <span id="clusters"></span>
+    <span id="situations"></span>
+  </nav>
+
+  <section id="asking" class="asking" hidden></section>
+
+  <main class="grid">
+    <section class="col">
+      <h2>Ablauf</h2>
+      <div id="timeline"></div>
+    </section>
+    <section class="col">
+      <h2>Reaktion des Systems</h2>
+      <div class="block changed-block">
+        <h3>Gerade geändert <span id="changed-by" class="muted"></span></h3>
+        <ul id="changes" class="changes"></ul>
+      </div>
+      <div class="block">
+        <h3>Tickets</h3>
+        <div class="table-wrap"><table id="tickets">
+          <thead><tr><th>Ticket</th><th>Umfang</th><th>Team / zuständig</th><th>Status</th><th>Prio</th><th>Fällig</th><th>Letzte Änderung</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+      <div class="block"><h3>Nachrichten an Gäste</h3><ul id="messages" class="feed"></ul></div>
+      <div class="block"><h3>Kontaktierte Parteien</h3><ul id="contacted" class="feed"></ul></div>
+      <div class="block"><h3>Fragen an das Back Office</h3><ul id="questions" class="feed"></ul></div>
+      <div class="block"><h3>Fälle</h3><ul id="cases" class="feed"></ul></div>
+      <details class="block"><summary>Protokoll</summary><ol id="log" class="log"></ol></details>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,104 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { describe, expect, it, vi } from 'vitest'
+import { createVoiceHandoverDemo } from './demo-engine'
+import { createVoiceCallRoutes } from './routes'
+
+const wire = z.object({
+  phase: z.enum(['assistant', 'waiting', 'staff']), callId: z.string().optional(),
+  copilot: z.object({ listening: z.boolean(), sources: z.array(z.unknown()) }),
+  proposal: z.object({ status: z.string(), revision: z.string(), steps: z.array(z.object({ kind: z.string(), evidence: z.string() })) }).optional(),
+  tasks: z.array(z.object({ status: z.string() })), questions: z.array(z.object({ id: z.string() })),
+})
+async function staffView(response: Response) {
+  return wire.parse(await response.json())
+}
+
+function setup() {
+  const f = createVoiceHandoverDemo({ language: 'en' })
+  const transcribe = vi.fn(async () => 'I am extremely upset.')
+  const app = createVoiceCallRoutes(f, f.redactor, { transcribe })
+  const guest = '/api/g/' + f.guestToken + '/cases/' + f.caseId + '/call'
+  const staff = '/api/staff/cases/' + f.caseId + '/call'
+  const staffHeaders = { cookie: 'arbio_staff=' + f.staffSession, 'x-requested-with': 'backoffice' }
+  const post = (base: string, path: string, body: unknown) => app.request(base + path, { method: 'POST',
+    headers: { ...(base === staff ? staffHeaders : {}), 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const call = async () => {
+    const trigger = await app.request(guest + '/turn', { method: 'POST',
+      headers: { 'x-turn-id': randomUUID(), 'content-type': 'audio/wav' }, body: Uint8Array.of(1, 2) })
+    expect(trigger.status).toBe(200)
+    const { phase, callId } = z.object({ phase: z.string(), callId: z.string() }).parse(await trigger.json())
+    expect(phase).toBe('waiting')
+    expect((await post(staff, '/join', { callId })).status).toBe(200)
+    return callId
+  }
+  return { ...f, post, app, call, guest, staff, staffHeaders, transcribe }
+}
+describe('A human-led call and the approved work after it', () => {
+  it('coaches live from real unit data, freezes the plan, asks for a decision, then executes once and resumes from a targeted answer', async () => {
+    const f = setup(), callId = await f.call()
+    const guestTurn = { key: randomUUID(), text: 'The bathroom tap is dripping again. My email is demo@example.test.', callId }
+    expect((await f.post(f.guest, '/turn', guestTurn)).status).toBe(200)
+    const message = { key: randomUUID(), text: 'Please send maintenance tomorrow morning. Then please send cleaning.', callId }
+    const live = await staffView(await f.post(f.staff, '/turn', message))
+    expect(live.copilot.listening).toBe(true)
+    expect(live.copilot.sources.length).toBeGreaterThan(0)
+    expect(JSON.stringify(live)).not.toContain('demo@example.test')
+    expect((await f.post(f.staff, '/turn', message)).status).toBe(200)
+    await f.post(f.staff, '/turn', { key: randomUUID(), text: 'Maybe contact the local team.', callId })
+    const publicView = z.record(z.string(), z.string()).parse(await (await f.app.request(f.guest)).json())
+    expect(Object.keys(publicView).sort()).toEqual(['callId', 'phase'])
+    expect(f.ticketSystem.list()).toHaveLength(0)
+    expect(Object.keys(f.engine.world().questions)).toHaveLength(0)
+    const end = await staffView(await f.post(f.staff, '/return', { callId }))
+    expect(end.proposal!.status).toBe('review')
+    expect(end.proposal!.steps.map((s: {kind:string}) => s.kind)).toEqual(['task', 'task', 'clarify'])
+    expect(end.proposal!.steps[0].evidence).toContain('tomorrow morning')
+    expect(f.ticketSystem.list()).toHaveLength(0)
+    expect((await f.post(f.staff, '/approve', { callId, revision: '0'.repeat(64) })).status).toBe(409)
+    const decision = { callId, revision: end.proposal!.revision }
+    const results = await Promise.all([f.post(f.staff, '/approve', decision), f.post(f.staff, '/approve', decision)])
+    expect(results.map(r => r.status)).toEqual([200, 200])
+    const done = await staffView(results[0])
+    expect(done.proposal!.status).toBe('approved')
+    expect(done.tasks.map((t: {status:string}) => t.status)).toEqual(['queued', 'queued'])
+    expect(f.ticketSystem.list()).toHaveLength(2)
+    expect(done.questions).toHaveLength(1)
+    const answer = { key: randomUUID(), questionId: done.questions[0].id, text: 'Contact the local team.' }
+    expect((await f.post(f.guest, '/turn', answer)).status).toBe(409)
+    expect((await f.post(f.staff, '/turn', { ...answer, text: 'Maybe later.' })).status).toBe(409)
+    const answered = await staffView(await f.post(f.staff, '/turn', answer))
+    expect(answered.questions).toEqual([])
+    expect(answered.tasks).toHaveLength(3)
+    expect(f.ticketSystem.list()).toHaveLength(3)
+    expect((await f.post(f.staff, '/turn', answer)).status).toBe(200)
+    expect(f.ticketSystem.list()).toHaveLength(3)
+    expect((await f.post(f.staff, '/decline', decision)).status).toBe(409)
+  })
+  it('rejects forged roles, unauthorized review, and stale microphone turns; a decline creates no work', async () => {
+    const f = setup(), callId = await f.call()
+    expect((await f.app.request(f.staff)).status).toBe(401)
+    expect((await f.app.request(f.staff + '/turn', { method: 'POST', headers: { cookie: f.staffHeaders.cookie } })).status).toBe(403)
+    expect((await f.app.request(f.guest.replace(f.caseId, 'other'))).status).toBe(404)
+    expect((await f.post(f.guest, '/turn', { key: randomUUID(), callId, text: 'Send a cleaner.', role: 'staff' })).status).toBe(400)
+    await f.post(f.staff, '/turn', { key: randomUUID(), callId, text: 'Send a cleaner.' })
+    const { proposal } = await staffView(await f.post(f.staff, '/return', { callId }))
+    expect(proposal!.steps).toHaveLength(1)
+    const body = { callId, revision: proposal!.revision }
+    expect((await f.post(f.guest, '/approve', body)).status).toBe(404)
+    expect((await f.post(f.staff, '/decline', body)).status).toBe(200)
+    expect((await f.post(f.staff, '/approve', body)).status).toBe(409)
+    expect((await f.post(f.staff, '/turn', { key: randomUUID(), callId, text: 'Send a cleaner.' })).status).toBe(409)
+    expect(f.ticketSystem.list()).toHaveLength(0)
+  })
+  it('turns a spoken retraction into a clarification, and never converts it into the retracted work', async () => {
+    const f = setup(), callId = await f.call()
+    for (const text of ['Send a cleaner.', 'Actually, cancel that.']) await f.post(f.staff, '/turn', { key: randomUUID(), callId, text })
+    const { proposal } = await staffView(await f.post(f.staff, '/return', { callId }))
+    expect(proposal!.steps).toHaveLength(1)
+    expect(proposal!.steps[0].kind).toBe('clarify')
+    await f.post(f.staff, '/approve', { callId, revision: proposal!.revision })
+    expect(f.ticketSystem.list()).toHaveLength(0)
+    expect(Object.keys(f.engine.world().questions)).toHaveLength(1)
+  })
+})

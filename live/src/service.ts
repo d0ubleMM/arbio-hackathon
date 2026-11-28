@@ -1,0 +1,136 @@
+import { createHash, randomBytes } from 'node:crypto'
+import type {
+  BrainFactory,
+  LiveConfig,
+  LiveEndReason,
+  LiveInspectionService,
+  LiveSessionBrief,
+  LiveSessionId,
+  LiveSessionSink,
+  LiveSocket,
+  LiveMediaRoom,
+  Logger,
+  VoiceIn,
+  VoiceOut,
+} from './types.ts'
+import { LiveSession } from './session.ts'
+import { briefSchema } from './validate.ts'
+import { looksPersonal } from './privacy.ts'
+
+export interface ServiceParts {
+  brainFactory: BrainFactory
+  voiceIn: VoiceIn
+  voiceOut: VoiceOut
+  /** Optional media room (Vonage Video). */
+  room?: LiveMediaRoom
+}
+
+interface Entry {
+  session: LiveSession
+  tokenHash: string
+  expiresAt: number
+}
+
+/** Session manager implementing the contract's LiveInspectionService. */
+export class LiveInspectionManager implements LiveInspectionService {
+  private sessions = new Map<LiveSessionId, Entry>()
+  private byToken = new Map<string, LiveSessionId>()
+  private cfg: LiveConfig
+  private sink: LiveSessionSink
+  private log: Logger
+  private parts: ServiceParts
+  private sweeper: ReturnType<typeof setInterval>
+
+  constructor(opts: { config: LiveConfig; sink: LiveSessionSink; logger: Logger; parts: ServiceParts }) {
+    this.cfg = opts.config
+    this.sink = opts.sink
+    this.log = opts.logger
+    this.parts = opts.parts
+    this.sweeper = setInterval(() => this.sweep(), 30_000)
+    this.sweeper.unref?.()
+  }
+
+  async create(brief: LiveSessionBrief): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }> {
+    const parsed = briefSchema.safeParse(brief)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      throw new Error(`invalid brief: ${issue?.path.join('.')} ${issue?.message}`)
+    }
+    // The contract forbids personal data in the brief; refuse rather than pass it to a model.
+    const strings = JSON.stringify(brief)
+    if (looksPersonal(strings)) throw new Error('invalid brief: looks like it contains personal data')
+
+    const session = new LiveSession(brief, {
+      config: this.cfg,
+      sink: this.sink,
+      logger: this.log,
+      brain: this.parts.brainFactory(brief),
+      voiceIn: this.parts.voiceIn,
+      voiceOut: this.parts.voiceOut,
+      onEnded: (id) => this.scheduleRemoval(id),
+      ...(this.parts.room ? { room: this.parts.room } : {}),
+    })
+    const token = randomBytes(32).toString('base64url')
+    const tokenHash = hashToken(token)
+    const expiresAt = Date.now() + this.cfg.tokenTtlSeconds * 1000
+    this.sessions.set(session.id, { session, tokenHash, expiresAt })
+    this.byToken.set(tokenHash, session.id)
+    this.log.info('session created', { sessionId: session.id, caseRef: brief.caseRef, brain: this.cfg.brain, voice: this.cfg.voice })
+    return { sessionId: session.id, sessionToken: token, expiresAt: new Date(expiresAt).toISOString() }
+  }
+
+  attach(sessionToken: string, socket: LiveSocket): void {
+    const ext = socket
+    const id = this.byToken.get(hashToken(sessionToken))
+    const entry = id ? this.sessions.get(id) : undefined
+    if (!entry) {
+      ext.send({ type: 'error', code: 'invalid_token', message: 'Unknown or expired session' })
+      ext.close(4401)
+      return
+    }
+    if (!entry.session.hasStarted && Date.now() > entry.expiresAt) {
+      ext.send({ type: 'error', code: 'token_expired', message: 'Session link expired' })
+      ext.close(4401)
+      return
+    }
+    entry.session.attach(ext)
+  }
+
+  async end(sessionId: LiveSessionId, reason: LiveEndReason): Promise<void> {
+    await this.sessions.get(sessionId)?.session.end(reason)
+  }
+
+  /** For tests and the dev harness. */
+  get(sessionId: LiveSessionId): LiveSession | undefined {
+    return this.sessions.get(sessionId)?.session
+  }
+
+  async close(): Promise<void> {
+    clearInterval(this.sweeper)
+    await Promise.all([...this.sessions.values()].map((e) => e.session.end('error')))
+    this.parts.voiceOut.close?.()
+  }
+
+  private scheduleRemoval(id: LiveSessionId): void {
+    // Keep ended sessions briefly so a late reconnect gets a clean "ended" instead of "unknown token".
+    setTimeout(() => this.remove(id), 5 * 60_000).unref?.()
+  }
+
+  private remove(id: LiveSessionId): void {
+    const e = this.sessions.get(id)
+    if (!e) return
+    this.sessions.delete(id)
+    this.byToken.delete(e.tokenHash)
+  }
+
+  private sweep(): void {
+    const t = Date.now()
+    for (const [id, e] of this.sessions) {
+      if (!e.session.hasStarted && t > e.expiresAt + 60_000) this.remove(id)
+    }
+  }
+}
+
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}

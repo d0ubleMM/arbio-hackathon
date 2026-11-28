@@ -21,9 +21,58 @@ export interface TimeWindow {
   to: IsoTime
 }
 
-export type Team = 'maintenance' | 'cleaning' | 'local_ops' | 'guest_comms' | 'finance'
+/**
+ * Teams in our vocabulary, mapped to Arbio's (data/arbio-pack/README.md, "Who is who"):
+ * - guest_comms: Guest Communication (guest_comm_de_at). Answers guests and stays responsible for the guest.
+ * - local_ops: Property Management (property_management_de, property_management_at). The local team on the
+ *   ground: owners, technicians, cleaning partners, visits. Owners talk only to this team.
+ * - guest_experience: Guest Experience. Compensation above the limits, refunds, reviews, escalated guests.
+ * - central_ops: Central Ops. Calendar, availability, relocations, channel listings.
+ * - finance: FinOps. Payments, deposits, very large compensation together with senior people.
+ * - maintenance: technicians (external companies) who do repairs.
+ * - cleaning: cleaning partners (CleanCrew Berlin, Sauber & Co Wien) and their cleaners.
+ * Work goes to a team, never to a person ("Hand over to a team, not a person").
+ */
+export type Team = 'maintenance' | 'cleaning' | 'local_ops' | 'guest_comms' | 'guest_experience' | 'central_ops' | 'finance'
 
+/**
+ * Ticket priority. Shown to people in Arbio's words (HOW_WE_WORK.md, "How fast"): emergency = "urgent"
+ * (at once), high (within 2 hours), normal = "medium" (the same working day), low (within 24 hours).
+ */
 export type TicketPriority = 'emergency' | 'high' | 'normal' | 'low'
+
+/** Closed vocabulary of situation categories, shared by playbooks, policies, fixtures and test cases. */
+export const CASE_CATEGORIES = [
+  'heating',
+  'hot_water',
+  'tap',
+  'water_leak',
+  'electricity',
+  'appliance',
+  'wifi',
+  'access',
+  'cleanliness',
+  'missing_item',
+  'item_request',
+  'late_checkout',
+  'early_checkin',
+  'stay_extension',
+  'parking',
+  'luggage_storage',
+  'pets',
+  'noise',
+  'mould',
+  'pests',
+  'smoke_detector',
+  'double_booking',
+  'compensation_claim',
+  'payment',
+  'arrival_info',
+  'gas_or_fire',
+  'other',
+] as const
+
+export type CaseCategory = (typeof CASE_CATEGORIES)[number]
 
 /**
  * What a ticket belongs to. A reservation-scoped ticket ends with the stay. A unit-scoped ticket survives

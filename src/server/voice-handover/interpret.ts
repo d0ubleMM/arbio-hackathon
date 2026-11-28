@@ -26,13 +26,14 @@ const severeUpset = [
   /\bi(?:'m| am) (?:extremely|absolutely|incredibly) (?:upset|angry)\b/,
   /\b(?:this|that)(?: is|'s) (?:absolutely|completely|totally|utterly) unacceptable\b/,
   /\bich (?:bin|werde) (?:(?:wirklich|total|richtig|absolut|so|extrem) )?(?:stinksauer|außer mir|ausser mir|rasend|wütend|wuetend)\b/,
+  /\bich bin (?:richtig|extrem|total) sauer\b/,
   /\b(?:ich raste (?:gleich|jetzt) aus|das ist (?:absolut|völlig|voellig|komplett) (?:inakzeptabel|untragbar|unzumutbar))\b/,
 ]
 
 export function classifyGuestTurn(text: RedactedText): 'human_requested' | 'severe_upset' | null {
   const input = normalize(text)
   if (reportedOrQuoted(input) || conditional.test(input)) return null
-  const clauses = input.split(/[.!?;,]+|\b(?:aber|but)\b/).map(s => s.trim()).filter(Boolean)
+  const clauses = input.split(/[.!?;,]+|\b(?:aber|but)\b|\band (?=i\b)|\bund (?=ich\b)/).map(s => s.trim()).filter(Boolean)
   // Honour a withdrawal even if the speaker requested someone earlier in this turn.
   if (/\b(?:never mind|cancel that|forget it|doch nicht|vergiss (?:das|es)|hat sich erledigt)\b/.test(input)) return null
   const asserted = clauses.filter(clause => !negation.test(clause))

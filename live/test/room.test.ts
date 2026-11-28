@@ -1,0 +1,248 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { drippingTapBrief } from '../dev/sample-brief.ts'
+import { FakeRoom, FakeRoomAudio } from '../dev/fake-room.ts'
+import { Resampler } from '../src/audio.ts'
+import { FakeSocket, TINY_JPEG_B64, hello, makeManager, sleep, testConfig } from './helpers.ts'
+import type { VoiceOut, VoiceOutStream } from '../src/types.ts'
+
+/** A voice that produces 100 ms of a quiet tone per sentence at once (rates as given). */
+function toneVoice(sampleRate: number, supportedRates?: number[]): VoiceOut & { rates: number[] } {
+  const rates: number[] = []
+  return {
+    name: 'tone',
+    sampleRate,
+    ...(supportedRates ? { supportedRates } : {}),
+    rates,
+    speak(_text, opts, onAudio): VoiceOutStream {
+      const rate = opts.sampleRate ?? sampleRate
+      rates.push(rate)
+      const a = new Int16Array(rate / 10).fill(500)
+      onAudio(new Uint8Array(a.buffer))
+      return { done: Promise.resolve(), cancel() {} }
+    },
+  }
+}
+
+async function start(opts: { room: FakeRoom; recording?: boolean; voiceOut?: VoiceOut; config?: ReturnType<typeof testConfig> }) {
+  const { manager, sink } = makeManager({ room: opts.room, voiceOut: opts.voiceOut ?? toneVoice(16000, [16000, 24000]), config: opts.config ?? testConfig({ roomConnectTimeoutMs: 500 }) })
+  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'))
+  const sock = new FakeSocket()
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, opts.recording ?? true))
+  return { manager, sink, sock, sessionToken, sessionId }
+}
+
+/** Replace whenPlayed on every bridge the room hands out, before the session uses it. */
+function holdPlayback(room: FakeRoom, whenPlayed: () => Promise<void>): void {
+  const orig = room.connectAudio.bind(room)
+  room.connectAudio = async (input) => {
+    const a = (await orig(input)) as FakeRoomAudio
+    a.whenPlayed = whenPlayed
+    return a
+  }
+}
+
+const binaryCount = (sock: FakeSocket) => sock.sent.filter((m) => m instanceof Uint8Array).length
+
+test('room: token after hello, room_ready, voice through the room, guest heard through the room', async (t) => {
+  const room = new FakeRoom()
+  const { manager, sink, sock } = await start({ room })
+  t.after(() => manager.close())
+
+  const msg = await sock.waitFor('room')
+  assert.equal(msg.applicationId, 'fake-app')
+  assert.match(msg.token, /^fake-guest-token/)
+  assert.deepEqual(room.tokens.map((x) => x.role), ['guest'], 'never a staff token for the guest')
+  assert.ok(sink.events.some((e) => e.type === 'room_ready' && e.roomId === 'room-1'))
+
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+  await sleep(30)
+  assert.ok(room.audio!.writtenBytes() > 0, 'the assistant speaks into the room')
+  assert.equal(binaryCount(sock), 0, 'no assistant audio over the device socket')
+
+  // Device audio over the socket is ignored while the room carries audio.
+  sock.deliver(new Uint8Array(3200).fill(80))
+  room.audio!.guestSpeaks()
+  await sock.waitFor('caption', (m) => m.speaker === 'guest' && m.final === true && /Wasserhahn/.test(m.text))
+  await sock.waitFor('state', (m) => m.state.cameraRequested)
+})
+
+test('room: a voice without 16 kHz is resampled, one with it is asked for 16 kHz', async (t) => {
+  const v24 = toneVoice(24000)
+  const room = new FakeRoom()
+  const a = await start({ room, voiceOut: v24 })
+  t.after(() => a.manager.close())
+  await a.sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  await sleep(30)
+  assert.deepEqual(v24.rates.slice(0, 1), [24000])
+  // 100 ms at 24 kHz -> about 1600 samples at 16 kHz
+  const first = room.audio!.written[0]!
+  assert.ok(Math.abs(first.byteLength / 2 - 1600) <= 2, `got ${first.byteLength / 2} samples`)
+
+  const v = toneVoice(24000, [16000, 24000])
+  const room2 = new FakeRoom()
+  const b = await start({ room: room2, voiceOut: v })
+  t.after(() => b.manager.close())
+  await b.sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  assert.equal(v.rates[0], 16000)
+})
+
+test('room: whenPlayed holds the next step until the sentence was heard', async (t) => {
+  const room = new FakeRoom()
+  let release: () => void = () => {}
+  const gate = new Promise<void>((r) => (release = r))
+  holdPlayback(room, () => gate)
+  const { manager, sock } = await start({ room })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  await sleep(60)
+  const states = sock.json().filter((m) => m.type === 'state')
+  assert.equal(states.at(-1)!.state.phase, 'speaking', 'still speaking while the room has not played the sentence')
+  release()
+  await sock.waitFor('state', (m) => m.state.phase !== 'speaking')
+})
+
+test('room: barge-in clears what the bridge still holds', async (t) => {
+  const room = new FakeRoom()
+  holdPlayback(room, () => new Promise(() => {})) // never finishes on its own
+  const { manager, sock } = await start({ room })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  await sleep(20)
+  room.audio!.guestSpeaks(300, 100)
+  await sock.waitFor('audio_flush')
+  assert.ok(room.audio!.clears >= 1)
+})
+
+test('room: a colleague joins, the assistant only listens; leaves, it carries on', async (t) => {
+  const room = new FakeRoom()
+  const { manager, sink, sock } = await start({ room })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+  await sleep(20)
+
+  room.addStaff()
+  await sock.waitFor('colleague', (m) => m.present)
+  assert.ok(sink.events.some((e) => e.type === 'colleague_changed' && e.present))
+  const assistantBefore = sock.json().filter((m) => m.type === 'caption' && m.speaker === 'assistant').length
+
+  room.audio!.guestSpeaks()
+  await sock.waitFor('caption', (m) => m.speaker === 'guest' && m.final === true)
+  await sleep(150)
+  assert.equal(sock.json().filter((m) => m.type === 'caption' && m.speaker === 'assistant').length, assistantBefore, 'silent while the colleague is there')
+
+  room.removeStaff()
+  await sock.waitFor('colleague', (m) => !m.present)
+  assert.ok(sink.events.some((e) => e.type === 'colleague_changed' && !e.present))
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /wieder da/.test(m.text))
+})
+
+test('room: a colleague already there holds back the opening until they leave', async (t) => {
+  const room = new FakeRoom({ connectDelayMs: 40 })
+  const { manager, sock } = await start({ room })
+  t.after(() => manager.close())
+  await sock.waitFor('room')
+  room.addStaff()
+  await sock.waitFor('colleague', (m) => m.present)
+  await sleep(150)
+  assert.equal(sock.json().filter((m) => m.type === 'caption' && m.speaker === 'assistant').length, 0)
+  room.removeStaff()
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+})
+
+test('room: recording only with consent, stopped at the end, in the result', async (t) => {
+  const room = new FakeRoom()
+  const a = await start({ room, recording: true })
+  t.after(() => a.manager.close())
+  await a.sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  a.sock.deliver({ type: 'camera', on: true })
+  a.sock.deliver({ type: 'frame', ts: 1, width: 640, height: 480, jpegBase64: TINY_JPEG_B64 })
+  await a.sock.waitFor('recording', (m) => m.active && /Aufzeichnung/.test(m.label ?? ''))
+  assert.ok(room.calls.includes('startRecording'))
+  await a.manager.end(a.sessionId, 'complete')
+  const r = await a.sink.done
+  assert.deepEqual(r.roomRecording, { recordingId: 'rec-room-1', durationSeconds: 42 })
+  assert.ok(room.calls.includes('stopRecording'))
+  assert.ok(room.calls.includes('close'))
+
+  const room2 = new FakeRoom()
+  const b = await start({ room: room2, recording: false })
+  t.after(() => b.manager.close())
+  await b.sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  b.sock.deliver({ type: 'camera', on: true })
+  await sleep(80)
+  assert.ok(!room2.calls.includes('startRecording'), 'no consent, no recording')
+  await b.manager.end(b.sessionId, 'complete')
+  const r2 = await b.sink.done
+  assert.equal(r2.roomRecording, undefined)
+})
+
+test('room: create fails -> direct connection, everything as before', async (t) => {
+  const room = new FakeRoom({ failCreate: true })
+  const { manager, sock } = await start({ room })
+  t.after(() => manager.close())
+  await sock.waitFor('error', (m) => m.code === 'room_unavailable')
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+  await sleep(30)
+  assert.ok(binaryCount(sock) > 0, 'assistant audio goes over the socket again')
+  assert.equal(sock.json().filter((m) => m.type === 'room').length, 0)
+})
+
+test('room: the guest never publishes -> fallback after the connect timeout', async (t) => {
+  const room = new FakeRoom({ connectDelayMs: 2_000 })
+  const { manager, sock } = await start({ room, config: testConfig({ roomConnectTimeoutMs: 120 }) })
+  t.after(() => manager.close())
+  await sock.waitFor('room')
+  await sock.waitFor('error', (m) => m.code === 'room_unavailable')
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
+})
+
+test('room: the audio bridge drops and is connected again', async (t) => {
+  const room = new FakeRoom()
+  const { manager, sock } = await start({ room })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  room.dropAudio()
+  await sleep(40)
+  assert.equal(room.calls.filter((c) => c === 'connectAudio').length, 2)
+  room.audio!.guestSpeaks()
+  await sock.waitFor('caption', (m) => m.speaker === 'guest' && m.final === true)
+})
+
+test('room: resume sends a fresh guest token', async (t) => {
+  const room = new FakeRoom()
+  const { manager, sock, sessionToken } = await start({ room })
+  t.after(() => manager.close())
+  await sock.waitFor('room')
+  sock.close(1006)
+  const sock2 = new FakeSocket()
+  manager.attach(sessionToken, sock2.asContract())
+  sock2.deliver(hello(sessionToken))
+  const again = await sock2.waitFor('room')
+  assert.notEqual(again.token, (await sock.waitFor('room')).token)
+})
+
+test('without a room nothing changes: no room message, audio over the socket', async (t) => {
+  const { manager, sink } = makeManager({ voiceOut: toneVoice(24000) })
+  t.after(() => manager.close())
+  const { sessionToken } = await manager.create(drippingTapBrief('de'))
+  const sock = new FakeSocket()
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken))
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  await sleep(30)
+  assert.equal(sock.json().filter((m) => m.type === 'room' || m.type === 'colleague').length, 0)
+  assert.ok(binaryCount(sock) > 0)
+  assert.ok(!sink.events.some((e) => e.type === 'room_ready'))
+})
+
+test('resampler keeps the phase across chunks', () => {
+  const rs = new Resampler(24000, 16000)
+  let total = 0
+  for (let i = 0; i < 10; i++) total += rs.process(new Uint8Array(new Int16Array(240).fill(1000).buffer)).byteLength / 2
+  // 2400 input samples -> about 1600 output samples, whatever the chunking
+  assert.ok(Math.abs(total - 1600) <= 2, `got ${total}`)
+  const out = new Int16Array(rs.process(new Uint8Array(new Int16Array(240).fill(1000).buffer)).buffer)
+  assert.ok(out.every((v) => v === 1000))
+})

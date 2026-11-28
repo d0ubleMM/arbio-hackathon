@@ -1,4 +1,4 @@
-import type { LocalizedText, Money, ScopeLevel, Team, TicketPriority } from './common'
+import type { CaseCategory, LocalizedText, Money, ScopeLevel, Team, TicketPriority } from './common'
 import type { FactValue, MediaPurpose } from './facts'
 
 /**
@@ -10,8 +10,14 @@ import type { FactValue, MediaPurpose } from './facts'
 
 /**
  * Deterministic condition over the facts of a case.
- * A comparison on an unknown fact is false. Only { op: 'unknown' } is true for an unknown fact.
- * When evaluated with confirmedOnly, facts with provenance 'inferred' count as unknown.
+ * - A fact is unknown when it has no assertion, a null value or blank text. With confirmedOnly, a fact
+ *   whose provenance is not confirmed (see isConfirmed) also counts as unknown.
+ * - A comparison on an unknown fact is false. Only { op: 'unknown' } is true for an unknown fact.
+ * - 'not' is plain negation: { not: { fact, op: 'eq', value } } is true for an unknown fact, while
+ *   { fact, op: 'neq', value } is false. Choose deliberately.
+ * - eq and neq compare without type coercion (the string 'true' is not the boolean true) and compare lists by
+ *   content in order. in and not_in compare the whole value with each listed value; there is no 'contains'.
+ * - gt, gte, lt and lte hold only for numbers.
  */
 export type Condition =
   | { fact: string; op: 'eq' | 'neq'; value: FactValue }
@@ -140,8 +146,8 @@ export interface SystemActionRule {
 export interface Playbook {
   id: string
   version: number
-  /** Stable category key, e.g. "hot_water", "cleanliness", "access", "wifi", "late_checkout", "tap". */
-  category: string
+  /** Stable category key from CASE_CATEGORIES. One playbook per category. */
+  category: CaseCategory
   title: LocalizedText
   /** For the classifier: what kind of situation this playbook covers. English. */
   description: string

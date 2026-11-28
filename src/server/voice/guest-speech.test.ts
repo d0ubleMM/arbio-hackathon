@@ -8,13 +8,13 @@ const path = '/api/g/guest-token/cases/C1/messages/M1/speech'
 
 function fixture() {
   const reply = { id: 'M1', from: 'assistant', text: 'Hallo Demo-Gast. Ich helfe dir.' }
-  const getView = vi.fn(() => ({ language: 'de', messages: [reply] }))
+  const getView = vi.fn(() => ({ language: 'de', handledBy: 'assistant', messages: [reply] }))
   const verify = vi.fn((token: string) => token === 'guest-token' && { reservationId: 'R1' })
   const limit = vi.fn(() => ({ ok: true, retryAfterSeconds: 2 }))
   const config = { gradium: { apiKey: 'test-only' } as { apiKey: string } | undefined }
   const deps = {
     config, logger: {}, tokens: { verifyGuestToken: verify }, rateLimiter: { take: limit },
-    engine: { world: () => ({ cases: { C1: { reservationId: 'R1' }, C2: { reservationId: 'R2' } } }) },
+    engine: { eventsOfCase: () => [], world: () => ({ cases: { C1: { reservationId: 'R1' }, C2: { reservationId: 'R2' } } }) },
     core: { visibility: { guestCase: getView } },
   } as unknown as HttpDeps
   const forReservation = vi.fn(() => (text: string) => text.replace('Demo-Gast', '[GUEST_NAME]') as RedactedText)
@@ -84,5 +84,14 @@ test('a browser metadata probe returns the format without generating audio', asy
   expect(response.status).toBe(200)
   expect(response.headers.get('content-type')).toContain('audio/ogg')
   expect(f.limit).not.toHaveBeenCalled()
+  expect(f.upstream).not.toHaveBeenCalled()
+})
+
+test('suppresses synthesis and metadata requests during human takeover', async () => {
+  const f = fixture()
+  f.getView.mockReturnValue({ language: 'de', handledBy: 'team', messages: [f.reply] })
+  for (const method of ['HEAD', 'GET']) {
+    expect((await f.app.request(path, { method })).status).toBe(409)
+  }
   expect(f.upstream).not.toHaveBeenCalled()
 })

@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { CasePlayback, type PlaybackStatus, type VoiceMessage } from './playback'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { VoiceHandover } from './VoiceHandover'
+import { CasePlayback, type CaseHandler, type PlaybackStatus, type VoiceMessage } from './playback'
 
 interface VoiceProps {
   token: string
   caseId: string
   language: string
   messages: readonly VoiceMessage[]
+  handledBy?: CaseHandler
   available?: boolean
 }
 
@@ -14,27 +16,38 @@ const copy = {
     label: 'Sprachausgabe', auto: 'Neue Antworten vorlesen', replay: 'Letzte Antwort anhören',
     stop: 'Vorlesen stoppen', blocked: 'Tippe auf „Letzte Antwort anhören“, um die Wiedergabe zu starten.',
     unavailable: 'Sprachausgabe ist gerade nicht verfügbar. Du kannst die Antwort im Chat lesen.',
+    team: 'Das Team hat übernommen. Die Sprachausgabe pausiert.',
   },
   en: {
     label: 'Voice playback', auto: 'Read new replies aloud', replay: 'Play latest reply',
     stop: 'Stop reading', blocked: 'Tap “Play latest reply” to start playback.',
     unavailable: 'Voice playback is currently unavailable. You can read the reply in the chat.',
+    team: 'The team has taken over. Voice playback is paused.',
   },
 }
 
 /** Mount after the initial GuestCaseView is loaded; an existing conversation opens silently. */
 export function GuestVoicePlayback(props: VoiceProps) {
-  return <CaseControls key={JSON.stringify([props.token, props.caseId])} {...props} />
+  return <GuestCall key={JSON.stringify([props.token, props.caseId])} {...props} />
 }
 
-function CaseControls({ token, caseId, language, messages, available = true }: VoiceProps) {
+function GuestCall(props: VoiceProps) {
+  const [phase, setPhase] = useState<'assistant' | 'waiting' | 'staff'>('assistant')
+  return <>
+    <CaseControls {...props} handledBy={phase === 'assistant' ? props.handledBy : 'team'} />
+    <VoiceHandover caseId={props.caseId} token={props.token} language={props.language} onPhaseChange={setPhase} />
+  </>
+}
+
+function CaseControls({ token, caseId, language, messages, handledBy = 'assistant', available = true }: VoiceProps) {
   const t = language.toLowerCase().startsWith('de') ? copy.de : copy.en
   const [automatic, setAutomatic] = useState(false)
   const [status, setStatus] = useState<PlaybackStatus>('idle')
+  const [latest, setLatest] = useState<string>()
   const player = useRef<CasePlayback | null>(null)
-  const latest = messages.findLast(message => message.from === 'assistant' && message.text.trim())
+  const paused = handledBy === 'team'
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const control = new CasePlayback(token, caseId, setStatus, () => new Audio())
     player.current = control
     return () => {
@@ -43,18 +56,18 @@ function CaseControls({ token, caseId, language, messages, available = true }: V
     }
   }, [token, caseId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (available) return
     player.current?.setAutomatic(false)
     setAutomatic(false)
   }, [available])
-  useEffect(() => { player.current?.update(messages) }, [messages])
+  useLayoutEffect(() => { setLatest(player.current?.update(messages, handledBy)) }, [messages, handledBy])
 
-  const feedback = !available || status === 'unavailable' ? t.unavailable : status === 'blocked' ? t.blocked : ''
+  const feedback = paused ? t.team : !available || status === 'unavailable' ? t.unavailable : status === 'blocked' ? t.blocked : ''
   return (
     <section aria-label={t.label} className="guest-voice-playback">
       <label>
-        <input type="checkbox" checked={automatic} disabled={!available} onChange={event => {
+        <input type="checkbox" checked={automatic} disabled={!available || paused} onChange={event => {
           const enabled = event.currentTarget.checked
           player.current?.setAutomatic(enabled)
           setAutomatic(enabled)
@@ -62,7 +75,7 @@ function CaseControls({ token, caseId, language, messages, available = true }: V
       </label>
       {status === 'playing'
         ? <button type="button" onClick={() => player.current?.stop()}>{t.stop}</button>
-        : <button type="button" disabled={!available || !latest} onClick={() => latest && player.current?.replay(latest.id)}>{t.replay}</button>}
+        : <button type="button" disabled={!available || paused || !latest} onClick={() => latest && player.current?.replay(latest)}>{t.replay}</button>}
       <span role="status">{feedback}</span>
     </section>
   )

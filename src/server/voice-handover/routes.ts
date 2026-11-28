@@ -1,0 +1,145 @@
+import { Hono, type Context } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { bodyLimit } from 'hono/body-limit'
+import { z } from 'zod'
+import { asId, type CaseId, type QuestionId, type StaffId } from '../../core/contracts/ids'
+import type { HttpDeps } from '../../core/contracts/modules'
+import type { Redactor } from '../../core/contracts/security'
+import { toPcm24k } from '../../adapters/gradium/guest-audio'
+import { transcribeLocally } from '../../adapters/gradium/local-stt'
+import { CallConflict, callLifecycle, createVoiceHandover } from './coordinator'
+import { createCallRooms } from './room'
+
+type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
+  engine: Pick<HttpDeps['engine'], 'world' | 'submit' | 'eventsOfCase'>
+  tokens: Pick<HttpDeps['tokens'], 'verifyStaffSession' | 'verifyGuestToken'>
+  directory: Pick<HttpDeps['directory'], 'nextCheckIn' | 'getUnit' | 'getReservation'>
+}
+interface Options {
+  staffCookie?: string
+  transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
+}
+const turnSchema = z.strictObject({ key: z.uuid(), text: z.string().trim().min(1).max(2048),
+  callId: z.string().min(1).max(150).optional(), questionId: z.string().min(1).max(150).optional() })
+const identifier = z.strictObject({ callId: z.string().min(1).max(150) })
+const audioTurn = turnSchema.omit({ text: true })
+const maxAudio = 2 * 1024 * 1024
+type Auth = { caseId: CaseId; participant: string; staffId?: StaffId }
+
+export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, options: Options = {}) {
+  const app = new Hono()
+  const calls = createVoiceHandover({ ...deps, redactor })
+  const rooms = createCallRooms()
+  let transcribing = 0
+  const transcribe = options.transcribe ?? (async (bytes, mime, language) => {
+    const modelPath = process.env.LOCAL_WHISPER_MODEL?.trim()
+    if (!modelPath) throw new Error('Local transcription unavailable')
+    const pcm = await toPcm24k(bytes, mime)
+    if (pcm.length > 24_000 * 2 * 35) throw new Error('Turn too long')
+    return transcribeLocally({ modelPath }, pcm, language)
+  })
+
+  for (const role of ['guest', 'staff'] as const) {
+    const base = role === 'guest' ? '/api/g/:token/cases/:caseId/call' : '/api/staff/cases/:caseId/call'
+    type Vars = { Variables: { callAuth: Auth } }
+    const sub = new Hono<Vars>()
+    sub.use('*', async (ctx, next) => {
+      ctx.header('Cache-Control', 'private, no-store')
+      ctx.header('Referrer-Policy', 'no-referrer')
+      ctx.header('X-Content-Type-Options', 'nosniff')
+      const req = ctx.req
+      const origin = req.header('origin')
+      if (req.header('sec-fetch-site') === 'cross-site' || (origin && origin !== new URL(req.url).origin)) return ctx.body(null, 403)
+      const caseId = asId<CaseId>(req.param('caseId')!)
+      if (role === 'staff') {
+        const session = deps.tokens.verifyStaffSession(getCookie(ctx, options.staffCookie ?? 'arbio_staff') ?? '')
+        if (!session) return ctx.body(null, 401)
+        if (req.method !== 'GET' && req.header('x-requested-with') !== 'backoffice') return ctx.body(null, 403)
+        if (!deps.engine.world().cases[caseId]) return ctx.body(null, 404)
+        ctx.set('callAuth', { caseId, participant: session.staffId, staffId: session.staffId })
+      } else {
+        const access = deps.tokens.verifyGuestToken(req.param('token')!)
+        if (!access) return ctx.body(null, 401)
+        if (deps.engine.world().cases[caseId]?.reservationId !== access.reservationId) return ctx.body(null, 404)
+        ctx.set('callAuth', { caseId, participant: access.reservationId })
+      }
+      await next()
+    })
+    sub.use('*', bodyLimit({ maxSize: maxAudio, onError: c => c.body(null, 413) }))
+    sub.get('/', ctx => ctx.json(calls.view(ctx.get('callAuth').caseId, role)))
+    function current(auth: Auth) {
+      return callLifecycle(deps.engine.eventsOfCase(auth.caseId))
+    }
+    async function json(ctx: Context, limit = 8192): Promise<unknown> {
+      if (ctx.req.header('content-type')?.split(';')[0] !== 'application/json') return null
+      const bytes = await ctx.req.arrayBuffer()
+      if (bytes.byteLength > limit) return null
+      try { return JSON.parse(new TextDecoder().decode(bytes)) } catch { return null }
+    }
+    sub.post('/signal', async ctx => {
+      const auth = ctx.get('callAuth')
+      const callId = ctx.req.header('x-call-id')
+      const state = current(auth)
+      if (!callId || state.callId !== callId || (role === 'staff' && state.owner !== auth.staffId)) return ctx.body(null, 409)
+      const result = rooms.exchange({ caseId: auth.caseId, callId, role, participantId: auth.participant }, await json(ctx, 64 * 1024))
+      return ctx.json(result.body, result.status as 200 | 400 | 403 | 404 | 409 | 410 | 413 | 503)
+    })
+    sub.post('/turn', async ctx => {
+      const auth = ctx.get('callAuth')
+      const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
+      let raw: unknown
+      if (mime.startsWith('audio/')) {
+        const meta = audioTurn.safeParse({ key: ctx.req.header('x-turn-id'), callId: ctx.req.header('x-call-id'), questionId: ctx.req.header('x-question-id') })
+        if (!meta.success) return ctx.body(null, 400)
+        const state = current(auth)
+        if (meta.data.questionId) {
+          const q = deps.engine.world().questions[asId<QuestionId>(meta.data.questionId)]
+          if (!auth.staffId || !q?.caseIds.includes(auth.caseId) || !q.bundleKey.startsWith('voice/') || q.status !== 'open') return ctx.body(null, 403)
+        } else if (state.callId !== meta.data.callId || (role === 'staff' && state.owner !== auth.staffId)) return ctx.body(null, 409)
+        if (!deps.rateLimiter.take('call-asr:' + role + ':' + auth.participant).ok || transcribing >= 4) return ctx.body(null, 429)
+        const bytes = new Uint8Array(await ctx.req.arrayBuffer())
+        if (!bytes.length) return ctx.body(null, 400)
+        transcribing++
+        try {
+          const text = await transcribe(bytes, mime, deps.engine.world().cases[auth.caseId].language)
+          if (!text.trim()) return ctx.body(null, 204)
+          raw = { ...meta.data, text }
+        } catch { return ctx.body(null, 503) }
+        finally { transcribing-- }
+      } else {
+        if (!deps.rateLimiter.take('call-turn:' + role + ':' + auth.participant).ok) return ctx.body(null, 429)
+        raw = await json(ctx)
+      }
+      const turn = turnSchema.safeParse(raw)
+      if (!turn.success) return ctx.body(null, 400)
+      await calls.turn(auth.caseId, auth.staffId, { ...turn.data,
+        questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined })
+      return ctx.json(calls.view(auth.caseId, role))
+    })
+    if (role === 'staff') for (const decision of ['approve', 'decline'] as const) {
+      sub.post('/' + decision, async ctx => {
+        const auth = ctx.get('callAuth')
+        const body = identifier.extend({ revision: z.string().regex(/^[a-f0-9]{64}$/) }).safeParse(await json(ctx))
+        if (!body.success) return ctx.body(null, 400)
+        await calls.decide(auth.caseId, auth.staffId!, body.data.callId, body.data.revision, decision === 'approve' ? 'approved' : 'declined')
+        return ctx.json(calls.view(auth.caseId, role))
+      })
+    }
+    if (role === 'staff') for (const action of ['join', 'return'] as const) {
+      sub.post('/' + action, async ctx => {
+        const auth = ctx.get('callAuth')
+        const body = identifier.safeParse(await json(ctx))
+        if (!body.success) return ctx.body(null, 400)
+        if (action === 'join') await calls.join(auth.caseId, auth.staffId!, body.data.callId)
+        else {
+          await calls.handback(auth.caseId, auth.staffId!, body.data.callId)
+          rooms.close(auth.caseId, body.data.callId)
+        }
+        return ctx.json(calls.view(auth.caseId, role))
+      })
+    }
+    sub.onError((err, c) => c.body(null, err instanceof CallConflict ? 409 : 500))
+    app.route(base, sub)
+  }
+  return app
+}

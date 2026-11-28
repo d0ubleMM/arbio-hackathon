@@ -1,0 +1,1097 @@
+/**
+ * One live inspection session: state machine, tool execution, media capture, resume and limits.
+ *
+ * Trust model: the brain's output and everything from the device are untrusted. Tool calls are validated
+ * (validate.ts) before they have any effect; client messages are schema-checked and rate-limited.
+ * Frames and audio are only held in memory and never logged; media leaves only through the sink.
+ */
+import { randomUUID } from 'node:crypto'
+import type {
+  Brain,
+  BrainContext,
+  BrainEvent,
+  HistoryLine,
+  LiveBox,
+  LiveChoice,
+  LiveClientMessage,
+  LiveClip,
+  LiveConfig,
+  LiveEndReason,
+  LiveFactValue,
+  LiveGuidance,
+  LiveInspectionResult,
+  LiveServerMessage,
+  LiveSessionBrief,
+  LiveSessionSink,
+  LiveSessionState,
+  LiveSocket,
+  LiveStill,
+  LiveToolCall,
+  Logger,
+  VoiceIn,
+  VoiceInSession,
+  VoiceOut,
+  VoiceOutStream,
+  LiveMediaRoom,
+  LiveRoomAudio,
+} from './types.ts'
+import { Resampler } from './audio.ts'
+import { checkToolCall, clientMessageSchema, parseClientMessage } from './validate.ts'
+import { redactPersonalData } from './privacy.ts'
+
+export interface SessionDeps {
+  config: LiveConfig
+  sink: LiveSessionSink
+  logger: Logger
+  brain: Brain
+  voiceIn: VoiceIn
+  voiceOut: VoiceOut
+  now?: () => number
+  onEnded?: (sessionId: string) => void
+  /** Optional media room (Vonage Video). Without it the device's own socket carries audio, as before. */
+  room?: LiveMediaRoom
+}
+
+const ROOM_RATE = 16000
+const ROOM_TOKEN_TTL = 2 * 60 * 60
+
+interface PendingCapture {
+  captureId: string
+  kind: 'still' | 'clip'
+  label: string
+  evidenceId?: string
+  room?: string
+  box?: LiveBox
+  requestedAt: number
+  timer: ReturnType<typeof setTimeout>
+}
+
+interface ActiveClip {
+  captureId: string
+  label: string
+  evidenceId?: string
+  startedAtSeconds: number
+  stopTimer: ReturnType<typeof setTimeout>
+  stopRequested: boolean
+}
+
+const CLIP_MIME = /^video\/(webm|mp4|quicktime)(;.*)?$/i
+
+export class LiveSession {
+  readonly id: string
+  readonly brief: LiveSessionBrief
+  readonly createdAt: number
+
+  private deps: SessionDeps
+  private log: Logger
+  private now: () => number
+  private schema: ReturnType<typeof clientMessageSchema>
+
+  private socket: LiveSocket | null = null
+  private helloSeen = false
+  private started = false
+  private startedAt = 0
+  private endedAt = 0
+  private ended = false
+  private endReason: LiveEndReason | null = null
+  private consent = false
+  private clientAudioOk = false
+
+  private state: LiveSessionState
+  private facts = new Map<string, { value: LiveFactValue; confidence: number }>()
+  private stepResults = new Map<string, { worked: boolean | null; observation: string }>()
+  private instructed = new Set<string>()
+  private stills: LiveStill[] = []
+  private clips: LiveClip[] = []
+  private transcript: LiveInspectionResult['transcript'] = []
+  private history: HistoryLine[] = []
+  private summary: string[] = []
+  private evidenceDone = new Set<string>()
+  private choices: { prompt: string; choices: LiveChoice[] } | null = null
+  private lastGuide: { instruction: LiveGuidance; target?: string } | null = null
+  private lastInstruction: { stepId: string; text: string } | null = null
+  private highlight: { box: LiveBox; label: string; frameTs: number; until: number } | null = null
+
+  private frame: { jpegBase64: string; ts: number; width: number; height: number; at: number } | null = null
+  private lastObservedFrameAt = 0
+  private watchUntil = 0
+
+  private pending = new Map<string, PendingCapture>()
+  private clip: ActiveClip | null = null
+
+  private voiceIn: VoiceInSession | null = null
+  private speechQueue: string[] = []
+  private speaking: VoiceOutStream | null = null
+  private speechLoop: Promise<void> | null = null
+
+  private events: BrainEvent[] = []
+  private brainBusy = false
+  private brainAbort: AbortController | null = null
+  private brainFailures = 0
+  private finishing = false
+
+  private tickTimer: ReturnType<typeof setInterval> | null = null
+  private graceTimer: ReturnType<typeof setTimeout> | null = null
+  private helloTimer: ReturnType<typeof setTimeout> | null = null
+  private timeLowSent = false
+  private lastObserveTick = 0
+
+  private rate = { windowStart: 0, messages: 0, frames: 0, audioBytes: 0, violations: 0 }
+
+  // Media room (optional)
+  private roomId: string | null = null
+  private roomAudio: LiveRoomAudio | null = null
+  private roomFailed = false
+  private roomUnsub: (() => void) | null = null
+  private roomRecording: { recordingId: string; durationSeconds?: number; active: boolean } | null = null
+  /** A colleague from the team is in the room: the assistant only listens. */
+  private listenOnly = false
+  /** The opening was held back (room still connecting, or a colleague was already there). */
+  private openingPending = false
+
+  constructor(brief: LiveSessionBrief, deps: SessionDeps) {
+    this.id = randomUUID()
+    this.brief = brief
+    this.deps = deps
+    this.log = deps.logger
+    this.now = deps.now ?? Date.now
+    this.createdAt = this.now()
+    this.schema = clientMessageSchema(deps.config.limits)
+    this.state = {
+      phase: 'connecting',
+      cameraRequested: false,
+      cameraOn: false,
+      recording: false,
+      evidence: brief.wantedEvidence.map((e) => ({ id: e.id, description: e.description, done: false })),
+      steps: [],
+      secondsLeft: brief.limits.maxSeconds,
+    }
+  }
+
+  get isEnded(): boolean {
+    return this.ended
+  }
+
+  get hasStarted(): boolean {
+    return this.started
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Connection handling
+  // -------------------------------------------------------------------------------------------
+
+  /** Attach a guest connection. A second attach replaces the first one (resume). */
+  attach(socket: LiveSocket): void {
+    if (this.ended) {
+      socket.send({ type: 'ended', reason: this.endReason ?? 'error' })
+      socket.close(4410)
+      return
+    }
+    if (this.socket && this.socket !== socket) {
+      const old = this.socket
+      this.socket = null
+      try {
+        old.close(4000)
+      } catch {
+        /* ignore */
+      }
+    }
+    if (this.graceTimer) {
+      clearTimeout(this.graceTimer)
+      this.graceTimer = null
+    }
+    this.socket = socket
+    this.helloSeen = false
+    this.helloTimer = setTimeout(() => {
+      if (this.socket === socket && !this.helloSeen) {
+        this.log.warn('hello timeout', { sessionId: this.id })
+        this.dropSocket(socket, 4408)
+      }
+    }, this.deps.config.helloTimeoutMs)
+    socket.onMessage((m) => this.onMessage(socket, m))
+    socket.onClose(() => this.onSocketClosed(socket))
+  }
+
+  private dropSocket(socket: LiveSocket, code: number): void {
+    try {
+      socket.close(code)
+    } catch {
+      /* ignore */
+    }
+    this.onSocketClosed(socket)
+  }
+
+  private onSocketClosed(socket: LiveSocket): void {
+    if (this.socket !== socket) return
+    this.socket = null
+    this.clientAudioOk = false
+    if (this.helloTimer) clearTimeout(this.helloTimer)
+    if (this.ended) return
+    // The guest's camera is gone with the connection.
+    if (this.state.cameraOn) this.setCamera(false, false)
+    this.stopSpeaking()
+    this.log.info('connection lost, waiting for resume', { sessionId: this.id, graceSeconds: this.deps.config.resumeGraceSeconds })
+    this.graceTimer = setTimeout(() => {
+      if (!this.socket) void this.end('guest_ended')
+    }, this.deps.config.resumeGraceSeconds * 1000)
+  }
+
+  private send(message: LiveServerMessage | Uint8Array): void {
+    const s = this.socket
+    if (!s) return
+    try {
+      s.send(message)
+    } catch (err) {
+      this.log.warn('send failed', { sessionId: this.id, error: String(err) })
+    }
+  }
+
+  private pushState(): void {
+    this.state.phase = this.computePhase()
+    this.send({ type: 'state', state: { ...this.state, evidence: this.state.evidence.map((e) => ({ ...e })), steps: this.state.steps.map((s) => ({ ...s })) } })
+  }
+
+  private computePhase(): LiveSessionState['phase'] {
+    if (this.ended) return 'ended'
+    if (!this.started || !this.helloSeen) return 'connecting'
+    if (this.speaking) return 'speaking'
+    if (this.brainBusy) return 'thinking'
+    if (this.state.cameraOn) return 'inspecting'
+    return 'listening'
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Incoming messages
+  // -------------------------------------------------------------------------------------------
+
+  private allow(kind: 'message' | 'frame' | 'audio', bytes = 0): boolean {
+    const t = this.now()
+    if (t - this.rate.windowStart >= 1000) {
+      this.rate.windowStart = t
+      this.rate.messages = 0
+      this.rate.frames = 0
+      this.rate.audioBytes = 0
+    }
+    const L = this.deps.config.limits
+    let ok = true
+    if (kind === 'message') ok = ++this.rate.messages <= L.messagesPerSecond
+    if (kind === 'frame') ok = ++this.rate.frames <= L.framesPerSecond
+    if (kind === 'audio') ok = (this.rate.audioBytes += bytes) <= L.audioBytesPerSecond
+    if (!ok && ++this.rate.violations >= L.maxViolations && this.socket) {
+      this.log.warn('too many rate-limit violations, closing', { sessionId: this.id })
+      this.send({ type: 'error', code: 'rate_limited', message: 'Too many messages' })
+      this.dropSocket(this.socket, 4429)
+    }
+    return ok
+  }
+
+  private onMessage(socket: LiveSocket, raw: LiveClientMessage | Uint8Array): void {
+    if (this.socket !== socket || this.ended) return
+    if (raw instanceof Uint8Array) {
+      if (!this.helloSeen || !this.clientAudioOk || this.roomAudio) return
+      if (raw.byteLength > 16_000 || raw.byteLength % 2 !== 0) return
+      if (!this.allow('audio', raw.byteLength)) return
+      this.voiceIn?.push(raw)
+      return
+    }
+    if (!this.allow('message')) return
+    const parsed = parseClientMessage(raw, this.schema)
+    if (!parsed.ok) {
+      this.log.warn('invalid client message dropped', { sessionId: this.id, reason: parsed.reason })
+      this.send({ type: 'error', code: 'bad_message', message: 'Message rejected' })
+      return
+    }
+    const m = parsed.message
+    if (!this.helloSeen && m.type !== 'hello') return
+    switch (m.type) {
+      case 'hello':
+        this.onHello(m.consent.recording)
+        break
+      case 'audio_format':
+        this.clientAudioOk = m.encoding === 'pcm16' && m.sampleRate === 16000 && m.channels === 1
+        if (!this.clientAudioOk) this.send({ type: 'error', code: 'audio_format', message: 'Send 16 kHz mono PCM16' })
+        break
+      case 'frame':
+        if (!this.state.cameraOn) return
+        if (!this.allow('frame')) return
+        if (Math.ceil((m.jpegBase64.length * 3) / 4) > this.deps.config.limits.maxFrameBytes) return
+        this.frame = { jpegBase64: m.jpegBase64, ts: m.ts, width: m.width, height: m.height, at: this.now() }
+        break
+      case 'camera':
+        this.setCamera(m.on, true)
+        break
+      case 'choice':
+        this.onChoice(m.id)
+        break
+      case 'text':
+        this.onGuestText(m.text)
+        break
+      case 'end':
+        void this.end('guest_ended')
+        break
+      case 'turn_end':
+        this.voiceIn?.endTurn()
+        break
+      case 'still':
+        void this.onStill(m)
+        break
+      case 'clip':
+        void this.onClip(m)
+        break
+    }
+  }
+
+  private onHello(recordingConsent: boolean): void {
+    this.helloSeen = true
+    if (this.helloTimer) clearTimeout(this.helloTimer)
+    this.consent = recordingConsent
+    this.send({ type: 'audio_format', encoding: 'pcm16', sampleRate: this.deps.voiceOut.sampleRate, channels: 1 })
+    if (!this.started) {
+      this.started = true
+      this.startedAt = this.now()
+      this.deps.sink.progress({ type: 'started', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.startedAt) })
+      this.openVoiceIn()
+      this.tickTimer = setInterval(() => this.tick(), this.deps.config.tickMs)
+      this.pushState()
+      if (this.deps.room) {
+        this.openingPending = true
+        void this.setupRoom()
+      } else this.enqueue({ kind: 'start' })
+      return
+    }
+    // Resume: replay what is on screen.
+    this.log.info('session resumed', { sessionId: this.id })
+    if (!this.voiceIn) this.openVoiceIn()
+    if (this.roomId && !this.roomFailed) void this.sendRoomToken()
+    if (this.listenOnly) this.send({ type: 'colleague', present: true })
+    this.pushState()
+    if (this.lastInstruction) this.send({ type: 'instruction', ...this.lastInstruction })
+    if (this.choices) this.send({ type: 'choices', prompt: this.choices.prompt, choices: this.choices.choices })
+    if (this.highlight && this.highlight.until > this.now())
+      this.send({ type: 'highlight', box: this.highlight.box, label: this.highlight.label, frameTs: this.highlight.frameTs, ttlMs: this.highlight.until - this.now() })
+    if (this.lastGuide) this.send({ type: 'guide', ...this.lastGuide })
+    const lastAssistant = [...this.transcript].reverse().find((t) => t.speaker === 'assistant')
+    if (lastAssistant) this.send({ type: 'caption', speaker: 'assistant', text: lastAssistant.text, final: true })
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Media room
+  // -------------------------------------------------------------------------------------------
+
+  private async setupRoom(): Promise<void> {
+    const room = this.deps.room!
+    try {
+      const { roomId } = await room.create({ caseRef: this.brief.caseRef })
+      if (this.ended) return void room.close(roomId).catch(() => {})
+      this.roomId = roomId
+      this.deps.sink.progress({ type: 'room_ready', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), roomId })
+      this.roomUnsub = room.onParticipants(roomId, (p) => this.setColleague(p.staff > 0))
+      await this.sendRoomToken()
+      await this.connectRoomAudio()
+    } catch (err) {
+      this.log.warn('media room unavailable, using the device socket', { sessionId: this.id, error: String(err).slice(0, 200) })
+      this.roomFailed = true
+      this.roomAudio = null
+      this.send({ type: 'error', code: 'room_unavailable', message: 'Using the direct connection' })
+    }
+    // The conversation starts once the guest can hear the assistant (room bridge up, or fallback).
+    this.maybeOpen()
+  }
+
+  private maybeOpen(): void {
+    if (!this.openingPending || this.ended || this.listenOnly) return
+    if (this.deps.room && !this.roomAudio && !this.roomFailed) return
+    this.openingPending = false
+    this.enqueue({ kind: 'start' })
+  }
+
+  private async sendRoomToken(): Promise<void> {
+    if (!this.deps.room || !this.roomId) return
+    try {
+      const t = await this.deps.room.token({ roomId: this.roomId, role: 'guest', ttlSeconds: ROOM_TOKEN_TTL })
+      this.send({ type: 'room', applicationId: t.applicationId, sessionId: t.sessionId, token: t.token, expiresAt: t.expiresAt })
+    } catch (err) {
+      this.log.warn('room token failed', { sessionId: this.id, error: String(err).slice(0, 200) })
+    }
+  }
+
+  private async connectRoomAudio(): Promise<void> {
+    const room = this.deps.room!
+    const audio = await withTimeout(room.connectAudio({ roomId: this.roomId!, sampleRate: ROOM_RATE, include: 'guest' }), this.deps.config.roomConnectTimeoutMs, 'room audio did not connect')
+    if (this.ended) return audio.close()
+    this.roomAudio = audio
+    audio.onAudio((pcm) => this.voiceIn?.push(pcm))
+    audio.onClose(() => {
+      if (this.roomAudio !== audio) return
+      this.roomAudio = null
+      if (this.ended) return
+      // The bridge may be reconnected for the same room.
+      this.log.info('room audio closed, reconnecting', { sessionId: this.id })
+      void this.connectRoomAudio().catch((err) => {
+        this.log.warn('room audio reconnect failed', { sessionId: this.id, error: String(err).slice(0, 200) })
+        this.roomFailed = true
+        this.send({ type: 'error', code: 'room_unavailable', message: 'Using the direct connection' })
+      })
+    })
+  }
+
+  /** Staff present: stop talking and only listen. Staff gone: one sentence, then carry on. */
+  private setColleague(present: boolean): void {
+    if (this.ended || this.listenOnly === present) return
+    this.listenOnly = present
+    this.send({ type: 'colleague', present })
+    this.deps.sink.progress({ type: 'colleague_changed', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), present })
+    if (present) {
+      this.stopSpeaking()
+      this.brainAbort?.abort()
+      this.events = []
+      this.history.push({ role: 'event', text: 'A colleague from the team joined the call. The assistant only listens.' })
+    } else if (this.openingPending) {
+      this.maybeOpen()
+    } else {
+      this.history.push({ role: 'event', text: 'The colleague left the call. The assistant continues.' })
+      this.queueSay(this.brief.language.startsWith('en') ? 'I am back. Let us continue where we left off.' : 'Ich bin wieder da. Machen wir weiter, wo wir waren.')
+    }
+    this.pushState()
+  }
+
+  private async startRoomRecording(): Promise<void> {
+    if (!this.deps.room || !this.roomId || this.roomRecording || !this.consent) return
+    this.roomRecording = { recordingId: '', active: true } // reserve, avoid a double start
+    try {
+      const { recordingId } = await this.deps.room.startRecording(this.roomId)
+      this.roomRecording = { recordingId, active: true }
+      this.setRecording(true, this.brief.language.startsWith('en') ? 'Call recording' : 'Aufzeichnung des Gesprächs')
+      this.log.info('room recording started', { sessionId: this.id })
+    } catch (err) {
+      this.roomRecording = null
+      this.log.warn('room recording failed', { sessionId: this.id, error: String(err).slice(0, 200) })
+    }
+  }
+
+  private recordingActive(): boolean {
+    return this.pending.size > 0 || !!this.clip || !!this.roomRecording?.active
+  }
+
+  private openVoiceIn(): void {
+    this.voiceIn = this.deps.voiceIn.open(
+      { language: this.brief.language, category: this.brief.category },
+      {
+        onSpeechStart: () => {
+          if (this.speaking) {
+            this.log.debug('barge-in', { sessionId: this.id })
+            this.stopSpeaking()
+            this.send({ type: 'audio_flush' })
+            this.pushState()
+          }
+        },
+        onPartial: (text) => this.send({ type: 'caption', speaker: 'guest', text: redactPersonalData(text, this.brief.language), final: false }),
+        onFinal: (text) => this.onGuestText(text),
+        onError: (err) => this.log.warn('voice in error', { sessionId: this.id, error: err.message }),
+      },
+    )
+  }
+
+  private setCamera(on: boolean, fromClient: boolean): void {
+    if (this.state.cameraOn === on) return
+    this.state.cameraOn = on
+    if (on) {
+      this.watchUntil = this.now() + this.deps.config.watchWindowMs
+      void this.startRoomRecording()
+    } else {
+      this.frame = null
+      if (this.clip) void this.stopClip('camera off')
+      for (const p of [...this.pending.values()]) this.failCapture(p, 'camera off')
+    }
+    this.deps.sink.progress({ type: 'camera_changed', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), on })
+    this.pushState()
+    if (fromClient) {
+      this.history.push({ role: 'event', text: on ? 'Guest turned the camera on.' : 'Guest turned the camera off.' })
+      this.enqueue({ kind: 'camera', on })
+    }
+  }
+
+  private onChoice(id: string): void {
+    const current = this.choices
+    if (!current) return
+    const choice = current.choices.find((c) => c.id === id)
+    if (!choice) return
+    this.choices = null
+    this.send({ type: 'caption', speaker: 'guest', text: choice.label, final: true })
+    this.transcript.push({ speaker: 'guest', text: choice.label, at: iso(this.now()) })
+    this.history.push({ role: 'guest', text: `(chose "${choice.label}")` })
+    this.enqueue({ kind: 'choice', id: choice.id, label: choice.label })
+  }
+
+  private onGuestText(rawText: string): void {
+    const text = redactPersonalData(rawText.trim().slice(0, this.deps.config.limits.maxTextChars), this.brief.language)
+    if (!text) return
+    this.send({ type: 'caption', speaker: 'guest', text, final: true })
+    this.transcript.push({ speaker: 'guest', text, at: iso(this.now()) })
+    this.history.push({ role: 'guest', text })
+    if (this.listenOnly) return // a colleague handles the call; keep the transcript only
+    // A spoken answer to an open question closes the choice card; the brain matches it.
+    if (this.choices) this.choices = null
+    this.enqueue({ kind: 'utterance', text })
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Brain loop
+  // -------------------------------------------------------------------------------------------
+
+  private enqueue(event: BrainEvent): void {
+    if (this.ended || this.finishing) return
+    if (this.listenOnly && event.kind !== 'captured') return
+    if (event.kind === 'observe' && this.events.some((e) => e.kind === 'observe')) return
+    this.events.push(event)
+    void this.runBrain()
+  }
+
+  private async runBrain(): Promise<void> {
+    if (this.brainBusy) return
+    this.brainBusy = true
+    this.pushState()
+    try {
+      while (this.events.length && !this.ended && !this.finishing) {
+        // Real events first; a pending observe is dropped when something else is waiting.
+        const idx = this.events.findIndex((e) => e.kind !== 'observe')
+        const event = idx >= 0 ? this.events.splice(idx, 1)[0]! : this.events.shift()!
+        if (idx >= 0) this.events = this.events.filter((e) => e.kind !== 'observe')
+        if (event.kind === 'observe') this.lastObservedFrameAt = this.frame?.at ?? 0
+        const ctx = this.brainContext()
+        const frameTs = ctx.frame?.ts
+        this.brainAbort = new AbortController()
+        const timer = setTimeout(() => this.brainAbort?.abort(), this.deps.config.brainTimeoutMs)
+        let raw: unknown[] = []
+        const t0 = this.now()
+        try {
+          raw = await this.deps.brain.decide(event, ctx, this.brainAbort.signal, (late) => void this.applyLate(late, frameTs))
+          this.brainFailures = 0
+        } catch (err) {
+          this.brainFailures++
+          this.log.warn('brain failed', { sessionId: this.id, event: event.kind, error: String(err), failures: this.brainFailures })
+          if (this.brainFailures >= 3) {
+            this.queueSay(this.brief.language.startsWith('en')
+              ? 'Sorry, I am having technical trouble. Our team will take over from here.'
+              : 'Entschuldige, ich habe gerade technische Probleme. Unser Team übernimmt ab hier.')
+            void this.finish(['Live session stopped after repeated technical errors.'], 'error')
+            break
+          }
+        } finally {
+          clearTimeout(timer)
+          this.brainAbort = null
+        }
+        this.log.debug('brain decided', { sessionId: this.id, event: event.kind, ms: this.now() - t0, calls: raw.length })
+        for (const r of raw) {
+          if (this.ended || this.finishing) break
+          const check = checkToolCall(r, { brief: this.brief, instructedSteps: this.instructed })
+          if (!check.ok) {
+            this.log.warn('tool call dropped', { sessionId: this.id, tool: check.tool, reason: check.reason })
+            continue
+          }
+          await this.apply(check.call, { frameTs })
+        }
+      }
+    } finally {
+      this.brainBusy = false
+      if (!this.ended) this.pushState()
+    }
+  }
+
+  /** Tool calls a brain delivers after decide() returned (e.g. a highlight box from a second model call). */
+  private async applyLate(raw: unknown[], frameTs?: number): Promise<void> {
+    for (const r of raw) {
+      if (this.ended || this.finishing) return
+      const check = checkToolCall(r, { brief: this.brief, instructedSteps: this.instructed })
+      if (!check.ok) {
+        this.log.warn('late tool call dropped', { sessionId: this.id, tool: check.tool, reason: check.reason })
+        continue
+      }
+      if (check.call.tool === 'finish') continue // only the main loop may end a session
+      await this.apply(check.call, { frameTs })
+    }
+  }
+
+  private brainContext(): BrainContext {
+    const t = this.now()
+    const frame =
+      this.state.cameraOn && this.frame
+        ? { jpegBase64: this.frame.jpegBase64, ts: this.frame.ts, width: this.frame.width, height: this.frame.height, ageMs: t - this.frame.at }
+        : null
+    return {
+      brief: this.brief,
+      state: { ...this.state },
+      facts: [...this.facts].map(([key, v]) => ({ key, ...v })),
+      instructedSteps: [...this.instructed],
+      stepResults: [...this.stepResults].map(([stepId, v]) => ({ stepId, ...v })),
+      capturedEvidence: [...this.evidenceDone],
+      stillsTaken: this.stills.length,
+      clipActive: !!this.clip,
+      choices: this.choices,
+      history: this.history.slice(-24),
+      frame,
+      elapsedSeconds: this.started ? Math.round((t - this.startedAt) / 1000) : 0,
+      secondsLeft: this.state.secondsLeft,
+      recordingConsent: this.consent,
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Tool execution
+  // -------------------------------------------------------------------------------------------
+
+  /** origin.frameTs: the frame the brain looked at when it produced this call. */
+  private async apply(call: LiveToolCall, origin?: { frameTs?: number }): Promise<void> {
+    const t = this.now()
+    switch (call.tool) {
+      case 'say':
+        // Tools after a sentence wait until it was spoken ("hold still, I take a photo" -> then the photo).
+        this.queueSay(call.text)
+        await this.waitForSpeech(30_000)
+        break
+      case 'request_camera':
+        this.state.cameraRequested = true
+        this.watchUntil = t + this.deps.config.watchWindowMs
+        this.history.push({ role: 'event', text: 'Assistant asked for the camera.' })
+        this.pushState()
+        break
+      case 'guide':
+        this.lastGuide = { instruction: call.instruction, ...(call.target ? { target: call.target } : {}) }
+        this.watchUntil = t + this.deps.config.watchWindowMs
+        this.send({ type: 'guide', ...this.lastGuide })
+        this.history.push({ role: 'event', text: `Assistant guided: ${call.instruction}${call.target ? ` (${call.target})` : ''}` })
+        break
+      case 'highlight': {
+        if (!this.state.cameraOn) break
+        const ttlMs = call.ttlMs ?? 5000
+        // The device freezes the frame with this timestamp and draws the box on it (freeze-frame highlight).
+        const frameTs = origin?.frameTs ?? this.frame?.ts ?? 0
+        this.highlight = { box: call.box, label: call.label, frameTs, until: t + ttlMs }
+        this.send({ type: 'highlight', box: call.box, label: call.label, frameTs: this.highlight.frameTs, ttlMs })
+        break
+      }
+      case 'clear_highlight':
+        this.highlight = null
+        this.send({ type: 'clear_highlight' })
+        break
+      case 'capture_still':
+        this.requestStill(call)
+        break
+      case 'start_clip':
+        this.startClip(call)
+        break
+      case 'stop_clip':
+        await this.stopClip('assistant')
+        break
+      case 'report_fact':
+        this.facts.set(call.key, { value: call.value, confidence: call.confidence })
+        this.history.push({ role: 'event', text: `Fact recorded: ${call.key} = ${JSON.stringify(call.value)}` })
+        this.deps.sink.progress({ type: 'fact_reported', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(t), key: call.key })
+        break
+      case 'instruct_step': {
+        const step = this.brief.selfHelp.find((s) => s.id === call.stepId)!
+        this.instructed.add(step.id)
+        this.lastInstruction = { stepId: step.id, text: step.instruction }
+        this.watchUntil = t + this.deps.config.watchWindowMs
+        this.send({ type: 'instruction', stepId: step.id, text: step.instruction })
+        this.history.push({ role: 'event', text: `Assistant asked the guest to try step ${step.id}.` })
+        break
+      }
+      case 'report_step_result':
+        this.stepResults.set(call.stepId, { worked: call.worked, observation: call.observation })
+        if (this.lastInstruction?.stepId === call.stepId) this.lastInstruction = null
+        this.history.push({ role: 'event', text: `Step ${call.stepId} result: ${call.worked === null ? 'unclear' : call.worked ? 'worked' : 'did not work'}` })
+        this.deps.sink.progress({ type: 'step_result', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(t), stepId: call.stepId, worked: call.worked })
+        break
+      case 'show_steps':
+        this.state.steps = call.steps.map((s) => ({ ...s }))
+        this.pushState()
+        break
+      case 'offer_choices':
+        this.choices = { prompt: call.prompt, choices: call.choices.map((c) => ({ ...c })) }
+        this.send({ type: 'choices', prompt: call.prompt, choices: this.choices.choices })
+        this.history.push({ role: 'event', text: `Assistant offered choices: ${call.choices.map((c) => `${c.id}="${c.label}"`).join(', ')}` })
+        break
+      case 'finish':
+        await this.finish(call.summary, call.reason)
+        break
+    }
+  }
+
+  private queueSay(text: string): void {
+    this.speechQueue.push(text)
+    this.history.push({ role: 'assistant', text })
+    if (!this.speechLoop) this.speechLoop = this.runSpeech().finally(() => (this.speechLoop = null))
+  }
+
+  private async runSpeech(): Promise<void> {
+    while (this.speechQueue.length && !this.ended) {
+      const text = this.speechQueue.shift()!
+      this.send({ type: 'caption', speaker: 'assistant', text, final: true })
+      this.transcript.push({ speaker: 'assistant', text, at: iso(this.now()) })
+      const room = this.roomAudio
+      if (!this.socket && !room) continue
+      let stream: VoiceOutStream
+      if (room) {
+        const vo = this.deps.voiceOut
+        const direct = vo.supportedRates?.includes(ROOM_RATE) ?? vo.sampleRate === ROOM_RATE
+        const rs = direct ? null : new Resampler(vo.sampleRate, ROOM_RATE)
+        stream = vo.speak(text, { language: this.brief.language, ...(direct ? { sampleRate: ROOM_RATE } : {}) }, (pcm) => room.write(rs ? rs.process(pcm) : pcm))
+      } else {
+        stream = this.deps.voiceOut.speak(text, { language: this.brief.language }, (pcm) => this.send(pcm))
+      }
+      this.speaking = stream
+      this.pushState()
+      try {
+        await stream.done
+        // In a room the bridge plays in real time: wait until the sentence was actually heard.
+        if (room && this.speaking === stream) await withTimeout(room.whenPlayed(), 60_000, 'whenPlayed').catch(() => {})
+      } catch (err) {
+        this.log.warn('voice out failed', { sessionId: this.id, error: String(err) })
+      } finally {
+        if (this.speaking === stream) this.speaking = null
+      }
+    }
+    if (!this.ended) this.pushState()
+  }
+
+  private stopSpeaking(): void {
+    this.speechQueue = []
+    if (this.speaking) {
+      this.speaking.cancel()
+      this.speaking = null
+    }
+    this.roomAudio?.clear()
+  }
+
+  private async waitForSpeech(maxMs: number): Promise<void> {
+    const until = this.now() + maxMs
+    while (this.speechLoop && this.now() < until) await sleep(50)
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Captures
+  // -------------------------------------------------------------------------------------------
+
+  private captureBlocked(): string | null {
+    if (!this.consent) return 'no recording consent'
+    if (!this.state.cameraOn) return 'camera is off'
+    if (!this.socket) return 'not connected'
+    return null
+  }
+
+  private requestStill(call: Extract<LiveToolCall, { tool: 'capture_still' }>): void {
+    const blocked = this.captureBlocked() ?? (this.stills.length >= this.brief.limits.maxStills ? 'still limit reached' : null)
+    if (blocked) {
+      this.log.info('still not taken', { sessionId: this.id, reason: blocked })
+      this.enqueue({ kind: 'captured', what: 'still', label: call.label, evidenceId: call.evidenceId, ok: false, reason: blocked })
+      return
+    }
+    const captureId = randomUUID()
+    const p: PendingCapture = {
+      captureId,
+      kind: 'still',
+      label: call.label,
+      evidenceId: call.evidenceId,
+      room: call.room,
+      box: call.box,
+      requestedAt: this.now(),
+      timer: setTimeout(() => this.failCapture(p, 'device did not answer'), this.deps.config.captureTimeoutMs),
+    }
+    this.pending.set(captureId, p)
+    this.setRecording(true, call.label)
+    this.send({ type: 'capture', captureId, kind: 'still', label: call.label })
+  }
+
+  private startClip(call: Extract<LiveToolCall, { tool: 'start_clip' }>): void {
+    const blocked = this.captureBlocked() ?? (this.clip ? 'a clip is already running' : null)
+    if (blocked) {
+      this.log.info('clip not started', { sessionId: this.id, reason: blocked })
+      this.enqueue({ kind: 'captured', what: 'clip', label: call.label, evidenceId: call.evidenceId, ok: false, reason: blocked })
+      return
+    }
+    const captureId = randomUUID()
+    const max = this.brief.limits.maxClipSeconds
+    this.clip = {
+      captureId,
+      label: call.label,
+      evidenceId: call.evidenceId,
+      startedAtSeconds: this.elapsed(),
+      stopRequested: false,
+      stopTimer: setTimeout(() => void this.stopClip('max length'), max * 1000),
+    }
+    this.watchUntil = this.now() + this.deps.config.watchWindowMs
+    this.setRecording(true, call.label)
+    this.send({ type: 'capture', captureId, kind: 'clip_start', label: call.label, maxSeconds: max })
+  }
+
+  private async stopClip(why: string): Promise<void> {
+    const c = this.clip
+    if (!c || c.stopRequested) return
+    c.stopRequested = true
+    clearTimeout(c.stopTimer)
+    this.log.debug('clip stop', { sessionId: this.id, why })
+    const p: PendingCapture = {
+      captureId: c.captureId,
+      kind: 'clip',
+      label: c.label,
+      evidenceId: c.evidenceId,
+      requestedAt: this.now(),
+      timer: setTimeout(() => this.failCapture(p, 'device did not upload the clip'), this.deps.config.captureTimeoutMs),
+    }
+    this.pending.set(c.captureId, p)
+    if (this.socket && this.state.cameraOn) this.send({ type: 'capture', captureId: c.captureId, kind: 'clip_stop', label: c.label })
+    else this.failCapture(p, why)
+  }
+
+  private failCapture(p: PendingCapture, reason: string): void {
+    if (!this.pending.delete(p.captureId)) return
+    clearTimeout(p.timer)
+    if (p.kind === 'clip') this.clip = null
+    this.setRecording(this.recordingActive())
+    this.log.info('capture failed', { sessionId: this.id, kind: p.kind, reason })
+    this.enqueue({ kind: 'captured', what: p.kind, label: p.label, evidenceId: p.evidenceId, ok: false, reason })
+  }
+
+  private setRecording(active: boolean, label?: string): void {
+    if (this.state.recording === active) return
+    this.state.recording = active
+    this.send({ type: 'recording', active, ...(label ? { label } : {}) })
+    this.pushState()
+  }
+
+  private async onStill(m: Extract<LiveClientMessage, { type: 'still' }>): Promise<void> {
+    const p = this.pending.get(m.captureId)
+    if (!p || p.kind !== 'still') return
+    this.pending.delete(m.captureId)
+    clearTimeout(p.timer)
+    const bytes = Buffer.from(m.jpegBase64, 'base64')
+    if (!isJpeg(bytes) || bytes.byteLength > this.deps.config.limits.maxStillBytes) {
+      this.setRecording(this.recordingActive())
+      this.enqueue({ kind: 'captured', what: 'still', label: p.label, evidenceId: p.evidenceId, ok: false, reason: 'invalid image' })
+      return
+    }
+    try {
+      const { mediaRef } = await this.deps.sink.storeMedia({ caseRef: this.brief.caseRef, bytes: new Uint8Array(bytes), mime: 'image/jpeg', kind: 'photo' })
+      const still: LiveStill = { mediaRef, label: p.label, atSeconds: this.elapsed() }
+      if (p.room) still.room = p.room
+      if (p.evidenceId) still.evidenceId = p.evidenceId
+      if (p.box) still.box = p.box
+      this.stills.push(still)
+      this.markEvidence(p.evidenceId)
+      this.send({ type: 'still_captured', label: p.label, ...(p.evidenceId ? { evidenceId: p.evidenceId } : {}) })
+      this.deps.sink.progress({ type: 'evidence_captured', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), evidenceId: p.evidenceId, mediaRef })
+      this.history.push({ role: 'event', text: `Still captured: ${p.label}` })
+      this.enqueue({ kind: 'captured', what: 'still', label: p.label, evidenceId: p.evidenceId, ok: true })
+    } catch (err) {
+      this.log.error('storing still failed', { sessionId: this.id, error: String(err) })
+      this.enqueue({ kind: 'captured', what: 'still', label: p.label, evidenceId: p.evidenceId, ok: false, reason: 'storage failed' })
+    } finally {
+      this.setRecording(this.recordingActive())
+    }
+  }
+
+  private async onClip(m: Extract<LiveClientMessage, { type: 'clip' }>): Promise<void> {
+    const p = this.pending.get(m.captureId)
+    const c = this.clip
+    if (!p || p.kind !== 'clip' || !c || c.captureId !== m.captureId) return
+    this.pending.delete(m.captureId)
+    clearTimeout(p.timer)
+    this.clip = null
+    const bytes = Buffer.from(m.dataBase64, 'base64')
+    const mime = m.mime.toLowerCase()
+    if (!CLIP_MIME.test(mime) || bytes.byteLength === 0 || bytes.byteLength > this.deps.config.limits.maxClipBytes) {
+      this.setRecording(this.recordingActive())
+      this.enqueue({ kind: 'captured', what: 'clip', label: p.label, evidenceId: p.evidenceId, ok: false, reason: 'invalid clip' })
+      return
+    }
+    try {
+      const { mediaRef } = await this.deps.sink.storeMedia({ caseRef: this.brief.caseRef, bytes: new Uint8Array(bytes), mime: mime.split(';')[0]!, kind: 'video' })
+      const clip: LiveClip = {
+        mediaRef,
+        label: p.label,
+        fromSeconds: c.startedAtSeconds,
+        toSeconds: Math.max(c.startedAtSeconds, Math.min(this.elapsed(), c.startedAtSeconds + Math.ceil(m.durationMs / 1000))),
+      }
+      if (p.evidenceId) clip.evidenceId = p.evidenceId
+      this.clips.push(clip)
+      this.markEvidence(p.evidenceId)
+      this.deps.sink.progress({ type: 'evidence_captured', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), evidenceId: p.evidenceId, mediaRef })
+      this.history.push({ role: 'event', text: `Clip recorded: ${p.label}` })
+      this.enqueue({ kind: 'captured', what: 'clip', label: p.label, evidenceId: p.evidenceId, ok: true })
+    } catch (err) {
+      this.log.error('storing clip failed', { sessionId: this.id, error: String(err) })
+      this.enqueue({ kind: 'captured', what: 'clip', label: p.label, evidenceId: p.evidenceId, ok: false, reason: 'storage failed' })
+    } finally {
+      this.setRecording(this.recordingActive())
+    }
+  }
+
+  private markEvidence(evidenceId?: string): void {
+    if (!evidenceId) return
+    this.evidenceDone.add(evidenceId)
+    const e = this.state.evidence.find((x) => x.id === evidenceId)
+    if (e) e.done = true
+    this.pushState()
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Time
+  // -------------------------------------------------------------------------------------------
+
+  private elapsed(): number {
+    return this.started ? Math.round((this.now() - this.startedAt) / 100) / 10 : 0
+  }
+
+  private tick(): void {
+    if (this.ended || !this.started) return
+    const t = this.now()
+    this.state.secondsLeft = Math.max(0, Math.round(this.brief.limits.maxSeconds - (t - this.startedAt) / 1000))
+    if (this.highlight && this.highlight.until <= t) this.highlight = null
+    if (this.state.secondsLeft <= 0 && !this.listenOnly) {
+      void this.end('timeout')
+      return
+    }
+    if (!this.timeLowSent && this.state.secondsLeft <= 30) {
+      this.timeLowSent = true
+      this.enqueue({ kind: 'time_low', secondsLeft: this.state.secondsLeft })
+    }
+    if (this.socket) this.pushState()
+    // Look at the picture again while the assistant waits for something visible.
+    const freshFrame = this.frame && this.frame.at > this.lastObservedFrameAt
+    if (
+      this.state.cameraOn &&
+      freshFrame &&
+      t < this.watchUntil &&
+      !this.brainBusy &&
+      !this.speaking &&
+      t - this.lastObserveTick >= this.deps.config.observeEveryMs
+    ) {
+      this.lastObserveTick = t
+      this.enqueue({ kind: 'observe' })
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // End
+  // -------------------------------------------------------------------------------------------
+
+  private async finish(summary: string[], reason: LiveEndReason): Promise<void> {
+    if (this.finishing || this.ended) return
+    this.finishing = true
+    this.summary = summary.map((s) => s.trim()).filter(Boolean)
+    if (this.clip) await this.stopClip('finish')
+    // Let pending uploads arrive and the last sentence be spoken.
+    const until = this.now() + this.deps.config.captureTimeoutMs
+    while (this.pending.size && this.now() < until && this.socket) await sleep(50)
+    await this.waitForSpeech(20_000)
+    await this.end(reason)
+  }
+
+  /** Ends the session and hands the result to the case engine. Safe to call more than once. */
+  async end(reason: LiveEndReason): Promise<void> {
+    if (this.ended) return
+    this.ended = true
+    this.endReason = reason
+    this.endedAt = this.now()
+    this.brainAbort?.abort()
+    this.stopSpeaking()
+    this.voiceIn?.close()
+    this.voiceIn = null
+    if (this.tickTimer) clearInterval(this.tickTimer)
+    if (this.graceTimer) clearTimeout(this.graceTimer)
+    if (this.helloTimer) clearTimeout(this.helloTimer)
+    if (this.clip) clearTimeout(this.clip.stopTimer)
+    for (const p of this.pending.values()) clearTimeout(p.timer)
+    this.pending.clear()
+    this.clip = null
+    this.frame = null
+    this.state.recording = false
+    this.state.cameraOn = false
+    this.pushState()
+    this.send({ type: 'ended', reason })
+    this.deps.sink.progress({ type: 'ended', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.endedAt), reason })
+    this.deps.brain.close?.()
+    await this.closeRoom()
+    const result = this.result()
+    try {
+      await this.deps.sink.completed(result)
+    } catch (err) {
+      this.log.error('sink.completed failed', { sessionId: this.id, error: String(err) })
+    }
+    const s = this.socket
+    this.socket = null
+    if (s) setTimeout(() => s.close(1000), 250)
+    this.log.info('session ended', { sessionId: this.id, reason, stills: this.stills.length, clips: this.clips.length, facts: this.facts.size })
+    this.deps.onEnded?.(this.id)
+  }
+
+  private async closeRoom(): Promise<void> {
+    const room = this.deps.room
+    if (!room) return
+    this.roomUnsub?.()
+    this.roomUnsub = null
+    const audio = this.roomAudio
+    this.roomAudio = null
+    audio?.close()
+    if (this.roomRecording?.active && this.roomRecording.recordingId) {
+      try {
+        const r = await withTimeout(room.stopRecording(this.roomRecording.recordingId), 10_000, 'stopRecording')
+        this.roomRecording = { recordingId: this.roomRecording.recordingId, active: false, ...(r.durationSeconds !== undefined ? { durationSeconds: r.durationSeconds } : {}) }
+      } catch (err) {
+        this.roomRecording.active = false
+        this.log.warn('stopping the room recording failed', { sessionId: this.id, error: String(err).slice(0, 200) })
+      }
+    }
+    if (this.roomId) await room.close(this.roomId).catch((err) => this.log.warn('closing the room failed', { error: String(err).slice(0, 200) }))
+  }
+
+  result(): LiveInspectionResult {
+    const wanted = this.brief.wantedEvidence.map((e) => e.id)
+    return {
+      sessionId: this.id,
+      caseRef: this.brief.caseRef,
+      startedAt: iso(this.startedAt || this.createdAt),
+      endedAt: iso(this.endedAt || this.now()),
+      endReason: this.endReason ?? 'error',
+      facts: [...this.facts].map(([key, v]) => ({ key, value: v.value, confidence: v.confidence })),
+      selfHelp: [...this.stepResults].map(([stepId, v]) => ({ stepId, worked: v.worked, observation: v.observation })),
+      stills: this.stills.map((s) => ({ ...s })),
+      clips: this.clips.map((c) => ({ ...c })),
+      transcript: this.transcript.map((t) => ({ ...t })),
+      summary: [...this.summary],
+      missingEvidence: wanted.filter((id) => !this.evidenceDone.has(id)),
+      ...(this.roomRecording?.recordingId
+        ? { roomRecording: { recordingId: this.roomRecording.recordingId, ...(this.roomRecording.durationSeconds !== undefined ? { durationSeconds: this.roomRecording.durationSeconds } : {}) } }
+        : {}),
+    }
+  }
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${what}: timeout after ${ms} ms`)), ms)
+    p.then(
+      (v) => {
+        clearTimeout(t)
+        resolve(v)
+      },
+      (e) => {
+        clearTimeout(t)
+        reject(e)
+      },
+    )
+  })
+}
+
+function iso(ms: number): string {
+  return new Date(ms).toISOString()
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+function isJpeg(b: Buffer): boolean {
+  return b.byteLength > 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff
+}

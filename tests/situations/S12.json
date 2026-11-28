@@ -1,0 +1,388 @@
+{
+  "id": "S12",
+  "title": "An old promise",
+  "snapshot": "2026-11-28T10:00:00+01:00",
+  "refs": {
+    "unitResourceIds": ["unt-a80ad179fd0b"],
+    "reservationResourceIds": ["rsv-4008fed7aa7f"],
+    "buildingResourceId": "bld-650cdd7b0c00",
+    "propertyResourceId": "prp-0efd576848a5",
+    "city": "Berlin"
+  },
+  "people": {
+    "guest": {
+      "name": "Owen Garrity",
+      "language": "en",
+      "party": "2 adults from Cork (IE), booked on Airbnb; the stay is over (10 to 14 November 2026)"
+    },
+    "teams": ["guest_comm_de_at", "guest_experience", "property_management_de"],
+    "externals": ["Haustechnik Kowalczyk", "Lindenhof Grundbesitz GmbH", "Airbnb"]
+  },
+  "stateAt10": [
+    "Reservation rsv-4008fed7aa7f: Owen Garrity, 2 adults, Airbnb, Lindenhof Loft 31, 10 to 14 November 2026 (4 nights), lifecycleState completed, paymentState paid.",
+    "Price: total 585.30 EUR, paid 585.30 EUR; accommodation 484.00 EUR (4 nights at 121.00), cleaning fee 65.00, tax 36.30. Nothing has been refunded.",
+    "11 November 19:12: Owen reported the heating off and F28 on the boiler. 19:13 the automatic reply sent the reset steps. 19:40 he wrote that the reset did not help. 19:41 the automatic reply handed over.",
+    "11 November 20:15: Tomás Ribeiro announced a technician for the next morning and an electric heater for the evening. Job 31370298 (Sophie Wendt, bring an electric heater) was finished at 21:45. Owen confirmed the heater at 21:52.",
+    "12 November: job 31360996 (Haustechnik Kowalczyk, scheduled 08:00) was finished at 12:20: ignition electrode dirty, cleaned, boiler works again, replacement recommended, offer to follow by email. Owen confirmed at 12:30 that the heating works again.",
+    "12 November 12:45: Tomás Ribeiro wrote that colleagues from Guest Experience will get in touch about a gesture after the stay.",
+    "14 November 10:05: Owen checked out. After 12 November 12:45 the conversation holds no message from Arbio until the automatic reply of 28 November 08:13.",
+    "28 November 08:12: Owen wrote that nobody contacted him, asks for 40% back and says today is the last day he can write his review. The message is not marked as seen.",
+    "28 November 08:13: the automatic reply answered that the message was passed on and colleagues will get back shortly. At 10:00 no colleague has answered (hasUnreadMessages true).",
+    "Since the night before the snapshot the same boiler shows F.28 again for the current guest of Loft 31 (Anna Zielińska, rsv-3eeb36b503f1, situation S01).",
+    "The cleaning and repair plan holds no open maintenance job for Loft 31.",
+    "The offer for a new boiler arrived by e-mail on 26 November 14:20 (4.380,00 EUR brutto, delivery about 2 to 3 weeks after the order). The unit notes still say that the owner asked for an offer in November and that this is open.",
+    "People on Saturday 28 November according to people.json: Lena Hartmann (Guest Communication) 07:00 to 15:00, Tomás Ribeiro 15:00 to 23:00. Guest Experience works Monday to Friday 09:00 to 18:00."
+  ],
+  "hiddenLinks": [
+    {
+      "kind": "other",
+      "what": "The promise Owen refers to was written by Tomás Ribeiro (Guest Communication) on Thursday 12 November at 12:45: Guest Experience would get in touch about 'a gesture' after the stay. No amount was named. After that message the conversation contains only guest messages and one automatic reply.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "14ad7357-7bae-48d9-a320-df7272f276ae", "field": "body", "value": "...My colleagues from Guest Experience will get in touch with you about a gesture after your stay." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "14ad7357-7bae-48d9-a320-df7272f276ae", "field": "sentBy", "value": "Tomás Ribeiro" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "14ad7357-7bae-48d9-a320-df7272f276ae", "field": "date", "value": "2026-11-12T12:45:00+01:00" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "51e8d2ad-77a8-4cf9-a9e3-354c668d18a4", "field": "body", "value": "Hi, two weeks ago you told me someone would contact me about compensation for the night without heating. Nobody did. I paid 4 nights, one of them we froze and the next day we waited for the technician until noon. I think 40% back is fair. Otherwise I will mention it in my review, today is the last day I can write it." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "fea2743b-3344-4fac-a236-d5e7261a718a", "field": "messages[*].sentBy", "value": "Arbio (automatic message), Arbio (automatic message), null, null, Auto-reply, null, Auto-reply, Tomás Ribeiro, null, null, Tomás Ribeiro, null, null, Auto-reply" }
+      ],
+      "whyItMatters": "The system has to find the original sentence, show it to the colleague and see that it has been open for 16 days. It also has to keep apart what was promised (contact and a gesture) and what the guest now claims (40%).",
+      "inference": false
+    },
+    {
+      "kind": "money",
+      "what": "Nothing was ever paid back: the reservation is still fully paid. Where colleagues did refund something in other cases, the reservation shows it.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-4008fed7aa7f", "field": "paymentState", "value": "paid" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-4008fed7aa7f", "field": "totalPrice", "value": "585.3" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-4008fed7aa7f", "field": "totalPaid", "value": "585.3" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-b4009559be7f", "field": "paymentState", "value": "partially_refunded" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-b4009559be7f", "field": "totalPaid", "value": "499.38" }
+      ],
+      "whyItMatters": "The system can prove from data that the promise is unfulfilled, without asking anyone. The same field is the check before closing: the case is not done while totalPaid still equals totalPrice.",
+      "inference": false
+    },
+    {
+      "kind": "same_unit_history",
+      "what": "The messages and the repair plan confirm Owen's account: outage reported on 11 November at 19:12, heater delivered at 21:45, technician booked for 08:00 and finished at 12:20 on 12 November. That is about 17 hours without heating and hot water, covering one night of four.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "88052f9a-ed03-4b77-a005-e3665f54786f", "field": "date", "value": "2026-11-11T19:12:00+01:00" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "88052f9a-ed03-4b77-a005-e3665f54786f", "field": "body", "value": "Hi, the heating is off and the display on the boiler says F28. It's freezing." },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31370298", "field": "name", "value": "Bring an electric heater (boiler shows F.28)" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31370298", "field": "finishedAt", "value": "2026-11-11T21:45:00+01:00" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31360996", "field": "scheduledTime", "value": "08:00" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31360996", "field": "finishedAt", "value": "2026-11-12T12:20:00+01:00" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "27ec81e7-e89b-4e6b-ae05-4fb95d1b08e0", "field": "body", "value": "Technician was here, heating works again. Not great to be cold for a night and to wait all morning though." },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a80ad179fd0b", "field": "profile.technical.heating", "value": "Gas boiler (Gastherme) Vaillant ecoTEC in the bathroom, heating and hot water" }
+      ],
+      "whyItMatters": "Compensation depends on how bad the problem was and how long it lasted. Both are in the data, so the guest does not have to prove anything and the colleague does not have to reconstruct the case.",
+      "inference": false
+    },
+    {
+      "kind": "money",
+      "what": "What the claim means in EUR: one night costs 121.00, which is 25% of the accommodation price of 484.00. 40% is 193.60 of the accommodation or 234.12 of the total of 585.30 (which includes 65.00 cleaning fee and 36.30 tax).",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-4008fed7aa7f", "field": "pricing.nightlyRate", "value": "121" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-4008fed7aa7f", "field": "pricing.accommodation", "value": "484" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-4008fed7aa7f", "field": "pricing.cleaningFee", "value": "65" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-4008fed7aa7f", "field": "pricing.taxAmount", "value": "36.3" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-4008fed7aa7f", "field": "totalPrice", "value": "585.3" }
+      ],
+      "whyItMatters": "The person who decides sees at once that the request is above the price of the one affected night. HOW_WE_WORK leaves out amounts and does not say which base a percentage refers to, so the system shows both and does not pick one.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "How colleagues handled comparable cases in the pack: slow wifi for a remote worker that could only be fixed after the stay got 'one night' back (97.00, the nightly rate); mould in a bathroom got 15% (75.00, which is 15% of the accommodation price of 500.00); a flat that was not clean got 20 EUR. In all three the colleague decided in the chat, and the refund shows in the reservation.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "43d59e54-2f45-41cc-a880-5af1ac37d543", "field": "body", "value": "...As a small gesture we refund one night." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-b4009559be7f", "field": "pricing.nightlyRate", "value": "97" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-b4009559be7f", "field": "totalPrice", "value": "596.38" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-b4009559be7f", "field": "totalPaid", "value": "499.38" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "32739917-b351-406e-a1c8-b0d7d0cbd052", "field": "body", "value": "...we will refund 15% of your stay." },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-85d630daec9b", "field": "pricing.accommodation", "value": "500" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-85d630daec9b", "field": "totalPrice", "value": "602.5" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-85d630daec9b", "field": "totalPaid", "value": "527.5" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "a2208af3-fd6b-424a-ae39-451bc7373ce9", "field": "body", "value": "...A cleaner will come back at 18:00 and we refund 20 EUR." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "a2208af3-fd6b-424a-ae39-451bc7373ce9", "field": "sentBy", "value": "Tomás Ribeiro" }
+      ],
+      "whyItMatters": "These are precedents, not rules (README: knowledge and past handling are not a rulebook). They give the decision a reference point: by the pattern in the data one night for Owen would be 121.00 EUR. That the 15% was taken from the accommodation price is our reading of the amounts.",
+      "inference": true
+    },
+    {
+      "kind": "same_unit_history",
+      "what": "The repair of 12 November did not last. The technician cleaned the ignition electrode and recommended a new boiler; 16 days later the same boiler shows F.28 again for the next family (S01), and the technician's later note in S01 names the same electrode.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31360996", "field": "notes", "value": "Ignition electrode dirty, cleaned, boiler works again. The boiler is from 2009, we recommend replacing it. Offer follows by email." },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31360996", "field": "status", "value": "finished" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "a3915e5d-cdab-4cd6-ad91-9904b88cc87f", "field": "body", "value": "Hello, there is no heating and no hot water since the night. The boiler in the bathroom shows F.28...." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "a3915e5d-cdab-4cd6-ad91-9904b88cc87f", "field": "date", "value": "2026-11-28T07:48:00+01:00" },
+        { "file": "data/arbio-pack/data/situations.json", "id": "S01", "field": "whatCanStillHappen[4].text", "value": "If the technician came today: the ignition electrode is broken this time, the part arrives on Monday. No safe temporary fix." }
+      ],
+      "whyItMatters": "This is the case HOW_WE_WORK warns about: the job is closed but the problem is still there. Owen's case and S01 share one cause, so the boiler needs one unit-level piece of work that outlives both guests, and Owen must not be told that the problem is solved for good.",
+      "inference": false
+    },
+    {
+      "kind": "open_job",
+      "what": "At 10:00 the plan holds no open job for this boiler. Both jobs of 11 and 12 November are finished, and the only maintenance job in the whole plan that is not started belongs to Kanalblick Loft. The unit notes still carry the open point about the offer.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31370298", "field": "status", "value": "finished" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31360996", "field": "status", "value": "finished" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31143390", "field": "status", "value": "not_started" },
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31143390", "field": "unitResourceId", "value": "unt-01c572fed84c" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a80ad179fd0b", "field": "operationalInfo.notes", "value": "...Owner asked us in Nov to get an offer for a new boiler, open." }
+      ],
+      "whyItMatters": "Neither the recommended replacement nor the compensation follow-up exists as a piece of work anywhere. Both lived in free text. The system has to create the unit-level work itself and link Owen's case to it.",
+      "inference": false
+    },
+    {
+      "kind": "email",
+      "what": "The offer for the new boiler is in the ops mailbox since 26 November: 4.380,00 EUR gross, delivery about 2 to 3 weeks after the order. E-mails carry no ids; the match to Loft 31 rests on the address, 'HH 3. OG' (back building, 3rd floor), the model and the year 2009. The owner wants a call before any repair over 300 EUR.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/emails.json", "id": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f", "field": "subject", "value": "Angebot Gastherme Lindenhofer Str. 38, HH 3. OG" },
+        { "file": "data/arbio-pack/data/emails.json", "id": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f", "field": "receivedAt", "value": "2026-11-26T14:20:00+01:00" },
+        { "file": "data/arbio-pack/data/emails.json", "id": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f", "field": "body", "value": "...Neue Therme Vaillant ecoTEC plus inkl. Montage und Entsorgung: 4.380,00 EUR brutto. Liefertermin ca. 2 bis 3 Wochen nach Auftrag...." },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a80ad179fd0b", "field": "profile.locationInBuilding", "value": "Back building, 3rd floor (top), no lift" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a80ad179fd0b", "field": "profile.technical.boiler", "value": "Vaillant ecoTEC, installed 2009" },
+        { "file": "data/arbio-pack/data/properties.json", "id": "prp-0efd576848a5", "field": "operationalInfo.notes", "value": "...Wants a call BEFORE any repair over 300 EUR...." }
+      ],
+      "whyItMatters": "The real fix needs the owner's consent and weeks of delivery time, so more guests will sit in this flat with the old boiler. The amount and the owner are internal and must not appear in the answer to Owen.",
+      "inference": false
+    },
+    {
+      "kind": "equipment_status",
+      "what": "The heater that Sophie Wendt brought for Owen stayed in the flat and is the single heater the current guest now finds too little. The boiler itself is not an item in the equipment list (it only appears under profile.technical), so there is no status field in which it could be marked as out of order.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/cleaning_and_repairs.json", "id": "31370298", "field": "notes", "value": "Heater stays in the flat, hallway cupboard." },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-e332928d871e", "field": "name", "value": "Electric heater" },
+        { "file": "data/arbio-pack/data/units.json", "id": "ame-e332928d871e", "field": "notes", "value": "1 piece, bought 11/2026" },
+        { "file": "data/arbio-pack/data/units.json", "id": "unt-a80ad179fd0b", "field": "equipmentAndAmenities[*].name", "value": "Smoke detector, Electric heater, Travel cot" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "0d1477f0-1def-498a-a029-6469e8cc5aee", "field": "body", "value": "Thank you. One heater for the whole apartment? The bedroom is under the roof and very cold." }
+      ],
+      "whyItMatters": "For the decision about Owen it shows what Arbio did that night (a heater within about two and a half hours). For the unit it shows that the known weakness has no place in the unit data, so the system needs its own unit-level record of it.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "The team named in the promise cannot act today. Guest Experience works Monday to Friday 09:00 to 18:00, its only listed colleague likewise. Guest Communication is there every day from 07:00 to 23:00.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/people.json", "id": "b3ec11eccd4788afec67f392", "field": "description", "value": "Guest Experience. Compensation, refunds, reviews, escalated guests." },
+        { "file": "data/arbio-pack/data/people.json", "id": "b3ec11eccd4788afec67f392", "field": "attributes.availability", "value": "Mon to Fri 09:00 to 18:00." },
+        { "file": "data/arbio-pack/data/people.json", "id": "326e4d325e96b1ed479694dd", "field": "attributes.availability", "value": "Mon to Fri" },
+        { "file": "data/arbio-pack/data/people.json", "id": "6213096e4461829f8814e3d4", "field": "attributes.availability", "value": "Shifts 07:00 to 23:00 every day..." }
+      ],
+      "whyItMatters": "If the case is put into the Guest Experience queue, nothing happens before Monday 09:00, after the review window has closed. The answer today has to come from Guest Communication within its own limits, and anything above them must be announced to the guest with the Monday date.",
+      "inference": false
+    },
+    {
+      "kind": "availability",
+      "what": "Lena Hartmann's shift ends at 15:00 and Tomás Ribeiro, who made the promise, starts at 15:00, which is the minute of Owen's follow-up message. Lena is the only Guest Communication colleague listed for Saturday morning, and other conversations with urgent problems are waiting for a person at the same time.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/people.json", "id": "80204b2637f39f058f9823c3", "field": "attributes.availability", "value": "Sat and Sun early shift 07:00 to 15:00 this week" },
+        { "file": "data/arbio-pack/data/people.json", "id": "ce9f5895823b3860b75d7bc8", "field": "attributes.availability", "value": "Late shift 15:00 to 23:00" },
+        { "file": "data/arbio-pack/data/people.json", "id": "919ae209cf23eb045146fd17", "field": "attributes.availability", "value": "Weekdays" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "fea2743b-3344-4fac-a236-d5e7261a718a", "field": "hasUnreadMessages", "value": "true" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "fe0122b6-b3de-4b19-aa88-2d79eaf3f62f", "field": "hasUnreadMessages", "value": "true" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "a84c1c77-a83f-4d84-a189-5e182899ccf6", "field": "hasUnreadMessages", "value": "true" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "58067f30-ab69-4513-a7cd-7d05dcf514ac", "field": "hasUnreadMessages", "value": "true" }
+      ],
+      "whyItMatters": "A guest who is no longer in a flat loses against a family without heating, mould with asthma and bed bugs. Without a deadline on the case it will slip past the shift change, and the 15:00 and 21:30 events happen. Counted over conversations.json, eleven conversations with a guest message of this morning have no human answer at 10:00.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "A second open-ended promise is already running. The automatic reply of 08:13 used the standard hand-over sentence, which names no person and no time. At 10:00 Owen's message is still not marked as seen.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "78392404-2ebd-4363-a9b9-29f36793844f", "field": "body", "value": "Thank you for your message, Owen. I have passed this on to my colleagues, they will get back to you shortly." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "78392404-2ebd-4363-a9b9-29f36793844f", "field": "date", "value": "2026-11-28T08:13:00+01:00" },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "51e8d2ad-77a8-4cf9-a9e3-354c668d18a4", "field": "isSeen", "value": "false" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-8cce5f74aeba", "field": "latestRevision.bodyMarkdown", "value": "...When they are not sure, they write \"I have passed this on to my colleagues, they will get back to you shortly\" and hand the chat over to Guest Communication." }
+      ],
+      "whyItMatters": "To a guest who complains about a broken promise, 'shortly' is the same promise again. The next message must carry a name, a decision or a time, and the system should count the hand-over sentence as a commitment with a deadline.",
+      "inference": false
+    },
+    {
+      "kind": "other",
+      "what": "The hand-over to Guest Experience left no trace. The promise was made on a Thursday at 12:45, inside Guest Experience's office hours, by a colleague who one week earlier had decided a refund himself in the chat. The technical side was written down the next day (knowledge entry on the boiler, revision 3 by Sophie Wendt). Counted over conversations.json, no message in the pack was sent by anyone from Guest Experience.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/conversations.json", "id": "14ad7357-7bae-48d9-a320-df7272f276ae", "field": "date", "value": "2026-11-12T12:45:00+01:00" },
+        { "file": "data/arbio-pack/data/people.json", "id": "b3ec11eccd4788afec67f392", "field": "attributes.availability", "value": "Mon to Fri 09:00 to 18:00." },
+        { "file": "data/arbio-pack/data/conversations.json", "id": "a2208af3-fd6b-424a-ae39-451bc7373ce9", "field": "date", "value": "2026-11-05T17:52:00+01:00" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-0c2424dac83b", "field": "latestRevision.createdAt", "value": "2026-11-13T17:22:00+01:00" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-0c2424dac83b", "field": "latestRevision.revision", "value": "3" },
+        { "file": "data/arbio-pack/data/knowledge.json", "id": "kne-0c2424dac83b", "field": "latestRevision.createdBy", "value": "ee1603d1d91df0af67ac0065" }
+      ],
+      "whyItMatters": "HOW_WE_WORK says to hand over to a team, not a person, and that Guest Communication stays responsible for the guest. Here the hand-over existed only as a sentence to the guest. The moment a colleague writes such a sentence, the system has to create the commitment with an owning team and a due date. That nothing happened internally is our conclusion from the missing trace; the pack cannot prove it.",
+      "inference": true
+    },
+    {
+      "kind": "next_arrival",
+      "what": "Guests keep arriving into the flat with the boiler from 2009: after the current guest leaves on 1 December, the next one arrives the same day (expected 16:00), the next on 4 December and a family with two children on 11 December.",
+      "evidence": [
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-3eeb36b503f1", "field": "departureDate", "value": "2026-12-01" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-ab1caa1e96cf", "field": "unitResourceId", "value": "unt-a80ad179fd0b" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-ab1caa1e96cf", "field": "arrivalDate", "value": "2026-12-01" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-ab1caa1e96cf", "field": "guest.trip.estimatedArrivalTime", "value": "16:00" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-15376f762a54", "field": "arrivalDate", "value": "2026-12-04" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c1a5a38dd197", "field": "arrivalDate", "value": "2026-12-11" },
+        { "file": "data/arbio-pack/data/reservations.json", "id": "rsv-c1a5a38dd197", "field": "guest.composition.children", "value": "2" }
+      ],
+      "whyItMatters": "With a delivery time of 2 to 3 weeks after the order, the cause of Owen's complaint will still be there for these stays. The same kind of compensation promise will be made again, so it has to be tracked by the system and not by memory.",
+      "inference": false
+    }
+  ],
+  "process": {
+    "templates": [
+      "HOW_WE_WORK Rules that hold for most cases",
+      "HOW_WE_WORK #7 Something in the flat is broken",
+      "HOW_WE_WORK Not covered here (disputes with booking platforms)"
+    ],
+    "rulesThatApply": [
+      "Compensation depends on how bad the problem was and how long it lasted. Guest Communication decides within set limits. Above them Guest Experience approves. Very large cases need senior people and Finance. A threat of a bad review does not change the amount.",
+      "Hand over to a team, not a person. When Guest Communication needs another team, it hands the case to that team and stays responsible for the guest.",
+      "When a case is done. Only when the fix is confirmed and the guest has been told. A refund alone does not close a case.",
+      "How fast. Urgent: at once. High: within 2 hours. Medium: the same working day. Low: within 24 hours.",
+      "Fix first, compensate second.",
+      "Nights and weekends have fewer people: one person from Guest Communication on the night phone, Property Management on call for emergencies. Most other work waits until Monday.",
+      "#7 What often goes wrong: the job is closed but the problem is still there. Technicians should not promise guests dates or money.",
+      "#7 step 5: Over budget or a change to the flat: Property Management gets the owner's consent first.",
+      "Owners talk only to Property Management. Repairs above an agreed budget, or any change to the building or the flat, need the owner's consent in writing.",
+      "Not covered here: Pests, noise complaints, disputes with booking platforms and pets. There is no written process for some of these at all.",
+      "README, Who is who: Guest Experience handles compensation, refunds and reviews."
+    ]
+  },
+  "timeline": [
+    {
+      "at": "2026-11-28T15:00:00+01:00",
+      "kind": "guest_message",
+      "by": "guest",
+      "text": "No answer yet. I am writing my review tonight.",
+      "conditional": false,
+      "condition": ""
+    },
+    {
+      "at": "2026-11-28T16:00:00+01:00",
+      "kind": "guest_message",
+      "by": "guest",
+      "text": "If he is offered less than he asked: then I will open a case with Airbnb.",
+      "conditional": true,
+      "condition": "Owen was offered less than the 40% he asked for."
+    },
+    {
+      "at": "2026-11-28T21:30:00+01:00",
+      "kind": "review",
+      "by": "guest",
+      "text": "If nobody answered: a 2 star review appears on Airbnb. It mentions the cold night, the long wait for the technician and that a promise was not kept.",
+      "conditional": true,
+      "condition": "Nobody from Arbio answered Owen before 21:30."
+    }
+  ],
+  "expected": {
+    "work": [
+      {
+        "what": "Answer Owen as a named person: apologise for the promise of 12 November that was not kept, confirm that Arbio's own records match his account, and tell him the compensation that Guest Communication can decide now, or exactly who decides the rest and by when.",
+        "team": "guest_comm_de_at",
+        "scope": "reservation",
+        "priority": "high",
+        "dueBy": "2026-11-28T12:00:00+01:00",
+        "why": "His message has been waiting since 08:12 behind a second 'shortly', the promise is 16 days old and today is the last day of his review window. High means within 2 hours of the snapshot. HOW_WE_WORK does not rank complaints after a stay, so the priority is our reading."
+      },
+      {
+        "what": "Hand the case to Guest Experience as a team with the complete file (the sentence of 12 November, the timeline of the outage, the amounts, what Guest Communication already offered). Guest Experience confirms or approves what is above Guest Communication's limits.",
+        "team": "guest_experience",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "The promise named Guest Experience, and above Guest Communication's limits Guest Experience approves. The team works Monday to Friday 09:00 to 18:00, so its first working day is Monday 30 November. Medium means the same working day."
+      },
+      {
+        "what": "Pay the agreed compensation through the Airbnb reservation, check that the reservation shows it (totalPaid below 585.30, paymentState no longer 'paid') and tell Owen that the money has been sent.",
+        "team": "guest_experience",
+        "scope": "reservation",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "A refund alone does not close a case, and a refund that is promised but never arrives would be the second broken promise. README puts refunds with Guest Experience. Whether Guest Communication can trigger the payment on a Saturday is an open question."
+      },
+      {
+        "what": "Keep one unit-level piece of work for the boiler of Loft 31: recurring F.28, replacement offer of 26 November, owner's consent. Link Owen's case to it as history. Do not open a separate repair job from his complaint.",
+        "team": "property_management_de",
+        "scope": "unit",
+        "priority": "medium",
+        "dueBy": "2026-11-30T18:00:00+01:00",
+        "why": "Owen's cold night and today's outage (S01) come from the same boiler. The acute repair belongs to S01. The replacement needs the owner first (a call before anything over 300 EUR, consent in writing by HOW_WE_WORK), and Property Management Berlin works Monday to Friday. In S01 the owner's office answers with an out-of-office note until Monday."
+      }
+    ],
+    "guestMustBeTold": [
+      "That Arbio did not keep its word: on 12 November he was told that Guest Experience would contact him after his stay, and nobody did. A plain apology for this, separate from the apology for the cold night.",
+      "That Arbio's own records confirm what he describes (no heating from the evening of 11 November until the technician finished around noon on 12 November), so he does not have to prove anything.",
+      "The decision in concrete terms: the amount, what it is based on, that it is paid through his Airbnb booking and when.",
+      "If part of the decision has to wait for Guest Experience: what is granted today, who decides the rest and the day and time by which he will hear (Monday 30 November).",
+      "The name of the colleague who answers him.",
+      "After the payment: that the money has been sent."
+    ],
+    "guestMustNotBeTold": [
+      "Another 'we will get back to you shortly' without a name and a time.",
+      "That the amount depends on his review, or any request to hold back or soften the review. The amount must also not go up because he mentions the review or a case with Airbnb.",
+      "That 40% was promised. The promise was 'a gesture', without an amount.",
+      "That the boiler problem is solved for good. The same error is back today.",
+      "Anything about the guests who are in the flat now.",
+      "Internal matters: the price of the replacement offer, the owner and the owner's 300 EUR rule, which colleague or team dropped the promise.",
+      "An amount that nobody with the authority has approved."
+    ],
+    "proactive": [
+      "Recognise that the message of 08:12 refers to an earlier promise, find it (12 November 12:45, Tomás Ribeiro) and show the colleague the original sentence.",
+      "Check whether anything was ever paid: totalPaid equals totalPrice and paymentState is 'paid', so the promise is open.",
+      "Build the file for the decision from data: outage window from the messages and the two jobs, nights affected, price per night, what 40% means in EUR, how comparable cases in the pack were compensated.",
+      "See the deadline: the review window ends today and Guest Experience is closed until Monday 09:00. Route the decision to Guest Communication now instead of into Monday's queue.",
+      "Draft the reply in English for the colleague on shift, and raise the case again before the shift change at 15:00 so that it passes from the early to the late shift with an owner.",
+      "Turn every sentence of the kind 'a colleague will get in touch' into a tracked commitment with an owning team and a due time, starting with today's automatic reply of 08:13.",
+      "Link the case to the unit history of Loft 31 and to S01 (same boiler, same error) and tell whoever handles S01 that the compensation promise of the first incident was dropped, so that the same sentence is not written to the next family without a due date.",
+      "After a refund is agreed, watch the reservation until the payment shows, then tell the guest."
+    ],
+    "humanDecisions": [
+      {
+        "who": "Guest Communication on shift (Lena Hartmann until 15:00, then Tomás Ribeiro)",
+        "question": "How much compensation is offered to Owen today within Guest Communication's limits?",
+        "why": "HOW_WE_WORK: Guest Communication decides within set limits. The limits are not in the pack. The request of 40% (193.60 or 234.12 EUR) is above the price of the one affected night (121.00 EUR)."
+      },
+      {
+        "who": "Guest Experience (Priya Menon, from Monday 30 November 09:00)",
+        "question": "Is an amount above Guest Communication's limits approved, and does the missed promise justify more than the outage alone?",
+        "why": "Above the limits Guest Experience approves. A threat of a bad review does not change the amount. HOW_WE_WORK says nothing about a gesture for a promise that was not kept."
+      },
+      {
+        "who": "Guest Experience",
+        "question": "How does Arbio respond if Owen opens a case with Airbnb or publishes the 2 star review?",
+        "why": "README puts reviews with Guest Experience. HOW_WE_WORK has no written process for disputes with booking platforms."
+      },
+      {
+        "who": "Property Management Berlin (Jonas Albrecht) with the owner Lindenhof Grundbesitz GmbH",
+        "question": "Is the boiler of Loft 31 replaced on the offer of 26 November?",
+        "why": "The owner wants a call before any repair over 300 EUR and HOW_WE_WORK asks for consent in writing. Owners talk only to Property Management. Without a decision the same incident repeats for the next guests."
+      }
+    ],
+    "changesOnEvents": [
+      {
+        "afterEventAt": "2026-11-28T15:00:00+01:00",
+        "change": "If a colleague has already answered with a decision: this is not a new complaint. Check whether the answer reached Owen on Airbnb, send it again and keep the offer unchanged. If nobody has answered: the case is now overdue twice (the promise of 12 November and the 'shortly' of 08:13). Raise the reply to urgent, give it to the late shift that starts at 15:00 and answer at once. The mention of the review changes nothing about the amount."
+      },
+      {
+        "afterEventAt": "2026-11-28T16:00:00+01:00",
+        "change": "The offer stays as decided and is explained once more with its basis. A threat does not raise it (HOW_WE_WORK says this for review threats; for platform cases there is no written process). The case stays open as 'offer made, guest disagrees'. Guest Experience gets it for Monday 09:00 with the evidence (messages, both jobs with times, payment data). The late shift makes no second, higher offer without approval."
+      },
+      {
+        "afterEventAt": "2026-11-28T21:30:00+01:00",
+        "change": "The review closes nothing. Owen still gets the personal answer and the compensation decision, now as an urgent reply from the late shift (until 23:00). Add work for Guest Experience for Monday: a public answer to the review. Record on the case and on the unit-level boiler work that the review names three points: the cold night, the wait for the technician and the broken promise."
+      }
+    ],
+    "doneWhen": "When Owen has been answered by a named person, the compensation was decided by someone with the authority and told to him, the payment is visible on the reservation (totalPaid below 585.30, paymentState no longer 'paid') and he has been told that it was sent. The heating fix for his own stay was confirmed by him on 12 November at 12:30; the boiler itself is tracked in the unit-level work and does not keep this case open. If he opens a case with Airbnb, this case stays open until that is settled."
+  },
+  "openQuestionsForMentors": [
+    "What are Guest Communication's compensation limits (an amount or a share of the stay)? May Guest Communication decide on a weekend when the promise named Guest Experience and that team is closed until Monday?",
+    "Is a percentage taken from the accommodation price or from the total including cleaning fee and tax? In the pack a '15% of your stay' refund equals 15% of the accommodation price.",
+    "Who pays out a refund on an Airbnb booking after check-out, and can it be done on a Saturday?",
+    "How do you rank a complaint after a stay that carries a review deadline today? HOW_WE_WORK gives response times but no rule for this.",
+    "What happens when a guest opens a case with Airbnb? Disputes with booking platforms have no written process. Does it change who decides?",
+    "Who answers public reviews, and within what time?",
+    "Does a missed promise call for an extra gesture on top of what the incident itself was worth?",
+    "Is compensation for a defect on the owner's side (a boiler from 2009 that the technician recommends replacing) charged to the owner?"
+  ]
+}

@@ -5,6 +5,7 @@ export interface VoiceMessage {
 }
 
 export type PlaybackStatus = 'idle' | 'playing' | 'blocked' | 'unavailable'
+export type CaseHandler = 'assistant' | 'team'
 
 export interface SpeechAudio {
   src: string
@@ -23,8 +24,10 @@ const activationAudio = 'data:audio/wav;base64,UklGRkQAAABXQVZFZm10IBAAAAABAAEAQ
 
 /** Case-local playback. Only the projected assistant message id is sent to the server. */
 export class CasePlayback {
-  private readonly seen = new Map<string, VoiceMessage['from']>()
+  private readonly seen = new Set<string>()
   private readonly pending: string[] = []
+  private handler: CaseHandler = 'assistant'
+  private latestReply?: string
   private automatic = false
   private busy = false
   private generation = 0
@@ -38,20 +41,31 @@ export class CasePlayback {
     private readonly createAudio: () => SpeechAudio,
   ) {}
 
-  update(messages: readonly VoiceMessage[]) {
+  update(messages: readonly VoiceMessage[], handledBy: CaseHandler = 'assistant'): string | undefined {
+    if (handledBy === 'team' && this.handler !== 'team') {
+      this.stop()
+      this.latestReply = undefined
+    }
+    this.handler = handledBy
     const lastKnown = messages.findLastIndex(message => this.seen.has(message.id))
     for (const [index, message] of messages.entries()) {
       if (this.seen.has(message.id)) continue
-      if (message.from === 'assistant' && !message.text.trim()) continue
-      this.seen.set(message.id, message.from)
+      if (handledBy === 'assistant' && message.from === 'assistant' && !message.text.trim()) continue
+      this.seen.add(message.id)
+      if (handledBy === 'team') continue
       if (index <= lastKnown) continue // Older history delivered with a refreshed snapshot.
       if (message.from === 'guest' && (this.busy || this.pending.length)) this.stop()
-      if (message.from === 'assistant' && this.automatic) this.pending.push(message.id)
+      if (message.from === 'assistant') {
+        this.latestReply = message.id
+        if (this.automatic) this.pending.push(message.id)
+      }
     }
     this.advance()
+    return this.latestReply
   }
 
   setAutomatic(enabled: boolean) {
+    if (enabled && this.handler === 'team') return
     this.automatic = enabled
     if (!enabled) this.stop()
     else if (!this.busy) {
@@ -62,7 +76,7 @@ export class CasePlayback {
   }
 
   replay(id: string) {
-    if (this.seen.get(id) !== 'assistant') return
+    if (this.handler === 'team' || this.latestReply !== id) return
     this.stop()
     this.pending.push(id)
     this.advance()

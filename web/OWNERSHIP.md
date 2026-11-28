@@ -1,0 +1,1 @@
+`web/src/voice/` belongs to another team ("Gradium guest voice", see SCOPE.md). Do not edit, move or delete anything in it. The guest case page should render its `GuestVoicePlayback` component next to the conversation; import it, do not copy it.

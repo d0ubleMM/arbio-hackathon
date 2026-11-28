@@ -1,0 +1,193 @@
+{
+ "verdicts": [
+  {
+   "id": "G1a",
+   "verdict": "confirmed",
+   "reason": "Checked against models.md, changelog.md, deprecations.md, choosing-a-model.md and pricing.md on aistudio.google.com; ai.google.dev/gemini-api/docs/models redirects there. All four Gemini 4 IDs and GA dates match (Argon 10-13, Carbon 11-10, Hydrogen 11-12, Neon 11-18). Carbon and Neon are paid-tier only, Hydrogen is free and paid at $1.50/$7.50, Carbon's $2/$10 promo ends 11-30 (then $4/$20), gemini-3.8-flash is labelled previous-generation, gemini-2.5-pro and gemini-2.5-flash reroute on 2026-12-01 and 2.5 access is limited to existing users. The docs index names the Interactions API as the default and generateContent as legacy. One imprecision: gemini-3.5-flash-lite ($0.30/$2.50) is the cheapest model Google recommends, but gemini-3.1-flash-lite is listed lower at $0.25/$1.50 (stable, earliest shutdown 2027-05-07). Not material for the plan.",
+   "sources": [
+    "https://aistudio.google.com/docs/models.md",
+    "https://aistudio.google.com/docs/changelog.md",
+    "https://aistudio.google.com/docs/deprecations.md",
+    "https://aistudio.google.com/docs/choosing-a-model.md",
+    "https://aistudio.google.com/docs/pricing.md",
+    "https://aistudio.google.com/llms.txt"
+   ]
+  },
+  {
+   "id": "G2a",
+   "verdict": "confirmed",
+   "reason": "The model page, the what's-new page, the changelog and the thinking guide agree: ID gemini-4-hydrogen, GA 2026-11-12, inputs text, image, video, audio and PDF, text output, 1,048,576-token unified context with 65,536 default output, structured outputs and function calling supported, Live API not supported, thinking levels low, medium, high and xhigh with high as the default ('minimal' is rejected), free tier plus $1.50/$7.50 paid. All image and video guide examples use this model. No page claims resistance to prompt injection; the DeepMind model card only lists jailbreak and indirect-injection resistance as an 'ongoing focus area'. Not in the note: Gemini 4 models ignore temperature, top_p and top_k (out-of-range values return 400), Hydrogen has no explicit context caching, and its knowledge cutoff is March 2026.",
+   "sources": [
+    "https://aistudio.google.com/docs/models/gemini-4-hydrogen.md",
+    "https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen.md",
+    "https://aistudio.google.com/docs/thinking.md",
+    "https://aistudio.google.com/docs/changelog.md",
+    "https://deepmind.google/models/model-cards/gemini-4-hydrogen/"
+   ]
+  },
+  {
+   "id": "G3a",
+   "verdict": "confirmed",
+   "reason": "All stated limits appear in the cited pages: several image objects in one input array with the 'What is different between these two images?' example, 3,600 images per request, the five formats, 20 MB total request on the image page versus 100 MB inline on the file-input and Files pages, Files API 2 GB per file (20 GB per project) for 48 hours, and an object-detection example that combines an image with response_format and a JSON schema. The schema pitfalls (minLength, maxLength and uniqueItems stripped silently, minItems and maxItems enforced, 400 INVALID_ARGUMENT for overly complex schemas) are quoted correctly. Caveats: Google shows multi-image input and schema output in separate examples; a 'reference set versus guest set' comparison is the note's own composition and is demonstrated nowhere. On Gemini 4 the default media resolution already is 1,120 tokens per image, so setting 'high' changes nothing (ultra_high, 2,240 tokens, exists per image). The doc example passes public https URLs, which are capped at 15 MB and must be publicly reachable; use inline data or the Files API for guest photos.",
+   "sources": [
+    "https://aistudio.google.com/docs/image-understanding.md",
+    "https://aistudio.google.com/docs/structured-output.md",
+    "https://aistudio.google.com/docs/file-input-methods.md",
+    "https://aistudio.google.com/docs/files.md",
+    "https://aistudio.google.com/docs/media-resolution.md"
+   ]
+  },
+  {
+   "id": "G3b",
+   "verdict": "confirmed",
+   "reason": "I read the whole image guide and the Files prompt guide: only the three generic tips, no accuracy figures, nothing about viewpoint or lighting, no same-room guidance. The statement that reliability is unverified is therefore correct; this verdict confirms an absence, not a capability. Two related data points: the Robotics-ER overview (a different, preview model) admits 'Lighting and low color contrast can affect detection' and recommends cropping to small objects and querying several times; and an independent benchmark paper (MinCU, arXiv 2609.23336, September 2026) reports that even the strongest closed-source multimodal models struggle to describe and localise small differences between two near-identical images. Run the on-site mini-evaluation the note proposes before promising this feature.",
+   "sources": [
+    "https://aistudio.google.com/docs/image-understanding.md",
+    "https://aistudio.google.com/docs/files.md",
+    "https://aistudio.google.com/docs/robotics-overview.md",
+    "https://arxiv.org/abs/2609.23336"
+   ]
+  },
+  {
+   "id": "G4a",
+   "verdict": "confirmed",
+   "reason": "video-understanding.md confirms the MIME list, the 1 FPS default, the processing object (type static, fps in (0, 24], start_offset, end_offset), default content_layers of frames plus audio with an optional transcript layer, MM:SS timestamps, and that agentic mode costs latency on clips under 5 minutes. The legacy API does name things differently (media_processing, videoMetadata). The docs contradict themselves in more places than the note lists: inline is '<100MB' in the table and 'under 20MB' in the text; the File API row says '20GB (paid) / 2GB (free)' while files.md says 2 GB per file and 20 GB per project; per-frame tokens are 70/280 in media-resolution.md but 66/258 on the video page. The cost estimate is therefore an order of magnitude, which is enough. The processing and content_layers slicing was released on 2026-11-18, so it needs a current SDK. Docs also advise placing the text prompt after the video.",
+   "sources": [
+    "https://aistudio.google.com/docs/video-understanding.md",
+    "https://aistudio.google.com/docs/video-understanding.md?generate-content=true",
+    "https://aistudio.google.com/docs/files.md",
+    "https://aistudio.google.com/docs/file-input-methods.md",
+    "https://aistudio.google.com/docs/media-resolution.md",
+    "https://aistudio.google.com/docs/changelog.md"
+   ]
+  },
+  {
+   "id": "G4b",
+   "verdict": "confirmed",
+   "reason": "Confirmed as a gap in the docs: I searched the video, Files, file-input, tokens, troubleshooting and API reference pages for codec names and found none; neither the video guide, the audio guide nor the Hydrogen model card lists spoken languages. German is listed for the Live API (de) and for gemini-3.5-transcribe (de-DE, 85+ locales). Two additions. The transcribe page itself lists audio/ogg and audio/opus for gemini-3.5-transcribe, so the WhatsApp voice-note format is covered on paper (the note left this open). A developer-forum thread reports that .mov files from the native iPhone camera with spatial audio (an 'apac' audio stream, on by default on iPhone 16 Pro) fail with a bare HTTP 400 on Vertex AI and work after conversion to MP4; nobody from Google answered.",
+   "sources": [
+    "https://aistudio.google.com/docs/video-understanding.md",
+    "https://aistudio.google.com/docs/audio.md",
+    "https://aistudio.google.com/docs/transcribe.md",
+    "https://aistudio.google.com/docs/live-api/capabilities.md",
+    "https://deepmind.google/models/model-cards/gemini-4-hydrogen/",
+    "https://discuss.ai.google.dev/t/vertex-fails-to-analyze-mov-files-video-quicktime-containing-apac-spatial-audio/93623"
+   ]
+  },
+  {
+   "id": "G5a",
+   "verdict": "partly_correct",
+   "reason": "The box part is confirmed exactly: box_2d as [ymin, xmin, ymax, xmax] on a 0-1000 scale, demonstrated on gemini-4-hydrogen together with a JSON schema. Points as [y, x] and per-frame tracking in an uploaded video are documented only for gemini-robotics-er-2-preview, and no Live API page mentions any spatial output (I searched all of them and the API reference). The mask statement is only half right: the prose describes a base64 PNG probability map, but the runnable Hydrogen example on the same page declares mask as a list of [x, y] polygon points on the 0-1000 scale, which is the opposite axis order from box_2d. With a schema-constrained response you get what your schema declares. A third-party library issue (seen in search results only) reports values occasionally outside 0-1000, so clamp before drawing.",
+   "corrected_statement": "Bounding boxes: box_2d = [ymin, xmin, ymax, xmax], normalised 0-1000, documented together with a JSON schema on gemini-4-hydrogen; rescale to pixels yourself. Segmentation masks: the format is ambiguous in the docs (prose: base64 PNG probability map inside the box; official example schema: polygon of [x, y] points, x first), so fix one format in your own schema and test it, or skip masks. Points [y, x] and tracking in an uploaded video are documented only for gemini-robotics-er-2-preview (preview). There is no documented spatial output inside Live sessions.",
+   "sources": [
+    "https://aistudio.google.com/docs/image-understanding.md",
+    "https://aistudio.google.com/docs/image-understanding.md?generate-content=true",
+    "https://aistudio.google.com/docs/robotics-spatial.md",
+    "https://aistudio.google.com/docs/robotics-overview.md",
+    "https://aistudio.google.com/api-reference/live.md"
+   ]
+  },
+  {
+   "id": "G6a",
+   "verdict": "confirmed",
+   "reason": "Model page, overview, capabilities, tools and best-practices pages confirm: both models stable since 2026-09-15, WebSocket, 16 kHz 16-bit PCM in, JPEG (or PNG) frames at no more than 1 FPS, 24 kHz audio as the only response modality with text through output_audio_transcription, German (de) in the language table, function calling in session, no structured outputs, manual tool responses, and 'performs best on tasks with single function calls'. The capabilities guide and the Live API reference both still carry a Preview banner. The official example exists (google-gemini/gemini-live-api-examples, last push 2026-11-23): vanilla JS, gemini-3.8-live, 640x480 JPEG at 1 FPS, a 16 kHz AudioContext. Two details to handle: the model page says NON_BLOCKING is the default for function calls, while the tools guide and a comment in the official example say blocking is the default, so set behavior explicitly; and the docs differ on resampling (server resamples any declared rate versus 'resample to 16 kHz in the client'); the example does it in the client.",
+   "sources": [
+    "https://aistudio.google.com/docs/models/gemini-3.8-live.md",
+    "https://aistudio.google.com/docs/live-api.md",
+    "https://aistudio.google.com/docs/live-api/capabilities.md",
+    "https://aistudio.google.com/docs/live-api/tools.md",
+    "https://aistudio.google.com/docs/live-api/best-practices.md",
+    "https://aistudio.google.com/api-reference/live.md",
+    "https://github.com/google-gemini/gemini-live-api-examples",
+    "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-3-8-live"
+   ]
+  },
+  {
+   "id": "G6b",
+   "verdict": "confirmed",
+   "reason": "session-management.md, ephemeral-tokens.md, the WebSocket tutorial and the API reference confirm every number: 15 minutes audio-only and 2 minutes audio plus video without compression, about 10 minutes per connection, resumption handles valid 2 hours, GoAway, POST /v1beta/auth_tokens with uses 1, 60 seconds to start and 30 minutes lifetime (each must stay under 20 hours), liveConnectConstraints, BidiGenerateContentConstrained with access_token, preview and v1beta only. Prices and the partner list match (Vonage absent). Caveats from outside the docs: the official browser example configures neither compression, nor resumption, nor GoAway handling, nor token constraints, and it overrides turn coverage, so those parts are yours to write. Field reports on Google's developer forum show that real sessions deviate from the docs: audio plus video sessions on the 3.1 preview model died with close code 1011 after 90-120 seconds even with compression enabled (Google staff in July 2026: under investigation), and a paid-tier gemini-3.8-live audio session was closed at exactly 58 minutes with resumption failing afterwards (October 2026, 'looking into this'). Test a three-minute audio plus video call on site before relying on it.",
+   "sources": [
+    "https://aistudio.google.com/docs/live-api/session-management.md",
+    "https://aistudio.google.com/docs/live-api/ephemeral-tokens.md",
+    "https://aistudio.google.com/docs/live-api/get-started-websocket.md",
+    "https://aistudio.google.com/api-reference/live.md",
+    "https://aistudio.google.com/docs/models/gemini-3.8-live.md",
+    "https://github.com/google-gemini/gemini-live-api-examples/tree/main/gemini-live-ephemeral-tokens-websocket",
+    "https://discuss.ai.google.dev/t/live-api-gemini-3-1-flash-live-preview-audio-video-sessions-die-with-1011-internal-error-encountered-2-min-in/175234",
+    "https://discuss.ai.google.dev/t/gemini-3-8-live-live-sessions-are-closed-at-exactly-58-00-with-1011-deadline-expired-resumption-afterwards-fails-with-1007/186392"
+   ]
+  },
+  {
+   "id": "G7a",
+   "verdict": "confirmed",
+   "reason": "I found no documentation or official sample of pointing inside a Live session: none of the Live API pages or the API reference mention boxes, points or coordinates, neither official example repository contains an overlay, and two extended searches found no demo. The 1 FPS ceiling and audio-only output of gemini-3.8-live are documented, and Google's 2025 'visual guidance' post mentions no API. The latency and ranking figures are quoted correctly from Cekura (1.91 s median, 2.43 s P95, 12th of 12 at 41.5%); Cekura sells voice-agent testing and measured through a Pipecat agent on WebRTC calls with simulated callers, so treat the numbers as indicative. Two documented things the note does not use: gemini-robotics-er-2-streaming-preview is a Live API endpoint that answers in text (plus blocking function calls) from 1 FPS frames and audio, and its base model is the one documented for [y, x] pointing, which makes it the most plausible candidate for a coordinates-per-frame experiment at one frame per second, though pointing in the stream is not documented and the model is preview; and the Live API reference has a proactiveVideo setting (the model may respond on each received image, with a cost warning). Neither gives a smooth overlay. Freeze-frame plus box remains the robust design.",
+   "sources": [
+    "https://aistudio.google.com/docs/live-api.md",
+    "https://aistudio.google.com/docs/live-api/capabilities.md",
+    "https://aistudio.google.com/api-reference/live.md",
+    "https://aistudio.google.com/docs/robotics-streaming.md",
+    "https://aistudio.google.com/docs/models/gemini-robotics-er-2-streaming-preview.md",
+    "https://blog.google/products-and-platforms/products/gemini/gemini-live-updates-august-2025/",
+    "https://www.cekura.ai/blogs/gemini-live-api",
+    "https://deepmind.google/models/model-cards/gemini-3-8-audio/"
+   ]
+  },
+  {
+   "id": "G8a",
+   "verdict": "confirmed",
+   "reason": "The Decisions API is real and documented as described: POST /v1beta/decisions, client.decisions.create, model gemini-decision-1, released 2026-11-11, yes/no, choice (2-255 options) and score questions over text, images, audio, video and PDFs, calibrated probabilities with zero output tokens, 1 to 1,000 questions, 262,144-token context, $0.10 per 1M input tokens, SDK 3.2 or later with api_version v1beta, alphabetical key sorting, the 'other' advice, no conversation-history blocks, and 'Treat input as untrusted' with a second check on payouts. google-genai 3.2.0 appeared on PyPI on 2026-11-11. The docs' own example is a next_action choice with a human_escalation fallback thresholded in code, which is this project's pattern. Details the note omits: the yes/no type is literally spelled 'noul'; its probability is clamped to 0.01-0.99, so a threshold above 0.99 never fires; choice and score require criteria; the API exists only on the Gemini Developer API (Google Cloud 'coming soon'), without batch or caching. Google's launch post makes no injection-resistance claim; it says Search uses the API 'to detect adversarial behavior and content', which is probably what the teammate heard.",
+   "sources": [
+    "https://aistudio.google.com/docs/decisions-api.md",
+    "https://aistudio.google.com/docs/models/gemini-decision-1.md",
+    "https://aistudio.google.com/docs/changelog.md",
+    "https://aistudio.google.com/docs/rate-limits.md",
+    "https://aistudio.google.com/docs/pricing.md",
+    "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/",
+    "https://pypi.org/project/google-genai/"
+   ]
+  },
+  {
+   "id": "G9a",
+   "verdict": "confirmed",
+   "reason": "The Cloud documentation page (last updated 2026-11-20) says the AI Content Detection API is in Private Preview with an application form, takes JPEG, PNG and WebP, returns a probabilistic estimate, excludes C2PA, must not be the sole basis for critical decisions, and never mentions SynthID. Google's post of 2026-10-07 (updated 10-29) opens the SynthID Detector at synthid.com to everyone for images, video and audio, names OpenAI, NVIDIA, Kakao and Apple, and mentions no API. A separate search found no official programmatic SynthID detector; pages that describe one are unofficial. The InfoQ and Search Engine Journal sources were not opened.",
+   "sources": [
+    "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/ai-content-detection",
+    "https://blog.google/innovation-and-ai/models-and-research/google-deepmind/synth-id-ai-content/",
+    "https://blog.google/innovation-and-ai/products/identifying-ai-generated-media-online/"
+   ]
+  },
+  {
+   "id": "G9b",
+   "verdict": "confirmed",
+   "reason": "The Content Authenticity Initiative page shows manifest reading for Python (Reader, reader.json()), Node (@contentauth/c2pa-node), the browser (@contentauth/c2pa-web) and Rust (c2pa-rs) and mentions the validation_status field. PyPI lists c2pa-python 0.39.0 (2026-11-12), Python 3.10 or later, MIT or Apache-2.0, with prebuilt wheels for macOS, Linux (manylinux_2_28, x86_64 and aarch64) and Windows; the 'downloads a native library' remark applies to source builds, and there is no wheel for Alpine (musl) images. Credentio is confirmed by the Google Developers Blog (2026-08-13), and its README states 'This is not an officially supported Google product' (Apache 2.0).",
+   "sources": [
+    "https://opensource.contentauthenticity.org/docs/tasks/read",
+    "https://github.com/contentauth/c2pa-python",
+    "https://pypi.org/project/c2pa-python/",
+    "https://developers.googleblog.com/en/introducing-credentio-open-source-c-library-for-c2pa-content-credentials-from-google/",
+    "https://mediaprovenance.googlesource.com/credentio/+/refs/heads/main/README.md"
+   ]
+  },
+  {
+   "id": "G10a",
+   "verdict": "confirmed",
+   "reason": "rate-limits.md prints numbers only for gemini-decision-1 (free 200 RPM, 50,000 TPM, 10,000 RPD; Tier 1 1,500 RPM, 1,000,000 TPM, 50,000 RPD), Omni and Genie; everything else points to the per-project table in AI Studio. Also confirmed: Tier 1 by linking billing and prepaying at least $5, spend limit $10 per 10 minutes, $250 monthly cap, limits per project, reset at midnight Pacific, typically instant upgrade, QR-code verification with 403 FREE_TIER_VERIFICATION_REQUIRED, and the terms sentence 'You may use only Paid Services when making API Clients available to users in the European Economic Area, Switzerland, or the United Kingdom' (effective 2026-03-23). The third-party figures are quoted correctly, but that article relays readings other blogs took on single projects and contains nothing for Hydrogen or the Live models. Tier 1 limits for Hydrogen and Live stay unknown until you open the rate-limit page of your own project.",
+   "sources": [
+    "https://aistudio.google.com/docs/rate-limits.md",
+    "https://aistudio.google.com/docs/billing.md",
+    "https://aistudio.google.com/docs/verification.md",
+    "https://aistudio.google.com/docs/terms.md",
+    "https://www.aifreeapi.com/en/posts/gemini-api-rate-limits-per-tier"
+   ]
+  }
+ ],
+ "missed": [
+  "Default data retention is not mentioned. The Interactions API stores every request by default (store=true): 55 days on the paid tier, 1 day on the free tier. store=false turns it off, but then previous_interaction_id and background execution are unavailable; paid projects can shorten retention to 7, 14 or 28 days in AI Studio. generateContent on new paid projects also stores by default since 2026-10-26, and Files API uploads persist 48 hours unless deleted. Guest photos, apartment videos and voice are personal data, so decide this on day one (it also counts for the security side challenge). Sources: https://aistudio.google.com/docs/interactions-overview.md , https://aistudio.google.com/docs/changelog.md , https://aistudio.google.com/docs/files.md",
+  "SDK and request-shape traps. google-genai moved to major version 3 on 2026-11-06 (3.2.0 on 11-11 added Decisions, latest is 3.6.1 from 11-18) and the Python package now requires Python 3.11 or later. Gemini 4 models ignore temperature, top_p and top_k (out-of-range values return 400), reject thinking_level 'minimal', and Hydrogen has no explicit context caching (implicit only, for prompts of at least 4,096 tokens). The docs index advertises an official docs MCP server and coding-agent skills (gemini-api-dev, gemini-live-api-dev) intended to stop assistants from generating outdated Gemini code. Sources: https://pypi.org/project/google-genai/ , https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen.md , https://aistudio.google.com/llms.txt",
+  "Billing and key traps on a fresh account. The paid tier is prepay: when the balance reaches $0, every API key on that billing account fails with HTTP 402 until credits are added, and usage is deducted with roughly 10 minutes of lag, so $5 is a thin margin for a demo day (load more or enable auto-reload). Google Cloud promotional credits, for example from organisers, are only consumed after you have bought prepaid credits. New AI Studio keys are 'auth keys'; unrestricted standard keys (older keys, or keys made in the Cloud console) are rejected with 403 until restricted to the Gemini API. Sources: https://aistudio.google.com/docs/billing.md , https://aistudio.google.com/docs/api-key.md",
+  "Independent numbers for the Decisions API. A Google Developer Expert benchmark (dev.to, 13-16 November 2026; 48 hand-labelled support tickets in English, Spanish and German, text only) found gemini-decision-1 level with generative models on team routing (46 of 48) and refund detection (47 of 48) but worst of five on urgency (31 of 48, always erring towards higher urgency; answers under 0.7 confidence were right in 8 of 25 cases), at 202 ms median latency. Use it for yes/no checks and routing, and tune or cross-check ordered scales such as severity and is_emergency. No images were tested there. Source: https://dev.to/gde/benchmarking-the-gemini-decisions-api-l31",
+  "Live API details that affect cost and the voice plan. Proactive audio is permanently on in gemini-3.8-live: input tokens are billed for the whole time the session listens, and input or output transcription is billed on top at the text output rate. In the same third-party benchmark the note cites, gemini-3.8-live-extended-thinking reached 52.4% and the speech-to-text, LLM, text-to-speech cascade reference 82.9%, against 41.5% for gemini-3.8-live (median response 2.07 s, 2.17 s and 1.91 s). That argues for the cascade (Gradium plus Hydrogen) as the default voice path and, if the Live API is shown, for trying the extended-thinking model. Sources: https://aistudio.google.com/docs/live-api/best-practices.md , https://www.cekura.ai/blogs/gemini-live-api",
+  "Capture path matters for video. In-page MediaRecorder and a native-camera upload (an input element with capture) produce different files: the native iPhone camera can deliver .mov with a spatial-audio stream that has been reported to fail with a bare HTTP 400 (Vertex AI, forum thread from 2025, unanswered by Google), while conversion to MP4 fixed it. Keep a backend ffmpeg transcode to H.264/AAC MP4 ready and prefer in-page recording. Source: https://discuss.ai.google.dev/t/vertex-fails-to-analyze-mov-files-video-quicktime-containing-apac-spatial-audio/93623"
+ ],
+ "overall": "The note is reliable on facts: I checked every load-bearing claim against the live official docs (aistudio.google.com/docs, the Live API reference, the official example repository, PyPI) and found no invented model, endpoint, price or limit; the only correction concerns the segmentation-mask format, and \"cheapest model\" is slightly imprecise. What remains unproven is behaviour, not documentation: photo-comparison quality across angles and lighting, phone codecs, German narration, live pointing, and Live session stability with video, where forum reports contradict the docs' promise that compression makes sessions unlimited. The effort and cost estimates are the researcher's own and cannot be verified. The note also leaves out operational items that can cost hours or matter to the company: 55-day default storage of requests, the SDK's new major version (Python 3.11 or later), what happens when the prepaid balance hits zero, and an independent benchmark showing the Decisions API is weak on urgency scales. Build on Hydrogen, the Decisions API and freeze-frame boxes as recommended, and treat the Live API as an optional showpiece that first has to pass a three-minute audio plus video test on site."
+}
