@@ -41,6 +41,9 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS pilot_repair_legacy_sha ON pilot_repair_legacy_digests(sha);
     CREATE TABLE IF NOT EXISTS pilot_guest_media_prepared (mediaId TEXT PRIMARY KEY) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS pilot_guest_upload_selections (
+      command TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, mediaId TEXT NOT NULL
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS pilot_media_retired (
       mediaId TEXT PRIMARY KEY, unlinked INTEGER NOT NULL DEFAULT 0
     ) WITHOUT ROWID;
@@ -127,6 +130,8 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
     'SELECT mediaId FROM pilot_repair_uploads WHERE reviewed=0 AND expires<=? LIMIT 32',
   )
   const forget = db.prepare('DELETE FROM pilot_repair_uploads WHERE mediaId=? AND reviewed=0 AND expires<=?')
+  const guestSelection = db.prepare('SELECT fingerprint,mediaId FROM pilot_guest_upload_selections WHERE command=?')
+  const insertSelection = db.prepare('INSERT INTO pilot_guest_upload_selections(command,fingerprint,mediaId) VALUES(?,?,?)')
   const rememberGuestPreparation = db.prepare('INSERT OR IGNORE INTO pilot_guest_media_prepared(mediaId) VALUES(?)')
   const prepared = db.prepare(`SELECT 1 FROM pilot_guest_media_prepared WHERE mediaId=?
     UNION ALL SELECT 1 FROM pilot_repair_uploads WHERE mediaId=? AND canonicalSha IS NOT NULL LIMIT 1`)
@@ -156,6 +161,12 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
   }
   return {
     rememberLegacyDigest(id: MediaId, sha: string) { rememberLegacy.run(sha, id) },
+    guestSelection(command: string) {
+      return guestSelection.get(command) as {fingerprint: string; mediaId: MediaId} | undefined
+    },
+    rememberGuestSelection(command: string, fingerprint: string, mediaId: MediaId) {
+      insertSelection.run(command, fingerprint, mediaId)
+    },
     markGuestPrepared(id: MediaId) { rememberGuestPreparation.run(id) },
     isPrepared(id: MediaId) { return Boolean(prepared.get(id, id)) },
     retentionScopes() { return scopes.all() as unknown as { caseId: CaseId; groupKey: string; mediaId: MediaId }[] },

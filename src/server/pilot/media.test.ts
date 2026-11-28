@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +11,7 @@ import { createFsMediaStore } from '../store/fs-media-store'
 import { createUploadValidator } from '../security/upload-validator'
 import { createPilotMediaRoutes } from './media'
 import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
+import type { ReadRouterPhoto } from './router-photo'
 import { openPilotStore } from './store'
 
 const origin = 'https://pilot.example'
@@ -22,13 +24,21 @@ const photos: Record<string, string> = {
 const cleanups: (() => void)[] = []
 afterEach(() => { while (cleanups.length) cleanups.pop()!(); vi.restoreAllMocks() })
 
-async function fixture() {
-  const dir = mkdtempSync(join(tmpdir(),'pilot-media-test-'))
-  const store = openPilotStore(':memory:')
-  cleanups.push(() => { store.close(); rmSync(dir, {recursive:true,force:true}) })
+function openMediaService(dir: string, database: string, readRouterPhoto?: ReadRouterPhoto) {
+  const store = openPilotStore(database)
+  cleanups.push(() => store.close())
   const media = createFsMediaStore({ dir: join(dir,'media'), ids: store.ids, clock: store.clock })
   const rateLimiter = { take: vi.fn(() => ({ ok:true })) }
-  const router = createPilotMediaRoutes({ origin, store, media, rateLimiter, validator:createUploadValidator({ maxUploadBytes: 16 * 1024 * 1024 }) })
+  const router = createPilotMediaRoutes({ origin, store, media, rateLimiter, readRouterPhoto, validator:createUploadValidator({ maxUploadBytes: 16 * 1024 * 1024 }) })
+  return { store, media, rateLimiter, router }
+}
+
+async function fixture(persistent = false, readRouterPhoto?: ReadRouterPhoto) {
+  const dir = mkdtempSync(join(tmpdir(),'pilot-media-test-'))
+  cleanups.push(() => rmSync(dir, {recursive:true,force:true}))
+  const database = persistent ? join(dir, 'pilot.sqlite') : ':memory:'
+  const service = openMediaService(dir, database, readRouterPhoto)
+  const {store, router} = service
   const stay = { reservationId:asId<ReservationId>('res'), unitId:asId<UnitId>('unit'), buildingId:asId<BuildingId>('building'), language:'en' }
   const caseId = await store.openCase(stay)
   const second = await store.openCase({ ...stay, reservationId:asId('other') })
@@ -40,7 +50,7 @@ async function fixture() {
     return router.request(url,{method:'POST',headers:{origin,'content-type':mime,...opts},body:Uint8Array.from(bytes)})
   }
   const cookie = { cookie:'arbio_staff='+staff }
-  return { dir, router, store, media, rateLimiter, guest, caseId, second, uploadUrl, readUrl, cookie, upload }
+  return { ...service, dir, database, guest, caseId, second, uploadUrl, readUrl, cookie, upload }
 }
 
 test('genuine PNG, JPEG and WebP create case-scoped evidence and staff can read and range-request the sanitized bytes', async () => {
@@ -71,6 +81,114 @@ test('genuine PNG, JPEG and WebP create case-scoped evidence and staff can read 
   expect(files.filter(name => name !== '.attachment-writer.sqlite')).toHaveLength(6)
   expect(f.store.engine.world().cases[f.caseId].media).toHaveLength(3)
   expect(f.store.engine.eventsOfCase(f.second).some(e=>e.payload.type==='guest.media_received')).toBe(false)
+})
+
+test('parallel and restarted retries of one guest selection return one receipt and one attachment', async () => {
+  const f = await fixture(true)
+  const photo = Buffer.from(photos['image/png'], 'base64')
+  const headers = { 'Idempotency-Key': randomUUID() }
+  const concurrent = await Promise.all([f.upload(photo, 'image/png', headers), f.upload(photo, 'image/png', headers)])
+  expect(concurrent.every(response => response.ok)).toBe(true)
+  const [first, second] = await Promise.all(concurrent.map(async response => evidenceReceipt.parse(await response.json())))
+  expect(second).toEqual(first)
+
+  f.store.close()
+  const restarted = openMediaService(f.dir, f.database)
+  const retried = await restarted.router.request(f.uploadUrl(), {
+    method: 'POST', headers: { origin, 'content-type': 'image/png', ...headers }, body: Uint8Array.from(photo),
+  })
+  expect(retried.ok).toBe(true)
+  expect(evidenceReceipt.parse(await retried.json())).toEqual(first)
+  const otherPhoto = await restarted.router.request(f.uploadUrl(), {
+    method: 'POST', headers: { origin, 'content-type': 'image/jpeg', ...headers },
+    body: Uint8Array.from(Buffer.from(photos['image/jpeg'], 'base64')),
+  })
+  expect(otherPhoto.status).toBe(409)
+  const receipts = restarted.store.engine.eventsOfCase(f.caseId).filter(event => event.payload.type === 'guest.media_received')
+  expect(receipts.map(event => event.payload)).toEqual([expect.objectContaining({ mediaId: first.mediaId })])
+  expect(readdirSync(join(f.dir, 'media')).filter(name => name.endsWith('.bin'))).toEqual([first.mediaId + '.bin'])
+})
+
+test('concurrent retries resume one failed router analysis on the original guest photo after restarting', async () => {
+  let finishAnalysis!: (text: string) => void
+  const result = new Promise<string>(resolve => { finishAnalysis = resolve })
+  const reader = vi.fn<ReadRouterPhoto>().mockRejectedValueOnce(new Error('Reader unavailable')).mockReturnValue(result)
+  const f = await fixture(true, reader)
+  await f.store.transact(() => [{
+    actor: { kind: 'agent', component: 'decision' },
+    payload: { type: 'case.classified', caseId: f.caseId, playbookId: 'wifi', category: 'wifi',
+      confidence: 1, model: { provider: 'local', model: 'fixture' } },
+  }])
+  const photo = Buffer.from(photos['image/png'], 'base64')
+  const headers = { 'Idempotency-Key': randomUUID(), 'x-arbio-read-router': '1' }
+  expect((await f.upload(photo, 'image/png', headers)).status).toBe(503)
+  const attachments = f.store.engine.world().cases[f.caseId].media
+  expect(attachments).toHaveLength(1)
+  const {mediaId} = attachments[0]
+  expect(reader).toHaveBeenCalledTimes(1)
+  f.store.close()
+
+  const restarted = openMediaService(f.dir, f.database, reader)
+  const lookup = vi.spyOn(restarted.store.repairs, 'guestSelection')
+  const retry = () => restarted.router.request(f.uploadUrl(), {
+    method: 'POST', headers: { origin, 'content-type': 'image/png', ...headers }, body: Uint8Array.from(photo),
+  })
+  let responsesReceived = 0
+  const retries = Promise.all([retry(), retry()].map(async response => {
+    const completed = await response
+    responsesReceived++
+    return completed
+  }))
+  const reply = 'The router internet light appears red.'
+  try {
+    await vi.waitFor(() => {
+      expect(lookup).toHaveBeenCalledTimes(2)
+      expect(reader).toHaveBeenCalledTimes(2)
+    })
+    expect(responsesReceived).toBe(0)
+    expect(reader.mock.calls.map(([input]) => input.mediaId)).toEqual([mediaId, mediaId])
+  } finally { finishAnalysis(reply) }
+  for (const response of await retries) {
+    expect(response.status).toBe(201)
+    expect(evidenceReceipt.parse(await response.json())).toEqual({ mediaId, kind: 'photo', mime: 'image/png' })
+  }
+  expect((await retry()).status).toBe(201)
+  expect(reader).toHaveBeenCalledTimes(2)
+  const history = restarted.store.engine.eventsOfCase(f.caseId).map(event => event.payload)
+  expect(history.filter(event => event.type === 'guest.media_received')).toHaveLength(1)
+  expect(history.filter(event => event.type === 'facts.asserted' &&
+    event.assertions.some(fact => fact.key === 'pilot.router_photo.' + mediaId && fact.value === true))).toHaveLength(1)
+  expect(history.filter(event => event.type === 'agent.message_sent' && event.text === reply)).toHaveLength(1)
+})
+
+test('one guest selection rejects changed bytes or MIME while a new selection can reuse the same photo', async () => {
+  const f = await fixture()
+  const photo = Buffer.from(photos['image/png'], 'base64')
+  const headers = { 'Idempotency-Key': randomUUID() }
+  const accepted = await f.upload(photo, 'image/png', headers)
+  expect(accepted.ok).toBe(true)
+  const first = evidenceReceipt.parse(await accepted.json())
+
+  // The two PNGs display the same pixels. Their original bytes still represent different requests.
+  const note = pngChunk('tEXt', Buffer.from('Description\0Guest selected a second version'))
+  const changedPhoto = Buffer.concat([photo.subarray(0, 33), note, photo.subarray(33)])
+  expect((await f.upload(changedPhoto, 'image/png', headers)).status).toBe(409)
+  expect((await f.upload(photo, 'image/jpeg', headers)).status).toBe(409)
+  expect((await f.upload(photo, 'image/png', { ...headers, 'x-arbio-read-router': '1' })).status).toBe(409)
+  expect((await f.upload(photo, 'image/png', { 'Idempotency-Key': 'invalid' })).status).toBe(400)
+  const retry = await f.upload(photo, 'image/png', headers)
+  expect(retry.ok).toBe(true)
+  expect(evidenceReceipt.parse(await retry.json())).toEqual(first)
+
+  const selectedAgain = await f.upload(photo, 'image/png', { 'Idempotency-Key': randomUUID() })
+  expect(selectedAgain.ok).toBe(true)
+  const second = evidenceReceipt.parse(await selectedAgain.json())
+  expect(second.mediaId).not.toBe(first.mediaId)
+  const receipts = f.store.engine.eventsOfCase(f.caseId).filter(event => event.payload.type === 'guest.media_received')
+  expect(receipts.map(event => event.payload)).toEqual([first, second].map(({mediaId}) => expect.objectContaining({mediaId})))
+  expect(readdirSync(join(f.dir, 'media')).filter(name => name.endsWith('.bin')).sort()).toEqual(
+    [first.mediaId + '.bin', second.mediaId + '.bin'].sort(),
+  )
 })
 
 test('guest playback uses only the matching reservation link and existing case receipt', async () => {

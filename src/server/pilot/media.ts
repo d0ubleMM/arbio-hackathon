@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { crc32 } from 'node:zlib'
 import { createFfmpegRunner, mp4IndexAtEnd } from '../../adapters/gradium/ffmpeg'
 import { Hono, type Context } from 'hono'
+import { z } from 'zod'
 import { pilotStaffToken } from './staff-cookie'
 import { asId, isoTime, type CaseId, type MediaId } from '../../core/contracts/ids'
 import type { MediaStore, StoredMedia } from '../../core/contracts/ports'
@@ -219,6 +220,7 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
   const readPath = '/api/pilot/cases/:caseId/media/:id'
   const guestReadPath = `${writePath}/:id` as const
   let active = 0
+  const routerAnalyses = new Map<MediaId, Promise<void>>()
   for (const path of [writePath, readPath, guestReadPath]) router.use(path, async (ctx, next) => {
     ctx.header('Cache-Control','private, no-store')
     ctx.header('X-Content-Type-Options','nosniff')
@@ -235,17 +237,78 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
     if (!access) return ctx.body(null,401)
     const caseId = asId<CaseId>(ctx.req.param('caseId'))
     const initial = deps.store.engine.world().cases[caseId]
-    if (!deps.store.guestCanAccessCase(initial,access.reservationId)) return ctx.body(null,404)
-    if (initial.status === 'resolved') return ctx.body(null,409)
+    if (!deps.store.guestCanAccessCase(initial, access.reservationId)) return ctx.body(null,404)
+    if (initial.status === 'resolved' || mainCaseFor(initial)) return ctx.body(null,409)
     if (!deps.rateLimiter.take('pilot-upload:' + access.reservationId).ok || active >= 4) return ctx.body(null,429)
     const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
     if (!photos.has(mime) && !clips.has(mime)) return ctx.body(null,415)
     const kind = photos.has(mime) ? 'photo' : 'video'
+    const selection = ctx.req.header('idempotency-key')
+    if (selection !== undefined && !z.uuidv4().safeParse(selection).success) return ctx.body(null,400)
+    const command = selection && JSON.stringify(['guest-media-selection', caseId, selection.toLowerCase()])
+    const analyzeRouter = ctx.req.header('x-arbio-read-router') === '1'
+    const requireCurrentGuest = (world = deps.store.engine.world()) => {
+      const current = world.cases[caseId]
+      if (deps.store.tokens.verifyGuestToken(ctx.req.param('token'))?.reservationId !== access.reservationId ||
+        !deps.store.guestCanAccessCase(current, access.reservationId) || mainCaseFor(current) || current.status === 'resolved' ||
+        current.resolution.reopenCount !== initial.resolution.reopenCount) throw new InvalidMedia(409)
+      return current
+    }
+    const finishUpload = async (mediaId: MediaId, prepared?: Uint8Array) => {
+      requireCurrentGuest()
+      if (deps.store.repairs.isRetired(mediaId)) throw new InvalidMedia(409)
+      const reader = deps.readRouterPhoto
+      if (analyzeRouter && reader && kind === 'photo' && initial.playbookId === 'wifi') {
+        const key = 'pilot.router_photo.' + mediaId
+        const needsAnalysis = () => {
+          const current = requireCurrentGuest()
+          const history = deps.store.engine.eventsOfCase(caseId)
+          return current.playbookId === 'wifi' && current.owner.kind === 'agent' && current.status !== 'handed_over' &&
+            !current.facts[key] && !deps.store.repairs.isRetired(mediaId) &&
+            callLifecycle(history).phase === 'assistant' && latestReview(history)?.status !== 'review'
+        }
+        if (needsAnalysis()) {
+          let analysis = routerAnalyses.get(mediaId)
+          if (!analysis) {
+            analysis = (async () => {
+              const bytes = prepared ?? await deps.media.read(mediaId)
+              if (!bytes) throw new InvalidMedia(409)
+              if (!prepared) {
+                const receipt = deps.store.engine.eventsOfCase(caseId).find(({payload}) =>
+                  payload.type === 'guest.media_received' && payload.mediaId === mediaId)?.payload
+                if (receipt?.type !== 'guest.media_received' || receipt.sha256 !== createHash('sha256').update(bytes).digest('hex'))
+                  throw new InvalidMedia(409)
+              }
+              if (!needsAnalysis()) return
+              const text = await reader({mediaId, bytes, mime}, initial.language, { retryOnUnavailable: !!command })
+              await deps.store.transact(() => needsAnalysis() ? [
+                {actor:{kind:'system',component:'wifi-diagnostics'},payload:{type:'facts.asserted',caseId,source:'lookup',
+                  assertions:[{key,value:true,at:isoTime(deps.store.clock.now()),provenance:'system'}]}},
+                {actor:{kind:'agent',component:'perception'},payload:{type:'agent.message_sent',caseId,messageId:deps.store.ids.next('message'),kind:'info',text}},
+              ] : [])
+            })().finally(() => { routerAnalyses.delete(mediaId) })
+            routerAnalyses.set(mediaId, analysis)
+          }
+          await analysis
+        }
+      }
+      requireCurrentGuest()
+      if (deps.store.repairs.isRetired(mediaId)) throw new InvalidMedia(409)
+      return ctx.json({mediaId, kind, mime},201)
+    }
     const signal = AbortSignal.any([ctx.req.raw.signal, AbortSignal.timeout(45_000)])
     let staged: MediaId | undefined
     active++
     try {
       const bytes = await readBody(ctx.req.raw, kind === 'photo' ? photoLimit : clipLimit, signal)
+      const fingerprint = command && createHash('sha256')
+        .update(JSON.stringify([command, mime, analyzeRouter, initial.resolution.reopenCount])).update(bytes).digest('hex')
+      const prior = command ? deps.store.repairs.guestSelection(command) : undefined
+      if (prior) {
+        requireCurrentGuest()
+        if (prior.fingerprint !== fingerprint) throw new InvalidMedia(409)
+        return await finishUpload(prior.mediaId)
+      }
       const checked = deps.validator.validate({ bytes, declaredMime: mime, kind })
       if (!checked.ok || checked.mime !== mime) throw new InvalidMedia(!checked.ok && checked.reason === 'too_large' ? 413 : 415)
       if (kind === 'photo' && !validPhoto(bytes, mime)) throw new InvalidMedia(415)
@@ -256,14 +319,13 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
       staged = meta.id
       const records = await deps.store.transact(world => {
         if (signal.aborted) throw new InvalidMedia(408)
-        if (!deps.store.tokens.verifyGuestToken(ctx.req.param('token'))) throw new InvalidMedia(409)
-        const c = world.cases[caseId]
-        if (!deps.store.guestCanAccessCase(c,access.reservationId) || c.status === 'resolved' || c.resolution.reopenCount !== initial.resolution.reopenCount) throw new InvalidMedia(409)
+        const c = requireCurrentGuest(world)
         if (c.media.length >= 64) throw new InvalidMedia(429)
         deps.store.repairs.markGuestPrepared(meta.id)
+        if (command && fingerprint) deps.store.repairs.rememberGuestSelection(command, fingerprint, meta.id)
         const events: NewEvent[] = [{ actor: { kind: 'guest', reservationId: access.reservationId }, payload: { type: 'guest.media_received',
           caseId, mediaId: meta.id, kind, origin: 'guest', mime, bytes: meta.bytes, sha256: meta.sha256, capturedLive: false, durationSeconds } }]
-        if (kind === 'video' && !mainCaseFor(c) && pendingHeatingVideo(c)) {
+        if (kind === 'video' && pendingHeatingVideo(c)) {
           const history = deps.store.engine.eventsOfCase(caseId)
           if (callLifecycle(history).phase === 'assistant' && latestReview(history)?.status !== 'review') {
             const {reply, plan} = heatingPlan(c, true)
@@ -273,31 +335,15 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
           }
         }
         return events
-      }, 'pilot-media/' + caseId + '/' + meta.sha256 + (initial.resolution.reopenCount ? '/' + initial.resolution.reopenCount : ''))
+      }, command ?? ('pilot-media/' + caseId + '/' + meta.sha256 + (initial.resolution.reopenCount ? '/' + initial.resolution.reopenCount : '')))
       const receipt = records[0]?.payload
-      if (receipt?.type !== 'guest.media_received' || receipt.caseId !== caseId || receipt.sha256 !== meta.sha256) throw new InvalidMedia(409)
-      if (receipt.mediaId === staged) staged = undefined
-      // A retry receipt may have bypassed the command builder while this request prepared its attachment.
-      if (!deps.store.tokens.verifyGuestToken(ctx.req.param('token')) || deps.store.repairs.isRetired(receipt.mediaId)) throw new InvalidMedia(409)
-      if (ctx.req.header('x-arbio-read-router') === '1' && deps.readRouterPhoto && kind === 'photo' && initial.playbookId === 'wifi') {
-        const canRead = () => {
-          const current = deps.store.engine.world().cases[caseId]
-          return deps.store.guestCanAccessCase(current,access.reservationId) && current.playbookId === 'wifi' && current.status !== 'resolved' &&
-            current.owner.kind === 'agent' && current.status !== 'handed_over' && current.resolution.reopenCount === initial.resolution.reopenCount &&
-            callLifecycle(deps.store.engine.eventsOfCase(caseId)).phase === 'assistant' && !deps.store.repairs.isRetired(receipt.mediaId) &&
-            !!deps.store.tokens.verifyGuestToken(ctx.req.param('token'))
-        }
-        const key = 'pilot.router_photo.' + receipt.mediaId
-        if (canRead() && !deps.store.engine.world().cases[caseId].facts[key]) {
-          const text = await deps.readRouterPhoto({mediaId:receipt.mediaId,bytes:clean,mime}, initial.language)
-          await deps.store.transact(() => canRead() ? [
-            {actor:{kind:'system',component:'wifi-diagnostics'},payload:{type:'facts.asserted',caseId,source:'lookup',
-              assertions:[{key,value:true,at:isoTime(deps.store.clock.now()),provenance:'system'}]}},
-            {actor:{kind:'agent',component:'perception'},payload:{type:'agent.message_sent',caseId,messageId:deps.store.ids.next('message'),kind:'info',text}},
-          ] : [], key)
-        }
-      }
-      return ctx.json({ mediaId: receipt.mediaId, kind: receipt.kind, mime: receipt.mime },201)
+      if (receipt?.type !== 'guest.media_received' || receipt.caseId !== caseId) throw new InvalidMedia(409)
+      if (command ? deps.store.repairs.guestSelection(command)?.fingerprint !== fingerprint : receipt.sha256 !== meta.sha256)
+        throw new InvalidMedia(409)
+      const created = receipt.mediaId === staged
+      if (!created) await discardStagedMedia(deps.store, deps.media, caseId, staged)
+      staged = undefined
+      return await finishUpload(receipt.mediaId, created ? clean : undefined)
     } catch (error) { return ctx.body(null,error instanceof InvalidMedia || error instanceof MediaPreparationError ? error.status : 503) }
     finally { try { if (staged) await discardStagedMedia(deps.store, deps.media, caseId, staged) } finally { active-- } }
   })

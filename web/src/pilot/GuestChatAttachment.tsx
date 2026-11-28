@@ -15,13 +15,21 @@ interface CaptureProps {
 export function GuestChatAttachment({ api, t, onClose, onSent, openCamera, routerPhoto }: CaptureProps) {
   const action = useAction()
   const sending = useRef<AbortController | undefined>(undefined)
+  const pendingUpload = useRef<{ api: string; blob: Blob; key: string; readRouter: boolean } | undefined>(undefined)
   useEffect(() => () => sending.current?.abort(), [api])
   async function send(blob: Blob) {
+    if (pendingUpload.current?.api !== api || pendingUpload.current.blob !== blob) {
+      pendingUpload.current = { api, blob, key: crypto.randomUUID(), readRouter: !!routerPhoto && blob.type.startsWith('image/') }
+    }
     const controller = new AbortController()
     sending.current = controller
     const receipt = await request<{ mediaId: string; kind: string }>(api + '/pilot/media', {
       method: 'POST', signal: controller.signal, body: blob,
-      headers: { 'content-type': blob.type, ...(routerPhoto && blob.type.startsWith('image/') ? { 'x-arbio-read-router': '1' } : {}) },
+      headers: {
+        'content-type': blob.type,
+        'idempotency-key': pendingUpload.current.key,
+        ...(pendingUpload.current.readRouter ? { 'x-arbio-read-router': '1' } : {}),
+      },
     })
     if (!receipt?.mediaId || receipt.kind !== (blob.type.startsWith('image/') ? 'photo' : 'video')) throw new Error('Missing attachment receipt')
     if (!controller.signal.aborted) {
@@ -39,7 +47,7 @@ export function GuestChatAttachment({ api, t, onClose, onSent, openCamera, route
         <strong>{openCamera ? t('Video mit Ton', 'Video with sound') : t('Foto oder Video', 'Photo or video')}</strong>
         <button type="button" className="pl-attachment-close" aria-label={t('Anhang schließen', 'Close attachment')} onClick={onClose} disabled={action.busy}>×</button>
       </div>
-      <NarratedVideoCapture guest routerPhoto={routerPhoto} openCamera={openCamera} t={t} busy={action.busy} upload={blob => void action.run(() => send(blob))} />
+      <NarratedVideoCapture guest routerPhoto={routerPhoto} openCamera={openCamera} t={t} busy={action.busy} selectionChanged={() => { pendingUpload.current = undefined }} upload={blob => void action.run(() => send(blob))} />
       {typeof error === 'string' && <p className="pl-notice error" role="alert">{error}</p>}
     </div>
   )
