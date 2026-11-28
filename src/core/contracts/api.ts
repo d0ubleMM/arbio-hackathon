@@ -273,7 +273,7 @@ export interface Engine {
   /** Transcribes (if audio) and restates a staff answer. Stores nothing. */
   interpretStaffAnswer(input: { questionId: QuestionId; text?: string; audio?: { bytes: Uint8Array; mime: string } }): Promise<StaffAnswerDraft>
   /** Maps incoming contractor messages to contractors and tickets, downloads media, transcribes voice notes. */
-  handleContractorMessages(messages: InboundChannelMessage[]): Promise<void>
+  handleContractorMessages(messages: InboundChannelMessage[], when?: (world: WorldState) => boolean): Promise<void>
   /** Starts a live session for a case if the feature is on. */
   startLiveSession(input: { caseId: CaseId }): Promise<{ ok: true; sessionId: string; sessionToken: string } | { ok: false; reason: string }>
 }

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
+import type { ApiResult } from './client'
+import { isAccessError } from './scope'
+
 export type StreamStatus = 'idle' | 'connecting' | 'live' | 'reconnecting'
 
 export interface EventStreamOptions<T> {
@@ -8,6 +11,7 @@ export interface EventStreamOptions<T> {
   /** SSE event name that carries the view ("view" for guest cases, "inbox" for the staff inbox). */
   event: string
   onView: (view: T) => void
+  readView: (signal: AbortSignal) => Promise<ApiResult<T>>
   /** Called when the server answers with an error the client cannot fix by reconnecting (e.g. logged out). */
   onFatal?: () => void
 }
@@ -23,15 +27,15 @@ export function reconnectDelay(attempt: number, random: () => number = Math.rand
  * when the connection drops, and immediately when the page becomes visible again (phones suspend streams
  * in the background).
  */
-export function useEventStream<T>({ url, event, onView, onFatal }: EventStreamOptions<T>): StreamStatus {
+export function useEventStream<T>({ url, event, onView, readView, onFatal }: EventStreamOptions<T>): StreamStatus {
   const [status, setStatus] = useState<StreamStatus>('idle')
   // The handlers of the latest render, with the URL they were rendered for: once the page moved to another
   // URL (another guest or case), a frame still arriving on the old connection must not reach the new handlers.
-  const handlers = useRef({ url, onView, onFatal })
-  handlers.current = { url, onView, onFatal }
+  const handlers = useRef({ url, onView, readView, onFatal })
+  handlers.current = { url, onView, readView, onFatal }
 
   useEffect(() => {
-    if (!url || typeof EventSource === 'undefined') {
+    if (!url) {
       setStatus('idle')
       return
     }
@@ -40,21 +44,47 @@ export function useEventStream<T>({ url, event, onView, onFatal }: EventStreamOp
     let attempt = 0
     let stopped = false
 
+    let lastFrame = 0
+    let reading: AbortController | undefined
+    const refreshIfSilent = async () => {
+      if (stopped || reading || document.visibilityState === 'hidden' || handlers.current.url !== url) return
+      // Only a delivered view establishes freshness. A proxy can pass heartbeats while delaying case changes.
+      if (lastFrame && Date.now() - lastFrame < 4_000) return
+      const controller = new AbortController()
+      reading = controller
+      const deadline = setTimeout(() => controller.abort(), 8_000)
+      try {
+        const result = await handlers.current.readView(controller.signal)
+        if (controller.signal.aborted || stopped || handlers.current.url !== url) return
+        if (result.ok) {
+          handlers.current.onView(result.data)
+        } else if (isAccessError(result.error)) handlers.current.onFatal?.()
+      } catch {
+        // Navigating away or timing out cancels fetch. The next visible refresh retries network failures.
+        if (!controller.signal.aborted && !stopped && handlers.current.url === url) setStatus('reconnecting')
+      } finally {
+        clearTimeout(deadline)
+        reading = undefined
+      }
+    }
+
     const connect = () => {
-      if (stopped) return
+      if (stopped || typeof EventSource === 'undefined') return
       clearTimeout(timer)
       source?.close()
       setStatus(attempt === 0 ? 'connecting' : 'reconnecting')
       const current = new EventSource(url, { withCredentials: true })
       source = current
       current.addEventListener('open', () => {
+        if (stopped || source !== current) return
         attempt = 0
-        setStatus('live')
       })
       current.addEventListener(event, (message) => {
         if (stopped || source !== current || handlers.current.url !== url) return
         try {
           handlers.current.onView(JSON.parse((message as MessageEvent<string>).data) as T)
+          lastFrame = Date.now()
+          setStatus('live')
         } catch {
           // A malformed frame is ignored; the next one replaces it.
         }
@@ -62,6 +92,7 @@ export function useEventStream<T>({ url, event, onView, onFatal }: EventStreamOp
       current.addEventListener('error', () => {
         if (stopped || source !== current) return
         current.close()
+        lastFrame = 0
         setStatus('reconnecting')
         // After many failures in a row the session is probably gone; let the page re-check once.
         if (attempt >= 6 && handlers.current.url === url) handlers.current.onFatal?.()
@@ -71,6 +102,7 @@ export function useEventStream<T>({ url, event, onView, onFatal }: EventStreamOp
 
     const onVisible = () => {
       if (document.visibilityState !== 'visible' || stopped) return
+      void refreshIfSilent()
       if (!source || source.readyState === EventSource.CLOSED) {
         attempt = 0
         connect()
@@ -78,10 +110,13 @@ export function useEventStream<T>({ url, event, onView, onFatal }: EventStreamOp
     }
 
     connect()
+    const poll = setInterval(() => void refreshIfSilent(), 5_000)
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('online', onVisible)
     return () => {
       stopped = true
+      clearInterval(poll)
+      reading?.abort()
       clearTimeout(timer)
       source?.close()
       document.removeEventListener('visibilitychange', onVisible)

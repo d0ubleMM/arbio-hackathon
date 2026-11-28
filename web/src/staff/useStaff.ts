@@ -96,6 +96,7 @@ export function useInbox(demo: string | null, enabled: boolean, kind: 'staffInbo
   const stream: StreamStatus = useEventStream<StaffInboxView>({
     url: fixture || !enabled ? null : urls.staffInboxStream(),
     event: 'inbox',
+    readView: signal => api.staffInbox(signal),
     onView: (next) => setState((current) => applyView(current, scope, scopeRef.current, next, newerView)),
     // A stream that keeps failing reloads; a 401 or 403 on that load signs out.
     onFatal: () => setAttempt((n) => n + 1),

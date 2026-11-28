@@ -17,6 +17,7 @@ import type {
   ViewDeps,
   WorldState,
 } from '@core/contracts'
+import { asId, type MessageId } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import { caseReleases } from './guest-releases'
 import { pendingAsk } from './guest-asks'
@@ -37,15 +38,31 @@ function guestMedia(c: CaseState): Set<MediaId> {
 }
 
 function messages(c: CaseState): GuestMessage[] {
-  const readable = guestMedia(c)
-  return c.transcript.map((entry) => ({
-    id: entry.id,
-    from: entry.from === 'guest' ? 'guest' : entry.from === 'agent' ? 'assistant' : 'team',
-    text: entry.text,
-    at: entry.at,
-    mediaIds: entry.mediaIds.filter((id) => readable.has(id)),
-    ...(entry.historical === true ? { historical: true } : {}),
-  }))
+  const visible = c.media.filter(item => GUEST_MEDIA_ORIGINS.includes(item.origin))
+  const kinds = new Map(visible.map(item => [item.mediaId, item.kind]))
+  const shown = new Set<MediaId>()
+  const transcript = c.transcript.map((entry): GuestMessage => {
+    const mediaIds = entry.mediaIds.filter(id => kinds.has(id))
+    for (const id of mediaIds) shown.add(id)
+    return {
+      id: entry.id,
+      from: entry.from === 'guest' ? 'guest' : entry.from === 'agent' ? 'assistant' : 'team',
+      text: entry.text,
+      at: entry.at,
+      mediaIds,
+      ...(mediaIds.length && { mediaKinds: Object.fromEntries(mediaIds.map(id => [id, kinds.get(id)])) }),
+      ...(entry.historical === true ? { historical: true } : {}),
+    }
+  })
+  // An upload can have no caption or spoken narration. Keep its receipt visible after reload.
+  for (const item of visible) {
+    if (item.origin !== 'guest' || shown.has(item.mediaId)) continue
+    transcript.push({
+      id: asId<MessageId>('upload-' + item.mediaId), from: 'guest', text: '', at: item.at,
+      mediaIds: [item.mediaId], mediaKinds: { [item.mediaId]: item.kind },
+    })
+  }
+  return transcript.sort((a, b) => a.at.localeCompare(b.at))
 }
 
 function findings(c: CaseState, mediaIds: readonly MediaId[]): GuestFinding[] {

@@ -104,6 +104,9 @@ describe('guest home and media', () => {
     const world = story.world()
     const read = (n: number) => visibilityApi.guestMayReadMedia(world, S01.reservationId, asId<MediaId>(`media_${n}`))
     expect([read(1), read(2), read(3), read(4)]).toEqual([true, false, true, false])
+    const uploads = visibilityApi.guestCase(world, caseId, viewDeps()).messages.filter(message => message.mediaIds.length)
+    expect(uploads).toHaveLength(1)
+    expect(uploads[0]?.mediaKinds).toEqual({ media_1: 'photo' })
   })
 
   it('S01 plan card shows the findings of the analysed guest photo', () => {

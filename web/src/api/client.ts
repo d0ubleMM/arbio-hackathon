@@ -167,7 +167,7 @@ export const api = {
   guestHome: (token: string) => send<GuestHomeView, 'guestHome'>('guestHome', { token }),
   guestOpenCase: (token: string, body: GuestOpenCaseRequest) =>
     send<GuestCaseView, 'guestOpenCase'>('guestOpenCase', { token }, { json: body }),
-  guestCase: (token: string, caseId: string) => send<GuestCaseView, 'guestCase'>('guestCase', { token, caseId }),
+  guestCase: (token: string, caseId: string, signal?: AbortSignal) => send<GuestCaseView, 'guestCase'>('guestCase', { token, caseId }, signal ? {signal} : {}),
   guestMessage: (token: string, caseId: string, body: GuestMessageRequest) =>
     send<GuestCaseView, 'guestMessage'>('guestMessage', { token, caseId }, { json: body }),
   guestMedia: (token: string, caseId: string, file: Blob, meta: MediaUploadMeta) =>
@@ -192,7 +192,7 @@ export const api = {
   staffLogin: (body: StaffLoginRequest) => send<OkResponse, 'staffLogin'>('staffLogin', NO_PARAMS, { json: body }),
   staffLogout: () => send<OkResponse, 'staffLogout'>('staffLogout', NO_PARAMS, { json: {} }),
   staffMe: () => send<StaffMeResponse, 'staffMe'>('staffMe', NO_PARAMS),
-  staffInbox: () => send<StaffInboxView, 'staffInbox'>('staffInbox', NO_PARAMS),
+  staffInbox: (signal?: AbortSignal) => send<StaffInboxView, 'staffInbox'>('staffInbox', NO_PARAMS, signal ? {signal} : {}),
   staffCase: (caseId: string) => send<StaffCaseView, 'staffCase'>('staffCase', { caseId }),
   staffQuestionInterpret: (questionId: string, input: StaffInterpretRequest | Blob) =>
     send<StaffAnswerDraft, 'staffQuestionInterpret'>(

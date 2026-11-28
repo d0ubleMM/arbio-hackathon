@@ -1,3 +1,4 @@
+import { MessageAttachment } from '../app/MessageAttachment'
 import { useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
 import type { AgentAction, FactValue, StaffCaseView } from '@core/contracts'
@@ -357,6 +358,7 @@ function CaseConversation({ view, lang, busy, onMessage }: { view: StaffCaseView
   const { t } = useI18n()
   const now = useNow()
   const mediaUrl = useMediaUrl()
+  const kinds = new Map(view.media.map(item => [item.mediaId, item.kind]))
   const [text, setText] = useState('')
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -380,7 +382,7 @@ function CaseConversation({ view, lang, busy, onMessage }: { view: StaffCaseView
               <ul className="message__media">
                 {message.mediaIds.map((mediaId) => (
                   <li key={mediaId}>
-                    <img src={mediaUrl(mediaId)} alt="" loading="lazy" />
+                    <MessageAttachment src={mediaUrl(mediaId)} kind={kinds.get(mediaId)} />
                   </li>
                 ))}
               </ul>

@@ -169,6 +169,25 @@ function summary(c: CaseState): string[] {
   return [...c.guestSummary, ...handover]
 }
 
+function caseMedia(c: CaseState, events: EventEnvelope[]): StaffCaseView['media'] {
+  const media: StaffCaseView['media'] = c.media.map(m => ({
+    mediaId: m.mediaId, kind: m.kind, capturedLive: m.capturedLive, at: m.at,
+    ...(m.analysis && { verdict: m.analysis.verdict }),
+  }))
+  const seen = new Set(media.map(item => item.mediaId))
+  const reported = new Set(events.flatMap(({payload}) =>
+    payload.type === 'ticket.work_reported' ? payload.details.proofMediaIds ?? [] : []))
+  for (const {payload, at} of events) {
+    if (payload.type !== 'contractor.message_received' || !payload.channelMessageId.startsWith('crew:')) continue
+    for (const mediaId of payload.mediaIds) {
+      if (seen.has(mediaId) || !reported.has(mediaId)) continue
+      media.push({mediaId, kind:'video', capturedLive:false, at})
+      seen.add(mediaId)
+    }
+  }
+  return media
+}
+
 export function staffCase(world: WorldState, caseId: CaseId, events: EventEnvelope[], deps: ViewDeps): StaffCaseView {
   const c = requireCase(world, caseId)
   const own = [...events].filter((e) => touchesCase(e, c, world)).sort((a, b) => a.seq - b.seq)
@@ -189,13 +208,7 @@ export function staffCase(world: WorldState, caseId: CaseId, events: EventEnvelo
     facts: Object.values(c.facts).map((f) => factRow(f, c, deps.playbooks)),
     messages: messages(c, own, deps),
     notes: c.notes.map((n) => ({ ...n })),
-    media: c.media.map((m) => ({
-      mediaId: m.mediaId,
-      kind: m.kind,
-      capturedLive: m.capturedLive,
-      ...(m.analysis === undefined ? {} : { verdict: m.analysis.verdict }),
-      at: m.at,
-    })),
+    media: caseMedia(c, own),
     tickets: ticketsOf(world, c).map((t) => ticketRow(world, t, deps, own)),
     questions: questionsOf(world, c).map((q) => questionCard(world, q, deps.directory)),
     decisions: decisionRows(own, c.id),

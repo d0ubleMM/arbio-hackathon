@@ -205,7 +205,7 @@ export function createRepairRoutes(deps: {
       const scope=job && cs && cs.status!=='resolved' && scopeFor(cs,job,world)
       if (!scope || job.contractorId!==partner || scope.contractorId!==partner) continue
       if (ticket) return c.json({path:'/t/'+store.repairs.issue(scope,'crew').token})
-      jobs.push({id:job.id,title:String(deps.redactor.forReservation(cs.reservationId)(jobTitle(cs,job))),unit:deps.unitLabel(cs)})
+      jobs.push({id:job.id,title:String(deps.redactor.forReservation(cs.reservationId)(jobTitle(cs,job))),unit:scope.groupKey ? '' : deps.unitLabel(cs)})
     }
     return ticket ? c.body(null,404) : c.json({jobs})
   })
