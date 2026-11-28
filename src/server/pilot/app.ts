@@ -1,5 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { practiceRoutes } from '../practice/routes'
 import { getPath } from 'hono/utils/url'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
@@ -17,7 +17,7 @@ import {
   type TicketId,
 } from '../../core/contracts/ids'
 import type { GeminiConfig, GradiumConfig } from '../../core/contracts/config'
-import type { CaseState, TicketState } from '../../core/contracts/state'
+import type { CaseState, TicketState, WorldState } from '../../core/contracts/state'
 import { createDirectory } from '../directory'
 import { createRateLimiter, createRedactor, createSecretResolver, createUploadValidator } from '../security'
 import { createFsMediaStore } from '../store'
@@ -79,6 +79,9 @@ export interface PilotConfig {
   meetingImportToken?: string
   verifyProvider?: PilotVerifyProvider
   ice?: { urls: string[]; secret: string }
+}
+class GuestAccessError extends Error {
+  constructor(readonly status: 401 | 404) { super('Guest access unavailable') }
 }
 const hash = (s: string) => createHash('sha256').update(s).digest()
 const same = (a: string, b: string) => timingSafeEqual(hash(a), hash(b))
@@ -184,9 +187,8 @@ export function createPilotApp(config: PilotConfig) {
     if (t.derivedFrom.workRuleId === WIFI_CHECK && store.engine.world().cases[t.caseIds[0]]?.facts[externalTicketIntent(t.id)]?.value === true) return 'external'
     return bridge.source
   }
-  const guestView = (id: CaseId, unavailable = false) => {
-    const w = store.engine.world(),
-      c = w.cases[id],
+  const guestView = (id: CaseId, unavailable = false, w = store.engine.world()) => {
+    const c = w.cases[id],
       ledger = store.engine.eventsOfCase(id)
     const takingOver =
       c.owner.kind === 'staff' ||
@@ -217,7 +219,7 @@ export function createPilotApp(config: PilotConfig) {
       headline: shortHeadline(c),
       status: c.status,
     }
-    if (unavailable) return {...summary, ownershipUnavailable:true, speechAvailable:false, appointments:[],
+    if (unavailable || mainCaseFor(c)) return {...summary, ...(unavailable && {ownershipUnavailable:true}), attachments:[], speechAvailable:false, appointments:[],
       entryConsents:[], tasks:[], canConfirmResolution:false}
     return {
       ...summary,
@@ -254,6 +256,20 @@ export function createPilotApp(config: PilotConfig) {
     directory: { ...directory, conversationHistory },
   }
   type Vars = { Bindings: { incoming?: { socket: { remoteAddress?: string } } }; Variables: { staffId: StaffId; guestCase: CaseState; ownershipUnavailable?: boolean } }
+  function currentGuestCase(token: string, id: CaseId, expected?: ReservationId, world?: WorldState) {
+    const grant = store.tokens.verifyGuestToken(token)
+    if (!grant || (expected !== undefined && grant.reservationId !== expected)) throw new GuestAccessError(401)
+    const current = (world ?? store.engine.world()).cases[id]
+    if (!current || current.reservationId !== grant.reservationId) throw new GuestAccessError(404)
+    return current
+  }
+  function guestReply(c: Context<Vars>) {
+    const initial = c.get('guestCase')
+    const world = store.engine.world()
+    const current = currentGuestCase(c.req.param('token')!, initial.id, initial.reservationId, world)
+    if (mainCaseFor(current) && c.req.method !== 'GET') throw new MainOwnershipError(409)
+    return c.json(guestView(current.id, c.get('ownershipUnavailable'), world))
+  }
   const app = new Hono<Vars>({
     getPath(request) {
       // Both public namespaces reach the same token checks, upload limits and call coordinator.
@@ -264,6 +280,7 @@ export function createPilotApp(config: PilotConfig) {
     },
   })
   app.onError((err, c) => {
+    if (err instanceof GuestAccessError) return c.body(null,err.status)
     if (err instanceof MainOwnershipError) return c.json({ error: err.message }, err.status)
     if (err instanceof WorkloadOperationError) return c.json({error:'operation_rejected'},err.status)
     if (err instanceof EntryConsentError) return c.json({ error: err.code }, err.status)
@@ -665,26 +682,24 @@ export function createPilotApp(config: PilotConfig) {
     })
   })
   app.use('/api/g/:token/cases/:caseId/*', async (c, next) => {
-    const g = store.tokens.verifyGuestToken(c.req.param('token')!)
-    if (!g) return c.body(null, 401)
-    const cs = store.engine.world().cases[asId<CaseId>(c.req.param('caseId')!)]
-    if (!cs || cs.reservationId !== g.reservationId) return c.body(null, 404)
+    const token = c.req.param('token')!
+    const cs = currentGuestCase(token, asId<CaseId>(c.req.param('caseId')!))
     const storedStatus = c.req.method === 'GET' && c.req.path.endsWith('/pilot')
     if (storedStatus) c.set('ownershipUnavailable',await ownershipUnknown(cs.id))
     else await mainYield.refresh(cs.id,true)
-    const latest = store.engine.world().cases[cs.id]
+    const latest = currentGuestCase(token, cs.id, cs.reservationId)
     if (mainCaseFor(latest) && (c.req.method !== 'GET' || !c.req.path.endsWith('/pilot'))) throw new MainOwnershipError(409)
     c.set('guestCase', latest)
     await next()
   })
-  app.get('/api/g/:token/cases/:caseId/pilot', (c) => c.json(guestView(c.get('guestCase').id,c.get('ownershipUnavailable'))))
+  app.get('/api/g/:token/cases/:caseId/pilot', guestReply)
   const guestBase = '/api/g/:token/cases/:caseId'
   app.post(guestBase + '/pilot/resume', bodyLimit({maxSize: 2048}), async c => {
     if (c.req.header('origin') !== url.origin) return c.body(null, 403)
     const cs = c.get('guestCase')
     if (!rateLimiter.take('guest-resume:' + cs.reservationId).ok) return c.body(null, 429)
     await cases.resumeHeating(cs.id, c.req.param('token')!)
-    return c.json(guestView(cs.id))
+    return guestReply(c)
   })
   const idValue = z.string().min(1).max(160)
   app.post(guestBase + '/appointments/select', bodyLimit({ maxSize: 2048 }), async (c) => {
@@ -702,7 +717,7 @@ export function createPilotApp(config: PilotConfig) {
     )
     // The periodic runner retries a failed connector write with the same idempotency key.
     await bridge.sync().catch(() => {})
-    return c.json(guestView(cs.id))
+    return guestReply(c)
   })
   for (const operation of ['start', 'confirm', 'revoke'] as const) {
     app.post(guestBase + '/entry/' + operation, bodyLimit({ maxSize: 2048 }), async (c) => {
@@ -742,7 +757,7 @@ export function createPilotApp(config: PilotConfig) {
         if (!b.success) return c.body(null, 400)
         await cases.confirmPlan(cs.id, cs.reservationId, asId<PlanId>(b.data.id), b.data.version)
       }
-      return c.json(guestView(cs.id))
+      return guestReply(c)
     })
   app.route('/', createRealtimeRoutes({store, origin:url.origin, redactor, realtime:config.realtime,
     getUnit:directory.getUnit, refreshOwnership:id=>mainYield.refresh(id,true)}))
