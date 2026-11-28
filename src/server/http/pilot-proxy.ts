@@ -1,7 +1,7 @@
 import { trustedClientIp } from './client-address'
 import type { HttpBindings } from '@hono/node-server'
 import { loginKeyForProxy } from '../pilot/login-proxy-key'
-import { noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../pilot/login-transport'
+import { PILOT_DIRECT_COOKIE, noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../pilot/login-transport'
 import type { Context, Hono } from 'hono'
 import { fail } from './respond'
 import type { AppEnv } from './types'
@@ -17,8 +17,8 @@ import type { AppEnv } from './types'
  *
  * Headers: an allowlist (PILOT_REQUEST_HEADERS). Authorization only on the pilot's bearer integrations.
  *
- * Cookies: the pilot names its staff session "arbio_staff", like the main server's own. The pilot does not share
- * the main session (nothing in the handoff says so), so the main cookie is never sent to it. In the browser the
+ * Cookies: the authenticated proxy hop uses the historical wire name "arbio_staff". The
+ * main browser cookie is never sent to the pilot. In the browser the
  * pilot session lives under its own name, PILOT_BROWSER_COOKIE, limited to /api/pilot, and is renamed on the
  * way in and out; a pilot login therefore cannot overwrite the main back-office session either.
  *
@@ -117,10 +117,13 @@ export function pilotCookieHeader(browserCookie: string | null | undefined): str
 export function browserSetCookie(pilotSetCookie: string, publicHttps = false): string | undefined {
   const [pair = '', ...attributes] = pilotSetCookie.split(';')
   const index = pair.indexOf('=')
-  if (index <= 0 || pair.slice(0, index).trim() !== PILOT_COOKIE) return undefined
+  const name = pair.slice(0,index).trim(), value = pair.slice(index+1).trim()
+  // The direct cookie may only clear the browser's proxy session on logout. A direct
+  // migration on /me must never replace an integrated session from an intervening login.
+  if (index <= 0 || !(name === PILOT_COOKIE || name === PILOT_DIRECT_COOKIE && value === '')) return undefined
   const kept = attributes.map((a) => a.trim()).filter((a) => a && !/^(path|domain)\s*(=|$)/i.test(a))
   if (publicHttps && !kept.some(a => a.toLowerCase() === 'secure')) kept.push('Secure')
-  return [`${PILOT_BROWSER_COOKIE}=${pair.slice(index + 1).trim()}`, `Path=${PILOT_COOKIE_PATH}`, ...kept].join('; ')
+  return [`${PILOT_BROWSER_COOKIE}=${value}`, `Path=${PILOT_COOKIE_PATH}`, ...kept].join('; ')
 }
 
 /** The Origin header for the pilot: this site's own origin becomes the pilot's, a foreign one stays as it is. */

@@ -223,7 +223,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     },
     verifyStaffSession(token: string) {
       const grant = verify('staff', token)
-      return grant && { staffId: asId<StaffId>(grant.subject) }
+      return grant && { staffId: asId<StaffId>(grant.subject), expiresAt: grant.expiresAt }
     },
     revokeStaffSubject(staffId: StaffId) {
       db.prepare("DELETE FROM pilot_grants WHERE role='staff' AND subject=?").run(staffId)

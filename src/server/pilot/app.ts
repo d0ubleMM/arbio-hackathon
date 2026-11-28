@@ -5,7 +5,8 @@ import { getPath } from 'hono/utils/url'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { verifyLoginAttestation } from './login-transport'
+import { PILOT_DIRECT_COOKIE, verifyLoginAttestation } from './login-transport'
+import { pilotStaffToken } from './staff-cookie'
 import { loadPilotReference } from './reference'
 import {
   asId,
@@ -337,7 +338,8 @@ export function createPilotApp(config: PilotConfig) {
     if (!data.success || !same(data.data.passcode, config.passcode)) return c.body(null, 401)
     const actor = asId<StaffId>('session-' + randomUUID())
     const grant = store.tokens.issueStaffSession(actor)
-    setCookie(c, 'arbio_staff', grant.sessionId, {
+    // Only an attested proxy receives its historical wire cookie; it renames it for the browser.
+    setCookie(c, peer ? 'arbio_staff' : PILOT_DIRECT_COOKIE, grant.sessionId, {
       httpOnly: true,
       sameSite: 'Strict',
       secure: url.protocol === 'https:' || peer?.secure === true,
@@ -347,9 +349,17 @@ export function createPilotApp(config: PilotConfig) {
     return c.json({ authenticated: true })
   })
   const session = (value: string | undefined) => store.tokens.verifyStaffSession(value ?? '')
-  app.get('/api/pilot/me', (c) => c.json({ authenticated: Boolean(session(getCookie(c, 'arbio_staff'))) }))
+  app.get('/api/pilot/me', c => {
+    const token = pilotStaffToken(c)
+    const active = session(token)
+    if (active && token && getCookie(c,PILOT_DIRECT_COOKIE) === undefined) {
+      setCookie(c,PILOT_DIRECT_COOKIE,token,{path:'/',httpOnly:true,sameSite:'Strict',secure:url.protocol==='https:',
+        expires:new Date(active.expiresAt)})
+    }
+    return c.json({authenticated:Boolean(active)})
+  })
   app.use('/api/pilot/*', async (c, next) => {
-    const active = session(getCookie(c, 'arbio_staff'))
+    const active = session(pilotStaffToken(c))
     if (!active) return c.body(null, 401)
     if (c.req.method !== 'GET' && c.req.header('x-requested-with') !== 'backoffice') return c.body(null, 403)
     c.set('staffId', active.staffId)
@@ -375,7 +385,7 @@ export function createPilotApp(config: PilotConfig) {
     await next()
   })
   app.use('/api/staff/cases/:id/call/*', async (c, next) => {
-    if (!session(getCookie(c, 'arbio_staff'))) return c.body(null, 401)
+    if (!session(pilotStaffToken(c))) return c.body(null, 401)
     const id = asId<CaseId>(c.req.param('id')!)
     await mainYield.refresh(id,true)
     if (mainCaseFor(store.engine.world().cases[id])) throw new MainOwnershipError(409)
@@ -396,8 +406,12 @@ export function createPilotApp(config: PilotConfig) {
     })
   }
   app.post('/api/pilot/logout', (c) => {
-    store.tokens.revokeStaffSession(getCookie(c, 'arbio_staff')!)
-    deleteCookie(c, 'arbio_staff', { path: '/' })
+    // Revoke any older pilot grant still in this browser. A main grant belongs to a separate store.
+    for (const name of [PILOT_DIRECT_COOKIE,'arbio_staff']) {
+      const value = getCookie(c,name)
+      if (value) store.tokens.revokeStaffSession(value)
+    }
+    deleteCookie(c,PILOT_DIRECT_COOKIE,{path:'/'})
     return c.body(null, 204)
   })
   function deskRow(c: CaseState) {
@@ -724,6 +738,7 @@ export function createPilotApp(config: PilotConfig) {
   app.route(
     '/',
     createVoiceCallRoutes(voiceDeps, redactor, {
+      readStaffToken: pilotStaffToken,
       ticketActor: pilotTicketActor,
       callPresence: store.callPresence,
       hasActiveStaffSession: store.tokens.hasActiveStaffSession,

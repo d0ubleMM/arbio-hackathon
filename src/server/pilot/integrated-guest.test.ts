@@ -9,10 +9,44 @@ import { createPilotCases } from './cases'
 import { createDirectory } from '../directory'
 import { createRedactor, createSecretResolver } from '../security'
 import { loadPilotReference } from './reference'
+import { asId, type StaffId } from '../../core/contracts/ids'
+import { PILOT_DIRECT_COOKIE } from './login-transport'
 
 const upstream = 'http://127.0.0.1:8801'
 const outside = 'https://guests.example.test'
 const forwarded = { 'x-forwarded-host': 'other.example.test', 'x-forwarded-proto': 'http', forwarded: 'host=other.example.test;proto=http' }
+
+it('separates direct staff login and logout from the main cookie and migrates only verified old pilot grants', async () => {
+  const store = openPilotStore(':memory:'), dir = mkdtempSync(join(tmpdir(),'pilot-cookie-'))
+  try {
+    const passcode='pilot-cookie-fixture', pilot = createPilotApp({store,origin:upstream,mediaDir:dir,passcode})
+    const me = (cookie:string) => pilot.app.request(upstream+'/api/pilot/me',{headers:{cookie}})
+    const write = (route:string,cookie:string,body:unknown) => pilot.app.request(upstream+'/api/pilot/'+route,{
+      method:'POST',headers:{origin:upstream,cookie,'x-requested-with':'backoffice','content-type':'application/json'},body:JSON.stringify(body),
+    })
+    const main = 'arbio_staff=separate-main-browser-session'
+    const unverified = await me(main)
+    expect(await unverified.json()).toEqual({authenticated:false})
+    expect(unverified.headers.has('set-cookie')).toBe(false)
+    const login = await write('login',main,{passcode})
+    const direct = login.headers.get('set-cookie')!.split(';')[0]
+    expect(direct.startsWith(PILOT_DIRECT_COOKIE+'=')).toBe(true)
+    expect(await (await me(main+'; '+direct)).json()).toEqual({authenticated:true})
+    const logout = await write('logout',main+'; '+direct,{})
+    expect(logout.status).toBe(204)
+    expect(logout.headers.getSetCookie()).toEqual([expect.stringMatching(/^arbio_pilot_direct=;/)])
+    expect(await (await me(main+'; '+direct)).json()).toEqual({authenticated:false})
+    const old = store.tokens.issueStaffSession(asId<StaffId>('older-pilot-staff'))
+    const legacy = 'arbio_staff='+old.sessionId
+    const restored = await me(legacy)
+    expect(await restored.json()).toEqual({authenticated:true})
+    expect(restored.headers.get('set-cookie')).toContain('Expires='+new Date(old.expiresAt).toUTCString())
+    const migrated = restored.headers.get('set-cookie')!.split(';')[0]
+    expect(await (await me(main+'; '+migrated)).json()).toEqual({authenticated:true})
+    await write('logout',migrated+'; '+legacy,{})
+    expect(await (await me(legacy)).json()).toEqual({authenticated:false})
+  } finally { store.close(); rmSync(dir,{recursive:true,force:true}) }
+})
 
 it.each(['ask_guest','diagnose_wifi'] as const)('rechecks the guest grant before %s effects after assessment', async action => {
   const store = openPilotStore(':memory:')

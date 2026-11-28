@@ -36,3 +36,5 @@ export function verifyLoginAttestation(key: string | undefined, value: string | 
   if (!timingSafeEqual(Buffer.from(signature), Buffer.from(match[4]))) return
   return { bucket: 'proxy/' + match[2], secure: match[3] === 'https' }
 }
+/** Kept separate from the main browser's host-wide staff credential. */
+export const PILOT_DIRECT_COOKIE = 'arbio_pilot_direct'

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { crc32 } from 'node:zlib'
 import { Hono, type Context } from 'hono'
-import { getCookie } from 'hono/cookie'
+import { pilotStaffToken } from './staff-cookie'
 import { asId, isoTime, type CaseId, type MediaId } from '../../core/contracts/ids'
 import type { MediaStore, StoredMedia } from '../../core/contracts/ports'
 import type { RateLimiter, UploadValidator } from '../../core/contracts/security'
@@ -260,7 +260,7 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
     finally { try { if (staged) await deps.media.delete(staged) } finally { active-- } }
   })
   router.get(readPath, async ctx => {
-    const staff = deps.store.tokens.verifyStaffSession(getCookie(ctx,'arbio_staff') ?? '')
+    const staff = deps.store.tokens.verifyStaffSession(pilotStaffToken(ctx) ?? '')
     if (!staff) return ctx.body(null,401)
     if (!deps.rateLimiter.take('pilot-media-read:' + staff.staffId).ok) return ctx.body(null,429)
     const caseId = asId<CaseId>(ctx.req.param('caseId')), id = asId<MediaId>(ctx.req.param('id'))

@@ -319,6 +319,8 @@ describe('pilot proxy helpers', () => {
   it('rewrites only the pilot session cookie and drops its Domain and Path', () => {
     expect(browserSetCookie('arbio_staff=s; Domain=127.0.0.1; Path=/; Secure')).toBe(`${PILOT_BROWSER_COOKIE}=s; Path=/api/pilot; Secure`)
     expect(browserSetCookie('arbio_staff=; Path=/; Max-Age=0')).toBe(`${PILOT_BROWSER_COOKIE}=; Path=/api/pilot; Max-Age=0`)
+    expect(browserSetCookie('arbio_pilot_direct=; Path=/; Max-Age=0')).toBe(`${PILOT_BROWSER_COOKIE}=; Path=/api/pilot; Max-Age=0`)
+    expect(browserSetCookie('arbio_pilot_direct=standalone-migration; Path=/')).toBeUndefined()
     expect(browserSetCookie('session=x; Path=/')).toBeUndefined()
   })
 

@@ -28,6 +28,7 @@ interface Options {
   submitStaffCall?: Parameters<typeof createVoiceHandover>[0]['submitStaffCall']
   hasActiveStaffSession?: (who: StaffId) => boolean
   staffCookie?: string
+  readStaffToken?: (ctx: Context) => string | undefined
   origin?: string
   ice?: {urls: string[]; secret: string}
   speech?: GradiumConfig
@@ -47,7 +48,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
   const app = new Hono()
   const hasActiveStaffSession = options.hasActiveStaffSession ?? deps.tokens.hasActiveStaffSession
   function authenticatedOwner(ctx: Context) {
-    const session = deps.tokens.verifyStaffSession(getCookie(ctx, options.staffCookie ?? 'arbio_staff') ?? '')
+    const token = options.readStaffToken ? options.readStaffToken(ctx) : getCookie(ctx, options.staffCookie ?? 'arbio_staff')
+    const session = deps.tokens.verifyStaffSession(token ?? '')
     return session?.sessionRef ? asId<StaffId>(session.sessionRef) : session?.staffId
   }
   const calls = createVoiceHandover({
