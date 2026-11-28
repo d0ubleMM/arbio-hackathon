@@ -187,11 +187,13 @@ const DOMAIN = '(?:[\\p{L}\\p{N}\\p{M}\\-]+\\.)+[\\p{L}\\p{M}]{2,}'
 // A dictated address must explicitly name both the at sign and a domain separator.
 const MAIL_WORD = '[\\p{L}\\p{M}\\p{N}_+-]{1,64}'
 const SPOKEN_DOT = '\\s{1,3}(?:dot|punkt)\\s{1,3}'
+// A dictated time in ordinary scheduling speech shares the shape of a spoken email.
+const SPOKEN_APPOINTMENT = /^(?:meet|arrive|back|start|finish|leave|call) at (?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) dot (?:zero|oh|ten|fifteen|twenty|thirty|forty|fifty)/iu
 const SPOKEN_EMAIL = new RegExp(`${BEFORE_TOKEN}${MAIL_WORD}(?:${SPOKEN_DOT}${MAIL_WORD}){0,5}\\s{1,3}(?:at|a\\u0308t|klammeraffe)\\s{1,3}${MAIL_WORD}(?:${SPOKEN_DOT}${MAIL_WORD}){1,5}${AFTER_TOKEN}`, 'giu')
 
 // The look-behind lets a match start only at the beginning of a run, which keeps the scan linear.
 export const EMAIL_RULES: readonly Rule[] = [
-  { pattern:SPOKEN_EMAIL, replacement:PLACEHOLDER.email },
+  { pattern: SPOKEN_EMAIL, replacement: match => SPOKEN_APPOINTMENT.test(match) ? match : PLACEHOLDER.email },
   { pattern: new RegExp(`(?<!${LOCAL_CHAR})${LOCAL_CHAR}+@${DOMAIN}`, 'giu'), replacement: PLACEHOLDER.email },
   // "name (at) example.com"
   {
@@ -328,7 +330,7 @@ const ANNOUNCED_CODE_RULE: Rule = {
 
 const SPOKEN_DIGIT = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|null|eins?|zwei|zwo|drei|vier|fu\\u0308?e?nf|sechs|sieben|acht|neun|\\d)'
 const ANNOUNCED_SPOKEN_CODE: Rule = {
-  pattern: new RegExp(`(${BEFORE_TOKEN}${CODE_WORD}${CODE_FILLER})${SPOKEN_DIGIT}(?:[\\s-]{1,3}${SPOKEN_DIGIT}){2,11}${AFTER_TOKEN}`, 'giu'),
+  pattern: new RegExp(`((?<!(?:error|fault|status|http|fehler)[\\s-]{1,3})${BEFORE_TOKEN}${CODE_WORD}${CODE_FILLER})${SPOKEN_DIGIT}(?:[\\s-]{1,3}${SPOKEN_DIGIT}){2,11}${AFTER_TOKEN}`, 'giu'),
   replacement: `$1${PLACEHOLDER.code}`,
 }
 

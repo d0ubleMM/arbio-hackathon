@@ -122,10 +122,13 @@ export function phoneRules(phone: string | undefined): Rule[] {
   const international = [...digits]
     .map((digit, index) => (index === 0 ? digit : `${index <= 3 ? trunkZero : ''}${SEPARATORS}${digit}`))
     .join('')
+  const dictated = (part: string) => [...part].map(digit => `(?:${digit}|${SPOKEN_DIGITS.get(digit)})`).join('[\\s.,-]{1,3}')
   const national = [1, 2, 3]
     .filter((countryCodeLength) => digits.length - countryCodeLength >= MIN_NATIONAL_DIGITS)
-    .map((countryCodeLength) => `(?:\\(?0${SEPARATORS})?${spaced(digits.slice(countryCodeLength))}`)
-  const dictated = (part: string) => [...part].map(digit => `(?:${digit}|${SPOKEN_DIGITS.get(digit)})`).join('[\\s.,-]{1,3}')
+    .flatMap((countryCodeLength) => {
+      const local = digits.slice(countryCodeLength)
+      return [`(?:\\(?0${SEPARATORS})?${spaced(local)}`, `${BEFORE_TOKEN}${dictated('0' + local)}${AFTER_TOKEN}`]
+    })
   return ruleFor([`(?:\\(?(?:\\+|00)${SEPARATORS})?${international}`, spaced(digits), dictated(digits), ...national], PLACEHOLDER.phone)
 }
 

@@ -310,6 +310,8 @@ describe('spoken and mixed-script service intake', () => {
   it('recognizes a known contact number in separated and dictated forms', () => {
     const digits = [...'491555550142']
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
+    const national = ['0', ...digits.slice(2)]
+    expect(redact(national.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
     expect(redact(digits.join('x'))).toBe('[PHONE]')
     expect(redact(digits.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
   })
@@ -318,6 +320,8 @@ describe('spoken and mixed-script service intake', () => {
     expect(redactor.generic('Mail lea klammeraffe firma punkt de')).toBe('Mail [EMAIL]')
     expect(redactor.generic('PIN ist acht zwei sechs')).toBe('PIN ist [CODE]')
     expect(redactor.generic('code is four six two')).toBe('code is [CODE]')
+    expect(redactor.generic('Meet at five dot thirty.')).toBe('Meet at five dot thirty.')
+    expect(redactor.generic('The router reports error code four zero four')).toBe('The router reports error code four zero four')
     expect(redactor.generic('We need two new taps.')).toBe('We need two new taps.')
   })
 })
