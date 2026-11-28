@@ -127,7 +127,7 @@ export function phoneRules(phone: string | undefined): Rule[] {
     .filter((countryCodeLength) => digits.length - countryCodeLength >= MIN_NATIONAL_DIGITS)
     .flatMap((countryCodeLength) => {
       const local = digits.slice(countryCodeLength)
-      return [`(?:\\(?0${SEPARATORS})?${spaced(local)}`, `${BEFORE_TOKEN}${dictated('0' + local)}${AFTER_TOKEN}`]
+      return [`(?:\\(?0${SEPARATORS})?${spaced(local)}`, `${BEFORE_TOKEN}${dictated('0' + local)}${AFTER_TOKEN}`, `${BEFORE_TOKEN}${dictated(local)}${AFTER_TOKEN}`]
     })
   return ruleFor([`(?:\\(?(?:\\+|00)${SEPARATORS})?${international}`, spaced(digits), dictated(digits), ...national], PLACEHOLDER.phone)
 }

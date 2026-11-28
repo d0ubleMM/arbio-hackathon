@@ -311,6 +311,7 @@ describe('spoken and mixed-script service intake', () => {
     const digits = [...'491555550142']
     const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
     const national = ['0', ...digits.slice(2)]
+    expect(redact(digits.slice(2).map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
     expect(redact(national.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
     expect(redact(digits.join('x'))).toBe('[PHONE]')
     expect(redact(digits.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
