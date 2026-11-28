@@ -1,6 +1,6 @@
 import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
-import { lstat, opendir } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { lstat, mkdir, opendir, realpath } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -43,6 +43,8 @@ async function usedBytes(dir: string, remaining: number) {
 const localWriters = new Set<string>()
 
 export async function withMediaWriterLock<T>(path: string, work: () => Promise<T>): Promise<T> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  path = join(await realpath(dirname(path)), basename(path))
   const deadline = Date.now() + 10_000
   while (localWriters.has(path)) {
     if (Date.now() >= deadline) throw Error('Media writer is busy')
