@@ -37,10 +37,20 @@ test('renders only the reservation-redacted assistant reply in the language of t
   expect(Array.from(await res.bytes())).toEqual([1, 2, 3])
   expect(f.forReservation).toHaveBeenCalledWith('R1')
   const body = JSON.parse(String(f.upstream.mock.calls[0][1]?.body))
-  expect(body.text).toBe('Hallo [GUEST_NAME]. Ich helfe dir.')
+  expect(body.text).toBe('Hallo. Ich helfe dir.')
   const wav = await f.app.request(path + '?format=wav')
   expect(wav.headers.get('content-type')).toBe('audio/wav')
   await wav.arrayBuffer()
+})
+
+test('private details are neither spoken aloud nor sent as placeholder names to the provider', async () => {
+  const f = fixture()
+  f.reply.text = 'Dein Türcode ist [SECRET].'
+  const res = await f.app.request(path)
+  expect(res.status).toBe(200)
+  await res.arrayBuffer()
+  const outgoing = JSON.parse(String(f.upstream.mock.calls[0][1]?.body)).text
+  expect(outgoing).toBe('Diese Antwort enthält persönliche Angaben. Du kannst sie im Chat lesen.')
 })
 
 test('another reservation, an invalid token, a cross-site request or a guest message cannot trigger synthesis', async () => {

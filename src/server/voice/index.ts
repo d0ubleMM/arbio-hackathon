@@ -42,7 +42,20 @@ export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, requ
       return c.body(null, 429)
     }
     try {
-      const text = redactor.forReservation(access.reservationId)(message.text)
+      const redact = redactor.forReservation(access.reservationId)
+      const safeText = redact(message.text)
+      // Read a greeting naturally. Private details elsewhere stay in the authenticated text view.
+      const greeting = safeText.replace(/\b(Hallo|Hi|Hey|Hello|Guten Tag)\s+(?:\[GUEST_NAME\][\s-]*)+(?=[,.!?]|$)/gi, '$1')
+      const hasPrivateDetail = /\[(?:ADDRESS|CARD|CODE|EMAIL|GUEST_NAME|IBAN|NUMBER|PHONE|SECRET|TOKEN)\]/.test(greeting)
+      let text = safeText
+      if (hasPrivateDetail) {
+        const privateReply = view.language.toLowerCase().startsWith('de')
+          ? 'Diese Antwort enthält persönliche Angaben. Du kannst sie im Chat lesen.'
+          : 'This reply contains private details. You can read it in the chat.'
+        text = redact(privateReply)
+      } else if (greeting !== safeText) {
+        text = redact(greeting)
+      }
       const audio = await streamGradiumReply(deps.config.gradium, { logger: deps.logger, fetch: request }, {
         text, language: view.language, format, signal: c.req.raw.signal,
       })
