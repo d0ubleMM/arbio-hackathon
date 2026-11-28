@@ -246,6 +246,7 @@ Object.assign(env, {
   PILOT_PUBLIC_URL: 'http://127.0.0.1:' + port,
   PILOT_STAFF_PASSCODE: 'arbio-workload-demo',
   PILOT_TEAM_CAPACITY: '{"maintenance":1}',
+  PILOT_SIMULATED_JOBS: '1',
   PILOT_SIMULATED_DELAY_SECONDS: '3600',
 })
 console.log('Fictional local demo · http://127.0.0.1:' + port + '/workload · Login: arbio-workload-demo')

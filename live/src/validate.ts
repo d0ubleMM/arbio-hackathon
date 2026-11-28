@@ -205,6 +205,8 @@ export function clientMessageSchema(limits: { maxFrameBytes: number; maxStillByt
     }),
     z.strictObject({
       type: z.literal('frame'),
+      sceneChanged: z.boolean().optional(),
+      detail: z.strictObject({ box: boxSchema, jpegBase64: base64(Math.min(48_000, limits.maxFrameBytes)) }).optional(),
       ts: z.number().finite(),
       width: z.number().int().min(16).max(4096),
       height: z.number().int().min(16).max(4096),

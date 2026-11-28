@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Feedback, Loading } from './Common'
+import { FieldJobActions } from './FieldJobActions'
+import { Chip, Feedback, Loading } from './Common'
 import { RepairLessons, RepairHistory, repairFields, repairResults } from './RepairReport'
 import { RepairVideo } from './RepairVideo'
 import { RepairEvidence } from './RepairEvidence'
@@ -173,7 +174,7 @@ function ScopedTechnicianView({
   prefer: (language: Language) => void
 }) {
   const api = '/api/t/' + encodeURIComponent(token)
-  const job = usePoll<TechnicianJob>(api, 0, 'omit')
+  const job = usePoll<TechnicianJob>(api, 20000, 'omit')
   const upload = useAction()
   const submission = useRef<{ blob: Blob; key: string } | undefined>(undefined)
   const [uploaded, setUploaded] = useState<RepairDraft>()
@@ -232,6 +233,7 @@ function ScopedTechnicianView({
               <div>
                 <p className="pl-eyebrow">{data.unitLabel}</p>
                 <h1>{data.title}</h1>
+                {data.address && <p>{data.address}</p>}
               </div>
             </header>
           )}
@@ -260,6 +262,14 @@ function ScopedTechnicianView({
             )}
             {data && (
               <>
+                {data.fieldJob && <section className="pl-panel">
+                  <div className="pl-item-head"><h2>{t('Einsatz', 'Field job')}</h2><Chip status={data.fieldJob.status} t={t}/></div>
+                  {data.description && <p>{data.description}</p>}
+                  <FieldJobActions job={data.fieldJob} api={api} t={t} refresh={job.refresh}/>
+                  {data.mayEnter !== undefined && <p className="pl-source">{data.mayEnter
+                    ? t('Unbegleiteter Zutritt ist für das aktuelle Besuchsfenster freigegeben.','The guest authorized unattended entry for the current visit window.')
+                    : t('Unbegleiteter Zutritt ist derzeit nicht freigegeben.','Unattended entry is currently unauthorized.')}</p>}
+                </section>}
                 {!!data.lessons.length && (
                   <section className="pl-panel pl-repair-context">
                     <RepairLessons lessons={data.lessons} t={t} />

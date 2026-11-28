@@ -132,6 +132,7 @@ export interface QuestionCard {
   context: string[]
   proposal?: { answer: string; basis: string }
   options?: string[]
+  afterHoursCallOut?: true
   amount?: Money
   /** Number of guests currently blocked by this question. */
   waitingGuests: number
@@ -176,6 +177,10 @@ export interface RuleProposalCard {
 }
 
 export interface TicketRow {
+  attention?: { reason:'missed_update'|'timing_conflict'|'guest_concern'; rank:number; by?:IsoTime }
+  sourceChannel?: 'whatsapp'
+  revision?: number
+  deskProgress?: 'working' | 'blocked' | 'queued'
   wifiDiagnostics?: string[]
   ticketId: TicketId
   title: string

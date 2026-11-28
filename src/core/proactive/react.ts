@@ -18,6 +18,7 @@ import type {
   Unit,
   WorldState,
 } from '@core/contracts'
+import { guestOwnsCase } from '../guest-access'
 import { guestLanguage, openCasesOf, scanContext } from './context'
 import type { ScanContext } from './context'
 import { staleMentions, staleQuestionBundle, unitScope } from './detect-knowledge'
@@ -75,7 +76,7 @@ function openCase(ctx: ScanContext, issue: IssueDetected, cause: EventEnvelope):
   const reservation = reservationId === undefined ? undefined : ctx.directory.getReservation(reservationId)
   const unit = reservation === undefined ? undefined : ctx.directory.getUnit(reservation.unitId)
   if (reservation === undefined || unit === undefined) return []
-  const handling = openCasesOf(ctx.world, reservation.id).find((caseState) => caseState.category === issue.category)
+  const handling = openCasesOf(ctx.world, reservation.id).find((caseState) => guestOwnsCase(caseState,reservation) && caseState.category === issue.category)
   if (handling !== undefined) return addToHandlingCase(ctx, issue, handling, reservation, unit, cause)
 
   const caseId = ctx.deps.ids.next('case')
@@ -83,6 +84,7 @@ function openCase(ctx: ScanContext, issue: IssueDetected, cause: EventEnvelope):
     type: 'case.opened',
     caseId,
     reservationId: reservation.id,
+    guestId: reservation.guestId,
     unitId: unit.id,
     buildingId: unit.buildingId,
     channel: 'system',
@@ -163,9 +165,10 @@ function askToCorrect(ctx: ScanContext, issue: IssueDetected, cause: EventEnvelo
 const CLASSIFICATION_WAIT_MS = 10 * 60_000
 
 function awaitingClassification(ctx: ScanContext, reservationId: ReservationId): boolean {
+  const current = ctx.directory.getReservation(reservationId)
   return openCasesOf(ctx.world, reservationId).some(
     (caseState) =>
-      caseState.category === null &&
+      guestOwnsCase(caseState,current) && caseState.category === null &&
       caseState.classificationConfidence === undefined &&
       ctx.nowMs - Date.parse(caseState.openedAt) < CLASSIFICATION_WAIT_MS,
   )

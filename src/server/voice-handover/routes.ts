@@ -1,3 +1,4 @@
+import { guestOwnsCase } from '../../core/guest-access'
 import type { Actor } from '../../core/contracts/events'
 import { createHmac } from 'node:crypto'
 import { Hono, type Context } from 'hono'
@@ -23,6 +24,9 @@ type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
   directory: Pick<HttpDeps['directory'], 'nextCheckIn' | 'getUnit' | 'getReservation'>
 }
 interface Options {
+  turnNamespace?: (caseId:CaseId)=>string
+  finishCall?: (caseId:CaseId,owner:StaffId,callId:string)=>Promise<void>
+  captureAllowed?: (caseId:CaseId, staffId?:StaffId)=>boolean
   ticketActor?: Actor
   callPresence?: Parameters<typeof createVoiceHandover>[0]['callPresence']
   submitStaffCall?: Parameters<typeof createVoiceHandover>[0]['submitStaffCall']
@@ -42,6 +46,7 @@ const identifier = z.strictObject({ callId: z.string().min(1).max(150) })
 const audioTurn = turnSchema.omit({ text: true })
 const maxAudio = 2 * 1024 * 1024
 class CallAccessExpired extends Error {}
+class TranscriptionDisabled extends Error {}
 type Auth = { caseId: CaseId; participant: string; staffId?: StaffId; active(): boolean }
 
 export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, options: Options = {}) {
@@ -53,7 +58,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     return session?.sessionRef ? asId<StaffId>(session.sessionRef) : session?.staffId
   }
   const calls = createVoiceHandover({
-    ...deps, redactor, ticketActor: options.ticketActor, callPresence: options.callPresence,
+    ...deps, redactor, turnNamespace:options.turnNamespace, ticketActor: options.ticketActor, callPresence: options.callPresence,
     hasActiveStaffSession, submitStaffCall: options.submitStaffCall,
   })
   const rooms = createCallRooms({ staffRelayOnly: options.ice?.urls.some(url => /^turns?:/i.test(url)) })
@@ -100,9 +105,10 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         const token = req.param('token')!
         const access = deps.tokens.verifyGuestToken(token)
         if (!access) return ctx.body(null, 401)
-        if (deps.engine.world().cases[caseId]?.reservationId !== access.reservationId) return ctx.body(null, 404)
+        const owns = () => guestOwnsCase(deps.engine.world().cases[caseId],deps.directory.getReservation(access.reservationId))
+        if (!owns()) return ctx.body(null, 404)
         ctx.set('callAuth', { caseId, participant: access.reservationId,
-          active: () => deps.tokens.verifyGuestToken(token)?.reservationId === access.reservationId })
+          active: () => owns() && deps.tokens.verifyGuestToken(token)?.reservationId === access.reservationId })
       }
       await next()
     })
@@ -130,6 +136,12 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       }
       const result = rooms.exchange({ caseId: auth.caseId, callId, role, participantId: auth.participant }, signal)
       return ctx.json(result.body, result.status as 200 | 400 | 403 | 404 | 409 | 410 | 413 | 503)
+    })
+    sub.use('/turn', async (ctx, next) => {
+      const auth = ctx.get('callAuth')
+      if (options.captureAllowed && !options.captureAllowed(auth.caseId, auth.staffId))
+        return ctx.json({ error: 'transcription_disabled' }, 403)
+      await next()
     })
     sub.post('/turn', async ctx => {
       const auth = ctx.get('callAuth')
@@ -175,6 +187,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision,
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined }, () => {
         if (!auth.active()) throw new CallAccessExpired()
+        if (options.captureAllowed && !options.captureAllowed(auth.caseId, auth.staffId)) throw new TranscriptionDisabled()
         return true
       })
       return ctx.json(responseView(auth, role))
@@ -239,13 +252,16 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
           await calls.join(auth.caseId, auth.staffId!, body.data.callId)
           if (previous && previous !== auth.staffId) rooms.releaseStaff(auth.caseId, body.data.callId, previous)
         } else {
-          await calls.handback(auth.caseId, auth.staffId!, body.data.callId)
+          if (options.finishCall) await options.finishCall(auth.caseId,auth.staffId!,body.data.callId)
+          else await calls.handback(auth.caseId, auth.staffId!, body.data.callId)
           rooms.close(auth.caseId, body.data.callId)
         }
         return ctx.json(responseView(auth, role))
       })
     }
-    sub.onError((err, c) => c.body(null, err instanceof CallAccessExpired ? 401 : err instanceof CallConflict ? 409 : 500))
+    sub.onError((err, c) => err instanceof TranscriptionDisabled
+      ? c.json({error: 'transcription_disabled'}, 403)
+      : c.body(null, err instanceof CallAccessExpired ? 401 : err instanceof CallConflict ? 409 : 500))
     app.route(base, sub)
   }
   return app

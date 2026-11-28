@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { asId, type CaseId, type ContractorId, type MediaId, type TicketId } from '../../core/contracts/ids'
+import { asId, type CaseId, type ContractorId, type MediaId, type StaffId, type TicketId } from '../../core/contracts/ids'
 import type { MediaStore } from '../../core/contracts/ports'
 import type { RateLimiter, Redactor } from '../../core/contracts/security'
 import type { CaseState, TicketState, WorldState } from '../../core/contracts/state'
@@ -32,6 +32,7 @@ import type { RepairVisualReader } from './repair-visual'
 import { mainCaseFor } from './main-ownership'
 import { pilotStaffToken } from './staff-cookie'
 import { acceptsRepairSourceType } from '../../shared/repair-import'
+import type { createFieldJobs } from './field-jobs'
 import { approvedShared } from './ticket-bridge'
 import { buildPilotJobCard } from './ticket-card'
 
@@ -64,17 +65,22 @@ export function createRepairRoutes(deps: {
   visual?: RepairVisualReader
   redactor: Redactor
   refreshOwnership?: (caseId: CaseId) => Promise<void>
+  fieldJobs: ReturnType<typeof createFieldJobs>
+  mayEnter(cs:CaseState,t:TicketState):boolean|undefined
+  activeJob?(job:TicketState):boolean
   assignee(job: TicketState): ContractorId
+  fieldAddress?(cs:CaseState):string|undefined
   unitLabel(cs: CaseState): string
 }) {
   const { store, media } = deps
   type Job = { scope: RepairScope; cs: CaseState; job: TicketState }
-  const router = new Hono<{ Variables: { job: Job } }>()
+  const router = new Hono<{ Variables: { job: Job; staffId:StaffId } }>()
   const { repairs } = store
   const staffBase = '/api/pilot/cases/:caseId/jobs/:ticketId'
   const techBase = '/api/t/:token'
   function scopeFor(cs: CaseState, job: TicketState, w: WorldState): RepairScope | undefined {
     if (
+      deps.activeJob?.(job) === false ||
       !job.caseIds.includes(cs.id) ||
       !cs.ticketIds.includes(job.id) ||
       job.scope.buildingId !== cs.buildingId ||
@@ -100,12 +106,17 @@ export function createRepairRoutes(deps: {
   async function refreshOwnership(job: TicketState) {
     if (deps.refreshOwnership) for (const caseId of job.caseIds) await deps.refreshOwnership(caseId)
   }
-  function access(token: string, world?: WorldState): Job | undefined {
+  function access(token: string, world?: WorldState, receiptOnly = false): Job | undefined {
     const issued = repairs.verify(token)
     if (!issued) return
     const w = world ?? store.engine.world(),
       cs = w.cases[issued.caseId],
       job = w.tickets[issued.ticketId]
+    if (receiptOnly && cs && job && deps.activeJob?.(job) !== false && !job.mergedInto &&
+        cs.ticketIds.includes(job.id) && job.caseIds[0] === issued.caseId && !job.caseIds.some(id => mainCaseFor(w.cases[id])) &&
+        (issued.groupKey ? repairGroupKey(job.caseIds) === issued.groupKey && approvedShared(job,w,store) :
+          job.caseIds.length === 1 && job.scope.level !== 'building' && job.scope.unitId === cs.unitId && job.scope.buildingId === cs.buildingId &&
+          (job.scope.level !== 'reservation' || job.scope.reservationId === cs.reservationId))) return {scope:issued,cs,job}
     const scope = cs && job && scopeFor(cs, job, w)
     if (
       scope &&
@@ -172,16 +183,16 @@ export function createRepairRoutes(deps: {
       })
       .reverse()
   }
-  function jobTitle(cs: CaseState, job: TicketState) {
-    if (job.caseIds.length > 1) return 'Shared building hot-water repair'
+  function jobCard(cs: CaseState, job: TicketState) {
+    if (job.caseIds.length > 1) return {title:'Shared building hot-water repair',description:'Inspect the shared hot water equipment. This job covers common equipment only.'}
     const ledger = store.engine.eventsOfCase(cs.id)
     const creation = ledger.find((e) => e.payload.type === 'ticket.created' && e.payload.ticketId === job.id)
     if (creation?.payload.type === 'ticket.created')
       return buildPilotJobCard(
         creation.payload,
         ledger.filter((e) => e.seq < creation.seq),
-      ).title
-    return job.team === 'cleaning' ? 'Cleaning' : 'On-site repair'
+      )
+    return {title:job.team === 'cleaning' ? 'Cleaning' : 'On-site repair',description:''}
   }
   const lessons = (job: TicketState) => priorRepairInstructions(store, job).map(({ de, en }) => ({ de, en }))
   function displayUpload(ticket: TicketState, upload: RepairUpload & { reviewed: boolean }) {
@@ -195,8 +206,11 @@ export function createRepairRoutes(deps: {
   }
   function staffJob(cs: CaseState, job: TicketState) {
     const w = store.engine.world()
+    const scoped = cs.status !== 'resolved' && Boolean(scopeFor(cs,job,w))
+    const fieldJob = scoped ? deps.fieldJobs.view(job,true) : undefined
     return {
-      canInviteTechnician: cs.status !== 'resolved' && Boolean(scopeFor(cs, job, w)),
+      fieldJob,
+      canInviteTechnician: scoped && !fieldJob?.queue,
       lessons: lessons(job),
       reports: reports(
         job,
@@ -219,7 +233,7 @@ export function createRepairRoutes(deps: {
       const scope=job && cs && cs.status!=='resolved' && scopeFor(cs,job,world)
       if (!scope || job.contractorId!==partner || scope.contractorId!==partner) continue
       if (ticket) return c.json({path:'/t/'+store.repairs.issue(scope,'crew').token})
-      jobs.push({id:job.id,title:String(deps.redactor.forReservation(cs.reservationId)(jobTitle(cs,job))),unit:scope.groupKey ? '' : deps.unitLabel(cs)})
+      jobs.push({id:job.id,title:String(deps.redactor.forReservation(cs.reservationId)(jobCard(cs,job).title)),unit:scope.groupKey ? '' : deps.unitLabel(cs)})
     }
     return ticket ? c.body(null,404) : c.json({jobs})
   })
@@ -229,7 +243,7 @@ export function createRepairRoutes(deps: {
       cs = w.cases[asId<CaseId>(c.req.param('caseId'))]
     const job = w.tickets[asId<TicketId>(c.req.param('ticketId'))]
     const scope = cs && job && cs.status !== 'resolved' && scopeFor(cs, job, w)
-    if (!scope) return c.body(null, 404)
+    if (!scope || deps.fieldJobs.view(job)?.queue) return c.body(null, 404)
     if (!deps.limiter.take('issue-repair-link:' + job.id).ok) return c.body(null, 429)
     if (deps.refreshOwnership) {
       await refreshOwnership(job)
@@ -263,28 +277,57 @@ export function createRepairRoutes(deps: {
   })
   router.use(`${techBase}/*`, async (c, next) => {
     const token = c.req.param('token') ?? ''
-    const bound = access(token)
+    const receiptOnly = c.req.method === 'POST' && c.req.path.endsWith('/actions')
+    const bound = access(token,undefined,receiptOnly)
     if (!bound) return c.body(null, 401)
     if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.header('origin') !== deps.origin)
       return c.body(null, 403)
     if (!deps.limiter.take('repair-job:' + bound.scope.ticketId).ok) return c.body(null, 429)
     if (deps.refreshOwnership) {
       await refreshOwnership(bound.job)
-      const current = access(token)
+      const current = access(token,undefined,receiptOnly)
       if (!current) return c.body(null, 401)
       c.set('job', current)
     } else c.set('job', bound)
     await next()
   })
   const techMedia = (token: string, id: MediaId) => '/api/t/' + token + '/media/' + id
+  function httpCode(result:Awaited<ReturnType<typeof deps.fieldJobs.apply>>) {
+    return result === 'invalid' ? 400 : result === 'unavailable' ? 404 : result === 'conflict' ? 409 : 200
+  }
+  router.post(staffBase+'/actions', bodyLimit({maxSize:8192}), async c => {
+    const caseId = asId<CaseId>(c.req.param('caseId')!), ticketId = asId<TicketId>(c.req.param('ticketId')!)
+    const job = store.engine.world().tickets[ticketId]
+    if (!job?.caseIds.includes(caseId)) return c.body(null,404)
+    await refreshOwnership(job)
+    const result = await deps.fieldJobs.apply(ticketId,{kind:'staff',staffId:c.get('staffId')},
+      await c.req.json().catch(()=>null),c.req.header('idempotency-key'),caseId,(t,w) => {
+        const cs = w.cases[caseId]
+        return Boolean(cs && cs.status !== 'resolved' && scopeFor(cs,t,w))
+      }, (t,w) => t.caseIds.includes(caseId) && Boolean(w.cases[caseId]?.ticketIds.includes(t.id)))
+    return c.json({result},httpCode(result))
+  })
+  router.post(techBase+'/actions', bodyLimit({maxSize:8192}), async c => {
+    const {scope} = c.get('job'), token = c.req.param('token')!
+    const result = await deps.fieldJobs.apply(scope.ticketId,{kind:'contractor',contractorId:scope.contractorId},
+      await c.req.json().catch(()=>null),c.req.header('idempotency-key'),JSON.stringify([scope.caseId,scope.groupKey ?? '']),
+      (_t,w) => Boolean(access(token,w)), (_t,w) => Boolean(access(token,w,true)))
+    return c.json({result},httpCode(result))
+  })
   router.get(techBase, (c) => {
     const { scope, cs, job } = c.get('job'),
       token = c.req.param('token')
     const pending = repairs.pending(scope)
+    const fieldJob = deps.fieldJobs.view(job)
+    const card = jobCard(cs,job)
     return c.json({
-      title: jobTitle(cs, job),
+      title: card.title,
+      description: fieldJob ? card.description : undefined,
+      address: fieldJob ? deps.fieldAddress?.(cs) : undefined,
       unitLabel: scope.groupKey ? '' : deps.unitLabel(cs),
       language: scope.groupKey ? 'de' : cs.language,
+      fieldJob,
+      mayEnter: fieldJob && deps.mayEnter(cs,job),
       canReport: true,
       lessons: scope.groupKey ? [] : lessons(job),
       reports: reports(

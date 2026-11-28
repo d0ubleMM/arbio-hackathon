@@ -168,11 +168,10 @@ export const missingItemPlaybook: Playbook = {
       id: 'confirm_missing_essential',
       when: is(ESSENTIAL, true),
       team: 'guest_experience',
-      skill: 'compensation',
       scopeLevel: 'reservation',
       title: {
-        en: 'Something essential was missing on arrival: confirm it and decide about compensation (on weekends Guest Communication decides within its limits).',
-        de: 'Bei der Ankunft fehlte etwas Wesentliches: bestätigen und über eine Entschädigung entscheiden (am Wochenende entscheidet Guest Communication im Rahmen ihrer Grenzen).',
+        en: 'Confirm which essential item was missing on arrival and check that the guest received a replacement.',
+        de: 'Klären, was bei Ankunft fehlte und ob der Gast inzwischen Ersatz erhalten hat.',
       },
       guestLabel: { en: 'Our guest experience team looks at your arrival', de: 'Unser Guest-Experience-Team schaut sich deine Ankunft an' },
       priority: 'normal',

@@ -51,7 +51,7 @@ export class LiveInspectionManager implements LiveInspectionService {
     this.sweeper.unref?.()
   }
 
-  async create(brief: LiveSessionBrief, opts: { redact?: (text: string) => string } = {}): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }> {
+  async create(brief: LiveSessionBrief, opts: NonNullable<Parameters<LiveInspectionService['create']>[1]> = {}): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }> {
     const parsed = briefSchema.safeParse(brief)
     if (!parsed.success) {
       const issue = parsed.error.issues[0]
@@ -66,7 +66,7 @@ export class LiveInspectionManager implements LiveInspectionService {
       sink: this.sink,
       logger: this.log,
       brain: this.parts.brainFactory(brief),
-      ...(opts.redact ? { redact: opts.redact } : {}),
+      ...opts,
       voiceIn: this.parts.voiceIn,
       voiceOut: this.parts.voiceOut,
       onEnded: (id) => this.scheduleRemoval(id),
@@ -91,7 +91,7 @@ export class LiveInspectionManager implements LiveInspectionService {
       ext.close(4401)
       return false
     }
-    if (!entry.session.hasStarted && Date.now() > entry.expiresAt) {
+    if ((!entry.session.hasStarted && Date.now() >= entry.expiresAt) || !entry.session.checkAccess()) {
       ext.send({ type: 'error', code: 'token_expired', message: 'Session link expired' })
       ext.close(4401)
       return false

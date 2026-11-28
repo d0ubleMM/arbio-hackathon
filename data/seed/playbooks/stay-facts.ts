@@ -184,7 +184,7 @@ export const NEVER_SAY_STAY: string[] = [
   'names, phone numbers or company names of technicians, cleaners, cleaning partners, owners or the building management',
   'who is to blame, or any hint that the guest caused the problem',
   'a time or date that the responsible team has not confirmed',
-  'an amount of money, a refund or a free night before the policy has allowed it',
+  'an amount of money, a refund or a free night unless the guest explicitly requested compensation and the policy allowed it',
   'door codes, key-box codes, garage codes or Wi-Fi passwords in normal chat text; only the system action sends them',
   'ticket numbers, internal notes, policy limits, other guests’ bookings or how the assistant reached a decision',
   '"please wait" without saying until when the guest will hear from us',
@@ -384,26 +384,34 @@ export function carryOutMove(input: { id: string; when: Condition }): WorkRule {
   }
 }
 
-/** Full refund after a declined move or when no fix and no move is possible (HOW_WE_WORK #6, #9, #10). */
-export function cancelWithFullRefund(input: { id: string; when: Condition; reason: LocalizedText }): WorkRule {
-  return {
-    id: input.id,
+/** Stay support remains owned even when the guest declines a move without requesting any money. */
+export function unavailableStayWork(input: { id: string; when: Condition; reason: LocalizedText }): WorkRule[] {
+  const support: WorkRule = {
+    id: input.id + '_stay_support',
     when: input.when,
     team: 'guest_experience',
-    skill: 'refunds',
     scopeLevel: 'reservation',
     title: {
-      en: `${input.reason.en}: cancel the booking with a full refund of the unused nights and take over the guest. Cancelling within 48 hours of arrival is penalised by the platforms: check the channel first.`,
-      de: `${input.reason.de ?? input.reason.en}: Buchung stornieren, ungenutzte Nächte voll erstatten und den Gast übernehmen. Stornos innerhalb von 48 Stunden vor Anreise werden von den Plattformen bestraft: zuerst den Kanal prüfen.`,
+      en: `${input.reason.en}. Contact the guest, confirm where they can stay and agree what to do with their booking.`,
+      de: `${input.reason.de ?? input.reason.en}. Gast kontaktieren, Unterkunft klären und die nächsten Schritte für die Buchung vereinbaren.`,
     },
     guestLabel: { en: 'Our guest experience team takes care of your booking personally', de: 'Unser Guest-Experience-Team kümmert sich persönlich um deine Buchung' },
-    // The guest has no flat for the stay: high, which Arbio answers within two hours.
     priority: 'high',
     due: { kind: 'within_hours', hours: 2 },
     needsAccess: false,
     actFirst: false,
-    equipment: [],
     blockOnMissingEquipment: false,
+    equipment: [],
     evidence: [],
   }
+  return [support, {
+    ...support,
+    id: input.id,
+    skill: 'refunds',
+    title: {
+      en: 'Review the guest’s refund request for unused nights. Confirm any cancellation with the guest and check the booking channel and the applicable approval before processing it.',
+      de: 'Erstattungswunsch für ungenutzte Nächte prüfen. Eine Stornierung mit dem Gast abstimmen und vor der Bearbeitung Buchungskanal und Freigabe prüfen.',
+    },
+    guestLabel: { en: 'We review your request for the unused nights', de: 'Wir prüfen deinen Erstattungswunsch für die ungenutzten Nächte' },
+  }]
 }

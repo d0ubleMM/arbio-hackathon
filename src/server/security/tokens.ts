@@ -1,3 +1,4 @@
+import type { openGuestLinks } from './guest-links'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isoTime } from '@core/contracts'
 import type { Clock, Directory, GuestAccess, IsoTime, MediaAudience, MediaId, ReservationId, StaffId, TokenService } from '@core/contracts'
@@ -6,8 +7,8 @@ import type { Clock, Directory, GuestAccess, IsoTime, MediaAudience, MediaId, Re
  * Guest link tokens, staff sessions and signed media links.
  *
  * Guest tokens and session ids are 32 random bytes. They are looked up by their SHA-256 hash, so a presented
- * value is never compared with a stored one character by character. Everything lives in memory: after a
- * restart, guest links have to be issued again and staff log in again.
+ * value is never compared with a stored one character by character. Guest links can use the durable per-stay index.
+ * Staff sessions expire on restart.
  *
  * A guest link is valid until 24 hours after check-out as the directory knows it at the moment of the check,
  * so it follows a stay that was extended or shortened after the link was issued.
@@ -27,6 +28,7 @@ const AUDIENCES: Record<MediaAudience, true> = { guest: true, staff: true, contr
 const isAudience = (value: unknown): value is MediaAudience => typeof value === 'string' && Object.hasOwn(AUDIENCES, value)
 
 interface GuestRecord {
+  guestId: string
   reservationId: ReservationId
   hash: string
   /** Kept only to hand out the same link again; verification goes through the hash. */
@@ -49,7 +51,7 @@ function constantTimeEqual(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-export function createTokenService(options: { appSecret: string; staffPasscode: string; clock: Clock; directory: Directory }): TokenService {
+export function createTokenService(options: { appSecret: string; staffPasscode: string; clock: Clock; directory: Directory; guestLinks?: ReturnType<typeof openGuestLinks> }): TokenService {
   const { clock, directory } = options
   if (typeof options.appSecret !== 'string' || options.appSecret.trim() === '') {
     throw new Error('The app secret is empty. Set APP_SECRET to a random value (openssl rand -hex 32).')
@@ -70,13 +72,14 @@ export function createTokenService(options: { appSecret: string; staffPasscode: 
   /** undefined if the reservation is unknown or has no readable check-out. */
   function guestExpiryMs(reservationId: ReservationId): number | undefined {
     const reservation = directory.getReservation(reservationId)
-    const checkOutMs = reservation === undefined ? Number.NaN : Date.parse(reservation.checkOut)
+    const checkOutMs = reservation === undefined || reservation.status === 'cancelled' ? Number.NaN : Date.parse(reservation.checkOut)
     return Number.isNaN(checkOutMs) ? undefined : checkOutMs + GUEST_GRACE_MS
   }
 
   function forgetGuest(record: GuestRecord): void {
+    options.guestLinks?.forget(record.hash)
     guestByHash.delete(record.hash)
-    if (guestByReservation.get(record.reservationId) === record) guestByReservation.delete(record.reservationId)
+    if (guestByReservation.get(record.reservationId)?.hash === record.hash) guestByReservation.delete(record.reservationId)
   }
 
   /** Drops expired sessions and, if the store is still full, the oldest ones. */
@@ -98,17 +101,18 @@ export function createTokenService(options: { appSecret: string; staffPasscode: 
 
   return {
     issueGuestToken(reservationId: ReservationId): { token: string; expiresAt: IsoTime } {
-      if (directory.getReservation(reservationId) === undefined) throw new Error('Cannot issue a guest token: the reservation is unknown.')
+      const booking = directory.getReservation(reservationId)
+      if (!booking) throw new Error('Cannot issue a guest token: the reservation is unknown.')
       const expiresAtMs = guestExpiryMs(reservationId)
       if (expiresAtMs === undefined) throw new Error('Cannot issue a guest token: the reservation has no valid check-out time.')
       const now = nowMs()
       const current = guestByReservation.get(reservationId)
-      if (current !== undefined && expiresAtMs > now) return { token: current.token, expiresAt: toIso(expiresAtMs) }
+      if (current !== undefined && current.guestId===booking.guestId && expiresAtMs > now) return { token: current.token, expiresAt: toIso(expiresAtMs) }
       if (current !== undefined) forgetGuest(current)
-      const token = newToken()
+      const token = expiresAtMs > now && options.guestLinks ? options.guestLinks.issue(reservationId,booking.guestId) : newToken()
       // A token for a stay that is long over is returned but never stored, so it cannot be used.
       if (expiresAtMs > now) {
-        const record: GuestRecord = { reservationId, hash: sha256(token), token }
+        const record: GuestRecord = { reservationId, guestId:booking.guestId, hash: sha256(token), token }
         guestByHash.set(record.hash, record)
         guestByReservation.set(reservationId, record)
       }
@@ -117,10 +121,12 @@ export function createTokenService(options: { appSecret: string; staffPasscode: 
 
     verifyGuestToken(token: string): GuestAccess | undefined {
       if (typeof token !== 'string' || !TOKEN_SHAPE.test(token)) return undefined
-      const record = guestByHash.get(sha256(token))
+      const hash = sha256(token)
+      const persisted = options.guestLinks?.find(hash)
+      const record = options.guestLinks ? (persisted ? {...persisted,token,hash} : undefined) : guestByHash.get(hash)
       if (record === undefined) return undefined
       const expiresAtMs = guestExpiryMs(record.reservationId)
-      if (expiresAtMs === undefined || expiresAtMs <= nowMs()) {
+      if (expiresAtMs === undefined || expiresAtMs <= nowMs() || directory.getReservation(record.reservationId)?.guestId !== record.guestId) {
         forgetGuest(record)
         return undefined
       }

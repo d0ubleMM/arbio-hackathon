@@ -117,7 +117,7 @@ export interface CompensationRule {
   basis:
     | { type: 'percent_of_nightly_rate'; percent: number; nightsFact?: string }
     | { type: 'fixed'; amount: Money }
-  /** 'proactive': offered with the plan. 'on_request': only if the guest asks. */
+  /** Existing 'proactive' rules may be previewed on a plan after the guest requests compensation. All offers require a request. */
   offer: 'proactive' | 'on_request'
 }
 

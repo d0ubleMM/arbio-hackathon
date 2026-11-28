@@ -1,3 +1,5 @@
+import { approvalAmount } from './logic'
+import { chosenOption, declinesApproval } from '../../../src/core/call-out-choice'
 import { describe, expect, it } from 'vitest'
 import { staffInbox } from '../fixtures/staff'
 import { filterQuestions, groupTickets, ownerGroup, scopeChoices, scopeFor, sortQuestions, storeFor } from './logic'
@@ -63,4 +65,18 @@ describe('answer scope', () => {
   it('refuses a scope the question cannot name', () => {
     expect(() => scopeFor('unit', { level: 'global' })).toThrow()
   })
+})
+
+it('applies the emergency call-out fee to its selected option and records an explicit refusal as a refusal', () => {
+  const now = 'Jetzt, mit 180,00 EUR Anfahrtspauschale', next = 'Montag, nächster regulärer Termin zum normalen Tarif'
+  const question = {afterHoursCallOut:true as const,options:[now,next]}
+  const fee = {amountMinor:18000,currency:'EUR' as const}
+  const answer = {decision:'approve' as const,value:undefined,understoodAs:next,answerText:next,amount:fee}
+  expect(approvalAmount(question,answer)).toBeUndefined()
+  expect(approvalAmount(question,{...answer,understoodAs:now,answerText:now})).toEqual(fee)
+  expect(approvalAmount(question,{...answer,answerText:'Nachts nicht nötig',understoodAs:'Montag zum normalen Tarif'})).toBeUndefined()
+  expect(approvalAmount(question,{...answer,decision:'reject'})).toBeUndefined()
+  expect(approvalAmount({options:['Freigeben','Ablehnen']},{...answer,understoodAs:'Freigeben',answerText:'Freigeben'})).toEqual(fee)
+  expect(declinesApproval('Ablehnen')).toBe(true)
+  expect(chosenOption({options:[now,'Ablehnen']},{...answer,answerText:'Ablehnen',understoodAs:'Ablehnen'})).toBeUndefined()
 })

@@ -23,7 +23,7 @@ describe('adapter selection', () => {
       ['messaging', true],
       ['verification', false],
       ['analytics', false],
-      ['tickets', false],
+      ['tickets', true],
     ])
     expect(adapters.contractor.channel).toBe('web')
     expect(adapters.lookup).toBeUndefined()

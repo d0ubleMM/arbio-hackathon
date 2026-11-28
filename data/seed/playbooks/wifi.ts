@@ -22,7 +22,7 @@ import {
  * 2. if the router is in the flat, the guest restarts it and enters the password again;
  * 3. share the wifi of a neighbouring flat where possible;
  * 4. report it to the local repair team and create a repair job;
- * 5. offer compensation within the limits.
+ * 5. review compensation within the limits if the guest asks.
  * It is not a same-day fix (next working day, Monday on weekends) and it is more urgent for guests who work
  * from the flat and stay three nights or more.
  *
@@ -338,7 +338,7 @@ export const wifiPlaybook: Playbook = {
       when: allOf(isOneOf(STATUS, ['no_internet', 'cannot_join', 'drops']), is(WORKS_FROM_FLAT, true), atLeast(NIGHTS_AFFECTED, 1)),
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 20, nightsFact: NIGHTS_AFFECTED },
-      offer: 'proactive',
+      offer: 'on_request',
     },
     {
       id: 'comp_wifi_outage',

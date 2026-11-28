@@ -75,6 +75,7 @@ export interface PilotConfig {
   gemini?: GeminiConfig
   speech?: GradiumConfig
   external?: { connector: PilotTicketConnector; webhookToken: string }
+  simulateJobs?: boolean
   simulatedDelayMs?: number
   simulatedGuestUpdateMs?: number
   forecastUpdateMinutes?: number
@@ -109,6 +110,7 @@ export function createPilotApp(config: PilotConfig) {
   if (config.passcode.length < 12) throw new Error('The operator password must be at least 12 characters')
   const { reference, partnerJobs, scopeRedactor, conversationHistory } = loadPilotReference(config.packDir)
   const directory = createDirectory(reference)
+  store.bindGuestDirectory(directory)
   const redactor = scopeRedactor(
     createRedactor({ directory, secrets: createSecretResolver(reference.secrets) }),
   )
@@ -137,7 +139,7 @@ export function createPilotApp(config: PilotConfig) {
   const bridge = createPilotTicketBridge({
     store,
     directory,
-    mode: config.external ? 'external' : 'simulated',
+    mode: config.external ? 'external' : config.simulateJobs ? 'simulated' : 'operational',
     connector: config.external?.connector,
     mainYield,
     simulatedDelayMs: config.simulatedDelayMs,
@@ -146,7 +148,7 @@ export function createPilotApp(config: PilotConfig) {
   if (config.meetingImportToken && (config.meetingImportToken.length < 24 || config.meetingImportToken === config.external?.webhookToken))
     throw Error('Configure a separate meeting import token of at least 24 characters')
   const workload = createWorkloadService(store, directory, config.forecastUpdateMinutes, config.teamCapacity)
-  const provider = config.verifyProvider
+  const provider = config.verifyProvider?.testReservationId && bridge.source !== 'simulated' ? undefined : config.verifyProvider
   const entry = createPilotEntryConsent({
     store,
     directory,
@@ -188,8 +190,8 @@ export function createPilotApp(config: PilotConfig) {
           e.payload.ticketId === t.id,
       )?.payload
     if (creation?.type === 'ticket.external_synced')
-      return creation.system === 'pilot-simulated' ? 'simulated' : 'external'
-    if (t.derivedFrom.workRuleId === WIFI_CHECK && store.engine.world().cases[t.caseIds[0]]?.facts[externalTicketIntent(t.id)]?.value === true) return 'external'
+      return creation.system === 'pilot-simulated' ? 'simulated' : creation.system === 'pilot-operational' ? 'operational' : 'external'
+    if (store.engine.world().cases[t.caseIds[0]]?.facts[externalTicketIntent(t.id)]?.value === true) return 'external'
     return bridge.source
   }
   const guestView = (id: CaseId, unavailable = false, w = store.engine.world()) => {
@@ -265,7 +267,7 @@ export function createPilotApp(config: PilotConfig) {
     const grant = store.tokens.verifyGuestToken(token)
     if (!grant || (expected !== undefined && grant.reservationId !== expected)) throw new GuestAccessError(401)
     const current = (world ?? store.engine.world()).cases[id]
-    if (!current || current.reservationId !== grant.reservationId) throw new GuestAccessError(404)
+    if (!store.guestCanAccessCase(current, grant.reservationId)) throw new GuestAccessError(404)
     return current
   }
   function guestReply(c: Context<Vars>) {
@@ -530,11 +532,24 @@ export function createPilotApp(config: PilotConfig) {
   })
   app.post('/api/pilot/cases/:id/invite', (c) => {
     const cs = store.engine.world().cases[asId<CaseId>(c.req.param('id'))]
-    return cs ? c.json(invite(cs.id, cs.reservationId)) : c.body(null, 404)
+    return cs && store.guestCanAccessCase(cs,cs.reservationId) ? c.json(invite(cs.id, cs.reservationId)) : c.body(null, 404)
   })
   const repair = createRepairRoutes({store, media, crewKey:config.loginProxyKey, origin: url.origin, shareOrigin: shared?.origin, limiter: rateLimiter,
-    visual: repairVisual, redactor, assignee: bridge.assignee,
+    visual: repairVisual, redactor, assignee: bridge.assignee, fieldJobs:bridge.fieldJobs, activeJob:t=> {
+      const source = ticketSource(t)
+      return source === bridge.source || (source === 'operational' && bridge.source !== 'simulated')
+    },
+    mayEnter: (cs,t) => {
+      if (!t.needsAccess || t.scope.level === 'building') return
+      const consent = entry.view(cs.id,t.id)
+      return Boolean(consent?.mode === 'vonage' && consent.status === 'granted' &&
+        Date.parse(consent.window.from) <= clock.now().valueOf() && clock.now().valueOf() < Date.parse(consent.window.to))
+    },
     refreshOwnership: config.mainOwnsReservation ? id => mainYield.refresh(id,true) : undefined,
+    fieldAddress: cs => {
+      const address = directory.getBuilding(cs.buildingId)?.address
+      return address && [address.street,address.postalCode,address.city].filter(Boolean).join(', ')
+    },
     unitLabel: cs => directory.getUnit(cs.unitId)?.label ?? '',
   })
   app.route('/', repair.router)

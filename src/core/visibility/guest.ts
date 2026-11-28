@@ -1,9 +1,13 @@
+import { guestPlanSteps } from '../compensation-request'
+import { guestOwnsCase, matchesGuest } from '../guest-access'
+import { liveCaseAccessible } from '../live-access'
 import type {
   CaseId,
   CaseMedia,
   CaseState,
   GuestCaseView,
   GuestFinding,
+  GuestId,
   GuestHomeView,
   GuestMessage,
   GuestPlanCard,
@@ -91,15 +95,17 @@ function findings(c: CaseState, mediaIds: readonly MediaId[]): GuestFinding[] {
     )
 }
 
-function planCard(c: CaseState): GuestPlanCard | undefined {
+function planCard(c: CaseState, playbook: Playbook | undefined): GuestPlanCard | undefined {
   const plan = c.plan
   if (plan === undefined) return undefined
+  const steps = guestPlanSteps(c, playbook)
+  if (plan.steps.length > 0 && steps.length === 0) return undefined
   return {
     planId: plan.planId,
     version: plan.version,
     status: plan.status === 'proposed' ? 'awaiting_confirmation' : plan.status,
     understanding: [...plan.understanding],
-    steps: plan.steps.map((s) => ({ label: s.label, ...(s.window === undefined ? {} : { window: { ...s.window } }) })),
+    steps: steps.map((s) => ({ label: s.label, ...(s.window === undefined ? {} : { window: { ...s.window } }) })),
     asks: plan.asks.map((a) => ({
       id: a.id,
       kind: a.kind,
@@ -196,8 +202,7 @@ function onIt(tickets: TicketState[], ctx: StepContext): GuestCaseView['onIt'] {
 }
 
 function canStartLiveSession(c: CaseState, playbook: Playbook | undefined): boolean {
-  if (c.status === 'resolved' || playbook?.media === undefined) return false
-  return playbook.media.offerLiveSessionWhenUnclear || c.liveSession?.status === 'offered'
+  return c.channel === 'whatsapp' || c.liveSession?.status === 'offered' || playbook?.media?.offerLiveSessionWhenUnclear === true
 }
 
 function safetyNote(c: CaseState, playbook: Playbook | undefined, language: LanguageTag): string | undefined {
@@ -220,7 +225,7 @@ export function guestCase(world: WorldState, caseId: CaseId, deps: ViewDeps): Gu
   const ask = pendingAsk(c, { language, playbook, rules: deps.policyRules })
   const teamState = teamStateOf(c)
   const team = teamState !== undefined
-  const plan = planCard(c)
+  const plan = planCard(c, playbook)
   const note = safetyNote(c, playbook, language)
   const releases = caseReleases(world, c, deps.directory, now)
   const physically = c.status === 'resolved' ? undefined : onIt(tickets, { now, timeZone, language })
@@ -238,7 +243,7 @@ export function guestCase(world: WorldState, caseId: CaseId, deps: ViewDeps): Gu
     ...(ask === undefined ? {} : { pendingAsk: ask }),
     ...(note === undefined ? {} : { safetyNote: note }),
     canRequestHuman: c.status !== 'resolved' && !team,
-    canStartLiveSession: canStartLiveSession(c, playbook),
+    canStartLiveSession: canStartLiveSession(c, playbook) && liveCaseAccessible(c, deps.directory, now),
     resolved: c.status === 'resolved',
     updatedAt: updatedAt(c, tickets),
   }
@@ -259,7 +264,7 @@ export function guestHome(world: WorldState, reservationId: ReservationId, deps:
   const unit = deps.directory.getUnit(reservation.unitId)
   const building = unit === undefined ? undefined : deps.directory.getBuilding(unit.buildingId)
   const cases = Object.values(world.cases)
-    .filter((c) => c.reservationId === reservationId && knownToGuest(c))
+    .filter((c) => guestOwnsCase(c,reservation) && knownToGuest(c))
     .sort((a, b) => Date.parse(b.openedAt) - Date.parse(a.openedAt))
   const language = deps.directory.getGuest(reservation.guestId)?.language ?? cases[0]?.language ?? 'en'
   return {
@@ -272,8 +277,8 @@ export function guestHome(world: WorldState, reservationId: ReservationId, deps:
   }
 }
 
-export function guestMayReadMedia(world: WorldState, reservationId: ReservationId, mediaId: MediaId): boolean {
+export function guestMayReadMedia(world: WorldState, reservationId: ReservationId, mediaId: MediaId, guestId?: GuestId): boolean {
   return Object.values(world.cases).some(
-    (c) => c.reservationId === reservationId && c.media.some((m) => m.mediaId === mediaId && GUEST_MEDIA_ORIGINS.includes(m.origin)),
+    (c) => c.reservationId === reservationId && c.guestId !== null && (guestId === undefined || matchesGuest(c.guestId,guestId)) && c.media.some((m) => m.mediaId === mediaId && GUEST_MEDIA_ORIGINS.includes(m.origin)),
   )
 }

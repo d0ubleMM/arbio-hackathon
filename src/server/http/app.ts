@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { registerTicketDesk } from '../ticketing/desk'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { HttpApp, HttpDeps } from '@core/contracts'
 import { createRateLimiter } from '@server/security'
@@ -10,7 +11,7 @@ import { COST, limit, staffGrant } from './guards'
 import { registerCrewRoutes } from '../crew/routes'
 import { registerGuestRoutes } from './guest'
 import { responseHeaders } from './headers'
-import { fail } from './respond'
+import { fail, rateLimited } from './respond'
 import { registerPilotProxy } from './pilot-proxy'
 import { on } from './route'
 import { registerStaffRoutes } from './staff'
@@ -56,10 +57,18 @@ function requestLog(deps: HttpDeps, headers: Record<string, string>): Middleware
 
 /** Per-address budget for every API request, and no state-changing request from another site. */
 function apiGuard(deps: HttpDeps): MiddlewareHandler<AppEnv> {
+  // A live microphone exchanges ten small packets per second. Charge only this exact transport
+  // against its own bounded budget; ordinary case traffic shares its existing address bucket.
+  const voiceTraffic = createRateLimiter({capacity:240, refillPerSecond:120, clock:realTime})
+  const audioPath = /^\/api\/(?:phone\/web\/[0-9a-f-]{36}\.[\w-]{43}|staff\/cases\/[\w.-]{1,150}\/phone\/browser)\/call\/audio$/
   return async (c, next) => {
     if (!isApiPath(c.req.path)) return next()
     const changing = c.req.method !== 'GET' && c.req.method !== 'HEAD'
     if (changing && c.req.path.startsWith('/api/') && c.req.header('sec-fetch-site') === 'cross-site') return fail(c, 'forbidden')
+    if (c.req.method === 'POST' && audioPath.test(c.req.path) && c.req.header('content-type')?.toLowerCase() === 'audio/l16;rate=24000;channels=1') {
+      const packet = voiceTraffic.take(c.get('clientAddress'))
+      return packet.ok ? next() : rateLimited(c,packet.retryAfterSeconds)
+    }
     const limited = limit(c, deps, `addr:${c.get('clientAddress')}`, COST.read)
     if (limited !== undefined) return limited
     return next()
@@ -127,6 +136,7 @@ export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & H
   registerPilotProxy(app, { publicBaseUrl: deps.config.publicBaseUrl })
   registerGuestRoutes(app, ctx)
   registerStaffRoutes(app, ctx)
+  registerTicketDesk(app,deps)
   app.use('/api/staff/practice/*',async(c,next) => {
     const grant = staffGrant(c,deps,{mutating:true})
     return grant.ok ? next() : grant.response

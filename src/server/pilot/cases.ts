@@ -228,8 +228,7 @@ export function createPilotCases(
         const c = w.cases[id],
           plan = c?.plan
         if (
-          !c ||
-          c.reservationId !== reservationId ||
+          !store.guestCanAccessCase(c, reservationId) ||
           !plan ||
           plan.planId !== planId ||
           plan.version !== version
@@ -302,11 +301,11 @@ export function createPilotCases(
   }
   async function resolution(id: CaseId, reservationId: ReservationId, worked: boolean) {
     const before = store.engine.world().cases[id]
-    const remote = !worked && before?.reservationId === reservationId && before.playbookId === 'wifi' && before.selfHelp.length && canConfirm(before,store.engine.world())
+    const remote = !worked && store.guestCanAccessCase(before, reservationId) && before.playbookId === 'wifi' && before.selfHelp.length && canConfirm(before,store.engine.world())
       ? await wifi.inspect(before) : []
     return store.transact((w) => {
       const c = w.cases[id]
-      if (!c || c.reservationId !== reservationId) throw new PilotConflict()
+      if (!store.guestCanAccessCase(c, reservationId)) throw new PilotConflict()
       if (worked && c.status === 'resolved') return []
       if (!canConfirm(c, w)) throw new PilotConflict()
       const events: NewEvent[] = [
@@ -408,7 +407,8 @@ export function createPilotCases(
   async function resumeHeating(id: CaseId, token: string) {
     return store.transact(w => {
       const c = w.cases[id]
-      if (!c || store.tokens.verifyGuestToken(token)?.reservationId !== c.reservationId) throw new PilotConflict()
+      const grant = store.tokens.verifyGuestToken(token)
+      if (!grant || !store.guestCanAccessCase(c, grant.reservationId)) throw new PilotConflict()
       const report = legacyHeatingComplaint(c)
       if (!report || mainCaseFor(c)) return []
       const ledger = store.engine.eventsOfCase(id)

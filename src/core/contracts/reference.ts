@@ -250,6 +250,8 @@ export interface Directory {
   getLockDevice(id: string): LockDevice | undefined
   /** The moment the reference data was taken. */
   snapshotAt(): IsoTime
+  /** The guest in a dated reference snapshot, when that snapshot predates the case. */
+  snapshotGuestAt?(reservationId: ReservationId, at: IsoTime): GuestId | undefined
 }
 
 /**

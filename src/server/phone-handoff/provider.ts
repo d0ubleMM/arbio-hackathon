@@ -1,0 +1,132 @@
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { z } from 'zod'
+import type { HttpDeps } from '@core/contracts'
+import { createVonageAuth } from '../../adapters/vonage/auth'
+import { phoneDigits } from '../../adapters/vonage/phone'
+
+export interface PhoneConfig {
+  origin: string
+  number: string
+  desk: string
+  extension?: string
+  apiKey: string
+  signature: string
+  applicationId: string
+  privateKeyPath: string
+}
+export function phoneConfigFromEnv(env: Record<string, string | undefined>): PhoneConfig | undefined {
+  if (!env.ARBIO_VOICE_NUMBER && !env.ARBIO_BACKOFFICE_PHONE) return
+  const number = phoneDigits(env.ARBIO_VOICE_NUMBER ?? ''),
+    desk = phoneDigits(env.ARBIO_BACKOFFICE_PHONE ?? '')
+  const url = URL.canParse(env.PUBLIC_BASE_URL ?? '') ? new URL(env.PUBLIC_BASE_URL!) : undefined
+  const extension = env.ARBIO_BACKOFFICE_EXTENSION?.trim()
+  if (
+    !number ||
+    !desk ||
+    number === desk ||
+    !url ||
+    url.protocol !== 'https:' ||
+    url.href !== url.origin + '/' ||
+    !env.VONAGE_API_KEY ||
+    !env.VONAGE_SIGNATURE_SECRET ||
+    !env.VONAGE_APPLICATION_ID ||
+    !env.VONAGE_PRIVATE_KEY_PATH ||
+    (extension && !/^\d{1,12}$/.test(extension))
+  )
+    return
+  return {
+    number,
+    desk,
+    extension,
+    origin: url.origin,
+    apiKey: env.VONAGE_API_KEY,
+    signature: env.VONAGE_SIGNATURE_SECRET,
+    applicationId: env.VONAGE_APPLICATION_ID,
+    privateKeyPath: env.VONAGE_PRIVATE_KEY_PATH,
+  }
+}
+export function validWebhook(token: string | undefined, body: string, config: PhoneConfig, now: number) {
+  if (!token || token.length > 6000 || !token.startsWith('Bearer ')) return false
+  const parts = token.slice(7).split('.')
+  if (parts.length !== 3 || parts.some((p) => !/^[a-zA-Z0-9_-]+$/.test(p))) return false
+  const expected = createHmac('sha256', config.signature)
+    .update(parts[0] + '.' + parts[1])
+    .digest()
+  const actual = Buffer.from(parts[2], 'base64url')
+  if (actual.length !== expected.length || !timingSafeEqual(expected, actual)) return false
+  try {
+    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString()),
+      p = JSON.parse(Buffer.from(parts[1], 'base64url').toString())
+    return (
+      header.alg === 'HS256' &&
+      p.iss === 'Vonage' &&
+      p.api_key === config.apiKey &&
+      p.application_id === config.applicationId &&
+      typeof p.jti === 'string' &&
+      p.jti.length > 0 &&
+      Number.isInteger(p.iat) &&
+      Math.abs(now / 1000 - p.iat) <= 300 &&
+      p.payload_hash === createHash('sha256').update(body).digest('hex')
+    )
+  } catch {
+    return false
+  }
+}
+const uuid = /^(?:[\da-f]{32}|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i
+export const legId = z.string().regex(uuid)
+const fileHosts = new Set(['api.nexmo.com', 'api-us.nexmo.com', 'api-eu.nexmo.com', 'api-ap.nexmo.com'])
+export function fileUrl(value: unknown) {
+  if (typeof value !== 'string' || !URL.canParse(value)) return
+  const url = new URL(value)
+  if (
+    url.protocol === 'https:' &&
+    fileHosts.has(url.hostname) &&
+    !url.port &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
+    url.pathname.startsWith('/v1/files/') &&
+    uuid.test(url.pathname.slice('/v1/files/'.length))
+  )
+    return url.href
+}
+export function phoneProvider(config: PhoneConfig, deps: Pick<HttpDeps, 'logger' | 'clock'>, send = fetch) {
+  const auth = createVonageAuth(config, { logger: deps.logger, now: () => deps.clock.now() })
+  const authHeader = () => {
+    const h = auth.mediaAuthorization()
+    if (!h) throw Error('Phone provider unavailable')
+    return h
+  }
+  return {
+    async transcript(url: string): Promise<unknown> {
+      if (!fileUrl(url)) throw Error('Invalid transcript reference')
+      const response = await send(url, {
+        headers: { authorization: authHeader() },
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      })
+      if (!response.ok || !response.body) throw Error('Transcript unavailable')
+      const parts: Buffer[] = []
+      let count = 0
+      for await (const chunk of response.body) {
+        count += chunk.length
+        if (count > 5 * 1024 * 1024) throw Error('Transcript too large')
+        parts.push(Buffer.from(chunk))
+      }
+      return JSON.parse(Buffer.concat(parts).toString())
+    },
+    async hangup(uuid: string) {
+      if (!legId.safeParse(uuid).success) throw Error('Invalid call leg')
+      const response = await send('https://api.nexmo.com/v1/calls/' + uuid, {
+        method: 'PUT',
+        redirect: 'error',
+        headers: { authorization: authHeader(), 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'hangup' }),
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!response.ok && response.status !== 404) throw Error('Call release unavailable')
+    },
+  }
+}
+export type PhoneProvider = ReturnType<typeof phoneProvider>

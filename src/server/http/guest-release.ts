@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { getSignedCookie, setSignedCookie } from 'hono/cookie'
 import type { Context, Hono } from 'hono'
 import { asId, isoTime, type EffectId, type HttpDeps } from '@core/contracts'
+import { guestOwnsCase } from '@core/guest-access'
 import { guestRelease } from '@core/visibility/guest-releases'
 import { secretInstant } from '../engine/io/outbound'
 import { COST, guestCaseGrant, own, type GuestCaseGrant } from './guards'
@@ -41,7 +42,8 @@ export function registerGuestRelease(app: Hono<AppEnv>, deps: HttpDeps) {
       const [subject, until] = typeof proof === 'string' ? proof.split('.') : []
       if (subject !== binding(c,grant) || !(Number(until) > Date.now())) return fail(c,'forbidden')
     }
-    const stay = deps.directory.getReservation(grant.reservationId)!
+    const stay = deps.directory.getReservation(grant.reservationId)
+    if (!stay || !guestOwnsCase(grant.caseState,stay) || deps.tokens.verifyGuestToken(c.req.param('token') ?? '')?.reservationId !== stay.id) return fail(c,'not_found')
     const value = deps.secrets.resolve(ref, secretInstant(isoTime(now), stay.checkIn))
     const ssid = ref.name === 'wifi_password' ? deps.directory.getUnit(stay.unitId)?.attributes['wifi.ssid'] : undefined
     return value ? c.json({value,...(typeof ssid === 'string' && ssid ? {ssid} : {})}) : fail(c,'not_found')

@@ -36,7 +36,7 @@ it('binds repair evidence, retries, guest updates and reviewed lessons to the au
   let store = openPilotStore(path, { clock })
   const crewKey = 'crew-test-bridge-key-for-local-fixture-only'
   const boot = () =>
-    createPilotApp({ store, origin, loginProxyKey:crewKey, mediaDir: join(dir, 'media'), passcode: 'repair-flow-test-access' })
+    createPilotApp({simulateJobs:true, store, origin, loginProxyKey:crewKey, mediaDir: join(dir, 'media'), passcode: 'repair-flow-test-access' })
   let pilot = boot()
   const headers = { origin, 'content-type': 'application/json' }
   const staff = { ...headers, cookie: '', 'x-requested-with': 'backoffice' }

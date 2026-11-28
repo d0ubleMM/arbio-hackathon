@@ -1,3 +1,4 @@
+import { guestOwnsCase } from '@core/guest-access'
 import type { Context } from 'hono'
 import { getCookie } from 'hono/cookie'
 import type { CaseId, CaseState, HttpDeps, ReservationId, StaffId, ViewDeps } from '@core/contracts'
@@ -67,7 +68,7 @@ export function guestCaseGrant(c: Context<AppEnv>, deps: HttpDeps, cost: number)
   if (!grant.ok) return grant
   const caseId = parseId(ids.case, c.req.param('caseId'))
   const caseState = own(deps.engine.world().cases, caseId)
-  if (caseId === undefined || caseState === undefined || caseState.reservationId !== grant.reservationId) {
+  if (caseId === undefined || caseState === undefined || !guestOwnsCase(caseState,deps.directory.getReservation(grant.reservationId))) {
     return { ok: false, response: fail(c, 'not_found') }
   }
   return { ok: true, reservationId: grant.reservationId, caseId, caseState }

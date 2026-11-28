@@ -68,6 +68,7 @@ function synced(ticketId: TicketId, system: string, externalId: string, operatio
 
 async function mirrorOne(ctx: IoContext, event: EventEnvelope, world: WorldState, created: Map<TicketId, string>): Promise<NewEvent[]> {
   const { tickets } = ctx.deps.sinks
+  if (!tickets) return []
   const { payload } = event
   if (payload.type !== 'ticket.created' && payload.type !== 'ticket.updated' && payload.type !== 'ticket.work_reported' && payload.type !== 'ticket.closed') return []
   const ticket = world.tickets[payload.ticketId]
@@ -100,6 +101,7 @@ async function mirrorChange(
   externalId: string,
 ): Promise<NewEvent[]> {
   const { tickets } = ctx.deps.sinks
+  if (!tickets) return []
   const fields = { ticketId: ticket.id, operation: payload.type }
   if (payload.type === 'ticket.created') return []
   if (payload.type === 'ticket.updated') {
@@ -140,6 +142,7 @@ function writeAnalytics(ctx: IoContext, rows: AnalyticsEvent[]): void {
 
 export async function mirror(ctx: IoContext, batch: EventEnvelope[], world: WorldState): Promise<NewEvent[]> {
   writeAnalytics(ctx, analyticsRows(ctx, batch, world))
+  if (!ctx.deps.sinks.tickets) return []
   const created = new Map<TicketId, string>()
   const events: NewEvent[] = []
   for (const event of batch) events.push(...(await mirrorOne(ctx, event, world, created)))

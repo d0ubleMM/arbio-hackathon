@@ -234,7 +234,7 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
     if (!access) return ctx.body(null,401)
     const caseId = asId<CaseId>(ctx.req.param('caseId'))
     const initial = deps.store.engine.world().cases[caseId]
-    if (initial?.reservationId !== access.reservationId) return ctx.body(null,404)
+    if (!deps.store.guestCanAccessCase(initial,access.reservationId)) return ctx.body(null,404)
     if (initial.status === 'resolved') return ctx.body(null,409)
     if (!deps.rateLimiter.take('pilot-upload:' + access.reservationId).ok || active >= 4) return ctx.body(null,429)
     const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
@@ -257,7 +257,7 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
         if (signal.aborted) throw new InvalidMedia(408)
         if (!deps.store.tokens.verifyGuestToken(ctx.req.param('token'))) throw new InvalidMedia(409)
         const c = world.cases[caseId]
-        if (c?.reservationId !== access.reservationId || c.status === 'resolved' || c.resolution.reopenCount !== initial.resolution.reopenCount) throw new InvalidMedia(409)
+        if (!deps.store.guestCanAccessCase(c,access.reservationId) || c.status === 'resolved' || c.resolution.reopenCount !== initial.resolution.reopenCount) throw new InvalidMedia(409)
         if (c.media.length >= 64) throw new InvalidMedia(429)
         deps.store.repairs.markGuestPrepared(meta.id)
         const events: NewEvent[] = [{ actor: { kind: 'guest', reservationId: access.reservationId }, payload: { type: 'guest.media_received',
@@ -281,7 +281,7 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
       if (ctx.req.header('x-arbio-read-router') === '1' && deps.readRouterPhoto && kind === 'photo' && initial.playbookId === 'wifi') {
         const canRead = () => {
           const current = deps.store.engine.world().cases[caseId]
-          return current?.reservationId === access.reservationId && current.playbookId === 'wifi' && current.status !== 'resolved' &&
+          return deps.store.guestCanAccessCase(current,access.reservationId) && current.playbookId === 'wifi' && current.status !== 'resolved' &&
             current.owner.kind === 'agent' && current.status !== 'handed_over' && current.resolution.reopenCount === initial.resolution.reopenCount &&
             callLifecycle(deps.store.engine.eventsOfCase(caseId)).phase === 'assistant' && !deps.store.repairs.isRetired(receipt.mediaId) &&
             !!deps.store.tokens.verifyGuestToken(ctx.req.param('token'))

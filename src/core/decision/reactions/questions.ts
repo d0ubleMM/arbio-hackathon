@@ -1,3 +1,4 @@
+import { currentCompensationEntry } from '../../compensation-request'
 import type {
   CaseId,
   CaseState,
@@ -47,6 +48,7 @@ function compensationEvents(input: ReactionInput<QuestionAnswered>, c: CaseState
   if (asked === undefined) return []
   if (p.decision === 'reject') return [{ type: 'compensation.decided', caseId: c.id, ruleId, approved: false, amount: asked, by: p.staffId }]
   // Nothing the policy would let through: no decision is recorded, the case goes on without an offer.
+  if (!currentCompensationEntry(c, entry) || q.askedAt < entry.at) return []
   const amount = approvedAmount(input, c, ruleId, q, asked)
   if (amount === undefined) return []
   const approved = amount.amountMinor > 0
@@ -55,7 +57,7 @@ function compensationEvents(input: ReactionInput<QuestionAnswered>, c: CaseState
   if (!approved || !agentMaySpeak(c)) return [decided]
   const offered: CompensationOffered = { type: 'compensation.offered', caseId: c.id, ruleId, amount }
   const text = say('compensationOffer', c.language, { amount: formatMoney(amount, c.language), kind: compensationKind(entry.kind, c.language) })
-  return [decided, offered, guestMessage(input.deps, c, 'offer', text)]
+  return [decided, offered, guestMessage(input.deps, c, 'offer', text,{compensationRuleId:ruleId})]
 }
 
 function systemActionEvents(input: ReactionInput<QuestionAnswered>, c: CaseState, ruleId: string): EventPayload[] {

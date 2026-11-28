@@ -9,7 +9,7 @@ export function defaultConfig(overrides: Partial<LiveConfig> = {}): LiveConfig {
     resumeGraceSeconds: 60,
     helloTimeoutMs: 10_000,
     brainTimeoutMs: 15_000,
-    observeEveryMs: 2_000,
+    observeEveryMs: 900,
     watchWindowMs: 25_000,
     captureTimeoutMs: 12_000,
     roomConnectTimeoutMs: 45_000,
@@ -67,6 +67,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env, overrides: P
           // Gemini 4 rejects thinking level MINIMAL and ignores temperature; LOW keeps it interactive.
           // Faster and cheaper alternative: GEMINI_MODEL_LIVE_BRAIN=gemini-3.5-flash-lite (MINIMAL thinking).
           model: pick(env, 'GEMINI_MODEL_LIVE_BRAIN') || 'gemini-4-hydrogen',
+          visualModel: pick(env, 'GEMINI_MODEL_LIVE_VISION') || pick(env, 'GEMINI_MODEL_LIVE_BRAIN') || 'gemini-3.5-flash-lite',
           // Bounding boxes (box_2d, 0..1000) are documented on gemini-4-hydrogen.
           boxModel: pick(env, 'GEMINI_MODEL_BOXES') || 'gemini-3.5-flash-lite', // same boxes, 3x faster (dev/latency.ts, 28.11.)
           thinkingLevel: pick(env, 'GEMINI_THINKING_LEVEL') || (/^gemini-4/.test(pick(env, 'GEMINI_MODEL_LIVE_BRAIN') || 'gemini-4') ? 'LOW' : ''),

@@ -267,7 +267,7 @@ export const pestsPlaybook: Playbook = {
       when: bedBugs,
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 100, nightsFact: NIGHTS_AFFECTED },
-      offer: 'proactive',
+      offer: 'on_request',
     },
     {
       id: 'comp_pests',

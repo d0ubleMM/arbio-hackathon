@@ -4,7 +4,7 @@ import {
   allOf,
   anyOf,
   arrivesTodayFact,
-  cancelWithFullRefund,
+  unavailableStayWork,
   fact,
   holdReplacementFlat,
   is,
@@ -26,7 +26,7 @@ import {
  * react (keypad blinks red, Studio 11 with a low lock battery), the backup key comes next: the guest is told
  * where the key box is and the system sends its code separately. A used backup key opens a job that stays
  * open until the cleaning partner finds the key back in its box. Still no way in: the on-call team, a
- * locksmith or a move, and a declined move means a full refund. A child alone inside or a medical need
+ * locksmith or a move, and Guest Experience owns the booking after a declined move. A child alone inside or a medical need
  * means emergency services first.
  */
 
@@ -491,7 +491,7 @@ export const accessPlaybook: Playbook = {
       blockOnMissingEquipment: false,
       evidence: [],
     },
-    cancelWithFullRefund({
+    ...unavailableStayWork({
       id: 'refund_move_declined',
       when: allOf(stillOutside, is(fact('guest.accepts_move'), false)),
       reason: { en: 'No way into the flat and the guest declined the move', de: 'Kein Zugang zur Wohnung und der Gast lehnt den Umzug ab' },
@@ -500,12 +500,12 @@ export const accessPlaybook: Playbook = {
 
   compensation: [
     {
-      // HOW_WE_WORK #6: a move must be offered; if the guest says no, they get a full refund.
+      // HOW_WE_WORK #6: a move must be offered; unused nights may be refunded when the guest requests it.
       id: 'full_refund_move_declined',
       when: allOf(stillOutside, is(fact('guest.accepts_move'), false)),
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 100, nightsFact: fact('stay.nights_remaining') },
-      offer: 'proactive',
+      offer: 'on_request',
     },
   ],
 

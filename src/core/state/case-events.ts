@@ -1,3 +1,4 @@
+import { compensationRequestTurn, currentCompensationEntry, requestReference } from '../compensation-request'
 import { freshWifiEpisode } from '../wifi'
 import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
 import type {
@@ -50,6 +51,7 @@ function newCase(p: CaseOpened, at: IsoTime): CaseState {
   return {
     id: p.caseId,
     reservationId: p.reservationId,
+    ...(p.guestId === undefined ? {} : {guestId:p.guestId}),
     unitId: p.unitId,
     buildingId: p.buildingId,
     channel: p.channel,
@@ -215,8 +217,9 @@ const sameRule = (ruleId: string) => (entry: { ruleId: string }) => entry.ruleId
  * kept, so that money that was granted always counts against the limits. The kind is then unknown and
  * recorded as a refund.
  */
-function unproposed(ruleId: string, amount: Money, at: IsoTime): CompensationState {
-  return { ruleId, kind: 'refund', requested: amount, status: 'proposed', at }
+function unproposed(c: CaseState, ruleId: string, amount: Money, at: IsoTime): CompensationState {
+  const request = compensationRequestTurn(c)
+  return { ruleId, kind: 'refund', requested: amount, status: 'proposed', at, requestReference: request ? requestReference(request) : null }
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -467,13 +470,16 @@ export const caseHandlers = {
   // A rule whose money was already granted (approved, offered or accepted) keeps that entry: a second
   // proposal must not erase it, or the policy's limits would undercount what this reservation received.
   'compensation.proposed': onCase((c, p, at) => {
-    const granted = c.compensation.some((e) => e.ruleId === p.ruleId && GRANTED.includes(e.status))
+    const request = compensationRequestTurn(c)
+    const granted = c.compensation.some(e => e.ruleId === p.ruleId && GRANTED.includes(e.status) &&
+      (e.status === 'accepted' || !request || currentCompensationEntry(c, e)))
     if (granted) return c
     return {
       ...c,
       compensation: upsert(c.compensation, sameRule(p.ruleId), () => ({
         ruleId: p.ruleId,
         kind: p.kind,
+        requestReference: request ? requestReference(request) : null,
         requested: p.requested,
         status: 'proposed',
         at,
@@ -484,7 +490,7 @@ export const caseHandlers = {
   'compensation.decided': onCase((c, p, at) => ({
     ...c,
     compensation: upsert(c.compensation, sameRule(p.ruleId), (known) => ({
-      ...(known ?? unproposed(p.ruleId, p.amount, at)),
+      ...(known ?? unproposed(c, p.ruleId, p.amount, at)),
       amount: p.amount,
       status: p.approved ? 'approved' : 'rejected',
       decidedBy: p.by,
@@ -495,7 +501,7 @@ export const caseHandlers = {
   'compensation.offered': onCase((c, p, at) => ({
     ...c,
     compensation: upsert(c.compensation, sameRule(p.ruleId), (known) => ({
-      ...(known ?? unproposed(p.ruleId, p.amount, at)),
+      ...(known ?? unproposed(c, p.ruleId, p.amount, at)),
       amount: p.amount,
       status: 'offered',
       at,
