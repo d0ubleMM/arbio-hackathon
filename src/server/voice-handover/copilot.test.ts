@@ -31,17 +31,60 @@ describe('staff live copilot', () => {
     }
   })
 
-  it('shows a redacted imported guest request when there is no specific playbook guidance', () => {
+  it('distinguishes an imported report from the guest’s latest reply and replaces it for a new concern', () => {
     const d = fixture()
     const c = d.engine.world().cases[d.caseId]
     const imported = {...c, source:'import' as const, playbookId:null, category:null, guestSummary:[], selfHelp:[],
       transcript:[{id:d.ids.next('message'), at:c.openedAt, from:'guest' as const,
       historical:true, text:'Can we invite friends for dinner? Please reply to guest@example.test.', mediaIds:[]},
-      {id:d.ids.next('message'), at:c.openedAt, from:'guest' as const, historical:true, text:'Yes.', mediaIds:[]}]}
+      {id:d.ids.next('message'), at:c.openedAt, from:'guest' as const, historical:true, text:'No.', mediaIds:[]}]}
     const view = buildLiveCopilot(imported, [], d.directory, d.redactor.generic, 'staff')
-    expect(view.situation).toEqual([expect.stringMatching(/Last imported guest message.*friends for dinner.*\[EMAIL\]/)])
+    expect(view.situation).toEqual([expect.stringMatching(/Guest report from imported history.*friends for dinner.*\[EMAIL\]/),
+      'Latest imported guest reply · No.'])
     expect(view.heard).toBeUndefined()
     expect(JSON.stringify(view)).not.toContain('guest@example.test')
+    imported.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', historical:true, text:'Can you store my violin?', mediaIds:[]})
+    expect(buildLiveCopilot(imported, [], d.directory, d.redactor.generic, 'staff').situation).toEqual([
+      'Guest report from imported history · Can you store my violin?',
+    ])
+  })
+
+  it.each([
+    ['The shower is cold.', 'Nur die Dusche ist betroffen.'],
+    ['The Wi-Fi stopped working.', 'Both are affected.'],
+    ['Can I get a refund?', 'Seit gestern ist das so.'],
+  ])('keeps the case evidence for a contextual reply to %s', (opening, reply) => {
+    const d = fixture()
+    const c = d.engine.world().cases[d.caseId]
+    const add = (text:string) => c.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', text, mediaIds:[]})
+    const view = () => buildLiveCopilot(c, [], d.directory, d.redactor.generic, 'staff')
+    add(opening)
+    const before = view()
+    expect(before.situation.length).toBeGreaterThan(0)
+    add(reply)
+    expect(view()).toMatchObject({situation:before.situation, sources:before.sources, suggestion:before.suggestion, heard:{text:reply}})
+  })
+
+  it.each(['Im Bad geht das Licht nicht.', 'In the bathroom the light doesn’t work.',
+    'Today we would like two extra pillows.', 'In the bedroom the lamp is broken.'])(
+    'asks for clarification when a time or location introduces a fresh request: %s', text => {
+      const d = fixture()
+      const c = d.engine.world().cases[d.caseId]
+      c.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', text, mediaIds:[]})
+      expect(buildLiveCopilot(c, [], d.directory, d.redactor.generic, 'staff')).toMatchObject({
+        heard:{text}, situation:[], sources:[], suggestion:expect.stringMatching(/most urgent issue/),
+      })
+    })
+
+  it('keeps the latest spoken evidence when a guest follows it with a captionless photo', () => {
+    const d = fixture()
+    const c = d.engine.world().cases[d.caseId]
+    c.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', text:'The towels are dirty.', mediaIds:[]})
+    const view = () => buildLiveCopilot(c, [], d.directory, d.redactor.generic, 'staff')
+    const before = view()
+    expect(before.situation).toContain('Cleanliness concern')
+    c.transcript.push({id:d.ids.next('message'), at:c.openedAt, from:'guest', text:'', mediaIds:[asId('photo')]})
+    expect(view()).toEqual(before)
   })
 
   it('uses the newest guest or staff turn while preserving case history and failed self-help', async () => {

@@ -18,7 +18,7 @@ function executable(file: string) {
 /** Resolve once when mounting the route, before offering local dictation to either participant. */
 export function localCallTranscriber(config?: LocalWhisperConfig) {
   const modelPath = config?.modelPath ?? process.env.LOCAL_WHISPER_MODEL?.trim()
-  const binary = config?.executable ?? process.env.LOCAL_WHISPER_BIN?.trim() ?? 'whisper-cli'
+  const binary = config?.executable?.trim() || process.env.LOCAL_WHISPER_BIN?.trim() || 'whisper-cli'
   if (!modelPath || !usableFile(modelPath, constants.R_OK) || !executable(binary) || !executable('ffmpeg')) return
   return async (bytes: Uint8Array, mime: string, language: string) => {
     const pcm = await toPcm24k(bytes, mime)

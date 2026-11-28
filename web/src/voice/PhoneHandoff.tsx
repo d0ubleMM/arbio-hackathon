@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Ref, type RefObject } from 'react'
 import { useParams } from 'react-router'
-import { VoiceHandover } from './VoiceHandover'
+import { VoiceHandover, type CallComposerSend } from './VoiceHandover'
 type Info = {
   configured: boolean
   mode?: 'browser'
@@ -35,15 +35,17 @@ const labels: Record<string, [string, string]> = {
   expired: ['Anrufeinladung abgelaufen', 'Call invitation expired'],
 }
 interface ContactProps {
+  composerSendRef?: RefObject<CallComposerSend | null>
   caseId?: string
   token?: string
   language?: string
   onInsert?: (text: string) => void
   canInsert?: boolean
   returnFormId?: string
-  onCaseReturn?: () => void
+  returnFormRef?: Ref<HTMLFormElement>
+  onCallChange?: () => void
 }
-function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFormId, onCaseReturn }: ContactProps) {
+function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFormId, returnFormRef, onCallChange, composerSendRef }: ContactProps) {
   const base = caseId
     ? '/api/staff/cases/' + encodeURIComponent(caseId) + '/phone'
     : '/api/phone/web/' + encodeURIComponent(token!)
@@ -61,10 +63,8 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
         cache: 'no-store',
         signal,
       })
-      // The main desk call exists even when the optional phone integration is absent.
-      const phoneUnavailable = caseId !== undefined && res.status === 404
-      if (!res.ok && !phoneUnavailable) throw Error()
-      const data: Info = phoneUnavailable ? { configured: false } : await res.json()
+      if (!res.ok) throw Error()
+      const data = (await res.json()) as Info
       if (!signal?.aborted && active.current) {
         setInfo(data)
         setError(false)
@@ -116,17 +116,17 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
           : t('Anruf wird geladen …', 'Loading call …')}
       </p>
     )
-  if (caseId && !info.state) return <VoiceHandover caseId={caseId} language={language} onInsert={onInsert} canInsert={canInsert} returnFormId={returnFormId} />
+  const deskCall = caseId && <VoiceHandover caseId={caseId} language={language}
+    onInsert={onInsert} canInsert={canInsert} returnFormId={returnFormId}
+    returnFormRef={returnFormRef} onCallChange={onCallChange} />
+  if (caseId && !info.state) return deskCall
   const state = info.state && labels[info.state]
   const live = info.state === 'waiting' || info.state === 'requested'
   const browser = info.mode === 'browser'
+  const phoneFinished = ['filed', 'review', 'unrecorded', 'no_answer', 'failed', 'expired'].includes(info.state ?? '')
   const ownChoice = token ? info.guestConsent : info.staffConsent
   return (
     <section className="case-phone" aria-live="polite">
-      {caseId && returnFormId && !(browser && live) && <form id={returnFormId} onSubmit={e => {
-        e.preventDefault()
-        onCaseReturn?.()
-      }} />}
       <h3>{browser ? t('Audiogespräch', 'Audio call') : t('Telefonat', 'Phone call')}</h3>
       {state && (
         <p>
@@ -176,9 +176,10 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
               token={token}
               language={info.language ?? language}
               transcriptionAllowed={!!info.notes}
+              composerSendRef={caseId && info.mine && info.notes ? composerSendRef : undefined}
               onInsert={onInsert}
               canInsert={canInsert}
-              returnFormId={returnFormId}
+              returnFormId={returnFormId} returnFormRef={returnFormRef} onCallChange={onCallChange}
               automaticFollowUp
               onGuestHangup={
                 token && info.staffConsent != null ? () => submit(base + '/end', null) : undefined
@@ -214,6 +215,7 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
           )}
         </>
       )}
+      {phoneFinished && deskCall}
     </section>
   )
 }

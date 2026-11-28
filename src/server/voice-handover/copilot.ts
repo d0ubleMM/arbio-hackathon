@@ -43,12 +43,13 @@ function continuesConversation(text: string) {
   const rest = turn.replace(/^(?:yes|no|yeah|okay|ok|sure|thanks|ja|nein|genau|stimmt|danke)\b[, ]*/i, '')
   if (!rest) return true
   if (/[,;:!?].*\S/.test(rest)) return false
-  // A short location or time is an answer. A fresh clause after it can report a different issue.
-  const detail = /^(?:since|seit|yesterday|gestern|today|heute|only|nur|both|beide|in the|im|in der|at the)\b/i
-  const newClause = /\b(?:is|are|does|has|have|ist|sind|hat|haben|brauche|fehlt|funktioniert)\b/i
+  // Match the complete detail, rather than treating every statement starting with a location as a reply.
+  const fragment = rest.replace(/\s+(?:(?:is|are) affected|(?:ist|sind) betroffen|ist (?:das|es) so)$/i, '')
+  const time = /^(?:(?:since|seit) [\p{L}\d:-]+(?: [\p{L}\d:-]+)?|(?:yesterday|gestern|today|heute)(?: \p{L}+)?)$/iu
+  const scope = /^(?:both|beide|(?:in the|in der|im|at the|only(?: the)?|nur(?: der| die| das)?) [\p{L}-]+)$/iu
   const reference = /^(?:still|immer noch|noch immer|schon|it['’]s|(?:it|that|this|es|das)\s+(?:is|was|still|has|does|did|ist|war|bleibt|hat|geht|funktioniert))\b/i
   const followUp = /^(?:what (?:now|next)|and now|how (?:long|soon)|why|und (?:jetzt|dann)|wie (?:lange|geht es (?:jetzt )?weiter)|warum|not yet|noch nicht|nach wie vor|same as before|wie vorher)$/i
-  return (detail.test(rest) && !newClause.test(rest)) || reference.test(rest) || followUp.test(rest)
+  return time.test(fragment) || scope.test(fragment) || reference.test(rest) || followUp.test(rest)
 }
 
 function guestTopic(c: CaseState): Topic | undefined {
@@ -152,8 +153,10 @@ export function buildLiveCopilot(
   let currentSubject = false
   let staffCommitted = false
   let importedReport: string | undefined
+  let importedReply: string | undefined
   function readTurn(text: string, speaker: 'guest' | 'staff', source: 'turn' | 'imported' | 'summary' | 'reservation') {
     const full = redact(text)
+    if (!full.trim()) return
     // A guest can explicitly withdraw an earlier diagnosis or request in the same turn.
     const withdrawal = /\b(?:i (?:do not|don['’]t) (?:want|need)|it(?: is|['’]s) not|ich (?:will|brauche) kein(?:e|en)?|es ist kein(?:e|en)?)\s+(?:a |an )?(refund|compensation|mould|mold|erstattung|schimmel)\b/i
     const withdrawn = speaker === 'guest' && full.match(withdrawal)
@@ -177,8 +180,13 @@ export function buildLiveCopilot(
       else if (motive === 'appointment' && !focus) cue = motive
       return
     }
-    if (!full.trim()) return
-    if (source === 'imported' && (!importedReport || !continuesConversation(clean))) importedReport = full.slice(0, 240)
+    if (source === 'imported') {
+      if (importedReport && continuesConversation(clean)) importedReply = full.slice(0, 240)
+      else {
+        importedReport = full.slice(0, 240)
+        importedReply = undefined
+      }
+    }
     const dry = /stays? in the (?:basin|sink)|floor is dry|(?:boden bleibt|boden ist) trocken|bleibt im (?:becken|waschbecken)/i.test(clean)
     const wet = /water (?:is |has )?(?:on|reached|reaching) the floor|wasser (?:steht |läuft )?auf (?:dem|den) boden/i.test(clean)
     if (dry || wet) waterOnFloor = wet
@@ -260,7 +268,8 @@ export function buildLiveCopilot(
   for (const entry of calls) readTurn(entry.text, entry.speaker, entry.historical ? 'imported' : 'turn')
   if (!currentSubject) { focus = undefined; topic = undefined; cue = undefined }
   if (topic) situation.push(words[topic])
-  else if (!focus && importedReport) situation.push(t('Letzte importierte Gastmeldung', 'Last imported guest message') + ' · ' + importedReport)
+  else if (!focus && importedReport) situation.push(t('Gastmeldung im importierten Verlauf', 'Guest report from imported history') + ' · ' + importedReport)
+  if (importedReport && importedReply) situation.push(t('Letzte Gastantwort im importierten Verlauf', 'Latest imported guest reply') + ' · ' + importedReply)
   if (topic === 'tap' && waterOnFloor) situation.push(t('Gast meldet Wasser auf dem Boden.', 'Guest reports water on the floor.'))
   const failed = c.selfHelp.filter(step => currentSubject && step.worked === false && (!ended || step.at > ended.at))
   if (failed.length) {
@@ -330,7 +339,8 @@ export function buildLiveCopilot(
     cue === 'followUp' ? t('Mündliche Zusagen nach dem Gespräch im Aufgabenentwurf prüfen.', 'Review spoken commitments in the follow-up draft after the call.') :
     failed.length ? t('Der erste Lösungsversuch ist dokumentiert. Knüpfe an sein Ergebnis an.', 'The attempted fix is documented. Build on its result.') :
     t('Verfügbarkeit des Gastes und bestätigten Besuchstermin getrennt festhalten.', 'Record guest availability separately from a confirmed visit.')
-  const lastTurn = calls.findLast(m => !m.historical)
+  // Attachments are evidence in the case view. Only a turn with words can be heard or interpreted as a reply.
+  const lastTurn = calls.findLast(m => !m.historical && m.text.trim())
   const heard = lastTurn && {speaker: lastTurn.speaker, text: redact(lastTurn.text).slice(0, 320)}
   const upset = lastTurn?.speaker === 'guest' && classifyGuestTurn(redact(lastTurn.text)) === 'severe_upset'
   const acknowledge = upset ? t('Ich verstehe, wie ärgerlich das ist. ', 'I can hear how frustrating this has been. ') : ''

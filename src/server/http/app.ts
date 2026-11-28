@@ -7,13 +7,14 @@ import type { AppEnv, AppOptions, RouteContext } from './types'
 import { clientAddress } from './client-address'
 import { registerDevRoutes } from './dev'
 import { practiceRoutes } from '../practice/routes'
-import { COST, limit, staffGrant } from './guards'
+import { COST, limit, own, staffGrant } from './guards'
 import { registerCrewRoutes } from '../crew/routes'
 import { registerGuestRoutes } from './guest'
 import { responseHeaders } from './headers'
 import { fail, rateLimited } from './respond'
 import { registerPilotProxy } from './pilot-proxy'
 import { on } from './route'
+import { ids, parseId } from './schemas'
 import { registerStaffRoutes } from './staff'
 import { DEFAULT_WEB_DIST, isApiPath, registerWebClient } from './static'
 
@@ -145,6 +146,14 @@ export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & H
   registerCrewRoutes(app, ctx, options.repairVisual)
   if (deps.config.demoMode && deps.demo !== undefined) registerDevRoutes(app, ctx, deps.demo)
   registerMounts(app, deps.mount ?? [], deps.config.publicBaseUrl)
+  // A mounted phone adapter takes precedence. The standard desk call still runs without it.
+  app.get('/api/staff/cases/:caseId/phone', c => {
+    const grant = staffGrant(c, deps, { mutating: false })
+    if (!grant.ok) return grant.response
+    const caseId = parseId(ids.case, c.req.param('caseId'))
+    if (!own(deps.engine.world().cases, caseId)) return fail(c, 'not_found')
+    return c.json({ configured: false })
+  })
   registerWebClient(app, options.webDistDir ?? DEFAULT_WEB_DIST)
 
   app.notFound((c) => fail(c, 'not_found'))

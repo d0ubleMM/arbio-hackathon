@@ -20,6 +20,10 @@ it('offers local transcription only with a readable model and both configured ex
     expect(localCallTranscriber(config)).toBeUndefined()
     writeFileSync(join(dir, 'ffmpeg'), '', { mode: 0o700 })
     expect(localCallTranscriber(config)).toBeTypeOf('function')
+    vi.stubEnv('LOCAL_WHISPER_MODEL', modelPath)
+    vi.stubEnv('LOCAL_WHISPER_BIN', '   ')
+    writeFileSync(join(dir, 'whisper-cli'), '', { mode: 0o700 })
+    expect(localCallTranscriber()).toBeTypeOf('function')
     rmSync(modelPath)
     expect(localCallTranscriber(config)).toBeUndefined()
   } finally {
