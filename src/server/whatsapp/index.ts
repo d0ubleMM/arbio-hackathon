@@ -1,0 +1,126 @@
+import { Hono } from 'hono'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { asId, type CaseId, type EventStore, type HttpDeps, type ReservationId } from '@core/contracts'
+import { readJson, readLimited } from '../http/body'
+import { staffGrant } from '../http/guards'
+import type { AppEnv } from '../http/types'
+import { createGuestWhatsApp } from './channel'
+import { createWhatsAppMedia, whatsAppMediaFields } from './media'
+import { openWhatsAppStore } from './store'
+import { createWhatsAppProvider, digits, type WhatsAppConfig } from './provider'
+
+const phone = z
+  .string()
+  .regex(/^\+?[1-9]\d{6,14}$/)
+  .transform(digits)
+const inbound = z.object({
+  channel: z.literal('whatsapp'),
+  message_uuid: z.uuid(),
+  from: phone,
+  to: phone,
+  timestamp: z.iso.datetime({ offset: true }),
+  message_type: z.string().max(80),
+  text: z.string().max(6000).optional(),
+  ...whatsAppMediaFields,
+})
+const status = z.object({
+  channel: z.literal('whatsapp'),
+  message_uuid: z.uuid(),
+  from: phone,
+  to: phone,
+  status: z.enum(['submitted', 'delivered', 'read', 'rejected', 'undeliverable', 'failed']),
+  client_ref: z.string().max(100).optional(),
+})
+export function openWhatsApp(
+  deps: HttpDeps,
+  events: EventStore,
+  cfg: WhatsAppConfig,
+  opts: {
+    send?: (phone: string, body: string, ref: string) => Promise<string>
+    phone?: (id: CaseId, number: string) => Promise<string | undefined>
+  } = {},
+) {
+  if (!deps.redactor) throw Error('WhatsApp requires case redaction')
+  const db = openWhatsAppStore(join(deps.config.dataDir, 'whatsapp.sqlite'))
+  const provider = createWhatsAppProvider(cfg, deps.logger)
+  const channel = createGuestWhatsApp(deps, events, db, cfg, opts.send ?? provider.send, {
+    ...opts,
+    attach: createWhatsAppMedia(deps, cfg),
+  })
+  const app = new Hono<AppEnv>()
+  let timer: ReturnType<typeof setInterval> | undefined
+  const wake = () => {
+    if (!timer) return
+    void channel.flush().catch(() => deps.logger.error('whatsapp.transport_unavailable'))
+  }
+  app.post('/webhooks/whatsapp/:kind/:key?', async (c) => {
+    const kind = c.req.param('kind')
+    if (kind !== 'inbound' && kind !== 'status') return c.body(null, 404)
+    const raw = await readLimited(c.req.raw, 64 * 1024)
+    if (!raw.ok) return c.body(null, raw.reason === 'too_large' ? 413 : 400)
+    if (!provider.authorized(raw.bytes, c.req.header('authorization') ?? '', c.req.param('key')))
+      return c.body(null, 401)
+    let body: unknown
+    try {
+      body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw.bytes))
+    } catch {
+      return c.body(null, 400)
+    }
+    if (kind === 'status') {
+      const parsed = status.safeParse(body)
+      if (!parsed.success) return c.body(null, 400)
+      if (parsed.data.from === cfg.whatsappNumber)
+        db.receipt(parsed.data.message_uuid, parsed.data.client_ref, parsed.data.to, parsed.data.status)
+    } else {
+      const parsed = inbound.safeParse(body)
+      if (!parsed.success) return c.body(null, 400)
+      if (parsed.data.to === cfg.whatsappNumber) {
+        try {
+          channel.receive(parsed.data)
+        } catch {
+          deps.logger.error('whatsapp.intake_retry')
+          return c.body(null, 503)
+        }
+        wake()
+      }
+    }
+    return c.body(null, 200)
+  })
+  app.get('/api/staff/whatsapp', (c) => {
+    const grant = staffGrant(c, deps, { mutating: false })
+    if (!grant.ok) return grant.response
+    return c.json({ number: cfg.whatsappNumber, sandbox: cfg.sandbox, deliveries: db.status(), issues: db.issues() })
+  })
+  app.post('/api/staff/whatsapp/invite', async (c) => {
+    const grant = staffGrant(c, deps, { mutating: true })
+    if (!grant.ok) return grant.response
+    const input = await readJson(c, z.strictObject({ reservationId: z.string().min(1).max(128) }))
+    if (!input.ok) return input.response
+    const r = deps.directory.getReservation(asId<ReservationId>(input.data.reservationId))
+    if (!r || !channel.valid(r.id, r.guestId)) return c.body(null, 404)
+    const code = db.invite(r.id, r.guestId, +deps.clock.now())
+    return c.json({ url: 'https://wa.me/' + cfg.whatsappNumber + '?text=' + encodeURIComponent('START ' + code) })
+  })
+  function start() {
+    if (!timer) {
+      timer = setInterval(wake, 1500)
+      timer.unref()
+      wake()
+    }
+  }
+  return {
+    app,
+    start,
+    flush: channel.flush,
+    senderForCase(id: CaseId) {
+      const p = db.destination(id, Number.MAX_SAFE_INTEGER)
+      return p && channel.valid(p.stay, p.guest) ? p.phone : undefined
+    },
+    async stop() {
+      clearInterval(timer)
+      await channel.stop()
+      db.close()
+    },
+  }
+}

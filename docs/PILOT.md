@@ -99,7 +99,7 @@ The bundled sample provides invented apartments, guests, reservations, conversat
 
 ## External ticket connector
 
-The default is a simulator. Its normal ETA is 20 minutes. For a short demonstration set `PILOT_SIMULATED_DELAY_SECONDS=10` **before starting the server**. The guest and team views label updates from this mode. An ETA is a scheduled time. A later work report is separate from the guest’s confirmation.
+The default connector creates work in Arbio’s own field queues. Crew acceptance, visit windows and completion come from crew actions. Setting `PILOT_SIMULATED_JOBS=1` explicitly enables the separate simulator. Its normal ETA is 20 minutes. For a short demonstration set `PILOT_SIMULATED_DELAY_SECONDS=10` **before starting the server**. The guest and team views label updates from this mode. An ETA is a scheduled time. A later work report is separate from the guest’s confirmation.
 
 When an actual ticket system is available, its adapter can implement `PilotTicketConnector` directly. A generic HTTPS transport is also included. Set `PILOT_TICKET_URL`, `PILOT_TICKET_TOKEN` and an independent `PILOT_TICKET_WEBHOOK_TOKEN` of at least 24 characters. The remote adapter receives an authenticated JSON POST for each create, update or close operation. It must persist the `Idempotency-Key` with the result and return the same result on retries. A successful create returns `{"externalId":"work-123"}`. Opaque unit and building identifiers in the job card can be mapped to the operator’s corresponding records. Ticket cards request coordination. Access or spending requires separate authorization.
 

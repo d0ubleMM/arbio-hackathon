@@ -58,6 +58,8 @@ function withWindow(ticket: TicketState, window: TimeWindow | null | undefined):
 function withChanges(ticket: TicketState, changes: TicketUpdated['changes']): TicketState {
   const described: TicketState = {
     ...ticket,
+    ...optional('team', changes.team),
+    ...optional('deskProgress', changes.deskProgress),
     ...optional('priority', changes.priority),
     ...optional('title', changes.title),
     ...optional('guestLabel', changes.guestLabel),
@@ -107,6 +109,8 @@ export const ticketHandlers = {
 
   'ticket.updated': onTicket((t, p, at) => ({
     ...withChanges(t, p.changes),
+    ...(p.deskRequest && p.changes.priority ? {deskPriority:p.changes.priority} : {}),
+    ...(p.deskRequest && p.changes.dueBy !== undefined ? {deskDueBy:p.changes.dueBy} : {}),
     changes: [...t.changes, { at, reason: p.reason }],
     updatedAt: at,
   })),
@@ -206,12 +210,17 @@ export const ticketHandlers = {
     ...t,
     status: TICKET_STATUS_AFTER['ticket.closed'],
     closedReason: p.reason,
+    ...optional('handledContacts', p.handledContacts),
     closedAt: at,
     updatedAt: at,
   })),
 
   'ticket.reopened': onTicket((t, _p, at) => {
-    const { closedAt: _closedAt, closedReason: _closedReason, mergedInto: _mergedInto, ...open } = t
+    const { handledContacts: _contacts, closedAt: _closedAt, closedReason: _closedReason, mergedInto: _mergedInto, ...open } = t
+    if (t.closedReason === 'staff_closed') {
+      const { window: _cancelled, dispatchedAt: _dispatched, acceptedAt: _accepted, ...fresh } = unassigned(open)
+      return { ...fresh, deskProgress:'queued', declinedBy:[], channelMessageIds:[], remindersSent:0, status:TICKET_STATUS_AFTER['ticket.reopened'], updatedAt:at }
+    }
     return { ...open, status: TICKET_STATUS_AFTER['ticket.reopened'], updatedAt: at }
   }),
 

@@ -1,0 +1,601 @@
+import { guestOwnsCase } from '@core/guest-access'
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
+import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { z } from 'zod'
+import { asId, type CaseId, type StaffId, type HttpDeps } from '@core/contracts'
+import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
+import { phoneDigits } from '../../adapters/vonage/phone'
+import { staffGrant, own } from '../http/guards'
+import type { AppEnv } from '../http/types'
+import { createBrowserCalls } from './browser'
+import { filePhoneAgreements } from './filing'
+import { fileUrl, legId, phoneProvider, validWebhook, type PhoneConfig, type PhoneProvider } from './provider'
+export { phoneConfigFromEnv } from './provider'
+
+type Call = {
+  id: string
+  case_id: CaseId
+  sender: string
+  expires: number
+  state: string
+  staff_id: StaffId | null
+  guest_leg: string | null
+  desk_leg: string | null
+  convo: string | null
+  guest_consent: number | null
+  staff_consent: number | null
+  desk_verified: number
+  record_id: string | null
+  file: string | null
+  tickets: string | null
+  started: number
+  recording_time: number | null
+  retry: number
+}
+const talk = (text: string, de = false) => ({ action: 'talk', text, language: de ? 'de-DE' : 'en-US' })
+const input = (url: string, count: number, pause = 12) => ({
+  action: 'input',
+  type: ['dtmf'],
+  dtmf: { maxDigits: count, timeOut: pause },
+  eventUrl: [url],
+  eventMethod: 'POST',
+})
+const failed = new Set(['busy', 'unanswered', 'timeout', 'failed', 'rejected', 'cancelled', 'machine'])
+const terminal = new Set(['filed', 'review', 'unrecorded', 'failed', 'no_answer', 'expired'])
+const phoneLeg = z.object({
+  uuid: legId,
+  conversation_uuid: z.string().min(12).max(80),
+  to: z.string().max(24),
+  from: z.string().max(24),
+})
+const keys = phoneLeg.extend({ dtmf: z.object({ digits: z.string().max(15) }) })
+const safeEqual = (a: string, b: string) =>
+  Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
+const stop = [talk('This phone session is unavailable. Please return to your WhatsApp conversation.')]
+const cast = (value: unknown) => value as Call | undefined
+export function createCasePhoneHandoff({
+  deps,
+  directory,
+  config,
+  provider,
+  resolveSender,
+  transcribe,
+}: {
+  deps: HttpDeps
+  directory: string
+  config?: PhoneConfig
+  provider?: PhoneProvider
+  resolveSender?: (caseId: CaseId) => string | undefined
+  transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
+}) {
+  const app = new Hono<AppEnv>()
+  let db: DatabaseSync | undefined
+  {
+    const path = directory === ':memory:' ? directory : join(directory, 'phone-handoffs.sqlite')
+    if (path !== ':memory:') preparePrivateSqliteFile(path)
+    db = new DatabaseSync(path, { timeout: 3000 })
+    db.exec(`PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS phone_calls(
+      id TEXT PRIMARY KEY,case_id TEXT NOT NULL,sender TEXT NOT NULL,expires INTEGER NOT NULL,state TEXT NOT NULL,staff_id TEXT,
+      guest_leg TEXT,desk_leg TEXT,convo TEXT,guest_consent INTEGER,staff_consent INTEGER,desk_verified INTEGER NOT NULL DEFAULT 0,
+      record_id TEXT,file TEXT,tickets TEXT,started INTEGER NOT NULL,recording_time INTEGER,retry INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS phone_case ON phone_calls(case_id,started);CREATE UNIQUE INDEX IF NOT EXISTS phone_guest_leg ON phone_calls(guest_leg);
+      CREATE UNIQUE INDEX IF NOT EXISTS phone_desk_leg ON phone_calls(desk_leg);`)
+  }
+  function boundSender(caseId: CaseId) {
+    const c = own(deps.engine.world().cases, caseId),
+      r = c && deps.directory.getReservation(c.reservationId)
+    if (
+      !c ||
+      !r ||
+      c.channel !== 'whatsapp' ||
+      c.status === 'resolved' ||
+      ['cancelled', 'checked_out'].includes(r.status)
+    )
+      return
+    if (!guestOwnsCase(c,r)) return undefined
+    return phoneDigits(
+      resolveSender ? (resolveSender(caseId) ?? '') : (deps.directory.getGuest(r.guestId)?.phoneE164 ?? ''),
+    )
+  }
+  const browser = createBrowserCalls({ deps, db, boundSender, transcribe })
+  app.route('/', browser.app)
+  const transport = provider ?? (config && phoneProvider(config, deps))
+  const now = () => deps.clock.now().valueOf()
+  const row = (id: string) => cast(db?.prepare('SELECT * FROM phone_calls WHERE id=?').get(id))
+  const latest = (caseId: string) =>
+    cast(
+      db
+        ?.prepare('SELECT * FROM phone_calls WHERE case_id=? ORDER BY started DESC,rowid DESC LIMIT 1')
+        .get(caseId),
+    )
+  const mac = (role: string, value: string) =>
+    createHmac('sha256', config!.signature)
+      .update(role + '/' + value)
+      .digest()
+  const pin = (call: Call, role: 'staff' | 'guest') =>
+    String(mac(role, call.id).readUInt32BE(0) % 10000000).padStart(7, '0')
+  const url = (call: Call, action: string) => config!.origin + '/api/phone/' + call.id + '/' + action
+  const guestId = (phone: string) => mac('whatsapp', phone).toString('hex')
+  function validCase(call: Call) {
+    const c = own(deps.engine.world().cases, call.case_id),
+      r = c && deps.directory.getReservation(c.reservationId)
+    const number = boundSender(call.case_id)
+    return c &&
+      c.channel === 'whatsapp' &&
+      c.status !== 'resolved' &&
+      r &&
+      !['cancelled', 'checked_out'].includes(r.status) &&
+      number &&
+      guestId(number) === call.sender
+      ? c
+      : undefined
+  }
+  async function invite(caseId: CaseId, whatsappSender: string) {
+    if (!config) return browser.invite(caseId, whatsappSender)
+    if (!db || !deps.redactor) return
+    const c = own(deps.engine.world().cases, caseId),
+      r = c && deps.directory.getReservation(c.reservationId)
+    const sender = phoneDigits(whatsappSender)
+    if (
+      !c ||
+      c.channel !== 'whatsapp' ||
+      c.status === 'resolved' ||
+      !r ||
+      ['cancelled', 'checked_out'].includes(r.status) ||
+      !sender ||
+      sender === config.desk ||
+      sender !== boundSender(caseId)
+    )
+      return
+    db.exec('BEGIN IMMEDIATE')
+    let active: Call
+    try {
+      const prev = latest(caseId)
+      if (
+        prev &&
+        !terminal.has(prev.state) &&
+        (prev.expires > now() ||
+          (prev.guest_leg && ['ringing', 'connected', 'processing'].includes(prev.state)))
+      )
+        active = prev
+      else {
+        const id = randomUUID()
+        db.prepare(
+          'INSERT INTO phone_calls(id,case_id,sender,expires,state,started) VALUES(?,?,?,?,?,?)',
+        ).run(id, caseId, guestId(sender), now() + 30 * 60000, 'requested', now())
+        active = row(id)!
+      }
+      db.exec('COMMIT')
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+    const code = pin(active, 'guest'),
+      number = '+' + config.number
+    return c.language.startsWith('de')
+      ? 'Für ein Telefonat mit unserem Team rufen Sie ' +
+          number +
+          ' an und geben Sie Ihren Fallcode ' +
+          code +
+          ' ein. Er gilt 30 Minuten. Sie entscheiden am Telefon, ob der Assistent mitschreiben darf.'
+      : 'To speak with our team, call ' +
+          number +
+          ' and enter your case code ' +
+          code +
+          '. It is valid for 30 minutes. You can choose whether the assistant takes notes.'
+  }
+  async function process(call: Call) {
+    if (!call.file || !transport || !db || call.state !== 'processing') return
+    if (
+      !validCase(call) ||
+      !call.staff_id ||
+      !call.desk_verified ||
+      call.guest_consent !== 1 ||
+      call.staff_consent !== 1
+    ) {
+      db.prepare("UPDATE phone_calls SET state='review',file=NULL WHERE id=? AND state='processing'").run(
+        call.id,
+      )
+      return
+    }
+    try {
+      const raw = await transport.transcript(call.file)
+      const fresh = row(call.id)
+      if (!fresh || fresh.state !== 'processing' || !validCase(fresh)) return
+      const result = await filePhoneAgreements(deps, call.case_id, call.staff_id, call.id, raw)
+      db.prepare("UPDATE phone_calls SET state=?,tickets=?,file=NULL WHERE id=? AND state='processing'").run(
+        result.state,
+        JSON.stringify(result.tickets),
+        call.id,
+      )
+    } catch {
+      db.prepare("UPDATE phone_calls SET retry=retry+1 WHERE id=? AND state='processing'").run(call.id)
+      throw Error('Phone transcript temporarily unavailable')
+    }
+  }
+  let processing: Promise<void> | undefined
+  function sync() {
+    if (!db) return Promise.resolve()
+    if (processing) return processing
+    const database = db
+    processing = (async () => {
+      for (const call of database
+        .prepare(
+          "SELECT * FROM phone_calls WHERE state='processing' AND file IS NOT NULL ORDER BY retry,started LIMIT 8",
+        )
+        .all()) {
+        await process(cast(call)!).catch(() => {})
+      }
+      database
+        .prepare(
+          "UPDATE phone_calls SET state='expired' WHERE state IN ('requested','waiting') AND expires<?",
+        )
+        .run(now())
+      database
+        .prepare(
+          "UPDATE phone_calls SET state='review' WHERE state='awaiting_transcript' AND recording_time<?",
+        )
+        .run(now() - 2 * 3600000)
+      database
+        .prepare("UPDATE phone_calls SET state='failed' WHERE state IN ('ringing','connected') AND started<?")
+        .run(now() - 3 * 3600000)
+      database
+        .prepare(
+          "DELETE FROM phone_calls WHERE started<? AND state IN ('filed','review','unrecorded','failed','no_answer','expired')",
+        )
+        .run(now() - 30 * 86400000)
+    })().finally(() => {
+      processing = undefined
+    })
+    return processing
+  }
+  const timer = db
+    ? setInterval(() => {
+        void sync().catch(() => {})
+      }, 30000)
+    : undefined
+  timer?.unref()
+  const staffBase = '/api/staff/cases/:id/phone'
+  app.use(staffBase, async (c, next) => {
+    c.header('cache-control', 'private, no-store')
+    await next()
+  })
+  app.get(staffBase, (c) => {
+    const auth = staffGrant(c, deps, { mutating: false })
+    if (!auth.ok) return auth.response
+    const cs = own(deps.engine.world().cases, asId<CaseId>(c.req.param('id')))
+    if (!cs) return c.body(null, 404)
+    if (!config || !db || !deps.redactor) return c.json(browser.staffView(cs.id))
+    const call = latest(cs.id)
+    if (!call) return c.json({ configured: true })
+    const mine = call.staff_id === (auth.sessionRef ?? auth.staffId)
+    return c.json({
+      configured: true,
+      state: call.state,
+      requestedAt: new Date(call.started).toISOString(),
+      number: '+' + config.number,
+      desk: '+' + config.desk,
+      extension: config.extension,
+      claimed: !!call.staff_id,
+      mine,
+      canClaim:
+        !!validCase(call) &&
+        call.expires > now() &&
+        ['requested', 'waiting'].includes(call.state) &&
+        (!call.staff_id || mine),
+      staffCode: mine && !terminal.has(call.state) ? pin(call, 'staff') : undefined,
+      transcription: call.guest_consent === 1 && call.staff_consent === 1,
+      tickets: call.tickets ? JSON.parse(call.tickets) : [],
+    })
+  })
+  app.post(staffBase, bodyLimit({ maxSize: 1024 }), async (c) => {
+    const auth = staffGrant(c, deps, { mutating: true })
+    if (!auth.ok) return auth.response
+    const call = latest(c.req.param('id')!),
+      body = z.strictObject({ transcription: z.boolean() }).safeParse(await c.req.json().catch(() => null))
+    if (!body.success) return c.body(null, 400)
+    if (!db || !call || !validCase(call) || call.expires <= now()) return c.body(null, 404)
+    const actor = asId<StaffId>(auth.sessionRef ?? auth.staffId)
+    const changes = db
+      .prepare(
+        "UPDATE phone_calls SET staff_id=?,staff_consent=? WHERE id=? AND state IN ('waiting','requested') AND (staff_id IS NULL OR staff_id=?)",
+      )
+      .run(actor, Number(body.data.transcription), call.id, actor).changes
+    return changes ? c.json({ staffCode: pin(call, 'staff') }) : c.body(null, 409)
+  })
+  const providerBase = '/api/phone'
+  app.use(providerBase + '/*', bodyLimit({ maxSize: 16384 }), async (c, next) => {
+    c.header('cache-control', 'no-store')
+    if (!config || !db || !transport) return c.body(null, 404)
+    if (c.req.method === 'GET' && c.req.path.endsWith('/whisper')) {
+      await next()
+      return
+    }
+    if (c.req.method !== 'POST') return c.body(null, 405)
+    const raw = await c.req.text()
+    if (!validWebhook(c.req.header('authorization'), raw, config, now())) return c.body(null, 401)
+    await next()
+  })
+  async function read(c: { req: { text(): Promise<string> } }): Promise<Record<string, unknown>> {
+    try {
+      return JSON.parse(await c.req.text()) ?? {}
+    } catch {
+      return {}
+    }
+  }
+  app.post(providerBase + '/answer', async (c) => {
+    const p = phoneLeg.safeParse(await read(c))
+    if (!p.success || phoneDigits(p.data.to) !== config!.number || !phoneDigits(p.data.from))
+      return c.json(stop)
+    return c.json([
+      talk(
+        'Welcome to Arbio. Please enter the seven digit case code from WhatsApp. Bitte geben Sie den siebenstelligen Fallcode aus WhatsApp ein.',
+      ),
+      input(config!.origin + providerBase + '/identify', 7),
+    ])
+  })
+  app.post(providerBase + '/identify', async (c) => {
+    const p = keys.safeParse(await read(c))
+    if (!p.success || phoneDigits(p.data.to) !== config!.number) return c.json(stop)
+    const sender = phoneDigits(p.data.from)
+    if (!sender || !deps.rateLimiter.take('phone-identify/' + guestId(sender)).ok) return c.json(stop)
+    const matches = db!
+      .prepare(
+        "SELECT * FROM phone_calls WHERE sender=? AND expires>? AND (guest_leg IS NULL OR guest_leg=?) AND state IN ('requested','waiting')",
+      )
+      .all(guestId(sender), now(), p.data.uuid)
+      .map((r) => cast(r)!)
+      .filter((call) => safeEqual(pin(call, 'guest'), p.data.dtmf.digits) && validCase(call))
+    if (matches.length !== 1) return c.json(stop)
+    const call = matches[0],
+      de = validCase(call)!.language.startsWith('de')
+    db!
+      .prepare(
+        "UPDATE phone_calls SET guest_leg=?,convo=?,state='waiting' WHERE id=? AND (guest_leg IS NULL OR guest_leg=?)",
+      )
+      .run(p.data.uuid, p.data.conversation_uuid, call.id, p.data.uuid)
+    return c.json([
+      talk(
+        de
+          ? 'Für die Aufzeichnung und Transkription zum Erstellen vereinbarter Aufträge drücken Sie eins. Für ein Gespräch ohne Aufzeichnung drücken Sie zwei.'
+          : 'Press one to allow recording and transcription so the assistant can file agreed work. Press two to speak without recording.',
+        de,
+      ),
+      input(url(call, 'consent'), 1),
+    ])
+  })
+  function guestNcco(call: Call) {
+    const cs = validCase(call)
+    if (!cs || call.expires <= now() || call.guest_consent === null) return stop
+    const de = cs.language.startsWith('de')
+    if (!call.staff_id)
+      return [
+        talk(
+          de
+            ? 'Wir warten auf das Serviceteam. Sie können auflegen und uns auf WhatsApp weiterschreiben.'
+            : 'Please hold for the service team. You can also hang up and continue on WhatsApp.',
+          de,
+        ),
+        input(url(call, 'wait'), 1, 7),
+      ]
+    if (!['waiting', 'ringing'].includes(call.state)) return stop
+    db!.prepare("UPDATE phone_calls SET state='ringing' WHERE id=? AND state='waiting'").run(call.id)
+    const recording = call.guest_consent === 1 && call.staff_consent === 1
+    const called = recording
+      ? de
+        ? 'Das Gespräch wird für die vereinbarten Aufträge aufgezeichnet.'
+        : 'This call will be recorded for the agreed follow-up.'
+      : de
+        ? 'Das Gespräch wird ohne Aufzeichnung verbunden.'
+        : 'This call will be connected without recording.'
+    return [
+      talk(called, de),
+      ...(recording
+        ? [
+            {
+              action: 'record',
+              split: 'conversation',
+              channels: 2,
+              beepStart: true,
+              eventUrl: [url(call, 'recording')],
+              transcription: {
+                language: de ? 'de-DE' : 'en-US',
+                eventUrl: [url(call, 'transcript')],
+                eventMethod: 'POST',
+              },
+            },
+          ]
+        : []),
+      {
+        action: 'connect',
+        from: config!.number,
+        timeout: 45,
+        limit: 3600,
+        machineDetection: 'hangup',
+        eventUrl: [url(call, 'connection')],
+        eventMethod: 'POST',
+        endpoint: [
+          {
+            type: 'phone',
+            number: config!.desk,
+            ...(config!.extension ? { dtmfAnswer: 'pp' + config!.extension } : {}),
+            onAnswer: {
+              url: url(call, 'whisper') + '?grant=' + mac('whisper', call.id).toString('base64url'),
+            },
+          },
+        ],
+      },
+      talk(
+        de
+          ? 'Das Telefonat ist beendet. Ihr WhatsApp-Fall bleibt erreichbar.'
+          : 'Your call has ended. You can continue in the same WhatsApp conversation.',
+        de,
+      ),
+    ]
+  }
+  for (const route of ['consent', 'wait'] as const)
+    app.post(providerBase + '/:call/' + route, async (c) => {
+      const p = keys.safeParse(await read(c)),
+        s = row(c.req.param('call')!)
+      if (
+        !p.success ||
+        !s ||
+        !validCase(s) ||
+        s.guest_leg !== p.data.uuid ||
+        s.convo !== p.data.conversation_uuid ||
+        phoneDigits(p.data.to) !== config!.number ||
+        guestId(phoneDigits(p.data.from) ?? '') !== s.sender ||
+        !['waiting', 'ringing'].includes(s.state)
+      )
+        return c.json(stop)
+      if (route === 'consent') {
+        if (!['1', '2'].includes(p.data.dtmf.digits)) return c.json(stop)
+        const consent = Number(p.data.dtmf.digits === '1')
+        if (s.guest_consent !== null && s.guest_consent !== consent) return c.json(stop)
+        db!
+          .prepare('UPDATE phone_calls SET guest_consent=? WHERE id=? AND guest_consent IS NULL')
+          .run(consent, s.id)
+      }
+      return c.json(guestNcco(row(s.id)!))
+    })
+  app.get(providerBase + '/:call/whisper', (c) => {
+    const call = row(c.req.param('call')!),
+      grant = c.req.query('grant') ?? ''
+    if (!call || call.state !== 'ringing' || !safeEqual(mac('whisper', call.id).toString('base64url'), grant))
+      return c.body(null, 403)
+    const de = !!validCase(call)?.language.startsWith('de')
+    const message = de
+      ? 'Arbio-Serviceanruf. Geben Sie den siebenstelligen Teamcode aus dem Fall ein.'
+      : 'Arbio service call. Enter the seven digit staff code from this case.'
+    return c.json([talk(message, de), input(url(call, 'desk-pin'), 7)])
+  })
+  app.post(providerBase + '/:call/desk-pin', async (c) => {
+    const s = row(c.req.param('call')!),
+      p = keys.safeParse(await read(c))
+    if (
+      !s ||
+      !p.success ||
+      !validCase(s) ||
+      !s.staff_id ||
+      !['ringing', 'connected'].includes(s.state) ||
+      p.data.uuid === s.guest_leg ||
+      phoneDigits(p.data.to) !== config!.desk ||
+      phoneDigits(p.data.from) !== config!.number ||
+      (!!s.desk_leg && s.desk_leg !== p.data.uuid)
+    )
+      return c.json(stop)
+    if (!safeEqual(pin(s, 'staff'), p.data.dtmf.digits)) {
+      await transport!.hangup(p.data.uuid)
+      db!.prepare("UPDATE phone_calls SET state='failed' WHERE id=? AND desk_verified=0").run(s.id)
+      return c.json(stop)
+    }
+    db!
+      .prepare(
+        "UPDATE phone_calls SET desk_leg=?,desk_verified=1,state='connected' WHERE id=? AND (desk_leg IS NULL OR desk_leg=?)",
+      )
+      .run(p.data.uuid, s.id, p.data.uuid)
+    const de = validCase(s)!.language.startsWith('de')
+    return c.json([
+      talk(
+        s.guest_consent === 1 && s.staff_consent === 1
+          ? de
+            ? 'Aufzeichnung aktiv. Sie werden verbunden.'
+            : 'Recording enabled. Connecting your call.'
+          : de
+            ? 'Ohne Aufzeichnung. Sie werden verbunden.'
+            : 'Connecting without recording.',
+        de,
+      ),
+    ])
+  })
+  app.post(providerBase + '/:call/connection', async (c) => {
+    const s = row(c.req.param('call')!),
+      p = await read(c)
+    if (
+      !s ||
+      typeof p.uuid !== 'string' ||
+      !legId.safeParse(p.uuid).success ||
+      p.conversation_uuid !== s.convo ||
+      p.uuid === s.guest_leg ||
+      (s.desk_leg && p.uuid !== s.desk_leg) ||
+      (p.to && phoneDigits(String(p.to)) !== config!.desk) ||
+      terminal.has(s.state)
+    )
+      return c.body(null, 204)
+    if (['started', 'ringing', 'answered'].includes(String(p.status)))
+      db!.prepare('UPDATE phone_calls SET desk_leg=? WHERE id=? AND desk_leg IS NULL').run(p.uuid, s.id)
+    if (failed.has(String(p.status)) && !s.desk_verified)
+      db!.prepare("UPDATE phone_calls SET state='no_answer' WHERE id=?").run(s.id)
+    if (p.status === 'completed' && ['ringing', 'connected'].includes(s.state))
+      db!
+        .prepare('UPDATE phone_calls SET state=?,recording_time=? WHERE id=?')
+        .run(
+          !s.desk_verified
+            ? 'no_answer'
+            : s.staff_consent && s.guest_consent
+              ? 'awaiting_transcript'
+              : 'unrecorded',
+          now(),
+          s.id,
+        )
+    return c.body(null, 204)
+  })
+  app.post(providerBase + '/events', async (c) => {
+    const p = await read(c)
+    if (p.status === 'completed' && typeof p.uuid === 'string' && typeof p.conversation_uuid === 'string') {
+      db!
+        .prepare(
+          "UPDATE phone_calls SET state=CASE WHEN desk_verified=0 THEN 'no_answer' WHEN guest_consent=1 AND staff_consent=1 THEN 'awaiting_transcript' ELSE 'unrecorded' END,recording_time=? WHERE guest_leg=? AND convo=? AND state IN ('waiting','ringing','connected')",
+        )
+        .run(now(), p.uuid, p.conversation_uuid)
+    }
+    return c.body(null, 204)
+  })
+  for (const endpoint of ['recording', 'transcript'] as const)
+    app.post(providerBase + '/:call/' + endpoint, async (c) => {
+      const s = row(c.req.param('call')!),
+        p = await read(c)
+      if (
+        !s ||
+        s.convo !== p.conversation_uuid ||
+        !s.staff_id ||
+        !s.desk_verified ||
+        s.staff_consent !== 1 ||
+        s.guest_consent !== 1 ||
+        !legId.safeParse(p.recording_uuid).success ||
+        (s.record_id && s.record_id !== p.recording_uuid)
+      )
+        return c.body(null, 404)
+      if (terminal.has(s.state)) return c.body(null, 204)
+      db!
+        .prepare('UPDATE phone_calls SET record_id=? WHERE id=? AND record_id IS NULL')
+        .run(String(p.recording_uuid), s.id)
+      if (endpoint === 'recording') return c.body(null, 204)
+      if (p.status === 'failed') {
+        await filePhoneAgreements(deps, s.case_id, s.staff_id, s.id, null)
+        db!.prepare("UPDATE phone_calls SET state='review',file=NULL WHERE id=?").run(s.id)
+        return c.body(null, 204)
+      }
+      const link = fileUrl(p.transcription_url)
+      if (!link || p.status !== 'transcribed') return c.body(null, 400)
+      db!
+        .prepare("UPDATE phone_calls SET state='processing',file=? WHERE id=? AND (file IS NULL OR file=?)")
+        .run(link, s.id, link)
+      await sync()
+      return row(s.id)?.state === 'processing' ? c.body(null, 503) : c.body(null, 204)
+    })
+  return {
+    app,
+    invite,
+    sync,
+    async close() {
+      if (timer) clearInterval(timer)
+      await processing
+      browser.close()
+      db?.close()
+    },
+  }
+}

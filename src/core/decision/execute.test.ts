@@ -146,16 +146,15 @@ describe('guest moves', () => {
 })
 
 describe('the plan (S01)', () => {
-  it('S01: plan with the urgent technician, a second heater, the compensation step without amount, and entry consent', () => {
+  it('S01: a repair plan covers the urgent technician, a second heater and entry consent', () => {
     const events = run(s01(), { type: 'propose_plan' })
     const plan = only(events, 'plan.proposed')
     expect(plan.version).toBe(1)
     expect(plan.steps.map(s => s.label)).toEqual([
       'We send a heating technician as a priority',
       'We bring you an additional electric heater for the meantime',
-      'We will make you an offer for the inconvenience',
     ])
-    expect(plan.steps.map(s => s.workRuleId)).toEqual(['repair_boiler_urgent', 'bring_extra_heater', undefined])
+    expect(plan.steps.map(s => s.workRuleId)).toEqual(['repair_boiler_urgent', 'bring_extra_heater'])
     expect(plan.steps.map(s => s.label).join(' ')).not.toMatch(/€|EUR|\d+[.,]\d\d/)
     const access = plan.asks.find(ask => ask.kind === 'entry_consent')
     expect(access?.options?.map(option => option.label)).toContain('Only when I am there')
@@ -249,7 +248,7 @@ describe('system actions', () => {
 describe('compensation (S01, nightly rate 118 EUR)', () => {
   function confirmedAndDispatched(extra: Record<string, number> = {}): WorldBuilder {
     const deps = makeDeps()
-    const builder = s01()
+    const builder = s01().guestSays('I want a refund for last night.', S01.reservationId)
     builder.addAll(execute(builder.world(), CASE_1, { type: 'propose_plan' }, deps))
     const plan = builder.world().cases[CASE_1]?.plan
     if (plan === undefined) throw new Error('no plan')
@@ -257,6 +256,26 @@ describe('compensation (S01, nightly rate 118 EUR)', () => {
     builder.facts({ 'heating.status': 'all_cold', 'heating.restored': false, ...extra }, 'guest_confirmed')
     return dispatch(builder)
   }
+
+  it('reassesses an unsolicited legacy offer after a new request and keeps an accepted grant final', () => {
+    const ruleId = 'comp_heating_per_night'
+    const action = { type: 'propose_compensation' as const, ruleId }
+    const oldAmount = { amountMinor: 20_000, currency: 'EUR' as const }
+    const builder = dispatch(s01().facts({ 'heating.status': 'all_cold', 'heating.restored': false }, 'guest_confirmed'))
+      .add({ type: 'compensation.proposed', caseId: CASE_1, ruleId, kind: 'refund', requested: oldAmount, policy: { outcome: 'allow', ruleIds: [], reasons: [] } })
+      .add({ type: 'compensation.decided', caseId: CASE_1, ruleId, approved: true, amount: oldAmount, by: 'policy' })
+      .add({ type: 'compensation.offered', caseId: CASE_1, ruleId, amount: oldAmount })
+    expect(builder.world().cases[CASE_1].compensation[0].requestReference).toBeNull()
+    expect(run(builder, action)).toEqual([])
+    builder.guestSays('Can I get a refund for last night?', S01.reservationId)
+    const offer = run(builder, action)
+    expect(only(offer, 'compensation.offered').amount.amountMinor).toBe(2950)
+    builder.addAll(offer).add({ type: 'compensation.answered', caseId: CASE_1, ruleId, accepted: true })
+      .guestSays('I no longer want a refund.', S01.reservationId)
+      .guestSays('I would like a refund.', S01.reservationId)
+    expect(payloads(run(builder, action), 'compensation.offered')).toEqual([])
+    expect(builder.world().cases[CASE_1].compensation[0]).toMatchObject({ status: 'accepted', amount: { amountMinor: 2950 } })
+  })
 
   it('S01: within the limits: decided by the policy, offered, and the guest gets the amount', () => {
     const events = run(confirmedAndDispatched(), { type: 'propose_compensation', ruleId: 'comp_heating_per_night' })
@@ -276,7 +295,7 @@ describe('compensation (S01, nightly rate 118 EUR)', () => {
 
   it('S01: fix first: before any technician is on the way the money is not granted', () => {
     const deps = makeDeps()
-    const builder = s01()
+    const builder = s01().guestSays('I want a refund for last night.', S01.reservationId)
     builder.addAll(execute(builder.world(), CASE_1, { type: 'propose_plan' }, deps))
     builder.facts({ 'heating.status': 'all_cold', 'heating.restored': false }, 'guest_confirmed')
     const events = run(builder, { type: 'propose_compensation', ruleId: 'comp_heating_per_night' }, deps)

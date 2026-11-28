@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
     "start": "tsx src/server/index.ts",
+    "tickets": "node --env-file-if-exists=.env scripts/arbio-desk.mjs",
     "room:recover-archives": "node --env-file-if-exists=.env scripts/recover-room-archives.ts",
     "room:archives": "node --env-file-if-exists=.env scripts/room-archives.ts",
     "wifi:pair": "node --env-file-if-exists=.env --import tsx scripts/wifi-pair.ts",

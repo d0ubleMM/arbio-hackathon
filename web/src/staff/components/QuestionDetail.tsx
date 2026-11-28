@@ -1,3 +1,4 @@
+import { declinesApproval } from '../../../../src/core/call-out-choice'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import type { FactValue, Money, OkResponse, QuestionCard, StaffAnswerDraft, StaffAnswerRequest, StaffInterpretRequest } from '@core/contracts'
@@ -10,7 +11,7 @@ import { IconCheck } from '../../app/icons'
 import type { CaptureResult } from '../../capture/devices'
 import { PushToTalkButton } from '../../capture/PushToTalkButton'
 import { FindingImage } from '../../guest/components/FindingImage'
-import { scopeChoices, storeFor, suggestedScope, type ScopeChoice } from '../logic'
+import { approvalAmount, scopeChoices, storeFor, suggestedScope, type ScopeChoice } from '../logic'
 import { TeamChip } from './Chips'
 import { waitingText } from './QuestionQueue'
 
@@ -52,13 +53,15 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
   const confirmRef = useRef<HTMLButtonElement>(null)
   const approval = question.kind === 'approval'
   const media = mediaOf(question)
+  const amount = draft ? approvalAmount(question,draft) : undefined
+  const pickedCallOut = question.afterHoursCallOut && draft?.via === 'tap' && question.options?.includes(draft.answerText)
 
   const fromProposal = (answer: string): Draft => ({
     via: 'tap',
     answerText: answer,
     understoodAs: answer,
     value: question.kind === 'knowledge' ? answer : undefined,
-    decision: approval ? 'approve' : undefined,
+    decision: approval ? (declinesApproval(answer) ? 'reject' : 'approve') : undefined,
     amount: question.amount,
   })
 
@@ -99,7 +102,7 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
       understoodAs: draft.understoodAs,
       value: draft.value,
       decision: draft.decision,
-      amount: draft.amount,
+      amount,
       store: storeFor(question, scope, draft.suggestedAs),
     }
     const result = await onAnswer(request)
@@ -178,13 +181,13 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
         </section>
       )}
 
-      {question.amount && (
+      {question.amount && (!question.afterHoursCallOut || !draft || amount) && (
         <p className="detail__amount">
           <span className="detail__label">{t('staff.amount')}</span> <span className="num">{formatMoney(question.amount, lang)}</span>
         </p>
       )}
 
-      {question.proposal && (
+      {question.proposal && !(question.afterHoursCallOut && draft) && (
         <section className="proposal" aria-labelledby="proposal-title">
           <h3 id="proposal-title" className="detail__label">
             {t('staff.proposal')}
@@ -252,12 +255,12 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
           <p id="restate-title" className="restate__line">
             <span className="restate__label">{t('staff.understood')}</span> {draft.understoodAs}
           </p>
-          {approval && (
+          {approval && !pickedCallOut && (
             <div className="segmented" role="radiogroup" aria-label={t('staff.approve')}>
               {(['approve', 'reject'] as const).map((value) => (
                 <button key={value} type="button" role="radio" aria-checked={draft.decision === value} className="segmented__item" onClick={() => setDraft({ ...draft, decision: value })}>
                   {value === 'approve' ? t('staff.approve') : t('staff.reject')}
-                  {value === 'approve' && draft.amount ? <span className="num"> · {formatMoney(draft.amount, lang)}</span> : null}
+                  {value === 'approve' && amount ? <span className="num"> · {formatMoney(amount, lang)}</span> : null}
                 </button>
               ))}
             </div>

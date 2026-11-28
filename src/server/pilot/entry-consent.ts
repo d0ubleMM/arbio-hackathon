@@ -84,7 +84,7 @@ function readFact(event: EventEnvelope, key: string) {
 function visitEvents(ledger: EventEnvelope[], ticketId: TicketId, window: TimeWindow) {
   let scheduled: string | undefined
   let change: string | undefined
-  let external: 'pilot-simulated' | 'pilot-external' | undefined
+  let external: 'pilot-simulated' | 'pilot-external' | 'pilot-operational' | undefined
   for (const e of ledger) {
     const p = e.payload
     if (
@@ -97,7 +97,8 @@ function visitEvents(ledger: EventEnvelope[], ticketId: TicketId, window: TimeWi
     }
     if (!('ticketId' in p) || p.ticketId !== ticketId) continue
     if (p.type === 'ticket.external_synced' && p.operation === 'create') {
-      external = p.system === 'pilot-external' || p.system === 'pilot-simulated' ? p.system : undefined
+      external = e.actor.kind === 'system' && e.actor.component === p.system &&
+        (p.system === 'pilot-external' || p.system === 'pilot-operational' || p.system === 'pilot-simulated') ? p.system : undefined
       change = e.id
     }
     if (p.type === 'ticket.scheduled') {
@@ -195,7 +196,7 @@ export function createPilotEntryConsent({
     const decision = receipt?.[1]
     const recipient = phone(r)
     let status: EntryConsentView['status'] = provider && recipient ? 'required' : 'unavailable'
-    if (decision === 'granted' && provider?.mode === 'vonage' && incarnation.external === 'pilot-external')
+    if (decision === 'granted' && provider?.mode === 'vonage' && incarnation.external !== 'pilot-simulated')
       status = 'granted'
     const verifiedByVonage = receipt?.[2] === 'vonage'
     if (decision === 'demo_granted' && (provider?.mode === 'demo' || (provider?.mode === 'vonage' && verifiedByVonage))) {

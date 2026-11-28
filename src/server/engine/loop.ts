@@ -75,6 +75,7 @@ export interface Loop {
 
 export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): Loop {
   const { core, logger } = deps
+  const observedReservations = new Set<string>()
   let needsReplay = false
   let interrupted: { run: Run; write: WriteBatch; fromMirror: boolean } | undefined
   let world = core.state.empty()
@@ -110,7 +111,14 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
     } catch (error) {
       logger.error('engine: directory rejected an event', { type: event.payload.type, seq: event.seq, error: describeError(error) })
     }
-    world = core.state.apply(world, event)
+    const p = event.payload
+    if (p.type === 'reservation.upserted') observedReservations.add(p.reservation.id)
+    // Legacy opens are resolved at their original position, before a later occupant update is applied.
+    if (p.type === 'case.opened' && p.guestId === undefined) {
+      const knownAtOpening = observedReservations.has(p.reservationId) || Date.parse(deps.directory.snapshotAt()) <= Date.parse(event.at)
+      const guestId = knownAtOpening ? deps.directory.getReservation(p.reservationId)?.guestId ?? null : null
+      world = core.state.apply(world,{...event,payload:{...p,guestId}})
+    } else world = core.state.apply(world, event)
     return { after: world, caseIds: index(event, world) }
   }
 
@@ -334,6 +342,7 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
 
   async function load(): Promise<void> {
     needsReplay = true
+    observedReservations.clear()
     world = core.state.empty()
     byCase = new Map()
     performed = new Set()

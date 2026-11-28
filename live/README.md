@@ -47,14 +47,13 @@ Keys are read from the repository-wide `../.env` (names in `.env.example`), only
 
 | Part | Mock (no key) | Real |
 |---|---|---|
-| Brain | scripted scenarios (`src/brain/mock.ts`) | Gemini `generateContent`, latest frame inline, forced function calling (`mode: ANY`), enums filled from the brief, `store: false`. Default model `gemini-4-hydrogen` (thinking LOW); `GEMINI_MODEL_LIVE_BRAIN=gemini-3.5-flash-lite` is the faster option |
+| Brain | scripted scenarios (`src/brain/mock.ts`) | Gemini `generateContent`, latest frame inline, forced function calling (`mode: ANY`), enums filled from the brief, `store: false`. Default conversation model `gemini-4-hydrogen`. Scene changes and pointing use `gemini-3.5-flash-lite`. Set `GEMINI_MODEL_LIVE_VISION` to select another camera model |
 | Highlight box | fixed boxes | second call on the exact frame the brain saw (`GEMINI_MODEL_BOXES`, default `gemini-4-hydrogen`), `box_2d` 0-1000 converted to 0..1, delivered late; the page shows that frozen frame with the box |
 | Voice in | energy VAD + scripted lines; typing and choice buttons always work | Gradium STT WebSocket, `pcm_16000`, `delay_in_frames: 10`, end of turn from the `step` VAD (1 s horizon > 0.7) or push-to-talk release, then `flush` |
 | Voice out | silent PCM paced like speech | Gradium TTS WebSocket, `pcm_24000`, voice Jule (de) / Marlowe (en) or `GRADIUM_VOICE_ID`; barge-in closes the socket |
 
 `LIVE_BRAIN` / `LIVE_VOICE`: `auto` (real if the key exists), `gemini|gradium`, or `mock`.
-The real adapters are written against the docs read on 2026-11-28 but have **not run against the live
-services yet** (no keys on this machine). Latency is logged per call (`gemini decided ms=…`, `gradium tts first audio ms=…`).
+The browser samples the camera every 350 ms while it is on. A changed view triggers a model turn, including after the guest has been silent. Stable views send a slower heartbeat. Turning off the camera, speaking, or handing over to a colleague cancels pending visual replies. Optional recording consent controls whether evidence can be saved.
 
 Gemini Live API as the brain was evaluated and not built: it answers with audio only (no text modality
 documented), so Gradium would not be the voice; audio plus video sessions end after 2 minutes without context
@@ -141,6 +140,12 @@ Without one nothing changes. With one:
 - Try it without Vonage: `LIVE_ROOM=fake npm run dev`, then `curl -X POST 'localhost:8796/dev/room/staff?present=1'`
   (and `present=0`). `dev/fake-room.ts` is the fake used by the tests.
 
+A guest can open a case-scoped camera invitation at `/c/:guestToken/case/:caseId?live=1`. Continuing mints the live-session token for that case. The device opens the live page and asks the guest separately about recording, microphone and camera. Public phone access requires HTTPS and a same-origin WebSocket at `/live/ws`.
+
+## Silent scene changes
+
+Run `node --env-file-if-exists=../.env dev/visual-response.ts` from `live/` with ffmpeg, Gemini and Gradium configured. The probe generates two JPEG panels in memory, sends them through the live session without any guest speech and measures the first non-silent PCM from each correctly identified colour. Timing starts when the frame reaches the local session. Phone capture, uplink and loudspeaker playback add their own delay.
+
 ## Measured latency (real adapters, 2026-11-28, `node --env-file-if-exists=../.env dev/latency.ts photo.jpg 3`)
 
 | Stage | gemini-4-hydrogen (default) | gemini-3.5-flash-lite |
@@ -193,6 +198,6 @@ of the correct stills (`dev/verify-check.ts`), to be checked on real photos.
 - The still, clip, turn_end, capture and audio_flush messages are part of the shared contract since 2026-11-28.
 - Clips from `MediaRecorder` (MP4 fragmented without duration, or WebM) should be remuxed/transcoded with
   ffmpeg by the case engine before they are forwarded to a craftsman (WhatsApp: H.264/AAC MP4 ≤ 16 MB).
-- Run the real adapters once keys exist, measure latency, tune the STT turn threshold for German.
+- Tune the STT turn threshold against additional German conversations.
 
 The hand model is verified with SHA-256 on download and on reading the cache. For a different offline model in the development harness, set both `LIVE_HAND_MODEL_PATH` and `LIVE_HAND_MODEL_SHA256` to the file and the digest obtained from its trusted source.

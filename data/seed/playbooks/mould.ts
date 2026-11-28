@@ -208,7 +208,7 @@ export const mouldPlaybook: Playbook = {
       when: allOf(mouldReported, is(HEALTH_RISK, true)),
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 30, nightsFact: NIGHTS_AFFECTED },
-      offer: 'proactive',
+      offer: 'on_request',
     },
     {
       id: 'comp_mould',

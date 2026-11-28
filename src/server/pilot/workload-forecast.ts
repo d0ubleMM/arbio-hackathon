@@ -235,7 +235,7 @@ function estimate(w: Work, samples: Sample[]) {
 }
 
 function isProviderQueue(contractorId: string | undefined, team: Team) {
-  return contractorId === 'pilot-external-queue-' + team || contractorId === 'pilot-simulated-queue-' + team
+  return contractorId === 'pilot-operational-queue-' + team || contractorId === 'pilot-external-queue-' + team || contractorId === 'pilot-simulated-queue-' + team
 }
 
 function jobWork(t: TicketState, team: Team, category: string, complexity: string, member?: string): Work {

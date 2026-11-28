@@ -177,7 +177,7 @@ export type LiveClientMessage =
   | { type: 'hello'; sessionToken: string; consent: { recording: boolean }; capabilities: { camera: boolean; microphone: boolean } }
   | { type: 'audio_format'; encoding: 'pcm16'; sampleRate: number; channels: 1 }
   /** Low-rate, low-resolution preview frame. */
-  | { type: 'frame'; ts: number; width: number; height: number; jpegBase64: string }
+  | { type: 'frame'; ts: number; width: number; height: number; jpegBase64: string; sceneChanged?: boolean; detail?: {box: LiveBox; jpegBase64: string} }
   /**
    * The guest pointed at or circled something in the video (with their hand in front of the camera, or by
    * tapping / circling on the picture). The attached preview frame carries the visual mark so the model sees
@@ -345,7 +345,7 @@ export interface LiveInspectionService {
    */
   create(
     brief: LiveSessionBrief,
-    opts?: { redact?: (text: string) => string },
+    opts?: { redact?: (text: string) => string; active?: () => boolean },
   ): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }>
   /** Returns true only after authenticating the guest connection. Re-attaching with the same token resumes the session. */
   attach(sessionToken: string, socket: LiveSocket): boolean

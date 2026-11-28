@@ -14,6 +14,7 @@ import { DemoIndex } from './DemoIndex'
 import { useI18n } from './i18n'
 
 // The pilot prototype brings its own stylesheet; load it only on /pilot so it cannot restyle this app.
+const GuestPhone = lazy(() => import('../voice/PhoneHandoff').then(m=>({default:m.GuestPhone})))
 const PracticeCall = lazy(() => import('../practice/PracticeCall'))
 const PilotMount = lazy(() => import('./PilotMount'))
 const PilotWorkload = lazy(() => import('./PilotMount').then((m) => ({ default: m.PilotWorkload })))
@@ -65,6 +66,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/" element={<RoleHome />} />
+      <Route path="/phone/:grant" element={<Suspense fallback={null}><GuestPhone /></Suspense>} />
       <Route path="/crew" element={<CrewLanding />} />
       <Route path="/crew/:role" element={<CrewRoleRoute />} />
       <Route path="/staff/crew" element={<CrewInvites />} />

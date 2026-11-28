@@ -291,7 +291,7 @@ export const hotWaterPlaybook: Playbook = {
       when: allOf(missing, everywhere, is(STATUS, 'none')),
       kind: 'refund',
       basis: { type: 'percent_of_nightly_rate', percent: 15, nightsFact: NIGHTS_AFFECTED },
-      offer: 'proactive',
+      offer: 'on_request',
     },
     {
       id: 'comp_hot_water_partial',

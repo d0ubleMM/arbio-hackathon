@@ -83,6 +83,7 @@ function openCase(ctx: ScanContext, issue: IssueDetected, cause: EventEnvelope):
     type: 'case.opened',
     caseId,
     reservationId: reservation.id,
+    guestId: reservation.guestId,
     unitId: unit.id,
     buildingId: unit.buildingId,
     channel: 'system',

@@ -20,6 +20,7 @@ export const POLICY_RULE = {
   moneySeniorApproval: 'money.senior_approval',
   /** Fix first, compensate second: nothing is resolved, ended or underway yet. */
   moneyFixFirst: 'money.fix_first',
+  moneyGuestRequest: 'money.guest_request',
   moneyInvalidAmount: 'money.invalid_amount',
   /** The case does not belong to the reservation whose price the limits were to be derived from. */
   moneyReservationMismatch: 'money.reservation_mismatch',
@@ -73,6 +74,10 @@ export const POLICY_RULE_LABELS: Record<PolicyRuleId, LocalizedText> = {
   'money.fix_first': {
     en: 'Fix first: compensation only once the problem is solved, the stay is over or a repair is underway',
     de: 'Erst reparieren: Entschädigung erst, wenn das Problem gelöst, der Aufenthalt vorbei oder eine Reparatur unterwegs ist',
+  },
+  'money.guest_request': {
+    en: 'The guest must explicitly request compensation for this case',
+    de: 'Der Gast muss für diesen Fall ausdrücklich um Entschädigung bitten',
   },
   'money.invalid_amount': {
     en: 'The amount is not a valid sum of money',

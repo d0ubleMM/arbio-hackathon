@@ -1,3 +1,6 @@
+import { guestRequestedCompensation } from '@core/compensation-request'
+import { guestOwnsCase } from '@core/guest-access'
+import { liveCaseAccessible } from '@core/live-access'
 import { confirmedEntry } from '@core/decision/reactions/plan'
 import { isoTime } from '@core/contracts'
 import { PhotoPreparationBusy } from './io/photo-capacity'
@@ -63,7 +66,7 @@ const RECORDING_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const DEFAULT_LANGUAGE: LanguageTag = 'en'
 const LIVE_ACTOR: Actor = { kind: 'agent', component: 'live' }
 
-import { withinGuestMediaBudget } from './media-budget'
+import { guestMediaReceipt, withinGuestMediaBudget } from './media-budget'
 
 export function coreDepsOf(deps: EngineDeps): CoreDeps {
   return {
@@ -122,6 +125,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     return serial(async () => {
       const reservation = deps.directory.getReservation(input.reservationId)
       if (reservation === undefined) throw new Error('unknown reservation')
+      if (input.expectedGuestId !== undefined && input.expectedGuestId !== reservation.guestId) throw new Error('reservation guest changed')
       if (reservation.status === 'cancelled') throw new Error('the reservation is cancelled')
       const unit = deps.directory.getUnit(reservation.unitId)
       if (unit === undefined) throw new Error('the reservation names an unknown unit')
@@ -133,6 +137,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
           actor: openerOf(source, reservation.id),
           payload: {
             type: 'case.opened',
+            guestId: reservation.guestId,
             caseId,
             reservationId: reservation.id,
             unitId: unit.id,
@@ -153,7 +158,10 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     // results ready. A stopped engine and an unknown case prepare nothing.
     const fits = (bytes: number) => withinGuestMediaBudget(loop.eventsOfCase(input.caseId), bytes, deps.policyRules.media.maxUploadBytes)
     const authorized = () => caseOf(input.caseId) !== undefined && (!when || when(loop.world()))
+    const existing = () => input.sourceMessageId && guestMediaReceipt(loop.eventsOfCase(input.caseId), input.sourceMessageId)
     if (!authorized()) return { ok: false, reason: 'unknown_case' }
+    const previous = existing()
+    if (previous) return { ok: true, mediaId: previous }
     let bytesToStore = input.bytes.byteLength
     if (!fits(input.kind === 'photo' ? 0 : bytesToStore)) return { ok: false, reason: 'too_many' }
     if (!stopped && io.prepareGuestMedia) {
@@ -171,6 +179,8 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     }
     return serial(async () => {
       if (!authorized()) return { ok: false, reason: 'unknown_case' }
+      const committed = existing()
+      if (committed) return { ok: true, mediaId: committed }
       if (!fits(bytesToStore)) return { ok: false, reason: 'too_many' }
       try {
         const stored = await io.storeGuestMedia(input, loop.world())
@@ -178,7 +188,12 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
         const before = loop.world().seq
         const receipt = (event: EventEnvelope) => event.payload.type === 'guest.media_received' &&
           event.payload.caseId === input.caseId && event.payload.mediaId === stored.mediaId
-        const records = authorized() ? await loop.run(asEvents(stored.events)) : []
+        const events = asEvents(stored.events).map(e => {
+          const p = e.payload
+          if (!input.sourceMessageId || p.type !== 'guest.media_received' || p.mediaId !== stored.mediaId || p.caseId !== input.caseId) return e
+          return {...e, payload:{...p, sourceMessageId:input.sourceMessageId}}
+        })
+        const records = authorized() ? await loop.run(events) : []
         if (!records.some(receipt)) {
           // If the writer lost the reply after committing, its durable receipt takes precedence.
           let after = before
@@ -203,7 +218,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
   async function startVerification(input: Parameters<Engine['startVerification']>[0]): Promise<{ ok: boolean }> {
     return serial(async () => {
       const caseState = caseOf(input.caseId)
-      if (caseState === undefined) return { ok: false }
+      if (!caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId)) || (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState))) return { ok: false }
       const entry = input.purpose === 'entry_consent' ? confirmedEntry(caseState, isoTime(deps.clock.now())) : undefined
       if (input.purpose === 'entry_consent' && !entry) return { ok: false }
       const effectId = deps.ids.next('effect')
@@ -226,7 +241,9 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
 
   async function checkVerification(input: Parameters<Engine['checkVerification']>[0]): Promise<{ ok: boolean; reason?: string }> {
     return serial(async () => {
-      if (caseOf(input.caseId) === undefined) return { ok: false, reason: 'unknown_case' }
+      const caseState = caseOf(input.caseId)
+      if (!caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId))) return { ok: false, reason: 'unknown_case' }
+      if (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState)) return { ok: false, reason: 'not_requested' }
       try {
         const result = await io.checkVerification(input, loop.world())
         await loop.run(asEvents(result.events), {atomic:true})
@@ -301,6 +318,8 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
       if (live === undefined) return { ok: false, reason: 'not_available' }
       const caseState = caseOf(input.caseId)
       if (caseState === undefined) return { ok: false, reason: 'unknown_case' }
+      const active = () => liveCaseAccessible(caseOf(input.caseId), deps.directory, deps.clock.now())
+      if (!active()) return { ok: false, reason: 'not_available' }
       try {
         const redact = deps.security.redactor.forReservation(caseState.reservationId)
         const brief = briefForProvider(core.decision.liveBrief(loop.world(), input.caseId, coreDeps), input.caseId, redact)
@@ -308,7 +327,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
         // comes back through this queue. That result finds the new session in its place and is ignored.
         const raced = runningLiveSession(input.caseId)
         if (raced !== undefined) void endLiveSession(live, input.caseId, raced)
-        const session = await live.create(brief, { redact })
+        const session = await live.create(brief, { redact, active })
         await loop.run([{ actor: LIVE_ACTOR, payload: { type: 'live.session_started', caseId: input.caseId, sessionId: session.sessionId } }])
         return { ok: true, sessionId: session.sessionId, sessionToken: session.sessionToken }
       } catch (error) {

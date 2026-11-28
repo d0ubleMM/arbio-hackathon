@@ -1,4 +1,4 @@
-import { asId, isoTime, type Contractor, type CrewAction, type HttpDeps, type TicketId } from '@core/contracts'
+import { asId, isoTime, type Contractor, type CrewAction, type HttpDeps, type TicketId, type TicketState, type WorldState } from '@core/contracts'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { z } from 'zod'
@@ -23,6 +23,19 @@ const actionSchema = z.discriminatedUnion('kind', [
   z.strictObject({kind:z.literal('schedule'),window:z.strictObject({from:z.iso.datetime(),to:z.iso.datetime()})}),
   z.strictObject({kind:z.literal('report'),outcome:z.enum(['done','partial','needs_part','no_access','wrong_team','not_done']),note:z.string().trim().min(1).max(1500)}),
 ])
+function validVisit(deps:HttpDeps, world:WorldState, job:TicketState, window:{from:string;to:string}):boolean {
+  const from = Date.parse(window.from), to = Date.parse(window.to)
+  if (!(from > +deps.clock.now() && to > from)) return false
+  const scope = job.scope
+  if (!job.needsAccess || scope.level === 'building') return true
+  return job.caseIds.some(id => {
+    const cs = own(world.cases,id)
+    if (!cs || cs.unitId !== scope.unitId || (scope.level === 'reservation' && cs.reservationId !== scope.reservationId)) return false
+    const booking = deps.directory.getReservation(cs.reservationId)
+    return !!booking && booking.unitId === scope.unitId && (booking.status === 'in_house' || booking.status === 'upcoming') &&
+      from >= Date.parse(booking.checkIn) && to <= Date.parse(booking.checkOut)
+  })
+}
 export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext) {
   const {deps}=ctx
   const videoUploads = new Set<string>()
@@ -175,7 +188,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext) {
       if (previous?.type === 'contractor.message_received')
         return previous.channelMessageId === receipt ? c.json({ok:true}) : conflict(c)
       if (t.contractorId !== member.id) return fail(c,'not_found')
-      if(action.kind==='schedule' && (Date.parse(action.window.from)<+deps.clock.now() || Date.parse(action.window.to)<=Date.parse(action.window.from))) return conflict(c)
+      if (action.kind === 'schedule' && !validVisit(deps,deps.engine.world(),t,action.window)) return conflict(c)
       const crewAction:CrewAction=action.kind==='schedule' ? {kind:'schedule',window:{from:isoTime(new Date(action.window.from)),to:isoTime(new Date(action.window.to))}} : action
       if (upload && !['accepted','scheduled','awaiting_follow_up'].includes(t.status)) return conflict(c)
       const video=upload && await saveReportVideo(c,deps,t,upload.video,upload.mime)
@@ -185,6 +198,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext) {
           at:isoTime(deps.clock.now()),text:action.kind==='report'?action.note:action.kind}],world=>{
           const job = own(world.tickets,id)
           return currentSession() && job?.contractorId === member.id &&
+            (action.kind !== 'schedule' || validVisit(deps,world,job,action.window)) &&
             (!video || (job.caseIds.length === 1 && job.caseIds[0] === t.caseIds[0]))
         })
         if (!currentSession()) return fail(c,'unauthorized')

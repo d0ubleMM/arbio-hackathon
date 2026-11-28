@@ -65,6 +65,7 @@ export class VoiceSegments {
 }
 
 export interface CallMicrophone {
+  context: AudioContext
   stream: MediaStream
   stop(flush: boolean): Promise<void>
 }
@@ -102,7 +103,7 @@ export async function openCallMicrophone(onTurn: (blob: Blob) => void, onLost: (
     track.addEventListener('ended', onLost)
     worklet.addEventListener('processorerror', onLost)
     return {
-      stream: microphone,
+      stream: microphone, context,
       stop(flush) {
         if (stopping) return stopping
         stopping = (async () => {

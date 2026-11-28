@@ -1273,3 +1273,7 @@
     padding-top: 16px;
   }
 }
+
+.live-invite { display: grid; gap: .75rem; }
+.live-invite h1, .live-invite p { margin: 0; }
+.live-invite .btn, .live-invite .link-button { justify-self: start; }

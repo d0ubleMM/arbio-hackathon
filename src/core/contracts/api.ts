@@ -1,4 +1,4 @@
-import type { CaseId, Clock, IdGenerator, IsoTime, MediaId, QuestionId, ReservationId, TicketId, UnitId } from './ids'
+import type { CaseId, Clock, GuestId, IdGenerator, IsoTime, MediaId, MessageId, QuestionId, ReservationId, TicketId, UnitId } from './ids'
 import type { KnowledgeScope, LanguageTag, Money, TimeWindow } from './common'
 import type { AgentAction, AllowedAction, DecisionContext, QuestionKind } from './actions'
 import type { FactSet, MediaKind } from './facts'
@@ -195,7 +195,7 @@ export interface VisibilityApi {
   staffCase(world: WorldState, caseId: CaseId, events: EventEnvelope[], deps: ViewDeps): StaffCaseView
   contractorJob(world: WorldState, ticketId: TicketId, deps: ViewDeps, language: LanguageTag): ContractorJobView
   /** Whether a guest of this reservation may fetch this media item. */
-  guestMayReadMedia(world: WorldState, reservationId: ReservationId, mediaId: MediaId): boolean
+  guestMayReadMedia(world: WorldState, reservationId: ReservationId, mediaId: MediaId, guestId?: GuestId): boolean
   /** Analytics row for an event, or null if the event carries nothing worth analysing. */
   toAnalyticsEvent(event: EventEnvelope, world: WorldState, pseudonymizer: Pseudonymizer): AnalyticsEvent | null
 }
@@ -257,10 +257,12 @@ export interface Engine {
   tick(): Promise<void>
 
   /** Opens a case for a reservation and returns its id. */
-  openCase(input: { reservationId: ReservationId; channel: CaseChannel; language?: LanguageTag; source?: 'guest' | 'import' | 'proactive' }): Promise<CaseId>
+  openCase(input: { reservationId: ReservationId; expectedGuestId?: GuestId; channel: CaseChannel; language?: LanguageTag; source?: 'guest' | 'import' | 'proactive' }): Promise<CaseId>
   /** Validates and stores an upload, appends guest.media_received and starts its analysis. */
   ingestGuestMedia(input: {
     caseId: CaseId
+    /** Stable source delivery identity for retried channel attachments. */
+    sourceMessageId?: MessageId
     bytes: Uint8Array
     declaredMime: string
     kind: MediaKind

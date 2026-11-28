@@ -11,7 +11,7 @@ import { allOf, always, anyOf, euros, is, isOneOf, known, neverSayAnywhere, not,
  * and the automatic reply still told the arriving group there is one. So:
  * - a machine already out of order on record gets no second repair ticket; Property Management chases the
  *   open repair and its spare part, and Central Ops corrects what guests are told until it works again;
- * - a guest who was promised a working machine gets the laundromat alternative and a proactive offer;
+ * - a guest who was promised a working machine gets the laundromat alternative and a review if they request compensation;
  * - otherwise a technician at unit scope, with brand, model and error code on the ticket.
  * A machine that leaks onto the floor is a water leak: a person takes over.
  */
@@ -412,7 +412,7 @@ export const appliancePlaybook: Playbook = {
       when: allOf(is(KIND, 'washing_machine'), knownBroken('washing_machine'), is(PROMISED, true)),
       kind: 'refund',
       basis: { type: 'fixed', amount: euros(25) },
-      offer: 'proactive',
+      offer: 'on_request',
     },
     {
       id: 'comp_appliance_goodwill',

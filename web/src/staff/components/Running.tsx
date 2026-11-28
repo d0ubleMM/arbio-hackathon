@@ -36,6 +36,7 @@ export function TicketItem({ ticket, now, caseHref, showContractor = true }: Tic
         <PriorityChip priority={ticket.priority} />
       </header>
       <p className="ticket__chips">
+        {ticket.sourceChannel === 'whatsapp' && <span className="quiet">WhatsApp</span>}
         <ScopeChip level={ticket.scope.level} label={ticket.scopeLabel} />
         {ticket.window ? (
           <span className="ticket__due num">{t('staff.window', { window: formatWindow(ticket.window, now, lang) })}</span>

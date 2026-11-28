@@ -3,6 +3,7 @@ import { VoiceHandover } from '../voice/VoiceHandover'
 import { AppointmentStatus } from './Appointment'
 import { StaffEntryStatus } from './EntryConsent'
 import { TechnicianOffer } from './TechnicianOffer'
+import { FieldJobActions } from './FieldJobActions'
 import { StaffRepair } from './RepairReport'
 import { Workload } from './Workload'
 import { Chip, Feedback, Loading, Modal, ShareLink, Transcript } from './Common'
@@ -425,7 +426,7 @@ export function StaffDetail({
                         {j.wifiDiagnostics?.map(line => <p key={line}>{line}</p>)}
                         {j.externalId && (
                           <p>
-                            {t('Externe Referenz', 'External reference')} · {j.externalId}
+                            {j.ticketSource === 'operational' ? t('Auftragsnummer','Job reference') : t('Externe Referenz', 'External reference')} · {j.externalId}
                           </p>
                         )}
                         {j.eta && (
@@ -437,7 +438,7 @@ export function StaffDetail({
                           <span className="pl-source">
                             {j.ticketSource === 'simulated'
                               ? t('Simulierte Rückmeldung', 'Simulated update')
-                              : j.ticketSource === 'internal' ? t('Arbio · Zentrales Serviceteam','Arbio · Central operations') : j.wifiDiagnostics && !j.externalId
+                              : j.ticketSource === 'operational' ? t('Arbio · Einsatzteam','Arbio · Field team') : j.ticketSource === 'internal' ? t('Arbio · Zentrales Serviceteam','Arbio · Central operations') : j.wifiDiagnostics && !j.externalId
                                 ? t('Übermittlung an externes Ticketsystem ausstehend','Pending external ticket acknowledgement') : t('Externes Ticketsystem', 'External ticket system')}
                           </span>
                         )}
@@ -452,6 +453,7 @@ export function StaffDetail({
                             <Feedback error={wifiAction.error} t={t}/>
                           </div>
                         )}
+                        {j.fieldJob && <FieldJobActions job={j.fieldJob} staff api={api+'/jobs/'+encodeURIComponent(j.id)} t={t} refresh={record.refresh} />}
                         <StaffRepair shareOrigin={data.shareOrigin} job={j} api={api} t={t} />
                         {data.appointments?.filter(item => item.ticketId === j.id).map(item =>
                           <AppointmentStatus key={item.offerId} item={item} t={t} />)}
@@ -466,8 +468,8 @@ export function StaffDetail({
                 ) : (
                   <p className="pl-muted">
                     {t(
-                      'Für diesen Fall gibt es bisher keine externen Aufträge.',
-                      'There are no external jobs for this case yet.',
+                      'Für diesen Fall gibt es bisher keine Aufträge.',
+                      'There are no jobs for this case yet.',
                     )}
                   </p>
                 )}

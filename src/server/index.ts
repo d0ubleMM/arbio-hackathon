@@ -1,3 +1,7 @@
+import { createCasePhoneHandoff, phoneConfigFromEnv } from './phone-handoff'
+import { openWhatsApp } from './whatsapp'
+import { whatsappConfig } from './whatsapp/provider'
+import { openGuestLinks } from './security/guest-links'
 import { inactiveRetentionDays } from './engine/retention'
 import { demoResetJournal } from './demo-reset'
 import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monitoring'
@@ -43,6 +47,7 @@ import { visibilityApi } from '@core/visibility'
 import { signalsApi } from '@core/signals'
 import { knowledgeApi } from '@core/knowledge'
 import { proactiveApi } from '@core/proactive'
+import { loadArbioSnapshot } from '@data/arbio'
 import { seedPlaybooks, seedPolicyRules, seedReference } from '@data/seed'
 import { applyDemoPhones, createDirectory, summarizeDemoPhones } from '@server/directory'
 import { fixtureVerifyHandset } from './directory/verify-handset'
@@ -150,9 +155,14 @@ async function videoRoom(logger: Logger): Promise<VonageVideoRoom | undefined> {
 async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveSessionSink }): Promise<LiveSetup | undefined> {
   if (!input.config.features.liveInspection) return undefined
   const module: LivePackage = await import('../../live/src/index.ts')
+  const liveConfig = module.configFromEnv(process.env)
+  if (process.env.ARBIO_TICKET_DESK==='1' && (liveConfig.brain!=='gemini' || liveConfig.voice!=='gradium')) {
+    input.config.features.liveInspection=false
+    input.logger.warn('start.live_unavailable',{reason:'visual_model_or_voice_unconfigured'})
+    return undefined
+  }
   const room = await videoRoom(input.logger)
   const logger = liveLogger(input.logger)
-  const liveConfig = module.configFromEnv(process.env)
   const service = module.createLiveInspection({ sink: input.sink, config: liveConfig, logger, ...(room === undefined ? {} : { room }) })
   // The consent page names what the session really does: continuous room recording only when it is switched on,
   // and the retention period the session was configured with.
@@ -165,6 +175,9 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
 }
 
 interface Runtime {
+  phone?: ReturnType<typeof createCasePhoneHandoff>
+  whatsapp?: ReturnType<typeof openWhatsApp>
+  guestLinks: ReturnType<typeof openGuestLinks>
   wifi: ReturnType<typeof openWifiMonitoring>
   config: AppConfig
   logger: Logger
@@ -190,9 +203,13 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const logger = createLogger({ level: 'info' })
   for (const name of generated) logger.info('start.secret_generated', { name })
 
-  const reference = applyDemoPhones(seedReference, process.env)
-  const phones = summarizeDemoPhones(seedReference, process.env)
-  logger.info('start.demo_phones', { guestPhone: phones.guestPhoneApplied, contractors: phones.contractorIds.length, ignored: phones.ignored.length })
+  const packDir = process.env.ARBIO_PACK_DIR?.trim()
+  const source = packDir ? loadArbioSnapshot(packDir) : seedReference
+  const reference = config.demoMode ? applyDemoPhones(source, process.env) : source
+  if (config.demoMode) {
+    const phones = summarizeDemoPhones(source, process.env)
+    logger.info('start.demo_phones', { guestPhone: phones.guestPhoneApplied, contractors: phones.contractorIds.length, ignored: phones.ignored.length })
+  }
   const directory = createDirectory(reference)
   const settable = config.demoMode ? createSettableClock(new Date(directory.snapshotAt()), { logger }) : undefined
   const clock: Clock = settable ?? systemClock
@@ -207,14 +224,15 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const redactor = createRedactor({ directory, secrets })
   // Sessions, links and rate limits run on real time, so that a jump of the replayer's clock neither logs staff
   // out nor refills or drains a bucket.
-  const tokens = createTokenService({ appSecret: config.secrets.app, staffPasscode: config.secrets.staffPasscode, clock: systemClock, directory })
+  const guestLinks = openGuestLinks(join(config.dataDir,'guest-links.sqlite'),config.secrets.app)
+  const tokens = createTokenService({ guestLinks, appSecret: config.secrets.app, staffPasscode: config.secrets.staffPasscode, clock: systemClock, directory })
   const rateLimiter = createRateLimiter({ ...RATE, clock: systemClock })
   const policyRules = policyApi.parseRules(seedPolicyRules)
   const uploadValidator = createUploadValidator({ maxUploadBytes: policyRules.media.maxUploadBytes })
   const playbooks = playbookApi.parse(seedPlaybooks)
   const core = coreModules()
 
-  const adapters = selectAdapters(config, { logger, clock })
+  const adapters = selectAdapters(config, { logger, clock },{ ticketDesk:!config.demoMode && process.env.ARBIO_TICKET_DESK === '1' })
   logAdapters(adapters, logger)
   // Main currently imports Arbio's fictional seed. Real Verify must never use a seed phone or
   // the demo override shared by several guests. Bind a separate handset to one stay on wall time.
@@ -244,7 +262,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     core,
     models: { perception: adapters.perception, decision: adapters.decision, speechToText: adapters.speechToText, textToSpeech: adapters.textToSpeech },
     channels: { contractor: adapters.contractor, verification: adapters.verification },
-    sinks: { analytics: adapters.analyticsSink, tickets: adapters.tickets },
+    sinks: { analytics: adapters.analyticsSink },
     security: { redactor, secrets, pseudonymizer: createPseudonymizer(config.secrets.pseudonym), uploadValidator, tokens },
     extensions: {
       wifiProbe:wifi.probe,
@@ -279,7 +297,13 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     config,
   }
 
-  const runtime: Runtime & { generated: string[] } = { wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
+  const runtime: Runtime & { generated: string[] } = { guestLinks, wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
+  const wa = whatsappConfig(process.env)
+  if (wa) {
+    runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
+      resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
+    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite})
+  }
   if (settable !== undefined) {
     runtime.settable = settable
     runtime.simDeps = simDepsOf({ journal, engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests })
@@ -357,6 +381,8 @@ function voiceMounts(runtime: Runtime): { path: string; app: HttpApp }[] {
 
 function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   const list: { path: string; app: HttpApp }[] = [{path:wifiReadingPath,app:runtime.wifi.app}]
+  if (runtime.phone) list.push({path:'/api/phone',app:runtime.phone.app},{path:'/api/staff/cases/:id/phone',app:runtime.phone.app})
+  if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app})
   if (runtime.simDeps !== undefined) list.push({ path: '/api/dev/sim', app: createSimRoutes(runtime.simDeps) })
   try {
     list.push(...voiceMounts(runtime))
@@ -396,6 +422,7 @@ async function main(): Promise<void> {
   const { config, logger, engine } = runtime
   await runtime.simDeps?.recoverReset()
   await engine.start()
+  runtime.whatsapp?.start()
 
   if (runtime.simDeps !== undefined && (await runtime.store.lastSeq()) === 0) {
     const imported = await importSnapshot(runtime.simDeps)
@@ -458,9 +485,12 @@ async function main(): Promise<void> {
     clearInterval(ticker)
     server.close()
     try {
+      await runtime.whatsapp?.stop()
+      await runtime.phone?.close()
       await stopEngineAfterLive({ live: runtime.live?.service, engine, logger })
       await runtime.live?.room?.closeAll()
       await runtime.adapters.analyticsSink.close()
+      runtime.guestLinks.close()
       runtime.wifi.close()
       await runtime.store.close?.()
     } catch (error) {
@@ -471,7 +501,7 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => void stop('SIGINT'))
   process.on('SIGTERM', () => void stop('SIGTERM'))
 
-  if (config.demoMode) printDemoBanner(runtime, runtime.generated)
+  if (runtime.simDeps) printDemoBanner(runtime, runtime.generated)
 }
 
 main().catch((error: unknown) => {

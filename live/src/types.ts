@@ -47,12 +47,13 @@ export type BrainEvent =
       frame: BrainFrame
     }
   /** Periodic look at the picture while the camera is on and the assistant is waiting for something visible. */
-  | { kind: 'observe' }
+  | { kind: 'observe'; sceneChanged?: boolean }
   | { kind: 'captured'; what: 'still' | 'clip'; label: string; evidenceId?: string; ok: boolean; reason?: string }
   | { kind: 'time_low'; secondsLeft: number }
 
 export interface BrainFrame {
   jpegBase64: string
+  detail?: { box: LiveBox; jpegBase64: string }
   ts: number
   width: number
   height: number
@@ -67,6 +68,8 @@ export interface HistoryLine {
 
 /** Read-only snapshot handed to the brain with every event. Contains no personal data. */
 export interface BrainContext {
+  /** The immediately preceding processed camera view, ephemeral and scoped to the same camera session. */
+  previousImage?: string
   brief: LiveSessionBrief
   state: LiveSessionState
   facts: { key: string; value: LiveFactValue; confidence: number }[]
@@ -140,6 +143,8 @@ export interface VoiceOut {
   readonly sampleRate: number
   /** Other rates the voice can produce directly (a media room wants 16 kHz). */
   readonly supportedRates?: readonly number[]
+  /** Prepare an empty synthesis connection while the model decides whether it has something to say. */
+  prepare?(opts: { language: string; sampleRate?: number }): void
   speak(text: string, opts: { language: string; sampleRate?: number }, onAudio: (pcm: Uint8Array) => void): VoiceOutStream
   close?(): void
 }
@@ -164,7 +169,7 @@ export interface LiveLimits {
 export interface LiveConfig {
   brain: 'mock' | 'gemini'
   voice: 'mock' | 'gradium'
-  gemini?: { apiKey: string; model: string; boxModel: string; thinkingLevel: string; baseUrl: string; timeoutMs: number }
+  gemini?: { apiKey: string; model: string; visualModel?: string; boxModel: string; thinkingLevel: string; baseUrl: string; timeoutMs: number }
   gradium?: {
     apiKey: string
     voiceId: string

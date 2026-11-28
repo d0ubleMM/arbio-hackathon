@@ -1,0 +1,467 @@
+import {
+  asId,
+  type CaseId,
+  type CaseState,
+  type EventEnvelope,
+  type EventPayload,
+  type EventStore,
+  type GuestCaseView,
+  type HttpDeps,
+  type MessageId,
+  type NewEvent,
+  type ReservationId,
+  type TicketId,
+} from '@core/contracts'
+import { DESK_PLAYBOOK, fieldWorkComplete } from '@core/ticket-desk'
+import { compensationRequestTurn, currentCompensationEntry, requestReference } from '@core/compensation-request'
+import { viewDeps } from '../http/guards'
+import { fingerprint, type Peer, type WhatsAppStore } from './store'
+import { SendError, type WhatsAppConfig } from './provider'
+
+type Hooks = {
+  phone?: (id: CaseId, sender: string) => Promise<string | undefined>
+  attach?: (
+    id: CaseId,
+    message: Inbound,
+    stillPaired: () => boolean,
+  ) => Promise<{ status: 'attached' | 'retry' | 'rejected' }>
+}
+type Attachment = { url: string; caption?: string }
+type Inbound = {
+  from: string
+  message_uuid: string
+  text?: string
+  message_type: string
+  timestamp: string
+  image?: Attachment
+  audio?: Attachment
+  video?: Attachment
+}
+const day = 86_400_000
+const yes = /^(?:ja|yes|passt|behoben|fixed|gelöst|geloest|bestätigen|confirm|works)[.! ]*$/iu
+const no = /^(?:nein|no|noch nicht|not fixed|nope)[.! ]*$/iu
+const callRequest =
+  /^(?:anruf|anrufen|rückruf|call|call me|telefonieren|backoffice anrufen|bitte (?:anrufen|um rückruf))[.! ]*$/iu
+const videoRequest = /^(?:video|kamera|camera|live[- ]?video|videoanruf|live[- ]?check)[.! ]*$/iu
+export function createGuestWhatsApp(
+  deps: HttpDeps,
+  store: EventStore,
+  db: WhatsAppStore,
+  cfg: WhatsAppConfig,
+  send: (phone: string, body: string, reference: string) => Promise<string>,
+  hooks: Hooks = {},
+) {
+  const { directory, engine } = deps
+  const now = () => +deps.clock.now()
+  function valid(id: ReservationId, guest: string, at = now()) {
+    const r = directory.getReservation(id)
+    return (
+      !!r &&
+      r.guestId === guest &&
+      r.status !== 'cancelled' &&
+      Number.isFinite(Date.parse(r.checkOut)) &&
+      Date.parse(r.checkOut) + day > at
+    )
+  }
+  function web(id: ReservationId, caseId: CaseId, video = false) {
+    const token = deps.tokens.issueGuestToken(id).token
+    return new URL(
+      '/c/' + encodeURIComponent(token) + '/case/' + encodeURIComponent(caseId) + (video ? '?live=1' : ''),
+      deps.config.publicBaseUrl,
+    ).href
+  }
+  function prompt(view: GuestCaseView, cs: CaseState) {
+    const ask = view.pendingAsk
+    const de = cs.language.startsWith('de')
+    if (!ask) return
+    if (ask.kind === 'plan' && view.plan)
+      return [
+        ...view.plan.steps.map((s) => '• ' + s.label),
+        view.plan.asks.length
+          ? (de ? 'Bitte bestätige die Details hier: ' : 'Please confirm the details here: ') +
+            web(cs.reservationId, cs.id)
+          : de
+            ? 'Passt dieser Plan? Antworte mit Ja oder Nein.'
+            : 'Does this plan work for you? Reply Yes or No.',
+      ].join('\n')
+    if (ask.kind === 'compensation' || ask.kind === 'verification')
+      return (de ? 'Persönliche Bestätigung: ' : 'Personal confirmation: ') + web(cs.reservationId, cs.id)
+    if (ask.kind === 'self_help_result' || ask.kind === 'resolution')
+      return ask.question + (de ? ' (Ja/Nein)' : ' (Yes/No)')
+    return undefined
+  }
+  function receive(m: Inbound) {
+    const at = Date.parse(m.timestamp)
+    if (cfg.sandbox && cfg.testPhone && m.from !== cfg.testPhone) return
+    if (!Number.isFinite(at) || at > now() + 300_000 || at < now() - day) return
+    const paired = db.peer(m.from)
+    db.accept(
+      fingerprint(m.from + '|' + m.message_uuid),
+      JSON.stringify({ ...m, ...(paired ? { acceptedStay: paired.stay, acceptedGuest: paired.guest } : {}) }),
+      now(),
+    )
+  }
+  async function ingest(m: Inbound & { acceptedStay?: string; acceptedGuest?: string }, acceptedAt: number) {
+    const from = m.from,
+      ts = Date.parse(m.timestamp)
+    const acceptedFor = (stay: ReservationId, guest: string) => valid(stay, guest, acceptedAt)
+    const reception = fingerprint(from + '|' + m.message_uuid)
+    const messageId = asId<MessageId>('wa-' + reception.slice(0, 40))
+    const reply = (s: string, p?: Peer, cs?: CaseId) =>
+      db.enqueue('reply:' + reception, from, p?.stay ?? '', s, cs ?? null)
+    const original = m.message_type === 'text' ? (m.text?.trim() ?? '') : ''
+    if (cfg.sandbox && cfg.testPhone && from !== cfg.testPhone) return
+    if (cfg.sandbox && cfg.joinPhrase && original.toLowerCase() === cfg.joinPhrase.toLowerCase()) return
+    const start = /^START\s+([A-Za-z0-9_-]{20,90})$/i.exec(original)
+    if (start) {
+      const ok = db.bind(start[1], from, acceptedAt, acceptedFor, engine.world().seq)
+      reply(
+        ok
+          ? 'Arbio · Deine Buchung ist verbunden. Was ist passiert? / Your stay is connected. How can we help?'
+          : 'Bitte nutze den aktuellen WhatsApp-Link deiner Buchung. / Please use the current WhatsApp link for your stay.',
+        db.peer(from),
+      )
+      return
+    }
+    let p = db.peer(from)
+    if (!p && cfg.sandbox && cfg.testPhone === from && cfg.testStay) {
+      const r = directory.getReservation(asId<ReservationId>(cfg.testStay))
+      if (r && acceptedFor(r.id, r.guestId)) {
+        db.bind(db.invite(r.id, r.guestId, acceptedAt), from, Math.min(acceptedAt, ts), acceptedFor, engine.world().seq)
+        p = db.peer(from)
+      }
+    }
+    if (m.acceptedStay && (m.acceptedStay !== p?.stay || m.acceptedGuest !== p?.guest)) return
+    if (!p || !acceptedFor(p.stay, p.guest)) {
+      reply(
+        'Arbio · Öffne bitte den WhatsApp-Link aus deiner Buchung, um deinen Aufenthalt zuzuordnen. / Please use the WhatsApp link for your booking.',
+      )
+      return
+    }
+    db.touch(from, ts)
+    const peer = p
+    const stay = directory.getReservation(peer.stay)!,
+      unit = directory.getUnit(stay.unitId)
+    if (!unit) throw Error('Reservation no longer has an apartment')
+    const histories = Object.values(engine.world().cases).filter(
+      (c) =>
+        c.reservationId === stay.id &&
+        c.channel === 'whatsapp' &&
+        db.destination(c.id, Number.MAX_SAFE_INTEGER)?.phone === peer.phone,
+    )
+    const previous = histories.find((c) =>
+      engine
+        .eventsOfCase(c.id)
+        .some((e) => e.payload.type === 'guest.message_received' && e.payload.messageId === messageId),
+    )
+    const active = previous ?? histories.filter((c) => c.status !== 'resolved').sort((a, b) => b.lastSeq - a.lastSeq)[0]
+    const caseId = active?.id ?? asId<CaseId>('case-wa-' + reception.slice(0, 30))
+    const mediaKind =
+      m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video'
+        ? m.message_type
+        : undefined
+    const caption = mediaKind ? m[mediaKind]?.caption?.trim() : undefined
+    const de =
+      /\b(?:ich|die|das|mein|hallo|anruf|hilfe|kaputt|wasser|heizung)\b/i.test(original || caption || '') ||
+      (active?.language ?? directory.getGuest(stay.guestId)?.language ?? 'de').startsWith('de')
+    const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
+    const attachmentLabel = mediaKind ? labels[mediaKind] : de ? 'Nachricht' : 'Message'
+    const text = original || [attachmentLabel + ' · WhatsApp', caption].filter(Boolean).join(' — ')
+    const call = callRequest.test(original),
+      video = videoRequest.test(original)
+    if (!previous) {
+      const guest = { kind: 'guest', reservationId: stay.id } as const,
+        staff = { kind: 'system', component: 'whatsapp-intake' } as const
+      const events: NewEvent[] = []
+      if (!active) {
+        const ticketId = asId<TicketId>('wa-' + reception.slice(0, 30))
+        const clean = deps.redactor!.forReservation(stay.id)(text)
+        events.push(
+          {
+            actor: guest,
+            payload: {
+              type: 'case.opened',
+              caseId,
+              reservationId: stay.id,
+              guestId: stay.guestId,
+              unitId: unit.id,
+              buildingId: unit.buildingId,
+              channel: 'whatsapp',
+              language: de ? 'de' : 'en',
+              source: 'guest',
+            },
+          },
+          {
+            actor: staff,
+            payload: {
+              type: 'ticket.created',
+              ticketId,
+              caseIds: [caseId],
+              scope: { level: 'reservation', reservationId: stay.id, unitId: unit.id, buildingId: unit.buildingId },
+              team: 'guest_comms',
+              category: 'other',
+              priority: 'normal',
+              title: clean.slice(0, 120),
+              guestLabel: de ? 'Anliegen beim Service' : 'Service request',
+              needsAccess: false,
+              brief: {
+                problem: [clean],
+                tried: [],
+                equipment: [],
+                missingEquipment: [],
+                evidence: [],
+                access: { mode: 'unknown' },
+                likelyParts: [],
+              },
+              derivedFrom: { playbookId: DESK_PLAYBOOK, playbookVersion: 1, workRuleId: 'whatsapp_intake' },
+              dedupeKey: ticketId,
+            },
+          },
+        )
+      }
+      events.push({
+        actor: guest,
+        payload: {
+          type: 'guest.message_received',
+          caseId,
+          messageId,
+          text: text.slice(0, 4000),
+          via: 'chat',
+          mediaIds: [],
+        },
+      })
+      const ask = active && deps.core.visibility.guestCase(engine.world(), caseId, viewDeps(deps)).pendingAsk
+      if (ask && (yes.test(text) || no.test(text))) {
+        let effect: EventPayload | undefined
+        if (ask.kind === 'self_help_result')
+          effect = { type: 'self_help.result', caseId, stepId: ask.stepId, worked: yes.test(text), via: 'guest_report' }
+        if (ask.kind === 'resolution') effect = { type: 'resolution.reported', caseId, worked: yes.test(text) }
+        if (ask.kind === 'plan' && active?.plan && !active.plan.asks.length && yes.test(text))
+          effect = { type: 'plan.confirmed', caseId, planId: ask.planId, version: ask.version, answers: {} }
+        if (ask.kind === 'plan' && no.test(text))
+          effect = { type: 'plan.correction_requested', caseId, planId: ask.planId, version: ask.version, text }
+        if (effect) events.push({ actor: guest, payload: effect })
+        if (
+          effect?.type === 'resolution.reported' &&
+          effect.worked &&
+          active &&
+          (active.owner.kind === 'staff' || active.status === 'handed_over') &&
+          fieldWorkComplete(engine.world(), active)
+        ) {
+          events.push(
+            {
+              actor: staff,
+              payload: {
+                type: 'agent.message_sent',
+                kind: 'closing',
+                caseId,
+                messageId: deps.ids.next('message'),
+                text: de
+                  ? 'Danke für die Bestätigung. Dein Fall ist abgeschlossen.'
+                  : 'Thank you for confirming. Your case is now closed.',
+              },
+            },
+            { actor: staff, payload: { type: 'case.resolved', caseId, confirmedBy: 'guest' } },
+          )
+        }
+      }
+      if (call) events.push({ actor: guest, payload: { type: 'human.requested', caseId } })
+      db.chat(caseId, peer, engine.world().seq)
+      const written = await engine.submit(
+        events,
+        (w) => (!active ? !w.cases[caseId] : w.cases[caseId]?.lastSeq === active.lastSeq),
+        { atomic: true },
+      )
+      if (!written.length) throw Error('Case changed during WhatsApp intake')
+    }
+    if (db.hasReply('reply:' + reception)) return
+    if (!original) {
+      const result =
+        mediaKind && hooks.attach
+          ? await hooks.attach(caseId, m, () => {
+              const current = db.peer(from)
+              return (
+                !!current &&
+                current.stay === peer.stay &&
+                current.guest === peer.guest &&
+                valid(current.stay, current.guest) &&
+                engine.world().cases[caseId]?.reservationId === current.stay
+              )
+            })
+          : { status: 'rejected' }
+      if (result.status === 'retry') {
+        const help = de
+          ? 'Dein Fall ist erfasst. Der Anhang wird noch übertragen. Du kannst ihn auch direkt im Fall hochladen: '
+          : 'Your case is open. The attachment is still transferring. You can also upload it in your case: '
+        db.enqueue('media-pending:' + reception, from, peer.stay, help + web(peer.stay, caseId), caseId)
+        throw Error('Retry incoming WhatsApp attachment')
+      }
+      if (result.status === 'attached')
+        reply(
+          de
+            ? 'Dein Anhang ist im Fall angekommen. Für die Live-Kamera sende VIDEO.'
+            : 'Your attachment is in the case. Send VIDEO for the live camera.',
+          peer,
+          caseId,
+        )
+      else
+        reply(
+          (de
+            ? 'Dein Anliegen ist erfasst. Bitte beschreibe es hier oder lade den Anhang direkt im Fall hoch: '
+            : 'Your request is with the team. Please describe it here or upload the attachment in your case: ') +
+            web(peer.stay, caseId),
+          peer,
+          caseId,
+        )
+    } else if (call) {
+      const msg = await hooks.phone?.(caseId, '+' + from)
+      reply(
+        msg ?? (de ? 'Dein Rückrufwunsch liegt beim Serviceteam.' : 'The service team has your call request.'),
+        peer,
+        caseId,
+      )
+    } else if (video) {
+      reply(
+        deps.config.features.liveInspection
+          ? (de ? 'Live-Kamera öffnen: ' : 'Open the live camera: ') + web(peer.stay, caseId, true)
+          : de
+            ? 'Die Live-Kamera ist derzeit nicht verfügbar. Dein Anliegen liegt beim Service.'
+            : 'The live camera is unavailable. Your request is with the service team.',
+        peer,
+        caseId,
+      )
+    } else if (!active || (previous && active?.transcript.find((a) => a.from === 'guest')?.id === messageId)) {
+      reply(
+        de
+          ? 'Dein Anliegen ist beim Arbio-Team eingegangen. Für ein Gespräch sende ANRUF, für die Live-Kamera VIDEO.'
+          : 'Arbio has received your request. Send CALL to speak with the team or VIDEO for the live camera.',
+        peer,
+        caseId,
+      )
+    }
+  }
+  function currentClaim(cs: CaseState, e: EventEnvelope) {
+    const turn = compensationRequestTurn(cs)
+    if (!turn || turn.at > e.at) return
+    if (
+      !turn.historical &&
+      !engine
+        .eventsOfCase(cs.id)
+        .some((v) => v.seq <= e.seq && v.payload.type === 'guest.message_received' && v.payload.messageId === turn.id)
+    )
+      return
+    return requestReference(turn)
+  }
+  function capture(e: EventEnvelope) {
+    const p = e.payload
+    if (!('caseId' in p) || !p.caseId) return
+    const peer = db.destination(p.caseId, e.seq)
+    if (!peer || !valid(peer.stay, peer.guest)) return
+    const cs = engine.world().cases[p.caseId]
+    if (!cs || cs.reservationId !== peer.stay) return
+    let text: string | undefined,
+      claim: string | null = null
+    if (p.type === 'staff.message_sent' || p.type === 'agent.message_sent') {
+      // Spoken call turns belong in the case transcript. The other participant already heard them.
+      if (p.messageId.startsWith('call-')) return
+      if (
+        p.type === 'agent.message_sent' &&
+        p.kind === 'offer' &&
+        (p.relatesTo?.compensationRuleId ||
+          /erstatt|entschädig|gutschrift|refund|compensat|voucher|reimburs|discount|rabatt|nachlass|gutschein/i.test(
+            p.text,
+          ))
+      ) {
+        claim = currentClaim(cs, e) ?? null
+        if (!claim) return
+      }
+      text =
+        p.type === 'agent.message_sent' && p.kind === 'check'
+          ? p.text + (cs.language.startsWith('de') ? ' (Ja/Nein)' : ' (Yes/No)')
+          : p.text
+    } else if (['plan.proposed', 'compensation.offered'].includes(p.type)) {
+      if (p.type === 'compensation.offered') {
+        claim = currentClaim(cs, e) ?? null
+        if (!claim || !cs.compensation.some((c) => c.ruleId === p.ruleId && currentCompensationEntry(cs, c))) return
+      }
+      text = prompt(deps.core.visibility.guestCase(engine.world(), cs.id, viewDeps(deps)), cs)
+    }
+    if (text) db.enqueue('event:' + e.id, peer.phone, peer.stay, text, cs.id, claim)
+  }
+  let pending: Promise<void> | undefined
+  async function flush() {
+    if (pending) return pending
+    pending = (async () => {
+      // The provider callback acknowledges as soon as SQLite commits. Downstream work can resume after a restart.
+      for (;;) {
+        const batch = db.inbox(now())
+        if (!batch.length) break
+        for (const item of batch) {
+          try {
+            await ingest(JSON.parse(item.body) as Inbound, item.received)
+            db.received(item.ref)
+          } catch {
+            db.defer(item.ref, now() + Math.min(60_000, 2000 * 2 ** Math.min(item.attempt, 5)))
+            deps.logger.warn('whatsapp.intake_retry', { reference: item.ref })
+          }
+        }
+      }
+      for (;;) {
+        const rows = await store.readFrom(db.cursor(), 256)
+        if (!rows.length) break
+        for (const e of rows) {
+          capture(e)
+          db.advance(e.seq)
+        }
+      }
+      for (;;) {
+        const rows = db.ready(now())
+        if (!rows.length) break
+        for (const r of rows) {
+          const p = db.peer(r.phone)
+          if (r.stay && (!p || r.stay !== p.stay || !valid(p.stay, p.guest))) {
+            db.cancel(r.ref)
+            continue
+          }
+          if (r.stay && p && p.seen + day <= now()) {
+            db.hold(r.ref, 'window')
+            continue
+          }
+          if (r.claim) {
+            const cs = r.caseId && engine.world().cases[r.caseId]
+            const turn = cs && compensationRequestTurn(cs)
+            if (!turn || requestReference(turn) !== r.claim) {
+              db.cancel(r.ref)
+              continue
+            }
+          }
+          if (!db.sending(r.ref)) continue
+          try {
+            db.sent(r.ref, await send(r.phone, r.body, r.ref))
+          } catch (e) {
+            if (e instanceof SendError && e.certainty === 'retry')
+              db.retry(r.ref, now() + Math.min(300_000, 2000 * 2 ** Math.min(r.attempt, 7)))
+            else if (e instanceof SendError && e.certainty === 'rejected') {
+              db.hold(r.ref, 'provider-' + (e.status ?? 'rejected'))
+              deps.logger.warn('whatsapp.provider_rejected', { reference: r.ref, httpStatus: e.status })
+            } else {
+              db.uncertain(r.ref)
+              deps.logger.warn('whatsapp.delivery_unconfirmed', { reference: r.ref })
+            }
+          }
+        }
+      }
+    })().finally(() => {
+      pending = undefined
+    })
+    return pending
+  }
+  return {
+    receive,
+    flush,
+    valid,
+    async stop() {
+      await pending
+    },
+  }
+}

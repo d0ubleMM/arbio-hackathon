@@ -10,6 +10,7 @@ import type {
   Brain,
   BrainContext,
   BrainEvent,
+  BrainFrame,
   HistoryLine,
   LiveBox,
   LiveChoice,
@@ -53,6 +54,8 @@ export interface SessionDeps {
   room?: LiveMediaRoom
   /** The host's redactor for this reservation; runs before the session's own pattern redaction. */
   redact?: (text: string) => string
+  /** The host may revoke access while the camera is open (checkout, apartment move or case closure). */
+  active?: () => boolean
 }
 
 const ROOM_RATE = 16000
@@ -119,19 +122,26 @@ export class LiveSession {
   private lastInstruction: { stepId: string; text: string } | null = null
   private highlight: { box: LiveBox; label: string; frameTs: number; until: number } | null = null
 
-  private frame: { jpegBase64: string; ts: number; width: number; height: number; at: number } | null = null
+  private frame: (Omit<BrainFrame, 'ageMs'> & { at: number; changeKnown: boolean }) | null = null
   private lastObservedFrameAt = 0
   private watchUntil = 0
+  private changedViewPending = false
+  private lastObservedImage: string | null = null
+  private visualEpoch = 0
+  private activeVisualTurn = false
+  private visualTimer: ReturnType<typeof setTimeout> | null = null
+  private guestSpeakingUntil = 0
 
   private pending = new Map<string, PendingCapture>()
   private clip: ActiveClip | null = null
 
   private voiceIn: VoiceInSession | null = null
-  private speechQueue: { text: string; filler: boolean }[] = []
+  private speechQueue: { text: string; filler: boolean; visual?: boolean }[] = []
   /** Count of real sentences queued, to tell whether the brain already answered. */
   private saysQueued = 0
   private fillerIndex = -1
   private speaking: VoiceOutStream | null = null
+  private speakingVisual = false
   private speechLoop: Promise<void> | null = null
 
   private events: BrainEvent[] = []
@@ -188,6 +198,14 @@ export class LiveSession {
 
   get hasStarted(): boolean {
     return this.started
+  }
+
+  checkAccess(): boolean {
+    if (this.deps.active && !this.deps.active()) {
+      void this.end('timeout')
+      return false
+    }
+    return true
   }
 
   // -------------------------------------------------------------------------------------------
@@ -300,7 +318,7 @@ export class LiveSession {
   }
 
   private onMessage(socket: LiveSocket, raw: LiveClientMessage | Uint8Array): void {
-    if (this.socket !== socket || this.ended) return
+    if (this.socket !== socket || this.ended || !this.checkAccess()) return
     if (raw instanceof Uint8Array) {
       if (!this.helloSeen || !this.clientAudioOk || this.roomAudio) return
       if (raw.byteLength > 16_000 || raw.byteLength % 2 !== 0) return
@@ -325,12 +343,16 @@ export class LiveSession {
         this.clientAudioOk = m.encoding === 'pcm16' && m.sampleRate === 16000 && m.channels === 1
         if (!this.clientAudioOk) this.send({ type: 'error', code: 'audio_format', message: 'Send 16 kHz mono PCM16' })
         break
-      case 'frame':
+      case 'frame': {
         if (!this.state.cameraOn) return
         if (!this.allow('frame')) return
-        if (Math.ceil((m.jpegBase64.length * 3) / 4) > this.deps.config.limits.maxFrameBytes) return
-        this.frame = { jpegBase64: m.jpegBase64, ts: m.ts, width: m.width, height: m.height, at: this.now() }
+        if (Math.ceil(((m.jpegBase64.length + (m.detail?.jpegBase64.length ?? 0)) * 3) / 4) > this.deps.config.limits.maxFrameBytes) return
+        this.changedViewPending ||= m.sceneChanged ?? this.frame?.jpegBase64 !== m.jpegBase64
+        const detail = m.detail ?? (m.sceneChanged === false && this.changedViewPending ? this.frame?.detail : undefined)
+        this.frame = { jpegBase64: m.jpegBase64, ts: m.ts, width: m.width, height: m.height, at: this.now(), changeKnown: m.sceneChanged !== undefined, ...(detail ? { detail } : {}) }
+        this.observeCamera()
         break
+      }
       case 'point':
         this.onPoint(m)
         break
@@ -481,6 +503,7 @@ export class LiveSession {
   private setColleague(present: boolean): void {
     if (this.ended || this.listenOnly === present) return
     this.listenOnly = present
+    this.cancelVisualTurn()
     this.send({ type: 'colleague', present })
     this.deps.sink.progress({ type: 'colleague_changed', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), present })
     if (present) {
@@ -614,6 +637,8 @@ export class LiveSession {
       { language: this.brief.language, category: this.brief.category },
       {
         onSpeechStart: () => {
+          this.guestSpeakingUntil = this.now() + 1800
+          this.cancelVisualTurn()
           if (this.speaking) {
             this.log.debug('barge-in', { sessionId: this.id })
             this.stopSpeaking()
@@ -622,6 +647,7 @@ export class LiveSession {
           }
         },
         onPartial: (text) => {
+          this.guestSpeakingUntil = this.now() + 1800
           const clean = this.redactGuest(text)
           if (clean) this.send({ type: 'caption', speaker: 'guest', text: clean, final: false })
         },
@@ -638,7 +664,10 @@ export class LiveSession {
       this.watchUntil = this.now() + this.deps.config.watchWindowMs
       void this.startRoomRecording()
     } else {
+      this.cancelVisualTurn()
       this.frame = null
+      this.changedViewPending = false
+      this.lastObservedImage = null
       this.stopAllCapture('camera off')
     }
     this.deps.sink.progress({ type: 'camera_changed', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), on })
@@ -662,6 +691,7 @@ export class LiveSession {
   }
 
   private onGuestText(rawText: string): void {
+    this.guestSpeakingUntil = 0
     const text = this.redactGuest(rawText.trim().slice(0, this.deps.config.limits.maxTextChars))
     if (!text) return
     this.send({ type: 'caption', speaker: 'guest', text, final: true })
@@ -701,6 +731,7 @@ export class LiveSession {
   private enqueue(event: BrainEvent): void {
     if (this.ended || this.finishing) return
     if (this.listenOnly && event.kind !== 'captured') return
+    if (event.kind === 'utterance' || event.kind === 'choice' || event.kind === 'point') this.cancelVisualTurn()
     if (event.kind === 'observe' && this.events.some((e) => e.kind === 'observe')) return
     if (event.kind === 'point') {
       const existing = this.events.findIndex((e) => e.kind === 'point')
@@ -724,10 +755,24 @@ export class LiveSession {
         const idx = this.events.findIndex((e) => e.kind !== 'observe')
         const event = idx >= 0 ? this.events.splice(idx, 1)[0]! : this.events.shift()!
         if (idx >= 0) this.events = this.events.filter((e) => e.kind !== 'observe')
-        if (event.kind === 'observe') this.lastObservedFrameAt = this.frame?.at ?? 0
+        const changedScene = event.kind === 'observe' && event.sceneChanged === true
+        const visual = event.kind === 'observe' || event.kind === 'point' || (event.kind === 'camera' && event.on && this.frame !== null)
+        const epoch = this.visualEpoch
+        this.activeVisualTurn = visual
+        const previousImage = this.lastObservedImage
+        if (event.kind === 'observe' || (event.kind === 'camera' && event.on && this.frame)) {
+          this.lastObservedFrameAt = this.frame?.at ?? 0
+          this.lastObservedImage = this.frame?.jpegBase64 ?? null
+          this.changedViewPending = false
+        }
         const baseCtx = this.brainContext()
-        const ctx = event.kind === 'point' ? { ...baseCtx, frame: event.frame } : baseCtx
+        const ctx = event.kind === 'point' ? { ...baseCtx, frame: event.frame } :
+          changedScene && previousImage ? { ...baseCtx, previousImage } : baseCtx
         const frameTs = ctx.frame?.ts
+        if (changedScene || (event.kind === 'camera' && event.on && ctx.frame) || event.kind === 'start' || event.kind === 'utterance') {
+          const preferRoomRate = this.roomAudio && this.deps.voiceOut.supportedRates?.includes(ROOM_RATE)
+          this.deps.voiceOut.prepare?.({ language: this.brief.language, ...(preferRoomRate ? { sampleRate: ROOM_RATE } : {}) })
+        }
         this.brainAbort = new AbortController()
         const timer = setTimeout(() => this.brainAbort?.abort(), this.deps.config.brainTimeoutMs)
         let raw: unknown[] = []
@@ -741,9 +786,13 @@ export class LiveSession {
               }, this.deps.config.fillerAfterMs)
             : null
         try {
-          raw = await this.deps.brain.decide(event, ctx, this.brainAbort.signal, (late) => void this.applyLate(late, frameTs))
+          raw = await this.deps.brain.decide(event, ctx, this.brainAbort.signal, (late) => {
+            if (!visual || (epoch === this.visualEpoch && this.state.cameraOn && !this.listenOnly)) void this.applyLate(late, frameTs)
+          })
+          if (visual && epoch !== this.visualEpoch) continue
           this.brainFailures = 0
         } catch (err) {
+          if (visual && epoch !== this.visualEpoch) continue
           this.brainFailures++
           this.log.warn('brain failed', { sessionId: this.id, event: event.kind, error: errorInfo(err), failures: this.brainFailures })
           // The guest must never sit in silence at the start: try the opening once more, then greet without the brain.
@@ -765,28 +814,39 @@ export class LiveSession {
           clearTimeout(timer)
           if (filler) clearTimeout(filler)
           this.brainAbort = null
+          this.activeVisualTurn = false
         }
         this.log.debug('brain decided', { sessionId: this.id, event: event.kind, ms: this.now() - t0, calls: raw.length })
+        let supersedesSpeech = changedScene || (event.kind === 'camera' && event.on && !!ctx.frame)
         for (const r of raw) {
-          if (this.ended || this.finishing) break
+          if (this.ended || this.finishing || !this.checkAccess()) break
           const check = checkToolCall(r, { brief: this.brief, instructedSteps: this.instructed })
           if (!check.ok) {
             this.log.warn('tool call dropped', { sessionId: this.id })
             continue
           }
-          await this.apply(check.call, { frameTs })
+          if (supersedesSpeech && check.call.tool === 'say') {
+            // The browser may still have seconds of older PCM buffered after the server finished sending it.
+            this.stopSpeaking()
+            this.send({ type: 'audio_flush' })
+            supersedesSpeech = false
+          }
+          await this.apply(check.call, { frameTs, visual })
         }
       }
     } finally {
       this.brainBusy = false
-      if (!this.ended) this.pushState()
+      if (!this.ended) {
+        this.pushState()
+        if (this.changedViewPending) this.observeCamera()
+      }
     }
   }
 
   /** Tool calls a brain delivers after decide() returned (e.g. a highlight box from a second model call). */
   private async applyLate(raw: unknown[], frameTs?: number): Promise<void> {
     for (const r of raw) {
-      if (this.ended || this.finishing) return
+      if (this.ended || this.finishing || !this.checkAccess()) return
       const check = checkToolCall(r, { brief: this.brief, instructedSteps: this.instructed })
       if (!check.ok) {
         this.log.warn('late tool call dropped', { sessionId: this.id })
@@ -801,7 +861,7 @@ export class LiveSession {
     const t = this.now()
     const frame =
       this.state.cameraOn && this.frame
-        ? { jpegBase64: this.frame.jpegBase64, ts: this.frame.ts, width: this.frame.width, height: this.frame.height, ageMs: t - this.frame.at }
+        ? { jpegBase64: this.frame.jpegBase64, ts: this.frame.ts, width: this.frame.width, height: this.frame.height, ageMs: t - this.frame.at, ...(this.frame.detail ? {detail: this.frame.detail} : {}) }
         : null
     return {
       brief: this.brief,
@@ -826,13 +886,11 @@ export class LiveSession {
   // -------------------------------------------------------------------------------------------
 
   /** origin.frameTs: the frame the brain looked at when it produced this call. */
-  private async apply(call: LiveToolCall, origin?: { frameTs?: number }): Promise<void> {
+  private async apply(call: LiveToolCall, origin?: { frameTs?: number; visual?: boolean }): Promise<void> {
     const t = this.now()
     switch (call.tool) {
       case 'say':
-        // Tools after a sentence wait until it was spoken ("hold still, I take a photo" -> then the photo).
-        this.queueSay(call.text)
-        await this.waitForSpeech(30_000)
+        this.queueSay(call.text, origin?.visual)
         break
       case 'request_camera':
         this.state.cameraRequested = true
@@ -860,9 +918,13 @@ export class LiveSession {
         this.send({ type: 'clear_highlight' })
         break
       case 'capture_still':
+        await this.waitForSpeech(30_000) // Let “hold still” finish before taking the photograph.
+        if (this.ended || this.listenOnly) break
         this.requestStill(call)
         break
       case 'start_clip':
+        await this.waitForSpeech(30_000)
+        if (this.ended || this.listenOnly) break
         this.startClip(call)
         break
       case 'stop_clip':
@@ -912,16 +974,17 @@ export class LiveSession {
     if (!this.speechLoop) this.speechLoop = this.runSpeech().finally(() => (this.speechLoop = null))
   }
 
-  private queueSay(text: string): void {
+  private queueSay(text: string, visual = false): void {
     this.saysQueued++
-    this.speechQueue.push({ text, filler: false })
+    this.speechQueue.push({ text, filler: false, visual })
     this.history.push({ role: 'assistant', text })
     if (!this.speechLoop) this.speechLoop = this.runSpeech().finally(() => (this.speechLoop = null))
   }
 
   private async runSpeech(): Promise<void> {
     while (this.speechQueue.length && !this.ended) {
-      const { text, filler } = this.speechQueue.shift()!
+      const { text, filler, visual } = this.speechQueue.shift()!
+      this.speakingVisual = visual === true
       this.send({ type: 'caption', speaker: 'assistant', text, final: true })
       if (!filler) this.transcript.push({ speaker: 'assistant', text, at: iso(this.now()) })
       const room = this.roomAudio
@@ -948,6 +1011,17 @@ export class LiveSession {
       }
     }
     if (!this.ended) this.pushState()
+  }
+
+  private interruptVisualSpeech(): void {
+    this.speechQueue = this.speechQueue.filter(item => !item.visual)
+    if (this.speakingVisual) {
+      this.speaking?.cancel()
+      this.speaking = null
+      this.speakingVisual = false
+      this.roomAudio?.clear()
+      this.send({ type: 'audio_flush' })
+    }
   }
 
   private stopSpeaking(): void {
@@ -1091,7 +1165,7 @@ export class LiveSession {
       const timer = setTimeout(() => ctrl.abort(), 8_000)
       const visible = await this.deps.brain.verifyEvidence(m.jpegBase64, wanted.description, ctrl.signal).catch(() => null)
       clearTimeout(timer)
-      if (this.ended) return
+      if (this.ended || !this.checkAccess() || !this.state.cameraOn || !this.consent) return
       if (visible === false) {
         this.log.info('evidence still rejected: not visible', { sessionId: this.id, evidenceId: p.evidenceId })
         this.history.push({ role: 'event', text: `Still for ${p.evidenceId} not kept: "${wanted.description}" is not visible in the picture.` })
@@ -1180,7 +1254,7 @@ export class LiveSession {
   }
 
   private tick(): void {
-    if (this.ended || !this.started) return
+    if (this.ended || !this.started || !this.checkAccess()) return
     const t = this.now()
     this.state.secondsLeft = Math.max(0, Math.round(this.brief.limits.maxSeconds - (t - this.startedAt) / 1000))
     if (this.highlight && this.highlight.until <= t) this.highlight = null
@@ -1193,19 +1267,42 @@ export class LiveSession {
       this.enqueue({ kind: 'time_low', secondsLeft: this.state.secondsLeft })
     }
     if (this.socket) this.pushState()
-    // Look at the picture again while the assistant waits for something visible.
-    const freshFrame = this.frame && this.frame.at > this.lastObservedFrameAt
-    if (
-      this.state.cameraOn &&
-      freshFrame &&
-      t < this.watchUntil &&
-      !this.brainBusy &&
-      !this.speaking &&
-      t - this.lastObserveTick >= this.deps.config.observeEveryMs
-    ) {
-      this.lastObserveTick = t
-      this.enqueue({ kind: 'observe' })
+    this.observeCamera()
+  }
+
+  private cancelVisualTurn(): void {
+    this.visualEpoch++
+    this.changedViewPending = false
+    if (this.visualTimer) clearTimeout(this.visualTimer)
+    this.visualTimer = null
+    this.interruptVisualSpeech()
+    this.events = this.events.filter(event => event.kind !== 'observe')
+    if (this.activeVisualTurn) this.brainAbort?.abort()
+  }
+
+  private observeCamera(): void {
+    // A heartbeat refreshes the live picture for spoken questions. Seeing the same indicator again
+    // does not start a new turn or repeat a previous question. Older devices have no change signal.
+    if (this.frame?.changeKnown && !this.changedViewPending) return
+    const t = this.now()
+    const duringPrompt = t < this.watchUntil
+    const repeatCheck = duringPrompt && t - this.lastObserveTick >= this.deps.config.observeEveryMs * 3
+    const freshFrame = this.frame && this.frame.at > this.lastObservedFrameAt &&
+      (this.frame.jpegBase64 !== this.lastObservedImage || repeatCheck)
+    if (!this.state.cameraOn || !freshFrame || this.listenOnly || this.finishing || this.ended ||
+      this.brainBusy || this.guestSpeakingUntil > t) return
+    if (!this.changedViewPending && (!duringPrompt && t - this.lastObserveTick < 8_000 || this.speaking)) return
+
+    const delay = this.deps.config.observeEveryMs - (t - this.lastObserveTick)
+    if (delay > 0) {
+      if (this.changedViewPending && !this.visualTimer) this.visualTimer = setTimeout(() => {
+        this.visualTimer = null
+        this.observeCamera()
+      }, delay)
+      return
     }
+    this.lastObserveTick = t
+    this.enqueue({ kind: 'observe', sceneChanged: this.changedViewPending })
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1231,6 +1328,7 @@ export class LiveSession {
     this.ended = true
     this.endReason = reason
     this.endedAt = this.now()
+    this.cancelVisualTurn()
     this.brainAbort?.abort()
     this.stopSpeaking()
     this.voiceIn?.close()
@@ -1243,6 +1341,7 @@ export class LiveSession {
     this.pending.clear()
     this.clip = null
     this.frame = null
+    this.lastObservedImage = null
     this.state.recording = false
     this.state.cameraOn = false
     this.pushState()

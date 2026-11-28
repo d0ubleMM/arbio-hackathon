@@ -1,4 +1,6 @@
 import { asId, isoTime, type Contractor, type EffectId, type EffectState, type HttpDeps, type WorldState } from '@core/contracts'
+import { CASE_CATEGORIES } from '@core/contracts'
+import { categoryLabelDe } from '@core/knowledge/text'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { readJson } from '../http/body'
@@ -38,15 +40,18 @@ function enquiry(deps: HttpDeps, member: Contractor, effect: EffectState | undef
     }
   }
   const open = !ticket.contractorId && !ticket.mergedInto && ['open','declined'].includes(ticket.status)
-  return { ticketId:ticket.id, receipt, received, open }
+  return { ticket, ticketId:ticket.id, receipt, received, open }
 }
 
 export function availabilityNotice(deps: HttpDeps, member: Contractor, effect: EffectState): CrewNotice | undefined {
   const item = enquiry(deps,member,effect)
   if (!item) return
+  const category = CASE_CATEGORIES.find(category => category === item.ticket.category)
+  const city = deps.directory.getBuilding(item.ticket.scope.buildingId)?.address.city
+  const subject = category ? categoryLabelDe(category) : 'Serviceeinsatz'
   return {
     id:effect.id, at:effect.requestedAt,
-    text:'Wann wären ein früher und ein regulärer Termin möglich? Bitte nenne auch Anfahrt, Stundensatz und einen möglichen Notdienstzuschlag.',
+    text:`Terminanfrage für ${subject}${city ? ' in ' + city : ''}. Wann wären ein früher und ein regulärer Termin möglich? Bitte nenne auch Anfahrt, Stundensatz und einen möglichen Notdienstzuschlag.`,
     availability:item.received() ? 'replied' : item.open ? 'open' : 'closed',
   }
 }

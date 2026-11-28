@@ -164,6 +164,8 @@ export type QuestionSubject =
 // ---------------------------------------------------------------------------------------------------
 
 export interface CaseOpened {
+  /** Bound at opening. Older logs are reconstructed from time-ordered reservation evidence. */
+  guestId?: GuestId | null
   type: 'case.opened'
   caseId: CaseId
   reservationId: ReservationId
@@ -204,6 +206,7 @@ export interface FindingConfirmed {
 export interface GuestMediaReceived {
   type: 'guest.media_received'
   caseId: CaseId
+  sourceMessageId?: MessageId
   mediaId: MediaId
   kind: MediaKind
   origin: MediaOrigin
@@ -282,7 +285,7 @@ export interface AgentMessageSent {
   kind: AgentMessageKind
   /** Guest-facing text in the guest's language. Never contains secrets or internal reasons. */
   text: string
-  relatesTo?: { factKey?: string; stepId?: string; ticketId?: TicketId; planId?: PlanId; mediaPurpose?: MediaPurpose }
+  relatesTo?: { factKey?: string; stepId?: string; ticketId?: TicketId; planId?: PlanId; mediaPurpose?: MediaPurpose; compensationRuleId?:string }
 }
 
 export interface SelfHelpAttempted {
@@ -466,10 +469,15 @@ export interface TicketCreated {
   dedupeKey: string
 }
 
+export interface DeskRequest { id: string; signature: string }
+
 export interface TicketUpdated {
+  deskRequest?: DeskRequest
   type: 'ticket.updated'
   ticketId: TicketId
   changes: {
+    team?: Team
+    deskProgress?: 'working' | 'blocked' | 'queued'
     priority?: TicketPriority
     dueBy?: IsoTime | null
     title?: string
@@ -565,6 +573,7 @@ export interface TicketMerged {
 }
 
 export interface TicketClosed {
+  handledContacts?: { caseId: CaseId; count: number }[]
   type: 'ticket.closed'
   ticketId: TicketId
   reason: 'guest_confirmed' | 'merged' | 'superseded' | 'cancelled' | 'staff_closed' | 'no_longer_needed'

@@ -409,6 +409,7 @@ async function toggleCamera() {
     store.set({ cameraOn: true, torchOn: false, torchSupported: camera.torchSupported })
     room?.setVideo(roomVideoTrack())
     conn.sendJson({ type: 'camera', on: true })
+    void camera.sendFrame()
     if (!handTracker) handTracker = new HandTracker($('preview'), onHandLandmarks)
     gestureTracker.reset()
     void handTracker.start()

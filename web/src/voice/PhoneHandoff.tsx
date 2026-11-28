@@ -1,0 +1,208 @@
+import { useEffect, useRef, useState } from 'react'
+import { useParams } from 'react-router'
+import { VoiceHandover } from './VoiceHandover'
+type Info = {
+  configured: boolean
+  mode?: 'browser'
+  state?: string
+  caseId?: string
+  language?: string
+  canClaim?: boolean
+  mine?: boolean
+  claimed?: boolean
+  number?: string
+  desk?: string
+  extension?: string
+  staffCode?: string
+  guestConsent?: boolean | null
+  staffConsent?: boolean | null
+  notes?: boolean
+  tickets?: string[]
+}
+const labels: Record<string, [string, string]> = {
+  requested: ['Telefonat angefragt', 'Phone call requested'],
+  waiting: ['Wartet auf Verbindung', 'Waiting to connect'],
+  ringing: ['Teamtelefon klingelt', 'Ringing the service desk'],
+  connected: ['Verbunden', 'Connected'],
+  awaiting_transcript: ['Wartet auf Mitschrift', 'Awaiting transcription'],
+  processing: ['Mitschrift wird ausgewertet', 'Processing transcript'],
+  filed: ['Vereinbarter Auftrag erfasst', 'Agreed work filed'],
+  review: ['Rückfrage beim Serviceteam', 'Staff clarification needed'],
+  no_answer: ['Team nicht erreicht', 'Service desk did not answer'],
+  unrecorded: ['Ohne Mitschrift beendet', 'Ended without transcription'],
+  failed: ['Verbindung fehlgeschlagen', 'Connection failed'],
+  expired: ['Anrufeinladung abgelaufen', 'Call invitation expired'],
+}
+function Contact({ caseId, token, language = 'en' }: { caseId?: string; token?: string; language?: string }) {
+  const base = caseId
+    ? '/api/staff/cases/' + encodeURIComponent(caseId) + '/phone'
+    : '/api/phone/web/' + encodeURIComponent(token!)
+  const [info, setInfo] = useState<Info>(),
+    [error, setError] = useState(false),
+    [busy, setBusy] = useState(false),
+    [ended, setEnded] = useState(false)
+  const active = useRef(true)
+  const [choice, setChoice] = useState<boolean | null>(null)
+  const de = (info?.language ?? language).startsWith('de')
+  const t = (a: string, b: string) => (de ? a : b)
+  async function refresh(signal?: AbortSignal) {
+    try {
+      const res = await fetch(base, {
+        credentials: caseId ? 'same-origin' : 'omit',
+        cache: 'no-store',
+        signal,
+      })
+      if (!res.ok) throw Error()
+      const data = (await res.json()) as Info
+      if (!signal?.aborted && active.current) {
+        setInfo(data)
+        setError(false)
+      }
+    } catch {
+      if (!signal?.aborted && active.current) setError(true)
+    }
+  }
+  useEffect(() => {
+    active.current = true
+    const abort = new AbortController()
+    void refresh(abort.signal)
+    const h = setInterval(() => {
+      void refresh(abort.signal)
+    }, 3000)
+    return () => {
+      active.current = false
+      abort.abort()
+      clearInterval(h)
+    }
+  }, [base])
+  async function submit(url: string, value: boolean | null) {
+    setBusy(true)
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(caseId ? { 'x-requested-with': 'backoffice' } : {}),
+        },
+        credentials: caseId ? 'same-origin' : 'omit',
+        body: JSON.stringify(value === null ? {} : { transcription: value }),
+      })
+      if (!res.ok) throw Error()
+      if (value === null) setEnded(true)
+      else setChoice(value)
+      await refresh()
+    } catch {
+      setError(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (ended) return <p role="status">{t('Das Audiogespräch ist beendet.', 'Your audio call has ended.')}</p>
+  if (!info)
+    return (
+      <p role="status">
+        {error
+          ? t('Anruf nicht verfügbar.', 'Call unavailable.')
+          : t('Anruf wird geladen …', 'Loading call …')}
+      </p>
+    )
+  if (caseId && !info.state) return <VoiceHandover caseId={caseId} language={language} />
+  const state = info.state && labels[info.state]
+  const live = info.state === 'waiting' || info.state === 'requested'
+  const browser = info.mode === 'browser'
+  const ownChoice = token ? info.guestConsent : info.staffConsent
+  return (
+    <section className="case-phone" aria-live="polite">
+      <h3>{browser ? t('Audiogespräch', 'Audio call') : t('Telefonat', 'Phone call')}</h3>
+      {state && (
+        <p>
+          <strong>{t(...state)}</strong>
+        </p>
+      )}
+      {error && (
+        <p role="alert">
+          {t('Verbindung unterbrochen. Erneut versuchen.', 'Connection interrupted. Please try again.')}
+        </p>
+      )}
+      {browser && live && (
+        <>
+          <p>
+            {t(
+              'Beide Gesprächspartner entscheiden, ob der Assistent mithört und vereinbarte Aufträge erfasst.',
+              'Both participants choose whether the assistant transcribes the call and files agreed work.',
+            )}
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy || ownChoice === true}
+              onClick={() => void submit(caseId ? base + '/browser/consent' : base + '/consent', true)}
+            >
+              {t('Mit Mitschrift', 'Allow transcription')}
+            </button>
+            <button
+              type="button"
+              disabled={busy || ownChoice === false}
+              onClick={() => void submit(caseId ? base + '/browser/consent' : base + '/consent', false)}
+            >
+              {t('Nur Audio', 'Audio only')}
+            </button>
+          </div>
+          {(ownChoice != null || choice !== null) && (
+            <VoiceHandover
+              caseId={caseId ?? info.caseId!}
+              token={token}
+              language={info.language ?? language}
+              transcriptionAllowed={!!info.notes}
+              automaticFollowUp
+              httpsAudio
+              basePath={caseId ? base + '/browser/call' : base + '/call'}
+            />
+          )}
+          {token && info.staffConsent !== null && ownChoice !== null && (
+            <button type="button" disabled={busy} onClick={() => void submit(base + '/end', null)}>
+              {t('Auflegen', 'Hang up')}
+            </button>
+          )}
+        </>
+      )}
+      {!browser && (
+        <>
+          {info.desk && (
+            <p>
+              {t('Teamtelefon', 'Desk phone')} · +{info.desk.replace(/^\+/, '')}
+              {info.extension && ' · ' + t('Durchwahl', 'Extension') + ' ' + info.extension}
+            </p>
+          )}
+          {info.canClaim && (
+            <div className="actions">
+              <button type="button" disabled={busy} onClick={() => void submit(base, true)}>
+                {t('Am Telefon mit Mitschrift übernehmen', 'Answer by phone with transcription')}
+              </button>
+              <button type="button" disabled={busy} onClick={() => void submit(base, false)}>
+                {t('Ohne Mitschrift übernehmen', 'Answer without transcription')}
+              </button>
+            </div>
+          )}
+          {info.staffCode && (
+            <p>
+              {t('Teamcode beim Abheben eingeben', 'Enter this team code when you answer')} ·{' '}
+              <strong>{info.staffCode}</strong>
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+export function StaffPhone(props: { caseId: string; language: string }) {
+  return <Contact {...props} />
+}
+export function GuestPhone() {
+  const { grant = '' } = useParams()
+  return (
+    <main className="page">
+      <Contact key={grant} token={grant} />
+    </main>
+  )
+}

@@ -94,7 +94,7 @@ describe('guest routes append the documented events', () => {
     expect(response.status).toBe(200)
     const view = await bodyOf<GuestCaseView>(response)
     expect(h.engine.events.map((event) => event.payload.type)).toEqual(['case.opened', 'guest.message_received'])
-    expect(h.engine.calls[0]).toEqual({ method: 'openCase', input: { reservationId: 'r_now', channel: 'web', source: 'guest', language: 'de' } })
+    expect(h.engine.calls[0]).toEqual({ method: 'openCase', input: { reservationId: 'r_now', expectedGuestId: h.deps.directory.getReservation(asId<ReservationId>('r_now'))!.guestId, channel: 'web', source: 'guest', language: 'de' } })
     expect(view.caseId).toBe(h.engine.events[0]?.payload.type === 'case.opened' ? h.engine.events[0].payload.caseId : '')
     expect(view.messages[0]?.text).toBe('No hot water')
   })
@@ -154,11 +154,20 @@ describe('guest routes append the documented events', () => {
     expect(lastPayload(h)).toEqual({ type: 'human.offer_answered', caseId, accepted: true })
   })
 
-  it('accepts compensation only for an offer that was made', async () => {
+  it('requires both a guest request and a live offer before accepting compensation', async () => {
     const h = createHarness()
     const caseId = await openCase(h)
     const url = `/api/g/${h.guestToken('r_now')}/cases/${caseId}/answer`
     const money = { amountMinor: 2000, currency: 'EUR' as const }
+    expect((await h.app.fetch(json('POST', url, { kind: 'compensation', ruleId: 'cold_night', accepted: true }))).status).toBe(409)
+    await h.engine.submit([
+      system({ type: 'compensation.proposed', caseId, ruleId: 'cold_night', kind: 'refund', requested: money, policy: { outcome: 'allow', ruleIds: [], reasons: [] } }),
+      system({ type: 'compensation.decided', caseId, ruleId: 'cold_night', approved: true, amount: money, by: 'policy' }),
+      system({ type: 'compensation.offered', caseId, ruleId: 'cold_night', amount: money }),
+    ])
+    expect((await h.app.fetch(json('POST', url, { kind: 'compensation', ruleId: 'cold_night', accepted: true }))).status).toBe(409)
+    await h.engine.submit([system({ type: 'guest.message_received', caseId, messageId: asId('message_claim'), text: 'I would like a refund.', via: 'chat', mediaIds: [] })])
+    // A later request starts a fresh assessment and never revives the old unsolicited price.
     expect((await h.app.fetch(json('POST', url, { kind: 'compensation', ruleId: 'cold_night', accepted: true }))).status).toBe(409)
     await h.engine.submit([
       system({ type: 'compensation.proposed', caseId, ruleId: 'cold_night', kind: 'refund', requested: money, policy: { outcome: 'allow', ruleIds: [], reasons: [] } }),
@@ -452,6 +461,7 @@ describe('access-8: starting a phone verification', () => {
     const sibling = await openCase(h)
     for (const id of [caseId, sibling]) {
       await askForCode(h, id, 'entry_consent')
+      await h.engine.submit([system({ type: 'guest.message_received', caseId: id, messageId: asId('message_' + id), text: 'I would like a refund.', via: 'chat', mediaIds: [] })])
       await askForCode(h, id, 'accept_compensation')
     }
     const start = (id: CaseId, purpose: VerificationPurpose) => h.app.fetch(json('POST', `/api/g/${h.guestToken('r_now')}/cases/${id}/verification`, { purpose }))

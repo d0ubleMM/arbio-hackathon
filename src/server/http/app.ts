@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { registerTicketDesk } from '../ticketing/desk'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { HttpApp, HttpDeps } from '@core/contracts'
 import { createRateLimiter } from '@server/security'
@@ -127,6 +128,7 @@ export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & H
   registerPilotProxy(app, { publicBaseUrl: deps.config.publicBaseUrl })
   registerGuestRoutes(app, ctx)
   registerStaffRoutes(app, ctx)
+  registerTicketDesk(app,deps)
   app.use('/api/staff/practice/*',async(c,next) => {
     const grant = staffGrant(c,deps,{mutating:true})
     return grant.ok ? next() : grant.response

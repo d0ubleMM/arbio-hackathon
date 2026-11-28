@@ -1,4 +1,5 @@
-import type { KnowledgeScope, QuestionCard, StaffAnswerRequest, Team, TicketPriority, TicketRow } from '@core/contracts'
+import { chosenOption, type AnswerWords } from '../../../src/core/call-out-choice'
+import type { KnowledgeScope, Money, QuestionCard, StaffAnswerRequest, Team, TicketPriority, TicketRow } from '@core/contracts'
 
 const PRIORITY_RANK: Record<TicketPriority, number> = { emergency: 0, high: 1, normal: 2, low: 3 }
 
@@ -94,4 +95,10 @@ export function storeFor(question: Pick<QuestionCard, 'kind' | 'scopeHint'>, cho
   if (choice === 'case') return { as: 'none', scope }
   const as = suggested && suggested !== 'none' ? suggested : question.kind === 'knowledge' ? 'fact' : 'precedent'
   return { as, scope }
+}
+
+/** Only a selected emergency call-out incurs the quoted surcharge. */
+export function approvalAmount(question:Pick<QuestionCard,'afterHoursCallOut'|'options'|'proposal'>, draft:AnswerWords & {amount?:Money}):Money | undefined {
+  if (draft.decision === 'reject' || (question.afterHoursCallOut && chosenOption(question,draft) !== 'now')) return undefined
+  return draft.amount
 }

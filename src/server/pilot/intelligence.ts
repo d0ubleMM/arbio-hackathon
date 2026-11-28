@@ -1,3 +1,4 @@
+import { compensationRequest } from '../../core/compensation-request'
 import { reportsFailedWifiStep, reportsWifiFault, stillBroken, wifiRestoredText } from '../../core/wifi'
 import type { HandoverReason } from '../../core/contracts/actions'
 import type { GeminiConfig } from '../../core/contracts/config'
@@ -45,7 +46,6 @@ const dryFloor = /(?:no|kein) (?:water|wasser).{0,18}(?:floor|boden)|(?:floor|bo
 const attempted = /already (?:tried|checked|closed|restarted)|still (?:drip|cold|offline|broken)|did(?:n't| not) (?:work|help)|did that|bereits (?:versucht|geprüft|geschlossen)|schon (?:probiert|versucht|geprüft|zugedreht|neu gestartet)|tropft (?:immer noch|weiter)|hat (?:nichts|nicht) geholfen|immer noch kalt/i
 const confirmedFixed = /^(?:yes[, ]+|ja[, ]+)?(?:it (?:is fixed|works(?: again| now)?)|that (?:worked|fixed it)|(?:es|das) (?:geht|funktioniert) (?:wieder|jetzt)|problem (?:gelöst|behoben))[.! ]*$/i
 const credentials = /(?:wi[ -]?fi|wlan|router)[ -]?(?:passwor[dt]|kennwort)|lockbox (?:code|pin)|schlüsseltresor|\[WIFI_PASSWORD\]/i
-const protectedMoney = /refund|reimburs|money back|entschädigung|rückerstatt|geld zurück|gutschrift/i
 const hazardDenied = /(?:no|kein(?:en|e)?) (?:smell (?:of )?gas|gasgeruch|smoke|rauch)|(?:do not|don't|cannot|can't) smell gas|riecht (?:es )?nicht nach gas/i
 const immediateHazard = /gasgeruch|smell (?:of )?gas|riecht (?:es )?nach gas|smoke (?:in|coming from)|rauch (?:in|aus)|funken aus|outlet.{0,16}sparking/i
 const kinds: readonly PilotKind[] = ['wifi', 'tap', 'hot_water', 'cleanliness', 'access', 'unsupported']
@@ -102,7 +102,7 @@ export function createPilotIntelligence(options: {
     if (credentials.test(text)) return transfer('policy_block',
       t('Unser Team kann die Zugangsdaten über Ihre Buchung sicher bereitstellen.', 'Our team can provide the credentials securely through your reservation.'),
       t('Angefragte Zugangsdaten nur über den verifizierten Zustellweg freigeben.', 'Release the requested credentials through the verified delivery flow.'))
-    if (kind === 'access' || protectedMoney.test(text)) return transfer('policy_block',
+    if (kind === 'access' || compensationRequest(text) === true) return transfer('policy_block',
       kind === 'access' ? t('Unser Team kann den Zugang über Ihre Buchung verifizieren. Ich verbinde Sie.', 'Our team can verify access through your reservation. I’ll connect you.') :
         t('Ich gebe Ihren Erstattungswunsch zur Prüfung an unser Team.', 'I’ll pass your refund request to our team for review.'),
       kind === 'access' ? t('Buchung verifizieren und den sicheren Zustellweg verwenden.', 'Verify the booking and use the secure delivery flow.') :

@@ -9,7 +9,7 @@ export interface Appointment {
   offerId: string
   status: 'offered' | 'booking' | 'confirmed' | 'alternatives_requested'
   timezone: string
-  source: 'simulated' | 'external'
+  source: 'simulated' | 'external' | 'operational'
   slots: { id: string; from: string; to: string; recommended: boolean; conflict: boolean }[]
   selectedSlotId?: string
 }
@@ -17,7 +17,7 @@ export interface EntryConsent {
   ticketId: string
   label?: string
   visitId: string
-  source?: 'simulated' | 'external'
+  source?: 'simulated' | 'external' | 'operational'
   mode: 'vonage' | 'demo' | 'disabled'
   status: 'required' | 'granted' | 'demo_granted' | 'unavailable'
   verifiedByVonage?: true
@@ -38,7 +38,24 @@ export interface RepairReport extends RepairFields {
   videoUrl?: string
 }
 export type RepairLesson = { de: string; en: string }
+export interface FieldJob {
+  status: string
+  revision: number
+  team: string
+  assignee?: string
+  queue: boolean
+  canAccept: boolean
+  canReport: boolean
+  window?: {from:string; to:string}
+  candidates?: {id:string; name:string}[]
+  latestReport?: string
+  recordedBy?: {kind:'staff';staffId:string}
+}
 export interface TechnicianJob {
+  description?: string
+  address?: string
+  fieldJob?: FieldJob
+  mayEnter?: boolean
   title: string
   unitLabel: string
   language: Language
@@ -57,6 +74,7 @@ export interface RepairDraft {
   draft: RepairFields
 }
 export interface Job {
+  fieldJob?: FieldJob
   wifiDiagnostics?: string[]
   wifiAcceptedBy?: string
   wifiRevision?: number
@@ -68,7 +86,7 @@ export interface Job {
   status: string
   team: string
   externalId?: string
-  ticketSource?: 'simulated' | 'external' | 'internal'
+  ticketSource?: 'simulated' | 'external' | 'internal' | 'operational'
   eta?: string
 }
 export interface Desk {
