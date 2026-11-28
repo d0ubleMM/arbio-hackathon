@@ -107,15 +107,22 @@ const planFields = z.strictObject({
   confidence:z.enum(['low','medium','high']),team:z.enum(['maintenance','cleaning','local_ops','guest_comms','guest_experience','central_ops','finance']),
   memberId:z.string().regex(/^[A-Za-z0-9_.:-]{1,150}$/).nullable(),
 })
-function planningPatch(e: EventEnvelope,t: TicketState): PilotTicketPatch['planning'] {
-  const p=e.payload
-  if(e.actor.kind!=='agent' || e.actor.component!=='proactive' || p.type!=='facts.asserted' || p.caseId!==t.caseIds[0]) return
-  const field=p.assertions.find(f=>f.key==='pilot.workload.estimate.'+t.id && f.provenance==='system')
-  if(typeof field?.value!=='string') return
-  try {
-    const v=planFields.parse(JSON.parse(field.value))
-    return {revision:e.seq,estimatedCompletionAt:v.eta,confidence:v.confidence,waitingFor:v.blocked,responsibleTeam:v.team,responsibleMember:v.memberId}
-  } catch { return }
+function latestPlanning(ledger: EventEnvelope[], ticket: TicketState) {
+  const key = 'pilot.workload.estimate.' + ticket.id
+  for (let i = ledger.length - 1; i >= 0; i--) {
+    const estimate = ledger[i], p = estimate.payload
+    if (estimate.actor.kind !== 'agent' || estimate.actor.component !== 'proactive' ||
+        p.type !== 'facts.asserted' || p.source !== 'lookup' || p.caseId !== ticket.caseIds[0]) continue
+    const field = p.assertions.findLast(f => f.key === key && f.provenance === 'system')
+    if (!field) continue
+    // The latest trusted assertion supersedes older revisions even when its value is unusable.
+    if (typeof field.value !== 'string') return
+    try {
+      const v = planFields.parse(JSON.parse(field.value))
+      return { estimate, patch: {revision:estimate.seq, estimatedCompletionAt:v.eta, confidence:v.confidence,
+        waitingFor:v.blocked, responsibleTeam:v.team, responsibleMember:v.memberId} }
+    } catch { return }
+  }
 }
 
 export function createPilotTicketBridge({ store, directory, mode = 'simulated', connector, simulatedDelayMs = 20 * 60_000, simulatedGuestUpdateMs }: {
@@ -384,18 +391,17 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
   async function syncPlanning(t:TicketState) {
     if (mode!=='external' || !t.externalId || t.mergedInto || t.status==='closed') { planningRetry.delete(t.id); return }
     const ledger=store.engine.eventsOfCase(t.caseIds[0])
-    const estimate=ledger.findLast(e=>planningPatch(e,t)!==undefined)
-    if (!estimate || !ledger.some(e=>e.payload.type==='ticket.external_synced' && e.payload.operation==='create' && e.payload.ticketId===t.id && e.payload.system===system)) return
+    const latest = latestPlanning(ledger,t)
+    if (!latest || !ledger.some(e=>e.payload.type==='ticket.external_synced' && e.payload.operation==='create' && e.payload.ticketId===t.id && e.payload.system===system)) return
+    const {estimate, patch} = latest
     const rejectedKey='pilot.workload.planning-rejected.'+t.id
     const refused=ledger.some(e=>e.actor.kind==='system' && e.actor.component===system && e.causedBy===estimate.id && e.payload.type==='facts.asserted' && e.payload.assertions.some(f=>f.key===rejectedKey))
     if (refused || ledger.some(e=>e.causedBy===estimate.id && e.payload.type==='ticket.external_synced' && e.payload.system===system)) return
     const retry=planningRetry.get(t.id), now=store.clock.now()
     if(retry?.eventId===estimate.id && retry.after>now.getTime()) return
-    const patch=planningPatch(estimate,t)!, ext=t.externalId, cmd=command(t,estimate.id)
+    const ext=t.externalId, cmd=command(t,estimate.id)
     try {
       await connector!.update(ext,{planning:patch},cmd)
-      await store.transact(()=>[synced(t,ext,'update',estimate.id)],cmd.idempotencyKey)
-      planningRetry.delete(t.id)
     } catch(error) {
       if(error instanceof PilotConnectorResponseError && [400,405,415,422].includes(error.status)){
         await store.transact(()=>[{actor,causedBy:estimate.id,payload:{type:'facts.asserted',caseId:t.caseIds[0],source:'lookup',
@@ -404,7 +410,10 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
       } else {
         planningRetry.set(t.id,{eventId:estimate.id,after:now.getTime()+30_000})
       }
+      return
     }
+    await store.transact(()=>[synced(t,ext,'update',estimate.id)],cmd.idempotencyKey)
+    planningRetry.delete(t.id)
   }
 
   let running: Promise<void> | undefined
@@ -415,7 +424,9 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     for (const t of Object.values(world.tickets)) {
       try { await syncTicket(t, world) } catch { failed.push(t.id) }
     }
-    if (mode==='external') for (const t of Object.values(store.engine.world().tickets)) await syncPlanning(t)
+    if (mode==='external') for (const t of Object.values(store.engine.world().tickets)) {
+      try { await syncPlanning(t) } catch { failed.push(t.id) }
+    }
     await publishDueGuestProgress(world)
     if (failed.length) throw new Error('External ticket synchronization needs retry')
   }

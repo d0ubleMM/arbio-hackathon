@@ -39,6 +39,23 @@ const reviewedForm = z.strictObject({
 const cap = 16 * 1024 * 1024
 const fieldTeams = new Set(['maintenance', 'cleaning', 'local_ops'])
 
+// Follow the reducer's actual merges. Sharing a building, case or board incident grants no shared media access.
+function mergedTicketAliases(world: WorldState, survivor: TicketState): TicketId[] {
+  const children = new Map<TicketId, TicketId[]>()
+  for (const ticket of Object.values(world.tickets)) {
+    if (!ticket.mergedInto) continue
+    const siblings = children.get(ticket.mergedInto) ?? []
+    siblings.push(ticket.id)
+    children.set(ticket.mergedInto, siblings)
+  }
+  const ids = new Set<TicketId>([survivor.id])
+  for (const parent of ids) {
+    for (const child of children.get(parent) ?? []) ids.add(child)
+  }
+  ids.delete(survivor.id)
+  return [...ids]
+}
+
 export function createRepairRoutes(deps: {
   store: PilotStore
   media: MediaStore
@@ -51,7 +68,7 @@ export function createRepairRoutes(deps: {
   unitLabel(cs: CaseState): string
 }) {
   const { store, media } = deps
-  type Job = { scope: RepairScope; cs: CaseState; job: TicketState }
+  type Job = { scope: RepairScope; cs: CaseState; job: TicketState; aliases: TicketId[] }
   const router = new Hono<{ Variables: { job: Job } }>()
   const { repairs } = store
   const staffBase = '/api/pilot/cases/:caseId/jobs/:ticketId'
@@ -92,7 +109,7 @@ export function createRepairRoutes(deps: {
       scope.contractorId === issued.contractorId &&
       (scope.groupKey ?? '') === (issued.groupKey ?? '')
     )
-      return { scope, cs, job }
+      return { scope, cs, job, aliases: mergedTicketAliases(w, job) }
   }
   function staffProof(
     cs: CaseState,
@@ -220,9 +237,9 @@ export function createRepairRoutes(deps: {
   })
   const techMedia = (token: string, id: MediaId) => '/api/t/' + token + '/media/' + id
   router.get(techBase, (c) => {
-    const { scope, cs, job } = c.get('job'),
+    const { scope, cs, job, aliases } = c.get('job'),
       token = c.req.param('token')
-    const pending = repairs.pending(scope)
+    const pending = repairs.pending(scope, aliases)
     return c.json({
       title: jobTitle(cs, job),
       unitLabel: scope.groupKey ? '' : deps.unitLabel(cs),
@@ -239,9 +256,9 @@ export function createRepairRoutes(deps: {
     })
   })
   router.get(`${techBase}/media/:id`, async (c) => {
-    const { scope } = c.get('job'),
+    const { scope, aliases } = c.get('job'),
       id = asId<MediaId>(c.req.param('id'))
-    if (!repairs.get(scope, id)) return c.body(null, 404)
+    if (!repairs.get(scope, id) || repairs.recordingAlreadyUsed(scope, id, aliases)) return c.body(null, 404)
     const meta = await media.getMeta(id)
     if (meta?.origin !== 'contractor' || meta.caseId !== scope.caseId || meta.kind !== 'video')
       return c.body(null, 404)
@@ -269,8 +286,9 @@ export function createRepairRoutes(deps: {
       if (!checked.ok || checked.mime !== mime) return c.body(null, 415)
       const sha = createHash('sha256').update(bytes).digest('hex')
       await prune()
-      if (!access(token) || signal.aborted) return c.body(null, 409)
-      const prior = repairs.byHash(scope, sha)
+      const current = access(token)
+      if (!current || signal.aborted) return c.body(null, 409)
+      const prior = repairs.byHash(current.scope, sha, current.aliases)
       if (prior) return c.json(displayUpload(job, prior))
       if (repairs.count(scope) >= 32) return c.body(null, 429)
       const selectedLanguage = c.req.header('content-language')
@@ -292,8 +310,14 @@ export function createRepairRoutes(deps: {
         durationSeconds: analysis.durationSeconds,
       })
       staged = meta.id
-      if (!access(token) || signal.aborted) return c.body(null, 409)
-      const saved = repairs.stage(scope, sha, meta.id, analysis)
+      let saved: ReturnType<typeof repairs.stage>
+      // Refresh membership and stage against confirmed content in one SQLite write transaction.
+      await store.transact((world) => {
+        const current = access(token, world)
+        if (!current || signal.aborted) throw new RepairReportConflict()
+        saved = repairs.stage(current.scope, sha, meta.id, analysis, current.aliases)
+        return []
+      })
       if (!saved) return c.body(null, 409)
       if (saved.mediaId === meta.id) staged = undefined
       return c.json(displayUpload(job, saved), 201)
@@ -327,7 +351,12 @@ export function createRepairRoutes(deps: {
     }
     const batch = await store.transact(
       (world) => {
-        if (!access(token, world) || !repairs.confirm(scope, mediaId)) throw new RepairReportConflict()
+        const current = access(token, world)
+        if (!current) throw new RepairReportConflict()
+        if (!repairs.confirm(current.scope, mediaId, current.aliases)) {
+          if (repairs.recordingAlreadyUsed(current.scope, mediaId, current.aliases)) throw new RecordingAlreadyUsed()
+          throw new RepairReportConflict()
+        }
         return reviewedRepairEvents(store, world, { ...scope, mediaId, draft })
       },
       'reviewed-repair/' + job.id + '/' + mediaId,

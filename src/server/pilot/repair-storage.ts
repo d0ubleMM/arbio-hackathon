@@ -63,7 +63,6 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
     'SELECT caseId,ticketId,contractorId,groupKey FROM pilot_repair_grants WHERE hash=? AND expires>?',
   )
   const pruneGrants = db.prepare('DELETE FROM pilot_repair_grants WHERE expires<=?')
-  const findUpload = db.prepare('SELECT * FROM pilot_repair_uploads WHERE ' + scopeMatch + ' AND mediaId=?')
   const reviewedScope = db.prepare(
     'SELECT caseId,ticketId,contractorId,groupKey FROM pilot_repair_uploads WHERE mediaId=? AND ticketId=? AND contractorId=? AND reviewed=1',
   )
@@ -72,13 +71,20 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
   const contentDigest = (field: string) => `substr(${field}, instr(${field}, '/') + 1)`
   db.exec(`CREATE INDEX IF NOT EXISTS pilot_repair_confirmed_content
     ON pilot_repair_uploads(ticketId,contractorId,${contentDigest('sha')}) WHERE reviewed=1`)
+  // Ticket aliases widen the duplicate check only. Playback and report lookup still require the recorded audience.
   const earlierReview = `SELECT 1 FROM pilot_repair_uploads WHERE reviewed=1
-    AND ticketId=? AND contractorId=? AND ${contentDigest('sha')}=? AND (caseId<>? OR groupKey<>?)`
+    AND ticketId IN (SELECT value FROM json_each(?)) AND contractorId=? AND ${contentDigest('sha')}=?
+    AND (ticketId<>? OR caseId<>? OR groupKey<>?)`
+  const matchingReview = `SELECT 1 FROM pilot_repair_uploads AS accepted WHERE accepted.reviewed=1
+    AND accepted.ticketId IN (SELECT value FROM json_each(?)) AND accepted.contractorId=pending.contractorId
+    AND ${contentDigest('accepted.sha')}=${contentDigest('pending.sha')}`
+  const findUpload = db.prepare(`SELECT * FROM pilot_repair_uploads WHERE ${scopeMatch} AND mediaId=?`)
+  const conflictingUpload = db.prepare(`SELECT 1 FROM pilot_repair_uploads AS pending WHERE ${scopeMatch} AND mediaId=?
+    AND reviewed=0 AND expires>? AND EXISTS (${matchingReview})`)
   const reviewedElsewhere = db.prepare(earlierReview)
   const latest = db.prepare(
-    'SELECT * FROM pilot_repair_uploads WHERE ' +
-      scopeMatch +
-      ' AND reviewed=0 AND expires>? ORDER BY rowid DESC LIMIT 1',
+    `SELECT * FROM pilot_repair_uploads AS pending WHERE ${scopeMatch} AND reviewed=0 AND expires>?
+     AND NOT EXISTS (${matchingReview}) ORDER BY rowid DESC LIMIT 1`,
   )
   const count = db.prepare(
     'SELECT COUNT(*) AS n FROM pilot_repair_uploads WHERE ' + scopeMatch + ' AND (reviewed=1 OR expires>?)',
@@ -90,9 +96,7 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
   )
   const mark = db.prepare(
     `UPDATE pilot_repair_uploads AS pending SET reviewed=1 WHERE ${scopeMatch} AND mediaId=? AND reviewed=0 AND expires>?
-     AND NOT EXISTS (SELECT 1 FROM pilot_repair_uploads AS accepted WHERE accepted.reviewed=1
-       AND accepted.ticketId=pending.ticketId AND accepted.contractorId=pending.contractorId
-       AND ${contentDigest('accepted.sha')}=${contentDigest('pending.sha')})`,
+     AND NOT EXISTS (${matchingReview})`,
   )
   const expired = db.prepare(
     'SELECT mediaId FROM pilot_repair_uploads WHERE reviewed=0 AND expires<=? LIMIT 32',
@@ -103,16 +107,18 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
   const scopedSha = (s: RepairScope, sha: string) =>
     s.groupKey ? digest(s.groupKey).toString('hex') + '/' + sha : sha
   const now = () => clock.now().valueOf()
-  const earlierArgs = (s: RepairScope, sha: string) => [s.ticketId, s.contractorId, sha, s.caseId, s.groupKey ?? ''] as const
+  const lineage = (s: RepairScope, aliases: readonly TicketId[]) => JSON.stringify([s.ticketId, ...aliases])
+  const earlierArgs = (s: RepairScope, sha: string, aliases: readonly TicketId[]) =>
+    [lineage(s, aliases), s.contractorId, sha, s.ticketId, s.caseId, s.groupKey ?? ''] as const
   function unpack(row: unknown) {
     if (!row) return
     const r = row as UploadRow
     if (!r.reviewed && r.expires <= now()) return
     return { mediaId: r.mediaId, ...(JSON.parse(r.analysis) as Analysis), reviewed: Boolean(r.reviewed) }
   }
-  function byHash(s: RepairScope, sha: string) {
+  function byHash(s: RepairScope, sha: string, aliases: readonly TicketId[] = []) {
     const existing = unpack(sameUpload.get(...args(s), scopedSha(s, sha)))
-    if (!existing?.reviewed && reviewedElsewhere.get(...earlierArgs(s, sha))) throw new RecordingAlreadyUsed()
+    if (reviewedElsewhere.get(...earlierArgs(s, sha, aliases))) throw new RecordingAlreadyUsed()
     return existing
   }
   return {
@@ -131,23 +137,26 @@ export function createRepairStorage(db: DatabaseSync, clock: Clock) {
     get(s: RepairScope, mediaId: MediaId) {
       return unpack(findUpload.get(...args(s), mediaId))
     },
+    recordingAlreadyUsed(s: RepairScope, mediaId: MediaId, aliases: readonly TicketId[]) {
+      return Boolean(conflictingUpload.get(...args(s), mediaId, now(), lineage(s, aliases)))
+    },
     reviewedScope(ticketId: TicketId, contractorId: ContractorId, mediaId: MediaId) {
       return reviewedScope.get(mediaId, ticketId, contractorId) as unknown as RepairScope | undefined
     },
     byHash,
-    pending(s: RepairScope) {
-      return unpack(latest.get(...args(s), now()))
+    pending(s: RepairScope, aliases: readonly TicketId[] = []) {
+      return unpack(latest.get(...args(s), now(), lineage(s, aliases)))
     },
     count(s: RepairScope) {
       return Number(count.get(...args(s), now())?.n ?? 0)
     },
-    stage(s: RepairScope, sha: string, mediaId: MediaId, analysis: Analysis) {
-      add.run(...args(s), scopedSha(s, sha), JSON.stringify(analysis), mediaId, now() + day, ...earlierArgs(s, sha))
-      return byHash(s, sha)
+    stage(s: RepairScope, sha: string, mediaId: MediaId, analysis: Analysis, aliases: readonly TicketId[] = []) {
+      add.run(...args(s), scopedSha(s, sha), JSON.stringify(analysis), mediaId, now() + day, ...earlierArgs(s, sha, aliases))
+      return byHash(s, sha, aliases)
     },
     // Called inside the event store transaction. A rollback restores the pending upload.
-    confirm(s: RepairScope, mediaId: MediaId) {
-      return mark.run(...args(s), mediaId, now()).changes === 1
+    confirm(s: RepairScope, mediaId: MediaId, aliases: readonly TicketId[] = []) {
+      return mark.run(...args(s), mediaId, now(), lineage(s, aliases)).changes === 1
     },
     expired() {
       return expired.all(now()).map((row) => row.mediaId as MediaId)

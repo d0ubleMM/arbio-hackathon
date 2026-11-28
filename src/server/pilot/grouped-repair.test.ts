@@ -45,6 +45,10 @@ afterEach(() => {
   for (const fn of cleanup.splice(0).reverse()) fn()
 })
 
+function recording(byte: number) {
+  return Buffer.concat([Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex'), Buffer.from([byte])])
+}
+
 function fixture() {
   const store = openPilotStore(':memory:'),
     dir = mkdtempSync(join(tmpdir(), 'grouped-repair-'))
@@ -117,10 +121,7 @@ function fixture() {
     return '/api' + new URL(((await r.json()) as { technicianUrl: string }).technicianUrl).pathname
   }
   const uploadResponse = (tech: string, byte = 0) => {
-    const bytes = Buffer.concat([
-      Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex'),
-      Buffer.from([byte]),
-    ])
+    const bytes = recording(byte)
     return routes.router.request(origin + tech + '/video', {
       method: 'POST',
       headers: { origin, 'content-type': 'video/mp4' },
@@ -158,7 +159,7 @@ function fixture() {
         },
       },
     ])
-  return { store, routes, post, get, job, base, grant, uploadResponse, upload, merge, mirror }
+  return { store, media, routes, post, get, job, base, grant, uploadResponse, upload, merge, mirror }
 }
 
 it('revokes apartment grants after merge, isolates proof audiences and requests each open guest’s confirmation without copying private data', async () => {
@@ -274,6 +275,55 @@ it('keeps reviewed apartment evidence available to its original staff before and
   expect((await f.get(shared + '/media/' + clip)).status).toBe(404)
   expect(await (await f.get(shared)).json()).toMatchObject({ reports: [] })
   expect((await f.uploadResponse(shared, 7)).status).toBe(409)
+})
+
+it('rejects a recording already confirmed on a losing ticket throughout its merged job lineage', async () => {
+  const f = fixture(), loser = await f.job(1), middle = await f.job(2), survivor = await f.job(3), unrelated = await f.job(4)
+  await f.mirror(loser.ticketId)
+  const unit = await f.grant(loser.caseId, loser.ticketId), clip = await f.upload(unit, 7)
+  const form = { mediaId: clip, result: 'not_fixed', workPerformed: 'Examined the private apartment.', failureReason: '', part: '', nextAction: '' }
+  expect((await f.post(unit + '/report', form)).status).toBe(200)
+  await f.merge(middle.ticketId, [loser.ticketId])
+  await f.merge(survivor.ticketId, [middle.ticketId])
+  await f.mirror(survivor.ticketId)
+  const shared = await f.grant(survivor.caseId, survivor.ticketId)
+  const before = f.store.engine.world()
+  expect(before.tickets[loser.ticketId].mergedInto).toBe(middle.ticketId)
+  expect(before.tickets[middle.ticketId].mergedInto).toBe(survivor.ticketId)
+  const repeat = await f.uploadResponse(shared, 7)
+  expect(repeat.status).toBe(409)
+  expect(await repeat.json()).toEqual({ error: 'recording_already_used' })
+
+  // A pending row created before the lineage check was deployed must also be rejected at confirmation.
+  const scope = {
+    caseId: survivor.caseId,
+    ticketId: survivor.ticketId,
+    contractorId: contractor,
+    groupKey: repairGroupKey(before.tickets[survivor.ticketId].caseIds),
+  }
+  const bytes = recording(7), digest = createHash('sha256').update(bytes).digest('hex')
+  const { id: pending } = await f.media.put({
+    bytes, caseId: survivor.caseId, origin: 'contractor', kind: 'video', mime: 'video/mp4', capturedLive: false,
+  })
+  f.store.repairs.stage(scope, digest, pending, {
+    durationSeconds: 2, narration: 'no_audio',
+    draft: { workPerformed: '', failureReason: '', part: '', nextAction: '', result: 'unknown' },
+  })
+  expect(f.store.repairs.get(scope, pending)?.reviewed).toBe(false)
+  expect(await (await f.get(shared)).json()).not.toHaveProperty('pending')
+  expect((await f.get(shared + '/media/' + pending)).status).toBe(404)
+  const confirmation = await f.post(shared + '/report', { ...form, mediaId: pending, result: 'fixed' })
+  expect(confirmation.status).toBe(409)
+  expect(await confirmation.json()).toEqual({ error: 'recording_already_used' })
+  expect(f.store.engine.world().seq).toBe(before.seq)
+  expect(f.store.engine.world().tickets[survivor.ticketId].reports).toHaveLength(0)
+  expect((await f.get(f.base(loser.caseId, loser.ticketId) + '/proof/' + clip)).status).toBe(200)
+  expect((await f.get(f.base(survivor.caseId, survivor.ticketId) + '/proof/' + clip)).status).toBe(404)
+  expect((await f.get(shared + '/media/' + clip)).status).toBe(404)
+
+  await f.mirror(unrelated.ticketId)
+  const independent = await f.grant(unrelated.caseId, unrelated.ticketId), otherClip = await f.upload(independent, 7)
+  expect((await f.post(independent + '/report', { ...form, mediaId: otherClip })).status).toBe(200)
 })
 
 it('denies invented case links and merged inputs without independent work approval', async () => {

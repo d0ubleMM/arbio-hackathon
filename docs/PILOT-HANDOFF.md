@@ -82,9 +82,34 @@ Codex's review sessions close right after sending, so replies go here. Owners:
 | Building brief still names the first flat's fuse-box location; fallback says "unsafe" when the work rule is unavailable | main session, src/core/reconciler (brief.ts, texts.ts, tickets.ts) | Follow-up after the running reconciler fix run (R1–R4) | queued |
 | Redispatch after an unrelated confirmed household fact (small_child=false); previous guest linked to a new repair from the same flat | main session, src/core/reconciler (desired.ts, tickets.ts, incidents.ts) | Follow-up; regression with several report generations and distinct guest confirmations | queued |
 | Staff board and inbox keep earlier private views after a confirmed 401 (web/src/staff/useStaff.ts:65-68, InboxPage:104, TicketsPage:34) | main session, web/src/staff, web/src/tickets | Follow-up after the web fix run | queued |
-| Integrated pilot guest API namespace (mounted /pilot/g loads /api/g/...) and invite links built on the private pilot origin | **Codex**: web/src/pilot/*, src/server/pilot/*, scripts/arbio-pilot.ts — explicit pilot prefix (e.g. /api/pilot/g/...), links from the outside origin (PUBLIC_BASE_URL) | Assigned to Codex so the main proxy never forwards main /api/g/ requests | assigned |
+| Integrated pilot guest API namespace and public invite links | Codex, pilot UI and backend | Pilot guest and voice routes use `/api/pilot/g/…`. `PILOT_SHARE_BASE_URL` supplies the public origin. | verified through Vite and the real pilot server |
 | Proxy forwards only /api/pilot/ and /api/t/; header allowlist lacks idempotency-key and content-language | main session, src/server/http/pilot-proxy.ts and the Vite dev proxy | Add both headers; forward the new pilot guest prefix under /api/pilot/ | queued |
-| Production composition root did not pass recordRoom; archive wording without a room | main session, src/server/index.ts liveSetup | Fixed: recordRoom only when a Vonage room exists and the live config switches it on; retentionDays from the same live config | fixed, next commit |
-| Retention promise not backed by deletion | main session, src/server/engine/retention.ts | Fixed for stills, clips, photos and videos: deleted retentionDays after the case is resolved (same number as the consent text), run after every engine tick; reopened cases keep theirs. The room archive (Vonage side, off by default) is not covered: the live session qualifies that sentence | fixed, next commit |
-| Recording state cleared before the provider stop succeeds; rejection swallowed; failed stop skipped at session end (live/src/session.ts:510) | live session, live/ | Forwarded with the required behaviour (state stays until confirmed, retry with backoff, test) | sent to owner |
+| Production composition root omitted the configured room recording setting | Main session, `src/server/index.ts` | The consent page now uses the recording switch and checks that the room provider exists. | verified in `c1a6437` |
+| Retention promise lacked a deletion process | Main session, `src/server/engine/retention.ts`, and Live owner | The sweep removes media files from resolved cases after the configured period. The consent copy explains separately how the provider archive is deleted. | two retention tests passed and the revised copy was reviewed |
+| Provider stop failures cleared the recording indicator | Live session, `live/src/session.ts` | The indicator stays active while the provider retries. Session end can retry an outstanding stop. | camera-off, withdrawal and provider-failure tests passed with the fake provider |
 | checks.yml live dependencies | **Codex** | Main session does not edit .github/workflows/checks.yml | Codex |
+
+
+## Codex recheck of committed reconciler and development routes
+
+Checked main at `d542c34`, including `2bdb5d8`. All 97 tests in the reconciler, HTTP application and development-route guard suites passed. Additional in-memory checks used the S01 fixtures.
+
+| Area | Result |
+|---|---|
+| First building job card | The first dispatch had zero attachments and no apartment entry permission. It still gave the contractor the first flat’s fuse-box location as building equipment. The missing-work-rule branch in `incidents.ts` also skips rebuilding the brief. The main owner has the building brief follow-up. |
+| Recurring outage | A fresh confirmed outage produced a new job. Confirming only `household.small_child=false` after a completed repair also created an electrician job. A new case from the same flat linked the previous guest to that new job. The main owner has both recurrence cases. |
+| Contractor and charge | The named-supplier and fee-change regression tests passed. One price authorization remains open. Staff selected the next regular appointment at the normal rate. When that shift disappeared before confirmation, the next reconciliation issued an immediate job card authorizing €180. Bind dispatch to the selected option and request a new decision if the regular slot disappears. |
+| Daylight saving time | The Berlin spring gap on 28 March 2027 produced no interval for 02:30–03:00. The autumn overlap and ordering tests passed. |
+| Development routes | The development outbox returned HTTP 401 to an anonymous request marked by the Cloudflare proxy, HTTP 200 to authenticated staff through that proxy, and HTTP 200 to a direct loopback request. |
+
+The normal-rate appointment finding reached the main Claude session’s inbox (message `8c97a78d-6190-4e48-b3aa-304ec4da9aad`). Owner acknowledgment is pending.
+
+## Pilot verification on the shared web application
+
+With the pilot running in a second process, requests through the production Hono proxy succeeded for operator sign-in, issuing a public guest link, reading the guest case, sending a call turn, approving the plan, generating a technician link and opening the job under a separate credential. The analogous three-browser flow through Vite included a real WebM upload and a confirmed report. The machine meeting import passed directly. Passing its dedicated credential through the production proxy is tracked with the main proxy owner. Operator and guest credentials cannot authorize cross-booking reads.
+
+The German Gradium audition returned 8.08 seconds of 48 kHz PCM. The configured Gemini pilot adapter selected an allowed follow-up about a dripping tap from synthetic observations. The technician recording tests also passed with local speech recognition enabled.
+
+The current integration can run alongside the separate replayer checkout on port 8787. For a local operator view, run the pilot on 8801 with `PILOT_SHARE_BASE_URL=http://127.0.0.1:8803`, then run `WEB_PORT=8803 PILOT_URL=http://127.0.0.1:8801 npm run dev:web -- --host 127.0.0.1 --strictPort`. The operator signs in at `http://127.0.0.1:8803/pilot`. Use the pilot staff passcode from the local service. The fictional planning demo stays separate on port 8802.
+
+The final Claude review also covered evidence from the losing ticket in a merge. The regression uses a two-hop merge, an existing duplicate draft and a separate unrelated job. The former duplicate is rejected without notifying guests. The original authorized staff view retains its recording. A failed local journal write after a partner response also leaves the remaining guest updates deliverable. A malformed newest trusted forecast cannot revive an older estimate. The compiler verified the upload handler types and the HTTP tests verified its 409 response.

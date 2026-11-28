@@ -291,6 +291,85 @@ describe('external ticket bridge', () => {
     expect(s.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'ticket.external_synced' && e.payload.operation === 'close')).toHaveLength(1)
   })
 
+  it('withholds an older unsent estimate when a newer trusted planning fact is invalid and resumes on the next valid revision', async () => {
+    const s = database(), {caseId, ticketId} = await add(s)
+    const update = vi.fn(async (_id: string, _patch: unknown, _key: {idempotencyKey:string}) => {})
+    const bridge = createPilotTicketBridge({store:s, directory, mode:'external', connector:{
+      name:'partner', create:async () => ({externalId:'PARTNER-PLAN'}), update, close:async () => {},
+    }})
+    await bridge.sync()
+    const lookup = (value: string | number, actor: NewEvent['actor'] = {kind:'agent',component:'proactive'}): NewEvent => ({
+      actor, payload:{type:'facts.asserted', caseId, source:'lookup', assertions:[{
+        key:'pilot.workload.estimate.'+ticketId, value, provenance:'system', at:isoTime(s.clock.now()),
+      }]},
+    })
+    const estimate = (hour: number) => JSON.stringify({eta:'2026-11-28T' + hour + ':00:00.000Z', confidence:'low',team:'maintenance',memberId:null,blocked:null})
+    for (const invalid of ['{', JSON.stringify({eta:null,privateText:'private guest note'}), 42]) {
+      await s.engine.submit([lookup(estimate(13)), lookup(invalid)])
+      await bridge.sync()
+      expect(update).not.toHaveBeenCalled()
+    }
+    const [current] = await s.engine.submit([lookup(estimate(17)),lookup('{',{kind:'staff',staffId:asId('staff')})])
+    await bridge.sync()
+    await bridge.sync()
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0][1]).toMatchObject({planning:{revision:current.seq,estimatedCompletionAt:'2026-11-28T17:00:00.000Z'}})
+  })
+
+  it.each([204, 422])('isolates a failed planning journal write after HTTP %i and still publishes due guest updates', async (status) => {
+    let now = Date.parse('2026-11-28T12:00:00Z')
+    const s = database(':memory:', () => new Date(now))
+    const first = await add(s), second = await add(s)
+    const attempts: { externalId: string; key: string }[] = []
+    let creates = 0
+    const send: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      if (body.operation === 'create') return Response.json({ externalId: 'PARTNER-' + ++creates })
+      attempts.push({ externalId: body.externalId, key: new Headers(init?.headers).get('idempotency-key')! })
+      return new Response(null, { status: body.externalId === 'PARTNER-1' ? status : 204 })
+    }
+    const connector = createHttpPilotTicketConnector({ endpoint:'https://partner.example/jobs', token:'test', fetch:send })
+    const bridge = createPilotTicketBridge({ store:s, directory, mode:'external', connector })
+    await bridge.sync()
+    expect(s.engine.world().tickets[first.ticketId].externalId).toBe('PARTNER-1')
+    now += 2 * 60 * 60_000 + 1
+    const estimates = await s.engine.submit([first, second].map(({caseId, ticketId}) => ({
+      actor: {kind:'agent', component:'proactive'}, payload: {type:'facts.asserted', caseId, source:'lookup', assertions:[{
+        key:'pilot.workload.estimate.' + ticketId, provenance:'system', at:isoTime(new Date(now)),
+        value:JSON.stringify({eta:new Date(now + 60_000).toISOString(), blocked:null, confidence:'low',team:'maintenance',memberId:null}),
+      }]},
+    })))
+    const transact = s.transact.bind(s)
+    let injected = false
+    vi.spyOn(s, 'transact').mockImplementation((build, key) => {
+      const operation = attempts[0]?.key
+      if (!injected && operation && key === operation + (status === 422 ? '/rejected' : '')) {
+        injected = true
+        throw new Error('Injected local journal failure')
+      }
+      return transact(build, key)
+    })
+    const markers = (job: typeof first, index: number) =>
+      s.engine.eventsOfCase(job.caseId).filter(e => e.causedBy === estimates[index].id &&
+        (e.payload.type === 'ticket.external_synced' || e.payload.type === 'facts.asserted'))
+    const guestNotices = (job: typeof first) => s.engine.eventsOfCase(job.caseId).filter(e =>
+      e.actor.kind === 'system' && e.actor.component === 'pilot-guest-progress' && e.payload.type === 'agent.message_sent')
+
+    await expect(bridge.sync()).rejects.toThrow('External ticket synchronization needs retry')
+    expect(injected).toBe(true)
+    expect(attempts.map(a => a.externalId)).toEqual(['PARTNER-1','PARTNER-2'])
+    expect(markers(first,0)).toHaveLength(0)
+    expect(markers(second,1)).toHaveLength(1)
+    expect([guestNotices(first).length,guestNotices(second).length]).toEqual([1,1])
+
+    await bridge.sync()
+    await bridge.sync()
+    expect(attempts).toEqual([attempts[0], attempts[1], attempts[0]])
+    expect(markers(first,0).map(e => e.payload.type)).toEqual([status === 422 ? 'facts.asserted' : 'ticket.external_synced'])
+    expect(markers(second,1)).toHaveLength(1)
+    expect([guestNotices(first).length,guestNotices(second).length]).toEqual([1,1])
+  })
+
   it('uses only the configured HTTPS integration, supplies an idempotency header, and conceals server errors', async () => {
     const send = vi.fn<typeof fetch>(async () => Response.json({ externalId:'PARTNER-7' }))
     const connector = createHttpPilotTicketConnector({ endpoint:'https://partner.example/dispatch', token:'private-token', fetch:send })
