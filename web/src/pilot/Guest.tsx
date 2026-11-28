@@ -130,6 +130,15 @@ function ScopedGuestView({
   useEffect(() => {
     if (!canConfirm) setOutcome(undefined)
   }, [canConfirm])
+  if (data?.ownershipUnavailable && !data.handedToMain) return (
+    <main className="pl-main">
+      <p className="pl-eyebrow">{data.unitLabel}</p>
+      <h1>{data.headline || t('Dein Aufenthalt', 'Your stay')}</h1>
+      <p role="status">{t('Nachrichten sind im Moment nur lesbar. Bitte versuche es später noch einmal.',
+        'Messages are read-only for now. Please try again later.')}</p>
+      <Transcript messages={data.messages} t={t} />
+    </main>
+  )
   if (data?.handedToMain) return (
     <main className="pl-main">
       <h1>{t('Das Serviceteam kümmert sich', 'The service team is handling your case')}</h1>

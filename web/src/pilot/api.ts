@@ -68,6 +68,7 @@ export interface Job {
   eta?: string
 }
 export interface Desk {
+  ownershipUnavailable?: boolean
   staffActor?: string
   shareOrigin?: string
   source?: string
@@ -83,7 +84,9 @@ export interface Desk {
   }[]
 }
 export interface StaffCase {
+  ownershipUnavailable?: boolean
   mainCaseId?: string
+  mainCaseUrl?: string
   shareOrigin?: string
   appointments?: Appointment[]
   entryConsents?: EntryConsent[]
@@ -97,6 +100,7 @@ export interface StaffCase {
   questions: { id: string; text: string }[]
 }
 export interface GuestCase {
+  ownershipUnavailable?: boolean
   handedToMain?: boolean
   appointments?: Appointment[]
   entryConsents?: EntryConsent[]

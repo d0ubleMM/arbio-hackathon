@@ -8,7 +8,7 @@ import type { Directory } from '../../core/contracts/reference'
 import type { TicketState, WorldState } from '../../core/contracts/state'
 import { latestReview } from '../voice-handover/proposal'
 import { TICKET_STATUS_AFTER_REPORT } from '../../core/state/status'
-import { createMainYield, mainCaseFor, mainRoutingQuestion, type MainCaseOwnership } from './main-ownership'
+import { createMainYield, mainCaseFor, mainRoutingQuestion, MainStoreUnavailable, type MainCaseOwnership } from './main-ownership'
 import { isReviewedRepair, priorRepairInstructions } from './repair-learning'
 import { buildPilotJobCard, routing } from './ticket-card'
 import { createGuestProgress, visitTimeFormat } from './guest-progress'
@@ -484,12 +484,13 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
   let running: Promise<void> | undefined
   let wakeAgain = false
   async function tick() {
-    let completeRead = true
-    try { await ownership.refresh() } catch { completeRead = false }
+    let completeRead = true, globalOutage = false
+    try { await ownership.refresh() } catch (error) { completeRead = false; globalOutage = error instanceof MainStoreUnavailable }
     const world = store.engine.world()
     const failed: TicketId[] = []
     for (const t of Object.values(world.tickets)) {
       try {
+        if (globalOutage && !t.caseIds.some(id => mainCaseFor(world.cases[id]))) { failed.push(t.id); continue }
         if (!completeRead && !t.caseIds.some(id => mainCaseFor(world.cases[id])))
           for (const id of t.caseIds) await ownership.refresh(id)
         await syncTicket(t,store.engine.world())

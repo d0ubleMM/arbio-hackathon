@@ -27,7 +27,7 @@ import { createPilotCases, PilotConflict, shortHeadline } from './cases'
 import { createMainYield, mainCaseFor, MainOwnershipError, pilotTicketActor, type MainCaseOwnership } from './main-ownership'
 import { createPilotIntelligence } from './intelligence'
 import { createWorkloadService } from './workload-service'
-import { meetingForSource, WorkloadOperationError } from './workload-operations'
+import { WorkloadOperationError } from './workload-operations'
 import type { Team } from '../../core/contracts/common'
 import { createMediaRetention } from './media-retention'
 import { createRepairRoutes } from './repair-routes'
@@ -103,6 +103,13 @@ export function createPilotApp(config: PilotConfig) {
     createPilotIntelligence({ directory, redactor, logger, config: config.gemini }),
   )
   const mainYield = createMainYield(store, config.mainOwnsReservation)
+  async function ownershipUnknown(id?: CaseId) {
+    try { await mainYield.refresh(id); return false }
+    catch (error) {
+      if (error instanceof MainOwnershipError && error.status === 503) return true
+      throw error
+    }
+  }
   const bridge = createPilotTicketBridge({
     store,
     directory,
@@ -155,7 +162,7 @@ export function createPilotApp(config: PilotConfig) {
       return creation.system === 'pilot-simulated' ? 'simulated' : 'external'
     return bridge.source
   }
-  const guestView = (id: CaseId) => {
+  const guestView = (id: CaseId, unavailable = false) => {
     const w = store.engine.world(),
       c = w.cases[id],
       ledger = store.engine.eventsOfCase(id)
@@ -164,7 +171,7 @@ export function createPilotApp(config: PilotConfig) {
       callLifecycle(ledger).phase !== 'assistant' ||
       latestReview(ledger)?.status === 'review'
     const ownedJobs = c.ticketIds.map((t) => w.tickets[t]).filter(t => t && !t.mergedInto)
-    return {
+    const summary = {
       language: c.language,
       handedToMain: Boolean(mainCaseFor(c)),
       handledBy: takingOver ? ('team' as const) : ('assistant' as const),
@@ -179,6 +186,11 @@ export function createPilotApp(config: PilotConfig) {
       unitLabel: directory.getUnit(c.unitId)?.label,
       headline: shortHeadline(c),
       status: c.status,
+    }
+    if (unavailable) return {...summary, ownershipUnavailable:true, speechAvailable:false, appointments:[],
+      entryConsents:[], tasks:[], canConfirmResolution:false}
+    return {
+      ...summary,
       speechAvailable: Boolean(config.speech),
       appointments: bridge.appointments.view(c, w, ledger),
       entryConsents: entryViews(c, w.tickets),
@@ -204,7 +216,7 @@ export function createPilotApp(config: PilotConfig) {
     rateLimiter,
     directory,
   }
-  type Vars = { Bindings: { incoming?: { socket: { remoteAddress?: string } } }; Variables: { staffId: StaffId; guestCase: CaseState } }
+  type Vars = { Bindings: { incoming?: { socket: { remoteAddress?: string } } }; Variables: { staffId: StaffId; guestCase: CaseState; ownershipUnavailable?: boolean } }
   const app = new Hono<Vars>({
     getPath(request) {
       // Both public namespaces reach the same token checks, upload limits and call coordinator.
@@ -255,10 +267,9 @@ export function createPilotApp(config: PilotConfig) {
     if (!rateLimiter.take('meeting-import').ok) return c.body(null,429)
     const input=await c.req.json().catch(()=>null)
     if (input?.kind!=='meeting' || (Array.isArray(input.changes) && input.changes.length>0)) return c.body(null,400)
-    await mainYield.refresh()
-    const imported = await workload.ops.importMeeting(input)
-    await workload.refresh()
-    return c.json({saved:true, revision:meetingForSource(imported.meetings, input.meetingId)?.revision})
+    // The normal worker publishes forecasts only after checking ownership. Its availability does
+    // not affect the historical meeting receipt, which commits with the imported actions.
+    return c.json(await workload.ops.importMeetingReceipt(input))
   })
   app.post('/api/pilot/integrations/jobs', async (c) => {
     if (!config.external) return c.body(null, 404)
@@ -277,7 +288,7 @@ export function createPilotApp(config: PilotConfig) {
     if (matches.length !== 1 || matches[0].caseIds.length !== 1 || ticketSource(matches[0]) !== 'external')
       return c.body(null, 404)
     const caseId = matches[0].caseIds[0]
-    await mainYield.refresh(caseId)
+    await mainYield.refresh(caseId,true)
     if (mainCaseFor(store.engine.world().cases[caseId])) return c.json({ consented:false, mayEnterNow:false })
     const v = entry.view(caseId, matches[0].id)
     const consented = v?.mode === 'vonage' && v.status === 'granted'
@@ -325,21 +336,24 @@ export function createPilotApp(config: PilotConfig) {
     c.set('staffId', active.staffId)
     await next()
   })
-  app.use('/api/pilot/workload/*', async (_c, next) => {
-    await mainYield.refresh()
+  app.use('/api/pilot/workload/*', async (c, next) => {
+    if (c.req.method === 'GET' && c.req.path === '/api/pilot/workload') c.set('ownershipUnavailable',await ownershipUnknown())
+    else await mainYield.refresh()
     await next()
   })
-  app.get('/api/pilot/workload', c => c.json(workload.view()))
+  app.get('/api/pilot/workload', c => c.json({...workload.view(),ownershipUnavailable:c.get('ownershipUnavailable') || undefined}))
   app.use('/api/pilot/cases/:id/*', async (c, next) => {
     const id = asId<CaseId>(c.req.param('id')!)
-    await mainYield.refresh(id, c.req.method !== 'GET')
+    const storedDetail = c.req.method === 'GET' && /^\/api\/pilot\/cases\/[^/]+$/.test(c.req.path)
+    if (storedDetail) c.set('ownershipUnavailable',await ownershipUnknown(id))
+    else await mainYield.refresh(id,true)
     if (c.req.method !== 'GET' && mainCaseFor(store.engine.world().cases[id])) throw new MainOwnershipError(409)
     await next()
   })
   app.use('/api/staff/cases/:id/call/*', async (c, next) => {
     if (!session(getCookie(c, 'arbio_staff'))) return c.body(null, 401)
     const id = asId<CaseId>(c.req.param('id')!)
-    await mainYield.refresh(id, c.req.method !== 'GET')
+    await mainYield.refresh(id,true)
     if (mainCaseFor(store.engine.world().cases[id])) throw new MainOwnershipError(409)
     await next()
   })
@@ -350,6 +364,7 @@ export function createPilotApp(config: PilotConfig) {
       if (path==='handoffs') await workload.delegate(c.get('staffId'),input)
       else {
         if (!input || (path==='meetings')!==(input.kind==='meeting')) return c.body(null,400)
+        if (path==='meetings') return c.json(await workload.ops.staffMeetingReceipt(c.get('staffId'),input))
         await workload.ops.apply(c.get('staffId'),input)
         await workload.refresh()
       }
@@ -362,9 +377,11 @@ export function createPilotApp(config: PilotConfig) {
     return c.body(null, 204)
   })
   function deskRow(c: CaseState) {
+    const mainCaseId = mainCaseFor(c)
     return {
       id: c.id,
-      mainCaseId: mainCaseFor(c),
+      mainCaseId,
+      mainCaseUrl: integrated && mainCaseId ? new URL('/staff/case/'+encodeURIComponent(mainCaseId),shareOrigin).href : undefined,
       headline: shortHeadline(c),
       unitLabel: directory.getUnit(c.unitId)?.label ?? '',
       language: c.language,
@@ -373,7 +390,7 @@ export function createPilotApp(config: PilotConfig) {
     }
   }
   app.get('/api/pilot/desk', async (c) => {
-    await mainYield.refresh()
+    const unavailable = await ownershipUnknown()
     const list = Object.values(store.engine.world().cases).sort((a, b) => b.lastSeq - a.lastSeq)
     const reservations = directory
       .listReservations()
@@ -389,6 +406,7 @@ export function createPilotApp(config: PilotConfig) {
       })
     return c.json({
       shareOrigin,
+      ownershipUnavailable: unavailable || undefined,
       staffActor: c.get('staffId'),
       source: config.packDir ? 'configured' : 'arbio-pack',
       reservations,
@@ -430,7 +448,7 @@ export function createPilotApp(config: PilotConfig) {
   })
   const repair = createRepairRoutes({store, media, origin: url.origin, shareOrigin: shared?.origin, limiter: rateLimiter,
     validator: createUploadValidator({maxUploadBytes: 16 * 1024 * 1024}), redactor, assignee: bridge.assignee,
-    refreshOwnership: config.mainOwnsReservation ? id => mainYield.refresh(id) : undefined,
+    refreshOwnership: config.mainOwnsReservation ? id => mainYield.refresh(id,true) : undefined,
     unitLabel: cs => directory.getUnit(cs.unitId)?.label ?? '',
   })
   app.route('/', repair.router)
@@ -528,13 +546,15 @@ export function createPilotApp(config: PilotConfig) {
     const w = store.engine.world(),
       cs = w.cases[asId<CaseId>(c.req.param('id'))]
     if (!cs) return c.body(null, 404)
+    const transcript = cs.transcript.map((m) => ({ id: m.id, at: m.at, from: m.from, text: m.text }))
+    if (c.get('ownershipUnavailable')) return c.json({...deskRow(cs),ownershipUnavailable:true,transcript,jobs:[],questions:[]})
     return c.json({
       ...deskRow(cs),
       shareOrigin,
       appointments: bridge.appointments.view(cs, w, store.engine.eventsOfCase(cs.id)),
       entryConsents: entryViews(cs, w.tickets),
       partnerJobs: partnerJobs(cs.reservationId, cs.language.startsWith('de') ? 'de' : 'en'),
-      transcript: cs.transcript.map((m) => ({ id: m.id, at: m.at, from: m.from, text: m.text })),
+      transcript,
       media: cs.media
         .filter((m) => m.origin === 'guest' && !store.repairs.isRetired(m.mediaId))
         .map((m) => ({
@@ -557,13 +577,15 @@ export function createPilotApp(config: PilotConfig) {
     if (!g) return c.body(null, 401)
     const cs = store.engine.world().cases[asId<CaseId>(c.req.param('caseId')!)]
     if (!cs || cs.reservationId !== g.reservationId) return c.body(null, 404)
-    await mainYield.refresh(cs.id, c.req.method !== 'GET')
+    const storedStatus = c.req.method === 'GET' && c.req.path.endsWith('/pilot')
+    if (storedStatus) c.set('ownershipUnavailable',await ownershipUnknown(cs.id))
+    else await mainYield.refresh(cs.id,true)
     const latest = store.engine.world().cases[cs.id]
     if (mainCaseFor(latest) && (c.req.method !== 'GET' || !c.req.path.endsWith('/pilot'))) throw new MainOwnershipError(409)
     c.set('guestCase', latest)
     await next()
   })
-  app.get('/api/g/:token/cases/:caseId/pilot', (c) => c.json(guestView(c.get('guestCase').id)))
+  app.get('/api/g/:token/cases/:caseId/pilot', (c) => c.json(guestView(c.get('guestCase').id,c.get('ownershipUnavailable'))))
   const guestBase = '/api/g/:token/cases/:caseId'
   const idValue = z.string().min(1).max(160)
   app.post(guestBase + '/appointments/select', bodyLimit({ maxSize: 2048 }), async (c) => {

@@ -12,13 +12,19 @@ export class MainOwnershipError extends Error {
   }
 }
 
+// A SQLite lock or unreadable file affects every reservation using this adapter.
+export class MainStoreUnavailable extends MainOwnershipError {
+  constructor() { super(503) }
+}
+
 // Read only the lifecycle of matching cases. No names, transcripts, keys or guest links leave the main store.
 // An isolated replayer can replace its database on reset, so each lookup opens the current file.
 export function mainSqliteOwnership(file: string, clickHouseEventStore = false): MainCaseOwnership {
+  let retryAt = 0
   return (reservationId) => {
     // An old SQLite database might still exist after a main service switches event stores.
     // An operator must select the main intake while the shared lookup cannot see its authoritative state.
-    if (clickHouseEventStore) throw new MainOwnershipError(503)
+    if (clickHouseEventStore || Date.now() < retryAt) throw new MainStoreUnavailable()
     let db: DatabaseSync | undefined
     try {
       db = new DatabaseSync(file, { readOnly: true, timeout: 700 })
@@ -39,7 +45,9 @@ export function mainSqliteOwnership(file: string, clickHouseEventStore = false):
       if (typeof row.case_id !== 'string' || !row.case_id) throw new MainOwnershipError(503)
       return asId<CaseId>(row.case_id)
     } catch {
-      throw new MainOwnershipError(503)
+      // One failed read pays the busy timeout. Pollers fail closed during this short retry window.
+      retryAt = Date.now() + 1000
+      throw new MainStoreUnavailable()
     } finally {
       db?.close()
     }
@@ -73,14 +81,19 @@ export function createMainYield(store: PilotStore, lookup?: MainCaseOwnership) {
       const snapshot = store.engine.world()
       const cases = caseId ? [snapshot.cases[caseId]].filter(Boolean) : Object.values(snapshot.cases)
       const linked = new Map<CaseId,CaseId>(), owners = new Map<ReservationId,CaseId|false>()
-      let failure: unknown
+      let failure: MainOwnershipError | undefined
+      let globalOutage = false
       for (const c of cases) {
         const openWork = c.ticketIds.some(id => snapshot.tickets[id] && snapshot.tickets[id].status !== 'closed')
         let mainId = mainCaseFor(c)
-        if (!mainId && lookup && (c.status !== 'resolved' || openWork || pendingDispatch)) {
+        if (!mainId && lookup && !globalOutage && (c.status !== 'resolved' || openWork || pendingDispatch)) {
           if (!owners.has(c.reservationId)) {
             try { owners.set(c.reservationId,lookup(c.reservationId)) }
-            catch (error) { failure = error; continue }
+            catch (error) {
+              globalOutage = error instanceof MainStoreUnavailable
+              failure = error instanceof MainOwnershipError ? error : new MainOwnershipError(503)
+              continue
+            }
           }
           mainId = owners.get(c.reservationId) || undefined
         }
@@ -90,7 +103,7 @@ export function createMainYield(store: PilotStore, lookup?: MainCaseOwnership) {
       // current ownership before giving their guests a private update about their own visit.
       const eligible = new Set<CaseId>()
       const queue = [...linked.keys()], checkedTickets = new Set<string>()
-      if (lookup) for (const linkedId of queue) {
+      if (lookup && !globalOutage) for (const linkedId of queue) {
         for (const ticketId of snapshot.cases[linkedId].ticketIds) {
           if (checkedTickets.has(ticketId)) continue
           checkedTickets.add(ticketId)

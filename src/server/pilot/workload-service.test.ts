@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import {
   asId,
   type BuildingId,
@@ -224,4 +224,35 @@ it('limits planning commands to staff and scopes the meeting-agent credential to
     s.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+it('acknowledges historical imports during a main-store outage and scopes retries to the accepted tasks', async () => {
+  const dir=mkdtempSync(join(tmpdir(),'meeting-ack-')),store=openPilotStore(':memory:')
+  const secret='local-scoped-meeting-credential', origin='http://127.0.0.1:8801'
+  try {
+    const guard=vi.fn(()=>{throw Error('main unavailable')})
+    const {app,workload}=createPilotApp({origin,store,mediaDir:dir,passcode:'operator-test-code',meetingImportToken:secret,mainOwnsReservation:guard})
+    const existing=await queuedJob(store,'maintenance','normal'), before=store.engine.world().seq
+    const refresh=vi.spyOn(workload,'refresh').mockRejectedValue(Error('worker not available'))
+    const body={kind:'meeting',requestId:randomUUID(),meetingId:'team-standup',startedAt:store.clock.now().toISOString(),
+      participants:[{team:'local_ops'}],actions:[{taskKind:'follow_up',team:'local_ops'}]}
+    const send=(input:typeof body)=>app.request(origin+'/api/pilot/integrations/meetings',{method:'POST',
+      headers:{'content-type':'application/json',authorization:'Bearer '+secret},body:JSON.stringify(input)})
+    const response=await send(body)
+    expect(response.status).toBe(200)
+    const initial=await response.json() as {meetingId:string;acceptedRevision:number;revision:number;taskIds:string[];itemRevisions:Record<string,number>}
+    const [ownTask]=initial.taskIds
+    expect(initial).toEqual({saved:true,meetingId:expect.stringMatching(/^meeting_/),acceptedRevision:1,revision:1,taskIds:[ownTask],itemRevisions:{[ownTask]:0}})
+    expect(store.engine.world().seq).toBe(before)
+    expect(store.engine.eventsOfCase(existing.caseId).some(e=>e.payload.type==='agent.message_sent')).toBe(false)
+    expect(guard).not.toHaveBeenCalled()
+    expect(refresh).not.toHaveBeenCalled()
+    await workload.ops.apply(asId<StaffId>('manager'),{...body,requestId:randomUUID(),expectedRevision:1,actions:[...body.actions,{taskKind:'review_payment',team:'finance'}]})
+    const current=workload.ops.view(), otherTask=current.meetings[0].taskIds[1]
+    expect(otherTask).toBeTruthy()
+    const retried=await send(body)
+    expect(await retried.json()).toEqual({...initial,saved:true,revision:2})
+    expect(initial.taskIds).not.toContain(otherTask)
+    expect(workload.ops.view().tasks).toHaveLength(2)
+  } finally {store.close();rmSync(dir,{recursive:true,force:true})}
 })

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { VoiceHandover } from '../voice/VoiceHandover'
 import { AppointmentStatus } from './Appointment'
 import { StaffEntryStatus } from './EntryConsent'
@@ -162,7 +162,7 @@ export function StaffWorkspace({
 }) {
   const desk = usePoll<Desk>('/api/pilot/desk')
   if (desk.error instanceof HttpError && desk.error.status === 401) return <Login t={t} signedIn={login} />
-  const calls = desk.data?.cases.filter((c) => c.phase === 'waiting' && c.id !== id) ?? []
+  const calls = desk.data?.ownershipUnavailable ? [] : desk.data?.cases.filter((c) => !c.mainCaseId && c.phase === 'waiting' && c.id !== id) ?? []
   const inCall = desk.data?.cases.some((c) => c.id === id && c.phase === 'staff')
   return (
     <>
@@ -216,6 +216,9 @@ function DeskInbox({
     [term, setTerm] = useState(''),
     [creating, setCreating] = useState(false)
   const data = desk.data
+  useEffect(() => {
+    if (data?.ownershipUnavailable) setCreating(false)
+  }, [data?.ownershipUnavailable])
   const needle = term.trim().toLocaleLowerCase(language)
   const teamCases =
     data?.cases.filter(
@@ -235,14 +238,14 @@ function DeskInbox({
         </div>
         <div className="pl-actions">
           <a className="pl-button" href="/workload">{t('Einsatzplanung', 'Workload')} ↗</a>
-          <button
+          {!data?.ownershipUnavailable && <button
             className="pl-button solid"
             disabled={!data?.reservations.length}
             onClick={() => setCreating(true)}
           >
             <span aria-hidden="true">＋</span>
             {t('Fall eröffnen', 'Open case')}
-          </button>
+          </button>}
         </div>
       </header>
       {data?.source && (
@@ -250,6 +253,10 @@ function DeskInbox({
           {t('Buchungsdaten', 'Reservation data')} · {word(data.source, t)}
         </p>
       )}
+      {data?.ownershipUnavailable && <p className="pl-message" role="status">
+        {t('Die Zuständigkeit wird geprüft. Du kannst bestehende Fälle lesen. Neue Fälle lassen sich im Moment nicht eröffnen.',
+          'Case ownership is being checked. You can read existing cases. Opening new cases is temporarily unavailable.')}
+      </p>}
       <Feedback error={desk.error} t={t} retry={desk.refresh} />
       {!data && !desk.error && <Loading t={t} />}
       {data && (
@@ -303,7 +310,7 @@ function DeskInbox({
           </div>
         </section>
       )}
-      {creating && data && (
+      {creating && data && !data.ownershipUnavailable && (
         <CreateCase
           shareOrigin={data?.shareOrigin}
           reservations={data.reservations}
@@ -336,19 +343,23 @@ export function StaffDetail({
   const data = record.data
   if (record.error instanceof HttpError && record.error.status === 401)
     return <Login t={t} signedIn={login} />
-  if (data?.mainCaseId) return (
+  if (data?.mainCaseId || data?.ownershipUnavailable) return (
     <main className="pl-main">
-      <h1>{t('Das Hauptsystem betreut diesen Fall', 'Handled in the main system')}</h1>
-      <p>{data.headline}</p>
-      <a className="pl-button primary" href={(data.shareOrigin ?? '') + '/staff/case/' + encodeURIComponent(data.mainCaseId)}>
+      <a className="pl-back" href="/">← {t('Posteingang', 'Inbox')}</a>
+      <h1>{data.mainCaseId ? t('Das Hauptsystem betreut diesen Fall', 'Handled in the main system') :
+        data.headline || t('Gästefall', 'Guest case')}</h1>
+      {data.mainCaseId && <p>{data.headline}</p>}
+      {data.ownershipUnavailable && <p role="status">{t('Die Zuständigkeit ist im Moment nicht verfügbar. Der Verlauf bleibt lesbar.',
+        'Case ownership is temporarily unavailable. You can still read the conversation.')}</p>}
+      {data.mainCaseId && data.mainCaseUrl && <a className="pl-button primary" href={data.mainCaseUrl}>
         {t('Hauptfall öffnen', 'Open main case')} ↗
-      </a>
+      </a>}
       {data.questions.length > 0 && <section className="pl-panel">
         <h2>{t('Offene Rückfragen', 'Open questions')}</h2>
         <ul>{data.questions.map(q => <li key={q.id}>{q.text}</li>)}</ul>
-        <a className="pl-button" href={'/workload?case=' + encodeURIComponent(id)}>
+        {!data.ownershipUnavailable && <a className="pl-button" href={'/workload?case=' + encodeURIComponent(id)}>
           {t('In der Einsatzplanung bearbeiten', 'Review in workload planning')} ↗
-        </a>
+        </a>}
       </section>}
       <Transcript messages={data.transcript} t={t} />
     </main>

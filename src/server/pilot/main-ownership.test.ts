@@ -221,3 +221,61 @@ test('a collective transfer gives just the other pilot guest one private update 
     expect(mainCaseFor(store.engine.world().cases[b.caseId])).toBeUndefined()
   }finally{store.close()}
 })
+
+test.each([false,true])('stored views survive an ownership outage and sensitive actions stay closed (integrated=%s)',async integrated=>{
+  const dir=mkdtempSync(join(tmpdir(),'pilot-read-outage-')), store=openPilotStore(':memory:'), origin='http://127.0.0.1:8801', mainOrigin='https://ops.example.test'
+  const main=asId<CaseId>('main/follow-up')
+  let owner:CaseId|false=false, online=true
+  const {app}=createPilotApp({store,origin,shareBaseUrl:integrated?mainOrigin:undefined,mediaDir:join(dir,'media'),passcode:'outage-test-staff',
+    mainOwnsReservation:()=>{if(!online) throw new Error('unavailable');return owner}})
+  const post=(path:string,body:unknown={},headers:Record<string,string>={})=>app.request(origin+path,{method:'POST',headers:{origin,'content-type':'application/json',...headers},body:JSON.stringify(body)})
+  try{
+    const login=await post('/api/pilot/login',{passcode:'outage-test-staff'},{'x-requested-with':'backoffice'})
+    const staff={cookie:login.headers.get('set-cookie')!.split(';')[0],'x-requested-with':'backoffice'}
+    const getStaff=(path:string)=>app.request(origin+path,{headers:staff})
+    const desk=await (await getStaff('/api/pilot/desk')).json() as {reservations:{id:string}[]}
+    const invitation=await (await post('/api/pilot/cases',{reservationId:desk.reservations[0].id,language:'en'},staff)).json() as {caseId:string;guestUrl:string}
+    const c='/api/pilot/cases/'+invitation.caseId
+    const guest='/api/pilot/g/'+new URL(invitation.guestUrl).pathname.split('/').at(-2)+'/cases/'+invitation.caseId
+    expect((await post(guest+'/call/turn',{key:randomUUID(),text:'The sheets and bed linen are dirty.'})).status).toBe(200)
+    const before=await (await app.request(origin+guest+'/pilot')).json() as {messages:unknown[];plan?:unknown}
+    expect(before.plan).toBeTruthy()
+    const beforeSeq=store.engine.world().seq
+    online=false
+    const deskOffline=await getStaff('/api/pilot/desk'),status=await app.request(origin+guest+'/pilot'),detail=await getStaff(c),work=await getStaff('/api/pilot/workload')
+    for(const response of [deskOffline,status,detail,work]) expect(response.status).toBe(200)
+    expect(await deskOffline.json()).toMatchObject({ownershipUnavailable:true,cases:[{id:invitation.caseId}]})
+    expect(await detail.json()).toMatchObject({ownershipUnavailable:true,jobs:[],transcript:expect.any(Array)})
+    const dto=await status.json() as {plan?:unknown}
+    expect(dto).toMatchObject({ownershipUnavailable:true,tasks:[],speechAvailable:false,entryConsents:[],appointments:[],canConfirmResolution:false,messages:before.messages})
+    expect(dto.plan).toBeUndefined()
+    expect(await work.json()).toMatchObject({ownershipUnavailable:true})
+    expect((await post(guest+'/call/turn',{key:randomUUID(),text:'New message'})).status).toBe(503)
+    expect((await post(c+'/invite',{},staff)).status).toBe(503)
+    expect((await getStaff(c+'/entry-demo')).status).toBe(503)
+    expect((await getStaff(c+'/media/secret')).status).toBe(503)
+    expect((await getStaff('/api/staff/cases/'+invitation.caseId+'/call/state')).status).toBe(503)
+    expect((await post(c+'/jobs/some-job/technician-link',{},staff)).status).toBe(503)
+    expect(store.engine.world().seq).toBe(beforeSeq)
+    online=true
+    expect((await (await app.request(origin+guest+'/pilot')).json() as {plan?:unknown}).plan).toBeTruthy()
+    owner=main
+    const archived=await (await getStaff(c)).json() as {mainCaseId:string;mainCaseUrl?:string}
+    expect(archived.mainCaseId).toBe(main)
+    expect(archived.mainCaseUrl).toBe(integrated ? mainOrigin+'/staff/case/main%2Ffollow-up' : undefined)
+  }finally{store.close();rmSync(dir,{recursive:true,force:true})}
+})
+
+test('global SQLite outages use one failed probe across bookings until the short retry delay elapses',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'pilot-global-failure-')), file=join(dir,'events.sqlite')
+  const get=mainSqliteOwnership(file), r=asId<ReservationId>('stay')
+  const now=Date.now(), clock=vi.spyOn(Date,'now').mockReturnValue(now)
+  let main:ReturnType<typeof createSqliteEventStore>|undefined
+  try{
+    expect(()=>get(r)).toThrow('main_ownership_unavailable')
+    main=createSqliteEventStore({path:file,ids:{next:()=>asId(randomUUID())}})
+    expect(()=>get(asId('another'))).toThrow('main_ownership_unavailable')
+    clock.mockReturnValue(now+1100)
+    expect(get(r)).toBe(false)
+  }finally{clock.mockRestore();main?.close();rmSync(dir,{recursive:true,force:true})}
+})

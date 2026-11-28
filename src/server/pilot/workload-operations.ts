@@ -690,10 +690,33 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
     if (cs && t && !t.caseIds.includes(cs.id)) throw new WorkloadOperationError(409)
     return { ...action, ...(!action.caseId && t && t.caseIds.length === 1 ? { caseId: t.caseIds[0] } : {}) }
   }
-  async function execute(by: StaffId | typeof meetingIntegration, input: unknown) {
+  interface MeetingReceipt {
+    saved: true
+    meetingId: string
+    acceptedRevision: number
+    revision: number
+    taskIds: string[]
+    itemRevisions: Record<string,number>
+  }
+  function receiptFor(id:string, acceptedRevision:number, actor:string): MeetingReceipt {
+    const entries = journal.entries()
+    const current = projection(entries)
+    const meeting = current.meetings.find(m => m.id === id)
+    const accepted = entries.find(e => e.record.kind === 'meeting' && e.record.meeting.id === id &&
+      (e.record.meeting.revision ?? 1) === acceptedRevision)
+    if (!meeting || accepted?.record.kind !== 'meeting') throw new WorkloadOperationError(409)
+    // An exact retry may arrive after staff have edited the meeting. Only disclose tasks in the
+    // caller's accepted version. A caller replaying another actor's receipt gets no task metadata.
+    const taskIds = auditActor(accepted.by) === actor ? accepted.record.meeting.taskIds : []
+    return {saved:true,meetingId:id,acceptedRevision,revision:meeting.revision,taskIds,
+      itemRevisions:Object.fromEntries(taskIds.map(taskId => [taskId,current.itemRevisions[taskId] ?? 0]))}
+  }
+  async function execute(by: StaffId | typeof meetingIntegration, input: unknown, receiptOnly = false) {
     const parsed = commandSchema.safeParse(input)
     if (!parsed.success) throw new WorkloadOperationError(400)
     const cmd = parsed.data
+    if (receiptOnly && cmd.kind !== 'meeting') throw new WorkloadOperationError(400)
+    let saved: MeetingReceipt | undefined
     if (by === meetingIntegration && (cmd.kind !== 'meeting' || cmd.changes.length || cmd.reserveCapacity)) throw new WorkloadOperationError(400)
     const at = store.clock.now().toISOString()
     await store.transact((world) => {
@@ -731,10 +754,14 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
         }
       }
       const signature = digest(normalized)
-      if (journal.seen(requestKey, signature)) return []
+      function finish() {
+        if (receiptOnly && cmd.kind === 'meeting' && meetingId) saved = receiptFor(meetingId, (cmd.expectedRevision ?? 0) + 1, by)
+        return domain
+      }
+      if (journal.seen(requestKey, signature)) return finish()
       if (key !== requestKey && journal.seen(key, signature)) {
         journal.commit(requestKey, signature, at, by, [])
-        return []
+        return finish()
       }
       if (cmd.kind === 'meeting') {
         if ((previous?.revision ?? 0) !== (cmd.expectedRevision ?? 0)) throw new WorkloadOperationError(409)
@@ -912,9 +939,14 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
       } else applyChange(cmd)
       journal.commit(key, signature, at, by, records)
       if (key !== requestKey) journal.commit(requestKey, signature, at, by, [])
-      return domain
+      return finish()
     })
-    return view()
+    return saved
+  }
+  async function persistMeeting(by: StaffId | typeof meetingIntegration, input: unknown) {
+    const receipt = await execute(by, input, true)
+    if (!receipt) throw new WorkloadOperationError(409)
+    return receipt
   }
   async function syncIncidents() {
     await store.transact((world) => {
@@ -1048,8 +1080,10 @@ export function createWorkloadOperations(store: PilotStore, options: Options = {
   }
   return {
     view,
-    apply: (staffId: StaffId, input: unknown) => execute(staffId, input),
-    importMeeting: (input: unknown) => execute(meetingIntegration, input),
+    apply: async (staffId: StaffId, input: unknown) => { await execute(staffId,input); return view() },
+    importMeeting: async (input: unknown) => { await execute(meetingIntegration,input); return view() },
+    staffMeetingReceipt: (staffId:StaffId,input:unknown) => persistMeeting(staffId,input),
+    importMeetingReceipt: (input:unknown) => persistMeeting(meetingIntegration,input),
     syncIncidents,
   }
 }
