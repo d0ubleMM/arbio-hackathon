@@ -441,7 +441,7 @@ async function main(): Promise<void> {
 
   // Media of resolved cases is deleted after the retention period the live consent text promises.
   const retention = createRetentionSweep({ media: runtime.httpDeps.media, clock: runtime.clock, logger, retentionDays: runtime.live?.retentionDays ?? DEFAULT_RETENTION_DAYS,
-    currentWorld:()=>engine.world(),
+    withWorld: work => engine.withMediaWriter(work),
     idle: {days:inactiveRetentionDays(process.env.MEDIA_INACTIVE_RETENTION_DAYS), lastEventAt:id=>engine.eventsOfCase(id).at(-1)?.at} })
   const ticker = setInterval(() => {
     engine

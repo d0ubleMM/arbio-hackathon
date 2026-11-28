@@ -24,6 +24,7 @@ import { asEvents, describeError, guarded } from './util'
 export interface EngineHandle extends Engine {
   /** Waits for the queue, forgets everything in memory and replays the store (after the demo cleared it). */
   reset(clearDemoState?: () => Promise<void>, finishReset?: () => void): Promise<void>
+  withMediaWriter(work: (world: WorldState) => Promise<void>): Promise<void>
   /** Takes over the result of a finished live session (called by the live sink). */
   completeLiveSession(result: LiveInspectionResult): Promise<void>
   /**
@@ -361,6 +362,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
       finishReset?.()
       resetIncomplete = false
     }, !!clearDemoState),
+    withMediaWriter: work => serial(() => work(loop.world())),
     submit: (events, when, options): Promise<EventEnvelope[]> => serial(async () => when && !when(loop.world()) ? [] : loop.run(events, options)),
     world: () => { assertReadable(); return loop.world() },
     eventsOfCase: (caseId) => { assertReadable(); return loop.eventsOfCase(caseId) },

@@ -82,7 +82,7 @@ export interface RetentionSweep {
   run(world: WorldState): Promise<number>
 }
 
-export function createRetentionSweep(deps: { media: MediaStore; clock: Clock; logger: Logger; retentionDays: number; idle?: InactiveMediaPolicy; currentWorld?: () => WorldState }): RetentionSweep {
+export function createRetentionSweep(deps: { media: MediaStore; clock: Clock; logger: Logger; retentionDays: number; idle?: InactiveMediaPolicy; withWorld?: (work: (world: WorldState) => Promise<void>) => Promise<void> }): RetentionSweep {
   const retentionDays = Number.isFinite(deps.retentionDays) ? Math.floor(deps.retentionDays) : 0
   const deleted = new Set<MediaId>()
   return {
@@ -92,18 +92,23 @@ export function createRetentionSweep(deps: { media: MediaStore; clock: Clock; lo
       let count = 0
       const dueFor = (state: WorldState) => mediaDueForDeletion(state, deps.clock.now().getTime(), retentionDays, deps.idle)
       const candidates = dueFor(world)
-      let observedSeq = world.seq, stillDue: Set<MediaId> | undefined
+      let observedSeq = world.seq
+      let stillDue = new Set(candidates)
       for (const id of candidates) {
-        const current = deps.currentWorld?.()
-        if (current && current.seq !== observedSeq) {
-          stillDue = new Set(dueFor(current))
-          observedSeq = current.seq
-        }
-        if (deleted.has(id) || (stillDue && !stillDue.has(id))) continue
-        try {
+        const removeIfDue = async (current: WorldState) => {
+          if (current.seq !== observedSeq) {
+            stillDue = new Set(dueFor(current))
+            observedSeq = current.seq
+          }
+          if (deleted.has(id) || !stillDue.has(id)) return
           await deps.media.delete(id)
           deleted.add(id)
-          count += 1
+          count++
+        }
+        try {
+          // Reopen and unlink share the engine writer, one file at a time.
+          if (deps.withWorld) await deps.withWorld(removeIfDue)
+          else await removeIfDue(world)
         } catch (error) {
           deps.logger.warn('retention.delete_failed', { error: error instanceof Error ? error.name : 'unknown' })
         }

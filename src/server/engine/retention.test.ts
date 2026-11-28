@@ -47,6 +47,17 @@ describe('media retention', () => {
     expect(mediaDueForDeletion(world, NOW, 0, idle)).toEqual([])
   })
 
+  it('rechecks the case under its writer before deleting a candidate', async () => {
+    const clock = { now: () => new Date(NOW) }
+    const media = createMemoryMediaStore({ ids: countingIds('m'), clock })
+    const photo = await media.put({bytes: new Uint8Array([1]), mime:'image/jpeg', kind:'photo', origin:'guest', capturedLive:true})
+    const old = withCase(emptyWorld(), 'case_1', 'resolved', new Date(NOW - 50 * DAY).toISOString(), [photo.id])
+    const reopened = { ...withCase(old, 'case_1', 'waiting_guest', undefined, [photo.id]), seq:old.seq + 1 }
+    const retention = createRetentionSweep({media, clock, logger:capturingLogger(), retentionDays:30, withWorld:work => work(reopened)})
+    expect(await retention.run(old)).toBe(0)
+    expect(await media.read(photo.id)).toBeDefined()
+  })
+
   it('keeps shared photos and job proof until every associated case is past retention', () => {
     const old = new Date(NOW - 31 * DAY).toISOString()
     let world = withCase(emptyWorld(), 'old', 'resolved', old, [asId('shared_photo')])
