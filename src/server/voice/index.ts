@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { streamGradiumReply } from '../../adapters/gradium'
+import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
 import type { HttpDeps } from '../../core/contracts/modules'
 import { asId, type CaseId } from '../../core/contracts/ids'
 import type { Redactor } from '../../core/contracts/security'

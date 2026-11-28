@@ -1,7 +1,7 @@
 // Run: node --env-file-if-exists=.env --import tsx scripts/gradium-audition.ts de
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { createGradiumTextToSpeech } from '../src/adapters/gradium/index'
+import { createGradiumTextToSpeech } from '../src/adapters/gradium/guest-speech'
 
 const lines = {
   de: 'Hi, ich bin für dich da. Erzähl mir kurz, was in deiner Wohnung los ist. Dann schauen wir gemeinsam, wie wir dir helfen können.',

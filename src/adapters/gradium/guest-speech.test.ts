@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { toPcm24k } from './audio'
+import { toPcm24k } from './guest-audio'
 import { expect, test, vi } from 'vitest'
 import type { RedactedText } from '../../core/contracts/security'
-import { createGradiumSpeechToText, createGradiumTextToSpeech, streamGradiumReply } from './index'
+import { createGradiumSpeechToText, createGradiumTextToSpeech, streamGradiumReply } from './guest-speech'
 
 const config = { apiKey: 'test-key' }
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }

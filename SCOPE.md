@@ -7,7 +7,7 @@
 | Main session | TypeScript contracts, case engine, data, adapters, server, web app and scenario tests. Coordinate changes to shared contracts here. |
 | Repository infrastructure (this handoff) | Private GitHub repository, collaborator access, GitHub Actions and checks that keep local configuration and runtime data out of Git. Files owned here are `.github/workflows/checks.yml`, `tests/infrastructure/repository.test.ts` and this handoff. |
 | Live inspection session | The separate `live/` project. |
-| Gradium guest voice | Root speech adapters in `src/adapters/gradium/`, authenticated playback in `src/server/voice/`, and the playback control in `web/src/voice/`. Uses the reservation's guest view and redactor. |
+| Gradium guest voice | Guest playback in `src/adapters/gradium/guest-*` and `local-stt.ts`, authenticated Hono routes in `src/server/voice/`, and `GuestVoicePlayback` in `web/src/voice/`. The main session owns the shared provider entry point and additional streaming adapters. Mount the guest routes with the same reservation redactor used by the case engine. |
 
 ## From a fresh checkout
 
