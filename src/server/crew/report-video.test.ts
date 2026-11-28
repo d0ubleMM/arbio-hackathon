@@ -11,6 +11,7 @@ import { testDeps, someReservation } from '../engine/test-support'
 import { createApp } from '../http/app'
 import { createHarness, json } from '../http/test-support'
 import { prepareRepairImport, repairImportMime } from '../pilot/repair-import'
+import * as repairBridge from './repair-bridge'
 import { createReportPreviews } from './report-video'
 import { processRepairVideo } from '../pilot/repair-video'
 
@@ -64,7 +65,7 @@ async function fixture() {
     const login=await app.fetch(json('POST','/api/crew/login',invite,{'x-requested-with':'crew'}))
     return login.headers.get('set-cookie')!.split(';')[0]!
   }
-  return { app, engine, deps, cs, id, createJob, reservation, signIn }
+  return { app, engine, deps, cs, id, createJob, reservation, signIn, crewId:partner.id }
 }
 
 it('takes one video report from the assigned crew session and replays the exact action receipt',async()=>{
@@ -183,4 +184,41 @@ it('keeps small reviewed drafts for several technicians within the shared byte b
   expect(drafts.get(scopes[0],ids[0])).toBeUndefined()
   expect(drafts.get(scopes[1],ids[1])).toBe(clip)
   for (const scope of scopes) drafts.logout(scope.session)
+})
+
+
+it('identifies the crew on listings, unavailable listings and freshly opened repairs', async () => {
+  const {app, signIn, crewId} = await fixture()
+  const headers = {cookie:await signIn(), 'x-requested-with':'crew'}
+  const job = {id:'fixture-job',title:'Assigned repair',unit:'Fixture flat'}
+  const path = '/t/fixture-access'
+  const bridge = vi.spyOn(repairBridge,'pilotRepairs')
+    .mockResolvedValueOnce({jobs:[job]}).mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce({path}).mockResolvedValueOnce({missing:true}).mockResolvedValueOnce(undefined)
+  try {
+    const list = () => app.request('/api/crew/repairs',{headers})
+    expect(await (await list()).json()).toEqual({crewId,jobs:[job],available:true})
+    expect(await (await list()).json()).toEqual({crewId,jobs:[],available:false})
+    const open = () => app.fetch(json('POST','/api/crew/repairs/fixture-job/open',{},headers))
+    expect(await (await open()).json()).toEqual({crewId,path})
+    expect((await open()).status).toBe(404)
+    expect((await open()).status).toBe(503)
+  } finally { bridge.mockRestore() }
+})
+
+it.each(['list','open'] as const)('withholds the pilot repair %s response if its crew session ended during lookup', async kind => {
+  const {app, signIn} = await fixture()
+  const headers = {cookie:await signIn(), 'x-requested-with':'crew'}
+  const bridge = vi.spyOn(repairBridge,'pilotRepairs').mockImplementationOnce(async () => {
+    await app.fetch(json('POST','/api/crew/logout',{},headers))
+    return {jobs:[{id:'fixture-job',title:'Private repair',unit:'Fixture flat'}],path:'/t/fixture-access'}
+  })
+  try {
+    const result = kind === 'list'
+      ? await app.request('/api/crew/repairs',{headers})
+      : await app.fetch(json('POST','/api/crew/repairs/fixture-job/open',{},headers))
+    expect(bridge).toHaveBeenCalledOnce()
+    expect(result.status).toBe(401)
+    expect(await result.text()).not.toMatch(/Private repair|fixture-access/)
+  } finally { bridge.mockRestore() }
 })

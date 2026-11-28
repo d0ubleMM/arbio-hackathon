@@ -45,6 +45,9 @@ function mediaError(error: unknown, t: Text) {
 
 function Review({
   draft,
+  onUnavailable,
+  suspended,
+  signal,
   t,
   api,
   saved,
@@ -55,6 +58,9 @@ function Review({
   fields: RepairFields
   setFields: (fields: RepairFields) => void
   draft: RepairDraft
+  onUnavailable?: () => void
+  suspended: boolean
+  signal?: AbortSignal
   t: Text
   api: string
   saved: () => void
@@ -63,7 +69,10 @@ function Review({
   const action = useAction()
   const [watch, setWatch] = useState(false)
   const workRequired = fields.result !== 'no_access'
-  const canSave = fields.result !== 'unknown' && (!workRequired || fields.workPerformed.trim().length > 0)
+  const canSave = !suspended && fields.result !== 'unknown' && (!workRequired || fields.workPerformed.trim().length > 0)
+  useEffect(() => {
+    if (action.error instanceof HttpError && [401,403].includes(action.error.status)) onUnavailable?.()
+  }, [action.error, onUnavailable])
   const denied = action.error instanceof HttpError && [401, 403, 404, 410].includes(action.error.status)
   async function submit() {
     const body = {
@@ -71,12 +80,13 @@ function Review({
       ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, value.trim()])),
     }
     await request(api + '/report', {
+      signal,
       method: 'POST',
       credentials: 'omit',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
-    saved()
+    if (!signal?.aborted) saved()
   }
   return (
     <section className="pl-panel pl-repair-review">
@@ -167,11 +177,19 @@ function ScopedTechnicianView({
   language,
   t,
   prefer,
+  embedded = false,
+  onUnavailable,
+  suspended = false,
+  signal,
 }: {
   token: string
   language: Language
   t: Text
-  prefer: (language: Language) => void
+  prefer?: (language: Language) => void
+  embedded?: boolean
+  onUnavailable?: () => void
+  suspended?: boolean
+  signal?: AbortSignal
 }) {
   const api = '/api/t/' + encodeURIComponent(token)
   const job = usePoll<TechnicianJob>(api, 20000, 'omit')
@@ -183,14 +201,18 @@ function ScopedTechnicianView({
   const [edit, setEdit] = useState<{ mediaId: string; fields: RepairFields }>()
   const data = job.data
   useEffect(() => {
-    if (data?.language === 'de' || data?.language === 'en') prefer(data.language)
+    if (data?.language === 'de' || data?.language === 'en') prefer?.(data.language)
   }, [data?.language, prefer])
   const draft = uploaded ?? data?.pending
   const unavailable = job.error instanceof HttpError && [401, 403, 404, 410].includes(job.error.status)
+  useEffect(() => {
+    if (unavailable || (upload.error instanceof HttpError && [401,403].includes(upload.error.status))) onUnavailable?.()
+  }, [unavailable, upload.error, onUnavailable])
   const failure = mediaError(upload.error, t)
   async function prepare(blob: Blob) {
     if (submission.current?.blob !== blob) submission.current = { blob, key: crypto.randomUUID() }
     const next = await request<RepairDraft>(api + '/video', {
+      signal,
       method: 'POST',
       credentials: 'omit',
       headers: {
@@ -200,6 +222,7 @@ function ScopedTechnicianView({
       },
       body: blob,
     })
+    if (signal?.aborted) return
     if (next.reviewed || data?.reports.some((report) => report.mediaId === next.mediaId)) {
       setFinished(next.mediaId)
       setUploaded(undefined)
@@ -212,13 +235,15 @@ function ScopedTechnicianView({
     setReplacing(false)
     setFinished('')
   }
+  const Container = embedded ? 'section' : 'main'
+  const Heading = embedded ? 'h2' : 'h1'
   return (
-    <main className="pl-main pl-technician">
+    <Container className={embedded ? 'crew-repair-detail' : 'pl-main pl-technician'}>
       {unavailable && !finished ? (
         <section className="pl-panel">
-          <h1>{t('Link nicht verfügbar', 'Link unavailable')}</h1>
+          <Heading>{embedded ? t('Auftrag nicht verfügbar', 'Job unavailable') : t('Link nicht verfügbar', 'Link unavailable')}</Heading>
           <p>
-            {t(
+            {embedded ? t('Prüfe deine aktuellen Aufträge in der Auftragsliste.', 'Check your current assignments in the job list.') : t(
               'Bitte das Serviceteam um einen neuen Auftragslink.',
               'Ask the service team for a new job link.',
             )}
@@ -232,7 +257,7 @@ function ScopedTechnicianView({
             <header className="pl-hero detail">
               <div>
                 <p className="pl-eyebrow">{data.unitLabel}</p>
-                <h1>{data.title}</h1>
+                <Heading>{data.title}</Heading>
                 {data.address && <p>{data.address}</p>}
               </div>
             </header>
@@ -265,7 +290,7 @@ function ScopedTechnicianView({
                 {data.fieldJob && <section className="pl-panel">
                   <div className="pl-item-head"><h2>{t('Einsatz', 'Field job')}</h2><Chip status={data.fieldJob.status} t={t}/></div>
                   {data.description && <p>{data.description}</p>}
-                  <FieldJobActions job={data.fieldJob} api={api} t={t} refresh={job.refresh}/>
+                  <FieldJobActions onUnavailable={onUnavailable} suspended={suspended} signal={signal} embedded={embedded} job={data.fieldJob} api={api} t={t} refresh={job.refresh}/>
                   {data.mayEnter !== undefined && <p className="pl-source">{data.mayEnter
                     ? t('Unbegleiteter Zutritt ist für das aktuelle Besuchsfenster freigegeben.','The guest authorized unattended entry for the current visit window.')
                     : t('Unbegleiteter Zutritt ist derzeit nicht freigegeben.','Unattended entry is currently unauthorized.')}</p>}
@@ -280,6 +305,9 @@ function ScopedTechnicianView({
                     <Review
                       key={draft.mediaId}
                       draft={draft}
+                      onUnavailable={onUnavailable}
+                      suspended={suspended}
+                      signal={signal}
                       api={api}
                       t={t}
                       fields={edit?.mediaId === draft.mediaId ? edit.fields : draft.draft}
@@ -297,7 +325,8 @@ function ScopedTechnicianView({
                       <RepairVideo
                         t={t}
                         busy={upload.busy}
-                        upload={(blob) => void upload.run(() => prepare(blob))}
+                        allowUpload={!suspended}
+                        upload={(blob) => { if (!suspended) void upload.run(() => prepare(blob)) }}
                       />
                       {failure ? (
                         <p className="pl-notice" role="alert">
@@ -336,7 +365,7 @@ function ScopedTechnicianView({
           </div>
         </>
       )}
-    </main>
+    </Container>
   )
 }
 

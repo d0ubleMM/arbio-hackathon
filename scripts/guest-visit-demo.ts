@@ -202,7 +202,6 @@ app.post('/training/staff', (c) => {
   c.header('Set-Cookie', staffCookie() + '; Path=/; HttpOnly; SameSite=Strict')
   return c.redirect('/staff', 303)
 })
-app.get('/api/crew/repairs', (c) => c.json({ available: false, jobs: [] }))
 // The exercise uses no external field-service, phone or provider proxy.
 app.all('*', (c) =>
   /^(?:\/crew(?:\/|$)|\/staff(?:\/|$)|\/api\/(?:crew|staff)(?:\/|$)|\/assets\/|\/crew-sw\.js$|\/manifest|\/favicon)/.test(
