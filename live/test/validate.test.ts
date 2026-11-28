@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { checkToolCall, clientMessageSchema, parseClientMessage } from '../src/validate.ts'
 import { redactPersonalData, looksPersonal } from '../src/privacy.ts'
-import { box2dToLiveBox, mapCall } from '../src/brain/gemini.ts'
+import { box2dToLiveBox, contextText, locateBoxPrompt, mapCall } from '../src/brain/gemini.ts'
 import { originAllowed } from '../src/ws.ts'
 import { defaultConfig } from '../src/config.ts'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
@@ -64,6 +64,39 @@ test('client messages are schema-checked', () => {
   assert.equal(parseClientMessage({ type: 'set_tools', tools: [] }, schema).ok, false)
   assert.equal(parseClientMessage({ type: 'end', extra: 1 }, schema).ok, false)
   assert.equal(parseClientMessage({ type: 'turn_end' }, schema).ok, true)
+  assert.equal(
+    parseClientMessage({ type: 'point', mode: 'point', source: 'hand', x: 0.4, y: 0.6, ts: 12, width: 640, height: 480, jpegBase64: 'AAAA' }, schema).ok,
+    true,
+  )
+  assert.equal(
+    parseClientMessage(
+      {
+        type: 'point',
+        mode: 'circle',
+        source: 'pointer',
+        x: 0.5,
+        y: 0.5,
+        box: { x: 0.3, y: 0.3, w: 0.4, h: 0.4 },
+        ts: 13,
+        width: 640,
+        height: 480,
+        jpegBase64: 'AAAA',
+      },
+      schema,
+    ).ok,
+    true,
+  )
+  assert.equal(
+    parseClientMessage({ type: 'point', mode: 'point', source: 'hand', x: 1.5, y: 0.5, ts: 14, width: 640, height: 480, jpegBase64: 'AAAA' }, schema).ok,
+    false,
+  )
+  assert.equal(
+    parseClientMessage(
+      { type: 'point', mode: 'circle', source: 'hand', x: 0.5, y: 0.5, box: { x: 0.8, y: 0.8, w: 0.4, h: 0.4 }, ts: 15, width: 640, height: 480, jpegBase64: 'AAAA' },
+      schema,
+    ).ok,
+    false,
+  )
 })
 
 test('personal data is redacted before it can reach a model', () => {
@@ -85,6 +118,39 @@ test('gemini calls are mapped to contract shapes', () => {
   assert.deepEqual(mapCall(brief, 'report_fact', { key: 'water_on_floor', value: 'false', confidence: 0.8 }), { tool: 'report_fact', key: 'water_on_floor', value: false, confidence: 0.8 })
   assert.deepEqual(mapCall(brief, 'report_step_result', { stepId: 'close_fully', worked: 'unclear', observation: 'x' }), { tool: 'report_step_result', stepId: 'close_fully', worked: null, observation: 'x' })
   assert.equal(mapCall(brief, 'wait', {}), null)
+})
+
+test('gemini prompts anchor pointing and circling onto the object rather than the hand', () => {
+  const ptPrompt = locateBoxPrompt('the shut-off valve', { mode: 'point', x: 0.62, y: 0.38 })
+  assert.match(ptPrompt, /y=380, x=620/)
+  assert.match(ptPrompt, /not the guest's hand/)
+
+  const circlePrompt = locateBoxPrompt('the dripping spout', { mode: 'circle', x: 0.5, y: 0.5, box: { x: 0.2, y: 0.1, w: 0.4, h: 0.3 } })
+  assert.match(circlePrompt, /\[100,200,400,600\]/)
+  assert.match(circlePrompt, /not the guest's hand/)
+
+  const ctx = {
+    brief,
+    state: { phase: 'inspecting' as const, cameraRequested: true, cameraOn: true, recording: false, evidence: [], steps: [], secondsLeft: 200 },
+    facts: [],
+    instructedSteps: [],
+    stepResults: [],
+    capturedEvidence: [],
+    stillsTaken: 0,
+    clipActive: false,
+    choices: null,
+    history: [],
+    frame: { jpegBase64: 'AAAA', ts: 99, width: 640, height: 480, ageMs: 0 },
+    elapsedSeconds: 10,
+    secondsLeft: 200,
+    recordingConsent: true,
+  }
+  const text = contextText(
+    { kind: 'point', mode: 'circle', source: 'hand', x: 0.4, y: 0.3, box: { x: 0.2, y: 0.1, w: 0.4, h: 0.4 }, frame: ctx.frame },
+    ctx,
+  )
+  assert.match(text, /circled an area with their hand/)
+  assert.match(text, /\[100, 200, 500, 600\]/)
 })
 
 test('websocket origin allow-list', () => {

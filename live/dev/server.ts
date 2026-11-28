@@ -8,8 +8,8 @@
  *                            and leaves with POST /dev/room/staff?present=1 or 0.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { readFile, readdir } from 'node:fs/promises'
-import { extname, join, normalize, resolve } from 'node:path'
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { attachLiveWebSocket, configFromEnv, consoleLogger, createLiveInspection } from '../src/index.ts'
 import { createFileSink } from './file-sink.ts'
@@ -35,21 +35,82 @@ const allowedOrigins = [
   ...String(process.env.LIVE_ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
 ]
 
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json' }
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json',
+  '.wasm': 'application/wasm',
+  '.task': 'application/octet-stream',
+}
 const SECURITY_HEADERS = {
-  'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'self'; connect-src 'self' blob: ws: wss:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'",
   'permissions-policy': 'camera=(self), microphone=(self)',
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
   'cache-control': 'no-store',
 }
 
+const MEDIAPIPE_DIR = join(root, 'node_modules', '@mediapipe', 'tasks-vision')
+const HAND_MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'
+const HAND_MODEL_FILE = process.env.LIVE_HAND_MODEL_PATH || join(varDir, 'models', 'hand_landmarker.task')
+let modelFetch: Promise<Buffer | null> | null = null
+
 function send(res: ServerResponse, status: number, body: string | Buffer, type = 'text/plain; charset=utf-8') {
   res.writeHead(status, { 'content-type': type, ...SECURITY_HEADERS })
   res.end(body)
 }
 
+async function serveMediapipe(res: ServerResponse, urlPath: string) {
+  const rel = urlPath.replace(/^\/client\/vendor\/mediapipe\//, '')
+  const file = normalize(join(MEDIAPIPE_DIR, rel))
+  const ext = extname(file)
+  if (!file.startsWith(MEDIAPIPE_DIR + sep) || !['.mjs', '.js', '.wasm'].includes(ext)) return send(res, 404, 'not found')
+  try {
+    send(res, 200, await readFile(file), TYPES[ext])
+  } catch {
+    send(res, 404, 'not found')
+  }
+}
+
+async function loadHandModel(): Promise<Buffer | null> {
+  try {
+    return await readFile(HAND_MODEL_FILE)
+  } catch {
+    /* cache miss */
+  }
+  if (process.env.LIVE_HAND_MODEL_PATH) return null
+  if (!modelFetch) {
+    modelFetch = (async () => {
+      try {
+        const r = await fetch(HAND_MODEL_URL, { signal: AbortSignal.timeout(20_000) })
+        if (!r.ok) return null
+        const buf = Buffer.from(await r.arrayBuffer())
+        await mkdir(dirname(HAND_MODEL_FILE), { recursive: true })
+        const tmp = `${HAND_MODEL_FILE}.${process.pid}.tmp`
+        await writeFile(tmp, buf)
+        await rename(tmp, HAND_MODEL_FILE)
+        log.info('cached MediaPipe hand model', { bytes: buf.byteLength })
+        return buf
+      } catch (err) {
+        log.warn('hand model unavailable', { error: String(err).slice(0, 160) })
+        return null
+      } finally {
+        modelFetch = null
+      }
+    })()
+  }
+  return modelFetch
+}
+
 async function serveStatic(res: ServerResponse, urlPath: string) {
+  if (urlPath.startsWith('/client/vendor/mediapipe/')) return serveMediapipe(res, urlPath)
+  if (urlPath === '/client/models/hand_landmarker.task') {
+    const buf = await loadHandModel()
+    return buf ? send(res, 200, buf, TYPES['.task']) : send(res, 404, 'not found')
+  }
   const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/client\//, '')
   const file = normalize(join(clientDir, rel))
   if (!file.startsWith(clientDir) || !TYPES[extname(file)]) return send(res, 404, 'not found')

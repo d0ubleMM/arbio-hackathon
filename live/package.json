@@ -4,8 +4,12 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Live voice + camera inspection engine (session manager, brain, voice) for the Arbio case engine.",
-  "engines": { "node": ">=24" },
-  "exports": { ".": "./src/index.ts" },
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "dev": "node --env-file-if-exists=../.env --watch dev/server.ts",
     "start": "node --env-file-if-exists=../.env dev/server.ts",
@@ -14,6 +18,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.2.3",
     "ws": "8.23.1",
     "zod": "4.6.7"
   },

@@ -179,3 +179,94 @@ test('a client flooding messages is cut off', async (t) => {
   assert.equal(sock.closedWith, 4429)
   void sink
 })
+
+test('hand pointing and circling pass the exact pointed frame to the brain and highlight it', async (t) => {
+  const seen: { kind: string; frameTs?: number; mode?: string; source?: string; b64?: string }[] = []
+  const { manager, sink, logger } = makeManager({
+    brainFactory: () => ({
+      name: 'probe',
+      async decide(ev, ctx) {
+        seen.push({
+          kind: ev.kind,
+          frameTs: ctx.frame?.ts,
+          mode: ev.kind === 'point' ? ev.mode : undefined,
+          source: ev.kind === 'point' ? ev.source : undefined,
+          b64: ctx.frame?.jpegBase64,
+        })
+        if (ev.kind === 'point') {
+          return [
+            { tool: 'highlight', box: ev.box ?? { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, label: 'Eckventil' },
+            { tool: 'say', text: 'Das ist das Eckventil unter dem Waschbecken.' },
+          ]
+        }
+        return []
+      },
+    }),
+  })
+  t.after(() => manager.close())
+  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'))
+  const sock = new FakeSocket()
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, true))
+
+  // Pointing while camera is off must be ignored.
+  sock.deliver({ type: 'point', mode: 'point', source: 'hand', x: 0.5, y: 0.5, ts: 100, width: 640, height: 480, jpegBase64: TINY_JPEG_B64 })
+  await sleep(30)
+  assert.equal(seen.some((s) => s.kind === 'point'), false)
+
+  // Turn camera on, send a regular frame, then circle an area with the hand.
+  sock.deliver({ type: 'camera', on: true })
+  sock.deliver({ type: 'frame', ts: 200, width: 640, height: 480, jpegBase64: TINY_JPEG_B64 })
+  const markedJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xff, 0xd9]).toString('base64')
+  sock.deliver({
+    type: 'point',
+    mode: 'circle',
+    source: 'hand',
+    x: 0.45,
+    y: 0.55,
+    box: { x: 0.3, y: 0.4, w: 0.3, h: 0.3 },
+    ts: 255,
+    width: 640,
+    height: 480,
+    jpegBase64: markedJpeg,
+  })
+
+  const hl = await sock.waitFor('highlight')
+  assert.equal(hl.frameTs, 255)
+  assert.equal(hl.label, 'Eckventil')
+  assert.deepEqual(hl.box, { x: 0.3, y: 0.4, w: 0.3, h: 0.3 })
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Eckventil/.test(m.text))
+
+  const pt = seen.find((s) => s.kind === 'point')
+  assert.ok(pt)
+  assert.equal(pt.frameTs, 255)
+  assert.equal(pt.mode, 'circle')
+  assert.equal(pt.source, 'hand')
+  assert.equal(pt.b64, markedJpeg)
+
+  // Marked frame must never be logged.
+  assert.ok(!JSON.stringify(logger.lines).includes(markedJpeg))
+
+  await manager.end(sessionId, 'guest_ended')
+  await sink.done
+})
+
+test('mock brain responds naturally to hand pointing and circling without breaking the scenario', async (t) => {
+  const { manager, sink } = makeManager()
+  t.after(() => manager.close())
+  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('en'))
+  const sock = new FakeSocket()
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, true))
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  sock.deliver({ type: 'point', mode: 'point', source: 'hand', x: 0.6, y: 0.4, ts: 777, width: 640, height: 480, jpegBase64: TINY_JPEG_B64 })
+
+  const hl = await sock.waitFor('highlight')
+  assert.equal(hl.frameTs, 777)
+  assert.equal(hl.label, 'Pointed spot')
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /finger/.test(m.text))
+
+  await manager.end(sessionId, 'guest_ended')
+  await sink.done
+})

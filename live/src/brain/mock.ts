@@ -518,9 +518,30 @@ export function createMockBrain(brief: LiveSessionBrief, opts: { looksScale?: nu
     }
   }
 
+  function pointBox(ev: Extract<BrainEvent, { kind: 'point' }>): LiveBox {
+    if (ev.mode === 'circle' && ev.box) return ev.box
+    const size = 0.22
+    const x = Math.max(0, Math.min(1 - size, ev.x - size / 2))
+    const y = Math.max(0, Math.min(1 - size, ev.y - size / 2))
+    return { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, w: size, h: size }
+  }
+
   return {
     name: 'mock',
     async decide(ev, ctx) {
+      if (ev.kind === 'point') {
+        const box = pointBox(ev)
+        const label: [string, string] = ev.mode === 'circle' ? ['Eingekreister Bereich', 'Circled area'] : ['Gezeigte Stelle', 'Pointed spot']
+        const reply: [string, string] =
+          ev.mode === 'circle'
+            ? ev.source === 'hand'
+              ? ['Ich sehe den Bereich, den du mit der Hand eingekreist hast. Ich markiere ihn dir im Bild.', 'I see the area you circled with your hand. Let me mark it on the picture.']
+              : ['Ich sehe den eingekreisten Bereich. Ich markiere ihn dir im Bild.', 'I see the area you circled. Let me mark it on the picture.']
+            : ev.source === 'hand'
+              ? ['Ich sehe die Stelle, auf die du mit dem Finger zeigst. Ich markiere sie kurz im Bild.', 'I see the spot you are pointing at with your finger. Let me mark it on the picture.']
+              : ['Ich sehe die Stelle, die du markiert hast. Ich hebe sie kurz im Bild hervor.', 'I see the spot you pointed to. Let me highlight it on the picture.']
+        return [k.hl(box, ...label), k.say(...reply)]
+      }
       const b = beats[i]
       if (!b) return []
       if (ev.kind === 'camera' && !ev.on && needsCamera(b))
