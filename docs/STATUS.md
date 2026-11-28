@@ -16,6 +16,7 @@ a finished report · **open** = nothing written yet.
 
 Newest first. The main session adds a line whenever it starts, hands over or finishes work, and pushes it.
 
+- 16:05 Live inspection session: Vonage Video adapter started in `src/adapters/vonage-video/`; server part written (routed session, tokens with role, Audio Connector bridge with signed headers and 20 ms pacing, CLEAR, participants, archives). Next: fake-Vonage tests, browser join helper, swap into `live/`. A real call needs Vonage credentials and a public wss URL, neither is configured yet.
 - 15:50 Contract updated for Arbio's world (see "Contract" above) and pushed with this log, so that every
   session builds against the same types.
 - 15:46 Web client started: guest case page, back office with question inbox, ticket board, fixture mode
