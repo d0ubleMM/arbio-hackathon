@@ -23,7 +23,7 @@ const activationAudio = 'data:audio/wav;base64,UklGRkQAAABXQVZFZm10IBAAAAABAAEAQ
 
 /** Case-local playback. Only the projected assistant message id is sent to the server. */
 export class CasePlayback {
-  private readonly seen = new Set<string>()
+  private readonly seen = new Map<string, VoiceMessage['from']>()
   private readonly pending: string[] = []
   private automatic = false
   private busy = false
@@ -39,10 +39,14 @@ export class CasePlayback {
   ) {}
 
   update(messages: readonly VoiceMessage[]) {
-    for (const message of messages) {
-      if (message.from !== 'assistant' || !message.text.trim() || this.seen.has(message.id)) continue
-      this.seen.add(message.id)
-      if (this.automatic) this.pending.push(message.id)
+    const lastKnown = messages.findLastIndex(message => this.seen.has(message.id))
+    for (const [index, message] of messages.entries()) {
+      if (this.seen.has(message.id)) continue
+      if (message.from === 'assistant' && !message.text.trim()) continue
+      this.seen.set(message.id, message.from)
+      if (index <= lastKnown) continue // Older history delivered with a refreshed snapshot.
+      if (message.from === 'guest' && (this.busy || this.pending.length)) this.stop()
+      if (message.from === 'assistant' && this.automatic) this.pending.push(message.id)
     }
     this.advance()
   }
@@ -58,7 +62,7 @@ export class CasePlayback {
   }
 
   replay(id: string) {
-    if (!this.seen.has(id)) return
+    if (this.seen.get(id) !== 'assistant') return
     this.stop()
     this.pending.push(id)
     this.advance()

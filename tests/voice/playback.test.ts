@@ -54,6 +54,30 @@ describe('guest voice playback', () => {
     expect(audio.src).toBe(base + 'two/speech')
   })
 
+  it('interrupts on a new guest turn and reads only replies after it, even in a mixed or replayed snapshot', () => {
+    const { player, audio } = setup()
+    const active = [message('speaking'), message('queued')]
+    player.setAutomatic(true)
+    player.update(active)
+    expect(audio.src).toBe(base + 'speaking/speech')
+
+    const latest = [...active, message('stale-in-batch'), message('interrupt', 'guest'), message('answer'), message('next')]
+    player.update(latest)
+    expect(audio.pause).toHaveBeenCalledTimes(1)
+    expect(audio.src).toBe(base + 'answer/speech')
+    player.update(active)
+    player.update([message('older-guest', 'guest'), ...latest])
+    expect(audio.pause).toHaveBeenCalledTimes(1)
+    audio.dispatchEvent(new Event('ended'))
+    expect(audio.src).toBe(base + 'next/speech')
+    player.update([...latest, message('guest-alone', 'guest')])
+    expect(audio.src).toBe('')
+    expect(audio.pause).toHaveBeenCalledTimes(2)
+    expect(audio.play).toHaveBeenCalledTimes(4) // activation, speaking, answer, next
+    player.replay('guest-alone')
+    expect(audio.src).toBe('')
+  })
+
   it('requests WAV directly on incompatible browsers and retries it once on decoding errors', () => {
     for (const supportsOgg of [true, false]) {
       const { player, audio, status } = setup(supportsOgg)
