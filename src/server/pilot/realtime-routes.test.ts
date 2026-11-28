@@ -20,7 +20,7 @@ async function fixture(over: Partial<PilotRealtimeOptions> = {}, refreshOwnershi
   const reservationRedact=vi.fn((text:string)=>text.replaceAll('SecretGuest','[GUEST_NAME]') as RedactedText)
   const redactor: Redactor = {forReservation:()=>reservationRedact,generic:reservationRedact}
   let emit!: (event:RealtimeProviderEvent)=>void
-  const connection={close:vi.fn(),frame:vi.fn(),selectedFrame:vi.fn(),text:vi.fn()}
+  const connection={close:vi.fn(),frame:vi.fn(),selectedFrame:vi.fn(),resumeAfterSilence:vi.fn(),text:vi.fn()}
   const open=vi.fn<PilotRealtimeOptions['open']>(async cfg=>{emit=cfg.onEvent;return connection})
   const screenFrame=vi.fn(async()=>true), options={open,screenFrame,...over}
   const app=createRealtimeRoutes({store,origin,redactor,realtime:options,getUnit:()=>undefined,refreshOwnership})
@@ -182,6 +182,33 @@ test.each(['end','withdraw','takeover','speech'] as const)('a delayed still cann
     await f.store.engine.submit([{actor:{kind:'staff',staffId},payload:{type:'case.taken_over',caseId:f.id,staffId}}])
   }
   release(true)
-  expect((await pending).status).toBe(reason==='end' ? 410 : reason==='withdraw' ? 408 : 409)
+  const response = await pending
+  expect(response.status).toBe(reason==='end' ? 410 : reason==='withdraw' ? 408 : 409)
   expect(f.connection.selectedFrame).not.toHaveBeenCalled()
+  if (reason==='speech') {
+    expect(await response.json()).toEqual({error:'speech_changed'})
+    screenFrame.mockResolvedValueOnce(true)
+    expect(await (await f.still(key)).json()).toEqual({shared:true})
+    expect(f.connection.selectedFrame).toHaveBeenCalledOnce()
+  }
+})
+
+test('a screener outage lets the guest retry the same picture without another capture',async()=>{
+  const screenFrame=vi.fn<NonNullable<PilotRealtimeOptions['screenFrame']>>()
+    .mockRejectedValueOnce(new Error('helper busy')).mockResolvedValueOnce(true)
+  const f=await fixture({screenFrame}), key=randomUUID()
+  await f.start()
+  expect((await f.still(key)).status).toBe(503)
+  expect(f.connection.selectedFrame).not.toHaveBeenCalled()
+  expect(await (await f.still(key)).json()).toEqual({shared:true})
+  expect(f.connection.selectedFrame).toHaveBeenCalledOnce()
+})
+
+test('an interruption that transcribes as silence returns control to the selected visual turn',async()=>{
+  const f=await fixture({transcribe:async()=>''})
+  await f.start()
+  await f.send({kind:'interrupt'})
+  const wave=Buffer.alloc(48);wave.write('RIFF');wave.write('WAVE',8)
+  expect((await f.send({kind:'audio',data:wave.toString('base64')})).status).toBe(204)
+  expect(f.connection.resumeAfterSilence).toHaveBeenCalledOnce()
 })

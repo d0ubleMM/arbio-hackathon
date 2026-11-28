@@ -61,7 +61,7 @@ export async function base64Blob(blob: Blob) {
 
 export async function liveFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement, selected = false): Promise<Blob | undefined> {
   if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
-  const scale = Math.min(1, (selected ? 1024 : 768) / Math.max(video.videoWidth, video.videoHeight))
+  const scale = Math.min(1, (selected ? 960 : 768) / Math.max(video.videoWidth, video.videoHeight))
   canvas.width = Math.max(1, Math.round(video.videoWidth * scale))
   canvas.height = Math.max(1, Math.round(video.videoHeight * scale))
   const ctx = canvas.getContext('2d', { alpha: false })
@@ -69,6 +69,6 @@ export async function liveFrame(video: HTMLVideoElement, canvas: HTMLCanvasEleme
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
   for (const quality of [selected ? .85 : .75, .48]) {
     const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality))
-    if (blob && (!selected || (blob.type === 'image/jpeg' && blob.size > 0)) && blob.size <= (selected ? 1024 * 1024 : 128 * 1024)) return blob
+    if (blob && (!selected || (blob.type === 'image/jpeg' && blob.size > 0)) && blob.size <= (selected ? 240_000 : 128 * 1024)) return blob
   }
 }

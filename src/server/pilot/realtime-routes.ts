@@ -198,12 +198,19 @@ export function createRealtimeRoutes(deps: {
         })
     })
   }
-  async function screen(s: Session, raw: Buffer, signal: AbortSignal, maxPixels: number, maxBytes: number) {
-    const clean = await sanitizePilotMedia(raw, 'image/jpeg', signal, maxPixels)
+  async function screen(s: Session, raw: Buffer, signal: AbortSignal, selected = false) {
+    const clean = await sanitizePilotMedia(raw, 'image/jpeg', signal, 1_000_000)
     if (signal.aborted) throw new Rejected(408)
-    if (clean.length > maxBytes) throw new Rejected(413)
-    const allowed = await realtime?.screenFrame?.(clean, signal).catch(() => false)
+    // The local Vision helper accepts up to 400,000 bytes and one million pixels.
+    if (clean.length > (selected ? 400_000 : maxFrame * 3)) throw new Rejected(413)
+    let allowed: boolean | undefined
+    try { allowed = await realtime?.screenFrame?.(clean, signal, selected) }
+    catch { /* A failed local screen never grants provider access. */ }
     await deps.refreshOwnership(s.caseId)
+    active(s)
+    if (signal.aborted) throw new Rejected(408)
+    // A private preview can retry a service failure with the same selection.
+    if (selected && allowed === undefined) throw new Rejected(503)
     return allowed ? clean : undefined
   }
   app.use(base+'/*', async (ctx,next) => {
@@ -296,10 +303,10 @@ export function createRealtimeRoutes(deps: {
       const prior = s.selections.get(key.data)
       if (prior) return prior.digest === digest ? ctx.json({shared:prior.shared}) : ctx.body(null,409)
       if (s.selections.size >= 32) return ctx.body(null,429)
-      const clean = await screen(s, bytes, signal, 1024 * 1024, 512 * 1024)
+      const clean = await screen(s, bytes, signal, true)
       active(s)
       if (signal.aborted) return ctx.body(null,408)
-      if (s.inputRevision !== revision || s.voiceBusy) return ctx.body(null,409)
+      if (s.inputRevision !== revision || s.voiceBusy) return ctx.json({error:'speech_changed'},409)
       if (clean) s.connection.selectedFrame(clean)
       s.selections.set(key.data, {digest, shared:!!clean})
       return ctx.json({shared:!!clean})
@@ -329,7 +336,7 @@ export function createRealtimeRoutes(deps: {
       s.lastFrame=now()
       try {
         const signal=AbortSignal.any([s.controller.signal,ctx.req.raw.signal,AbortSignal.timeout(4000)])
-        const clean = await screen(s, raw, signal, 1_000_000, maxFrame*3)
+        const clean = await screen(s, raw, signal)
         active(s)
         if (signal.aborted) return ctx.body(null,408)
         if (clean) {
@@ -345,7 +352,7 @@ export function createRealtimeRoutes(deps: {
       } finally { s.frameBusy=false }
     } else {
       if (s.voiceBusy) return ctx.body(null,429)
-      s.inputRevision++
+      const voiceRevision = ++s.inputRevision
       s.voiceBusy=true
       try {
         let value: string
@@ -359,7 +366,10 @@ export function createRealtimeRoutes(deps: {
         await deps.refreshOwnership(s.caseId)
         active(s)
         const text=deps.redactor.forReservation(s.reservation)(value.trim().slice(0,2000))
-        if (!text.trim()) return ctx.body(null,204)
+        if (!text.trim()) {
+          if (s.inputRevision === voiceRevision) s.connection.resumeAfterSilence?.()
+          return ctx.body(null,204)
+        }
         const escalation=classifyGuestTurn(text)
         if (escalation) await handoff(s,escalation==='human_requested'?'guest_requested':'guest_distress',text)
         else {

@@ -85,8 +85,15 @@ export function AssistantCallCamera({ url, callId, t, onClose, onShared }: {
       } else throw new Error('Missing frame receipt')
     } catch (err) {
       if (!controller.signal.aborted) {
-        if (err instanceof HttpError && [401,403,404,409,410].includes(err.status)) onClose()
-        else if (err instanceof HttpError && [413,415].includes(err.status)) {
+        if (err instanceof HttpError && err.code === 'speech_changed') {
+          setError(t('Ich höre dir zu. Dein Bild wurde noch nicht geteilt. Du kannst es nach deinem Satz senden.',
+            'I’m listening. Your picture hasn’t been shared yet. You can send it after you finish speaking.'))
+        } else if (err instanceof HttpError && [401,403,404,410].includes(err.status)) onClose()
+        else if (err instanceof HttpError && err.status === 503) {
+          setError(t('Die Bildprüfung ist gerade nicht verfügbar. Versuche es mit demselben Bild erneut.',
+            'Image checking is currently unavailable. Try sending this picture again.'))
+        }
+        else if (err instanceof HttpError && [409,413,415].includes(err.status)) {
           setRetake(true)
           setError(t('Nimm bitte ein neues Bild auf.', 'Please take a new picture.'))
         } else setError(t('Das Senden konnte nicht bestätigt werden. Du kannst dasselbe Bild erneut senden.',
@@ -103,7 +110,7 @@ export function AssistantCallCamera({ url, callId, t, onClose, onShared }: {
   return <section className="rt-still" aria-label={t('Einzelbild zeigen','Share a single picture')}>
     {shot ? preview && <img src={preview} alt={t('Ausgewähltes Einzelbild', 'Selected still')}/> :
       <video ref={video} autoPlay muted playsInline onLoadedData={()=>setReady(true)} aria-label={t('Private Kameravorschau','Private camera preview')}/>}
-    <p>{t('Nur das Bild, das du sendest, wird mit der KI geteilt.', 'Only the picture you send will be shared with the AI.')}</p>
+    <p>{t('Nur das Bild, das du sendest, wird für die KI geprüft.', 'Only the picture you send is checked for sharing with the AI.')}</p>
     {error && <p role="alert">{error}</p>}
     <div className="rt-controls">
       {shot ? <>
