@@ -14,6 +14,8 @@ import { createPilotApp, pilotOrigin } from '../src/server/pilot/app'
 import { localPilotLoginKey } from '../src/server/pilot/login-proxy-key'
 import { createPilotVerifyProvider } from '../src/server/pilot/verify-provider'
 import { mainSqliteOwnership } from '../src/server/pilot/main-ownership'
+import { openRealtimeProvider } from '../src/server/pilot/realtime-provider'
+import { createRealtimeTranscriber } from '../src/server/pilot/realtime-transcribe'
 import { openPilotStore } from '../src/server/pilot/store'
 import { createHttpPilotTicketConnector } from '../src/server/pilot/ticket-bridge'
 
@@ -39,6 +41,8 @@ function localPasscode() {
 }
 const passcode = env.PILOT_STAFF_PASSCODE?.trim() || localPasscode()
 const apiKey = env.GEMINI_API_KEY?.trim()
+const realtimeKey = env.PILOT_REALTIME_GEMINI_API_KEY?.trim() || apiKey
+const whisperModel = env.LOCAL_WHISPER_MODEL?.trim()
 const speechKey = env.GRADIUM_API_KEY?.trim()
 const externalVars = [env.PILOT_TICKET_URL, env.PILOT_TICKET_TOKEN, env.PILOT_TICKET_WEBHOOK_TOKEN]
 if (externalVars.some(Boolean) && !externalVars.every(Boolean))
@@ -108,6 +112,10 @@ const localPractice = env.PILOT_LOCAL_PRACTICE === '1' && !shareOrigin &&
   ['localhost','127.0.0.1','::1'].includes(host) && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname)
 const pilot = createPilotApp({
   localPractice,
+  realtime: realtimeKey && env.PILOT_REALTIME_ENABLED !== '0' ? {
+    open: options => openRealtimeProvider({ ...options, apiKey: realtimeKey, model: env.GEMINI_MODEL_REALTIME?.trim() || undefined }),
+    transcribe: whisperModel ? createRealtimeTranscriber(whisperModel) : undefined,
+  } : undefined,
   origin: origin.origin,
   shareBaseUrl: shareOrigin?.origin,
   mainOwnsReservation: (shareOrigin && shareOrigin.origin !== origin.origin) || env.PILOT_MAIN_EVENT_DB
