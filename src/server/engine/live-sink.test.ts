@@ -1,3 +1,4 @@
+import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type { CaseId, LiveInspectionResult, LiveInspectionService, LiveSessionBrief, MediaId, ReservationId } from '@core/contracts'
@@ -6,14 +7,6 @@ import { createEngineWithIo } from './engine'
 import type { EngineHandle } from './engine'
 import { createLiveSink } from './live-sink'
 import { fakeCore, fakeIo, someReservation, testDeps } from './test-support'
-
-/** A 1x1 baseline JPEG, enough for the upload validator. */
-const JPEG = Uint8Array.from(
-  Buffer.from(
-    '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=',
-    'base64',
-  ),
-)
 
 function liveSetup() {
   const absorbed: { caseId: CaseId; stills: MediaId[]; sessionId: string }[] = []

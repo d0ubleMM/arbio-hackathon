@@ -1,3 +1,4 @@
+import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
@@ -8,7 +9,6 @@ import { createFfmpegTools } from './media-tools'
 import { createHarness, Log, opened, S01, type Harness } from './test-support'
 
 const CASE = asId<CaseId>('case_media')
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, ...new Array(64).fill(7)])
 
 function ofType<T extends EventPayload['type']>(events: NewEvent[], type: T): Extract<EventPayload, { type: T }>[] {
   return events.map(event => event.payload).filter((payload): payload is Extract<EventPayload, { type: T }> => payload.type === type)

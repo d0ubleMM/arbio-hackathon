@@ -29,11 +29,6 @@ const VERDICTS: readonly MediaVerdict[] = ['significant', 'minor', 'normal', 'un
 const SEVERITIES: readonly MediaFinding['severity'][] = ['hygiene', 'defect', 'minor', 'normal']
 const MAX_REFERENCE = 6
 const MAX_FINDINGS = 12
-/**
- * Without ffmpeg a voice note goes to the transcriber as it was sent, but only a small one: the length limit
- * cannot be applied to it, so the size stands in for it (a 45 second note of a phone is well below this).
- */
-export const RAW_AUDIO_FALLBACK_BYTES = 3 * 1024 * 1024
 /** How many authenticity results of uploads are remembered (see rememberAuthenticity). */
 const MAX_REMEMBERED_LABELS = 200
 /** Marks a result the engine produced itself because the media could not be shown to a model. */
@@ -59,14 +54,8 @@ export async function transcribeRecording(
 ): Promise<string | undefined> {
   const maxSeconds = input.maxSeconds
   const prepared = await ctx.tools.extractAudio({ bytes: input.bytes, mime: input.mime, ...(maxSeconds === undefined ? {} : { maxSeconds }) })
-  let audio: { bytes: Uint8Array; mime: string } | undefined
-  if (prepared.ok) audio = { bytes: prepared.bytes, mime: prepared.mime }
-  // A voice note is already audio: on a machine without ffmpeg a short one goes to the transcriber as it is.
-  // Never when ffmpeg is there and refused the file (a sender can force that at will: the original would
-  // reach the provider uncut and with its tags), and never a video.
-  else if (input.kind === 'audio' && prepared.reason === 'unavailable' && input.bytes.byteLength <= RAW_AUDIO_FALLBACK_BYTES) audio = { bytes: input.bytes, mime: input.mime }
-  if (audio === undefined) {
-    ctx.deps.logger.info('engine io: narration skipped', { ...fields, reason: prepared.ok ? 'none' : prepared.reason })
+  if (!prepared.ok) {
+    ctx.deps.logger.info('engine io: narration skipped', { ...fields, reason: prepared.reason })
     return undefined
   }
   const languageHint = input.languageHint
@@ -74,7 +63,7 @@ export async function transcribeRecording(
     ctx,
     'transcription',
     fields,
-    () => ctx.deps.models.speechToText.transcribe({ audio: audio.bytes, mime: audio.mime, ...(languageHint === undefined ? {} : { languageHint }) }),
+    () => ctx.deps.models.speechToText.transcribe({ audio: prepared.bytes, mime: prepared.mime, ...(languageHint === undefined ? {} : { languageHint }) }),
     undefined,
   )
   return cleanText(transcript?.text, 4_000)

@@ -1,3 +1,4 @@
+import { CLEAN_TINY_JPEG as jpeg } from '@adapters/gemini/media-samples'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type {
@@ -120,7 +121,6 @@ describe('review: authenticity verdicts', () => {
     }
     const log = new Log(harness)
     log.add(opened(CASE, S01.reservationId, S01.unitId, S01.buildingId))
-    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, ...new Array(64).fill(7)])
     const io = createEngineIoWith(harness.deps, { mediaTools: harness.tools })
     const upload = await io.storeGuestMedia({ caseId: CASE, bytes: jpeg, declaredMime: 'image/jpeg', kind: 'photo', capturedLive: false }, log.world)
     if (!upload.ok) throw new Error('upload refused')

@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto'
 import type { Context } from 'hono'
 import { MAX_TRANSCODE_INPUT_BYTES } from '../../adapters/gemini/transcode'
 import type { MediaId, MediaStore } from '@core/contracts'
 import type { AppEnv } from './types'
 import { fail, rateLimited } from './respond'
-import { prepareStoredPhoto } from '../engine/io/photo-metadata'
+import { isVerifiedPhotoDigest, prepareStoredPhoto } from '../engine/io/photo-metadata'
 
 /**
  * Serves stored media bytes. Always as an attachment with the stored (validated) type, nosniff and a sandbox
@@ -39,6 +40,11 @@ function mediaHeaders(mime: string, cache: 'no-store' | 'short'): Record<string,
   }
 }
 
+async function verifiedPhoto(media: MediaStore, id: MediaId, digest: string) {
+  const bytes = await media.read(id)
+  return bytes && createHash('sha256').update(bytes).digest('hex') === digest ? bytes : undefined
+}
+
 let convertingLegacyPhotos = 0
 
 export async function serveMedia(
@@ -49,15 +55,14 @@ export async function serveMedia(
 ): Promise<Response> {
   const meta = await media.getMeta(mediaId)
   if (!meta) return fail(c, 'not_found')
-  // Old HEIF receipts describe the original container. Serve an isolated JPEG representation
-  // under the existing authorization without rewriting its original event or digest.
+  // Historical receipts bind the original bytes. Only the sanitized representation is served.
   let derivative: Awaited<ReturnType<typeof prepareStoredPhoto>>
-  if (meta.kind === 'photo' && (meta.mime === 'image/heic' || meta.mime === 'image/heif')) {
+  if (meta.kind === 'photo' && !isVerifiedPhotoDigest(meta.mime, meta.sha256)) {
     if (meta.bytes > MAX_TRANSCODE_INPUT_BYTES) return fail(c, 'unavailable')
     if (convertingLegacyPhotos >= 2) return rateLimited(c, 5)
     convertingLegacyPhotos++
     try {
-      const original = media.readRange ? await media.readRange(mediaId, 0, meta.bytes, meta.sha256) : await media.read(mediaId)
+      const original = media.readRange ? await media.readRange(mediaId, 0, meta.bytes, meta.sha256) : await verifiedPhoto(media, mediaId, meta.sha256)
       if (!original) return fail(c, 'not_found')
       derivative = await prepareStoredPhoto(original, meta.mime)
       if (!derivative) return fail(c, 'unavailable')
@@ -71,8 +76,11 @@ export async function serveMedia(
   const end = bodyWanted ? (range ? range.end + 1 : size) : 0
   let bytes
   if (derivative) bytes = derivative.bytes.subarray(start, end)
-  else if (media.readRange) bytes = await media.readRange(mediaId, start, end)
-  else bytes = (await media.read(mediaId))?.subarray(start, end)
+  else if (media.readRange) bytes = await media.readRange(mediaId, start, end, bodyWanted && meta.kind === 'photo' ? meta.sha256 : undefined)
+  else {
+    const original = meta.kind === 'photo' ? await verifiedPhoto(media, mediaId, meta.sha256) : await media.read(mediaId)
+    bytes = original?.subarray(start, end)
+  }
   if (!bytes) return fail(c, 'not_found')
   if (range === 'invalid') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } })
   if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${size}`

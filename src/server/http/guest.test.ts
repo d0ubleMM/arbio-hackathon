@@ -1,3 +1,4 @@
+import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type { CaseId, EventPayload, MediaId, NewEvent, PlanId, ReservationId } from '@core/contracts'
@@ -5,7 +6,6 @@ import type { ErrorResponse, GuestCaseView, GuestHomeView, GuestMediaResponse, V
 import { MAX_GUEST_MEDIA_PER_CASE, MAX_STREAMS_PER_RESERVATION, MAX_UPLOADS_IN_FLIGHT } from './guest'
 import { asCase, body as bodyOf, createHarness, json, LOCAL_ENV, type Harness } from './test-support'
 
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01])
 
 async function openCase(h: Harness, reservationId = 'r_now'): Promise<CaseId> {
   return h.engine.openCase({ reservationId: asId<ReservationId>(reservationId), channel: 'web' })

@@ -1,3 +1,4 @@
+import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type {
@@ -18,7 +19,6 @@ import { createHarness, emptyBrief, Log, opened, S01, S06, ticketCreated, type H
 const CASE = asId<CaseId>('case_perform')
 const TICKET = asId<TicketId>('ticket_boiler')
 const ALLOW: PolicyVerdict = { outcome: 'allow', ruleIds: [], reasons: [] }
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, ...new Array(64).fill(3)])
 
 function ofType<T extends EventPayload['type']>(events: NewEvent[], type: T): Extract<EventPayload, { type: T }>[] {
   return events.map(event => event.payload).filter((payload): payload is Extract<EventPayload, { type: T }> => payload.type === type)
