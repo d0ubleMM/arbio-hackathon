@@ -15,7 +15,8 @@ export const UNKNOWN_OPTION = '__unknown__'
 
 const MAX_FACT_SPECS = 40
 const MAX_TEXT_FACT_CHARS = 400
-const MAX_DESCRIPTION_CHARS = 300
+/** The longest fact description of the seed playbooks has about 400 characters; a cut one loses the definition of its last options. */
+const MAX_DESCRIPTION_CHARS = 500
 const MAX_OPTION_CHARS = 80
 
 export interface PlannedFact {

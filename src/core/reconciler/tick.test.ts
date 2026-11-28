@@ -106,7 +106,7 @@ describe('tick: a visit window that passed without a report', () => {
 })
 
 describe('tick: building emergencies (HOW_WE_WORK #11)', () => {
-  it('S04: every guest of the front building hears from us every 30 minutes, with what is known and the next update time', () => {
+  it('S04: the guest in the front building hears from us every 30 minutes, with what is known and the next update time; Daniel, who has not arrived, does not (flow-gaps.test.ts, G4)', () => {
     const deps = testDeps()
     const log = new Log(deps)
     const sarah = openCase(log, deps, { caseId: 'case_sarah', reservationId: ARBIO.sarahBalcony21, playbookId: 'heating' })
@@ -121,7 +121,8 @@ describe('tick: building emergencies (HOW_WE_WORK #11)', () => {
     log.advance(1)
     const first = tickOnce(log, deps)
     const messages = ofType(first, 'agent.message_sent')
-    expect(messages.map((m) => m.caseId).sort()).toEqual([daniel, sarah])
+    expect(messages.map((m) => m.caseId)).toEqual([sarah])
+    expect(log.world.cases[daniel]?.ticketIds).toEqual(log.world.cases[sarah]?.ticketIds)
     const toSarah = messages.find((m) => m.caseId === sarah)
     expect(toSarah?.kind).toBe('status')
     expect(toSarah?.relatesTo?.ticketId).toBeDefined()
@@ -131,7 +132,7 @@ describe('tick: building emergencies (HOW_WE_WORK #11)', () => {
     log.advance(29)
     expect(reconcilerApi.tick(log.world, deps)).toEqual([])
     log.advance(1)
-    expect(ofType(tickOnce(log, deps), 'agent.message_sent')).toHaveLength(2)
+    expect(ofType(tickOnce(log, deps), 'agent.message_sent').map((m) => m.caseId)).toEqual([sarah])
   })
 
   it('S04: with no fix expected today there are two building tickets, but each guest still gets one update per half hour', () => {

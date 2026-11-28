@@ -24,8 +24,66 @@ describe('staff live copilot', () => {
     expect(view().suggestion).toContain('update you next')
     await d.engine.submit([{ actor: guest, payload: { type: 'guest.message_received', caseId: d.caseId,
       messageId: d.ids.next('message'), text: 'Can I get a refund?', via: 'voice', mediaIds: [] } }])
-    expect(view().suggestion).toContain('refund request reviewed')
+    expect(view().suggestion).toContain('refund request')
     expect(view().situation.join(' ')).toContain('Dripping')
+  })
+
+  it('uses relevant pre-handoff context and clears it for a new question outside the recorded issues', async () => {
+    const d = fixture()
+    const say = (text: string) => d.engine.submit([{actor:{kind:'guest',reservationId:d.reservationId}, payload:{
+      type:'guest.message_received',caseId:d.caseId,messageId:d.ids.next('message'),text,via:'chat',mediaIds:[]}}])
+    const view = () => buildLiveCopilot(d.engine.world().cases[d.caseId], d.engine.eventsOfCase(d.caseId), d.directory, d.redactor.generic, 'staff')
+    await say('I am locked out.')
+    await d.engine.submit([{actor:{kind:'staff',staffId:d.staffId},payload:{type:'case.taken_over',caseId:d.caseId,staffId:d.staffId}}])
+    await say('My phone battery is at 4% and check-in was an hour ago.')
+    expect(view().suggestion).toMatch(/remaining phone battery/)
+    await say('Can you store my violin somewhere secure?')
+    expect(view().suggestion).toMatch(/most urgent issue/)
+    expect(view().situation).toEqual([])
+    expect(view().sources).toEqual([])
+  })
+
+  it('keeps the previous call and archived conversation out of a fresh takeover', async () => {
+    const d = fixture()
+    const c = d.engine.world().cases[d.caseId]
+    const directory = {...d.directory, conversationHistory: () => [{at:c.openedAt, from:'guest' as const,
+      channel:'chat',attachments:[],text:'I am locked out.'}]}
+    const view = () => buildLiveCopilot(d.engine.world().cases[d.caseId], d.engine.eventsOfCase(d.caseId), directory, d.redactor.generic, 'staff')
+    const say = (text: string) => ({actor:{kind:'guest' as const,reservationId:d.reservationId}, payload:{
+      type:'guest.message_received' as const,caseId:d.caseId,messageId:d.ids.next('message'),text,via:'chat' as const,mediaIds:[]}})
+    const actor = {kind:'staff' as const,staffId:d.staffId}
+    await d.engine.submit([say('I am locked out.'),{actor,payload:{type:'case.taken_over',caseId:d.caseId,staffId:d.staffId}}])
+    expect(view().suggestion).toMatch(/door/)
+    await d.engine.submit([{actor,payload:{type:'case.returned_to_agent',caseId:d.caseId,staffId:d.staffId}}])
+    await d.engine.submit([say('I want to speak to a person.'),{actor,payload:{type:'case.taken_over',caseId:d.caseId,staffId:d.staffId}}])
+    expect(view().sources).toEqual([])
+    expect(view().suggestion).toMatch(/most urgent issue/)
+  })
+
+  it('combines a concrete service concern with de-escalation and its confirmed appointment', () => {
+    const d = fixture()
+    const c = d.engine.world().cases[d.caseId], ticketId = asId<TicketId>('heating-visit')
+    c.ticketIds = [ticketId]
+    c.transcript.push({id:d.ids.next('message'),from:'guest',at:c.openedAt,text:'I am furious. The radiators are cold.',mediaIds:[]})
+    const window = {from:isoTime(new Date('2026-11-29T10:00:00Z')),to:isoTime(new Date('2026-11-29T12:00:00Z'))}
+    const ledger: EventEnvelope[] = [{id:d.ids.next('event'),at:c.openedAt,seq:1,actor:{kind:'system',component:'test'},
+      payload:{type:'ticket.scheduled',ticketId,source:'contractor',window}}]
+    const view = buildLiveCopilot(c,ledger,d.directory,d.redactor.generic,'staff')
+    expect(view.suggestion).toMatch(/frustrating.*heating/i)
+    expect(view.sources).toContainEqual({label:'Ticket history · confirmed visit',value:expect.stringContaining('10:00 UTC')})
+  })
+
+  it('waits after an operator sends the suggested reply and resumes for the next guest turn', () => {
+    const d = fixture()
+    const c = d.engine.world().cases[d.caseId]
+    const view = () => buildLiveCopilot(c,[],d.directory,d.redactor.generic,'staff')
+    c.transcript.push({id:d.ids.next('message'),from:'guest',at:c.openedAt,text:'I am locked out.',mediaIds:[]})
+    const sent = view().suggestion!
+    c.transcript.push({id:d.ids.next('message'),from:'staff',at:c.openedAt,text:sent,mediaIds:[]})
+    expect(view()).toMatchObject({heard:{speaker:'staff',text:sent},tip:'Wait for the guest’s reply.'})
+    expect(view().suggestion).toBeUndefined()
+    c.transcript.push({id:d.ids.next('message'),from:'guest',at:c.openedAt,text:'My phone has 3% battery.',mediaIds:[]})
+    expect(view().suggestion).toMatch(/remaining phone battery/)
   })
 
   it('marks empty records and unconfirmed arrival times explicitly in German', () => {

@@ -19,15 +19,23 @@ import type {
   NewEvent,
   WorldState,
 } from '@core/contracts'
-import { attempt, newEvent, PERCEPTION_ACTOR, type IoContext } from './context'
+import { attempt, errorKind, newEvent, PERCEPTION_ACTOR, type IoContext } from './context'
 import { flag, type AuthenticityLabel } from './flags'
 import { guestFactSpecs, playbookOf } from './lookup'
+import { withoutPhotoMetadata } from './photo-metadata'
 import { checkBox, checkFacts, cleanLines, cleanText, oneOf, onlyNews } from './validate'
 
 const VERDICTS: readonly MediaVerdict[] = ['significant', 'minor', 'normal', 'unclear', 'suspicious']
 const SEVERITIES: readonly MediaFinding['severity'][] = ['hygiene', 'defect', 'minor', 'normal']
 const MAX_REFERENCE = 6
 const MAX_FINDINGS = 12
+/**
+ * Without ffmpeg a voice note goes to the transcriber as it was sent, but only a small one: the length limit
+ * cannot be applied to it, so the size stands in for it (a 45 second note of a phone is well below this).
+ */
+export const RAW_AUDIO_FALLBACK_BYTES = 3 * 1024 * 1024
+/** How many authenticity results of uploads are remembered (see rememberAuthenticity). */
+const MAX_REMEMBERED_LABELS = 200
 /** Marks a result the engine produced itself because the media could not be shown to a model. */
 const PREPARATION_REF: ModelRef = { provider: 'engine', model: 'media-preparation' }
 /** Marks a result the engine produced itself because the model gave no usable analysis. */
@@ -53,8 +61,10 @@ export async function transcribeRecording(
   const prepared = await ctx.tools.extractAudio({ bytes: input.bytes, mime: input.mime, ...(maxSeconds === undefined ? {} : { maxSeconds }) })
   let audio: { bytes: Uint8Array; mime: string } | undefined
   if (prepared.ok) audio = { bytes: prepared.bytes, mime: prepared.mime }
-  // A voice note is already audio: without ffmpeg it goes to the transcriber as it is. A video does not.
-  else if (input.kind === 'audio') audio = { bytes: input.bytes, mime: input.mime }
+  // A voice note is already audio: on a machine without ffmpeg a short one goes to the transcriber as it is.
+  // Never when ffmpeg is there and refused the file (a sender can force that at will: the original would
+  // reach the provider uncut and with its tags), and never a video.
+  else if (input.kind === 'audio' && prepared.reason === 'unavailable' && input.bytes.byteLength <= RAW_AUDIO_FALLBACK_BYTES) audio = { bytes: input.bytes, mime: input.mime }
   if (audio === undefined) {
     ctx.deps.logger.info('engine io: narration skipped', { ...fields, reason: prepared.ok ? 'none' : prepared.reason })
     return undefined
@@ -138,11 +148,28 @@ function analyzedEvent(
 }
 
 /** Runs on the media as the guest sent it: the sanitised copy of a video has no provenance data left. */
-async function authenticityLabel(ctx: IoContext, input: MediaInput): Promise<AuthenticityLabel> {
+async function authenticityLabel(ctx: IoContext, input: { bytes: Uint8Array; mime: string; mediaId?: MediaId }): Promise<AuthenticityLabel> {
   const service = ctx.deps.extensions.authenticity
   if (service === undefined || !ctx.deps.config.features.mediaAuthenticity) return 'not_checked'
   const result = await attempt(ctx, 'authenticity check', { mediaId: input.mediaId }, () => service.check({ bytes: input.bytes, mime: input.mime }), undefined)
   return oneOf(result?.verdict, ['no_signal', 'ai_watermark_found', 'ai_declared', 'provenance_present', 'unavailable'] as const) ?? 'unavailable'
+}
+
+/**
+ * A photo is stored without its metadata, and content credentials are metadata. Where the authenticity check
+ * is switched on it therefore reads the upload before it is cleaned; the result is kept here (in memory, by
+ * media id) for the moment an analysis asks for it.
+ */
+const uploadLabels = new WeakMap<IoContext, Map<MediaId, AuthenticityLabel>>()
+
+function rememberAuthenticity(ctx: IoContext, mediaId: MediaId, label: AuthenticityLabel): void {
+  const labels = uploadLabels.get(ctx) ?? new Map<MediaId, AuthenticityLabel>()
+  uploadLabels.set(ctx, labels)
+  labels.set(mediaId, label)
+  if (labels.size > MAX_REMEMBERED_LABELS) {
+    const oldest = labels.keys().next().value
+    if (oldest !== undefined) labels.delete(oldest)
+  }
 }
 
 function purposeOf(ctx: IoContext, caseState: CaseState): MediaPurpose {
@@ -168,7 +195,7 @@ async function analyze(ctx: IoContext, caseState: CaseState, event: EventEnvelop
   const submitted = await submittedMedia(ctx, event.payload, bytes)
   if (submitted === undefined) return [notAnalysed(ctx, caseState, event, 'unprepared')]
   const reference = await referenceMedia(ctx, caseState)
-  const specs = guestFactSpecs(playbook, [])
+  const specs = guestFactSpecs(playbook, []).filter(spec => playbook?.id !== 'wifi' || spec.source === 'media')
   const redactedNarration = narration === undefined ? undefined : deps.security.redactor.forReservation(caseState.reservationId)(narration)
   const analysis: MediaAnalysis | undefined = await attempt(
     ctx,
@@ -213,10 +240,12 @@ async function analysisEvents(
     ),
   )
   if (suspicious) {
-    events.push(flag('media_suspicious', `model_manipulation;authenticity:${await authenticityLabel(ctx, input.original)}`, caseState.id, event))
+    const label = uploadLabels.get(ctx)?.get(input.original.mediaId) ?? (await authenticityLabel(ctx, input.original))
+    events.push(flag('media_suspicious', `model_manipulation;authenticity:${label}`, caseState.id, event))
     return events
   }
-  events.push(...mediaFacts(ctx, caseState, event, analysis.facts, input.specs))
+  if (caseState.playbookId !== 'wifi' || verdict !== 'unclear')
+    events.push(...mediaFacts(ctx, caseState, event, analysis.facts, input.specs))
   return events
 }
 
@@ -264,6 +293,10 @@ export async function perceiveGuestMedia(ctx: IoContext, event: EventEnvelope<Gu
 // Upload
 // ---------------------------------------------------------------------------------------------------
 
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a === b || (a.byteLength === b.byteLength && a.every((value, index) => value === b[index]))
+}
+
 export type StoreGuestMediaResult = { ok: true; mediaId: MediaId; events: NewEvent[] } | { ok: false; reason: string }
 
 export async function storeGuestMedia(
@@ -288,13 +321,19 @@ export async function storeGuestMedia(
   }
   if (!verdict.ok) return { ok: false, reason: verdict.reason }
   const mime = verdict.mime
+  // A photo is stored without position, device, capture time and thumbnail: whoever reads the stored file
+  // later (the craftsman through the job card's picture link, the back office) gets the picture only.
+  const cleaned = input.kind === 'photo' ? withoutPhotoMetadata(input.bytes, mime) : input.bytes
+  const bytes = sameBytes(cleaned, input.bytes) ? input.bytes : cleaned
+  const checksCredentials = bytes !== input.bytes && deps.config.features.mediaAuthenticity && deps.extensions.authenticity !== undefined
+  const label = checksCredentials ? await authenticityLabel(ctx, { bytes: input.bytes, mime }) : undefined
   const stored = await attempt(
     ctx,
     'media store',
     { caseId: input.caseId },
     () =>
       deps.media.put({
-        bytes: input.bytes,
+        bytes,
         mime,
         kind: input.kind,
         origin: 'guest',
@@ -305,6 +344,7 @@ export async function storeGuestMedia(
     undefined,
   )
   if (stored === undefined) return { ok: false, reason: 'storage_failed' }
+  if (label !== undefined) rememberAuthenticity(ctx, stored.id, label)
   const payload: GuestMediaReceived = {
     type: 'guest.media_received',
     caseId: input.caseId,
@@ -318,4 +358,30 @@ export async function storeGuestMedia(
     ...(duration === undefined ? {} : { durationSeconds: duration }),
   }
   return { ok: true, mediaId: stored.id, events: [newEvent({ kind: 'guest', reservationId: caseState.reservationId }, payload)] }
+}
+
+/**
+ * The ffmpeg work of an upload, done before the upload enters the engine's serial queue: the sound track and
+ * the picture-only copy that perceiveGuestMedia will ask for. Only for uploads that will be accepted (size and
+ * real type are checked first). Never throws; a result nobody collects is dropped by the tools.
+ */
+export async function prepareGuestMedia(
+  ctx: IoContext,
+  prepare: (operation: 'extractAudio' | 'stripVideo', input: { bytes: Uint8Array; mime: string; maxSeconds?: number }) => Promise<void>,
+  input: { bytes: Uint8Array; declaredMime: string; kind: MediaKind; durationSeconds?: number },
+): Promise<void> {
+  const { deps } = ctx
+  try {
+    if (input.kind === 'photo' || !(input.bytes instanceof Uint8Array) || input.bytes.length > deps.policyRules.media.maxUploadBytes) return
+    const duration = input.durationSeconds
+    if (duration !== undefined && (!Number.isFinite(duration) || duration < 0 || duration > deps.policyRules.media.maxVideoSeconds)) return
+    const verdict = deps.security.uploadValidator.validate({ bytes: input.bytes, declaredMime: input.declaredMime, kind: input.kind })
+    if (!verdict.ok) return
+    const maxSeconds = deps.policyRules.media.maxVideoSeconds
+    // The same calls, with the same arguments, as perceiveGuestMedia makes for this upload.
+    await prepare('extractAudio', { bytes: input.bytes, mime: verdict.mime, maxSeconds })
+    if (input.kind === 'video') await prepare('stripVideo', { bytes: input.bytes, mime: verdict.mime })
+  } catch (error) {
+    deps.logger.warn('engine io: media preparation failed', { error: errorKind(error) })
+  }
 }

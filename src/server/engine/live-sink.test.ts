@@ -142,9 +142,10 @@ describe('live sessions through the sink', () => {
     expect(engine.eventsOfCase(caseId).filter((event) => event.payload.type === 'live.session_completed').length).toBe(1)
   })
 
-  it('redacts what the guest wrote before the brief reaches the live engine and its model provider', async () => {
+  it('redacts the initial brief and subsequent guest speech for the same reservation', async () => {
     const reservationId = asId<ReservationId>('rsv-3eeb36b503f1')
     const briefs: LiveSessionBrief[] = []
+    let redactTurn: ((text: string) => string) | undefined
     const core = fakeCore({
       liveBrief: (_world, caseId) => ({
         caseRef: 'whatever-decision-put-here',
@@ -166,7 +167,8 @@ describe('live sessions through the sink', () => {
     })
     const base = testDeps({ core, liveFeature: true })
     const live: LiveInspectionService = {
-      create: async (brief) => {
+      create: async (brief, options) => {
+        redactTurn = options?.redact
         briefs.push(brief)
         return { sessionId: 'live-1', sessionToken: 'token-1', expiresAt: '2026-11-28T10:00:00.000Z' }
       },
@@ -177,6 +179,10 @@ describe('live sessions through the sink', () => {
     await engine.start()
     const caseId = await engine.openCase({ reservationId, channel: 'web' })
     expect(await engine.startLiveSession({ caseId })).toEqual({ ok: true, sessionId: 'live-1', sessionToken: 'token-1' })
+    expect(redactTurn).toBeTypeOf('function')
+    const spoken = redactTurn!('Anna Zielińska here. The boiler says F.28.')
+    expect(spoken).not.toContain('Zielińska')
+    expect(spoken).toContain('F.28')
     const sent = JSON.stringify(briefs[0])
     expect(sent).not.toContain('Zieli')
     expect(sent).not.toContain('2345678')

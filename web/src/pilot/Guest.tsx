@@ -32,7 +32,7 @@ function LinkFeedback({ error, t, retry }: { error: unknown; t: Text; retry: () 
   return <Feedback error={error} t={t} retry={retry} />
 }
 
-function GuestMedia({ api, t, refresh }: { api: string; t: Text; refresh: () => void }) {
+function GuestMedia({ api, t, refresh, routerPhoto }: { routerPhoto?: boolean; api: string; t: Text; refresh: () => void }) {
   const fileInput = useRef<HTMLInputElement>(null),
     [file, setFile] = useState<File>(),
     [sent, setSent] = useState(false),
@@ -42,7 +42,7 @@ function GuestMedia({ api, t, refresh }: { api: string; t: Text; refresh: () => 
     if (file.size > (file.type.startsWith('video/') ? 16 : 8) * 1024 * 1024) throw new HttpError(413)
     await request(api + '/pilot/media', {
       method: 'POST',
-      headers: { 'content-type': file.type || 'application/octet-stream' },
+      headers: { 'content-type': file.type || 'application/octet-stream', ...(routerPhoto && file.type.startsWith('image/') ? {'x-arbio-read-router':'1'} : {}) },
       body: file,
     })
     setFile(undefined)
@@ -78,7 +78,7 @@ function GuestMedia({ api, t, refresh }: { api: string; t: Text; refresh: () => 
           )}
         </p>
         <button disabled={!file || action.busy} className="pl-button">
-          {t('Aufnahme senden', 'Send file')}
+          {routerPhoto && file?.type.startsWith('image/') ? t('Routerfoto senden und auswerten', 'Send and analyze router photo') : t('Aufnahme senden', 'Send file')}
         </button>
       </form>
       <Feedback t={t} error={action.error} />
@@ -212,8 +212,9 @@ function ScopedGuestView({
               {canConfirm && (
                 <section className="pl-panel callout">
                   <h2>{t('Ist das Problem gelöst?', 'Is the issue resolved?')}</h2>
-                  {outcome === undefined ? (
+                  {outcome !== true ? (
                     <div className="pl-actions">
+                      {outcome === false && <p role="status">{t('Das Team hat deine Rückmeldung erhalten.', 'The team received your update.')}</p>}
                       <button
                         className="pl-button solid"
                         disabled={resolveAction.busy}
@@ -231,9 +232,7 @@ function ScopedGuestView({
                     </div>
                   ) : (
                     <p role="status">
-                      {outcome
-                        ? t('Danke für die Bestätigung.', 'Thanks for confirming.')
-                        : t('Das Team hat deine Rückmeldung erhalten.', 'The team received your update.')}
+                      {t('Danke für die Bestätigung.', 'Thanks for confirming.')}
                     </p>
                   )}
                   <Feedback error={resolveAction.error} t={t} />
@@ -285,9 +284,9 @@ function ScopedGuestView({
                 </section>
               )}
               {data.handledBy !== 'team' && data.status !== 'resolved' && (
-                <GuidedInspection api={api} t={t} refresh={() => void record.refresh()} />
+                <GuidedInspection routerPhoto={data.routerPhoto} api={api} t={t} refresh={() => void record.refresh()} />
               )}
-              <GuestMedia api={api} t={t} refresh={() => void record.refresh()} />
+              <GuestMedia routerPhoto={data.routerPhoto} api={api} t={t} refresh={() => void record.refresh()} />
             </aside>
           </div>
         </>

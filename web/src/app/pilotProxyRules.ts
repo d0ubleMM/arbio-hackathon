@@ -23,7 +23,7 @@ export const PILOT_REQUEST_HEADERS = [
   'accept',
   'accept-language',
   'content-type',
-  'x-requested-with',
+  'x-requested-with', 'x-arbio-read-router',
   'sec-fetch-site',
   'sec-fetch-mode',
   'sec-fetch-dest',

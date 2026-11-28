@@ -1,5 +1,5 @@
 import type { Contractor, ContractorChoice, ContractorId, CoreDeps, TicketState, TimeWindow, WorldState } from '@core/contracts'
-import { buildingOf } from './keys'
+import { buildingOf, isFieldWork } from './keys'
 import { DAY_HOURS, firstWorkingWindow, HOUR_MS, toMs } from './time'
 
 /**
@@ -38,8 +38,12 @@ function compareContractors(a: Contractor, b: Contractor): number {
 export function contractorPool(ticket: TicketState, deps: Pick<CoreDeps, 'directory'>): Contractor[] {
   const buildingId = buildingOf(ticket.scope)
   const withSkill = deps.directory.listContractors({ team: ticket.team, buildingId, ...(ticket.skill === undefined ? {} : { skill: ticket.skill }) })
+  if (withSkill.length > 0) return withSkill
   // Cleaning partners do every in-flat task of the cleaning team (key checks, restocking), whatever the skill is called.
-  if (withSkill.length === 0 && ticket.team === 'cleaning') return deps.directory.listContractors({ team: 'cleaning', buildingId })
+  if (ticket.team === 'cleaning') return deps.directory.listContractors({ team: 'cleaning', buildingId })
+  // Property Management's own people on site (Field Ops, the colleague on call) take its field work, whatever the
+  // skill is called: a lock battery, a heater to bring, an emergency at the door. Desk work stays in the office.
+  if (ticket.team === 'local_ops' && isFieldWork(ticket)) return deps.directory.listContractors({ team: 'local_ops', buildingId }).filter((c) => c.kind === 'staff')
   return withSkill
 }
 

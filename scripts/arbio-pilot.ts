@@ -1,3 +1,8 @@
+import { openWifiMonitoring, wifiStateDir } from '../src/server/wifi/monitoring'
+import { publicWifiReports } from '../src/server/wifi/public-reports'
+import { configuredWifiProbe } from '../src/server/wifi/probe'
+import { createTavilyLookup } from '../src/adapters/tavily'
+import { createLogger } from '../src/server/security'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -95,7 +100,13 @@ const bundles = await build({
 })
 const store = openPilotStore(join(data, 'cases.sqlite'))
 const verifyProvider = createPilotVerifyProvider({ env, origin: origin.origin, shareOrigin: shareOrigin?.origin, bind: host, external: Boolean(external) })
+const wifi = openWifiMonitoring(wifiStateDir(),configuredWifiProbe(env.WIFI_PROBES))
+const paidLookup = env.TAVILY_API_KEY && env.FEATURE_EXTERNAL_LOOKUP === '1'
+  ? createTavilyLookup({apiKey:env.TAVILY_API_KEY},{logger:createLogger({level:'warn'})}) : undefined
+const localPractice = env.PILOT_LOCAL_PRACTICE === '1' && !shareOrigin &&
+  ['localhost','127.0.0.1','::1'].includes(host) && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname)
 const pilot = createPilotApp({
+  localPractice,
   origin: origin.origin,
   shareBaseUrl: shareOrigin?.origin,
   mainOwnsReservation: (shareOrigin && shareOrigin.origin !== origin.origin) || env.PILOT_MAIN_EVENT_DB
@@ -105,6 +116,9 @@ const pilot = createPilotApp({
   loginProxyKey: env.PILOT_LOGIN_PROXY_KEY?.trim() || localPilotLoginKey(data),
   store,
   passcode,
+  wifi: {
+    probe:wifi.probe, lookup:env.WIFI_PUBLIC_LOOKUP === '0' ? undefined : publicWifiReports(paidLookup),
+  },
   mediaDir: join(data, 'media'),
   mediaRetentionDays: env.PILOT_MEDIA_RETENTION_DAYS?.trim() ? Number(env.PILOT_MEDIA_RETENTION_DAYS) : undefined,
   packDir: env.ARBIO_PACK_DIR,
@@ -127,6 +141,7 @@ const pilot = createPilotApp({
     : undefined,
   ice: turns?.length ? { urls: turns, secret: env.PILOT_TURN_SECRET! } : undefined,
 })
+pilot.app.route('/',wifi.app)
 const styles: string[] = []
 for (const bundle of Array.isArray(bundles) ? bundles : [bundles]) {
   if (!('output' in bundle)) throw new Error('Unexpected watch output')
@@ -137,7 +152,7 @@ for (const bundle of Array.isArray(bundles) ? bundles : [bundles]) {
       ? 'text/javascript'
       : path.endsWith('.css')
         ? 'text/css'
-        : 'application/octet-stream'
+        : path.endsWith('.mp3') ? 'audio/mpeg' : 'application/octet-stream'
     if (mime === 'text/css') styles.push(path)
     pilot.app.get(
       path,
@@ -151,8 +166,8 @@ for (const bundle of Array.isArray(bundles) ? bundles : [bundles]) {
 const html =
   '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arbio · Gästeservice</title>' +
   styles.map((h) => '<link rel="stylesheet" href="' + h + '">').join('') +
-  '</head><body><div id="app"></div><script type="module" src="/assets/pilot.js"></script></body></html>'
-for (const path of ['/', '/staff/:id', '/g/:token/:id', '/t/:token', '/workload']) pilot.app.get(path, (c) => c.html(html))
+  '</head><body><div id="app" data-local-practice="' + (localPractice ? 'true' : 'false') + '"></div><script type="module" src="/assets/pilot.js"></script></body></html>'
+for (const path of ['/', '/staff/:id', '/g/:token/:id', '/t/:token', '/workload', '/practice']) pilot.app.get(path, (c) => c.html(html))
 let busy: Promise<void> | undefined
 function sync() {
   if (!busy)
@@ -162,6 +177,7 @@ function sync() {
       catch { await pilot.bridge.sync(); return }
       await pilot.workload.scanIncidents().catch(() => console.error('Incident check will retry'))
       await pilot.workload.refresh().catch(() => console.error('Guest estimate update will retry'))
+      await pilot.refreshWifi().catch(() => console.error('Wi-Fi check will retry'))
       await pilot.bridge.sync().catch(() => console.error('Ticket connector unavailable; will retry'))
       await pilot.workload.refresh().catch(() => console.error('Guest estimate update will retry'))
     })()
@@ -179,6 +195,7 @@ void prune()
 server.on('error', () => {
   clearInterval(tick)
   clearInterval(cleanup)
+  wifi.close()
   store.close()
   console.error('Pilot could not start on the configured address')
   process.exitCode = 1
@@ -198,6 +215,7 @@ function shutdown() {
   clearInterval(cleanup)
   server.close(async () => {
     await busy
+    wifi.close()
     store.close()
   })
 }

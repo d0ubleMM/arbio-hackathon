@@ -1,9 +1,10 @@
+import { reportsWifiFault } from '../../core/wifi'
 import { createHash } from 'node:crypto'
 import type { Engine } from '../../core/contracts/api'
 import type { Team } from '../../core/contracts/common'
 import type { Actor, EventEnvelope, NewEvent, QuestionAsked, TicketCreated } from '../../core/contracts/events'
 import { asId, isoTime, type CaseId, type Clock, type IdGenerator, type MessageId, type QuestionId, type StaffId } from '../../core/contracts/ids'
-import type { Directory } from '../../core/contracts/reference'
+import { lookupRecords, type DeskDirectory, type RecordGroup } from './desk-records'
 import type { RedactedText, Redactor } from '../../core/contracts/security'
 import type { CaseState } from '../../core/contracts/state'
 import { buildLiveCopilot } from './copilot'
@@ -14,7 +15,7 @@ import { projectCallFollowUpFromEngine, type CallConversationEvent, type CallWor
 type Dependencies = {
   ticketActor?: Actor
   engine: Pick<Engine, 'world' | 'submit' | 'eventsOfCase'>
-  directory: Pick<Directory, 'nextCheckIn' | 'getReservation' | 'getUnit'>
+  directory: DeskDirectory
   ids: IdGenerator
   clock: Clock
   redactor: Redactor
@@ -182,10 +183,16 @@ export function createVoiceHandover(deps: Dependencies) {
     } : undefined
     return { phase, callId, ownerId: owner, mayJoin: phase === 'waiting' || (phase === 'staff' && !!owner && (owner === staffId || !!callId && unavailable(id, callId, owner))),
       ownsCall: phase === 'staff' && !!owner && owner === staffId, context: context(c, redact), tasks: report.tasks, questions, proposal,
-      copilot: buildLiveCopilot(c, ledger, deps.directory, redact, phase, { world, eventsOfCase: id => engine.eventsOfCase(id) }) }
+      copilot: phase === 'staff' && !!owner && owner === staffId
+        ? buildLiveCopilot(c, ledger, deps.directory, redact, phase, { world, eventsOfCase: id => engine.eventsOfCase(id) }, isoTime(clock.now())) : { situation: [], sources: [], listening: false } }
   }
 
   return { view,
+    lookup(id: CaseId, staffId: StaffId, expected: string, group: RecordGroup) {
+      const {c, owner, phase, callId, redact} = current(id)
+      if (phase !== 'staff' || !owner || owner !== staffId || callId !== expected) throw new CallConflict()
+      return {records: lookupRecords(c, deps.directory, group, redact, isoTime(clock.now()))}
+    },
     join: (id: CaseId, staffId: StaffId, expected: string) => serial(id, async () => {
       const s = current(id)
       if (!s.callId) {
@@ -222,8 +229,10 @@ export function createVoiceHandover(deps: Dependencies) {
     }),
     turn: (id: CaseId, staffId: StaffId | undefined, input: { key: string; text: string; callId?: string; questionId?: QuestionId }) => serial(id, async () => {
       const { c, ledger, phase, callId, owner, redact } = current(id)
-      if (c.status === 'resolved') throw new CallConflict()
       const text = redact(input.text.trim())
+      const wifiRecurrence = !staffId && !input.callId && !input.questionId && c.owner.kind === 'agent' &&
+        c.playbookId === 'wifi' && reportsWifiFault(text)
+      if (c.status === 'resolved' && !wifiRecurrence) throw new CallConflict()
       if (!text.trim()) throw new CallConflict()
       const messageId = asId<MessageId>('call-' + digest([id, staffId ?? 'guest', input.key].join('/')))
       if (ledger.some(e => 'messageId' in e.payload && e.payload.messageId === messageId)) return

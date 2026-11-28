@@ -113,7 +113,7 @@ describe('reconcile after a failed delivery', () => {
   it('S01: a job card that could not be delivered is not sent to the same number again', () => {
     const { deps, log } = s01Dispatched()
     const ticket = repairTicket(log)
-    const effect = Object.values(log.world.effects).find((e) => e.request.content.kind === 'job_card')
+    const effect = Object.values(log.world.effects).find((e) => e.request.content.kind === 'job_card' && e.request.content.ticketId === ticket.id)
     if (effect === undefined) throw new Error('no job card')
     log.add({ type: 'outbound.failed', effectId: effect.id, reason: 'invalid_number', retryable: false })
     log.add({ type: 'ticket.dispatch_failed', ticketId: ticket.id, contractorId: KOWALCZYK, reason: 'invalid_number' })

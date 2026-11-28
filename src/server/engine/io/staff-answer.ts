@@ -1,7 +1,7 @@
 import type { FactValue, LanguageTag, QuestionId, QuestionState, StaffAnswerDraft, WorldState } from '@core/contracts'
 import { attempt, type IoContext } from './context'
 import { operatingLanguageOf } from './lookup'
-import { redactOutside } from './redact'
+import { redactOutside, staysOfCases } from './redact'
 import { checkMoney, cleanText, oneOf } from './validate'
 
 /**
@@ -78,8 +78,9 @@ export async function interpretStaffAnswer(
   const language = languageOf(ctx, question, world)
   const answerText = typed ?? (input.audio === undefined ? undefined : await spokenText(ctx, input.questionId, input.audio, language))
   if (answerText === undefined) return fallbackDraft('', question)
-  const firstCase = question.caseIds.map(id => world.cases[id]).find(state => state !== undefined)
-  const redact = (text: string) => redactOutside(text, { directory: deps.directory, redactor: deps.security.redactor }, firstCase?.reservationId)
+  // A question can bundle cases of several stays: the answer may name any of their guests.
+  const stays = staysOfCases(world, question.caseIds)
+  const redact = (text: string) => redactOutside(text, { directory: deps.directory, redactor: deps.security.redactor }, stays)
   const draft = await attempt(
     ctx,
     'staff answer restatement',

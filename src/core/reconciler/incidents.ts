@@ -1,3 +1,4 @@
+import { WIFI_CHECK } from '../wifi'
 import type { BuildingId, CaseState, CoreDeps, NewEvent, Playbook, Scope, TicketState, WorldState } from '@core/contracts'
 import { buildBrief, type BriefRule } from './brief'
 import { playbookOf, withLookups } from './desired'
@@ -28,7 +29,7 @@ function mergesFor(world: WorldState, playbook: Playbook, open: readonly TicketS
   const incident = playbook.incident
   if (incident === undefined || incident.mergeScope !== 'building') return []
   const events: NewEvent[] = []
-  const flatTickets = open.filter((t) => t.category === playbook.category && t.scope.level !== 'building')
+  const flatTickets = open.filter((t) => t.category === playbook.category && t.scope.level !== 'building' && t.derivedFrom.workRuleId !== WIFI_CHECK)
   for (const [key, tickets] of groupBy(flatTickets, (t) => `${t.scope.buildingId}|${t.derivedFrom.workRuleId}`)) {
     const [buildingId, workRuleId] = key.split('|') as [BuildingId, string]
     const survivor = open.find(

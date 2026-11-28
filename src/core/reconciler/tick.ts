@@ -1,4 +1,4 @@
-import type { CaseState, CoreDeps, NewEvent, TicketState, WorldState } from '@core/contracts'
+import type { CaseState, CoreDeps, NewEvent, TicketState, TranscriptEntry, WorldState } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import { timeZoneOf } from './contractors'
 import { placeLabel, reminderEvents } from './dispatch-events'
@@ -6,7 +6,7 @@ import { byAge, isOpenTicket, RECONCILER } from './keys'
 import { noContractorQuestion, questionsOfTicket } from './questions'
 import { operatingLanguage } from './brief'
 import { BACK_OFFICE_LANGUAGE, say, shortTitle, undash } from './texts'
-import { formatClock, formatLocal, formatWindow, localTimeOnSameDay, MINUTE_MS, toMs } from './time'
+import { formatClock, formatLocal, formatWindow, HOUR_MS, localMinutes, localTimeOnSameDay, MINUTE_MS, nextLocalClock, sameLocalDay, toMs } from './time'
 
 /**
  * Time-based work, idempotent: everything it sends is visible in the world afterwards (effects, questions,
@@ -15,11 +15,20 @@ import { formatClock, formatLocal, formatWindow, localTimeOnSameDay, MINUTE_MS, 
  * - Not accepted after escalateAfterMinutes, or once the priority's response target has passed (and the
  *   reminder went out): one question to Property Management.
  * - A visit window that ended more than 30 minutes ago without a report: one status reminder.
- * - Open building emergencies (HOW_WE_WORK #11): every 30 minutes a status message to each guest.
+ * - Open building emergencies (HOW_WE_WORK #11): a status message to each guest who is in the flat, when the
+ *   ticket changed or when the time the last message promised has come (see guestUpdates).
  */
 
 const STATUS_REMINDER_AFTER_MS = 30 * MINUTE_MS
+/** HOW_WE_WORK #11: at least every 30 minutes while the emergency lasts. */
 const GUEST_UPDATE_EVERY_MS = 30 * MINUTE_MS
+/** No regular update between these local times; the guest is assumed to sleep. */
+const QUIET_FROM = '22:00'
+const QUIET_UNTIL = '07:00'
+/** A guest who wrote within this time is awake: regular updates go on, also at night. */
+const AWAKE_MS = HOUR_MS
+/** A promised time that passed less than this ago is still kept at night (the tick ran late). */
+const LATE_PROMISE_MS = HOUR_MS
 
 export function tick(world: WorldState, deps: CoreDeps): NewEvent[] {
   const now = deps.clock.now().getTime()
@@ -83,16 +92,109 @@ function isBuildingEmergency(ticket: TicketState): boolean {
   return ticket.scope.level === 'building' && (ticket.priority === 'emergency' || ticket.priority === 'high')
 }
 
+/** Work reported done waits for the guest's own answer ("does it work again?"): no status updates about it. */
+function needsGuestUpdates(ticket: TicketState): boolean {
+  return isBuildingEmergency(ticket) && ticket.status !== 'done_unconfirmed'
+}
+
 function wantsAgentUpdates(c: CaseState | undefined): c is CaseState {
   return c !== undefined && c.status !== 'resolved' && c.status !== 'handed_over' && c.owner.kind === 'agent'
 }
 
 /**
- * One status message per guest every 30 minutes while a building emergency of theirs is open, also when
- * several building tickets concern them (the call to the building management and the lead's decision).
+ * Since when the guest of the case is in the flat: in house, or the check-in time has passed and the stay has
+ * not ended. undefined for a guest who has not arrived (the proactive layer tells them once, when it matters
+ * for the arrival), who has left, or whose booking is not known.
+ */
+function inFlatSince(c: CaseState, now: number, deps: CoreDeps): number | undefined {
+  const reservation = deps.directory.getReservation(c.reservationId)
+  if (reservation === undefined || reservation.status === 'cancelled' || reservation.status === 'checked_out') return undefined
+  if (toMs(reservation.checkOut) <= now) return undefined
+  const checkIn = toMs(reservation.checkIn)
+  if (reservation.status === 'in_house') return Math.min(checkIn, now)
+  return checkIn <= now ? checkIn : undefined
+}
+
+function minutesOf(clock: string): number {
+  const [hours, minutes] = clock.split(':').map(Number)
+  return (hours ?? 0) * 60 + (minutes ?? 0)
+}
+
+function isQuiet(ms: number, timeZone: string): boolean {
+  const minutes = localMinutes(ms, timeZone)
+  return minutes >= minutesOf(QUIET_FROM) || minutes < minutesOf(QUIET_UNTIL)
+}
+
+/** When the guest last wrote, as of `at`. */
+function guestWroteBefore(c: CaseState, at: number): number | undefined {
+  let last: number | undefined
+  for (const entry of c.transcript) {
+    if (entry.from !== 'guest' || entry.historical === true) continue
+    const ms = toMs(entry.at)
+    if (ms <= at && (last === undefined || ms > last)) last = ms
+  }
+  return last
+}
+
+/**
+ * The time a status message sent at `sentAt` names for the next one, and the time the next regular update is
+ * due: 30 minutes later; if that falls into the night and the guest will not have written within the hour
+ * before it, the next morning at 07:00 instead. A pure function of the send time and of what the guest had
+ * written by then, so that the tick can work out later what an earlier message promised.
+ */
+function promiseAfter(sentAt: number, guestWroteAt: number | undefined, timeZone: string): number {
+  const regular = sentAt + GUEST_UPDATE_EVERY_MS
+  if (!isQuiet(regular, timeZone)) return regular
+  if (guestWroteAt !== undefined && regular - guestWroteAt < AWAKE_MS) return regular
+  return nextLocalClock(sentAt, QUIET_UNTIL, timeZone)
+}
+
+/** The promised time has come; at night only for a guest who is awake, or while the promise is fresh. */
+function promiseDue(c: CaseState, promised: number, now: number, timeZone: string): boolean {
+  if (now < promised) return false
+  if (!isQuiet(now, timeZone)) return true
+  const wrote = guestWroteBefore(c, now)
+  return (wrote !== undefined && now - wrote < AWAKE_MS) || now - promised < LATE_PROMISE_MS
+}
+
+function statusMessagesAbout(c: CaseState, ticketIds: ReadonlySet<string>): TranscriptEntry[] {
+  return c.transcript.filter((m) => m.from === 'agent' && m.kind === 'status' && m.relatesTo?.ticketId !== undefined && ticketIds.has(m.relatesTo.ticketId))
+}
+
+function latest(entries: readonly TranscriptEntry[]): TranscriptEntry | undefined {
+  return entries[entries.length - 1]
+}
+
+/**
+ * Something the guest has not been told about the ticket: a visit window that the last status message about
+ * the ticket does not name (ours or the decision module's: both write the window's clock times), someone who
+ * took the job since the last status message, or a visit that ended without the work being finished.
+ */
+function hasNews(c: CaseState, ticket: TicketState, since: number, timeZone: string): boolean {
+  if (ticket.window !== undefined) {
+    const said = latest(statusMessagesAbout(c, new Set([ticket.id])))?.text
+    const clocks = [formatClock(ticket.window.from, timeZone), formatClock(ticket.window.to, timeZone)]
+    return said === undefined || !clocks.every((clock) => said.includes(clock))
+  }
+  if (ticket.status === 'accepted' && ticket.acceptedAt !== undefined) return toMs(ticket.acceptedAt) > since
+  if (ticket.status === 'awaiting_follow_up') return ticket.reports.some((r) => toMs(r.at) > since)
+  return false
+}
+
+/**
+ * Status messages for open building emergencies, one per guest at a time, also when several building tickets
+ * concern them (the call to the building management and the lead's decision).
+ *
+ * - Only to a guest who is in the flat (inFlatSince).
+ * - Only when there is something to say: the ticket changed (hasNews: a visit window, someone took the job,
+ *   a visit without a finished repair), or the time the last message named for the next update has come.
+ *   Without a change, never before that time.
+ * - Not between 22:00 and 07:00 local time, unless the ticket changed or the guest wrote within the last hour:
+ *   the last message before the night names 07:00 as the next time (promiseAfter).
+ * - Every message names the time of the next one, and the next one is due at exactly that time.
  */
 function guestUpdates(world: WorldState, open: readonly TicketState[], now: number, deps: CoreDeps): NewEvent[] {
-  const emergencies = open.filter(isBuildingEmergency)
+  const emergencies = open.filter(needsGuestUpdates)
   const caseIds = [...new Set(emergencies.flatMap((t) => t.caseIds))]
   return caseIds
     .map((id) => world.cases[id])
@@ -100,22 +202,37 @@ function guestUpdates(world: WorldState, open: readonly TicketState[], now: numb
     .flatMap((c) => {
       const tickets = emergencies.filter((t) => t.caseIds.includes(c.id))
       const lead = tickets[0]
-      if (lead === undefined || now - lastUpdateAt(c, tickets) < GUEST_UPDATE_EVERY_MS) return []
-      return [statusMessage(c, lead, now, deps)]
+      const arrived = inFlatSince(c, now, deps)
+      if (lead === undefined || arrived === undefined) return []
+      const timeZone = timeZoneOf(lead, deps)
+      const last = latest(statusMessagesAbout(c, new Set(tickets.map((t) => t.id))))
+      // Before the first status message, the clock starts when the guest could first be told: the emergency
+      // began, the case joined it, or the guest arrived.
+      const since = last === undefined ? Math.max(arrived, toMs(c.openedAt), Math.min(...tickets.map((t) => toMs(t.createdAt)))) : toMs(last.at)
+      const changed = tickets.find((t) => hasNews(c, t, since, timeZone))
+      if (changed === undefined && !promiseDue(c, promiseAfter(since, guestWroteBefore(c, since), timeZone), now, timeZone)) return []
+      // The regular update is about the ticket that has the most to say: a visit window before anything else.
+      const subject = changed ?? tickets.find((t) => t.window !== undefined) ?? tickets.find((t) => t.status === 'accepted') ?? lead
+      return [statusMessage(c, subject, now, timeZone, deps)]
     })
 }
 
-function lastUpdateAt(c: CaseState, tickets: readonly TicketState[]): number {
-  const ids = new Set(tickets.map((t) => t.id))
-  const updates = c.transcript.filter((m) => m.from === 'agent' && m.kind === 'status' && m.relatesTo?.ticketId !== undefined && ids.has(m.relatesTo.ticketId))
-  const last = updates[updates.length - 1]
-  const oldest = Math.min(...tickets.map((t) => toMs(t.createdAt)))
-  return last === undefined ? oldest : toMs(last.at)
+function knownLine(c: CaseState, ticket: TicketState, timeZone: string): string {
+  if (ticket.window !== undefined) return say('guestKnownWindow', c.language, { window: formatWindow(ticket.window, timeZone, c.language) })
+  if (ticket.status === 'accepted') return say('guestKnownAccepted', c.language)
+  if (ticket.status === 'awaiting_follow_up') return say('guestKnownFollowUp', c.language)
+  return say('guestKnownNothingYet', c.language)
 }
 
-function statusMessage(c: CaseState, ticket: TicketState, now: number, deps: CoreDeps): NewEvent {
-  const timeZone = timeZoneOf(ticket, deps)
-  const known = ticket.window === undefined ? say('guestKnownNothingYet', c.language) : say('guestKnownWindow', c.language, { window: formatWindow(ticket.window, timeZone, c.language) })
+/** "We will write again by 11:00", or for the night "... by 07:00 tomorrow morning". */
+function nextLine(c: CaseState, now: number, timeZone: string): string {
+  const promised = promiseAfter(now, guestWroteBefore(c, now), timeZone)
+  const clock = formatClock(promised, timeZone)
+  if (promised - now <= GUEST_UPDATE_EVERY_MS) return say('guestNextBy', c.language, { clock })
+  return say('guestNextMorning', c.language, { clock, day: say(sameLocalDay(now, promised, timeZone) ? 'morningToday' : 'morningTomorrow', c.language) })
+}
+
+function statusMessage(c: CaseState, ticket: TicketState, now: number, timeZone: string, deps: CoreDeps): NewEvent {
   return {
     actor: RECONCILER,
     payload: {
@@ -123,7 +240,7 @@ function statusMessage(c: CaseState, ticket: TicketState, now: number, deps: Cor
       caseId: c.id,
       messageId: deps.ids.next('message'),
       kind: 'status',
-      text: say('guestStatus', c.language, { label: guestLabelFor(ticket, c, deps), known, next: formatClock(now + GUEST_UPDATE_EVERY_MS, timeZone) }),
+      text: say('guestStatus', c.language, { label: guestLabelFor(ticket, c, deps), known: knownLine(c, ticket, timeZone), next: nextLine(c, now, timeZone) }),
       relatesTo: { ticketId: ticket.id },
     },
   }

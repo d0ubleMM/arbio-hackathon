@@ -11,9 +11,11 @@ import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
 import { latestReview } from './proposal'
 import type { Logger, Redactor } from '../../core/contracts/security'
 import { toPcm24k } from '../../adapters/gradium/guest-audio'
+import { takeSpeechBudget } from '../voice/speech-budget'
 import { transcribeLocally } from '../../adapters/gradium/local-stt'
 import { CallConflict, callLifecycle, createVoiceHandover } from './coordinator'
 import { createCallRooms } from './room'
+import { recordGroups } from './desk-records'
 
 type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
   engine: Pick<HttpDeps['engine'], 'world' | 'submit' | 'eventsOfCase'>
@@ -58,7 +60,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     }
     return v
   }
-  let transcribing = 0
+  const transcribing = new Set<string>()
   const transcribe = options.transcribe ?? (async (bytes, mime, language) => {
     const modelPath = process.env.LOCAL_WHISPER_MODEL?.trim()
     if (!modelPath) throw new Error('Local transcription unavailable')
@@ -128,16 +130,25 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
           if (state.callId && (state.owner !== auth.staffId || meta.data.callId !== state.callId)) return ctx.body(null, 409)
           if (!auth.staffId || !q?.caseIds.includes(auth.caseId) || !q.bundleKey.startsWith('voice/') || q.status !== 'open') return ctx.body(null, 403)
         } else if (state.callId !== meta.data.callId || (role === 'staff' && state.owner !== auth.staffId)) return ctx.body(null, 409)
-        if (!deps.rateLimiter.take('call-asr:' + role + ':' + auth.participant).ok || transcribing >= 4) return ctx.body(null, 429)
-        const bytes = new Uint8Array(await ctx.req.arrayBuffer())
-        if (!bytes.length) return ctx.body(null, 400)
-        transcribing++
+        const participant = role + ':' + auth.participant
+        if (transcribing.size >= 4 || transcribing.has(participant)) {
+          ctx.header('Retry-After', '1')
+          return ctx.body(null, 429)
+        }
+        const budget = takeSpeechBudget(deps.rateLimiter, role, auth.participant)
+        if (!budget.ok) {
+          if (budget.retryAfterSeconds) ctx.header('Retry-After', String(budget.retryAfterSeconds))
+          return ctx.body(null, 429)
+        }
+        transcribing.add(participant)
         try {
+          const bytes = new Uint8Array(await ctx.req.arrayBuffer())
+          if (!bytes.length) return ctx.body(null, 400)
           const text = await transcribe(bytes, mime, deps.engine.world().cases[auth.caseId].language)
           if (!text.trim()) return ctx.body(null, 204)
           raw = { ...meta.data, text }
         } catch { return ctx.body(null, 503) }
-        finally { transcribing-- }
+        finally { transcribing.delete(participant) }
       } else {
         if (!deps.rateLimiter.take('call-turn:' + role + ':' + auth.participant).ok) return ctx.body(null, 429)
         raw = await json(ctx)
@@ -147,6 +158,14 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       await calls.turn(auth.caseId, auth.staffId, { ...turn.data,
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined })
       return ctx.json(responseView(auth, role))
+    })
+    if (role === 'staff') sub.post('/lookup', async ctx => {
+      const auth = ctx.get('callAuth')
+      if (!auth.staffId) return ctx.body(null, 401)
+      if (!deps.rateLimiter.take('call-lookup:' + auth.staffId).ok) return ctx.body(null, 429)
+      const query = identifier.extend({group: z.enum(recordGroups)}).safeParse(await json(ctx))
+      if (!query.success) return ctx.body(null, 400)
+      return ctx.json(calls.lookup(auth.caseId, auth.staffId, query.data.callId, query.data.group))
     })
     if (role === 'staff') sub.get('/proposal-speech', async ctx => {
       const { caseId, staffId } = ctx.get('callAuth')

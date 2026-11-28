@@ -1,7 +1,12 @@
+import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type { CaseId, EventPayload, KnowledgeId, NewEvent, QuestionId, ReservationId, RuleProposalId } from '@core/contracts'
 import type { StaffAnswerDraft, StaffCaseView, StaffInboxView } from '@core/contracts'
+import { createRateLimiter } from '@server/security'
+import { testClock } from '@server/security/test-support'
+import { LOGIN_RATE } from './app'
+import { MAX_STREAMS_PER_SESSION } from './staff'
 import { body, createHarness, json, PASSCODE, type Harness } from './test-support'
 
 const BACKOFFICE = { 'x-requested-with': 'backoffice' }
@@ -67,25 +72,64 @@ describe('staff session', () => {
     expect(await me.json()).toEqual({ staffId: 's_1', name: 'Staff One' })
   })
 
-  it('rate-limits login attempts per client address', async () => {
-    const h = createHarness({ rateCapacity: 160 })
-    const attempt = (address: string) => h.app.fetch(json('POST', '/api/staff/login', { passcode: 'wrong' }, { ...BACKOFFICE, 'x-forwarded-for': address }))
+  /** The login limiter of the composition root, on a clock the test moves. */
+  function productionLogin() {
+    const clock = testClock()
+    const h = createHarness({ rateCapacity: 300, app: { loginLimiter: createRateLimiter({ ...LOGIN_RATE, clock }) } })
+    const attempt = async (passcode: string, address: string): Promise<number> =>
+      (await h.app.fetch(json('POST', '/api/staff/login', { passcode }, { ...BACKOFFICE, 'cf-connecting-ip': address }))).status
+    return { h, clock, attempt }
+  }
+
+  it('rate-limits login attempts per client address: six at once, then one every ten seconds', async () => {
+    const { clock, attempt } = productionLogin()
     const statuses: number[] = []
-    for (let i = 0; i < 4; i += 1) statuses.push((await attempt('10.1.1.1')).status)
-    expect(statuses).toEqual([401, 401, 401, 429])
-    expect((await attempt('10.2.2.2')).status).toBe(401)
+    for (let i = 0; i < 8; i += 1) statuses.push(await attempt('wrong', '10.1.1.1'))
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 401, 429, 429])
+    // An address that has used up its attempts is refused before the passcode is looked at, right or wrong.
+    expect(await attempt(PASSCODE, '10.1.1.1')).toBe(429)
+    expect(await attempt('wrong', '10.2.2.2')).toBe(401)
+    clock.advance(10_000)
+    expect(await attempt(PASSCODE, '10.1.1.1')).toBe(200)
   })
 
-  it('also limits login attempts overall, so rotating forwarded addresses does not give unlimited guesses', async () => {
-    // Behind a local tunnel the forwarded header names the client, and a client can set it to anything.
-    const h = createHarness({ rateCapacity: 160 })
+  it('access-5: one IPv6 /64 is one client, however many addresses it uses', async () => {
+    const { attempt } = productionLogin()
     const statuses: number[] = []
-    for (let i = 0; i < 20; i += 1) {
-      const response = await h.app.fetch(json('POST', '/api/staff/login', { passcode: 'wrong' }, { ...BACKOFFICE, 'x-forwarded-for': `10.9.0.${i + 1}` }))
-      statuses.push(response.status)
+    for (let i = 0; i < 8; i += 1) statuses.push(await attempt('wrong', `2001:db8:5:5::${(i + 1).toString(16)}`))
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 401, 429, 429])
+    expect(await attempt('wrong', '2001:db8:5:6::1')).toBe(401)
+  })
+
+  it('access-5: wrong passcodes from rotating addresses never lock out the right passcode', async () => {
+    const { h, clock, attempt } = productionLogin()
+    // The audit's run: 30 wrong attempts from fresh /64s, then one more every 2 s for a minute.
+    const wrong: number[] = []
+    for (let i = 0; i < 30; i += 1) wrong.push(await attempt('wrong', `2001:db8:${(i + 1).toString(16)}::1`))
+    const right: number[] = []
+    for (let second = 0; second < 60; second += 2) {
+      clock.advance(2000)
+      wrong.push(await attempt('wrong', `2001:db8:${(100 + second).toString(16)}::1`))
+      right.push(await attempt(PASSCODE, `198.51.100.${second + 1}`))
     }
-    expect(statuses).toContain(429)
-    expect(statuses.filter((status) => status === 401).length).toBeLessThan(20)
+    expect(right).toEqual(Array.from({ length: 30 }, () => 200))
+    // The guesser is told to slow down once wrong passcodes have used up their common budget, and the log says so
+    // (once a minute at most, without an address).
+    expect(wrong.slice(0, 12)).toEqual(Array.from({ length: 12 }, () => 401))
+    expect(wrong.filter((status) => status === 429).length).toBeGreaterThan(30)
+    expect(h.logger.calls.filter((call) => call.message === 'staff.login_guessing')).toEqual([{ level: 'warn', message: 'staff.login_guessing', fields: {} }])
+  })
+
+  it('charges a login to its own limiter and not to the shared bucket', async () => {
+    const clock = testClock()
+    const h = createHarness({ rateCapacity: 3, app: { loginLimiter: createRateLimiter({ ...LOGIN_RATE, clock }) } })
+    const login = () => h.app.fetch(json('POST', '/api/staff/login', { passcode: PASSCODE }, { ...BACKOFFICE, 'cf-connecting-ip': '10.3.3.3' }))
+    // The shared bucket holds three tokens here. Each request costs the address one read (apiGuard); the login
+    // adds nothing to that, where it used to take fifty.
+    expect((await login()).status).toBe(200)
+    expect((await login()).status).toBe(200)
+    expect((await login()).status).toBe(200)
+    expect((await login()).status).toBe(429)
   })
 
   it('logs out and revokes the session', async () => {
@@ -257,5 +301,90 @@ describe('staff views', () => {
     const range = await h.app.fetch(json('GET', `/api/staff/media/${stored.id}`, undefined, { cookie: await h.staffCookie(), range: 'bytes=1-2' }))
     expect(range.status).toBe(206)
     expect(new Uint8Array(await range.arrayBuffer())).toEqual(new Uint8Array([0xd8, 0xff]))
+  })
+})
+
+describe('access-6: ids named like members of Object.prototype', () => {
+  const INHERITED = ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__', 'isPrototypeOf']
+
+  it('are unknown cases to every case route, and nothing is appended', async () => {
+    const h = createHarness()
+    await openCase(h)
+    const before = h.engine.events.length
+    for (const id of INHERITED) {
+      expect((await staff(h, 'GET', `/api/staff/cases/${id}`)).status, id).toBe(404)
+      expect((await staff(h, 'POST', `/api/staff/cases/${id}/takeover`, {})).status, id).toBe(404)
+      expect((await staff(h, 'POST', `/api/staff/cases/${id}/return`, {})).status, id).toBe(404)
+      expect((await staff(h, 'POST', `/api/staff/cases/${id}/messages`, { text: 'Hello' })).status, id).toBe(404)
+    }
+    expect(h.engine.events.length).toBe(before)
+  })
+
+  it('are unknown questions, knowledge entries and rule proposals', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    await askQuestion(h, caseId)
+    const before = h.engine.events.length
+    const answer = { via: 'text', answerText: 'Under the sink', understoodAs: 'Under the sink.', store: { as: 'none', scope: { level: 'case' } } }
+    for (const id of INHERITED) {
+      expect((await staff(h, 'POST', `/api/staff/questions/${id}/interpret`, { text: 'Under the sink' })).status, id).toBe(404)
+      expect((await staff(h, 'POST', `/api/staff/questions/${id}/answer`, answer)).status, id).toBe(404)
+      expect((await staff(h, 'POST', `/api/staff/knowledge/${id}/retire`, { reason: 'outdated' })).status, id).toBe(404)
+      expect((await staff(h, 'POST', `/api/staff/rules/${id}/decide`, { approved: true })).status, id).toBe(404)
+    }
+    expect(h.engine.events.length).toBe(before)
+    expect(h.engine.calls.filter((call) => call.method === 'interpretStaffAnswer')).toEqual([])
+  })
+
+  it('never reach a mounted app as a path parameter', async () => {
+    const reached: string[] = []
+    const voice = new Hono()
+    voice.all('/api/staff/cases/:caseId/call', (c) => {
+      reached.push(c.req.param('caseId'))
+      return c.json({ ok: true })
+    })
+    voice.all('/api/staff/cases/:caseId/call/*', (c) => c.json({ ok: true }))
+    const h = createHarness({ mount: [{ path: '/api/staff/cases/:caseId/call', app: voice }] })
+    for (const id of INHERITED) {
+      expect((await h.app.fetch(json('GET', `/api/staff/cases/${id}/call`))).status, id).toBe(404)
+      expect((await h.app.fetch(json('POST', `/api/staff/cases/${id}/call/turns`, {}))).status, id).toBe(404)
+    }
+    expect((await h.app.fetch(json('GET', '/api/staff/cases/case_1/call'))).status).toBe(200)
+    expect(reached).toEqual(['case_1'])
+  })
+})
+
+describe('access-7: inbox streams per staff session', () => {
+  it('are bounded: one more than the bound ends the oldest, and another session is not affected', async () => {
+    const h = createHarness()
+    const cookie = await h.staffCookie()
+    const other = await h.staffCookie()
+    const open = async (session: string) => {
+      const response = await h.app.fetch(json('GET', '/api/staff/stream', undefined, { cookie: session }))
+      expect(response.status).toBe(200)
+      return (response.body as ReadableStream<Uint8Array>).getReader()
+    }
+    const ended = async (reader: ReadableStreamDefaultReader<Uint8Array>): Promise<boolean> => {
+      const deadline = Date.now() + 500
+      while (Date.now() < deadline) {
+        const result = await Promise.race([reader.read(), new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100))])
+        if (result !== 'timeout' && result.done) return true
+      }
+      return false
+    }
+    const otherReader = await open(other)
+    const readers = []
+    for (let i = 0; i < MAX_STREAMS_PER_SESSION + 3; i += 1) readers.push(await open(cookie))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    // 100 streams from one session would be 100 subscriptions and 100 renders per batch; now it is the bound.
+    expect(h.engine.listenerCount()).toBe(MAX_STREAMS_PER_SESSION + 1)
+    expect(await ended(readers[0] as ReadableStreamDefaultReader<Uint8Array>)).toBe(true)
+    expect(await ended(readers[2] as ReadableStreamDefaultReader<Uint8Array>)).toBe(true)
+    expect(await ended(readers.at(-1) as ReadableStreamDefaultReader<Uint8Array>)).toBe(false)
+    expect(await ended(otherReader)).toBe(false)
+    // A stream that ends gives its place back.
+    for (const reader of [...readers, otherReader]) await reader.cancel().catch(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(h.engine.listenerCount()).toBe(0)
   })
 })

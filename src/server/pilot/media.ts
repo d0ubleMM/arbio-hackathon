@@ -1,3 +1,5 @@
+import type { ReadRouterPhoto } from './router-photo'
+import { callLifecycle } from '../voice-handover/coordinator'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -7,7 +9,7 @@ import { promisify } from 'node:util'
 import { crc32 } from 'node:zlib'
 import { Hono, type Context } from 'hono'
 import { getCookie } from 'hono/cookie'
-import { asId, type CaseId, type MediaId } from '../../core/contracts/ids'
+import { asId, isoTime, type CaseId, type MediaId } from '../../core/contracts/ids'
 import type { MediaStore, StoredMedia } from '../../core/contracts/ports'
 import type { RateLimiter, UploadValidator } from '../../core/contracts/security'
 import type { PilotStore } from './store'
@@ -173,7 +175,7 @@ export async function servePrivateMedia(ctx: Context, media: MediaStore, meta: S
   return ctx.body(Uint8Array.from(part ? content.subarray(part.start,part.end+1) : content),status)
 }
 
-export function createPilotMediaRoutes(deps: { store: PilotStore; media: MediaStore; rateLimiter: RateLimiter; validator: UploadValidator; origin: string }) {
+export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto; store: PilotStore; media: MediaStore; rateLimiter: RateLimiter; validator: UploadValidator; origin: string }) {
   const router = new Hono()
   const origin = new URL(deps.origin)
   if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname)))
@@ -231,6 +233,24 @@ export function createPilotMediaRoutes(deps: { store: PilotStore; media: MediaSt
       if (receipt.mediaId === staged) staged = undefined
       // A retry receipt may have bypassed the command builder while this request prepared its attachment.
       if (!deps.store.tokens.verifyGuestToken(ctx.req.param('token')) || deps.store.repairs.isRetired(receipt.mediaId)) throw new InvalidMedia(409)
+      if (ctx.req.header('x-arbio-read-router') === '1' && deps.readRouterPhoto && kind === 'photo' && initial.playbookId === 'wifi') {
+        const canRead = () => {
+          const current = deps.store.engine.world().cases[caseId]
+          return current?.reservationId === access.reservationId && current.playbookId === 'wifi' && current.status !== 'resolved' &&
+            current.owner.kind === 'agent' && current.status !== 'handed_over' && current.resolution.reopenCount === initial.resolution.reopenCount &&
+            callLifecycle(deps.store.engine.eventsOfCase(caseId)).phase === 'assistant' && !deps.store.repairs.isRetired(receipt.mediaId) &&
+            !!deps.store.tokens.verifyGuestToken(ctx.req.param('token'))
+        }
+        const key = 'pilot.router_photo.' + receipt.mediaId
+        if (canRead() && !deps.store.engine.world().cases[caseId].facts[key]) {
+          const text = await deps.readRouterPhoto({mediaId:receipt.mediaId,bytes:clean,mime}, initial.language)
+          await deps.store.transact(() => canRead() ? [
+            {actor:{kind:'system',component:'wifi-diagnostics'},payload:{type:'facts.asserted',caseId,source:'lookup',
+              assertions:[{key,value:true,at:isoTime(deps.store.clock.now()),provenance:'system'}]}},
+            {actor:{kind:'agent',component:'perception'},payload:{type:'agent.message_sent',caseId,messageId:deps.store.ids.next('message'),kind:'info',text}},
+          ] : [], key)
+        }
+      }
       return ctx.json({ mediaId: receipt.mediaId, kind: receipt.kind, mime: receipt.mime },201)
     } catch (error) { return ctx.body(null,error instanceof InvalidMedia || error instanceof MediaPreparationError ? error.status : 503) }
     finally { try { if (staged) await deps.media.delete(staged) } finally { active-- } }

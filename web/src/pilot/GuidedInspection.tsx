@@ -4,13 +4,13 @@ import { post, request, useAction, type Text } from './api'
 
 type Session = { sessionId: string; mode: 'tap' | 'visual' }
 type Result = 'present' | 'absent' | 'unsure'
-type Props = { api: string; t: Text; refresh: () => void }
+type Props = { routerPhoto?: boolean; api: string; t: Text; refresh: () => void }
 const choiceRow: CSSProperties = { display:'flex', alignItems:'flex-start', gap:'0.6rem', marginTop:8 }
 const choiceControl: CSSProperties = { width:'1rem', height:'1rem', flexShrink:0, margin:'0.25rem 0 0', accentColor:'var(--green)' }
 
 export function GuidedInspection(props: Props) { return <CameraCheck key={props.api} {...props} /> }
 
-function CameraCheck({ api, t, refresh }: Props) {
+function CameraCheck({ api, t, refresh, routerPhoto }: Props) {
   const [session,setSession] = useState<Session>()
   const [stream,setStream] = useState<MediaStream>()
   const [opening,setOpening] = useState(false)
@@ -100,7 +100,7 @@ function CameraCheck({ api, t, refresh }: Props) {
     release()
     let id = cancel ? undefined : shot?.mediaId
     if (!cancel && shot && !id) {
-      const receipt = await request<{mediaId: string}>(api + '/pilot/media',{method:'POST',headers:{'content-type':'image/jpeg'},body:shot.blob})
+      const receipt = await request<{mediaId: string}>(api + '/pilot/media',{method:'POST',headers:{'content-type':'image/jpeg',...(routerPhoto ? {'x-arbio-read-router':'1'} : {})},body:shot.blob})
       id = receipt.mediaId
       if (mounted.current) setShot({...shot,mediaId:id})
     }
@@ -120,7 +120,7 @@ function CameraCheck({ api, t, refresh }: Props) {
       <p>{t('Die Vorschau bleibt auf deinem Gerät. Du entscheidest, ob du dem Team ein Standbild mitsendest.','The preview stays on your device. You choose whether to share a still with the team.')}</p>
       <button className="pl-button" disabled={action.busy} onClick={() => void action.run(start)}>{t('Kameraprüfung starten','Start camera check')}</button>
     </> : <>
-      <p>{tap ? t('Schließe den Hahn ohne Kraft. Beobachte den Auslauf zehn Sekunden lang.','Gently close the tap. Watch the spout for ten seconds.')
+      <p>{routerPhoto ? t('Zeige die Leuchten vorne am Router. Wenn du ein Standbild mitsendest, wertet der Assistent die sichtbaren Anzeigen aus.', 'Show the lights on the front of the router. If you send a still, the assistant will interpret the visible lights.') : tap ? t('Schließe den Hahn ohne Kraft. Beobachte den Auslauf zehn Sekunden lang.','Gently close the tap. Watch the spout for ten seconds.')
         : t('Schau dir die betroffene Stelle an. Für ein Standbild halte die Kamera kurz ruhig.','Look at the affected area. Hold the camera steady if you want to capture a still.')}</p>
       {shot ? <img src={shot.url} alt={t('Dein ausgewähltes Standbild','Your selected still')} style={{display:'block',maxWidth:'100%',maxHeight:320,borderRadius:8}} />
         : stream && <video ref={video} autoPlay muted playsInline onLoadedData={() => setReady(true)} style={{display:'block',width:'100%',maxHeight:320,borderRadius:8}} />}

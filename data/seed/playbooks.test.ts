@@ -356,10 +356,10 @@ describe('Arbio situations against the technical playbooks', () => {
     expect(workIds('wifi', s09)).toEqual(['repair_wifi_urgent', 'share_neighbour_wifi', 'correct_wifi_knowledge'])
     // A fiber outage in the area takes the neighbouring flats' wifi down too: nothing to share.
     expect(workIds('wifi', { ...s09, 'wifi.area_outage': true })).toEqual(['follow_area_outage', 'correct_wifi_knowledge'])
-    expect(stepIds('wifi', { 'wifi.status': 'no_internet', 'wifi.router_model': 'FRITZ!Box 5590 Fiber' })).toEqual(['restart_named_router'])
+    expect(stepIds('wifi', { 'wifi.status': 'no_internet', 'wifi.router_model': 'FRITZ!Box 5590 Fiber' })).toEqual(['reconnect_device', 'restart_named_router'])
     // Henrik restarted the router and saw an old network name: he is given the flat's real network.
     expect(stepIds('wifi', { 'wifi.status': 'no_internet', 'wifi.router_restarted': true, 'wifi.info_mismatch': true })).toEqual(['join_network'])
-    expect(stepIds('wifi', { 'wifi.status': 'no_internet' })).toEqual(['restart_router'])
+    expect(stepIds('wifi', { 'wifi.status': 'no_internet' })).toEqual(['reconnect_device', 'restart_router'])
     expect(playbookApi.applicableSystemActions(playbook('wifi'), factsOf(s09)).map(rule => rule.action)).toEqual(['share_wifi_credentials'])
   })
 

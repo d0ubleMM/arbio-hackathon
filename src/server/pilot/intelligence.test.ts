@@ -48,7 +48,7 @@ describe('private pilot intelligence', () => {
     const german = setup('de', async () => outcome('wifi_lights'))
     for (const name of ['WLAN', 'W-LAN', 'W-Lan', 'W L A N', 'Wi Fi', 'VLAN', 'V-LAN']) {
       expect(await german.assess('Das ' + name + ' auf meinem Laptop funktioniert nicht.')).toMatchObject({
-        source:'gemini', kind:'wifi', action:'instruct_guest', stepId:'wifi_lights',
+        source:'local', kind:'wifi', action:'instruct_guest', stepId:'wifi_reconnect',
       })
     }
     const prompt = vi.fn<typeof globalThis.fetch>(async () => outcome('wifi_lights'))
@@ -93,7 +93,7 @@ describe('private pilot intelligence', () => {
     expect(await offline.assess('The shower is cold.')).toMatchObject({ kind: 'hot_water', action: 'ask_guest', source: 'local' })
     expect(await offline.assess('No hot water at all the taps.')).toMatchObject({ kind: 'hot_water', action: 'propose_plan', plan: { team: 'maintenance' } })
     const limited = setup('en', async () => new Response(null, { status: 429 }))
-    expect(await limited.assess('WiFi is offline')).toMatchObject({ source: 'local', stepId: 'wifi_devices' })
+    expect(await limited.assess('WiFi is offline')).toMatchObject({ source: 'local', stepId: 'wifi_reconnect' })
     const timeout = setup('en', async (_url, opts) => new Promise((_resolve, reject) => opts!.signal!.addEventListener('abort', () => reject(Error('timeout')), { once: true })))
     expect((await timeout.assess('WiFi is offline')).source).toBe('local')
   })

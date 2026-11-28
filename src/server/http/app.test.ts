@@ -14,9 +14,12 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 10))
 describe('webhooks', () => {
   const inbound = (headers: Record<string, string>, body: string) =>
     new Request('http://localhost/webhooks/vonage/inbound', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body })
+  // A webhook is only looked at when a provider with a signature secret is configured (see webhooks.test.ts for
+  // every other configuration); the harness channel stands in for the provider's signature check.
+  const withProvider = () => createHarness({ env: { VONAGE_APPLICATION_ID: 'app', VONAGE_PRIVATE_KEY_PATH: '/nonexistent.key', VONAGE_SIGNATURE_SECRET: 'test-signature-secret-0123456789abcdef' } })
 
   it('refuses a bad signature before parsing and flags it', async () => {
-    const h = createHarness()
+    const h = withProvider()
     const response = await h.app.fetch(inbound({ 'x-test-signature': 'forged' }, '{"messages":["hi"]}'))
     expect(response.status).toBe(401)
     expect(h.engine.events.map((event) => event.payload)).toEqual([
@@ -27,7 +30,7 @@ describe('webhooks', () => {
   })
 
   it('checks the signature over the raw bytes and hands parsed messages to the engine', async () => {
-    const h = createHarness()
+    const h = withProvider()
     const response = await h.app.fetch(inbound({ 'x-test-signature': GOOD_SIGNATURE }, '{"messages":["Bin um 15 Uhr da"]}'))
     expect(response.status).toBe(200)
     expect(new TextDecoder().decode(h.channel.verified[0]?.rawBody)).toBe('{"messages":["Bin um 15 Uhr da"]}')
@@ -37,14 +40,14 @@ describe('webhooks', () => {
   })
 
   it('answers 400 for a signed body that is not JSON, and accepts status updates', async () => {
-    const h = createHarness()
+    const h = withProvider()
     expect((await h.app.fetch(inbound({ 'x-test-signature': GOOD_SIGNATURE }, 'not json'))).status).toBe(400)
     const status = await h.app.fetch(new Request('http://localhost/webhooks/vonage/status', { method: 'POST', headers: { 'x-test-signature': GOOD_SIGNATURE }, body: '{}' }))
     expect(status.status).toBe(200)
   })
 
   it('flags repeated forgeries at most once per interval', async () => {
-    const h = createHarness()
+    const h = withProvider()
     for (let i = 0; i < 3; i += 1) await h.app.fetch(inbound({}, '{}'))
     expect(h.engine.events).toHaveLength(1)
   })

@@ -16,18 +16,22 @@ import type {
 import type { z } from 'zod'
 import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
-import { COST, limit, STAFF_COOKIE, staffGrant, viewDeps } from './guards'
+import { LOGIN_COST, own, STAFF_COOKIE, staffGrant, viewDeps } from './guards'
 import { serveMedia } from './media'
-import { conflict, fail } from './respond'
+import { conflict, fail, rateLimited } from './respond'
 import { on, type Handler } from './route'
 import * as schema from './schemas'
-import { viewStream } from './sse'
+import { createStreamSlots, viewStream } from './sse'
 
 /** A dictated answer is a few seconds of speech. */
 const MAX_DICTATION_BYTES = 8 * 1024 * 1024
 const DEFAULT_ANALYTICS_DAYS = 30
 const MAX_ANALYTICS_DAYS = 400
 const DAY_MS = 24 * 60 * 60 * 1000
+/** Inbox streams one staff session may hold open at once (tabs of one browser). One more ends the oldest. */
+export const MAX_STREAMS_PER_SESSION = 8
+/** At most one log line per minute says that wrong passcodes keep coming in. */
+const GUESSING_LOG_MS = 60_000
 
 type StaffHandler = (c: Context<AppEnv>, staffId: StaffId) => Response | Promise<Response>
 
@@ -66,16 +70,32 @@ function superseded(world: WorldState, key: string, scope: KnowledgeScope): Know
 function registerSession(app: Hono<AppEnv>, ctx: RouteContext): void {
   const { deps } = ctx
   const secure = deps.config.publicBaseUrl.startsWith('https://')
+  let guessingLoggedAt = Number.NEGATIVE_INFINITY
+
+  /** A wrong passcode: 401, or 429 once wrong passcodes from all addresses together have used up their budget. */
+  const wrongPasscode = (c: Context<AppEnv>): Response => {
+    const failures = ctx.loginLimiter.take('login:failures', LOGIN_COST.failure)
+    if (failures.ok) return fail(c, 'unauthorized')
+    const now = Date.now()
+    if (now - guessingLoggedAt >= GUESSING_LOG_MS) {
+      guessingLoggedAt = now
+      deps.logger.warn('staff.login_guessing')
+    }
+    return rateLimited(c, failures.retryAfterSeconds)
+  }
 
   on(app, 'staffLogin', async (c) => {
     if (c.req.header('x-requested-with') !== 'backoffice') return fail(c, 'forbidden')
-    const limited = limit(c, deps, `login:${c.get('clientAddress')}`, COST.login) ?? limit(c, deps, 'login:overall', COST.loginOverall)
-    if (limited !== undefined) return limited
+    // The address pays for every attempt, before the passcode is looked at: an address that has used up its
+    // attempts cannot guess on. The bucket for all addresses is charged by wrong passcodes only (wrongPasscode),
+    // so guesses from many addresses never lock out someone who knows the passcode.
+    const attempt = ctx.loginLimiter.take(`login:${c.get('clientAddress')}`, LOGIN_COST.attempt)
+    if (!attempt.ok) return rateLimited(c, attempt.retryAfterSeconds)
     const body = await readJson(c, schema.staffLogin)
     if (!body.ok) return body.response
     const staff = deps.staff[0]
     if (staff === undefined) return fail(c, 'unavailable')
-    if (!deps.tokens.checkStaffPasscode(body.data.passcode)) return fail(c, 'unauthorized')
+    if (!deps.tokens.checkStaffPasscode(body.data.passcode)) return wrongPasscode(c)
     const session = deps.tokens.issueStaffSession(staff.id)
     // A browser-session cookie: the token service enforces the expiry, so the cookie does not depend on which
     // clock (real or the replayer's) the server runs on.
@@ -100,6 +120,7 @@ function registerSession(app: Hono<AppEnv>, ctx: RouteContext): void {
 
 function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
   const { deps } = ctx
+  const streams = createStreamSlots(MAX_STREAMS_PER_SESSION)
 
   on(app, 'staffInbox', staffOnly(deps, (c) => c.json(deps.core.visibility.staffInbox(deps.engine.world(), viewDeps(deps)))))
 
@@ -115,13 +136,14 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
       render: (world) => deps.core.visibility.staffInbox(world, viewDeps(deps)),
       touches: () => true,
       stillAllowed: () => deps.tokens.verifyStaffSession(sessionId) !== undefined,
+      slot: { slots: streams, key: sessionId },
     })
   }))
 
   on(app, 'staffCase', staffOnly(deps, (c) => {
     const caseId = schema.parseId(schema.ids.case, c.req.param('caseId'))
     const world = deps.engine.world()
-    if (caseId === undefined || world.cases[caseId] === undefined) return fail(c, 'not_found')
+    if (caseId === undefined || own(world.cases, caseId) === undefined) return fail(c, 'not_found')
     return c.json(deps.core.visibility.staffCase(world, caseId, deps.engine.eventsOfCase(caseId), viewDeps(deps)))
   }))
 
@@ -174,7 +196,7 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
 
   on(app, 'staffQuestionInterpret', staffOnly(deps, async (c) => {
     const questionId = schema.parseId(schema.ids.question, c.req.param('questionId'))
-    if (questionId === undefined || deps.engine.world().questions[questionId] === undefined) return fail(c, 'not_found')
+    if (questionId === undefined || own(deps.engine.world().questions, questionId) === undefined) return fail(c, 'not_found')
     const contentType = mediaType(c.req.header('content-type'))
     if (!contentType.startsWith('audio/')) {
       const body = await readJson(c, schema.staffInterpret)
@@ -190,7 +212,7 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
 
   on(app, 'staffQuestionAnswer', staffOnly(deps, async (c, staffId) => {
     const questionId = schema.parseId(schema.ids.question, c.req.param('questionId'))
-    const question = questionId === undefined ? undefined : deps.engine.world().questions[questionId]
+    const question = own(deps.engine.world().questions, questionId)
     if (questionId === undefined || question === undefined) return fail(c, 'not_found')
     const body = await readJson(c, schema.staffAnswer)
     if (!body.ok) return body.response
@@ -213,7 +235,7 @@ function registerCaseActions(app: Hono<AppEnv>, ctx: RouteContext): void {
   const { deps } = ctx
   const caseOf = (c: Context<AppEnv>) => {
     const caseId = schema.parseId(schema.ids.case, c.req.param('caseId'))
-    return caseId !== undefined && deps.engine.world().cases[caseId] !== undefined ? caseId : undefined
+    return own(deps.engine.world().cases, caseId) === undefined ? undefined : caseId
   }
 
   on(app, 'staffTakeover', staffOnly(deps, async (c, staffId) => {
@@ -267,7 +289,7 @@ function registerKnowledgeAndRules(app: Hono<AppEnv>, ctx: RouteContext): void {
 
   on(app, 'staffKnowledgeRetire', staffOnly(deps, async (c, staffId) => {
     const knowledgeId = schema.parseId(schema.ids.knowledge, c.req.param('knowledgeId'))
-    const entry = knowledgeId === undefined ? undefined : deps.engine.world().knowledge[knowledgeId]
+    const entry = own(deps.engine.world().knowledge, knowledgeId)
     if (knowledgeId === undefined || entry === undefined) return fail(c, 'not_found')
     const body = await readJson(c, schema.staffKnowledgeRetire)
     if (!body.ok) return body.response
@@ -277,7 +299,7 @@ function registerKnowledgeAndRules(app: Hono<AppEnv>, ctx: RouteContext): void {
 
   on(app, 'staffRuleDecide', staffOnly(deps, async (c, staffId) => {
     const ruleProposalId = schema.parseId(schema.ids.ruleProposal, c.req.param('ruleProposalId'))
-    const proposal = ruleProposalId === undefined ? undefined : deps.engine.world().ruleProposals[ruleProposalId]
+    const proposal = own(deps.engine.world().ruleProposals, ruleProposalId)
     if (ruleProposalId === undefined || proposal === undefined) return fail(c, 'not_found')
     const body = await readJson(c, schema.staffRuleDecide)
     if (!body.ok) return body.response

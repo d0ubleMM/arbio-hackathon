@@ -1,11 +1,17 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { FactSpec, MediaInput, MediaPurpose } from '@core/contracts'
 import { ANALYZE_MEDIA_INSTRUCTIONS, MAX_FINDINGS, analyzeMediaSchema, layoutMedia } from './analyze-media'
 import { UNKNOWN_OPTION, planFacts } from './facts'
 import { GeminiError } from './errors'
 import { createGeminiPerception } from './index'
+import { SAMPLE_HEIC, SAMPLE_HEIC_LATITUDE, SAMPLE_HEIC_MAKER, contains, jpegMarkers, jpegSize, jpegWithMetadata, marksIn, pngWithMetadata, webpWithMetadata } from './media-samples'
 import { TEST_CONFIG, answer, fakeApi, fakeDeps, hang, httpError, photo, redacted, spec, textsOf, video } from './testkit'
 import type { FakeApiScript } from './testkit'
+import { createFfmpegTranscoder, ffmpegImageArgs } from './transcode'
 import type { Transcoder } from './transcode'
 
 const SPECS: FactSpec[] = [spec('tap.drips_after_closing', 'boolean', { source: 'media' }), spec('tap.kind', 'enum', { options: ['mixer', 'two_handle'], source: 'media' })]
@@ -453,5 +459,150 @@ describe('analyzeMedia: a video the API rejects', () => {
     )
     await expect(outage.result).rejects.toMatchObject({ kind: 'server' })
     expect(calls).toHaveLength(0)
+  })
+})
+
+/** The inline pictures of a request, decoded. */
+function sentImages(request: { input: { type: string; mime_type?: string; data?: string }[] } | undefined): { mime: string; bytes: Uint8Array }[] {
+  return (request?.input ?? []).flatMap((part) => (part.type === 'image' ? [{ mime: part.mime_type ?? '', bytes: new Uint8Array(Buffer.from(part.data ?? '', 'base64')) }] : []))
+}
+
+describe('analyzeMedia: photo metadata never reaches the provider (media-1, models-4)', () => {
+  const heic = (id = 'iphone-photo'): MediaInput => ({ ...photo(id, { room: 'bathroom' }), mime: 'image/heic', bytes: SAMPLE_HEIC })
+
+  it('sends PNG and WebP photos, and reference pictures, without location, device, time or owner', async () => {
+    const { api, result } = analyzeWith(
+      { interactions: [answer({ ...GOOD, findings: [] })] },
+      {
+        submitted: [{ ...photo('png'), mime: 'image/png', bytes: pngWithMetadata() }, { ...photo('webp'), mime: 'image/webp', bytes: webpWithMetadata() }],
+        reference: [{ ...photo('ref'), bytes: jpegWithMetadata() }],
+      },
+    )
+    await result
+    const images = sentImages(api.interactions[0])
+    expect(images.map((image) => image.mime)).toEqual(['image/jpeg', 'image/png', 'image/webp'])
+    for (const image of images) {
+      expect(image.bytes.byteLength).toBeGreaterThan(100)
+      expect(marksIn(image.bytes)).toEqual([])
+    }
+  })
+
+  it('converts a HEIC photo to JPEG first and does not trust the converter to have left the metadata out', async () => {
+    const calls: string[] = []
+    // A converter that copies the metadata into its output, as some builds of an encoder do.
+    const transcode: Transcoder = async (input) => {
+      calls.push(input.mime)
+      return { bytes: jpegWithMetadata(6), mime: 'image/jpeg' }
+    }
+    const findings = [{ label: 'Fleck', room: '', severity: 'minor', item: 1, timestamp: '', box_2d: [0, 0, 500, 500], also_in_reference: 'unsure' }]
+    const { api, deps, result } = analyzeWith({ interactions: [answer({ ...GOOD, findings })] }, { submitted: [heic()], reference: [], transcode })
+    const analysis = await result
+    expect(calls).toEqual(['image/heic'])
+    const images = sentImages(api.interactions[0])
+    expect(images.map((image) => image.mime)).toEqual(['image/jpeg'])
+    expect(marksIn(images[0]?.bytes ?? jpegWithMetadata())).toEqual([])
+    // The converter turned the pixels upright, so no orientation goes along that would turn them again.
+    expect(jpegMarkers(images[0]?.bytes ?? jpegWithMetadata())).not.toContain(0xe1)
+    // Findings still point at the media the guest sent.
+    expect(analysis.findings).toEqual([expect.objectContaining({ mediaId: 'iphone-photo', room: 'bathroom' })])
+    expect(deps.logger.lines.some((line) => line.message === 'gemini photo converted to jpeg')).toBe(true)
+  })
+
+  it('does not send a HEIC photo at all when there is no converter, and says why in the log', async () => {
+    const { api, deps, result } = analyzeWith({ interactions: [answer(GOOD)] }, { submitted: [heic()], reference: [], transcode: null })
+    await expect(result).resolves.toMatchObject({ verdict: 'unclear', openPoints: ['Es ist kein Foto oder Video in einem unterstützten Format angekommen.'] })
+    expect(api.interactions).toHaveLength(0)
+    expect(api.uploads).toHaveLength(0)
+    expect(deps.logger.lines).toContainEqual({ level: 'warn', message: 'gemini photo not sent: its metadata cannot be removed', fields: { task: 'analyze_media', mime: 'image/heic', why: 'no_stripper' } })
+  })
+
+  it('leaves out a HEIC photo that cannot be converted and still judges the rest', async () => {
+    const failing: Transcoder = async () => {
+      throw new GeminiError('bad_request', { code: 'transcode_failed' })
+    }
+    const notJpeg: Transcoder = async () => ({ bytes: SAMPLE_HEIC, mime: 'image/jpeg' })
+    for (const transcode of [failing, notJpeg]) {
+      const { api, deps, result } = analyzeWith({ interactions: [answer({ ...GOOD, findings: [] })] }, { submitted: [heic(), photo('other')], reference: [heic('ref-heic')], transcode })
+      await expect(result).resolves.toMatchObject({ verdict: 'significant' })
+      const images = sentImages(api.interactions[0])
+      expect(images).toHaveLength(1)
+      expect(images.every((image) => !contains(image.bytes, SAMPLE_HEIC_LATITUDE))).toBe(true)
+      expect(textsOf(api.interactions[0] ?? { model: '', system_instruction: '', input: [], response_format: { type: 'text', mime_type: 'application/json', schema: {} }, store: false })[0]).toBe('GUEST 1')
+      expect(deps.logger.lines.filter((line) => line.fields?.task === 'media_transcode' && line.fields.code === 'transcode_failed')).toHaveLength(2)
+    }
+  })
+
+  it('refuses a photo whose structure cannot be followed instead of sending it as it is', async () => {
+    const whole = jpegWithMetadata()
+    // One byte that is no marker, between the first segment and the EXIF block.
+    const stray = new Uint8Array([...whole.subarray(0, 20), 0x00, ...whole.subarray(20)])
+    const { api, deps, result } = analyzeWith({ interactions: [answer(GOOD)] }, { submitted: [{ ...photo('stray'), bytes: stray }], reference: [] })
+    await expect(result).resolves.toMatchObject({ verdict: 'unclear' })
+    expect(api.interactions).toHaveLength(0)
+    expect(deps.logger.lines).toContainEqual({ level: 'warn', message: 'gemini photo not sent: its metadata cannot be removed', fields: { task: 'analyze_media', mime: 'image/jpeg', why: 'unreadable' } })
+  })
+})
+
+const convertsHeic = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'gemini-heic-check-'))
+  try {
+    writeFileSync(join(dir, 'in.heic'), SAMPLE_HEIC)
+    return spawnSync('ffmpeg', ffmpegImageArgs(join(dir, 'in.heic'), join(dir, 'out.jpg')), { stdio: 'ignore' }).status === 0
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})()
+
+describe.skipIf(!convertsHeic)('analyzeMedia: a real HEIC photo with the real ffmpeg (media-1)', () => {
+  it('reaches the provider as an upright JPEG without the location and the device it carried', async () => {
+    expect(contains(SAMPLE_HEIC, SAMPLE_HEIC_LATITUDE)).toBe(true)
+    expect(contains(SAMPLE_HEIC, SAMPLE_HEIC_MAKER)).toBe(true)
+    const submitted: MediaInput[] = [{ ...photo('iphone-photo'), mime: 'image/heic', bytes: SAMPLE_HEIC }]
+    const { api, result } = analyzeWith({ interactions: [answer({ ...GOOD, findings: [] })] }, { submitted, reference: [], transcode: createFfmpegTranscoder() })
+    await expect(result).resolves.toMatchObject({ verdict: 'significant' })
+    const [image] = sentImages(api.interactions[0])
+    expect(image?.mime).toBe('image/jpeg')
+    expect(jpegSize(image?.bytes ?? new Uint8Array())).toEqual({ width: 32, height: 64 })
+    expect(contains(image?.bytes ?? SAMPLE_HEIC, SAMPLE_HEIC_LATITUDE)).toBe(false)
+    expect(contains(image?.bytes ?? SAMPLE_HEIC, SAMPLE_HEIC_MAKER)).toBe(false)
+    // Nothing but the picture: no EXIF block and no comment of the encoder.
+    expect(jpegMarkers(image?.bytes ?? new Uint8Array()).filter((marker) => marker === 0xe1 || marker === 0xfe)).toEqual([])
+  }, 30_000)
+})
+
+describe('analyzeMedia: uploaded files are deleted on every way out (models-11)', () => {
+  it('deletes a video that the provider was still processing when the upload deadline passed', async () => {
+    const api = fakeApi({ interactions: [answer(GOOD)] })
+    api.uploadFile = (file, { signal, onCreated }) =>
+      new Promise((_, reject) => {
+        api.uploads.push({ bytes: file.bytes.byteLength, mimeType: file.mimeType })
+        // The file exists at the provider and stays in PROCESSING until the deadline ends the wait.
+        onCreated?.('files/still-processing')
+        signal.addEventListener('abort', () => reject(new GeminiError('timeout')), { once: true })
+      })
+    const perception = createGeminiPerception(TEST_CONFIG, fakeDeps(), { client: api, retryDelayMs: 1, timeouts: { uploadMs: 30 }, transcode: null })
+    await expect(perception.analyzeMedia({ purpose: 'damage', submitted: [video('clip')], reference: [], specs: [], language: 'de' })).rejects.toMatchObject({ kind: 'timeout' })
+    expect(api.uploads).toHaveLength(1)
+    expect(api.interactions).toHaveLength(0)
+    expect(api.deleted).toEqual(['files/still-processing'])
+  })
+
+  it('deletes a video the provider could not process, and the re-encoded one after it', async () => {
+    const api = fakeApi({ interactions: [answer({ ...GOOD, findings: [], same_room: undefined })] })
+    const upload = api.uploadFile?.bind(api)
+    let first = true
+    api.uploadFile = async (file, options) => {
+      if (first) {
+        first = false
+        options.onCreated?.('files/unprocessable')
+        throw new GeminiError('bad_request', { code: 'file_processing_failed' })
+      }
+      if (!upload) throw new Error('no upload')
+      return upload(file, options)
+    }
+    const transcode: Transcoder = async () => ({ bytes: new Uint8Array(32), mime: 'video/mp4' })
+    const perception = createGeminiPerception(TEST_CONFIG, fakeDeps(), { client: api, retryDelayMs: 1, transcode })
+    await expect(perception.analyzeMedia({ purpose: 'damage', submitted: [video('clip')], reference: [], specs: [], language: 'en' })).resolves.toMatchObject({ verdict: 'significant' })
+    expect(api.deleted).toEqual(['files/unprocessable', 'files/f1'])
   })
 })

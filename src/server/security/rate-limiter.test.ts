@@ -52,25 +52,68 @@ describe('createRateLimiter', () => {
     expect(limiter.take('k').ok).toBe(true)
   })
 
-  it('tracks at most maxKeys keys and forgets the least recently used first', () => {
+  it('tracks at most maxKeys keys and forgets only buckets that are full again, the least recently used first', () => {
     const clock = testClock()
     const limiter = createRateLimiter({ capacity: 1, refillPerSecond: 0.001, clock, maxKeys: 2 })
     limiter.take('a')
     limiter.take('b')
-    // Touching "a" makes "b" the least recently used one.
+    // Both tracked buckets are spent: a third key cannot be tracked, so it gets nothing and is told when to return.
+    expect(limiter.take('c')).toEqual({ ok: false, retryAfterSeconds: 1000 })
     expect(limiter.take('a').ok).toBe(false)
-    limiter.take('c')
-    // "b" was forgotten and starts with a full bucket again; "a" is still remembered as empty.
-    expect(limiter.take('b').ok).toBe(true)
+    expect(limiter.take('b').ok).toBe(false)
+    clock.advance(1_000_000)
+    // Now both are full again. "a" was touched first, so it is the one that makes room.
+    expect(limiter.take('c').ok).toBe(true)
     expect(limiter.take('c').ok).toBe(false)
+    expect(limiter.take('b').ok).toBe(true)
+    expect(limiter.take('a')).toEqual({ ok: false, retryAfterSeconds: 1000 })
   })
 
   it('has a default bound on the number of keys', () => {
-    const limiter = createRateLimiter({ capacity: 1, refillPerSecond: 0.001, clock: testClock() })
-    for (let index = 0; index < 20_000; index += 1) limiter.take(`flood:${index}`)
-    // The first keys were dropped to make room, so they start full again.
-    expect(limiter.take('flood:0').ok).toBe(true)
-    expect(limiter.take('flood:19999').ok).toBe(false)
+    const clock = testClock()
+    const limiter = createRateLimiter({ capacity: 1, refillPerSecond: 0.001, clock })
+    const granted = Array.from({ length: 20_000 }, (_unused, index) => limiter.take(`flood:${index}`).ok).filter(Boolean).length
+    expect(granted).toBe(10_000)
+    clock.advance(1_000_000)
+    expect(limiter.take('flood:19999').ok).toBe(true)
+  })
+
+  it('access-x1: a flood of fresh keys does not hand a full bucket back to a key that spent its budget', () => {
+    const clock = testClock()
+    // The bucket of the composition root: 300 tokens, 5 per second, at most 10,000 keys.
+    const limiter = createRateLimiter({ capacity: 300, refillPerSecond: 5, clock })
+    for (let guess = 0; guess < 30; guess += 1) expect(limiter.take('login:overall', 10).ok).toBe(true)
+    expect(limiter.take('login:overall', 10).ok).toBe(false)
+    expect(limiter.take('guest:res_1', 300).ok).toBe(true)
+    for (let index = 0; index < 10_000; index += 1) limiter.take(`addr:2001:db8::${index.toString(16)}`)
+    // No time has passed: the spent buckets are still spent.
+    expect(limiter.take('login:overall', 10).ok).toBe(false)
+    expect(limiter.take('guest:res_1').ok).toBe(false)
+    // One second later the address buckets are full again and make room; the two spent ones are still tracked.
+    clock.advance(1000)
+    for (let index = 0; index < 10_000; index += 1) limiter.take(`addr:2001:db8:1::${index.toString(16)}`)
+    expect(limiter.take('login:overall', 10).ok).toBe(false)
+    expect(limiter.take('guest:res_1', 6).ok).toBe(false)
+    expect(limiter.take('guest:res_1', 5).ok).toBe(true)
+  })
+
+  it('a key whose bucket is full again makes room without gaining anything', () => {
+    const clock = testClock()
+    const limiter = createRateLimiter({ capacity: 2, refillPerSecond: 1, clock, maxKeys: 1 })
+    expect(limiter.take('a').ok).toBe(true)
+    expect(limiter.take('b')).toEqual({ ok: false, retryAfterSeconds: 1 })
+    clock.advance(1000)
+    expect(limiter.take('b', 2).ok).toBe(true)
+    // "a" was forgotten when it was full; it comes back with a full bucket only after "b" has refilled.
+    expect(limiter.take('a').ok).toBe(false)
+    clock.advance(2000)
+    expect([limiter.take('a', 2).ok, limiter.take('a').ok]).toEqual([true, false])
+  })
+
+  it('does not track a key for a take that costs nothing', () => {
+    const limiter = createRateLimiter({ capacity: 1, refillPerSecond: 0, clock: testClock(), maxKeys: 1 })
+    expect(limiter.take('free', 0).ok).toBe(true)
+    expect(limiter.take('paid').ok).toBe(true)
   })
 
   it('reports no retry time for a bucket that never refills', () => {

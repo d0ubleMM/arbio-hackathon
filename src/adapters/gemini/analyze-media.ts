@@ -1,14 +1,14 @@
 import { z } from 'zod'
-import type { LanguageTag, LocalizedText, MediaAnalysis, MediaFinding, MediaPurpose, PerceptionModel } from '@core/contracts'
+import type { LanguageTag, LocalizedText, MediaAnalysis, MediaFinding, MediaInput, MediaPurpose, PerceptionModel } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import type { InputPart, JsonSchema } from './client'
 import { UNKNOWN_OPTION, factsReference, factsSchema, planFacts, readFacts } from './facts'
 import type { FactPlan } from './facts'
-import { labelFor, parseTimestamp, prepareMedia, selectItems, toNormalizedBox } from './media'
-import type { SentItem } from './media'
+import { classifyMime, labelFor, needsConversion, parseTimestamp, prepareMedia, selectItems, toNormalizedBox } from './media'
+import type { PhotoRefusal, SentItem } from './media'
+import { stripJpegMetadata } from './metadata'
 import { instructionBlock, paragraphs } from './prompts'
-import { toGeminiError } from './errors'
-import type { GeminiError } from './errors'
+import { GeminiError, toGeminiError } from './errors'
 import { generateJson, logFailure, orSafe, rejectShape, withPolicy } from './runtime'
 import type { Runtime } from './runtime'
 import type { Transcoder } from './transcode'
@@ -77,10 +77,11 @@ export interface MediaLayout {
   submittedPrefix: 'GUEST' | 'CRAFTSMAN'
 }
 
-export function layoutMedia(input: AnalyzeInput): MediaLayout {
+/** `refused` hears of every photo that is left out because its metadata cannot be removed. */
+export function layoutMedia(input: AnalyzeInput, refused?: (input: MediaInput, why: PhotoRefusal) => void): MediaLayout {
   return {
-    reference: selectItems(input.reference, MAX_REFERENCE_ITEMS),
-    submitted: selectItems(input.submitted, MAX_SUBMITTED_ITEMS),
+    reference: selectItems(input.reference, MAX_REFERENCE_ITEMS, refused),
+    submitted: selectItems(input.submitted, MAX_SUBMITTED_ITEMS, refused),
     submittedPrefix: input.purpose === 'work_proof' ? 'CRAFTSMAN' : 'GUEST',
   }
 }
@@ -330,8 +331,59 @@ async function analyzeWithTranscodeRetry(
   }
 }
 
-export async function analyzeMedia(runtime: Runtime, input: AnalyzeInput): Promise<MediaAnalysis> {
-  const layout = layoutMedia(input)
+/**
+ * A photo type without a metadata stripper (HEIC, HEIF) becomes a JPEG first. The converter's output is
+ * not trusted to be clean: it goes on only as a JPEG that the stripper can follow, and without any EXIF,
+ * since the converter has already turned the pixels upright. Undefined: the photo is left out.
+ */
+async function convertPhoto(runtime: Runtime, transcode: Transcoder, item: MediaInput): Promise<MediaInput | undefined> {
+  const started = runtime.now().getTime()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), runtime.timeouts.transcodeMs)
+  try {
+    const output = await transcode({ bytes: item.bytes, mime: classifyMime(item.mime)?.mime ?? item.mime }, controller.signal)
+    const bytes = output.mime === 'image/jpeg' ? stripJpegMetadata(output.bytes, { keepOrientation: false }) : undefined
+    if (bytes === undefined) throw new GeminiError('bad_request', { code: 'transcode_failed' })
+    runtime.logger.info('gemini photo converted to jpeg', { task: 'media_transcode', ms: runtime.now().getTime() - started })
+    return { ...item, mime: 'image/jpeg', bytes }
+  } catch (error) {
+    logFailure(runtime, 'media_transcode', runtime.models.strong, error, started)
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * The same items with every photo that needs it converted, at most `max` of them (more are never sent).
+ * Without a converter, and beyond `max`, such a photo stays as it is and is refused when the layout is made.
+ */
+async function convertPhotos(runtime: Runtime, items: MediaInput[], max: number): Promise<MediaInput[]> {
+  const transcode = runtime.transcode
+  if (transcode === undefined || !items.some((item) => needsConversion(item.mime))) return items
+  const prepared: MediaInput[] = []
+  let attempts = 0
+  for (const item of items) {
+    if (!needsConversion(item.mime) || item.bytes.byteLength === 0 || attempts >= max) {
+      prepared.push(item)
+      continue
+    }
+    attempts += 1
+    const converted = await convertPhoto(runtime, transcode, item)
+    if (converted !== undefined) prepared.push(converted)
+  }
+  return prepared
+}
+
+export async function analyzeMedia(runtime: Runtime, given: AnalyzeInput): Promise<MediaAnalysis> {
+  const input: AnalyzeInput = {
+    ...given,
+    reference: await convertPhotos(runtime, given.reference, MAX_REFERENCE_ITEMS),
+    submitted: await convertPhotos(runtime, given.submitted, MAX_SUBMITTED_ITEMS),
+  }
+  const layout = layoutMedia(input, (photo, why) => {
+    runtime.logger.warn('gemini photo not sent: its metadata cannot be removed', { task: 'analyze_media', mime: classifyMime(photo.mime)?.mime, why })
+  })
   if (layout.submitted.length === 0) return unclear(NOTHING_USABLE, input.language)
   const plan = planFacts(input.specs)
   const uploadedNames: string[] = []

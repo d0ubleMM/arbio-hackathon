@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { HttpApp, HttpDeps } from '@core/contracts'
+import { createRateLimiter } from '@server/security'
 import type { AppEnv, AppOptions, RouteContext } from './types'
 import { clientAddress } from './client-address'
 import { registerDevRoutes } from './dev'
@@ -15,6 +16,12 @@ import { DEFAULT_WEB_DIST, isApiPath, registerWebClient } from './static'
 import { registerWebhookRoutes } from './webhooks'
 
 const DEFAULT_PING_MS = 20_000
+/**
+ * The login's own bucket (see LOGIN_COST in guards.ts): six attempts at once per address, then one every ten
+ * seconds. It runs on real time like sessions do, so a jump of the replayer's clock neither refills nor drains it.
+ */
+export const LOGIN_RATE = { capacity: 12, refillPerSecond: 0.2 }
+const realTime = { now: (): Date => new Date() }
 
 /** Sets the headers a response does not carry yet. Responses from mounted apps may have frozen headers. */
 function withHeaders(c: Context<AppEnv>, headers: Record<string, string>): void {
@@ -85,6 +92,9 @@ function registerMounts(app: Hono<AppEnv>, mounts: NonNullable<HttpDeps['mount']
     const base = mount.path.replace(/\/+$/, '')
     const forward = (c: Context<AppEnv>) => {
       c.set('route', 'mount')
+      // A path parameter named like a member of Object.prototype ("constructor", "toString") is never an id. A
+      // mounted app that looks ids up in a plain object would find the inherited member and fail on it.
+      if (Object.values(c.req.param()).some((value) => value in Object.prototype)) return fail(c, 'not_found')
       return mount.app.fetch(publicOrigin === undefined ? c.req.raw : asPublicRequest(c.req.raw, publicOrigin))
     }
     if (base === '') {
@@ -102,7 +112,11 @@ function registerMounts(app: Hono<AppEnv>, mounts: NonNullable<HttpDeps['mount']
  */
 export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & Hono<AppEnv> {
   const app = new Hono<AppEnv>()
-  const ctx: RouteContext = { deps, options: { pingMs: options.pingMs ?? DEFAULT_PING_MS } }
+  const ctx: RouteContext = {
+    deps,
+    options: { pingMs: options.pingMs ?? DEFAULT_PING_MS },
+    loginLimiter: options.loginLimiter ?? createRateLimiter({ ...LOGIN_RATE, clock: realTime }),
+  }
   const headers = responseHeaders(deps.config.publicBaseUrl, options.csp)
 
   app.use('*', requestLog(deps, headers))

@@ -8,12 +8,12 @@ import type {
   TicketWorkReported,
   WorldState,
 } from '@core/contracts'
-import { operatingLanguage } from './brief'
+import { operatingLanguage, ticketCleaner } from './brief'
 import { namedContractor, nextWorkingSlot, pickContractor, timeZoneOf, windowInTime } from './contractors'
 import { contractorNote, dispatchEvents, placeLabel } from './dispatch-events'
 import { approvalLapsed, callOutHolds, dispatchApproved, dispatchEarliest, policyVerdict, withoutUnreachable } from './dispatch'
 import { referralKey, RECONCILER, REFERRAL_RULE_ID } from './keys'
-import { chosenOption, costEstimateQuestion, isBuildingSystemWork, isCallOutQuestion, noContractorQuestion, pinnedContractorId, questionsOfTicket } from './questions'
+import { chosenOption, costEstimateQuestion, isBuildingSystemWork, isCallOutQuestion, isOnCallAlert, noContractorQuestion, pinnedContractorId, questionsOfTicket } from './questions'
 import { BACK_OFFICE_LANGUAGE, say, shortTitle } from './texts'
 import { formatMoney } from './time'
 
@@ -97,7 +97,12 @@ function onCostEstimate(world: WorldState, ticket: TicketState, report: TicketWo
   if (amount === undefined) return []
   const verdict = policyVerdict(world, ticket, { kind: 'contractor_cost', ticketId: ticket.id, amount }, deps)
   if (verdict?.outcome !== 'needs_staff_approval') return []
-  const note = [report.details.cause, report.details.partNeeded, report.details.workDone].filter((s): s is string => s !== undefined && s.trim() !== '').join('; ')
+  // What the craftsman wrote is free text: each part passes the cleaner before it is quoted in the question.
+  const clean = ticketCleaner(world, ticket, deps, L)
+  const note = [report.details.cause, report.details.partNeeded, report.details.workDone]
+    .filter((s): s is string => s !== undefined && s.trim() !== '')
+    .map(clean)
+    .join('; ')
   return [costEstimateQuestion(world, ticket, deps.directory.getContractor(report.contractorId), amount, note.slice(0, 300), verdict, deps)]
 }
 
@@ -119,7 +124,8 @@ function onAnswer(world: WorldState, payload: PayloadOf<'question.answered'>, de
   const question = world.questions[payload.questionId]
   const ticket = question?.ticketId === undefined ? undefined : world.tickets[question.ticketId]
   if (question === undefined || ticket === undefined || ticket.status === 'closed') return []
-  const said = payload.understoodAs.trim() === '' ? payload.answerText.trim() : payload.understoodAs.trim()
+  // The answer is quoted in the ticket's timeline: free text, so it passes the cleaner first.
+  const said = ticketCleaner(world, ticket, deps, L)(payload.understoodAs.trim() === '' ? payload.answerText.trim() : payload.understoodAs.trim())
   switch (question.subject.kind) {
     case 'external_contractor':
       if (payload.decision === 'approve') return dispatchApproved(world, ticket, question, deps)
@@ -131,6 +137,7 @@ function onAnswer(world: WorldState, payload: PayloadOf<'question.answered'>, de
       if (payload.decision === 'approve') return dispatchEarliest(world, ticket, question.team, say('reasonEarliestAgreed', L), deps)
       return [updated(ticket, {}, say('reasonNoContractorAnswer', L, { said }))]
     case 'free':
+      if (isOnCallAlert(question, ticket, deps)) return [updated(ticket, {}, say('reasonOnCallCalled', L, { said }))]
       return isBuildingSystemWork(ticket) ? [updated(ticket, {}, say('reasonBuildingCall', L, { said }))] : []
     default:
       return []

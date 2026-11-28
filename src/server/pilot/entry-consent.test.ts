@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -73,7 +74,7 @@ describe('case- and visit-bound entry consent', () => {
     await expect(f.consent.confirm({...f.intent,...first,code:'111111'})).rejects.toMatchObject({code:'wrong_code'})
     expect(f.consent.view(f.intent.caseId,f.intent.ticketId)?.status).toBe('required')
     const approved = await f.consent.confirm({...f.intent,...first,code:'361750'})
-    expect(approved).toEqual({mode:'vonage',status:'granted',visitId:f.intent.visitId,window:f.window})
+    expect(approved).toEqual({mode:'vonage',status:'granted',verifiedByVonage:true,visitId:f.intent.visitId,window:f.window})
     const offline = createPilotEntryConsent({store:f.store,directory:f.directory})
     expect(offline.view(f.intent.caseId,f.intent.ticketId)?.status).toBe('unavailable')
     const ledger = f.store.engine.eventsOfCase(f.intent.caseId)
@@ -177,8 +178,32 @@ describe('case- and visit-bound entry consent', () => {
     expect(real.start).not.toHaveBeenCalled()
     for (const fixture of [await setup('demo'), await setup('vonage',true)]) {
       const issued = await fixture.consent.start(fixture.intent)
-      expect((await fixture.consent.confirm({...fixture.intent,...issued,code:'361750'})).status).toBe('demo_granted')
+      const view = await fixture.consent.confirm({...fixture.intent,...issued,code:'361750'})
+      expect(view.status).toBe('demo_granted')
+      expect(view.verifiedByVonage).toBe(fixture.provider?.mode === 'vonage' ? true : undefined)
+      const live = createPilotEntryConsent({store:fixture.open(),directory:fixture.directory,
+        provider:{...fixture.provider!,mode:'vonage'}})
+      expect(live.view(fixture.intent.caseId,fixture.intent.ticketId)?.status)
+        .toBe(fixture.provider?.mode === 'vonage' ? 'demo_granted' : 'required')
+      const disabled = createPilotEntryConsent({store:fixture.store,directory:fixture.directory})
+      expect(disabled.view(fixture.intent.caseId,fixture.intent.ticketId)?.status).toBe('unavailable')
     }
+  })
+
+  it('requires fresh phone verification for a two-field receipt from an older demo', async () => {
+    const f = await setup('vonage',true)
+    const {caseId,ticketId,visitId} = f.intent
+    const key = 'pilot.entry.consent.' + createHash('sha256').update(JSON.stringify([ticketId])).digest('hex')
+    await f.store.transact(() => [{
+      actor:{kind:'system',component:'pilot-entry-consent'},
+      payload:{type:'facts.asserted',caseId,source:'guest_answer',
+        assertions:[{key,value:[visitId,'demo_granted'],provenance:'system',at:iso(0)}]},
+    }])
+    const local = createPilotEntryConsent({store:f.store,directory:f.directory,provider:{...f.provider!,mode:'demo'}})
+    expect(local.view(caseId,ticketId)?.status).toBe('demo_granted')
+    const view = f.consent.view(caseId,ticketId)
+    expect(view?.status).toBe('required')
+    expect(view?.verifiedByVonage).toBeUndefined()
   })
 
   it('only shows a local demo code for the pending visit on the separate operator handset', async () => {

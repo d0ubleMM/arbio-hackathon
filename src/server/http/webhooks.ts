@@ -14,9 +14,30 @@ const FLAG_INTERVAL_MS = 10_000
 
 type Verified = { ok: true; body: unknown } | { ok: false; response: Response }
 
+/** Why a webhook cannot be verified at all, whatever it carries. */
+type Unverifiable = 'no_signature_secret' | 'no_provider'
+
 /**
- * Reads the raw body, checks the provider's signature over exactly these bytes, and only then parses JSON.
- * A failed check is answered with 401 and recorded as security.flagged (without any of the content).
+ * A webhook counts only if somebody can prove where it came from. Two configurations cannot, and are refused
+ * here before the body is read or the channel is asked, so that an adapter that answers too generously changes
+ * nothing:
+ * - no provider block at all (the mock channel): no provider exists that could call, from outside or from this
+ *   machine. The replayer and the dev route do not use the webhook; they hand their messages to the engine
+ *   directly (engine.handleContractorMessages, /api/dev/contractor-reply behind the dev guard);
+ * - a provider block without a signature secret: there is nothing to check a signature against.
+ * With a provider and a secret, the channel's own check decides.
+ */
+function unverifiable(deps: HttpDeps): Unverifiable | undefined {
+  const provider = deps.config.vonage
+  if (provider === undefined) return 'no_provider'
+  const secret = provider.signatureSecret
+  return secret === undefined || secret.trim() === '' ? 'no_signature_secret' : undefined
+}
+
+/**
+ * Refuses what cannot be verified, then reads the raw body, checks the provider's signature over exactly these
+ * bytes, and only then parses JSON. A failed check is answered with 401 and recorded as security.flagged
+ * (without any of the content).
  */
 function createVerifier(deps: HttpDeps) {
   const lastFlagged = new Map<string, number>()
@@ -37,6 +58,12 @@ function createVerifier(deps: HttpDeps) {
   }
 
   return async function verified(c: Context<AppEnv>, route: string): Promise<Verified> {
+    const reason = unverifiable(deps)
+    if (reason !== undefined) {
+      deps.logger.warn('http.webhook_unverifiable', { route, reason })
+      await flag(route)
+      return { ok: false, response: fail(c, 'unauthorized') }
+    }
     const raw = await readLimited(c.req.raw, MAX_WEBHOOK_BYTES)
     if (!raw.ok) return { ok: false, response: fail(c, raw.reason === 'too_large' ? 'too_large' : 'invalid_request') }
     const request: WebhookRequest = {

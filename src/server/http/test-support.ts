@@ -316,7 +316,15 @@ export interface Harness {
   staffCookie(): Promise<string>
 }
 
-const LOCAL_ENV = { incoming: { socket: { remoteAddress: '127.0.0.1' } } }
+export const LOCAL_ENV = { incoming: { socket: { remoteAddress: '127.0.0.1' } } }
+
+/** The request with the Host header a real client derives from the URL, unless it already carries one. */
+export function withHost(request: Request): Request {
+  if (request.headers.has('host')) return request
+  const copy = new Request(request)
+  copy.headers.set('host', new URL(request.url).host)
+  return copy
+}
 
 export function createHarness(options: {
   demo?: boolean
@@ -370,11 +378,15 @@ export function createHarness(options: {
       simulateContractorMessage: async (message) => void demoCalls.push(`contractor:${message.fromE164}:${message.text ?? ''}`),
     },
   }
-  const inner = createApp(deps, { pingMs: 50, webDistDir: '/nonexistent-web-dist', ...options.app })
-  // Requests in these tests come from this machine (a loopback socket, no proxy headers), like the replayer and
-  // the dev page do; the demo routes are local-only otherwise. A test can pass its own env to simulate a tunnel.
+  // The login has its own limiter on real time; the tests give it a generous one on the test clock. A test of the
+  // limits passes its own through options.app.
+  const loginLimiter = createRateLimiter({ capacity: 10_000, refillPerSecond: 0, clock })
+  const inner = createApp(deps, { pingMs: 50, webDistDir: '/nonexistent-web-dist', loginLimiter, ...options.app })
+  // Requests in these tests come from this machine, like the replayer and the dev page do: a loopback socket, no
+  // proxy headers and the Host header a client on this machine sends (a Request built from a URL has none). The
+  // demo routes are local-only. A test can pass its own env, and then its own Host, to simulate a tunnel.
   const app = {
-    fetch: (request: Request, env?: unknown): Response | Promise<Response> => inner.fetch(request, env ?? LOCAL_ENV),
+    fetch: (request: Request, env?: unknown): Response | Promise<Response> => inner.fetch(env === undefined ? withHost(request) : request, env ?? LOCAL_ENV),
   }
 
   return {

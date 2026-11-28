@@ -14,13 +14,36 @@ export const COST = {
   write: 2,
   upload: 10,
   verification: 10,
-  login: 50,
-  /** Against one bucket for all addresses: forwarded addresses can be forged behind a tunnel. */
-  loginOverall: 10,
+  /** One upgrade request (a WebSocket of the live inspection), per client address. */
+  upgrade: 10,
+  /** One start of a phone verification, against the bucket of its case and purpose: three at once, then one in 20 s. */
+  verificationStart: 100,
 } as const
+
+/**
+ * Cost of a back-office login against the login's own bucket (RouteContext.loginLimiter, LOGIN_RATE in app.ts).
+ * - attempt: every attempt, right or wrong, against the bucket of the client address (IPv6: its /64). An address
+ *   whose bucket is empty is refused before the passcode is looked at.
+ * - failure: only a wrong passcode, against one bucket for all addresses. It never refuses the right passcode,
+ *   so wrong guesses from many addresses cannot lock the team out; when it is empty the guesser gets 429 and
+ *   the log says that someone is guessing.
+ * The price of never locking out the right passcode: nothing counts guesses across addresses any more. What
+ * limits a guesser is the budget per address, which is only as good as the address the tunnel reports
+ * (cloudflared sets cf-connecting-ip itself), and the length of the passcode.
+ */
+export const LOGIN_COST = { attempt: 2, failure: 1 } as const
 
 export function viewDeps(deps: HttpDeps): ViewDeps {
   return { directory: deps.directory, playbooks: deps.playbooks, policyRules: deps.policyRules, clock: deps.clock }
+}
+
+/**
+ * The entry of a state map for an id that came from a request. Only the map's own entries count: "constructor",
+ * "toString" and the like pass the id pattern, and a plain lookup would answer them with a member of
+ * Object.prototype instead of undefined.
+ */
+export function own<K extends string, V>(map: Readonly<Record<K, V>>, key: K | undefined): V | undefined {
+  return key !== undefined && Object.hasOwn(map, key) ? map[key] : undefined
 }
 
 /** undefined when the request may go on, otherwise the 429 response. */
@@ -52,7 +75,7 @@ export function guestCaseGrant(c: Context<AppEnv>, deps: HttpDeps, cost: number)
   const grant = guestGrant(c, deps, cost)
   if (!grant.ok) return grant
   const caseId = parseId(ids.case, c.req.param('caseId'))
-  const caseState = caseId === undefined ? undefined : deps.engine.world().cases[caseId]
+  const caseState = own(deps.engine.world().cases, caseId)
   if (caseId === undefined || caseState === undefined || caseState.reservationId !== grant.reservationId) {
     return { ok: false, response: fail(c, 'not_found') }
   }

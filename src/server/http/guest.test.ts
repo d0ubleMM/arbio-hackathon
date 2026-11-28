@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type { CaseId, EventPayload, MediaId, NewEvent, PlanId, ReservationId } from '@core/contracts'
-import type { ErrorResponse, GuestCaseView, GuestHomeView, GuestMediaResponse } from '@core/contracts'
-import { asCase, body as bodyOf, createHarness, json, type Harness } from './test-support'
+import type { ErrorResponse, GuestCaseView, GuestHomeView, GuestMediaResponse, VerificationPurpose } from '@core/contracts'
+import { MAX_GUEST_MEDIA_PER_CASE, MAX_STREAMS_PER_RESERVATION, MAX_UPLOADS_IN_FLIGHT } from './guest'
+import { asCase, body as bodyOf, createHarness, json, LOCAL_ENV, type Harness } from './test-support'
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01])
 
@@ -15,6 +16,11 @@ function system(payload: EventPayload): NewEvent {
 }
 
 const lastPayload = (h: Harness): EventPayload | undefined => h.engine.events.at(-1)?.payload
+
+/** The agent asks the guest to prove who they are: the case now has an open check for this purpose. */
+async function askForCode(h: Harness, caseId: CaseId, purpose: VerificationPurpose): Promise<void> {
+  await h.engine.submit([{ actor: { kind: 'agent', component: 'decision' }, payload: { type: 'verification.requested', caseId, purpose, channel: 'sms', effectId: asId(`fx_${purpose}`) } }])
+}
 
 describe('guest token and scoping', () => {
   it('refuses an unknown token', async () => {
@@ -198,6 +204,7 @@ describe('guest routes append the documented events', () => {
   it('starts and checks a verification through the engine', async () => {
     const h = createHarness()
     const caseId = await openCase(h)
+    await askForCode(h, caseId, 'entry_consent')
     const base = `/api/g/${h.guestToken('r_now')}/cases/${caseId}/verification`
     expect(await (await h.app.fetch(json('POST', base, { purpose: 'entry_consent' }))).json()).toEqual({ ok: true })
     expect(await (await h.app.fetch(json('POST', `${base}/check`, { purpose: 'entry_consent', code: '000000' }))).json()).toEqual({ ok: false, reason: 'wrong_code' })
@@ -406,5 +413,198 @@ describe('guest case stream', () => {
     const response = await h.app.fetch(json('GET', `/api/g/${h.guestToken('r_now')}/cases/${foreign}/stream`))
     expect(response.status).toBe(404)
     expect(h.engine.listenerCount()).toBe(0)
+  })
+})
+
+describe('access-8: starting a phone verification', () => {
+  const PURPOSES: VerificationPurpose[] = ['reveal_access_secret', 'accept_compensation', 'entry_consent', 'change_reservation']
+
+  it('is refused on a case that asks for none: no event, no call to the engine, no code sent', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const base = `/api/g/${h.guestToken('r_now')}/cases/${caseId}/verification`
+    const before = h.engine.events.length
+    const statuses: number[] = []
+    for (const purpose of [...PURPOSES, ...PURPOSES]) statuses.push((await h.app.fetch(json('POST', base, { purpose }))).status)
+    expect(statuses).toEqual(Array.from({ length: 8 }, () => 409))
+    expect(h.engine.events.length).toBe(before)
+    expect(h.engine.calls.filter((call) => call.method === 'startVerification')).toEqual([])
+  })
+
+  it('is allowed only for the purpose the case asks for, and not again once that check has passed', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    await askForCode(h, caseId, 'entry_consent')
+    const base = `/api/g/${h.guestToken('r_now')}/cases/${caseId}/verification`
+    expect((await h.app.fetch(json('POST', base, { purpose: 'accept_compensation' }))).status).toBe(409)
+    expect((await h.app.fetch(json('POST', base, { purpose: 'entry_consent' }))).status).toBe(200)
+    // A check that failed (the code could not be sent, too many wrong codes) may be started again.
+    await h.engine.submit([system({ type: 'verification.completed', caseId, purpose: 'entry_consent', ok: false, attempts: 3 })])
+    expect((await h.app.fetch(json('POST', base, { purpose: 'entry_consent' }))).status).toBe(200)
+    await h.engine.submit([system({ type: 'verification.completed', caseId, purpose: 'entry_consent', ok: true, attempts: 1 })])
+    expect((await h.app.fetch(json('POST', base, { purpose: 'entry_consent' }))).status).toBe(409)
+    expect(h.engine.calls.filter((call) => call.method === 'startVerification')).toHaveLength(2)
+  })
+
+  it('is throttled per case and purpose: with the production bucket three starts at once, not twenty-nine', async () => {
+    const h = createHarness({ rateCapacity: 300 })
+    const caseId = await openCase(h)
+    const sibling = await openCase(h)
+    for (const id of [caseId, sibling]) {
+      await askForCode(h, id, 'entry_consent')
+      await askForCode(h, id, 'accept_compensation')
+    }
+    const start = (id: CaseId, purpose: VerificationPurpose) => h.app.fetch(json('POST', `/api/g/${h.guestToken('r_now')}/cases/${id}/verification`, { purpose }))
+    const statuses: number[] = []
+    for (let i = 0; i < 6; i += 1) statuses.push((await start(caseId, 'entry_consent')).status)
+    expect(statuses).toEqual([200, 200, 200, 429, 429, 429])
+    // Another purpose and another case have budgets of their own.
+    expect((await start(caseId, 'accept_compensation')).status).toBe(200)
+    expect((await start(sibling, 'entry_consent')).status).toBe(200)
+    expect(h.engine.calls.filter((call) => call.method === 'startVerification')).toHaveLength(5)
+  })
+})
+
+describe('media-4: waiting uploads and media per case', () => {
+  const HEADERS = { 'content-type': 'image/jpeg', 'x-media-kind': 'photo' }
+  const upload = async (h: Harness, caseId: string, reservationId = 'r_now'): Promise<Response> =>
+    h.app.fetch(new Request(`http://localhost/api/g/${h.guestToken(reservationId)}/cases/${caseId}/media`, { method: 'POST', body: JPEG, headers: HEADERS }))
+
+  /** Makes the engine as busy as it is while it transcodes and analyses the upload in front. */
+  function busyEngine(h: Harness): { waiting: () => number; finish: () => void } {
+    const pending: (() => void)[] = []
+    const ingest = h.engine.ingestGuestMedia
+    h.engine.ingestGuestMedia = async (input) => {
+      await new Promise<void>((resolve) => pending.push(resolve))
+      return ingest(input)
+    }
+    return { waiting: () => pending.length, finish: () => pending.splice(0).forEach((resolve) => resolve()) }
+  }
+
+  it('holds only a few uploads of one link while the engine is busy; the next is refused before its body is read', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const engine = busyEngine(h)
+    const parked = Array.from({ length: MAX_UPLOADS_IN_FLIGHT.perReservation }, () => upload(h, caseId))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(engine.waiting()).toBe(MAX_UPLOADS_IN_FLIGHT.perReservation)
+
+    let bodyRead = false
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        bodyRead = true
+        controller.enqueue(JPEG)
+        controller.close()
+      },
+    }, { highWaterMark: 0 })
+    const extra = await h.app.fetch(new Request(`http://localhost/api/g/${h.guestToken('r_now')}/cases/${caseId}/media`, {
+      method: 'POST',
+      body: stream,
+      headers: HEADERS,
+      duplex: 'half',
+    } as RequestInit), LOCAL_ENV)
+    expect(extra.status).toBe(429)
+    expect(extra.headers.get('retry-after')).toBe('2')
+    expect(bodyRead).toBe(false)
+    expect(engine.waiting()).toBe(MAX_UPLOADS_IN_FLIGHT.perReservation)
+
+    engine.finish()
+    expect((await Promise.all(parked)).map((response) => response.status)).toEqual(parked.map(() => 200))
+    // The places are free again.
+    const after = upload(h, caseId)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    engine.finish()
+    expect((await after).status).toBe(200)
+  })
+
+  it('holds only so many uploads over all links', async () => {
+    const h = createHarness()
+    const cases = { r_now: await openCase(h), r_south: await openCase(h, 'r_south'), r_next: await openCase(h, 'r_next') }
+    const engine = busyEngine(h)
+    const parked: Promise<Response>[] = []
+    for (const [reservationId, caseId] of Object.entries(cases).slice(0, 2)) {
+      for (let i = 0; i < MAX_UPLOADS_IN_FLIGHT.perReservation; i += 1) parked.push(upload(h, caseId, reservationId))
+    }
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(engine.waiting()).toBe(MAX_UPLOADS_IN_FLIGHT.overall)
+    expect((await upload(h, cases.r_next, 'r_next')).status).toBe(429)
+    engine.finish()
+    await Promise.all(parked)
+  })
+
+  it('gives a failed upload its place back', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    h.engine.ingestGuestMedia = async () => {
+      throw new Error('engine down')
+    }
+    for (let i = 0; i < MAX_UPLOADS_IN_FLIGHT.perReservation + 2; i += 1) expect((await upload(h, caseId)).status).toBe(500)
+  })
+
+  it('stops accepting media for a case that already has the most a guest can add', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const received = (index: number, origin: 'guest' | 'live_session'): NewEvent =>
+      system({ type: 'guest.media_received', caseId, mediaId: asId<MediaId>(`media_${origin}_${index}`), kind: 'photo', origin, mime: 'image/jpeg', bytes: 16, sha256: 'x', capturedLive: false })
+    // Stills of a live session do not count against the guest's uploads.
+    await h.engine.submit(Array.from({ length: 30 }, (_unused, index) => received(index, 'live_session')))
+    await h.engine.submit(Array.from({ length: MAX_GUEST_MEDIA_PER_CASE - 1 }, (_unused, index) => received(index, 'guest')))
+    const last = await upload(h, caseId)
+    expect(await last.json()).toMatchObject({ ok: true })
+    const tooMany = await upload(h, caseId)
+    expect(tooMany.status).toBe(200)
+    expect(await tooMany.json()).toEqual({ ok: false, reason: 'too_many' })
+    expect(h.engine.calls.filter((call) => call.method === 'ingestGuestMedia')).toHaveLength(1)
+    // Another case of the same guest is not affected.
+    expect(await (await upload(h, await openCase(h))).json()).toMatchObject({ ok: true })
+  })
+})
+
+describe('access-7: case streams per guest link', () => {
+  it('are bounded: one more than the bound ends the oldest, so one link cannot make every event cost a hundred renders', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const other = await openCase(h, 'r_south')
+    const open = async (reservationId: string, id: CaseId) => {
+      const response = await h.app.fetch(json('GET', `/api/g/${h.guestToken(reservationId)}/cases/${id}/stream`))
+      expect(response.status).toBe(200)
+      return (response.body as ReadableStream<Uint8Array>).getReader()
+    }
+    const ended = async (reader: ReadableStreamDefaultReader<Uint8Array>): Promise<boolean> => {
+      const deadline = Date.now() + 500
+      while (Date.now() < deadline) {
+        const result = await Promise.race([reader.read(), new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100))])
+        if (result !== 'timeout' && result.done) return true
+      }
+      return false
+    }
+    const foreign = await open('r_south', other)
+    const readers: ReadableStreamDefaultReader<Uint8Array>[] = []
+    for (let i = 0; i < 100; i += 1) readers.push(await open('r_now', caseId))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(h.engine.listenerCount()).toBe(MAX_STREAMS_PER_RESERVATION + 1)
+    expect(await ended(readers[0] as ReadableStreamDefaultReader<Uint8Array>)).toBe(true)
+    expect(await ended(readers[99 - MAX_STREAMS_PER_RESERVATION] as ReadableStreamDefaultReader<Uint8Array>)).toBe(true)
+    expect(await ended(readers[99] as ReadableStreamDefaultReader<Uint8Array>)).toBe(false)
+    expect(await ended(foreign)).toBe(false)
+    for (const reader of [...readers, foreign]) await reader.cancel().catch(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(h.engine.listenerCount()).toBe(0)
+  })
+})
+
+describe('access-6: ids named like members of Object.prototype, on the guest routes', () => {
+  it('stay unknown cases and append nothing', async () => {
+    const h = createHarness()
+    await openCase(h)
+    const token = h.guestToken('r_now')
+    const before = h.engine.events.length
+    for (const id of ['constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
+      expect((await h.app.fetch(json('GET', `/api/g/${token}/cases/${id}`))).status, id).toBe(404)
+      expect((await h.app.fetch(json('GET', `/api/g/${token}/cases/${id}/stream`))).status, id).toBe(404)
+      expect((await h.app.fetch(json('POST', `/api/g/${token}/cases/${id}/messages`, { text: 'Hello' }))).status, id).toBe(404)
+      expect((await h.app.fetch(json('POST', `/api/g/${token}/cases/${id}/verification`, { purpose: 'entry_consent' }))).status, id).toBe(404)
+    }
+    expect(h.engine.events.length).toBe(before)
   })
 })

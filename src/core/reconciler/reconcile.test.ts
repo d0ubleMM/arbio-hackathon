@@ -155,8 +155,11 @@ describe('reconcile: S01 Lindenhof Loft 31, F.28 on the Vaillant boiler', () => 
   it('S01: Kowalczyk only works Mon to Fri, so the back office chooses: today with the 180 EUR call-out or Monday at the normal rate', () => {
     const { deps, log } = s01()
     const events = settle(log, deps)
-    expect(ofType(events, 'ticket.dispatch_requested')).toEqual([])
     const repair = ticketByRule(log, 'repair_boiler_urgent')
+    const heater = ticketByRule(log, 'bring_extra_heater')
+    // Nobody is sent for the repair before the back office chose. The heater is Property Management's own field
+    // work: it goes to the colleague on call (flow-gaps.test.ts, G3).
+    expect(ofType(events, 'ticket.dispatch_requested').map((d) => [d.ticketId, d.contractorId])).toEqual([[heater.id, ARBIO.sophie]])
     const [question] = ofType(events, 'question.asked').filter((q) => q.subject.kind === 'contractor_cost')
     expect(question).toBeDefined()
     if (question === undefined) return
@@ -173,8 +176,8 @@ describe('reconcile: S01 Lindenhof Loft 31, F.28 on the Vaillant boiler', () => 
     expect(question.proposal?.answer).toBe(question.options?.[0])
     expect(question.why).toContain('über der Freigabegrenze von 150,00 EUR')
     expect(question.why).toContain('als externe Firma beauftragt')
-    // The heater job stays with Property Management itself: nobody on its crew brings supplies.
-    expect(ofType(events, 'question.asked').filter((q) => q.ticketId === ticketByRule(log, 'bring_extra_heater').id)).toEqual([])
+    // The heater job needs no question: high, not urgent, and Sophie Wendt is on call this weekend.
+    expect(ofType(events, 'question.asked').filter((q) => q.ticketId === heater.id)).toEqual([])
   })
 
   it('S01: reconcile is idempotent and its result does not depend on folding order', () => {

@@ -26,6 +26,7 @@ import {
   isGuest,
   isoOf,
   nameKey,
+  openCaseOf,
   openOrFindCase,
   partyOf,
   reservationOf,
@@ -159,7 +160,7 @@ const CONTRACTOR_ROLES: ReadonlySet<PartyRole> = new Set(['technician', 'cleaner
 
 /** A phone call, note or update: through the contractor intake when it comes from a contractor, else external. */
 async function fromSomeone(ctx: SimContext, event: SimWorldEvent): Promise<Outcome> {
-  if (isGuest(event.by)) return external(ctx, event, 'phone', { name: 'Guest', role: 'guest' })
+  if (isGuest(event.by)) return guestCall(ctx, event)
   const party = senderOf(ctx, event)
   const sender = party === undefined || !CONTRACTOR_ROLES.has(party.role) ? undefined : contractorSender(ctx, event, party)
   if (sender === undefined) return external(ctx, event, event.kind === 'phone_call' ? 'phone' : 'other')
@@ -171,6 +172,17 @@ async function fromSomeone(ctx: SimContext, event: SimWorldEvent): Promise<Outco
   }
   await ctx.deps.engine.handleContractorMessages([message])
   return done()
+}
+
+/**
+ * A guest on the phone: a note for the case that is in conversation with them, the same case their next
+ * message goes to (openCaseOf), so that a second open case of the stay does not answer the call as well.
+ * Without an open case the note relates to the reservation, as every other outside message does.
+ */
+function guestCall(ctx: SimContext, event: SimWorldEvent): Promise<Outcome> {
+  const reservation = reservationOf(ctx, event)
+  const current = reservation === undefined ? undefined : openCaseOf(ctx, reservation.id)
+  return external(ctx, event, 'phone', { name: 'Guest', role: 'guest' }, current?.id)
 }
 
 /**
@@ -193,6 +205,7 @@ async function external(
   event: SimWorldEvent,
   channel: ExternalMessageReceived['channel'],
   fixed?: { name: string; role: PartyRole },
+  caseId?: CaseId,
 ): Promise<Outcome> {
   const party = fixed === undefined ? senderOf(ctx, event) : undefined
   const sender = fixed ?? (party === undefined ? { name: event.by, role: 'other' as const } : { name: party.name, role: party.role })
@@ -202,7 +215,7 @@ async function external(
     party: party === undefined ? sender : { ...sender, partyId: party.id },
     channel,
     text: event.text,
-    relatesTo: relatesTo(ctx, event, party),
+    relatesTo: caseId === undefined ? relatesTo(ctx, event, party) : { ...relatesTo(ctx, event, party), caseId },
     mediaIds: [],
   }
   await submit(ctx, [{ actor: { kind: 'external', partyRole: sender.role, partyName: sender.name }, payload }])

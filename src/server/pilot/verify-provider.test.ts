@@ -71,6 +71,13 @@ it('uses only the explicitly routed test handset, supports Basic auth, and never
   expect(createPilotVerifyProvider({...local,env, now:()=>new Date('2030-01-01T00:00:00Z')})).toBeUndefined()
 })
 
+it('keeps verification unavailable when live credentials have no designated fixture handset', () => {
+  const jwt = { VONAGE_APPLICATION_ID: 'test-app', VONAGE_PRIVATE_KEY_PATH: 'not-read.pem' }
+  for (const env of [login, jwt, { VONAGE_API_KEY: 'partial' }, { VONAGE_API_SECRET: 'partial' }]) {
+    expect(createPilotVerifyProvider({ ...local, env })).toBeUndefined()
+  }
+})
+
 it('uses a registered number only from an external directory with a real connector, and supports application JWT', async () => {
   const dir = mkdtempSync(join(tmpdir(),'arbio-verify-'))
   try {

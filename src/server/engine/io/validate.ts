@@ -22,9 +22,18 @@ export function clamp01(value: unknown, fallback = 0): number {
   return Math.min(1, Math.max(0, value))
 }
 
+/**
+ * The redactor marks a number it knows as a code of the flat differently ([SECRET]) from a number that merely
+ * looks like one ([CODE], [NUMBER]). A model repeats these marks in what it writes, and some of that is shown
+ * back to the guest ("understood: ..."): a guest who lists candidate numbers could read off which of them is a
+ * real code. In everything taken over from a model the three marks therefore become one.
+ */
+const NUMBER_MARKS = /\[(?:SECRET|CODE|NUMBER)\]/g
+export const NEUTRAL_MARK = '[…]'
+
 export function cleanText(value: unknown, max = MAX_LINE): string | undefined {
   if (typeof value !== 'string') return undefined
-  const text = value.replace(/\s+/g, ' ').trim()
+  const text = value.replace(NUMBER_MARKS, NEUTRAL_MARK).replace(/\s+/g, ' ').trim()
   if (text.length === 0) return undefined
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }

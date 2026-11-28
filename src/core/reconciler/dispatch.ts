@@ -16,7 +16,7 @@ import type {
 } from '@core/contracts'
 import { contractorPool, earliestContractor, namedContractor, nextWorkingSlot, pickContractor, timeZoneOf, windowInTime } from './contractors'
 import { dispatchEvents, primaryCase } from './dispatch-events'
-import { byAge, CREW_TEAMS, RECONCILER } from './keys'
+import { byAge, CREW_TEAMS, isFieldWork, RECONCILER } from './keys'
 import {
   afterHoursCostQuestion,
   answered,
@@ -60,8 +60,9 @@ export function ruleOf(ticket: TicketState, deps: CoreDeps): WorkRule | undefine
 function goesToCrew(ticket: TicketState, deps: CoreDeps): boolean {
   if (isBuildingSystemWork(ticket)) return false
   if (CREW_TEAMS.has(ticket.team)) return true
-  // Property Management does most of its work itself; a job goes out only if one of its crew has the skill.
-  return ticket.team === 'local_ops' && contractorPool(ticket, deps).length > 0
+  // Property Management does its desk work itself. A job goes out when one of its crew has the skill, and its
+  // field work to its own people on site (contractorPool); with nobody for the building, the team is asked.
+  return ticket.team === 'local_ops' && (contractorPool(ticket, deps).length > 0 || isFieldWork(ticket))
 }
 
 function waitsForEquipment(world: WorldState, ticket: TicketState, deps: CoreDeps): boolean {

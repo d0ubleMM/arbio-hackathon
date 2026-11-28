@@ -1,6 +1,6 @@
 import type { MediaInput, NormalizedBox } from '@core/contracts'
 import type { GeminiApi, InputPart, UploadedFile } from './client'
-import { stripJpegMetadata } from './metadata'
+import { hasStripper, stripImageMetadata } from './metadata'
 import { referenceLine } from './text'
 
 /**
@@ -19,7 +19,11 @@ export interface SentItem {
   mime: string
 }
 
-/** MIME types the Interactions API lists for image and video content (docs: image and video understanding). */
+/**
+ * MIME types the Interactions API lists for image and video content (docs: image and video understanding).
+ * Listed is not sent: a photo goes out only without its metadata (selectItems). JPEG, PNG and WebP are
+ * stripped here, HEIC and HEIF are converted to JPEG first, GIF, BMP and TIFF are refused.
+ */
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif', 'image/gif', 'image/bmp', 'image/tiff'])
 const VIDEO_MIMES = new Set(['video/mp4', 'video/mpeg', 'video/mpg', 'video/mov', 'video/avi', 'video/x-flv', 'video/webm', 'video/wmv', 'video/3gpp'])
 /** Names browsers and phones use for types the API lists under another name. */
@@ -55,19 +59,38 @@ export function classifyMime(mime: string): { kind: MediaClass; mime: string } |
   return undefined
 }
 
+/** Why a photo is not sent: its type has no metadata stripper, or its bytes are not a readable file of its type. */
+export type PhotoRefusal = 'no_stripper' | 'unreadable'
+
+/** True for a picture type that selectItems cannot clean itself: it has to be converted first (transcode.ts). */
+export function needsConversion(mime: string): boolean {
+  const type = classifyMime(mime)
+  return type?.kind === 'image' && !hasStripper(type.mime)
+}
+
 /**
  * The items the model can look at, in the order given. Numbers run from 1 without gaps over the items
- * that are sent. JPEG photos lose their location and identifying metadata here, before anything is
- * measured, uploaded or encoded (metadata.ts).
+ * that are sent. Every photo is rebuilt without its metadata here, before anything is measured, uploaded
+ * or encoded (metadata.ts). A photo that cannot be cleaned (a type without a stripper, such as HEIC that
+ * nobody converted, or a file that cannot be read) is left out and reported to `refused`: it never goes
+ * out as it came in. Videos are passed as given; the engine re-encodes them before they get here.
  */
-export function selectItems(items: MediaInput[], max: number): SentItem[] {
+export function selectItems(items: MediaInput[], max: number, refused?: (input: MediaInput, why: PhotoRefusal) => void): SentItem[] {
   const sent: SentItem[] = []
   for (const input of items) {
     if (sent.length >= max) break
     const type = classifyMime(input.mime)
     if (!type || input.bytes.byteLength === 0) continue
-    const bytes = type.mime === 'image/jpeg' ? stripJpegMetadata(input.bytes) : input.bytes
-    sent.push({ number: sent.length + 1, input: bytes === input.bytes ? input : { ...input, bytes }, kind: type.kind, mime: type.mime })
+    if (type.kind === 'video') {
+      sent.push({ number: sent.length + 1, input, kind: type.kind, mime: type.mime })
+      continue
+    }
+    const bytes = stripImageMetadata(input.bytes, type.mime)
+    if (bytes === undefined) {
+      refused?.(input, hasStripper(type.mime) ? 'unreadable' : 'no_stripper')
+      continue
+    }
+    sent.push({ number: sent.length + 1, input: { ...input, bytes }, kind: type.kind, mime: type.mime })
   }
   return sent
 }
@@ -113,20 +136,26 @@ function toBase64(bytes: Uint8Array): string {
 /**
  * Builds the content part of every item. Items over the inline budget go through the Files API if the
  * client offers it; otherwise everything is sent inline and the API decides. The name of every uploaded
- * file is pushed to `uploadedNames` as soon as it exists, so the caller can delete it even if a later
- * upload fails.
+ * file is pushed to `uploadedNames` as soon as the file exists at the provider (the client reports it
+ * through onCreated, before it waits for the provider to process the file), so the caller can delete it
+ * on every way out: a later upload failing, the provider failing to process it, or the deadline passing
+ * while it is still being processed.
  */
 export async function prepareMedia(api: GeminiApi, items: SentItem[], uploadedNames: string[], signal: AbortSignal): Promise<Map<SentItem, InputPart>> {
   const upload = api.uploadFile?.bind(api)
   const uploads = upload ? chooseUploads(items) : new Set<SentItem>()
   const parts = new Map<SentItem, InputPart>()
+  const record = (name: string): void => {
+    if (!uploadedNames.includes(name)) uploadedNames.push(name)
+  }
   for (const item of items) {
     if (!upload || !uploads.has(item)) {
       parts.set(item, toPart(item))
       continue
     }
-    const file = await upload({ bytes: item.input.bytes, mimeType: item.mime }, { signal })
-    uploadedNames.push(file.name)
+    const file = await upload({ bytes: item.input.bytes, mimeType: item.mime }, { signal, onCreated: record })
+    // A client that does not report the name early still gets its file deleted.
+    record(file.name)
     parts.set(item, toPart(item, file))
   }
   return parts

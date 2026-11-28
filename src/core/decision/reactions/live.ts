@@ -226,6 +226,7 @@ function liveAssertions(result: LiveInspectionResult, playbook: Playbook | undef
   const latest = new Map<string, FactAssertion>()
   for (const reported of Array.isArray(result.facts) ? result.facts : []) {
     const spec = typeof reported.key === 'string' ? specs.get(reported.key) : undefined
+    if (playbook?.id === 'wifi' && spec?.key === 'wifi.restored') continue
     const value = spec === undefined ? undefined : validValue(spec, reported.value)
     if (spec === undefined || value === undefined) continue
     const confidence = clampConfidence(reported.confidence)

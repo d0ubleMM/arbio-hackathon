@@ -1,3 +1,4 @@
+import { WIFI_CHECK, wifiReportLines } from '../wifi'
 import type {
   CaseMedia,
   CaseState,
@@ -11,6 +12,7 @@ import type {
   Playbook,
   Scope,
   SelfHelpAttemptState,
+  TicketState,
   TimeWindow,
   UnitAttributeValue,
   WorkRule,
@@ -25,7 +27,8 @@ import { formatWindow } from './time'
 /**
  * The craftsman's brief: everything needed so that nobody has to explain the problem again. Written in the
  * building's operating language. Free text in it comes from guests and models, so it is cleaned of contact
- * data (e-mail addresses, phone numbers, the guest's name) and shortened before it goes onto a ticket.
+ * data (e-mail addresses, phone numbers, the guest's name) and of anything that looks like an access code,
+ * and shortened before it goes onto a ticket.
  */
 
 /** What the brief needs of the work rule; a building brief whose rule is no longer in the playbook passes its own. */
@@ -51,7 +54,11 @@ export function operatingLanguage(scope: Scope, deps: Pick<CoreDeps, 'directory'
  */
 export function buildBrief(world: WorldState, input: BriefInput, deps: CoreDeps): CraftsmanBrief {
   const language = operatingLanguage(input.scope, deps)
-  const clean = cleanerFor(input.cases, deps)
+  if (input.rule.id === WIFI_CHECK) {
+    return { problem: input.cases.flatMap(wifiReportLines), tried: [], equipment: [], missingEquipment: [],
+      evidence: [], access: { mode: 'unknown' }, likelyParts: [] }
+  }
+  const clean = cleanerFor(input.cases, deps, language)
   const where = placeOf(world, input, deps)
   // A building job goes to one crew for several flats: it carries no guest's free text (see problemLines, triedSteps).
   const shared = input.scope.level === 'building'
@@ -112,18 +119,101 @@ function placeOf(world: WorldState, input: BriefInput, deps: CoreDeps): Place {
 // Cleaning untrusted text
 // ---------------------------------------------------------------------------------------------------
 
-type Cleaner = (text: string) => string
+export type Cleaner = (text: string) => string
 
 const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g
 const PHONE_LIKE = /\+?\d[\d\s()/.-]{6,}\d/g
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/
+/** A calendar date written in digits ("28.11.2026", "28/11/26", "2026-11-28"): kept, never read as a phone number. */
+const NUMERIC_DATE = /(?<![\p{L}\p{N}.\/-])(?:\d{1,2}([.\/])\d{1,2}\1(?:\d{4}|\d{2})(?![\p{L}\p{N}])|\d{4}-\d{2}-\d{2}(?!\d))/gu
+/** First of the private-use characters that stand in for a date while the other patterns run. */
+const DATE_MARK = 0xe000
+const DATE_MARKS = /[-]/g
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Removes contact data and the names of the guests of these cases, collapses whitespace, shortens. */
-export function cleanerFor(cases: readonly CaseState[], deps: Pick<CoreDeps, 'directory'>): Cleaner {
+// ---- Access codes ----------------------------------------------------------------------------------
+
+/**
+ * A run of 4 to 8 digits that stands on its own (no letter or digit next to it). The reconciler never sees a
+ * secret, only its name, so it cannot compare: whatever looks like a code is removed, unless the text around
+ * it says what else the number is (see keepsNumber).
+ */
+const CODE_LIKE = /(?<![\p{L}\p{N}])\d{4,8}(?![\p{L}\p{N}])/gu
+
+/** "code", "PIN", "Türcode", "key box" within the last words before the number: it is a code, whatever follows. */
+const CODE_WORD = /(code|(?<!\p{L})pin|passwor[dt]|kennwort|kombination|combination|schlüssel(?:box|kasten|tresor)|key\s?box|lock\s?box)(?:[^\p{L}\p{N}]+\p{L}+){0,2}[^\p{L}\p{N}]*$/iu
+/** "Fehlercode", "error code", "postal code": the word "code" for something that is no access code. */
+const OTHER_CODE = /(?:fehler|error|fault|stör(?:ung)?s?|status|post|postal|zip|bar|qr)[\s-]?code$/iu
+/** Words that announce a model, type or fault designation: "Modell 7590", "Fehler 5024", "error 1234". */
+const DESIGNATION_WORD = /(?:modell?|typ|type|serie|series|baureihe|version|fehler(?:code|nummer)?|error(?:\scode)?|fault(?:\scode)?|stör(?:ung)?(?:scode)?|artikel(?:nummer)?|art\.?-?nr|seriennummer|serial(?:\snumber)?)[\s:#.]*$/iu
+/** A designation the number is attached to: "LST-7301", "E-1234", "VC 146/4". Capitals only, so "Tür-1234" is none. */
+const ATTACHED_PREFIX = /(?<![\p{L}\p{N}])\p{Lu}[\p{Lu}\p{N}]*[-./]$/u
+/** The word before the number is a product name: mixed case with a capital inside ("FRITZ!Box", "ecoTEC"). */
+const PRODUCT_NAME = /(?<![\p{L}\p{N}!])(?=[\p{L}\p{N}!]*\p{Ll})(?=[\p{L}\p{N}!]+\p{Lu})\p{L}[\p{L}\p{N}!]*\s$/u
+const YEAR_WORD = /(?<!\p{L})(?:seit|since|baujahr|jahr|year|anno|built\sin|installed|eingebaut)\s$/iu
+const MONTH_WORD = /(?<!\p{L})(?:jan|feb|mär|mar|apr|mai|may|jun|jul|aug|sep|okt|oct|nov|dez|dec)\p{L}*\.?\s$/iu
+const MONTH_BEFORE = /(?<!\d)\d{1,2}[./]$/
+const CLOCK_AFTER = /^\s?(?:uhr|h|hrs?|o['’]clock)(?![\p{L}\p{N}])/iu
+const MONEY_BEFORE = /(?:€|\$|£|(?<!\p{L})(?:eur|euro|chf|usd|gbp))\s?$/iu
+const MONEY_AFTER = /^(?:[.,]\d{1,2})?\s?(?:€|\$|£|(?:eur|euros?|chf|usd|gbp|cent)(?![\p{L}\p{N}]))/iu
+/** Units of a reading: temperature, pressure, power, speed, volume, length, weight, data rate. */
+const UNIT_AFTER =
+  /^(?:[.,]\d+)?\s?(?:°\s?[cf]|%|(?:grad|degrees?|kelvin|bar|mbar|hpa|kpa|psi|w|kw|kwh|watt|v|volt|hz|khz|mhz|ghz|rpm|upm|u\/min|liter|litre|ml|meter|metre|km|cm|mm|m²|m2|qm|sqm|kg|gramm?|mbit(?:\/s)?|kbit(?:\/s)?|gbit(?:\/s)?|mb|gb|ppm|db|lux|mah)(?![\p{L}\p{N}]))/iu
+const DECIMAL_BEFORE = /(?<!\d)\d{1,3}[.,]$/
+const DECIMAL_AFTER = /^[.,]\d{1,3}(?!\d)/
+
+function isYear(run: string): boolean {
+  return run.length === 4 && run >= '1900' && run <= '2099'
+}
+
+function isClock(run: string): boolean {
+  return run.length === 4 && Number(run.slice(0, 2)) <= 24 && Number(run.slice(2)) <= 59
+}
+
+/**
+ * Whether the text around a standalone run of digits says that it is not an access code: a year, a time, an
+ * amount of money, a reading with its unit, a decimal number, a model or fault designation, or a number the
+ * directory itself supplies for the place (the postal code, what is installed). A code word before the number
+ * wins over all of these: "the code 10437" is removed in a building whose postal code is 10437.
+ */
+function keepsNumber(run: string, before: string, after: string, known: ReadonlySet<string>): boolean {
+  const codeWord = CODE_WORD.exec(before)
+  if (codeWord !== null && !OTHER_CODE.test(before.slice(0, codeWord.index + (codeWord[1]?.length ?? 0)))) return false
+  if (known.has(run)) return true
+  if (isYear(run) && (YEAR_WORD.test(before) || MONTH_WORD.test(before) || MONTH_BEFORE.test(before))) return true
+  if (isClock(run) && CLOCK_AFTER.test(after)) return true
+  if (MONEY_BEFORE.test(before) || MONEY_AFTER.test(after)) return true
+  if (UNIT_AFTER.test(after) || DECIMAL_BEFORE.test(before) || DECIMAL_AFTER.test(after)) return true
+  return DESIGNATION_WORD.test(before) || ATTACHED_PREFIX.test(before) || PRODUCT_NAME.test(before)
+}
+
+function withoutCodes(text: string, known: ReadonlySet<string>, placeholder: string): string {
+  return text.replace(CODE_LIKE, (run: string, offset: number) => (keepsNumber(run, text.slice(0, offset), text.slice(offset + run.length), known) ? run : placeholder))
+}
+
+/** The standalone digit runs in what the directory supplies for these cases' flats and buildings. */
+function knownNumbers(cases: readonly CaseState[], deps: Pick<CoreDeps, 'directory'>): Set<string> {
+  const texts: string[] = []
+  for (const buildingId of unique(cases.map((c) => c.buildingId))) {
+    const building = deps.directory.getBuilding(buildingId)
+    if (building !== undefined) texts.push(building.name, building.address.street, building.address.postalCode, building.address.city)
+  }
+  for (const unitId of unique(cases.map((c) => c.unitId))) {
+    const unit = deps.directory.getUnit(unitId)
+    if (unit !== undefined) texts.push(unit.label, ...Object.values(unit.attributes).map(String))
+  }
+  return new Set(texts.flatMap((text) => text.match(CODE_LIKE) ?? []))
+}
+
+/**
+ * Removes contact data, the names of the guests of these cases and what looks like an access code, collapses
+ * whitespace, shortens. `language`: the language of the placeholder that stands where a number was removed
+ * (default: the operating language of the first case's building). Cleaning a cleaned text changes nothing.
+ */
+export function cleanerFor(cases: readonly CaseState[], deps: Pick<CoreDeps, 'directory'>, language?: LanguageTag): Cleaner {
   const nameParts = unique(
     cases.flatMap((c) => {
       const reservation = deps.directory.getReservation(c.reservationId)
@@ -133,9 +223,20 @@ export function cleanerFor(cases: readonly CaseState[], deps: Pick<CoreDeps, 'di
   )
   // \b only knows A to Z, so "Chloé" or "Şahin" would slip through it: letter boundaries in Unicode instead.
   const names = nameParts.length === 0 ? undefined : new RegExp(`(?<![\\p{L}\\p{N}_])(${nameParts.map(escapeRegExp).join('|')})(?![\\p{L}\\p{N}_])`, 'giu')
+  const known = knownNumbers(cases, deps)
+  const firstBuilding = cases[0]?.buildingId
+  const placeholder = say('removedNumber', language ?? (firstBuilding === undefined ? 'de' : (deps.directory.getBuilding(firstBuilding)?.operatingLanguage ?? 'de')))
   return (text) => {
-    let result = text.replace(EMAIL, '[…]').replace(PHONE_LIKE, (match) => (digitCount(match) >= 8 && !ISO_DATE.test(match) ? '[…]' : match))
+    // Dates are set aside first, so that neither the phone pattern nor the code pattern takes them apart.
+    const dates: string[] = []
+    const marked = text.replace(DATE_MARKS, '').replace(NUMERIC_DATE, (date) => {
+      dates.push(date)
+      return String.fromCharCode(DATE_MARK + dates.length - 1)
+    })
+    let result = marked.replace(EMAIL, '[…]').replace(PHONE_LIKE, (match) => (digitCount(match) >= 8 && !ISO_DATE.test(match) ? '[…]' : match))
+    result = withoutCodes(result, known, placeholder)
     if (names !== undefined) result = result.replace(names, '[…]')
+    result = result.replace(DATE_MARKS, (mark) => dates[mark.charCodeAt(0) - DATE_MARK] ?? '')
     result = result.replace(/\s+/g, ' ').trim()
     return result.length > MAX_LINE ? `${result.slice(0, MAX_LINE - 1)}…` : result
   }
@@ -143,6 +244,15 @@ export function cleanerFor(cases: readonly CaseState[], deps: Pick<CoreDeps, 'di
 
 function digitCount(text: string): number {
   return text.replace(/\D/g, '').length
+}
+
+/**
+ * The cleaner for free text about a ticket (a craftsman's note, a staff answer, lines of a stored brief): the
+ * guests of every case of the ticket, the numbers of their flats and buildings.
+ */
+export function ticketCleaner(world: WorldState, ticket: Pick<TicketState, 'caseIds'>, deps: Pick<CoreDeps, 'directory'>, language: LanguageTag): Cleaner {
+  const cases = ticket.caseIds.map((id) => world.cases[id]).filter((c): c is CaseState => c !== undefined)
+  return cleanerFor(cases, deps, language)
 }
 
 // ---------------------------------------------------------------------------------------------------

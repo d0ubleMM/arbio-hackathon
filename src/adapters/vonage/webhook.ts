@@ -14,6 +14,9 @@ import type { Logger, VonageConfig, WebhookRequest } from '@core/contracts'
  * second check a captured token could be replayed with a different body. iat bounds how long a captured
  * request can be replayed at all. Vonage retries a webhook for 24 hours and does not say whether a retry
  * is signed again, so the default age limit is that retry window; pass a smaller one to tighten it.
+ *
+ * Without a signature secret nothing can be checked, so nothing is accepted, in the sandbox as in production:
+ * the webhook address is public, and an unsigned request could come from anyone who knows it.
  */
 
 export const DEFAULT_WEBHOOK_MAX_AGE_SECONDS = 24 * 60 * 60 + 300
@@ -59,15 +62,16 @@ export function createWebhookVerifier(
   }
   let warnedUnsigned = false
 
-  function withoutSecret(): boolean {
+  /** Fails closed: a request that cannot be verified is refused, whatever the sandbox flag says. */
+  function withoutSecret(): false {
     if (!warnedUnsigned) {
       warnedUnsigned = true
-      deps.logger.warn('vonage webhooks are not verified: no signature secret configured', {
-        accepted: config.sandbox,
+      deps.logger.warn('vonage webhooks are refused: no signature secret configured', {
+        accepted: false,
         sandbox: config.sandbox,
       })
     }
-    return config.sandbox
+    return false
   }
 
   return (request) => {

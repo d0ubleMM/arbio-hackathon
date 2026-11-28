@@ -1,3 +1,4 @@
+import { failedWifiCheck, reportsFailedWifiStep, stillBroken, wifiInfoOnly, reportsWifiFault, WIFI_CHECK, WIFI_FIRST_STEP } from '../wifi'
 import { RESERVED_FACTS, isoTime } from '@core/contracts'
 import type {
   AgentAction,
@@ -31,6 +32,23 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   const playbook = view.playbook
   if (playbook === null) return noPlaybookMenu(view)
   const facts = effectiveFacts(view)
+  if (playbook.id === 'wifi') {
+    const c = view.case
+    const latest = c.transcript.at(-1)
+    const report = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(turn => turn.from === 'guest')?.text ?? ''
+    if (c.resolution.reportedWorked === true) return [entry(view, {type:'resolve'})]
+    const checking = ticketsOf(view).some(t => t.derivedFrom.workRuleId === WIFI_CHECK && t.status !== 'closed')
+    if (checking && failedWifiCheck(c) && !c.facts['guest.requests_compensation']?.value) {
+      if (latest?.from !== 'guest') return []
+      if (reportsWifiFault(report) || stillBroken.test(report) || reportsFailedWifiStep(report))
+        return [entry(view, {type:'wait', on:'staff'})]
+    }
+    if (!wifiInfoOnly(report) && !c.selfHelp.length && !failedWifiCheck(c) && c.facts['wifi.restored']?.value !== true &&
+        (c.facts['wifi.status']?.value || reportsWifiFault(report))) {
+      const first = selfHelpMoves(view, playbook, facts).find(m => m.type === 'instruct_guest' && m.stepId === WIFI_FIRST_STEP)
+      if (first) return [entry(view, first)]
+    }
+  }
   const moves = [
     ...askForFacts(view, playbook, facts, 'self_help', []),
     ...mediaMoves(view, playbook, facts),
@@ -197,10 +215,13 @@ function knowledgeQuestionPending(view: CaseView, attributeKey: string): boolean
 }
 
 function selfHelpMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
+  if (playbook.id === 'wifi' && wifiInfoOnly(view.case.transcript.findLast(t => t.from === 'guest')?.text ?? '')) return []
+  if (playbook.id === 'wifi' && (view.case.selfHelp.length > 0 || failedWifiCheck(view.case))) return []
   if (selfHelpAttempts(view) >= view.deps.policyRules.selfHelp.maxAttemptsPerCase) return []
   const moves: AgentAction[] = []
   const asked = new Set<string>()
   for (const step of view.deps.playbook.applicableSelfHelp(playbook, facts, view.case.selfHelp)) {
+    if (step.id === WIFI_FIRST_STEP && !reportsWifiFault(view.case.transcript.findLast(t => t.from === 'guest')?.text ?? '') && !view.case.facts['wifi.status']?.value) continue
     const { missing } = stepAttributes(view, step)
     // The step needs equipment the flat does not have: it cannot apply, and nobody is asked where it is.
     if (missing.some(key => attributeAbsent(view, key))) continue

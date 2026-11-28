@@ -1,17 +1,20 @@
+import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monitoring'
+import { publicWifiReports } from './wifi/public-reports'
+import { configuredWifiProbe } from './wifi/probe'
 /**
  * Composition root: the executable entry point (npm start). Wires the modules exactly as the manifest in
  * src/core/contracts/modules.ts names them, starts the engine and serves HTTP.
  *
- * Order matters in three places: the live sink is created before the engine (the live service is one of the
+ * Order matters in four places: the live sink is created before the engine (the live service is one of the
  * engine's deps, the sink finds the engine later); the snapshot is imported only on an empty log in demo mode;
- * WebSockets are attached once the HTTP server exists.
+ * WebSockets are attached once the HTTP server exists, behind the upgrade guard; and on stop the live sessions
+ * end before the engine does, so that their results still reach the case.
  */
 import { createHmac } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { Server } from 'node:http'
 import { join, resolve } from 'node:path'
 import { serve } from '@hono/node-server'
-import { asId } from '@core/contracts'
 import type {
   AppConfig,
   Clock,
@@ -26,7 +29,6 @@ import type {
   LiveSessionSink,
   Logger,
   Redactor,
-  ReservationId,
   SimDeps,
 } from '@core/contracts'
 import { stateApi } from '@core/state'
@@ -58,9 +60,14 @@ import { createClickHouseEventStore } from '@adapters/clickhouse'
 import type { VonageVideoRoom } from '@adapters/vonage-video'
 import { createApp, guestLinks, LIVE_SOCKET_PATH, reservationsWithOpenCases } from '@server/http'
 import { loadConfigWithReport } from './config'
+import { guardUpgrades } from './http/upgrade-guard'
 import { selectAdapters, type Adapters } from './http/wiring/adapters'
+import { bannerMode, demoBanner } from './http/wiring/banner'
+import { listenHost } from './http/wiring/listen'
 import { LIVE_BASE, LIVE_ROOM_AUDIO_PATH, liveAssetsApp, liveLogger, liveOrigins, livePageCsp, type LiveAssets } from './http/wiring/live'
 import { mockOutbox } from './http/wiring/outbox'
+import { keepServing } from './http/wiring/process-guard'
+import { stopEngineAfterLive } from './http/wiring/shutdown'
 
 const TICK_MS = 30_000
 /** Shared token bucket: generous for a single-page app, tight for login and uploads (see COST in http/guards). */
@@ -110,7 +117,8 @@ type LivePackage = typeof import('../../live/src/index.ts')
 
 interface LiveSetup {
   module: LivePackage
-  service: LiveInspectionService
+  /** The package's own type: besides the contract's methods it has close(), which a stop needs. */
+  service: LiveInspectionService & { close(): Promise<void> }
   assets: LiveAssets
   room?: VonageVideoRoom
   /** Days after resolution until a case's media is deleted; the live consent text names the same number. */
@@ -151,6 +159,7 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
 }
 
 interface Runtime {
+  wifi: ReturnType<typeof openWifiMonitoring>
   config: AppConfig
   logger: Logger
   directory: LiveDirectory
@@ -201,6 +210,8 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const sink = createLiveSink({ media, uploadValidator, logger, host: () => engine })
   const live = await liveSetup({ config, logger, sink })
 
+  const wifi = openWifiMonitoring(wifiStateDir(),configuredWifiProbe(process.env.WIFI_PROBES))
+  const realLookup = adapters.report.some(choice => choice.port === 'lookup' && choice.real) ? adapters.lookup : undefined
   const engineDeps: EngineDeps = {
     store,
     media,
@@ -216,8 +227,10 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     sinks: { analytics: adapters.analyticsSink, tickets: adapters.tickets },
     security: { redactor, secrets, pseudonymizer: createPseudonymizer(config.secrets.pseudonym), uploadValidator, tokens },
     extensions: {
+      wifiProbe:wifi.probe,
+      wifiPublicReports:process.env.WIFI_PUBLIC_LOOKUP === '0' ? null : publicWifiReports(realLookup),
       ...(live === undefined ? {} : { live: live.service }),
-      ...(adapters.lookup === undefined ? {} : { lookup: adapters.lookup }),
+      ...(adapters.lookup === undefined ? {} : { lookup: adapters.lookup, lookupSimulated: adapters.report.some(choice => choice.port === 'lookup' && !choice.real) }),
       ...(adapters.authenticity === undefined ? {} : { authenticity: adapters.authenticity }),
     },
     logger,
@@ -245,7 +258,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     config,
   }
 
-  const runtime: Runtime & { generated: string[] } = { config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
+  const runtime: Runtime & { generated: string[] } = { wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
   if (settable !== undefined) {
     runtime.settable = settable
     runtime.simDeps = simDepsOf({ engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests })
@@ -314,7 +327,7 @@ function voiceMounts(runtime: Runtime): { path: string; app: HttpApp }[] {
 }
 
 function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
-  const list: { path: string; app: HttpApp }[] = []
+  const list: { path: string; app: HttpApp }[] = [{path:wifiReadingPath,app:runtime.wifi.app}]
   if (runtime.simDeps !== undefined) list.push({ path: '/api/dev/sim', app: createSimRoutes(runtime.simDeps) })
   try {
     list.push(...voiceMounts(runtime))
@@ -328,23 +341,24 @@ function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   return list
 }
 
+/**
+ * The demo text for the operator's terminal. Straight to stdout, never through the logger: it contains guest
+ * links. What it shows depends on where the output goes (see wiring/banner.ts; DEMO_BANNER=short for a
+ * projected terminal).
+ */
 function printDemoBanner(runtime: Runtime, generated: string[]): void {
   const { config } = runtime
   const openCases = reservationsWithOpenCases(runtime.engine.world())
   const links = guestLinks({ directory: runtime.directory, tokens: runtime.httpDeps.tokens, publicBaseUrl: config.publicBaseUrl, openCases })
-  const lines = [
-    '',
-    'Arbio case engine, demo mode',
-    `  Back office: ${links.staffUrl}`,
-    generated.includes('STAFF_PASSCODE') ? `  Staff passcode (generated for this run): ${config.secrets.staffPasscode}` : '  Staff passcode: as set in STAFF_PASSCODE',
-    `  Snapshot time: ${runtime.directory.snapshotAt()}`,
-    '  Guest links (* = open case):',
-    ...links.links.slice(0, 20).map((link) => `   ${openCases.has(asId<ReservationId>(link.reservationId)) ? '*' : ' '} ${link.guestName}, ${link.unitLabel} (${link.buildingName}): ${link.url}`),
-    ...(links.links.length > 20 ? [`    ... and ${links.links.length - 20} more at ${config.publicBaseUrl}/api/dev/links`] : []),
-    `  Day replayer: point sim/ at ${config.publicBaseUrl} (endpoints under /api/dev/sim)`,
-    '',
-  ]
-  process.stdout.write(`${lines.join('\n')}\n`)
+  const text = demoBanner({
+    mode: bannerMode(process.env.DEMO_BANNER, process.stdout.isTTY === true),
+    links,
+    openReservations: new Set<string>(openCases),
+    snapshotAt: runtime.directory.snapshotAt(),
+    port: config.port,
+    passcode: { value: config.secrets.staffPasscode, generated: generated.includes('STAFF_PASSCODE') },
+  })
+  process.stdout.write(text)
 }
 
 async function main(): Promise<void> {
@@ -364,13 +378,36 @@ async function main(): Promise<void> {
     ...(runtime.simDeps === undefined ? {} : { demo: demoHelpers(runtime, runtime.simDeps) }),
   }
   const app = createApp(httpDeps)
-  const server = serve({ fetch: app.fetch, port: config.port }, (info) => logger.info('start.listening', { port: info.port }))
+  // Loopback unless HOST says otherwise: the tunnel and the dev proxy connect from this machine, and nothing
+  // else should reach the server over plain HTTP.
+  const bind = listenHost(process.env.HOST)
+  if (bind.ignored) logger.warn('start.host_ignored', { reason: 'not_an_ip_address', listening: bind.hostname })
+  let listening = false
+  const server = serve({ fetch: app.fetch, port: config.port, hostname: bind.hostname }, (info) => {
+    listening = true
+    logger.info('start.listening', { port: info.port, host: info.address })
+  })
+  server.on('error', (error: Error) => {
+    if (listening) return logger.error('http.server_error', { error: error.name })
+    // The port is taken or the address cannot be bound: that is a failed start, not something to keep serving through.
+    process.stderr.write(`The server could not start: ${error.message}\n`)
+    process.exit(1)
+  })
 
   if (runtime.live !== undefined && server instanceof Server) {
     const live = runtime.live
-    live.module.attachLiveWebSocket(server, live.service, { path: LIVE_SOCKET_PATH, allowedOrigins: liveOrigins(config.publicBaseUrl, config.port, config.demoMode), logger: liveLogger(logger) })
-    if (live.room !== undefined) live.module.attachRoomAudioWebSocket(server, live.room, { path: LIVE_ROOM_AUDIO_PATH })
+    // The live package's listeners sit behind the guard: they see an upgrade request only for their own path
+    // and within the client's budget, and whatever they throw is caught (see http/upgrade-guard.ts).
+    const sockets = guardUpgrades(server, {
+      paths: live.room === undefined ? [LIVE_SOCKET_PATH] : [LIVE_SOCKET_PATH, LIVE_ROOM_AUDIO_PATH],
+      rateLimiter: runtime.httpDeps.rateLimiter,
+      logger,
+    })
+    live.module.attachLiveWebSocket(sockets, live.service, { path: LIVE_SOCKET_PATH, allowedOrigins: liveOrigins(config.publicBaseUrl, config.port, config.demoMode), logger: liveLogger(logger) })
+    if (live.room !== undefined) live.module.attachRoomAudioWebSocket(sockets, live.room, { path: LIVE_ROOM_AUDIO_PATH })
   }
+  // From here on an error nobody catches is logged and the server keeps serving (a failed start still exits).
+  keepServing(logger)
 
   // Media of resolved cases is deleted after the retention period the live consent text promises.
   const retention = createRetentionSweep({ media: runtime.httpDeps.media, clock: runtime.clock, logger, retentionDays: runtime.live?.retentionDays ?? DEFAULT_RETENTION_DAYS })
@@ -389,9 +426,10 @@ async function main(): Promise<void> {
     clearInterval(ticker)
     server.close()
     try {
-      await engine.stop()
+      await stopEngineAfterLive({ live: runtime.live?.service, engine, logger })
       await runtime.live?.room?.closeAll()
       await runtime.adapters.analyticsSink.close()
+      runtime.wifi.close()
       await runtime.store.close?.()
     } catch (error) {
       logger.error('stop.failed', { error: error instanceof Error ? error.name : 'unknown' })

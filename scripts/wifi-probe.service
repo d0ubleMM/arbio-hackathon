@@ -1,0 +1,19 @@
+[Unit]
+Description=Arbio apartment Wi-Fi measurement
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/arbio-wifi
+EnvironmentFile=/opt/arbio-wifi/probe.env
+ExecStart=/usr/bin/env node /opt/arbio-wifi/wifi-probe.mjs
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

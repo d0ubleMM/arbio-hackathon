@@ -1,9 +1,10 @@
+import { checkWifiTicket } from '../../wifi/ticket'
 import type { EngineDeps, EngineIo, EventEnvelope, EventPayload, NewEvent, PayloadOf, WorldState } from '@core/contracts'
 import { createContext, errorKind, type IoContext } from './context'
 import { createContractorIntake } from './contractor-intake'
 import { perceiveExternal } from './external'
-import { perceiveGuestMedia, storeGuestMedia } from './guest-media'
-import { createFfmpegTools, type CommandRunner, type MediaTools } from './media-tools'
+import { perceiveGuestMedia, prepareGuestMedia, storeGuestMedia } from './guest-media'
+import { createFfmpegTools, createPreparingTools, type CommandRunner, type MediaTools } from './media-tools'
 import { mirror } from './mirror'
 import { performOutbound, performVerification } from './outbound'
 import { perceiveCorrection, perceiveGuestMessage, perceiveHistory } from './perceive-text'
@@ -34,6 +35,10 @@ function is<T extends EventPayload['type']>(event: EventEnvelope, type: T): even
 }
 
 async function perceive(ctx: IoContext, event: EventEnvelope, world: WorldState): Promise<NewEvent[]> {
+  if (is(event, 'ticket.created')) {
+    const ticket = world.tickets[event.payload.ticketId]
+    return ticket ? checkWifiTicket(ticket, world, ctx.deps) : []
+  }
   if (is(event, 'guest.message_received')) return perceiveGuestMessage(ctx, event, world)
   if (is(event, 'case.history_imported')) return perceiveHistory(ctx, event, world)
   if (is(event, 'plan.correction_requested')) return perceiveCorrection(ctx, event, event.payload.caseId, event.payload.text, world)
@@ -59,10 +64,21 @@ async function guarded<T>(ctx: IoContext, what: string, event: { type: string } 
   }
 }
 
-export function createEngineIoWith(deps: EngineDeps, options: EngineIoOptions = {}): EngineIo {
-  const ctx = createContext(deps, options.mediaTools ?? defaultMediaTools(deps, options.ffmpegRunner))
+/**
+ * The engine I/O plus what the engine may do with an upload before its serial queue: the ffmpeg work. Not part
+ * of the EngineIo contract; an engine that is given a plain EngineIo simply prepares nothing.
+ */
+export interface EngineIoWithPreparation extends EngineIo {
+  prepareGuestMedia(input: { bytes: Uint8Array; declaredMime: string; kind: 'photo' | 'video' | 'audio'; durationSeconds?: number }): Promise<void>
+}
+
+export function createEngineIoWith(deps: EngineDeps, options: EngineIoOptions = {}): EngineIoWithPreparation {
+  // One ffmpeg at a time, whether it runs ahead of the queue or inside it.
+  const tools = createPreparingTools(options.mediaTools ?? defaultMediaTools(deps, options.ffmpegRunner))
+  const ctx = createContext(deps, tools)
   const intake = createContractorIntake(ctx)
   return {
+    prepareGuestMedia: input => prepareGuestMedia(ctx, tools.prepare, input),
     perceive: (event, world) => guarded(ctx, 'perceive', event.payload, () => perceive(ctx, event, world), []),
     perform: (event, world) => guarded(ctx, 'perform', event.payload, () => perform(ctx, event, world), []),
     mirror: (batch, world) => guarded(ctx, 'mirror', undefined, () => mirror(ctx, batch, world), []),
@@ -78,7 +94,7 @@ export function createEngineIoWith(deps: EngineDeps, options: EngineIoOptions = 
   }
 }
 
-export function createEngineIo(deps: EngineDeps): EngineIo {
+export function createEngineIo(deps: EngineDeps): EngineIoWithPreparation {
   return createEngineIoWith(deps)
 }
 

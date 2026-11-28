@@ -12,7 +12,7 @@ import type {
   TimeWindow,
   WorldState,
 } from '@core/contracts'
-import { accessLine, isMarkedConfirmed, operatingLanguage } from './brief'
+import { accessLine, isMarkedConfirmed, operatingLanguage, ticketCleaner, type Cleaner } from './brief'
 import { timeZoneOf } from './contractors'
 import { RECONCILER, unique, unitOf } from './keys'
 import { BACK_OFFICE_LANGUAGE, priorityWord, say, shortTitle, undash } from './texts'
@@ -46,9 +46,9 @@ function bullet(lines: readonly string[]): string[] {
 }
 
 /** The spots the guest confirmed, named on the card so that the craftsman knows where to look first. */
-function confirmedSpotsLine(brief: TicketState['brief'], language: LanguageTag): string[] {
+function confirmedSpotsLine(brief: TicketState['brief'], language: LanguageTag, clean: Cleaner): string[] {
   const mark = say('confirmedMark', language)
-  const spots = brief.evidence.filter((e) => isMarkedConfirmed(e.label, language)).map((e) => e.label.slice(0, -mark.length))
+  const spots = brief.evidence.filter((e) => isMarkedConfirmed(e.label, language)).map((e) => clean(e.label.slice(0, -mark.length)))
   return spots.length === 0 ? [] : [say('jobConfirmedSpots', language, { spots: unique(spots).join('; ') })]
 }
 
@@ -56,7 +56,11 @@ function capitalized(text: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`
 }
 
-/** callOutFee: the after-hours call-out fee the back office approved for this visit. */
+/**
+ * callOutFee: the after-hours call-out fee the back office approved for this visit. The brief's free text
+ * (problem lines, tried steps, marked spots) passes the cleaner once more here, so that a brief stored before a
+ * cleaning rule existed never goes out as it was written.
+ */
 export function jobCardText(world: WorldState, ticket: TicketState, deps: CoreDeps, window?: TimeWindow, callOutFee?: Money): string {
   const language = operatingLanguage(ticket.scope, deps)
   const timeZone = timeZoneOf(ticket, deps)
@@ -65,6 +69,7 @@ export function jobCardText(world: WorldState, ticket: TicketState, deps: CoreDe
   const unit = unitId === undefined ? undefined : deps.directory.getUnit(unitId)
   const address = building === undefined ? '' : `${building.address.street}, ${building.address.postalCode} ${building.address.city}`
   const brief = ticket.brief
+  const clean = ticketCleaner(world, ticket, deps, language)
   const outcome = (o: TicketState['brief']['tried'][number]['outcome']): string =>
     say(o === 'worked' ? 'outcomeWorked' : o === 'did_not_work' ? 'outcomeDidNotWork' : 'outcomeUnclear', language)
   const visit = window ?? ticket.window
@@ -75,12 +80,12 @@ export function jobCardText(world: WorldState, ticket: TicketState, deps: CoreDe
     ...(unit?.floor === undefined || ticket.scope.level === 'building' ? [] : [say('jobFloor', language, { floor: unit.floor })]),
     ...(ticket.dueBy === undefined ? [] : [say('jobDue', language, { due: formatLocal(ticket.dueBy, timeZone, language) })]),
     ...(visit === undefined ? [] : [say('jobWindow', language, { window: formatWindow(visit, timeZone, language) })]),
-    ...(brief.problem.length === 0 ? [] : [say('jobProblem', language), ...bullet(brief.problem)]),
-    ...(brief.tried.length === 0 ? [] : [say('jobTried', language), ...bullet(brief.tried.map((t) => `${capitalized(outcome(t.outcome))}: ${t.step}`))]),
+    ...(brief.problem.length === 0 ? [] : [say('jobProblem', language), ...bullet(brief.problem.map(clean))]),
+    ...(brief.tried.length === 0 ? [] : [say('jobTried', language), ...bullet(brief.tried.map((t) => `${capitalized(outcome(t.outcome))}: ${clean(t.step)}`))]),
     ...(brief.equipment.length === 0 ? [] : [say('jobEquipment', language), ...bullet(brief.equipment.map((e) => `${e.label}: ${e.value}`))]),
     ...(brief.missingEquipment.length === 0 ? [] : [say('jobMissing', language, { keys: brief.missingEquipment.join(', ') })]),
     ...(brief.evidence.length === 0 ? [] : [say('jobPictures', language, { count: unique(brief.evidence.map((e) => e.mediaId)).length })]),
-    ...confirmedSpotsLine(brief, language),
+    ...confirmedSpotsLine(brief, language, clean),
     ...(ticket.needsAccess ? [say('jobAccess', language, { access: accessLine(brief.access, timeZone, language) })] : []),
     ...(brief.likelyParts.length === 0 ? [] : [say('jobParts', language, { parts: brief.likelyParts.join(', ') })]),
     ...(callOutFee === undefined ? [] : [say('jobCallOutApproved', language, { fee: formatMoney(callOutFee, language) })]),

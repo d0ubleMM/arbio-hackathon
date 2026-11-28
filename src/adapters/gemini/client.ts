@@ -95,11 +95,20 @@ export interface CallOptions {
   signal: AbortSignal
 }
 
+export interface UploadOptions extends CallOptions {
+  /**
+   * Called with the provider's name of the file as soon as the file exists there, which is before it can
+   * be used and before uploadFile resolves. Whoever uploads must be able to delete the file also when the
+   * wait for its processing ends with the deadline or with a failure.
+   */
+  onCreated?: (name: string) => void
+}
+
 export interface GeminiApi {
   createInteraction(request: InteractionRequest, options: CallOptions): Promise<InteractionResult>
   createDecision(request: DecisionRequest, options: CallOptions): Promise<DecisionResult>
   /** Optional: without it large media is sent inline. Resolves once the file can be used in a request. */
-  uploadFile?(file: { bytes: Uint8Array; mimeType: string }, options: CallOptions): Promise<UploadedFile>
+  uploadFile?(file: { bytes: Uint8Array; mimeType: string }, options: UploadOptions): Promise<UploadedFile>
   deleteFile?(name: string, options: CallOptions): Promise<void>
 }
 
@@ -140,9 +149,11 @@ export function createSdkGeminiApi(apiKey: string, fetchImpl?: typeof fetch): Ge
       return { answers: result.answers }
     },
 
-    async uploadFile(file, { signal }) {
+    async uploadFile(file, { signal, onCreated }) {
       const blob = new Blob([copyToArrayBuffer(file.bytes)], { type: file.mimeType })
       let current = await sdk.files.upload({ file: blob, config: { mimeType: file.mimeType, abortSignal: signal } })
+      // From here on the file is at the provider, whatever happens to the wait below.
+      if (current.name !== undefined) onCreated?.(current.name)
       while (current.state === FileState.PROCESSING && current.name !== undefined) {
         await pause(FILE_POLL_MS, signal)
         current = await sdk.files.get({ name: current.name, config: { abortSignal: signal } })

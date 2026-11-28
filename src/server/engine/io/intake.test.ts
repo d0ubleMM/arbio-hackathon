@@ -113,6 +113,8 @@ describe('intakeContractorMessages', () => {
     expect(ofType(events, 'contractor.message_received')).toHaveLength(1)
     expect(ofType(events, 'contractor.message_received')[0]?.ticketId).toBeUndefined()
     expect(ofType(events, 'question.asked')[0]).toMatchObject({ caseIds: [], team: 'local_ops' })
+    // The loop appends what the intake returns; from then on the log is the record of what was taken in.
+    await harness.deps.store.append(events, AT)
     expect(await io.intakeContractorMessages([message], log.world)).toEqual([])
   })
 })

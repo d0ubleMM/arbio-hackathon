@@ -1,3 +1,4 @@
+import { WIFI_CHECK } from '../../core/wifi'
 import { createHash } from 'node:crypto'
 import { isResourceId } from '../../../data/arbio/schema'
 import type { EventEnvelope, TicketCreated } from '../../core/contracts/events'
@@ -57,6 +58,8 @@ export function pilotIssueContext(ticket: JobContext, prior: EventEnvelope[]) {
  * first receipt retries an identical command. All text below comes from fixed local vocabulary. */
 export function buildPilotJobCard(ticket: TicketCreated, prior: EventEnvelope[], repairInstructions: readonly string[] = []): ExternalTicket {
   const location = routing(ticket.scope)
+  if (ticket.derivedFrom.workRuleId === WIFI_CHECK && ticket.team === 'central_ops' && !ticket.needsAccess)
+    return { ...location, title:'Remote Wi-Fi diagnosis', description:ticket.brief.problem.join('\n'), team:ticket.team, priority:ticket.priority,status:'open' }
   const titles: Record<Issue,string> = { tap: 'Inspect reported water fixture', hot_water: 'Inspect hot water supply',
     wifi: 'Inspect wireless connection', cleanliness: 'Arrange cleaning' }
   const { kind, room: namedRoom, guestTurns, source } = pilotIssueContext(ticket, prior)

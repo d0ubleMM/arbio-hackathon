@@ -75,6 +75,7 @@ test.each(['guest','desk','tick'] as const)('the first %s read yields to main, r
     const after = await guestData()
     expect(after).toMatchObject({handedToMain:true,messages:initial.messages})
     expect(after.mainCaseId).toBeUndefined()
+    expect(JSON.stringify(after)).not.toContain(first)
     expect(await deskCases()).toContainEqual(expect.objectContaining({id:caseId,mainCaseId:first}))
     await mainEvents([{actor,payload:{type:'case.resolved',caseId:first,confirmedBy:'guest'}}])
     const detail=await app.request(origin+'/api/pilot/cases/'+caseId,{headers:staff})
@@ -85,6 +86,12 @@ test.each(['guest','desk','tick'] as const)('the first %s read yields to main, r
     expect(history.some(e=>e.payload.type==='ticket.external_synced')).toBe(false)
     expect(history.filter(e=>e.payload.type==='question.asked')).toHaveLength(1)
     expect(history.filter(e=>e.payload.type==='ticket.closed')).toHaveLength(1)
+    const q=history.find(e=>e.payload.type==='question.asked')?.payload
+    if(q?.type!=='question.asked') throw Error('missing routing question')
+    expect((await post('/api/pilot/workload/decisions',{kind:'decide',itemId:q.questionId,decision:'approve',
+      expectedRevision:0,requestId:randomUUID()},staff)).status).toBe(200)
+    expect(store.engine.world().questions[q.questionId].status).toBe('answered')
+    expect((await guestData()).messages).toEqual(initial.messages)
   } finally {main.close(); store.close(); rmSync(dir,{recursive:true,force:true})}
 })
 

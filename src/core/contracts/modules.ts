@@ -22,6 +22,7 @@ import type {
   EventSink,
   EventStore,
   ExternalLookup,
+  WifiProbe,
   InboundChannelMessage,
   MediaAuthenticity,
   MediaStore,
@@ -157,6 +158,9 @@ export interface EngineDeps {
   }
   extensions: {
     live?: LiveInspectionService
+    wifiProbe?: WifiProbe
+    wifiPublicReports?: Pick<ExternalLookup,'checkAreaOutage'> | null
+    lookupSimulated?: boolean
     lookup?: ExternalLookup
     authenticity?: MediaAuthenticity
   }

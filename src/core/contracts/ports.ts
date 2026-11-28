@@ -1,4 +1,4 @@
-import type { CaseId, IsoTime, MediaId } from './ids'
+import type { CaseId, IsoTime, MediaId, UnitId } from './ids'
 import type { CaseCategory, LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
 import type { DecisionContext, ModelDecision, QuestionKind } from './actions'
 import type { FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
@@ -427,6 +427,9 @@ export interface ApplianceHelp {
   /** Short extract relevant to the symptom. Untrusted web content: shown to staff, never executed or obeyed. */
   extract: string
 }
+
+export type WifiMeasurement = 'online' | 'dns_failed' | 'https_failed' | 'both_failed' | 'unreachable' | 'unconfigured'
+export type WifiProbe = (unitId: UnitId) => Promise<WifiMeasurement>
 
 export interface OutageHint {
   title: string

@@ -3,6 +3,8 @@ import { loadArbioPack, type ArbioPack } from '../../../data/arbio/load'
 import { jobsOfReservation } from '../../../data/arbio/indexes'
 import { reservationDoorCodes } from '../../../data/arbio/to-reference'
 import type { SeedReference, SeedSecret } from '../../core/contracts/modules'
+import type { HistoryMessage } from '../../core/contracts/reference'
+import type { ReservationId } from '../../core/contracts/ids'
 import type { Redactor } from '../../core/contracts/security'
 import { secretRules } from '../security/dictionary'
 import { applyRules } from '../security/patterns'
@@ -17,7 +19,7 @@ interface Job {
 }
 interface PackSnapshot extends SeedReference {
   jobs: Job[]
-  history?: unknown
+  history?: Partial<Record<ReservationId, HistoryMessage[]>>
 }
 type Secret = SeedSecret & { reservationId?: string; deviceId?: string; validFrom?: string; validUntil?: string }
 interface PartnerJob { title: string; when: string; status: string }
@@ -54,6 +56,7 @@ export function loadPilotReference(dir?: string) {
   const mappers: PackMappers = official
   let reference: SeedReference
   let secrets: Secret[]
+  let history: Partial<Record<ReservationId, HistoryMessage[]>> = {}
   let readJobs: (reservationId: string) => Job[]
   if (mappers.loadArbioSnapshot) {
     const snapshot = mappers.loadArbioSnapshot(dir)
@@ -62,6 +65,7 @@ export function loadPilotReference(dir?: string) {
     reference = { ...snapshot, history: {}, jobs: snapshot.jobs.map(job => ({
       ...job, name: projectJob(job, 'en').title, notes: undefined, assignees: [],
     })) } as PackSnapshot
+    history = snapshot.history ?? {}
     secrets = snapshot.secrets
     readJobs = id => snapshot.jobs.filter(job => job.reservationId === id)
   } else if (mappers.toSeedReference) {
@@ -92,6 +96,10 @@ export function loadPilotReference(dir?: string) {
   reference = { ...reference, secrets: reference.secrets.filter((entry: Secret) =>
     !entry.reservationId && !entry.deviceId && !entry.validFrom && !entry.validUntil) }
   return { reference,
+    // Only the case-bound staff coach consumes this input. Its projection redacts every displayed excerpt.
+    conversationHistory(id: ReservationId) {
+      return (history[id] ?? []).filter(m => m.from === 'guest' || m.from === 'staff')
+    },
     partnerJobs(reservationId: string, language: 'de' | 'en' = 'de'): PartnerJob[] {
       return stays.has(reservationId) ? readJobs(reservationId).map(j => projectJob(j, language))
         .sort((a, b) => (a.when || '~').localeCompare(b.when || '~')) : []

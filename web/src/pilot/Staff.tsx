@@ -237,6 +237,7 @@ function DeskInbox({
           <h1>{t('Posteingang', 'Inbox')}</h1>
         </div>
         <div className="pl-actions">
+          <a className="pl-button" href="/practice">{t('Übungsanruf', 'Practice call')}</a>
           <a className="pl-button" href="/workload">{t('Einsatzplanung', 'Workload')} ↗</a>
           {!data?.ownershipUnavailable && <button
             className="pl-button solid"
@@ -337,7 +338,7 @@ export function StaffDetail({
 }) {
   const api = '/api/pilot/cases/' + encodeURIComponent(id),
     record = usePoll<StaffCase>(api),
-    share = useAction()
+    share = useAction(), wifiAction = useAction()
   const [link, setLink] = useState(''),
     [showLink, setShowLink] = useState(false)
   const data = record.data
@@ -418,6 +419,7 @@ export function StaffDetail({
                           <Chip status={j.status} t={t} />
                         </div>
                         <small>{word(j.team, t)}</small>
+                        {j.wifiDiagnostics?.map(line => <p key={line}>{line}</p>)}
                         {j.externalId && (
                           <p>
                             {t('Externe Referenz', 'External reference')} · {j.externalId}
@@ -432,8 +434,20 @@ export function StaffDetail({
                           <span className="pl-source">
                             {j.ticketSource === 'simulated'
                               ? t('Simulierte Rückmeldung', 'Simulated update')
-                              : t('Externes Ticketsystem', 'External ticket system')}
+                              : j.ticketSource === 'internal' ? t('Arbio · Zentrales Serviceteam','Arbio · Central operations') : j.wifiDiagnostics && !j.externalId
+                                ? t('Übermittlung an externes Ticketsystem ausstehend','Pending external ticket acknowledgement') : t('Externes Ticketsystem', 'External ticket system')}
                           </span>
+                        )}
+                        {j.ticketSource === 'internal' && j.wifiRevision !== undefined && ['open','accepted'].includes(j.status) && (
+                          <div>
+                            {j.wifiAcceptedBy && <p>{t('Übernommen von', 'Accepted by')} {sessionLabel(j.wifiAcceptedBy,t)}</p>}
+                            <button className="pl-button" disabled={wifiAction.busy} onClick={() => void wifiAction.run(async () => {
+                              await post(api + '/jobs/' + encodeURIComponent(j.id) + '/wifi-status',
+                                {action:j.status === 'open' ? 'accept' : 'done',revision:j.wifiRevision}, true, crypto.randomUUID())
+                              await record.refresh()
+                            })}>{j.status === 'open' ? t('WLAN-Ticket übernehmen','Accept Wi-Fi ticket') : t('Gast um Bestätigung bitten','Ask guest to confirm')}</button>
+                            <Feedback error={wifiAction.error} t={t}/>
+                          </div>
                         )}
                         <StaffRepair shareOrigin={data.shareOrigin} job={j} api={api} t={t} />
                         {data.appointments?.filter(item => item.ticketId === j.id).map(item =>

@@ -11,7 +11,11 @@ import {
 
 /**
  * WhatsApp without WhatsApp: sends are recorded, inbound bodies are already-normalised message arrays (what
- * the demo and the day replayer post), and media is whatever was registered under its URL.
+ * the demo and the day replayer hand to the engine), and media is whatever was registered under its URL.
+ *
+ * The mock has no provider and therefore nothing that could sign a webhook: verifyWebhook always answers false.
+ * The day replayer and the dev route call engine.handleContractorMessages directly, so nothing legitimate posts
+ * to the webhook route of a server that runs on this channel.
  */
 
 export interface MockMessagingOptions {
@@ -101,7 +105,8 @@ export function createMockMessaging(options: MockMessagingOptions = {}): MockMes
     },
 
     verifyWebhook() {
-      return true
+      // Never true: an unverifiable request must not be taken for a craftsman's message (see the note above).
+      return false
     },
 
     parseInbound(body) {

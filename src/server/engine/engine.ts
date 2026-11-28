@@ -1,3 +1,5 @@
+import { stillBroken } from '../../core/wifi'
+import { checkWifiTicket, wifiCheckDue } from '../wifi/ticket'
 import type {
   Actor,
   CaseId,
@@ -24,7 +26,35 @@ export interface EngineHandle extends Engine {
   reset(): Promise<void>
   /** Takes over the result of a finished live session (called by the live sink). */
   completeLiveSession(result: LiveInspectionResult): Promise<void>
+  /**
+   * The provider recordings of the media rooms of a case's live sessions (only with room recording switched
+   * on). Kept so that the team can attach or delete a recording; see RoomRecordingNote.
+   */
+  liveRecordingsOf(caseId: CaseId): RoomRecordingNote[]
 }
+
+/**
+ * A room recording a live session left at the video provider. The event contract has no field for it yet
+ * (live.session_completed carries stills and clips only), so the engine keeps the note in memory for the
+ * life of the process and writes one log line with the ids, which survives a restart.
+ */
+export interface RoomRecordingNote {
+  caseId: CaseId
+  sessionId: string
+  recordingId: string
+  durationSeconds?: number
+  endedAt: string
+}
+
+/** What the engine does with an upload before its queue, if the I/O offers it (createEngineIo does). */
+export type EngineIoWithOptionalPreparation = EngineIo & {
+  prepareGuestMedia?: (input: Parameters<Engine['ingestGuestMedia']>[0]) => Promise<void>
+}
+
+/** How long a new live session waits for the previous one of the same case to end. */
+const END_PREVIOUS_SESSION_MS = 5_000
+const MAX_RECORDING_NOTES = 500
+const RECORDING_ID = /^[A-Za-z0-9._:-]{1,128}$/
 
 const DEFAULT_LANGUAGE: LanguageTag = 'en'
 const LIVE_ACTOR: Actor = { kind: 'agent', component: 'live' }
@@ -55,12 +85,13 @@ function stillOpen(world: WorldState): CaseId[] {
     .map((caseState) => caseState.id)
 }
 
-export function createEngineWithIo(deps: EngineDeps, io: EngineIo): EngineHandle {
+export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPreparation): EngineHandle {
   const { core, logger } = deps
   const coreDeps = coreDepsOf(deps)
   const loop = createLoop(deps, io, coreDeps)
   const queue = createSerialQueue()
   let stopped = false
+  let recordings: RoomRecordingNote[] = []
 
   function serial<T>(job: () => Promise<T>): Promise<T> {
     if (stopped) return Promise.reject(new Error('the engine has been stopped'))
@@ -101,6 +132,12 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIo): EngineHandle
   }
 
   async function ingestGuestMedia(input: Parameters<Engine['ingestGuestMedia']>[0]): ReturnType<Engine['ingestGuestMedia']> {
+    // The re-encode of a video and the extraction of its sound take seconds. They run here, before the
+    // queue, so that every other case is served meanwhile; the perception step inside the queue finds the
+    // results ready. A stopped engine and an unknown case prepare nothing.
+    if (!stopped && io.prepareGuestMedia !== undefined && caseOf(input.caseId) !== undefined) {
+      await guarded(logger, 'media preparation', async () => (await io.prepareGuestMedia?.(input), []), { caseId: input.caseId })
+    }
     return serial(async () => {
       if (caseOf(input.caseId) === undefined) return { ok: false, reason: 'unknown_case' }
       try {
@@ -160,7 +197,9 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIo): EngineHandle
   async function tick(): Promise<void> {
     await serial(async () => {
       const world = loop.world()
+      const due = Object.values(world.tickets).filter(t => wifiCheckDue(t, world, deps.clock.now().getTime())).slice(0, 3)
       const events = [
+        ...(await Promise.all(due.map(t => guarded(logger, 'wifi.diagnosis', () => checkWifiTicket(t, world, deps))))).flat(),
         ...(await guarded(logger, 'reconciler.tick', () => core.reconciler.tick(world, coreDeps))),
         ...(
           await Promise.all(
@@ -173,7 +212,36 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIo): EngineHandle
     })
   }
 
+  function runningLiveSession(caseId: CaseId): string | undefined {
+    const session = caseOf(caseId)?.liveSession
+    return session?.status === 'started' ? session.sessionId : undefined
+  }
+
+  async function endLiveSession(live: NonNullable<EngineDeps['extensions']['live']>, caseId: CaseId, sessionId: string): Promise<void> {
+    try {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const waited = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, END_PREVIOUS_SESSION_MS)
+        timer.unref?.()
+      })
+      await Promise.race([live.end(sessionId, 'guest_ended'), waited])
+      if (timer !== undefined) clearTimeout(timer)
+    } catch (error) {
+      // A session the service no longer knows has ended already.
+      logger.warn('engine: previous live session could not be ended', { caseId, error: describeError(error) })
+    }
+  }
+
+  /**
+   * One live session per case: starting a new one ends the one that is still running. Otherwise every start
+   * leaves a session with its own model loop and speech connection behind for minutes, and one guest link can
+   * open them by the dozen. The previous session is ended before the queue is entered: its result is handed
+   * back through the queue (completeLiveSession), so waiting for it inside the queue would never return.
+   */
   async function startLiveSession(input: { caseId: CaseId }): ReturnType<Engine['startLiveSession']> {
+    const service = deps.extensions.live
+    const previous = runningLiveSession(input.caseId)
+    if (!stopped && deps.config.features.liveInspection && service !== undefined && previous !== undefined) await endLiveSession(service, input.caseId, previous)
     return serial(async () => {
       const live = deps.extensions.live
       if (!deps.config.features.liveInspection) return { ok: false, reason: 'feature_off' }
@@ -183,7 +251,11 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIo): EngineHandle
       try {
         const redact = deps.security.redactor.forReservation(caseState.reservationId)
         const brief = briefForProvider(core.decision.liveBrief(loop.world(), input.caseId, coreDeps), input.caseId, redact)
-        const session = await live.create(brief)
+        // Still one running (two starts at the same moment): it is ended without waiting, because its result
+        // comes back through this queue. That result finds the new session in its place and is ignored.
+        const raced = runningLiveSession(input.caseId)
+        if (raced !== undefined) void endLiveSession(live, input.caseId, raced)
+        const session = await live.create(brief, { redact })
         await loop.run([{ actor: LIVE_ACTOR, payload: { type: 'live.session_started', caseId: input.caseId, sessionId: session.sessionId } }])
         return { ok: true, sessionId: session.sessionId, sessionToken: session.sessionToken }
       } catch (error) {
@@ -201,8 +273,11 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIo): EngineHandle
       const session = caseState?.liveSession
       if (caseState === undefined || session?.sessionId !== result.sessionId || session.status !== 'started') {
         logger.warn('engine: live result for no matching session ignored', { sessionId: result.sessionId })
+        // Its room recording exists at the provider all the same: it stays findable for the team.
+        if (caseState !== undefined) noteRecording(caseId, result)
         return
       }
+      noteRecording(caseId, result)
       // Only media that the sink stored for this very case may be attached.
       const own = new Set<string>(caseState.media.filter((media) => media.origin === 'live_session').map((media) => media.mediaId))
       const keep = (ref: string): ref is MediaId => own.has(ref)
@@ -210,11 +285,30 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIo): EngineHandle
         stills: result.stills.map((still) => still.mediaRef).filter(keep),
         clips: result.clips.map((clip) => clip.mediaRef).filter(keep),
       }
-      const events = await guarded(logger, 'decision.absorbLiveResult', () => core.decision.absorbLiveResult(loop.world(), caseId, result, mediaIds, coreDeps), {
+      // Camera observations cannot establish that the guest has regained internet access.
+      // Restoration is handled by the guest's transcript or their explicit confirmation.
+      const feedback = caseState.playbookId === 'wifi' ? {
+        ...result,
+        selfHelp: (result.selfHelp ?? []).filter(step => step.worked === false &&
+          result.transcript?.some(line => line.speaker === 'guest' && stillBroken.test(line.text))),
+      } : result
+      const events = await guarded(logger, 'decision.absorbLiveResult', () => core.decision.absorbLiveResult(loop.world(), caseId, feedback, mediaIds, coreDeps), {
         caseId,
       })
       await loop.run(events)
     })
+  }
+
+  /** Keeps the provider's recording id with the case, so that the recording can be attached or deleted. */
+  function noteRecording(caseId: CaseId, result: LiveInspectionResult): void {
+    const recording = result.roomRecording
+    if (recording === undefined || typeof recording.recordingId !== 'string' || !RECORDING_ID.test(recording.recordingId)) return
+    if (recordings.some((note) => note.recordingId === recording.recordingId)) return
+    const durationSeconds = typeof recording.durationSeconds === 'number' && Number.isFinite(recording.durationSeconds) ? recording.durationSeconds : undefined
+    recordings.push({ caseId, sessionId: result.sessionId, recordingId: recording.recordingId, ...(durationSeconds === undefined ? {} : { durationSeconds }), endedAt: result.endedAt })
+    if (recordings.length > MAX_RECORDING_NOTES) recordings = recordings.slice(-MAX_RECORDING_NOTES)
+    // The durable trace until the event contract can carry the id: identifiers only, no content.
+    logger.info('engine: live room recording kept at the provider', { caseId, sessionId: result.sessionId, recordingId: recording.recordingId, durationSeconds })
   }
 
   async function replay(): Promise<void> {
@@ -257,5 +351,6 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIo): EngineHandle
     handleContractorMessages,
     startLiveSession,
     completeLiveSession,
+    liveRecordingsOf: (caseId) => recordings.filter((note) => note.caseId === caseId),
   }
 }

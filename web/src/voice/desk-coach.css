@@ -1,0 +1,23 @@
+.voice-handover > .desk-coach {
+  background: #f8faf6; border: 1px solid #c9d7cb; border-top: 3px solid var(--call-accent);
+  border-radius: 10px; padding: clamp(15px, 3vw, 24px); overflow-wrap: anywhere;
+}
+.desk-coach header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 3px 12px; }
+.voice-handover .desk-coach h3 { margin: 0; font-size: 1.25rem; }
+.desk-coach header small { color: #50685c; font-size: .78rem; }
+.desk-coach .desk-situation { margin-top: 7px; color: #375847; font-weight: 600; }
+.voice-handover .desk-coach h4 { margin: 0 0 7px; font-family: inherit; font-size: .86rem; font-weight: 650; line-height: 1.4; }
+.voice-handover .desk-reply { margin-block: 15px; padding: 14px 16px; background: #e9f2e9; border-radius: 6px; }
+.voice-handover .desk-reply p { font-size: clamp(1.03rem, 1.8vw, 1.22rem); line-height: 1.46; margin-bottom: 9px; }
+.voice-handover .desk-reply button { color: var(--call-accent); margin: 0; }
+.voice-handover .desk-heard, .voice-handover .desk-evidence { font-size: .9rem; }
+.voice-handover .desk-heard p { margin: 7px 0; }
+.voice-handover .desk-tip strong { display: block; font-size: .85rem; margin-bottom: 3px; }
+.voice-handover .desk-lookup { padding-top: 14px; border-top: 1px solid var(--call-line); margin-top: 14px; }
+.voice-handover .desk-lookup button { min-height: 40px; padding: 7px 10px; margin: 2px 4px 4px 0; font-size: .85rem; }
+.voice-handover .desk-lookup button[aria-pressed=true] { background: var(--call-accent); color: white; }
+.voice-handover .desk-records { margin: 8px 0 0; font-size: .9rem; }
+.voice-handover .desk-records div { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px; border-top: 1px solid #d9e1d8; }
+.voice-handover .desk-records dd { white-space: normal; line-height: 1.45; }
+
+.panel--call #call-title { scroll-margin-top: 5rem; }

@@ -116,8 +116,22 @@ export function mediaId(value: string): MediaId {
   return asId<MediaId>(value)
 }
 
+/**
+ * The smallest file the JPEG metadata stripper follows from start to end: a quantisation table, a frame
+ * header, a scan with `scanBytes` bytes of picture data, the end marker. It carries no metadata, so the
+ * stripper returns the same bytes. (Photos that cannot be followed are not sent at all.)
+ */
+export function minimalJpeg(scanBytes = 2): Uint8Array {
+  const head = [0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 0x00, 0x01, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00]
+  const bytes = new Uint8Array(head.length + scanBytes + 2)
+  bytes.set(head)
+  bytes.fill(0x12, head.length, head.length + scanBytes)
+  bytes.set([0xff, 0xd9], head.length + scanBytes)
+  return bytes
+}
+
 export function photo(id: string, extra: Partial<MediaInput> = {}): MediaInput {
-  return { mediaId: mediaId(id), mime: 'image/jpeg', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), ...extra }
+  return { mediaId: mediaId(id), mime: 'image/jpeg', bytes: minimalJpeg(), ...extra }
 }
 
 export function video(id: string, extra: Partial<MediaInput> = {}): MediaInput {
