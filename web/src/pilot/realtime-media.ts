@@ -69,6 +69,6 @@ export async function liveFrame(video: HTMLVideoElement, canvas: HTMLCanvasEleme
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
   for (const quality of [selected ? .85 : .75, .48]) {
     const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality))
-    if (blob?.type === 'image/jpeg' && blob.size > 0 && blob.size <= (selected ? 1024 * 1024 : 128 * 1024)) return blob
+    if (blob && (!selected || (blob.type === 'image/jpeg' && blob.size > 0)) && blob.size <= (selected ? 1024 * 1024 : 128 * 1024)) return blob
   }
 }

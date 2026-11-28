@@ -204,8 +204,6 @@ export function createRealtimeRoutes(deps: {
     if (clean.length > maxBytes) throw new Rejected(413)
     const allowed = await realtime?.screenFrame?.(clean, signal).catch(() => false)
     await deps.refreshOwnership(s.caseId)
-    active(s)
-    if (signal.aborted) throw new Rejected(408)
     return allowed ? clean : undefined
   }
   app.use(base+'/*', async (ctx,next) => {
@@ -299,6 +297,8 @@ export function createRealtimeRoutes(deps: {
       if (prior) return prior.digest === digest ? ctx.json({shared:prior.shared}) : ctx.body(null,409)
       if (s.selections.size >= 32) return ctx.body(null,429)
       const clean = await screen(s, bytes, signal, 1024 * 1024, 512 * 1024)
+      active(s)
+      if (signal.aborted) return ctx.body(null,408)
       if (s.inputRevision !== revision || s.voiceBusy) return ctx.body(null,409)
       if (clean) s.connection.selectedFrame(clean)
       s.selections.set(key.data, {digest, shared:!!clean})
@@ -330,6 +330,8 @@ export function createRealtimeRoutes(deps: {
       try {
         const signal=AbortSignal.any([s.controller.signal,ctx.req.raw.signal,AbortSignal.timeout(4000)])
         const clean = await screen(s, raw, signal, 1_000_000, maxFrame*3)
+        active(s)
+        if (signal.aborted) return ctx.body(null,408)
         if (clean) {
           if (s.frameHeld) push(s,{type:'frame_clear'})
           s.frameHeld=false
