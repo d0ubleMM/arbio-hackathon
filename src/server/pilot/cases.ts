@@ -1,7 +1,8 @@
 import { createPilotWifi, type PilotWifiOptions } from './wifi'
 import { WIFI_CHECK, freshWifiEpisode, reportsWifiFault, wifiRestoredText } from '../../core/wifi'
-import { pilotTicketActor } from './main-ownership'
-import type { CaseId, PlanId, ReservationId } from '../../core/contracts/ids'
+import { heatingReply, legacyHeatingComplaint } from './heating'
+import { mainCaseFor, pilotTicketActor } from './main-ownership'
+import type { CaseId, MediaId, PlanId, ReservationId } from '../../core/contracts/ids'
 import { isoTime } from '../../core/contracts/ids'
 import type { NewEvent, TicketCreated } from '../../core/contracts/events'
 import type { Directory } from '../../core/contracts/reference'
@@ -24,6 +25,15 @@ export function shortHeadline(c: CaseState) {
     (c.language.startsWith('de') ? 'Neue Gastmeldung' : 'New guest case')
   ).slice(0, 140)
 }
+export function guestPlanEvent(store: PilotStore, c: CaseState, plan: NonNullable<PilotAssessment['plan']>, understanding: string, newMedia?: MediaId): NewEvent {
+  const evidence = c.media.map(m => m.mediaId)
+  if (newMedia) evidence.push(newMedia)
+  return { actor: bot, payload: {
+    type: 'plan.proposed', caseId: c.id, planId: store.ids.next('plan'), version: (c.plan?.version ?? 0) + 1,
+    understanding: [understanding], steps: [{id: plan.team, label: plan.title, kind: 'dispatch', workRuleId: plan.team}],
+    asks: [], basedOnFacts: [], findingMediaIds: evidence,
+  }}
+}
 export function createPilotCases(
   store: PilotStore,
   directory: Directory,
@@ -36,9 +46,11 @@ export function createPilotCases(
     c: CaseState,
     text: string,
     kind: 'info' | 'status' | 'check' | 'instruction' | 'question' | 'holding' = 'info',
+    mediaStep?: string,
   ): NewEvent => ({
     actor: bot,
-    payload: { type: 'agent.message_sent', caseId: c.id, messageId: store.ids.next('message'), kind, text },
+    payload: { type: 'agent.message_sent', caseId: c.id, messageId: store.ids.next('message'), kind, text,
+      ...(mediaStep && {relatesTo: {stepId: mediaStep, mediaPurpose: 'device_error'}}) },
   })
   function keepChecking(c: CaseState, job: TicketState): NewEvent[] {
     const events: NewEvent[] = []
@@ -90,6 +102,7 @@ export function createPilotCases(
             : a.action === 'check_resolution'
               ? 'check'
               : 'question',
+        a.action === 'request_media' ? a.stepId : undefined,
       ),
     ]
     if (a.escalation)
@@ -122,20 +135,7 @@ export function createPilotCases(
     if (a.action === 'check_resolution')
       result.push({ actor: bot, payload: { type: 'resolution.check_sent', caseId: id, ticketIds: [] } })
     if (a.action === 'propose_plan' && a.plan && !c.ticketIds.length && c.plan?.status !== 'proposed')
-      result.push({
-        actor: bot,
-        payload: {
-          type: 'plan.proposed',
-          caseId: id,
-          planId: store.ids.next('plan'),
-          version: (c.plan?.version ?? 0) + 1,
-          understanding: [a.reply],
-          steps: [{ id: a.plan.team, label: a.plan.title, kind: 'dispatch', workRuleId: a.plan.team }],
-          asks: [],
-          basedOnFacts: [],
-          findingMediaIds: c.media.map((m) => m.mediaId),
-        },
-      })
+      result.push(guestPlanEvent(store, c, a.plan, a.reply))
     return result
   }
   const engine = {
@@ -193,7 +193,10 @@ export function createPilotCases(
             message(current,current.language.startsWith('de') ? 'Danke, dass Sie Bescheid sagen. Der WLAN-Fall ist erledigt.' : 'Thanks for letting us know. Your Wi-Fi case is resolved.','status'),
             {actor:guest(current),payload:{type:'case.resolved',caseId:c.id,confirmedBy:'guest'}}]
         }
-        return [...turn, ...event(current, assessment)]
+        // Media and a typed reply can arrive together. Decide against the state in this write transaction.
+        const reply = assessment.kind === 'heating' && (assessment.action === 'request_media' || assessment.action === 'propose_plan')
+          ? { ...assessment, ...heatingReply(current, p.text) } : assessment
+        return [...turn, ...event(current, reply)]
       }, 'pilot.turn/' + p.messageId)
     },
   }
@@ -402,5 +405,16 @@ export function createPilotCases(
       return events
     })
   }
-  return { refreshWifi:wifi.refresh, engine, canConfirm, confirmPlan, resolution }
+  async function resumeHeating(id: CaseId, token: string) {
+    return store.transact(w => {
+      const c = w.cases[id]
+      if (!c || store.tokens.verifyGuestToken(token)?.reservationId !== c.reservationId) throw new PilotConflict()
+      const report = legacyHeatingComplaint(c)
+      if (!report || mainCaseFor(c)) return []
+      const ledger = store.engine.eventsOfCase(id)
+      if (callLifecycle(ledger).phase !== 'assistant' || latestReview(ledger)?.status === 'review') return []
+      return event(c, {kind: 'heating', tone: c.tone, escalation: null, source: 'local', staffTip: '', ...heatingReply(c, report.text)})
+    })
+  }
+  return { refreshWifi:wifi.refresh, engine, canConfirm, confirmPlan, resolution, resumeHeating }
 }

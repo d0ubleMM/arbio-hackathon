@@ -1,4 +1,8 @@
+import { guestPlanEvent } from './cases'
+import { heatingPlan, pendingHeatingVideo } from './heating'
+import { latestReview } from '../voice-handover/proposal'
 import { mainCaseFor } from './main-ownership'
+import type { NewEvent } from '../../core/contracts/events'
 import { discardStagedMedia } from './media-retention'
 import type { ReadRouterPhoto } from './router-photo'
 import { callLifecycle } from '../voice-handover/coordinator'
@@ -232,8 +236,18 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
         if (c?.reservationId !== access.reservationId || c.status === 'resolved' || c.resolution.reopenCount !== initial.resolution.reopenCount) throw new InvalidMedia(409)
         if (c.media.length >= 64) throw new InvalidMedia(429)
         deps.store.repairs.markGuestPrepared(meta.id)
-        return [{ actor: { kind: 'guest', reservationId: access.reservationId }, payload: { type: 'guest.media_received',
+        const events: NewEvent[] = [{ actor: { kind: 'guest', reservationId: access.reservationId }, payload: { type: 'guest.media_received',
           caseId, mediaId: meta.id, kind, origin: 'guest', mime, bytes: meta.bytes, sha256: meta.sha256, capturedLive: false, durationSeconds } }]
+        if (kind === 'video' && !mainCaseFor(c) && pendingHeatingVideo(c)) {
+          const history = deps.store.engine.eventsOfCase(caseId)
+          if (callLifecycle(history).phase === 'assistant' && latestReview(history)?.status !== 'review') {
+            const {reply, plan} = heatingPlan(c, true)
+            events.push({actor: {kind: 'agent', component: 'decision'}, payload: {
+              type: 'agent.message_sent', caseId, messageId: deps.store.ids.next('message'), kind: 'question', text: reply,
+            }}, guestPlanEvent(deps.store, c, plan, reply, meta.id))
+          }
+        }
+        return events
       }, 'pilot-media/' + caseId + '/' + meta.sha256 + (initial.resolution.reopenCount ? '/' + initial.resolution.reopenCount : ''))
       const receipt = records[0]?.payload
       if (receipt?.type !== 'guest.media_received' || receipt.caseId !== caseId || receipt.sha256 !== meta.sha256) throw new InvalidMedia(409)

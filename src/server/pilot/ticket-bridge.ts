@@ -156,7 +156,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     const issue = pilotIssueContext(ticket, prior).kind
     // A hot-water complaint alone does not distinguish a heating fault from a faulty mixer.
     const skills = ticket.skill?.trim() ? [ticket.skill.trim()] : issue === 'tap' ? ['plumbing'] :
-      issue === 'hot_water' ? ['heating', 'plumbing'] : []
+      issue === 'hot_water' ? ['heating', 'plumbing'] : issue === 'heating' ? ['heating'] : []
     if (!skills.length) return
     const roster = directory.listContractors({ team: 'maintenance', buildingId: ticket.scope.buildingId, skill: skills[0] })
     return roster.find(c => skills.every(skill => c.skills.includes(skill)) &&
