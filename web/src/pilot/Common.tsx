@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { errorMessage, word, type Text } from './api'
 
 export function Feedback({ error, t, retry }: { error: unknown; t: Text; retry?: () => void }) {
@@ -114,12 +114,18 @@ export function Transcript({
   messages,
   t,
 }: {
-  messages: { id: string; from: string; text: string }[]
+  messages: { id: string; from: string; text: string; at?: string }[]
   t: Text
 }) {
   const box = useRef<HTMLOListElement>(null)
   const stickToEnd = useRef(true)
   const last = messages.at(-1)?.id
+  const locale = t('de-DE', 'en-GB')
+  const formats = useMemo(() => ({
+    today: new Intl.DateTimeFormat(locale, { timeStyle: 'short' }),
+    full: new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }),
+  }), [locale])
+  const today = new Date().toDateString()
   useEffect(() => {
     const el = box.current
     if (el && stickToEnd.current) el.scrollTop = el.scrollHeight
@@ -133,12 +139,22 @@ export function Transcript({
         if (e) stickToEnd.current = e.scrollHeight - e.clientHeight - e.scrollTop < 48
       }}
     >
-      {messages.map((m, i) => (
-        <li key={m.id || i} className={m.from === 'guest' ? 'from-guest' : ''}>
-          <b>{m.from === 'staff' ? t('Serviceteam', 'Service team') : word(m.from, t)}</b>
-          <p>{m.text}</p>
-        </li>
-      ))}
+      {messages.map((m, i) => {
+        const date = m.at ? new Date(m.at) : undefined
+        return (
+          <li key={m.id || i} className={m.from === 'guest' ? 'from-guest' : ''}>
+            <div className="pl-conversation-byline">
+              <b>{m.from === 'staff' ? t('Serviceteam', 'Service team') : word(m.from, t)}</b>
+              {date && Number.isFinite(date.valueOf()) && (
+                <time dateTime={m.at} title={formats.full.format(date)}>
+                  {(date.toDateString() === today ? formats.today : formats.full).format(date)}
+                </time>
+              )}
+            </div>
+            <p>{m.text}</p>
+          </li>
+        )
+      })}
     </ol>
   ) : (
     <p className="pl-empty">

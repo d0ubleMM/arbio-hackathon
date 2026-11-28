@@ -18,12 +18,12 @@ function database(file = ':memory:', time = () => new Date('2026-11-28T12:00:00Z
   cleanup.push(s.close)
   return s
 }
-async function add(s: PilotStore, approval: 'guest' | 'staff' | 'none' | 'wrong-team' = 'guest', evidence?: { text: string; unit: string; building: string }) {
+async function add(s: PilotStore, approval: 'guest' | 'staff' | 'none' | 'wrong-team' = 'guest', evidence?: { text: string; unit: string; building: string }, language = 'en') {
   const reservationId = asId<ReservationId>('stay-private')
   const staffId = asId<StaffId>('staff-private')
   const unitId = asId<UnitId>(evidence?.unit ?? 'UNIT-private')
   const buildingId = asId<BuildingId>(evidence?.building ?? 'BLDG-private')
-  const caseId = await s.openCase({ reservationId, unitId, buildingId, language: 'en' })
+  const caseId = await s.openCase({ reservationId, unitId, buildingId, language })
   const planId = s.ids.next('plan'), ticketId = s.ids.next('ticket')
   const bot = { kind: 'agent', component: 'reconciler' } as const
   const batch: NewEvent[] = []
@@ -63,6 +63,7 @@ describe('external ticket bridge', () => {
     const scheduled = s.engine.world().tickets[ticketId]
     expect(scheduled).toMatchObject({ status: 'scheduled', window: { from: '2026-11-28T12:20:00.000Z' } })
     expect(scheduled.externalId).toMatch(/^SIM-/)
+    expect(s.engine.world().cases[caseId].transcript.filter(m => m.relatesTo?.ticketId === ticketId).every(m => m.text.startsWith('Simulation'))).toBe(true)
     expect(s.engine.world().cases[caseId].transcript.at(-1)?.text).toContain('about 20 min')
     s.close()
     s = database(db, () => now)
@@ -97,6 +98,7 @@ describe('external ticket bridge', () => {
     const connector = { name: 'test', create, update: vi.fn(async (_id: string, _patch: unknown) => {}), close: vi.fn(async () => {}) }
     const b = createPilotTicketBridge({ store: s, directory, mode: 'external', connector })
     await expect(b.sync()).rejects.toThrow('retry')
+    expect(s.engine.world().cases[caseId].transcript.filter(m => m.relatesTo?.ticketId === ticketId)).toHaveLength(0)
     await s.engine.submit([{ actor:{kind:'system',component:'test'}, payload:{type:'ticket.updated',ticketId,changes:{priority:'high',dueBy:null},reason:'changed deadline'} }])
     await b.sync()
     await b.sync()
@@ -127,6 +129,40 @@ describe('external ticket bridge', () => {
     expect(await b.report({ externalId:'EXT-192', receiptId:'late', status:'accepted' })).toBe('duplicate')
     expect(s.engine.world().tickets[ticketId].status).toBe('done_unconfirmed')
     expect(s.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'resolution.check_sent')).toHaveLength(1)
+  })
+
+  it('posts each meaningful partner change in the German guest thread and preserves newer equivalent revisions', async () => {
+    const s = database()
+    const { ticketId, caseId } = await add(s, 'guest', undefined, 'de')
+    const connector = { name: 'partner', create: vi.fn(async () => ({ externalId: 'EXT-3' })),
+      update: vi.fn(async () => {}), close: vi.fn(async () => {}) }
+    const bridge = createPilotTicketBridge({ store: s, directory, mode: 'external', connector })
+    const texts = () => s.engine.world().cases[caseId].transcript.filter(m => m.from === 'agent' && m.relatesTo?.ticketId === ticketId).map(m => m.text)
+    const send = (revision: number, status: string, fields: object = {}) =>
+      bridge.report({ externalId: 'EXT-3', receiptId: 'partner-' + revision, revision, status, ...fields })
+    const firstWindow = { from: '2026-11-28T12:20:00.000Z', to: '2026-11-28T12:35:00.000Z' }
+    await bridge.sync()
+    await bridge.sync()
+    expect(texts()).toEqual([expect.stringContaining('Auftrag im Ticketsystem')])
+    expect(await send(1, 'accepted')).toBe('applied')
+    expect(texts().at(-1)).toContain('Haustechnik hat den Auftrag übernommen')
+    expect(await send(2, 'scheduled', { window: firstWindow })).toBe('applied')
+    expect(await send(3, 'scheduled', { window: { ...firstWindow, to: '2026-11-28T12:45:00.000Z' } })).toBe('applied')
+    expect(texts().at(-1)).toMatch(/Zeitfenster verschoben.*12:45/s)
+    expect(await send(4, 'needs_part')).toBe('applied')
+    expect(texts().at(-1)).toContain('Ersatzteil')
+    expect(await send(6, 'needs_part')).toBe('duplicate')
+    expect(await send(5, 'no_access')).toBe('duplicate')
+    expect(await send(7, 'no_access')).toBe('applied')
+    expect(await send(7, 'no_access')).toBe('duplicate')
+    expect(texts().at(-1)).toContain('Zugang')
+    expect(await send(8, 'done')).toBe('applied')
+    expect(await send(9, 'done')).toBe('duplicate')
+    expect(texts().at(-1)).toContain('Ist das Problem für Sie gelöst?')
+    expect(texts()).toHaveLength(7)
+    expect(texts().join(' ')).not.toMatch(/private|EXT-3|Simulation/)
+    const guestChecks = s.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'resolution.check_sent')
+    expect(guestChecks).toHaveLength(1)
   })
 
   it('sends controlled reported symptoms, previous attempts and genuine routing IDs while withholding all source text', async () => {

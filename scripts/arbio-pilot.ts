@@ -109,6 +109,9 @@ const pilot = createPilotApp({
   speech: speechKey ? { apiKey: speechKey, voiceId: env.GRADIUM_VOICE_ID || undefined } : undefined,
   external,
   simulatedDelayMs: delaySeconds * 1000,
+  simulatedGuestUpdateMs: env.PILOT_SIMULATED_UPDATE_SECONDS
+    ? Number(env.PILOT_SIMULATED_UPDATE_SECONDS) * 1000
+    : undefined,
   ice: turns?.length ? { urls: turns, secret: env.PILOT_TURN_SECRET! } : undefined,
 })
 const styles: string[] = []

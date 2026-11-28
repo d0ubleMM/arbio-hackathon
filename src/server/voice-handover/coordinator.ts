@@ -77,10 +77,11 @@ export function createVoiceHandover(deps: Dependencies) {
     return next.finally(() => { if (busy.get(id) === next) busy.delete(id) })
   }
   function current(id: CaseId) {
-    const c = engine.world().cases[id]
+    const world = engine.world()
+    const c = world.cases[id]
     if (!c) throw new CallConflict()
     const ledger = engine.eventsOfCase(id)
-    return { c, ledger, ...callLifecycle(ledger), redact: deps.redactor.forReservation(c.reservationId) }
+    return { c, world, ledger, ...callLifecycle(ledger), redact: deps.redactor.forReservation(c.reservationId) }
   }
 
   function actions(c: CaseState, steps: ProposedStep[], callId: string, ledger: EventEnvelope[]) {
@@ -130,7 +131,7 @@ export function createVoiceHandover(deps: Dependencies) {
   }
 
   function view(id: CaseId, audience: 'guest' | 'staff') {
-    const { c, ledger, phase, callId, redact } = current(id)
+    const { c, world, ledger, phase, callId, redact } = current(id)
     if (audience === 'guest') return { phase, callId }
     const callEvents: CallConversationEvent[] = []
     const bindings: CallWorkBinding[] = []
@@ -151,7 +152,7 @@ export function createVoiceHandover(deps: Dependencies) {
       }
     }
     const report = projectCallFollowUpFromEngine({ caseId: id, ledger, callEvents, bindings })
-    const questions = Object.values(engine.world().questions).filter(q => q.caseIds.includes(id) &&
+    const questions = Object.values(world.questions).filter(q => q.caseIds.includes(id) &&
       q.status === 'open' && q.bundleKey.startsWith('voice/')).map(q => ({ id: q.id, question: q.text, instruction: q.why }))
     const last = latestReview(ledger)
     const lang = language(c)
@@ -163,7 +164,7 @@ export function createVoiceHandover(deps: Dependencies) {
         : { kind: 'clarify', title: prompts[lang][action.reason], evidence }),
     } : undefined
     return { phase, callId, context: context(c, redact), tasks: report.tasks, questions, proposal,
-      copilot: buildLiveCopilot(c, ledger, deps.directory, redact, phase) }
+      copilot: buildLiveCopilot(c, ledger, deps.directory, redact, phase, { world, eventsOfCase: id => engine.eventsOfCase(id) }) }
   }
 
   return { view,

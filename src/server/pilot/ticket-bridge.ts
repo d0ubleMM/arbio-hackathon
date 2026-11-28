@@ -7,6 +7,7 @@ import type { Directory } from '../../core/contracts/reference'
 import type { TicketState, WorldState } from '../../core/contracts/state'
 import { latestReview } from '../voice-handover/proposal'
 import { buildPilotJobCard, routing } from './ticket-card'
+import { createGuestProgress, visitTimeFormat } from './guest-progress'
 import { opaqueExternalId, type PilotTicketConnector, type PilotTicketPatch } from './ticket-connector'
 import type { PilotStore } from './store'
 export { createHttpPilotTicketConnector, type PilotTicketConnector } from './ticket-connector'
@@ -57,12 +58,14 @@ function changedCard(changes: TicketUpdated['changes']): PilotTicketPatch {
   return patch
 }
 
-export function createPilotTicketBridge({ store, directory, mode = 'simulated', connector, simulatedDelayMs = 20 * 60_000 }: {
-  store: PilotStore; directory: Pick<Directory, 'listContractors'>; mode?: Mode; connector?: PilotTicketConnector; simulatedDelayMs?: number
+export function createPilotTicketBridge({ store, directory, mode = 'simulated', connector, simulatedDelayMs = 20 * 60_000, simulatedGuestUpdateMs }: {
+  store: PilotStore; directory: Pick<Directory, 'listContractors'> & Partial<Pick<Directory, 'getBuilding'>>; mode?: Mode; connector?: PilotTicketConnector; simulatedDelayMs?: number; simulatedGuestUpdateMs?: number
 }) {
   if (mode === 'external' && !connector) throw new Error('External ticket connector is required')
   if (!Number.isSafeInteger(simulatedDelayMs) || simulatedDelayMs < 0 || simulatedDelayMs > 86_400_000) throw new Error('Invalid simulated delay')
   const system = 'pilot-' + mode
+  const publishDueGuestProgress = createGuestProgress(store, system, mode === 'simulated' ? simulatedGuestUpdateMs : undefined,
+    id => directory.getBuilding?.(id)?.timezone)
   const actor = { kind: 'system', component: system } as const
   const command = (t: TicketState, op: string) => ({ idempotencyKey: key(system, t.id, op) })
   const synced = (t: TicketState, externalId: string, operation: 'create' | 'update' | 'close', causedBy: EventId): NewEvent =>
@@ -77,44 +80,85 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     return asId<ContractorId>(system + '-queue-' + t.team)
   }
   function receiptMessageId(r: Receipt) { return asId<MessageId>('job-' + key(system, r.externalId, r.receiptId)) }
+  function guestUpdates(
+    ticket: TicketState,
+    world: WorldState,
+    textFor: (de: boolean, team: string) => string,
+    kind: 'status' | 'check' = 'status',
+  ): NewEvent[] {
+    const events: NewEvent[] = []
+    for (const caseId of ticket.caseIds) {
+      const guestCase = world.cases[caseId]
+      if (!guestCase || guestCase.status === 'resolved') continue
+      const de = guestCase.language.toLowerCase().startsWith('de')
+      const names = de
+        ? { maintenance: 'Die Haustechnik', cleaning: 'Das Reinigungsteam', local_ops: 'Das Team vor Ort' }
+        : { maintenance: 'The maintenance team', cleaning: 'The cleaning team', local_ops: 'The local team' }
+      const team = Object.hasOwn(names, ticket.team)
+        ? names[ticket.team as keyof typeof names]
+        : de ? 'Das zuständige Team' : 'The team'
+      const text = textFor(de, team)
+      if (kind === 'check') {
+        events.push({ actor, payload: { type: 'resolution.check_sent', caseId, ticketIds: [ticket.id] } })
+      }
+      events.push({ actor, payload: {
+        type: 'agent.message_sent', kind, caseId, messageId: store.ids.next('message'),
+        text: mode === 'simulated' ? 'Simulation · ' + text : text, relatesTo: { ticketId: ticket.id },
+      } })
+    }
+    return events
+  }
+
   function eventsForReport(t: TicketState, r: Receipt, world: WorldState): NewEvent[] {
     if (t.status === 'closed' || t.status === 'done_unconfirmed') return []
     const ticketId = t.id
     const contractorId = assigned(t)
-    if (r.status === 'accepted') return ['open','dispatching','dispatched'].includes(t.status) ?
-      [{ actor, payload: { type: 'ticket.accepted', ticketId, contractorId } }] : []
+    if (r.status === 'accepted') {
+      if (!['open', 'dispatching', 'dispatched'].includes(t.status)) return []
+      return [
+        { actor, payload: { type: 'ticket.accepted', ticketId, contractorId } },
+        ...guestUpdates(t, world, (de, team) => team + (de
+          ? ' hat den Auftrag übernommen. Wir warten auf die nächste Rückmeldung.'
+          : ' has accepted the job. We’re waiting for their next update.')),
+      ]
+    }
     if (r.status === 'scheduled') {
       const window = { from: isoTime(new Date(r.window.from)), to: isoTime(new Date(r.window.to)) }
       if (t.status === 'scheduled' && t.window?.from === window.from && t.window.to === window.to) return []
-      const events: NewEvent[] = [...(!t.acceptedAt ? [{ actor, payload: { type: 'ticket.accepted' as const, ticketId, contractorId } }] : []),
-        { actor, payload: { type: 'ticket.scheduled', ticketId, window, source: 'contractor' } }]
+      const changed = t.window && (t.window.from !== window.from || t.window.to !== window.to)
       const minutes = Math.ceil((Date.parse(window.from) - store.clock.now().valueOf()) / 60_000)
-      for (const caseId of t.caseIds) {
-        const c = world.cases[caseId]
-        if (!c || c.status === 'resolved') continue
-        const de = c.language.toLowerCase().startsWith('de')
-        const time = minutes > 0 && minutes <= 120 ? (de ? 'in etwa ' + minutes + ' Min.' : 'in about ' + minutes + ' min') :
-          new Intl.DateTimeFormat(de ? 'de-DE' : 'en-GB', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(window.from)) + ' UTC'
-        const source = mode === 'simulated' ? (de ? 'Das simulierte Ticketsystem' : 'The simulated ticket system') : (de ? 'Das zuständige Team' : 'The team')
-        const text = source + (de ? ' hat ein Zeitfenster bestätigt. Beginn ' : ' confirmed a time window starting ') + time + '.'
-        events.push({ actor, payload: { type: 'agent.message_sent', kind: 'status', caseId, messageId: store.ids.next('message'), text, relatesTo: { ticketId } } })
-      }
+      const updates = guestUpdates(t, world, (de, team) => {
+        const formatter = visitTimeFormat(de, directory.getBuilding?.(t.scope.buildingId)?.timezone)
+        const range = formatter.formatRange(new Date(window.from), new Date(window.to))
+        const when = minutes > 0 && minutes <= 120
+          ? (de ? 'Beginn in etwa ' + minutes + ' Min.' : 'It starts in about ' + minutes + ' min.') : ''
+        const message = de
+          ? team + (changed ? ' hat das Zeitfenster verschoben.' : ' hat ein Zeitfenster bestätigt.')
+          : team + (changed ? ' has changed the visit window.' : ' has confirmed a visit window.')
+        return [message, range + '.', when].filter(Boolean).join(' ')
+      })
+      const events: NewEvent[] = []
+      if (!t.acceptedAt) events.push({ actor, payload: { type: 'ticket.accepted', ticketId, contractorId } })
+      events.push({ actor, payload: { type: 'ticket.scheduled', ticketId, window, source: 'contractor' } }, ...updates)
       return events
     }
-    const message = receiptMessageId(r)
-    const events: NewEvent[] = [{ actor, payload: { type: 'ticket.work_reported', ticketId, contractorId,
-      outcome: r.status, details: {}, confidence: 1, sourceMessageId: message } }]
-    if (r.status === 'done') for (const caseId of t.caseIds) {
-      const c = world.cases[caseId]
-      if (!c || c.status === 'resolved') continue
-      const de = c.language.toLowerCase().startsWith('de')
-      const text = mode === 'simulated' ? (de ? 'Im simulierten Ticketsystem ist die Arbeit als erledigt gemeldet. Ist das Problem für Sie gelöst?' :
-        'The simulated ticket system reports the work is done. Is the issue resolved for you?') :
-        (de ? 'Das zuständige Team meldet die Arbeit als erledigt. Ist das Problem für Sie gelöst?' : 'The team reports that the work is done. Is the issue resolved for you?')
-      events.push({ actor, payload: { type: 'resolution.check_sent', caseId, ticketIds: [ticketId] } },
-        { actor, payload: { type: 'agent.message_sent', caseId, messageId: store.ids.next('message'), text, kind: 'check', relatesTo: { ticketId } } })
+    if (t.status === 'awaiting_follow_up' && t.reports.at(-1)?.outcome === r.status) return []
+    const report: NewEvent = { actor, payload: { type: 'ticket.work_reported', ticketId, contractorId,
+      outcome: r.status, details: {}, confidence: 1, sourceMessageId: receiptMessageId(r) } }
+    switch (r.status) {
+      case 'needs_part':
+        return [report, ...guestUpdates(t, world, (de, team) => team + (de
+          ? ' braucht ein Ersatzteil. Wir warten auf eine Rückmeldung, wann die Arbeit weitergehen kann.'
+          : ' needs a replacement part. We’re waiting to hear when work can continue.'))]
+      case 'no_access':
+        return [report, ...guestUpdates(t, world, (de, team) => team + (de
+          ? ' konnte die Wohnung nicht betreten. Der Auftrag bleibt offen, bis der Zugang geklärt ist.'
+          : ' could not get into the apartment. The job remains open while access is being clarified.'))]
+      case 'done':
+        return [report, ...guestUpdates(t, world, (de, team) => team + (de
+          ? ' meldet die Arbeit als erledigt. Ist das Problem für Sie gelöst?'
+          : ' reports that the work is done. Is the issue resolved for you?'), 'check')]
     }
-    return events
   }
 
   async function applyReport(r: Receipt): Promise<ReportResult> {
@@ -137,8 +181,10 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
         if (r.revision === undefined || r.revision <= revision) return []
       }
       const events = eventsForReport(ticket, r, current)
-      if (!events.length) return []
-      result = 'applied'
+      // A newer identical receipt advances the provider's revision, even when there is
+      // nothing new to tell the guest. Otherwise a delayed intermediate receipt could undo it.
+      if (!events.length && r.revision === undefined) return []
+      if (events.length) result = 'applied'
       const version = r.revision === undefined ? '' : ' revision ' + r.revision
       const evidence: NewEvent = { actor, payload: { type: 'contractor.message_received', ticketId: t.id,
         contractorId: assigned(ticket), messageId: receiptMessageId(r), channelMessageId: r.receiptId,
@@ -177,7 +223,13 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
       const assignedId = externalId
       await store.transact(latest => {
         if (Object.values(latest.tickets).some(other => other.id !== t.id && other.externalId === assignedId)) throw new Error('Ambiguous external reference')
-        return [synced(t, assignedId, 'create', created.id)]
+        const active = latest.tickets[t.id]
+        const notice = active && active.status !== 'closed' && active.status !== 'done_unconfirmed'
+          ? guestUpdates(active, latest, (de, team) => team + (de
+            ? ' hat einen neuen Auftrag im Ticketsystem. Wir warten auf die Bestätigung des Teams.'
+            : ' has a new job in the ticket system. We’re waiting for the team to acknowledge it.'))
+          : []
+        return [synced(t, assignedId, 'create', created.id), ...notice]
       }, makeKey.idempotencyKey)
     }
     if (!externalId) return
@@ -224,6 +276,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'simulated', 
     for (const t of Object.values(world.tickets)) {
       try { await syncTicket(t, world) } catch { failed.push(t.id) }
     }
+    await publishDueGuestProgress(world)
     if (failed.length) throw new Error('External ticket synchronization needs retry')
   }
   return { source: mode,

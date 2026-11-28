@@ -144,12 +144,62 @@ function CreateCase({
   )
 }
 
-export function DeskView({ t, language, login }: { t: Text; language: Language; login: () => void }) {
+export function StaffWorkspace({
+  id, t, language, login,
+}: {
+  id?: string
+  t: Text
+  language: Language
+  login: () => void
+}) {
   const desk = usePoll<Desk>('/api/pilot/desk')
+  if (desk.error instanceof HttpError && desk.error.status === 401) return <Login t={t} signedIn={login} />
+  const calls = desk.data?.cases.filter((c) => c.phase === 'waiting' && c.id !== id) ?? []
+  const inCall = desk.data?.cases.some((c) => c.id === id && c.phase === 'staff')
+  return (
+    <>
+      <div className="pl-incoming" aria-live="polite" aria-relevant="additions">
+        {calls.length > 0 && (
+          <ul className="pl-message" aria-label={t('Eingehende Gästeanrufe', 'Incoming guest calls')}>
+            {calls.map((c) => (
+              <li key={c.id}>
+                <span>
+                  <strong>{t('Eingehender Gästeanruf', 'Incoming guest call')}</strong>
+                  <small>{c.unitLabel} · {c.headline}</small>
+                </span>
+                <a
+                  className="pl-button"
+                  href={'/staff/' + encodeURIComponent(c.id)}
+                  target={inCall ? '_blank' : undefined}
+                  rel={inCall ? 'noreferrer' : undefined}
+                  aria-label={t('Zum Gespräch', 'View call') + ' · ' + c.unitLabel + (inCall ? t(' (neuer Tab)', ' (new tab)') : '')}
+                >
+                  {t('Zum Gespräch', 'View call')} <span aria-hidden="true">{inCall ? '↗' : '→'}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {id ? (
+        <StaffDetail id={id} language={language} t={t} login={login} />
+      ) : (
+        <DeskView t={t} language={language} desk={desk} />
+      )}
+    </>
+  )
+}
+
+function DeskView({
+  t, language, desk,
+}: {
+  t: Text
+  language: Language
+  desk: ReturnType<typeof usePoll<Desk>>
+}) {
   const [tab, setTab] = useState<'all' | 'team'>('all'),
     [term, setTerm] = useState(''),
     [creating, setCreating] = useState(false)
-  if (desk.error instanceof HttpError && desk.error.status === 401) return <Login t={t} signedIn={login} />
   const data = desk.data
   const needle = term.trim().toLocaleLowerCase(language)
   const teamCases =

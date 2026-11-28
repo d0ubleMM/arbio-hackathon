@@ -32,6 +32,7 @@ export interface PilotConfig {
   speech?: GradiumConfig
   external?: { connector: PilotTicketConnector; webhookToken: string }
   simulatedDelayMs?: number
+  simulatedGuestUpdateMs?: number
   ice?: { urls: string[]; secret: string }
 }
 const hash = (s: string) => createHash('sha256').update(s).digest()
@@ -62,6 +63,7 @@ export function createPilotApp(config: PilotConfig) {
     mode: config.external ? 'external' : 'simulated',
     connector: config.external?.connector,
     simulatedDelayMs: config.simulatedDelayMs,
+    simulatedGuestUpdateMs: config.simulatedGuestUpdateMs,
   })
   function ticketSource(t: TicketState) {
     const creation = store.engine
@@ -92,6 +94,7 @@ export function createPilotApp(config: PilotConfig) {
         .filter((t) => t.from !== 'automation')
         .map((t) => ({
           id: t.id,
+          at: t.at,
           from: t.from === 'agent' ? 'assistant' : t.from === 'guest' ? 'guest' : 'team',
           text: t.text,
         })),
@@ -267,7 +270,7 @@ export function createPilotApp(config: PilotConfig) {
     return c.json({
       ...deskRow(cs),
       partnerJobs: partnerJobs(cs.reservationId, cs.language.startsWith('de') ? 'de' : 'en'),
-      transcript: cs.transcript.map((m) => ({ id: m.id, from: m.from, text: m.text })),
+      transcript: cs.transcript.map((m) => ({ id: m.id, at: m.at, from: m.from, text: m.text })),
       media: cs.media
         .filter((m) => m.origin === 'guest')
         .map((m) => ({

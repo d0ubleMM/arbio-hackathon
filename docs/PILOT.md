@@ -6,8 +6,16 @@ Start the guest service and operator inbox together with `npm ci` and `npm run p
 
 1. Sign in, select a booking, open a case and copy the guest link to a second browser.
 2. Report the actual issue by text or microphone. Local speech recognition requires whisper.cpp, FFmpeg and a readable `LOCAL_WHISPER_MODEL` file. Gradium reads assistant replies when the guest enables playback. Photos and short videos are stored privately with the case. The camera inspection lets a guest capture a still and state what they can see.
-3. For a housekeeping request, the guest can approve the plan directly. For a human-led call, the operator sees the previous attempts, response suggestions and supporting sources. After hanging up, the operator reviews the proposed steps, listens to the private readback if desired and approves or discards the proposal. Missing decisions appear as targeted questions.
+3. For a housekeeping request, the guest can approve the plan directly. An incoming call appears in the operator inbox and while viewing another case. Opening the call keeps the guest, operator and copilot in the same case. The operator sees previous attempts, response suggestions and supporting sources. When available, the copilot also shows which team was assigned in an earlier guest-confirmed case about the same issue in this apartment. After hanging up, the operator reviews the proposed steps, listens to the private readback if desired and approves or discards the proposal. Missing decisions appear as targeted questions.
 4. Approved work goes to the ticket connector. In simulation it returns an external reference and an ETA, then reports the work done after the configured interval. The guest confirms whether the fix worked. Staff can close the browser or restart the process. Cases, approved work and pending confirmations persist in SQLite. Uploaded media lives outside the web root.
+
+## Keeping the guest informed
+
+The guest thread records dispatch, acceptance, a confirmed or moved appointment, a missing part, an access issue and completion as soon as the connector confirms each change. The operator sees the same time-stamped messages. Open pages refresh automatically, and messages are available when someone returns to the case.
+
+After two hours without a new status, the guest receives one update for the outstanding work in the case. It identifies what the team is waiting for, based on the recorded status. A new guest-facing work update restarts the clock. Routine reminders pause while an operator is speaking to the guest and stop when all the work is reported done. Restarting the service catches up once even if several intervals elapsed while it was offline.
+
+For a short demo, start the simulator with `PILOT_SIMULATED_UPDATE_SECONDS=10 PILOT_SIMULATED_DELAY_SECONDS=25 npm run pilot`. The guest can see an interim message before the simulator reports completion. The normal external connector uses the two-hour interval.
 
 ## Source data
 

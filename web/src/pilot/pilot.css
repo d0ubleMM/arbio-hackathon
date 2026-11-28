@@ -348,6 +348,41 @@ a.pl-button:hover,
   background: #dce9d6;
   color: #355738;
 }
+.pl-incoming:has(li) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom: 1px solid #c1ad90;
+  background: #f4e6d3;
+}
+.pilot-app .pl-incoming ul {
+  list-style: none;
+  margin: 0 auto;
+  max-height: 29svh;
+  overflow-y: auto;
+}
+.pl-incoming li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding-block: 10px;
+}
+.pl-incoming li + li {
+  border-top: 1px solid #d5c5af;
+}
+.pl-incoming li > span {
+  min-width: 0;
+}
+.pl-incoming small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pl-incoming .pl-button {
+  flex-shrink: 0;
+}
 .pl-split {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(265px, 0.9fr);
@@ -505,6 +540,18 @@ a.pl-button:hover,
 .pl-conversation b {
   font-size: 12px;
   color: #506256;
+}
+.pl-conversation-byline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.pl-conversation time {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .pl-conversation p {
   white-space: pre-wrap;

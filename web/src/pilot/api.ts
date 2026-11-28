@@ -28,7 +28,7 @@ export interface StaffCase {
   headline: string
   language: string
   unitLabel: string
-  transcript: { id: string; from: string; text: string }[]
+  transcript: { id: string; from: string; text: string; at?: string }[]
   media?: { id: string; kind: string; url: string }[]
   jobs: Job[]
   partnerJobs?: { title: string; when: string; status: string }[]
@@ -37,7 +37,7 @@ export interface StaffCase {
 export interface GuestCase {
   language: string
   handledBy: CaseHandler
-  messages: VoiceMessage[]
+  messages: (VoiceMessage & { at?: string })[]
   speechAvailable: boolean
   unitLabel: string
   headline: string

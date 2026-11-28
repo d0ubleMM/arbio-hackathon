@@ -3,7 +3,7 @@ import type { EventEnvelope } from '../../core/contracts/events'
 import type { IsoTime, TicketId } from '../../core/contracts/ids'
 import type { Directory } from '../../core/contracts/reference'
 import type { RedactedText } from '../../core/contracts/security'
-import type { CaseState } from '../../core/contracts/state'
+import type { CaseState, WorldState } from '../../core/contracts/state'
 import { classifyGuestTurn, interpretStaffSteps } from './interpret'
 
 type Phase = 'assistant' | 'waiting' | 'staff'
@@ -25,6 +25,59 @@ const cues: readonly [Cue, RegExp][] = [
   ['departure', /check[ -]?out|abreise/i],
   ['arrival', /check[ -]?in|anreise|my booking/i],
 ]
+
+type PreviousWork = {
+  world: WorldState
+  eventsOfCase: (id: CaseState['id']) => readonly EventEnvelope[]
+}
+
+function guestTopic(c: CaseState): Topic | undefined {
+  const reported = [c.category ?? '', ...c.transcript.filter(m => m.from === 'guest').map(m => m.text)]
+  const matches = new Set<Topic>()
+  for (const text of reported) {
+    const match = topics.find(([, pattern]) => pattern.test(text))
+    if (match) matches.add(match[0])
+  }
+  return matches.size === 1 ? [...matches][0] : undefined
+}
+
+/** Only the team and the confirmed outcome can cross from an earlier stay into the staff view. */
+function previousWorkSource(c: CaseState, topic: Topic, history: PreviousWork): Sources[number] | undefined {
+  if (guestTopic(c) !== topic) return
+  const candidates = Object.values(history.world.cases).filter(past =>
+    past.id !== c.id && past.unitId === c.unitId && past.status === 'resolved' &&
+    past.resolution.confirmedBy === 'guest' && past.resolution.reportedWorked === true,
+  ).sort((a, b) => (b.resolution.resolvedAt ?? '').localeCompare(a.resolution.resolvedAt ?? ''))
+  const de = c.language.toLowerCase().startsWith('de')
+  const teamNames = de
+    ? { maintenance: 'Haustechnik', cleaning: 'Reinigung', local_ops: 'Team vor Ort' }
+    : { maintenance: 'Maintenance', cleaning: 'Housekeeping', local_ops: 'Local team' }
+  for (const past of candidates) {
+    if (guestTopic(past) !== topic) continue
+    const work = past.ticketIds.map(id => history.world.tickets[id]).filter(ticket =>
+      ticket?.status === 'closed' && ticket.closedReason === 'guest_confirmed' &&
+      ticket.caseIds.length === 1 && ticket.derivedFrom.playbookId === 'staff_voice_follow_up',
+    )
+    if (!work.length) continue
+    const events = history.eventsOfCase(past.id)
+    const names = new Set<string>()
+    let simulated = false
+    for (const ticket of work) {
+      const receipt = events.find(({ payload: p }) => p.type === 'ticket.external_synced' &&
+        p.ticketId === ticket.id && p.operation === 'create')?.payload
+      if (receipt?.type !== 'ticket.external_synced' || !Object.hasOwn(teamNames, ticket.team)) continue
+      names.add(teamNames[ticket.team as keyof typeof teamNames])
+      if (receipt.system === 'pilot-simulated') simulated = true
+    }
+    if (!names.size) continue
+    const label = de ? 'Früherer Fall in dieser Wohnung' : 'Previous case in this apartment'
+    const source = simulated ? (de ? ' (Simulation)' : ' (simulation)') : ''
+    const value = (de ? 'Der Auftrag ging an ' : 'The work was assigned to ') + [...names].join(', ') + (de
+      ? '. Der Gast hat die Lösung bestätigt.'
+      : '. The guest confirmed the issue was resolved.')
+    return { label: label + source, value }
+  }
+}
 
 /** Only a scheduled window confirmed by staff or contractor can be read back to the guest. */
 function nextAppointment(c: CaseState, ledger: readonly EventEnvelope[], asOf: IsoTime): TimeWindow | undefined {
@@ -51,6 +104,7 @@ export function buildLiveCopilot(
   directory: Pick<Directory, 'getUnit' | 'getReservation' | 'nextCheckIn'>,
   redact: (text: string) => RedactedText,
   phase: Phase,
+  history?: PreviousWork,
 ): { situation: string[]; suggestion?: string; tip?: string; sources: Sources; listening: boolean } {
   const de = c.language.toLowerCase().startsWith('de')
   const t = (deText: string, enText: string) => de ? deText : enText
@@ -105,6 +159,10 @@ export function buildLiveCopilot(
 
   const asOf = ledger.at(-1)?.at ?? c.lastGuestActivityAt
   const operational = cue !== 'refund' && cue !== 'access'
+  if (topic && operational && history && phase !== 'assistant') {
+    const earlier = previousWorkSource(c, topic, history)
+    if (earlier) sources.push(earlier)
+  }
   const bookingNeeded = cue === 'arrival' || cue === 'departure' || (operational && topic === 'clean')
   const nextStayNeeded = operational && (!!topic || cue === 'nextArrival' || cue === 'appointment' || cue === 'followUp')
   const unit = operational && topic ? directory.getUnit(c.unitId) : undefined

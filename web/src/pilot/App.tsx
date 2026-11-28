@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { DeskView, Login, StaffDetail } from './Staff'
+import { Login, StaffWorkspace } from './Staff'
 import { GuestView } from './Guest'
 import { Feedback, Loading } from './Common'
 import { post, useAction, usePoll, type Language, type Text } from './api'
@@ -79,10 +79,8 @@ function StaffPage({
         )
       ) : !auth.data.authenticated ? (
         <Login t={t} signedIn={() => void auth.refresh()} />
-      ) : id ? (
-        <StaffDetail id={id} language={language} t={t} login={() => void auth.refresh()} />
       ) : (
-        <DeskView t={t} language={language} login={() => void auth.refresh()} />
+        <StaffWorkspace id={id} t={t} language={language} login={() => void auth.refresh()} />
       )}
     </>
   )
