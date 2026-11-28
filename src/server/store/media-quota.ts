@@ -1,6 +1,6 @@
-import { closeSync, constants, openSync } from 'node:fs'
-import { lstat, mkdir, opendir } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
+import { lstat, opendir } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -42,8 +42,7 @@ async function usedBytes(dir: string, remaining: number) {
  * actual byte sizes (including incomplete attachment files) remain the authority after restart. */
 export async function withMediaQuota<T>(quota: Quota, incomingBytes: number, write: () => Promise<T>): Promise<T> {
   const path = join(quota.roots[0]!, '.attachment-quota.sqlite')
-  await mkdir(dirname(path),{recursive:true,mode:0o700})
-  closeSync(openSync(path,constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW,0o600))
+  preparePrivateSqliteFile(path)
   const db = new DatabaseSync(path,{timeout:0})
   try {
     const deadline = Date.now() + 10_000

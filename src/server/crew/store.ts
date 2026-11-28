@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { preparePrivateSqliteFile } from '../store/private-sqlite'
+import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createCrewPush } from './push'

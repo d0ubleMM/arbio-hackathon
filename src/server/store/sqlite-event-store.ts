@@ -1,4 +1,4 @@
-import { preparePrivateSqliteFile } from './private-sqlite'
+import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLOutputValue } from 'node:sqlite'

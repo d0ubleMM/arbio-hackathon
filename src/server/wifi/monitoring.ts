@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { preparePrivateSqliteFile } from '../store/private-sqlite'
+import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
 import { resolve, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Hono } from 'hono'

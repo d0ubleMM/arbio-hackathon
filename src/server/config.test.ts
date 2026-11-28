@@ -14,7 +14,7 @@ describe('loadConfig outside demo mode', () => {
   })
 
   it('requires a strong configured ClickHouse sealing key even for a loopback demo', () => {
-    const remote = { DEMO_MODE: '1', CLICKHOUSE_EVENT_STORE: '1', CLICKHOUSE_URL: 'https://db.invalid', CLICKHOUSE_USER: 'demo', CLICKHOUSE_PASSWORD: 'fixture' }
+    const remote = { DEMO_MODE: '1', CLICKHOUSE_DATABASE: 'primary', CLICKHOUSE_DEMO_DATABASE: 'isolated_demo', PSEUDONYM_SECRET: SECRETS.PSEUDONYM_SECRET, CLICKHOUSE_EVENT_STORE: '1', CLICKHOUSE_URL: 'https://db.invalid', CLICKHOUSE_USER: 'demo', CLICKHOUSE_PASSWORD: 'fixture' }
     expect(() => loadConfig({ ...remote, APP_SECRET: 'short' })).toThrow(/APP_SECRET/)
     expect(loadConfig({ ...remote, ...SECRETS }).clickhouse).toBeDefined()
     expect(loadConfig({ DEMO_MODE: '1', APP_SECRET: 'short' }).demoMode).toBe(true)

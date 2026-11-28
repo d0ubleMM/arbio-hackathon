@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { preparePrivateSqliteFile } from '../store/private-sqlite'
+import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
 import { resolve } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Engine } from '../../core/contracts/api'
