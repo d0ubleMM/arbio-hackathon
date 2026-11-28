@@ -28,6 +28,7 @@ interface Options {
   submitStaffCall?: Parameters<typeof createVoiceHandover>[0]['submitStaffCall']
   hasActiveStaffSession?: (who: StaffId) => boolean
   staffCookie?: string
+  readStaffToken?: (ctx: Context) => string | undefined
   origin?: string
   ice?: {urls: string[]; secret: string}
   speech?: GradiumConfig
@@ -40,13 +41,15 @@ const turnSchema = z.strictObject({ key: z.uuid(), text: z.string().trim().min(1
 const identifier = z.strictObject({ callId: z.string().min(1).max(150) })
 const audioTurn = turnSchema.omit({ text: true })
 const maxAudio = 2 * 1024 * 1024
-type Auth = { caseId: CaseId; participant: string; staffId?: StaffId }
+class CallAccessExpired extends Error {}
+type Auth = { caseId: CaseId; participant: string; staffId?: StaffId; active(): boolean }
 
 export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, options: Options = {}) {
   const app = new Hono()
   const hasActiveStaffSession = options.hasActiveStaffSession ?? deps.tokens.hasActiveStaffSession
   function authenticatedOwner(ctx: Context) {
-    const session = deps.tokens.verifyStaffSession(getCookie(ctx, options.staffCookie ?? 'arbio_staff') ?? '')
+    const token = options.readStaffToken ? options.readStaffToken(ctx) : getCookie(ctx, options.staffCookie ?? 'arbio_staff')
+    const session = deps.tokens.verifyStaffSession(token ?? '')
     return session?.sessionRef ? asId<StaffId>(session.sessionRef) : session?.staffId
   }
   const calls = createVoiceHandover({
@@ -55,6 +58,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
   })
   const rooms = createCallRooms({ staffRelayOnly: options.ice?.urls.some(url => /^turns?:/i.test(url)) })
   function responseView(auth: Auth, role: 'guest' | 'staff') {
+    if (!auth.active()) throw new CallAccessExpired()
     const v = calls.view(auth.caseId, role, auth.staffId)
     if ('proposal' in v && v.proposal) return { ...v, proposal: { ...v.proposal, speechAvailable: Boolean(options.speech && options.logger) } }
     if (options.ice && v.callId && (role === 'guest' || ('ownsCall' in v && v.ownsCall))) {
@@ -91,12 +95,14 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         if (!staffId) return ctx.body(null, 401)
         if (req.method !== 'GET' && req.header('x-requested-with') !== 'backoffice') return ctx.body(null, 403)
         if (!deps.engine.world().cases[caseId]) return ctx.body(null, 404)
-        ctx.set('callAuth', { caseId, participant: staffId, staffId })
+        ctx.set('callAuth', { caseId, participant: staffId, staffId, active: () => authenticatedOwner(ctx) === staffId })
       } else {
-        const access = deps.tokens.verifyGuestToken(req.param('token')!)
+        const token = req.param('token')!
+        const access = deps.tokens.verifyGuestToken(token)
         if (!access) return ctx.body(null, 401)
         if (deps.engine.world().cases[caseId]?.reservationId !== access.reservationId) return ctx.body(null, 404)
-        ctx.set('callAuth', { caseId, participant: access.reservationId })
+        ctx.set('callAuth', { caseId, participant: access.reservationId,
+          active: () => deps.tokens.verifyGuestToken(token)?.reservationId === access.reservationId })
       }
       await next()
     })
@@ -105,9 +111,10 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     function current(auth: Auth) {
       return callLifecycle(deps.engine.eventsOfCase(auth.caseId))
     }
-    async function json(ctx: Context, limit = 8192): Promise<unknown> {
+    async function json(ctx: Context<Vars>, limit = 8192): Promise<unknown> {
       if (ctx.req.header('content-type')?.split(';')[0] !== 'application/json') return null
       const bytes = await ctx.req.arrayBuffer()
+      if (!ctx.get('callAuth').active()) throw new CallAccessExpired()
       if (bytes.byteLength > limit) return null
       try { return JSON.parse(new TextDecoder().decode(bytes)) } catch { return null }
     }
@@ -115,8 +122,6 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const auth = ctx.get('callAuth')
       const callId = ctx.req.header('x-call-id')
       const signal = await json(ctx, 64 * 1024)
-      if (role === 'staff' && authenticatedOwner(ctx) !== auth.staffId)
-        return ctx.body(null, 401)
       const state = current(auth)
       if (!callId || state.callId !== callId || (role === 'staff' && state.owner !== auth.staffId)) return ctx.body(null, 409)
       if (role === 'guest' && state.owner && (hasActiveStaffSession?.(state.owner) === false ||
@@ -128,6 +133,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     })
     sub.post('/turn', async ctx => {
       const auth = ctx.get('callAuth')
+      const phaseRevision = current(auth).phaseRevision
       const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
       let raw: unknown
       if (mime.startsWith('audio/')) {
@@ -152,8 +158,10 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         transcribing.add(participant)
         try {
           const bytes = new Uint8Array(await ctx.req.arrayBuffer())
+          if (!auth.active()) return ctx.body(null, 401)
           if (!bytes.length) return ctx.body(null, 400)
           const text = await transcribe(bytes, mime, deps.engine.world().cases[auth.caseId].language)
+          if (!auth.active()) return ctx.body(null, 401)
           if (!text.trim()) return ctx.body(null, 204)
           raw = { ...meta.data, text }
         } catch { return ctx.body(null, 503) }
@@ -164,8 +172,11 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       }
       const turn = turnSchema.safeParse(raw)
       if (!turn.success) return ctx.body(null, 400)
-      await calls.turn(auth.caseId, auth.staffId, { ...turn.data,
-        questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined })
+      await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision,
+        questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined }, () => {
+        if (!auth.active()) throw new CallAccessExpired()
+        return true
+      })
       return ctx.json(responseView(auth, role))
     })
     if (role === 'staff') sub.post('/lookup', async ctx => {
@@ -179,11 +190,14 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     if (role === 'staff') sub.get('/proposal-speech', async ctx => {
       const { caseId, staffId } = ctx.get('callAuth')
       if (!options.speech || !options.logger) return ctx.body(null, 503)
-      const saved = latestReview(deps.engine.eventsOfCase(caseId))
-      const view = calls.view(caseId, 'staff', staffId)
-      if (!('proposal' in view) || !view.proposal || saved?.staffId !== staffId ||
-          view.phase !== 'assistant' || view.proposal.status !== 'review' ||
-          view.proposal.revision !== ctx.req.query('revision')) return ctx.body(null, 409)
+      const currentProposal = () => {
+        const saved = latestReview(deps.engine.eventsOfCase(caseId))
+        const view = calls.view(caseId, 'staff', staffId)
+        if ('proposal' in view && view.proposal && saved?.staffId === staffId && view.phase === 'assistant' &&
+            view.proposal.status === 'review' && view.proposal.revision === ctx.req.query('revision')) return view.proposal
+      }
+      const proposal = currentProposal()
+      if (!proposal) return ctx.body(null, 409)
       const mime = 'audio/wav'
       if (ctx.req.raw.method === 'HEAD') { ctx.header('Content-Type', mime); return ctx.body(null, 200) }
       if (!deps.rateLimiter.take('call-readback:' + staffId).ok) return ctx.body(null, 429)
@@ -192,11 +206,16 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const intro = de ? 'Ich schlage diese nächsten Schritte vor.' : 'Here is my proposed follow-up.'
       const question = de ? 'Soll ich diese Schritte jetzt übernehmen?' : 'Would you like me to carry out these steps now?'
       // Titles and questions come exclusively from our catalog; spoken transcripts stay private.
-      const summary = [intro, ...view.proposal.steps.map(s => s.title), question].join(' ')
+      const summary = [intro, ...proposal.steps.map(s => s.title), question].join(' ')
       try {
         const audio = await streamGradiumReply(options.speech, { logger: options.logger, fetch: options.fetch }, {
           language: c.language, text: redactor.forReservation(c.reservationId)(summary), format: 'wav', signal: ctx.req.raw.signal,
         })
+        const active = ctx.get('callAuth').active()
+        if (!active || !currentProposal()) {
+          void audio.cancel().catch(() => {})
+          return ctx.body(null, active ? 409 : 401)
+        }
         ctx.header('Content-Type', mime)
         return ctx.body(audio)
       } catch { return ctx.body(null, 502) }
@@ -226,7 +245,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         return ctx.json(responseView(auth, role))
       })
     }
-    sub.onError((err, c) => c.body(null, err instanceof CallConflict ? 409 : 500))
+    sub.onError((err, c) => c.body(null, err instanceof CallAccessExpired ? 401 : err instanceof CallConflict ? 409 : 500))
     app.route(base, sub)
   }
   return app

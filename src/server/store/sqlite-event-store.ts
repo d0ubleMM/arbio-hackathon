@@ -1,5 +1,5 @@
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
+import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLOutputValue } from 'node:sqlite'
 import type { EventEnvelope, EventStore, IdGenerator, IsoTime, NewEvent } from '@core/contracts'
@@ -16,8 +16,6 @@ export interface SqliteEventStore extends EventStore {
 }
 
 const IN_MEMORY = ':memory:'
-const OWNER_ONLY_DIR = 0o700
-const OWNER_ONLY_FILE = 0o600
 /** Only matters if a second process holds the file; the one writer of the contract never waits. */
 const BUSY_TIMEOUT_MS = 2_000
 const NO_LIMIT = -1
@@ -43,22 +41,9 @@ const SETUP = `
   CREATE INDEX IF NOT EXISTS events_type ON events (type);
 `
 
-/**
- * SQLite creates its files with the permissions of the umask and gives the -wal and -shm files the mode of
- * the main file. So the main file is created here first, owner-only, and tightened if it already existed.
- * A parent directory that already exists is left as it is: it may be shared with other things.
- */
-function prepareFile(path: string): void {
-  mkdirSync(dirname(path), { recursive: true, mode: OWNER_ONLY_DIR })
-  closeSync(openSync(path, 'a', OWNER_ONLY_FILE))
-  for (const file of [path, `${path}-wal`, `${path}-shm`]) {
-    if (existsSync(file)) chmodSync(file, OWNER_ONLY_FILE)
-  }
-}
-
 function openDatabase(path: string): DatabaseSync {
   const location = path === IN_MEMORY ? IN_MEMORY : resolve(path)
-  if (location !== IN_MEMORY) prepareFile(location)
+  if (location !== IN_MEMORY) preparePrivateSqliteFile(location)
   const db = new DatabaseSync(location, { timeout: BUSY_TIMEOUT_MS })
   try {
     db.exec(SETUP)

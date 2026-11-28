@@ -1,3 +1,4 @@
+import { discardStagedMedia } from './media-retention'
 import type { ReadRouterPhoto } from './router-photo'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { execFile } from 'node:child_process'
@@ -8,7 +9,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { crc32 } from 'node:zlib'
 import { Hono, type Context } from 'hono'
-import { getCookie } from 'hono/cookie'
+import { pilotStaffToken } from './staff-cookie'
 import { asId, isoTime, type CaseId, type MediaId } from '../../core/contracts/ids'
 import type { MediaStore, StoredMedia } from '../../core/contracts/ports'
 import type { RateLimiter, UploadValidator } from '../../core/contracts/security'
@@ -170,6 +171,10 @@ export async function servePrivateMedia(ctx: Context, media: MediaStore, meta: S
   ctx.header('Content-Length',String(part ? part.end - part.start + 1 : size))
   const status = part ? 206 : 200
   if (ctx.req.raw.method === 'HEAD') return ctx.body(null,status)
+  if (prepared && part && media.readRange) {
+    const slice = await media.readRange(meta.id, part.start, part.end+1, meta.sha256)
+    return slice ? ctx.body(Uint8Array.from(slice), status) : new Response(null,{status:404,headers:{'cache-control':'no-store'}})
+  }
   const content = legacy ?? await verifiedBytes()
   if (!content) return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
   return ctx.body(Uint8Array.from(part ? content.subarray(part.start,part.end+1) : content),status)
@@ -253,10 +258,10 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
       }
       return ctx.json({ mediaId: receipt.mediaId, kind: receipt.kind, mime: receipt.mime },201)
     } catch (error) { return ctx.body(null,error instanceof InvalidMedia || error instanceof MediaPreparationError ? error.status : 503) }
-    finally { try { if (staged) await deps.media.delete(staged) } finally { active-- } }
+    finally { try { if (staged) await discardStagedMedia(deps.store, deps.media, caseId, staged) } finally { active-- } }
   })
   router.get(readPath, async ctx => {
-    const staff = deps.store.tokens.verifyStaffSession(getCookie(ctx,'arbio_staff') ?? '')
+    const staff = deps.store.tokens.verifyStaffSession(pilotStaffToken(ctx) ?? '')
     if (!staff) return ctx.body(null,401)
     if (!deps.rateLimiter.take('pilot-media-read:' + staff.staffId).ok) return ctx.body(null,429)
     const caseId = asId<CaseId>(ctx.req.param('caseId')), id = asId<MediaId>(ctx.req.param('id'))

@@ -16,6 +16,11 @@ function decode(base64: string): Uint8Array {
   return new Uint8Array(Buffer.from(base64, 'base64'))
 }
 
+/** Small, complete JPEG without camera metadata for upload and byte-range fixtures. */
+export const CLEAN_TINY_JPEG = Uint8Array.from(Buffer.from(
+  '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxD/2Q==', 'base64',
+))
+
 /** 32x16, JFIF, one comment segment written by the encoder, no EXIF. */
 export const SAMPLE_JPEG: Uint8Array = decode(
   [

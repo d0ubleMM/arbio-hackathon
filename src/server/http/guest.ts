@@ -356,7 +356,13 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
         // The server cannot check it; views must present it as the device's statement, not as a finding.
         capturedLive,
         ...(duration?.success === true ? { durationSeconds: duration.data } : {}),
+      }, world => {
+        const current = own(world.cases, grant.caseId)
+        return deps.tokens.verifyGuestToken(c.req.param('token') ?? '')?.reservationId === grant.reservationId &&
+          current?.reservationId === grant.reservationId && current.status !== 'resolved' &&
+          current.resolution.reopenCount === grant.caseState.resolution.reopenCount
       })
+      if (!result.ok && result.reason === 'processing_busy') return rateLimited(c, 5)
       return c.json<GuestMediaResponse>(result.ok ? { ok: true, mediaId: result.mediaId } : { ok: false, reason: result.reason })
     } finally {
       release()

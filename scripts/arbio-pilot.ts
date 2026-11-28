@@ -1,3 +1,4 @@
+import { inactiveRetentionDays } from '../src/server/engine/retention'
 import { openWifiMonitoring, wifiStateDir } from '../src/server/wifi/monitoring'
 import { publicWifiReports } from '../src/server/wifi/public-reports'
 import { configuredWifiProbe } from '../src/server/wifi/probe'
@@ -120,6 +121,7 @@ const pilot = createPilotApp({
     probe:wifi.probe, lookup:env.WIFI_PUBLIC_LOOKUP === '0' ? undefined : publicWifiReports(paidLookup),
   },
   mediaDir: join(data, 'media'),
+  inactiveMediaRetentionDays: inactiveRetentionDays(env.MEDIA_INACTIVE_RETENTION_DAYS),
   mediaRetentionDays: env.PILOT_MEDIA_RETENTION_DAYS?.trim() ? Number(env.PILOT_MEDIA_RETENTION_DAYS) : undefined,
   packDir: env.ARBIO_PACK_DIR,
   verifyProvider,

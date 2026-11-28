@@ -11,8 +11,9 @@
 // API names from the Vonage Video JS reference (OT.initSession, Session.connect, OT.initPublisher with
 // audioSource/videoSource as MediaStreamTrack, Publisher.publishAudio, Session.subscribe), read 2026-11-28.
 
-export const VONAGE_SDK_URL = 'https://video.standard.vonage.com/v2/js/opentok.min.js'
+export const VONAGE_SDK_URL = 'https://video.standard.vonage.com/v2.36.0/js/opentok.min.js'
 
+const sdkIntegrity = 'sha384-L0nWHDBZ2Rws8tmmDDSba7hDZB+pXj6Oq49O68AFp7PKAN0yrWEyn6Ks0rmazaD4'
 let sdkPromise = null
 
 function loadSdk(url) {
@@ -20,6 +21,8 @@ function loadSdk(url) {
   if (!sdkPromise) {
     sdkPromise = new Promise((resolve, reject) => {
       const s = document.createElement('script')
+      s.integrity = sdkIntegrity
+      s.crossOrigin = 'anonymous'
       s.src = url
       s.async = true
       s.onload = () => (window.OT ? resolve(window.OT) : reject(new Error('Vonage SDK did not load')))

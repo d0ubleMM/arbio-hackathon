@@ -246,23 +246,16 @@ export function mapCall(brief: LiveSessionBrief, name: string, args: Record<stri
 async function postJson(url: string, key: string, body: unknown, signal: AbortSignal, timeoutMs: number): Promise<any> {
   const res = await fetch(url, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify(body),
     signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
   })
-  const text = await res.text()
   if (!res.ok) {
-    // Only the status and the provider's error code: the body can quote the request (the guest's words).
-    let code = ''
-    try {
-      const e = (JSON.parse(text) as { error?: { status?: unknown; code?: unknown } }).error
-      code = String(e?.status ?? e?.code ?? '').replace(/[^A-Z0-9_]/gi, '').slice(0, 40)
-    } catch {
-      // not JSON
-    }
-    throw new ProviderError(`gemini ${res.status}${code ? ` ${code}` : ''}`)
+    await res.body?.cancel()
+    throw new ProviderError(`gemini ${res.status}`)
   }
-  return JSON.parse(text)
+  return res.json()
 }
 
 export interface PointAnchor {
@@ -372,7 +365,7 @@ export function createGeminiBrain(brief: LiveSessionBrief, cfg: GeminiConfig, lo
       const t0 = Date.now()
       const json = await postJson(`${cfg.baseUrl}/models/${cfg.model}:generateContent`, cfg.apiKey, body, signal, cfg.timeoutMs)
       const calls: Part['functionCall'][] = (json?.candidates?.[0]?.content?.parts ?? []).map((p: Part) => p.functionCall).filter(Boolean)
-      log.info('gemini decided', { event: ev.kind, ms: Date.now() - t0, calls: calls.map((c) => c!.name).join(','), frame: !!ctx.frame })
+      log.info('gemini decided', { event: ev.kind, ms: Date.now() - t0, calls: calls.length, frame: !!ctx.frame })
 
       const anchor: PointAnchor | undefined = ev.kind === 'point' ? { mode: ev.mode, x: ev.x, y: ev.y, ...(ev.box ? { box: ev.box } : {}) } : undefined
       const out: unknown[] = []

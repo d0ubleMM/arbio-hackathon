@@ -4,9 +4,7 @@
  *   npm run replay -- --target http://localhost:8787   -> against the real server (demo mode)
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { readFile } from 'node:fs/promises'
-import { extname, join, normalize, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { replayAsset } from './static.ts'
 import { z } from 'zod'
 import { httpSimApi } from './api.ts'
 import { ReplayEngine } from './engine.ts'
@@ -15,8 +13,6 @@ import { RULES } from './rules.ts'
 import { loadTimeline } from './timeline.ts'
 import type { ReplaySnapshot } from './types.ts'
 
-const here = fileURLToPath(new URL('.', import.meta.url))
-const clientDir = resolve(here, '..', 'client')
 const args = process.argv.slice(2)
 const useMock = args.includes('--mock')
 const targetArg = args[args.indexOf('--target') + 1]
@@ -64,7 +60,6 @@ const HEADERS = {
   'x-content-type-options': 'nosniff',
   'cache-control': 'no-store',
 }
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' }
 
 function send(res: ServerResponse, status: number, body: unknown, type = 'application/json') {
   res.writeHead(status, { 'content-type': type, ...HEADERS })
@@ -111,18 +106,16 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/replay/state') return send(res, 200, engine.snapshot())
     if (req.method === 'GET' && url.pathname === '/api/replay/meta') return send(res, 200, meta)
     const m = /^\/api\/replay\/([a-z]+)$/.exec(url.pathname)
-    if (req.method === 'POST' && m && commands[m[1]!]) {
+    if (req.method === 'POST' && m && Object.hasOwn(commands, m[1]!)) {
       // Same-origin check for state-changing requests.
       const origin = req.headers.origin
       if (origin && !originAllowed(origin)) return send(res, 403, { ok: false })
       await commands[m[1]!]!(await body(req))
       return send(res, 200, { ok: true })
     }
-    if (req.method === 'GET' && (url.pathname === '/' || url.pathname.startsWith('/client/'))) {
-      const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice('/client/'.length)
-      const file = normalize(join(clientDir, rel))
-      if (!file.startsWith(clientDir) || !TYPES[extname(file)]) return send(res, 404, 'not found', 'text/plain')
-      return send(res, 200, await readFile(file), TYPES[extname(file)])
+    if (req.method === 'GET') {
+      const asset = replayAsset(url.pathname)
+      if (asset) return send(res, 200, asset.bytes, asset.type)
     }
     send(res, 404, { ok: false })
   } catch (err) {

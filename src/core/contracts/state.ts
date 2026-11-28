@@ -3,6 +3,7 @@ import type {
   CaseId,
   ContractorId,
   DecisionId,
+  EventId,
   EffectId,
   IsoTime,
   KnowledgeId,
@@ -98,6 +99,7 @@ export interface PlanState {
   answers: Record<string, string>
   proposedAt: IsoTime
   confirmedAt?: IsoTime
+  confirmationEventId?: EventId
 }
 
 export interface SelfHelpAttemptState {

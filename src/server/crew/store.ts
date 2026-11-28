@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync } from 'node:fs'
+import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createCrewPush } from './push'
@@ -10,10 +10,9 @@ export const SESSION_SECONDS = 12 * 3600
 
 export function crewStore(dataDir: string, subject = 'https://github.com/d0ubleMM/arbio-hackathon') {
   const privateDir = join(dataDir, 'crew')
-  mkdirSync(privateDir, { recursive: true, mode: 0o700 })
   const path = join(privateDir, 'access.sqlite')
+  preparePrivateSqliteFile(path)
   const db = new DatabaseSync(path,{timeout:2500})
-  chmodSync(path, 0o600)
   db.exec(`
     PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS invitations(hash TEXT PRIMARY KEY, partner TEXT NOT NULL, expiry INTEGER NOT NULL);

@@ -1,7 +1,11 @@
+import { createHash } from 'node:crypto'
 import type { Context } from 'hono'
+import { MAX_TRANSCODE_INPUT_BYTES } from '../../adapters/gemini/transcode'
 import type { MediaId, MediaStore } from '@core/contracts'
 import type { AppEnv } from './types'
-import { fail } from './respond'
+import { fail, rateLimited } from './respond'
+import { isVerifiedPhotoDigest, prepareStoredPhoto } from '../engine/io/photo-metadata'
+import { PhotoPreparationBusy } from '../engine/io/photo-capacity'
 
 /**
  * Serves stored media bytes. Always as an attachment with the stored (validated) type, nosniff and a sandbox
@@ -37,6 +41,13 @@ function mediaHeaders(mime: string, cache: 'no-store' | 'short'): Record<string,
   }
 }
 
+async function verifiedPhoto(media: MediaStore, id: MediaId, digest: string) {
+  const bytes = await media.read(id)
+  return bytes && createHash('sha256').update(bytes).digest('hex') === digest ? bytes : undefined
+}
+
+let convertingLegacyPhotos = 0
+
 export async function serveMedia(
   c: Context<AppEnv>,
   media: MediaStore,
@@ -44,19 +55,39 @@ export async function serveMedia(
   cache: 'no-store' | 'short' = 'no-store',
 ): Promise<Response> {
   const meta = await media.getMeta(mediaId)
-  const bytes = meta === undefined ? undefined : await media.read(mediaId)
-  if (meta === undefined || bytes === undefined) return fail(c, 'not_found')
-  const headers = mediaHeaders(meta.mime, cache)
-  const range = byteRange(c.req.header('range'), bytes.byteLength)
-  if (range === 'invalid') {
-    return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${bytes.byteLength}` } })
+  if (!meta) return fail(c, 'not_found')
+  // Historical receipts bind the original bytes. Only the sanitized representation is served.
+  let derivative: Awaited<ReturnType<typeof prepareStoredPhoto>>
+  if (meta.kind === 'photo' && !isVerifiedPhotoDigest(meta.mime, meta.sha256)) {
+    if (meta.bytes > MAX_TRANSCODE_INPUT_BYTES) return fail(c, 'unavailable')
+    if (convertingLegacyPhotos >= 2) return rateLimited(c, 5)
+    convertingLegacyPhotos++
+    try {
+      const original = media.readRange ? await media.readRange(mediaId, 0, meta.bytes, meta.sha256) : await verifiedPhoto(media, mediaId, meta.sha256)
+      if (!original) return fail(c, 'not_found')
+      derivative = await prepareStoredPhoto(original, meta.mime)
+      if (!derivative) return fail(c, 'unavailable')
+    } catch (error) {
+      if (error instanceof PhotoPreparationBusy) return rateLimited(c, 5)
+      throw error
+    } finally { convertingLegacyPhotos-- }
   }
-  if (range === undefined) {
-    return new Response(c.req.method === 'HEAD' ? null : bytes, { status: 200, headers: { ...headers, 'Content-Length': String(bytes.byteLength) } })
+  const size = derivative?.bytes.length ?? meta.bytes
+  const headers = mediaHeaders(derivative?.mime ?? meta.mime, cache)
+  const range = byteRange(c.req.header('range'), size)
+  const bodyWanted = c.req.raw.method !== 'HEAD' && range !== 'invalid'
+  const start = bodyWanted && range ? range.start : 0
+  const end = bodyWanted ? (range ? range.end + 1 : size) : 0
+  let bytes
+  if (derivative) bytes = derivative.bytes.subarray(start, end)
+  else if (media.readRange) bytes = await media.readRange(mediaId, start, end, bodyWanted && meta.kind === 'photo' ? meta.sha256 : undefined)
+  else {
+    const original = meta.kind === 'photo' ? await verifiedPhoto(media, mediaId, meta.sha256) : await media.read(mediaId)
+    bytes = original?.subarray(start, end)
   }
-  const part = bytes.subarray(range.start, range.end + 1)
-  return new Response(c.req.method === 'HEAD' ? null : part, {
-    status: 206,
-    headers: { ...headers, 'Content-Length': String(part.byteLength), 'Content-Range': `bytes ${range.start}-${range.end}/${bytes.byteLength}` },
-  })
+  if (!bytes) return fail(c, 'not_found')
+  if (range === 'invalid') return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } })
+  if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${size}`
+  headers['Content-Length'] = String(range ? range.end - range.start + 1 : size)
+  return new Response(bodyWanted ? bytes : null, { status: range ? 206 : 200, headers })
 }

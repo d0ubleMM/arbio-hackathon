@@ -171,6 +171,17 @@ function gradium(env: Env): GradiumConfig | undefined {
   })
 }
 
+export function clickHouseDatabase(env: Env): string | undefined {
+  const primary = read(env, 'CLICKHOUSE_DATABASE') ?? 'default'
+  if (!flag(env, 'DEMO_MODE')) return primary
+  const demo = read(env, 'CLICKHOUSE_DEMO_DATABASE')
+  if (!demo) return
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(demo) || ['default', 'system', 'information_schema', primary.toLowerCase()].includes(demo.toLowerCase()))
+    throw new ConfigError('CLICKHOUSE_DEMO_DATABASE must name a separate, dedicated demo database.')
+  if ((read(env, 'PSEUDONYM_SECRET')?.length ?? 0) < 32) return
+  return demo
+}
+
 function clickhouse(env: Env): ClickHouseConfig | undefined {
   const url = read(env, 'CLICKHOUSE_URL')
   const username = read(env, 'CLICKHOUSE_USER')
@@ -185,7 +196,8 @@ function clickhouse(env: Env): ClickHouseConfig | undefined {
   }
   const plainLocal = parsed.protocol === 'http:' && isLocalHost(parsed.hostname)
   if (parsed.protocol !== 'https:' && !plainLocal) throw new ConfigError('CLICKHOUSE_URL must start with https:// (plain http:// is allowed for localhost only).')
-  return { url, username, password, database: read(env, 'CLICKHOUSE_DATABASE') ?? 'default' }
+  const database = clickHouseDatabase(env)
+  return database ? { url, username, password, database } : undefined
 }
 
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
@@ -294,7 +306,12 @@ export function loadConfigWithReport(env: Env): ConfigReport {
   else if (flag(env, 'VONAGE_VERIFY_ONLY') || read(env, 'PILOT_VERIFY_TEST_PHONE') || read(env, 'PILOT_VERIFY_TEST_RESERVATION')) {
     throw new ConfigError('Vonage Verify requires its API key and secret or its application ID and private key file.')
   }
-  if (blocks.clickhouse) config.clickhouse = blocks.clickhouse
+  if (blocks.clickhouse) {
+    if (read(env, 'CLICKHOUSE_EVENT_STORE') === '1' && config.secrets.app.length < MIN_SECRET_LENGTH) {
+      throw new ConfigError('ClickHouse event storage requires APP_SECRET to have at least 32 characters.')
+    }
+    config.clickhouse = blocks.clickhouse
+  }
   if (blocks.tavily) config.tavily = blocks.tavily
   if (blocks.localModel) config.localModel = blocks.localModel
   if (blocks.localWhisper) config.localWhisper = blocks.localWhisper

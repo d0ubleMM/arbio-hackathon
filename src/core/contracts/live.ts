@@ -299,8 +299,8 @@ export interface LiveMediaRoom {
    */
   onParticipants(roomId: string, handler: (participants: { guests: number; staff: number }) => void): () => void
   /** Only after the guest has consented to recording; the device shows the indicator the whole time. */
-  startRecording(roomId: string): Promise<{ recordingId: string }>
-  stopRecording(recordingId: string): Promise<{ durationSeconds?: number }>
+  startRecording(roomId: string): Promise<{ recordingId: string; stopPending?: true }>
+  stopRecording(recordingId: string): Promise<{ durationSeconds?: number; recordingId?: string }>
   /** Server-side download of a finished recording. undefined while the provider is still processing it. */
   fetchRecording(recordingId: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>
   close(roomId: string): Promise<void>
@@ -347,7 +347,7 @@ export interface LiveInspectionService {
     brief: LiveSessionBrief,
     opts?: { redact?: (text: string) => string },
   ): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }>
-  /** Attach one guest connection to a session. Re-attaching with the same token resumes the session. */
-  attach(sessionToken: string, socket: LiveSocket): void
+  /** Returns true only after authenticating the guest connection. Re-attaching with the same token resumes the session. */
+  attach(sessionToken: string, socket: LiveSocket): boolean
   end(sessionId: LiveSessionId, reason: LiveEndReason): Promise<void>
 }

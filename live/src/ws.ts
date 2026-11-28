@@ -10,6 +10,7 @@ import type { Duplex } from 'node:stream'
 import { WebSocketServer, type WebSocket, type RawData } from 'ws'
 import type { LiveClientMessage, LiveInspectionService, LiveSocket, Logger } from './types.ts'
 import { errorInfo } from './types.ts'
+import { upgradeClientAddress } from '../../src/server/http/client-address.ts'
 
 export interface AttachOptions {
   path?: string
@@ -23,8 +24,18 @@ export interface AttachOptions {
   logger?: Logger
 }
 
-/** Before the hello: one small JSON text message, nothing else (no parsing of big frames from strangers). */
+/** The unauthenticated receiver permits at most this many bytes per message, across all fragments. */
 const MAX_PRE_HELLO_BYTES = 2048
+
+/** ws 8.23.1 fixes this limit on its Receiver at construction and has no public per-connection setter.
+ * Keep the constructor limit small. A changed ws layout must close the connection before media can arrive. */
+function allowAuthenticatedMedia(ws: WebSocket, initial: number, limit: number): boolean {
+  if (initial === limit) return true
+  const receiver: unknown = Object.getOwnPropertyDescriptor(ws, '_receiver')?.value
+  if (!receiver || typeof receiver !== 'object') return false
+  const setting = Object.getOwnPropertyDescriptor(receiver, '_maxPayload')
+  return setting?.writable === true && setting.value === initial && Reflect.defineProperty(receiver, '_maxPayload', { value: limit })
+}
 
 /**
  * The path of a request target without parsing it as a URL: `new URL` throws on targets like `//a:b/x` or
@@ -65,7 +76,12 @@ export function originAllowed(origin: string | undefined, allowed: string[]): bo
 export function attachLiveWebSocket(server: Server, service: LiveInspectionService, opts: AttachOptions): WebSocketServer {
   const path = opts.path ?? '/live/ws'
   const log = opts.logger
-  const wss = new WebSocketServer({ noServer: true, maxPayload: opts.maxPayloadBytes ?? 18 * 1024 * 1024, perMessageDeflate: false })
+  const mediaLimit = opts.maxPayloadBytes ?? 18 * 1024 * 1024
+  if (!Number.isSafeInteger(mediaLimit) || mediaLimit < 1 || mediaLimit > 0x7fffffff) {
+    throw new RangeError('Invalid live WebSocket media limit')
+  }
+  const helloLimit = Math.min(MAX_PRE_HELLO_BYTES, mediaLimit)
+  const wss = new WebSocketServer({ noServer: true, maxPayload: helloLimit, perMessageDeflate: false })
 
   const maxUnattached = opts.maxUnattached ?? 200
   const maxPerAddress = opts.maxUnattachedPerAddress ?? 20
@@ -79,7 +95,7 @@ export function attachLiveWebSocket(server: Server, service: LiveInspectionServi
         log?.warn('websocket origin rejected', { origin: String(req.headers.origin ?? '').slice(0, 100) })
         return refuseUpgrade(socket, '403 Forbidden')
       }
-      const addr = req.socket.remoteAddress ?? 'unknown'
+      const addr = upgradeClientAddress(req)
       if (unattachedTotal >= maxUnattached || (unattached.get(addr) ?? 0) >= maxPerAddress) {
         log?.warn('websocket refused: too many sockets without hello')
         return refuseUpgrade(socket, '429 Too Many Requests')
@@ -105,7 +121,7 @@ export function attachLiveWebSocket(server: Server, service: LiveInspectionServi
     }
     let handler: ((m: LiveClientMessage | Uint8Array) => void) | null = null
     const closeHandlers: (() => void)[] = []
-    const early: (LiveClientMessage | Uint8Array)[] = []
+    let pendingHello: Extract<LiveClientMessage, { type: 'hello' }> | undefined
     let attached = false
     let alive = true
 
@@ -117,7 +133,11 @@ export function attachLiveWebSocket(server: Server, service: LiveInspectionServi
       },
       onMessage(h) {
         handler = h
-        for (const m of early.splice(0)) h(m)
+        if (pendingHello) {
+          const hello = pendingHello
+          pendingHello = undefined
+          h(hello)
+        }
       },
       onClose(h) {
         closeHandlers.push(h)
@@ -145,13 +165,10 @@ export function attachLiveWebSocket(server: Server, service: LiveInspectionServi
     ws.on('message', (data: RawData, isBinary: boolean) => {
       if (ws.readyState !== ws.OPEN) return
       alive = true
-      if (!attached) {
-        // Before a valid hello: no binary data and no big frames are read at all.
-        const size = Array.isArray(data) ? data.reduce((n, b) => n + b.byteLength, 0) : (data as Buffer | ArrayBuffer).byteLength
-        if (isBinary || size > MAX_PRE_HELLO_BYTES) {
-          ws.close(isBinary ? 4400 : 1009)
-          return
-        }
+      // The receiver already bounds this message. Only JSON text can carry the initial hello.
+      if (!attached && isBinary) {
+        ws.close(4400)
+        return
       }
       let msg: LiveClientMessage | Uint8Array
       if (isBinary) {
@@ -162,6 +179,7 @@ export function attachLiveWebSocket(server: Server, service: LiveInspectionServi
           msg = JSON.parse(data.toString()) as LiveClientMessage
         } catch {
           live.send({ type: 'error', code: 'bad_json', message: 'Invalid JSON' })
+          if (!attached) ws.close(4400)
           return
         }
       }
@@ -172,17 +190,27 @@ export function attachLiveWebSocket(server: Server, service: LiveInspectionServi
           ws.close(4400)
           return
         }
+        try {
+          if (service.attach(msg.sessionToken, live) !== true || ws.readyState !== ws.OPEN) {
+            if (ws.readyState === ws.OPEN) ws.close(4401)
+            setTimeout(() => ws.terminate(), 50).unref()
+            return
+          }
+          if (!allowAuthenticatedMedia(ws, helloLimit, mediaLimit)) throw new Error('Unsupported receiver')
+        } catch {
+          log?.warn('websocket attachment unavailable')
+          ws.terminate()
+          return
+        }
         attached = true
         uncount()
         clearTimeout(helloTimer)
-        early.push(msg)
-        // The service closes the socket and returns false for an unknown or expired token; then drop it at once.
-        const ok = (service.attach as (token: string, socket: LiveSocket) => unknown)(msg.sessionToken, live)
-        if (ok === false) setTimeout(() => ws.terminate(), 50)
+        if (handler) handler(msg)
+        else pendingHello = msg
         return
       }
       if (handler) handler(msg)
-      else early.push(msg)
+      else ws.close(1011)
     })
 
     ws.on('close', () => {

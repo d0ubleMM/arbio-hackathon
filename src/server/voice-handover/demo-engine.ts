@@ -215,7 +215,8 @@ export function createVoiceHandoverDemo(options: { clock?: Clock; language?: 'de
   const engine: Pick<Engine, 'world' | 'submit' | 'eventsOfCase'> = {
     world: () => structuredClone(world),
     eventsOfCase: id => id === caseId ? structuredClone(ledger) : [],
-    submit: async input => {
+    submit: async (input, when) => {
+      if (when && !when(world)) return []
       const types = input.map(e => e.payload.type)
       const guestTurn = types.includes('guest.message_received') && !types.includes('case.handed_over')
       if (types.includes('case.returned_to_agent')) return append([...input, scriptedReply('returned')])

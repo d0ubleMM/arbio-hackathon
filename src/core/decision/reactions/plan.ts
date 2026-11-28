@@ -1,8 +1,10 @@
 import { isoTime, RESERVED_FACTS } from '@core/contracts'
 import type {
   CaseState,
+  EventId,
   EventPayload,
   FactAssertion,
+  FactsAsserted,
   IsoTime,
   NewEvent,
   PlanAsk,
@@ -95,18 +97,28 @@ function assertion(key: string, value: string, at: IsoTime, sourceEventId: React
   return { key, value, provenance: 'guest_confirmed', at, sourceEventId }
 }
 
-export function windowAssertions(window: TimeWindow | undefined, at: IsoTime, input: ReactionInput): FactAssertion[] {
+function windowAssertions(window: TimeWindow | undefined, at: IsoTime, eventId: EventId): FactAssertion[] {
   if (window === undefined) return []
-  return [assertion(RESERVED_FACTS.accessFrom, window.from, at, input.event.id), assertion(RESERVED_FACTS.accessTo, window.to, at, input.event.id)]
+  return [assertion(RESERVED_FACTS.accessFrom, window.from, at, eventId), assertion(RESERVED_FACTS.accessTo, window.to, at, eventId)]
 }
 
-export function entryConsentedAssertion(at: IsoTime, input: ReactionInput): FactAssertion {
-  return assertion(RESERVED_FACTS.accessMode, 'entry_consented', at, input.event.id)
+/** The original confirmation identifies the guest, visit plan revision, answers and agreed window in the log. */
+export function confirmedEntry(c: CaseState, at: IsoTime): { confirmationId: EventId; facts: FactsAsserted } | undefined {
+  const plan = c.plan
+  if (c.status === 'resolved' || plan?.status !== 'confirmed' || !plan.confirmationEventId) return
+  const access = accessAnswers(plan)
+  if (access.entry !== 'allowed') return
+  if (plan.asks.some(ask => ask.kind === 'presence_window') && !access.window) return
+  if (access.window && Date.parse(access.window.to) <= Date.parse(at)) return
+  const id = plan.confirmationEventId
+  const assertions = [assertion(RESERVED_FACTS.accessMode, 'entry_consented', at, id), ...windowAssertions(access.window, at, id)]
+  return { confirmationId: id, facts: factsAsserted(c.id, 'plan_confirmation', assertions) }
 }
 
 /** Facts already confirmed by someone else (system, staff, contractor) keep their stronger provenance. */
 function reconfirmed(c: CaseState, plan: PlanState, at: IsoTime, input: ReactionInput): FactAssertion[] {
   return plan.basedOnFacts
+    .filter(key => key !== RESERVED_FACTS.accessMode && key !== RESERVED_FACTS.accessFrom && key !== RESERVED_FACTS.accessTo)
     .map((key) => (Object.hasOwn(c.facts, key) ? c.facts[key] : undefined))
     .filter(hasValue)
     .filter((a) => a.provenance === 'inferred' || a.provenance === 'guest_confirmed')
@@ -114,29 +126,33 @@ function reconfirmed(c: CaseState, plan: PlanState, at: IsoTime, input: Reaction
 }
 
 /** The plan.confirmed event took effect only if it confirmed the plan that is on the table now. */
-function confirmedByThisEvent(c: CaseState, p: PlanConfirmed, at: IsoTime): PlanState | undefined {
+function confirmedByThisEvent(c: CaseState, p: PlanConfirmed, eventId: EventId): PlanState | undefined {
   const plan = c.plan
   if (plan === undefined || plan.status !== 'confirmed' || plan.planId !== p.planId || plan.version !== p.version) return undefined
-  return plan.confirmedAt === at ? plan : undefined
+  return plan.confirmationEventId === eventId ? plan : undefined
 }
 
 function entryEvents(input: ReactionInput, c: CaseState, at: IsoTime): { assertions: FactAssertion[]; extra: EventPayload[] } {
-  const verdict = evaluatePolicy(input, c, { kind: 'guest_consent', purpose: 'entry_consent' })
-  if (verdict?.outcome === 'allow') return { assertions: [entryConsentedAssertion(at, input)], extra: [] }
+  const entry = confirmedEntry(c, at)
+  if (!entry) return { assertions: [], extra: [] }
+  // A pass or a pending request for a previous visit never authorizes this confirmation.
+  const newVisit = { ...c, verifications: c.verifications.filter(v => v.purpose !== 'entry_consent') }
+  const verdict = evaluatePolicy(input, newVisit, { kind: 'guest_consent', purpose: 'entry_consent' })
+  if (verdict?.outcome === 'allow') return { assertions: entry.facts.assertions, extra: [] }
   // Without a valid code (or without a booking to check against) nobody enters while the guest is away.
-  return { assertions: [], extra: requestVerification(input, c, 'entry_consent') }
+  return { assertions: [], extra: requestVerification(input, newVisit, 'entry_consent') }
 }
 
 export function onPlanConfirmed(input: ReactionInput<PlanConfirmed>): NewEvent[] {
   const p = input.event.payload
   const c = caseOf(input.world, p.caseId)
-  const plan = c === undefined ? undefined : confirmedByThisEvent(c, p, input.event.at)
+  const plan = c === undefined ? undefined : confirmedByThisEvent(c, p, input.event.id)
   if (c === undefined || plan === undefined) return []
   const at = nowIso(input.deps)
   const access = accessAnswers(plan)
-  const assertions = [...reconfirmed(c, plan, at, input), ...windowAssertions(access.window, at, input)]
+  const assertions = reconfirmed(c, plan, at, input)
   const extra: EventPayload[] = []
-  if (access.entry === 'refused') assertions.push(assertion(RESERVED_FACTS.accessMode, 'guest_present', at, input.event.id))
+  if (access.entry === 'refused') assertions.push(assertion(RESERVED_FACTS.accessMode, 'guest_present', at, input.event.id), ...windowAssertions(access.window, at, input.event.id))
   if (access.entry === 'allowed') {
     const entry = entryEvents(input, c, at)
     assertions.push(...entry.assertions)

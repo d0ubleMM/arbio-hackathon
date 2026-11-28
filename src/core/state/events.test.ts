@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
-import type { EventType, IsoTime, MessageId, WorldState } from '@core/contracts'
+import type { EventEnvelope, EventType, IsoTime, MessageId, WorldState } from '@core/contracts'
 import { reduce } from './apply'
 import {
   ALLOW,
@@ -60,6 +60,7 @@ interface Ctx {
   next: WorldState
   /** Time of the applied event. */
   at: IsoTime
+  eventId: EventEnvelope['id']
 }
 
 const SEQ = 16
@@ -213,9 +214,9 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
     expect(c.lastAgentActivityAt).toBe(at)
   },
 
-  'plan.confirmed': ({ before, next, at }) => {
+  'plan.confirmed': ({ before, next, at, eventId }) => {
     const c = next.cases[C1]
-    expect(c.plan).toStrictEqual({ ...before.cases[C1].plan, status: 'confirmed', answers: { access: 'yes' }, confirmedAt: at })
+    expect(c.plan).toStrictEqual({ ...before.cases[C1].plan, status: 'confirmed', answers: { access: 'yes' }, confirmedAt: at, confirmationEventId: eventId })
     expect(c.status).toBe('open')
     expect(c.lastGuestActivityAt).toBe(at)
   },
@@ -790,7 +791,7 @@ describe('apply, once for every event type', () => {
     const next = reduce(before, event)
 
     expect(next.seq).toBe(SEQ)
-    CHECKS[type]({ before, next, at: event.at })
+    CHECKS[type]({ before, next, at: event.at, eventId: event.id })
     expect(stateApi.apply(before, event)).toStrictEqual(next)
   })
 

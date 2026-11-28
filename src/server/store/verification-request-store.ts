@@ -1,11 +1,12 @@
 import { createHmac, randomBytes } from 'node:crypto'
-import type { CaseId, IsoTime, VerificationPurpose, VerificationRequestStore } from '@core/contracts'
+import type { CaseId, EventId, IsoTime, VerificationPurpose, VerificationRequestStore } from '@core/contracts'
 
 interface PendingRequest {
   requestId: string
   attempts: number
   createdAt: IsoTime
   binding?: string
+  entryConfirmationId?: EventId
 }
 
 /**
@@ -21,13 +22,13 @@ export function createVerificationRequestStore(): VerificationRequestStore {
 
   return {
     /** A new request for the same case and purpose replaces the old one and starts counting again. */
-    save({ caseId, purpose, requestId, createdAt, recipient }) {
+    save({ caseId, purpose, requestId, createdAt, recipient, entryConfirmationId }) {
       const key = keyOf(caseId, purpose)
       const binding = recipient === undefined ? undefined : bind(recipient)
       for (const [existingKey, request] of pending) {
-        if (request.requestId === requestId) return existingKey === key && request.binding === binding
+        if (request.requestId === requestId) return existingKey === key && request.binding === binding && request.entryConfirmationId === entryConfirmationId
       }
-      pending.set(key, { requestId, attempts: 0, createdAt, binding })
+      pending.set(key, { requestId, attempts: 0, createdAt, binding, entryConfirmationId })
       return true
     },
 
@@ -39,7 +40,7 @@ export function createVerificationRequestStore(): VerificationRequestStore {
         pending.delete(key)
         return
       }
-      return { requestId: request.requestId, attempts: request.attempts, createdAt: request.createdAt }
+      return { requestId: request.requestId, attempts: request.attempts, createdAt: request.createdAt, ...(request.entryConfirmationId && { entryConfirmationId: request.entryConfirmationId }) }
     },
 
     /** Returns the new count. Without a pending request there is nothing to count: 0, and nothing is created. */

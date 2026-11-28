@@ -11,6 +11,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
@@ -18,6 +20,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             live/package-lock.json
+            sim/package-lock.json
       - name: Ensure media tools are available
         run: |
           if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
@@ -28,8 +31,21 @@ jobs:
       - name: Install live package dependencies
         working-directory: live
         run: npm ci
+      - name: Check the simulator and its packaged routes
+        working-directory: sim
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Audit dependencies in all three lockfiles
+        run: npm run audit
       - run: npm run typecheck
       - run: npm test
+      - name: Check live inspection and recording safeguards
+        working-directory: live
+        run: |
+          npm run typecheck
+          npm test
       - name: Check web types
         if: ${{ hashFiles('web/tsconfig.json') != '' }}
         run: npm run typecheck:web

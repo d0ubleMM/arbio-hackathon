@@ -1,3 +1,5 @@
+import { inactiveRetentionDays } from './engine/retention'
+import { demoResetJournal } from './demo-reset'
 import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monitoring'
 import { publicWifiReports } from './wifi/public-reports'
 import { configuredWifiProbe } from './wifi/probe'
@@ -58,7 +60,7 @@ import { createEngine, createIdGenerator, createLiveSink, createRetentionSweep, 
 import type { EngineHandle, ResettableClock } from '@server/engine'
 import { createSimRoutes, importSnapshot } from '@server/sim'
 import { createGuestVoiceRoutes } from '@server/voice'
-import { createClickHouseEventStore } from '@adapters/clickhouse'
+import { clickHouseStreamKey, createClickHouseEventStore } from '@adapters/clickhouse'
 import type { VonageVideoRoom } from '@adapters/vonage-video'
 import { createApp, guestLinks, LIVE_SOCKET_PATH, reservationsWithOpenCases } from '@server/http'
 import { loadConfigWithReport } from './config'
@@ -103,7 +105,9 @@ function eventStore(config: AppConfig, generatedAppSecret: boolean, ids: IdGener
     // A key of its own, derived from the app secret, so that the payload key is not reused elsewhere.
     const payloadKey = createHmac('sha256', config.secrets.app).update('clickhouse-payload:v1').digest('hex')
     logger.info('start.event_store', { store: 'clickhouse' })
-    return createClickHouseEventStore(config.clickhouse, { logger, ids, payloadKey })
+    return createClickHouseEventStore(config.clickhouse, { logger, ids, payloadKey }, {
+      checkpointPath: join(config.dataDir, 'clickhouse-checkpoint.sqlite'),
+    })
   }
   if (wantsClickHouse) logger.warn('start.event_store_fallback', { reason: config.clickhouse ? 'app_secret_generated' : 'clickhouse_not_configured' })
   logger.info('start.event_store', { store: 'sqlite' })
@@ -172,12 +176,17 @@ interface Runtime {
   adapters: Adapters
   redactor: Redactor
   httpDeps: Omit<HttpDeps, 'mount'>
-  simDeps?: SimDeps
+  simDeps?: SimDeps & { recoverReset(): Promise<void> }
   live?: LiveSetup
 }
 
 async function build(): Promise<Runtime & { generated: string[] }> {
   const { config, generated } = loadConfigWithReport(process.env)
+  const remoteEvents = !!config.clickhouse && process.env.CLICKHOUSE_EVENT_STORE?.trim() === '1' && !generated.includes('APP_SECRET')
+  const target = JSON.stringify([config.clickhouse && clickHouseStreamKey(config.clickhouse), remoteEvents ? 'clickhouse' : 'sqlite'])
+  const journal = demoResetJournal(join(config.dataDir, 'demo-reset.sqlite'), target)
+  if (!config.demoMode && journal.pending())
+    throw Error('Complete the pending simulation reset in its original configuration before startup')
   const logger = createLogger({ level: 'info' })
   for (const name of generated) logger.info('start.secret_generated', { name })
 
@@ -273,13 +282,14 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const runtime: Runtime & { generated: string[] } = { wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
   if (settable !== undefined) {
     runtime.settable = settable
-    runtime.simDeps = simDepsOf({ engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests })
+    runtime.simDeps = simDepsOf({ journal, engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests })
   }
   if (live !== undefined) runtime.live = live
   return runtime
 }
 
 function simDepsOf(input: {
+  journal: ReturnType<typeof demoResetJournal>
   engine: EngineHandle
   directory: LiveDirectory
   clock: ResettableClock
@@ -290,7 +300,7 @@ function simDepsOf(input: {
   store: EventStore
   media: ReturnType<typeof createFsMediaStore>
   verificationRequests: ReturnType<typeof createVerificationRequestStore>
-}): SimDeps {
+}): SimDeps & { recoverReset(): Promise<void> } {
   const { engine, directory, clock, adapters } = input
   return {
     engine,
@@ -299,14 +309,21 @@ function simDepsOf(input: {
     core: input.core,
     contractorChannel: adapters.replayChannel,
     outbox: () => mockOutbox(adapters.replayChannel, directory, input.redactor, 'address'),
+    async recoverReset() {
+      const at = input.journal.pending()
+      if (at) await this.reset(at)
+    },
     async reset(now?: Date) {
-      await input.store.clear()
-      await input.media.clear()
-      input.verificationRequests.clearAll()
-      adapters.replayChannel.clear()
-      directory.reset()
-      clock.reset(now ?? new Date(directory.snapshotAt()))
-      await engine.reset()
+      await engine.reset(async () => {
+        const at = input.journal.begin(now ?? new Date(directory.snapshotAt()))
+        if (!await adapters.analyticsSink.clear()) throw new Error('Could not clear demo analytics')
+        await input.store.clear()
+        await input.media.clear()
+        input.verificationRequests.clearAll()
+        adapters.replayChannel.clear()
+        directory.reset()
+        clock.reset(at)
+      }, input.journal.finish)
       input.logger.info('demo.reset', { at: clock.now().toISOString() })
     },
     logger: input.logger,
@@ -377,6 +394,7 @@ async function main(): Promise<void> {
   loadDotEnv()
   const runtime = await build()
   const { config, logger, engine } = runtime
+  await runtime.simDeps?.recoverReset()
   await engine.start()
 
   if (runtime.simDeps !== undefined && (await runtime.store.lastSeq()) === 0) {
@@ -422,7 +440,9 @@ async function main(): Promise<void> {
   keepServing(logger)
 
   // Media of resolved cases is deleted after the retention period the live consent text promises.
-  const retention = createRetentionSweep({ media: runtime.httpDeps.media, clock: runtime.clock, logger, retentionDays: runtime.live?.retentionDays ?? DEFAULT_RETENTION_DAYS })
+  const retention = createRetentionSweep({ media: runtime.httpDeps.media, clock: runtime.clock, logger, retentionDays: runtime.live?.retentionDays ?? DEFAULT_RETENTION_DAYS,
+    withWorld: work => engine.withMediaWriter(work),
+    idle: {days:inactiveRetentionDays(process.env.MEDIA_INACTIVE_RETENTION_DAYS), lastEventAt:id=>engine.eventsOfCase(id).at(-1)?.at} })
   const ticker = setInterval(() => {
     engine
       .tick()

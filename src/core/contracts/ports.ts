@@ -1,4 +1,4 @@
-import type { CaseId, ContractorId, EffectId, IsoTime, MediaId, TicketId, UnitId } from './ids'
+import type { CaseId, ContractorId, EffectId, EventId, IsoTime, MediaId, TicketId, UnitId } from './ids'
 import type { CaseCategory, LanguageTag, ModelRef, Money, Team, TicketPriority, TimeWindow } from './common'
 import type { DecisionContext, ModelDecision, QuestionKind } from './actions'
 import type { FactValue, MediaFinding, MediaKind, MediaOrigin, MediaPurpose, MediaVerdict } from './facts'
@@ -271,8 +271,8 @@ export interface VerificationService {
 /** Keeps provider request ids out of the event log. */
 export interface VerificationRequestStore {
   /** Refuses a provider handle already bound to a different challenge. */
-  save(input: { caseId: CaseId; purpose: VerificationPurpose; requestId: string; createdAt: IsoTime; recipient?: string }): boolean
-  find(caseId: CaseId, purpose: VerificationPurpose, recipient?: string): { requestId: string; attempts: number; createdAt: IsoTime } | undefined
+  save(input: { caseId: CaseId; purpose: VerificationPurpose; requestId: string; createdAt: IsoTime; recipient?: string; entryConfirmationId?: EventId }): boolean
+  find(caseId: CaseId, purpose: VerificationPurpose, recipient?: string): { requestId: string; attempts: number; createdAt: IsoTime; entryConfirmationId?: EventId } | undefined
   bumpAttempts(caseId: CaseId, purpose: VerificationPurpose): number
   clear(caseId: CaseId, purpose: VerificationPurpose): void
   /** Forgets all pending requests (demo reset). */
@@ -371,6 +371,9 @@ export interface TicketSystem {
 // Storage
 // ---------------------------------------------------------------------------------------------------
 
+/** A storage failure that requires replay before more events can be written. */
+export class EventStoreRecoveryError extends Error {}
+
 /**
  * Append-only, totally ordered log: the system of record. There is exactly one writer (the engine), so the
  * store assigns seq as lastSeq + 1 without gaps. Implementations: SQLite (default, zero set-up), memory
@@ -418,6 +421,8 @@ export interface MediaStore {
   }): Promise<StoredMedia>
   getMeta(id: MediaId): Promise<StoredMedia | undefined>
   read(id: MediaId): Promise<Uint8Array | undefined>
+  /** Read [start,end) without loading the full object. An optional expected SHA-256 authenticates the entire object. */
+  readRange?(id: MediaId, start: number, end: number, expectedDigest?: string): Promise<Uint8Array | undefined>
   delete(id: MediaId): Promise<void>
   /** Removes everything. Only used by the demo reset. */
   clear(): Promise<void>

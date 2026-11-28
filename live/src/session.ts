@@ -154,8 +154,9 @@ export class LiveSession {
   private roomFailed = false
   private roomUnsub: (() => void) | null = null
   /** active = may be recording (until the provider confirmed the stop); stopping = a stop is in progress. */
-  private roomRecording: { recordingId: string; durationSeconds?: number; active: boolean; stopping?: boolean } | null = null
+  private roomRecording: { recordingId: string; unconfirmed?: boolean; durationSeconds?: number; active: boolean; stopping?: boolean } | null = null
   private roomStopping: Promise<void> | null = null
+  private archiveRetry?: ReturnType<typeof setTimeout>
   private recordingLabel = ''
   /** A colleague from the team is in the room: the assistant only listens. */
   private listenOnly = false
@@ -310,7 +311,7 @@ export class LiveSession {
     if (!this.allow('message')) return
     const parsed = parseClientMessage(raw, this.schema)
     if (!parsed.ok) {
-      this.log.warn('invalid client message dropped', { sessionId: this.id, reason: parsed.reason })
+      this.log.warn('invalid client message dropped', { sessionId: this.id })
       this.send({ type: 'error', code: 'bad_message', message: 'Message rejected' })
       return
     }
@@ -504,10 +505,10 @@ export class LiveSession {
     const en = this.brief.language.startsWith('en')
     this.setRecording(true, en ? 'Recording is starting' : 'Aufnahme startet')
     try {
-      const { recordingId } = await this.deps.room.startRecording(this.roomId)
-      this.roomRecording = { recordingId, active: true }
+      const { recordingId, stopPending } = await this.deps.room.startRecording(this.roomId)
+      this.roomRecording = { recordingId, active: true, ...(stopPending ? { unconfirmed: true } : {}) }
       // Camera off or consent withdrawn while the archive was starting: stop it right away.
-      if (!this.state.cameraOn || !this.consent || this.ended) return void this.stopRoomRecording()
+      if (stopPending || !this.state.cameraOn || !this.consent || this.ended) return void this.stopRoomRecording()
       this.setRecording(true, en ? 'Call recording' : 'Aufzeichnung des Gesprächs')
       this.log.info('room recording started', { sessionId: this.id })
     } catch (err) {
@@ -535,6 +536,8 @@ export class LiveSession {
         try {
           const res = await withTimeout(room.stopRecording(r.recordingId), 10_000, 'stopRecording')
           if (res.durationSeconds !== undefined) r.durationSeconds = res.durationSeconds
+          if (res.recordingId) { r.recordingId = res.recordingId; r.unconfirmed = false }
+          if (this.archiveRetry) clearTimeout(this.archiveRetry)
           r.active = false
           r.stopping = false
           this.log.info('room recording stopped', { sessionId: this.id, attempts: attempt + 1 })
@@ -546,8 +549,13 @@ export class LiveSession {
         }
       }
       r.stopping = false
-      this.log.error('room recording stop not confirmed: it may still be running', { sessionId: this.id, recordingId: r.recordingId })
-      if (!this.ended) this.setRecording(true, this.brief.language.startsWith('en') ? 'Recording' : 'Aufzeichnung läuft')
+      this.log.error('room recording stop not confirmed: it may still be running', { sessionId: this.id })
+      if (!this.ended) {
+        this.setRecording(true, this.brief.language.startsWith('en') ? 'Recording stop unconfirmed' : 'Aufnahmestopp noch nicht bestätigt')
+        if (this.archiveRetry) clearTimeout(this.archiveRetry)
+        this.archiveRetry = setTimeout(() => { void this.stopRoomRecording() }, 60_000)
+        this.archiveRetry.unref()
+      }
     })().finally(() => (this.roomStopping = null))
     return this.roomStopping
   }
@@ -763,7 +771,7 @@ export class LiveSession {
           if (this.ended || this.finishing) break
           const check = checkToolCall(r, { brief: this.brief, instructedSteps: this.instructed })
           if (!check.ok) {
-            this.log.warn('tool call dropped', { sessionId: this.id, tool: check.tool, reason: check.reason })
+            this.log.warn('tool call dropped', { sessionId: this.id })
             continue
           }
           await this.apply(check.call, { frameTs })
@@ -781,7 +789,7 @@ export class LiveSession {
       if (this.ended || this.finishing) return
       const check = checkToolCall(r, { brief: this.brief, instructedSteps: this.instructed })
       if (!check.ok) {
-        this.log.warn('late tool call dropped', { sessionId: this.id, tool: check.tool, reason: check.reason })
+        this.log.warn('late tool call dropped', { sessionId: this.id })
         continue
       }
       if (check.call.tool === 'finish') continue // only the main loop may end a session
@@ -1218,6 +1226,7 @@ export class LiveSession {
 
   /** Ends the session and hands the result to the case engine. Safe to call more than once. */
   async end(reason: LiveEndReason): Promise<void> {
+    if (this.archiveRetry) clearTimeout(this.archiveRetry)
     if (this.ended) return
     this.ended = true
     this.endReason = reason
@@ -1284,7 +1293,7 @@ export class LiveSession {
       transcript: this.transcript.map((t) => ({ ...t })),
       summary: [...this.summary],
       missingEvidence: wanted.filter((id) => !this.evidenceDone.has(id)),
-      ...(this.roomRecording?.recordingId
+      ...(this.roomRecording?.recordingId && !this.roomRecording.unconfirmed
         ? { roomRecording: { recordingId: this.roomRecording.recordingId, ...(this.roomRecording.durationSeconds !== undefined ? { durationSeconds: this.roomRecording.durationSeconds } : {}) } }
         : {}),
     }

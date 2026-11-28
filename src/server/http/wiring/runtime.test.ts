@@ -138,11 +138,12 @@ describe('storage-6: the start-up text of demo mode', () => {
     expect(input('full', false).text).toContain('as set in STAFF_PASSCODE')
   })
 
-  it('is full on a terminal and short otherwise, unless DEMO_BANNER decides', () => {
-    expect(bannerMode(undefined, true)).toBe('full')
+  it('shows sensitive output only on an explicitly enabled terminal', () => {
+    expect(bannerMode(undefined, true)).toBe('short')
     expect(bannerMode(undefined, false)).toBe('short')
     expect(bannerMode('short', true)).toBe('short')
-    expect(bannerMode(' FULL ', false)).toBe('full')
+    expect(bannerMode(' FULL ', false)).toBe('short')
+    expect(bannerMode(' FULL ', true)).toBe('full')
     expect(bannerMode('something', false)).toBe('short')
   })
 

@@ -275,9 +275,13 @@ export function createClickHouseSink(config: ClickHouseConfig, deps: AdapterDeps
 
   async function clear(): Promise<boolean> {
     // An INSERT that is on its way would otherwise land after the TRUNCATE.
+    disarm()
     await pumping
+    disarm()
     buffer = []
     retrySize = undefined
+    consecutiveFailures = 0
+    overflowReported = false
     try {
       await client.command({ query: `TRUNCATE TABLE ${table}` })
       return true

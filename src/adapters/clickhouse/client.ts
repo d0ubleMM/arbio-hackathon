@@ -1,6 +1,12 @@
+import { createHash } from 'node:crypto'
 import { ClickHouseLogLevel, createClient } from '@clickhouse/client'
 import type { ClickHouseSettings } from '@clickhouse/client'
 import type { ClickHouseConfig } from '@core/contracts'
+
+export function clickHouseStreamKey(config: ClickHouseConfig): string {
+  const url = new URL(config.url)
+  return createHash('sha256').update(JSON.stringify([url.origin, url.pathname, config.database])).digest('hex')
+}
 
 /**
  * The slice of the official @clickhouse/client that this adapter uses. The official client satisfies it
@@ -25,14 +31,17 @@ export interface ClickHouseClientLike {
   close(): Promise<void>
 }
 
-export type ClickHouseTable =
-  | 'events'
-  | 'analytics_events'
-  | 'report_contractor_punctuality'
-  | 'report_coverage_gaps'
-  | 'report_repeat_reports'
-  | 'report_question_rate'
-  | 'report_resolution_times'
+const TABLES = [
+  'events',
+  'analytics_events',
+  'report_contractor_punctuality',
+  'report_coverage_gaps',
+  'report_repeat_reports',
+  'report_question_rate',
+  'report_resolution_times',
+] as const
+
+export type ClickHouseTable = typeof TABLES[number]
 
 const REQUEST_TIMEOUT_MS = 30_000
 const DATABASE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/
@@ -65,6 +74,7 @@ export function assertDatabaseName(database: string): string {
 
 /** Fully qualified and quoted, so that statements work whatever the connection's default database is. */
 export function qualify(database: string, table: ClickHouseTable): string {
+  if (!TABLES.includes(table)) throw new Error('Unknown ClickHouse table')
   return `\`${assertDatabaseName(database)}\`.\`${table}\``
 }
 

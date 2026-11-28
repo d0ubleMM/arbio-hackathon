@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { GeminiError } from './errors'
@@ -47,7 +47,7 @@ export interface FfmpegOptions {
 }
 
 /** A guest clip is short; anything larger than this is not worth re-encoding on a request path. */
-const MAX_INPUT_BYTES = 200 * 1024 * 1024
+export const MAX_TRANSCODE_INPUT_BYTES = 200 * 1024 * 1024
 const MAX_VIDEO_OUTPUT_BYTES = 200 * 1024 * 1024
 const MAX_IMAGE_OUTPUT_BYTES = 32 * 1024 * 1024
 
@@ -109,6 +109,8 @@ export function ffmpegArgs(inputPath: string, outputPath: string): string[] {
     '+faststart',
     '-f',
     'mp4',
+    '-fs',
+    String(MAX_VIDEO_OUTPUT_BYTES),
     outputPath,
   ]
 }
@@ -141,6 +143,8 @@ export function ffmpegImageArgs(inputPath: string, outputPath: string): string[]
     'image2',
     '-update',
     '1',
+    '-fs',
+    String(MAX_IMAGE_OUTPUT_BYTES),
     outputPath,
   ]
 }
@@ -200,7 +204,7 @@ export function createFfmpegTranscoder(options: FfmpegOptions = {}): Transcoder 
   const run = options.run ?? spawnProcess
   return async (input, signal) => {
     const job = jobFor(input.mime)
-    if (job === undefined || input.bytes.byteLength === 0 || input.bytes.byteLength > MAX_INPUT_BYTES) throw transcodeFailed()
+    if (job === undefined || input.bytes.byteLength === 0 || input.bytes.byteLength > MAX_TRANSCODE_INPUT_BYTES) throw transcodeFailed()
     // mkdtemp creates the directory with owner-only access.
     const dir = await mkdtemp(join(tmpdir(), 'gemini-transcode-'))
     try {
@@ -209,8 +213,9 @@ export function createFfmpegTranscoder(options: FfmpegOptions = {}): Transcoder 
       await writeFile(inputPath, input.bytes, { mode: 0o600 })
       const result = await run(command, job.args(inputPath, outputPath), signal)
       if (result.exitCode !== 0) throw transcodeFailed()
+      const output = await stat(outputPath)
+      if (!output.isFile() || output.size === 0 || output.size > job.maxOutputBytes) throw transcodeFailed()
       const bytes = new Uint8Array(await readFile(outputPath))
-      if (bytes.byteLength === 0 || bytes.byteLength > job.maxOutputBytes) throw transcodeFailed()
       return { bytes, mime: job.mime }
     } catch (error) {
       if (error instanceof GeminiError) throw error

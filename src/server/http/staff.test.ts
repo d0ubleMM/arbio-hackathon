@@ -1,3 +1,4 @@
+import { jpegWithMetadata, marksIn } from '@adapters/gemini/media-samples'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
@@ -298,11 +299,13 @@ describe('staff views', () => {
 
   it('serves media to staff only', async () => {
     const h = createHarness()
-    const stored = await h.deps.media.put({ bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), mime: 'image/jpeg', kind: 'photo', origin: 'guest', capturedLive: false })
+    const stored = await h.deps.media.put({ bytes: jpegWithMetadata(), mime: 'image/jpeg', kind: 'photo', origin: 'guest', capturedLive: false })
     expect((await h.app.fetch(json('GET', `/api/staff/media/${stored.id}`))).status).toBe(401)
     const response = await staff(h, 'GET', `/api/staff/media/${stored.id}`)
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toBe('image/jpeg')
+    const displayed = new Uint8Array(await response.arrayBuffer())
+    expect(marksIn(displayed)).toEqual([])
     const range = await h.app.fetch(json('GET', `/api/staff/media/${stored.id}`, undefined, { cookie: await h.staffCookie(), range: 'bytes=1-2' }))
     expect(range.status).toBe(206)
     expect(new Uint8Array(await range.arrayBuffer())).toEqual(new Uint8Array([0xd8, 0xff]))

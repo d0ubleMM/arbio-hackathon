@@ -1,24 +1,12 @@
-import { RESERVED_FACTS } from '@core/contracts'
 import type { CaseState, CompensationAnswered, NewEvent, VerificationCompleted } from '@core/contracts'
-import { agentMaySpeak, caseOf, emit, evaluatePolicy, factsAsserted, nowIso, requestVerification, type ReactionInput } from './context'
+import { agentMaySpeak, caseOf, emit, evaluatePolicy, requestVerification, type ReactionInput } from './context'
 import { say } from './messages'
-import { accessAnswers, entryConsentedAssertion, windowAssertions } from './plan'
 import { offerPerson, pendingSystemAction, requestSystemAction } from './system-actions'
 
 /**
  * After a one-time code: carry out what was waiting for it. A failed code never opens a way past the policy;
  * the guest is offered a person instead.
  */
-
-function entryConsentAfterCode(input: ReactionInput, c: CaseState): NewEvent[] {
-  const plan = c.plan
-  if (plan === undefined || plan.status !== 'confirmed') return []
-  if (c.facts[RESERVED_FACTS.accessMode]?.value === 'entry_consented') return []
-  const access = accessAnswers(plan)
-  if (access.entry !== 'allowed') return []
-  const at = nowIso(input.deps)
-  return emit(input, [factsAsserted(c.id, 'plan_confirmation', [entryConsentedAssertion(at, input), ...windowAssertions(access.window, at, input)])])
-}
 
 function systemActionAfterCode(input: ReactionInput, c: CaseState): NewEvent[] {
   const pending = pendingSystemAction(input, c)
@@ -36,7 +24,8 @@ export function onVerificationCompleted(input: ReactionInput<VerificationComplet
   }
   switch (p.purpose) {
     case 'entry_consent':
-      return entryConsentAfterCode(input, c)
+      // The verifier commits the facts for the original visit in the same transaction as its pass.
+      return []
     case 'reveal_access_secret':
     case 'change_reservation':
       return systemActionAfterCode(input, c)

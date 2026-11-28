@@ -1,3 +1,4 @@
+import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +13,7 @@ import { body, createHarness, json } from './test-support'
 describe('signed media links', () => {
   it('serves bytes only with a valid signature, as an attachment', async () => {
     const h = createHarness()
-    const stored = await h.deps.media.put({ bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), mime: 'image/jpeg', kind: 'photo', origin: 'guest', capturedLive: false })
+    const stored = await h.deps.media.put({ bytes: JPEG, mime: 'image/jpeg', kind: 'photo', origin: 'guest', capturedLive: false })
     const query = h.deps.tokens.signMediaAccess(stored.id, 'contractor', 300)
     const ok = await h.app.fetch(json('GET', `/media/${stored.id}?${query}`))
     expect(ok.status).toBe(200)

@@ -43,16 +43,19 @@ const language = (c: CaseState) => c.language.toLowerCase().startsWith('de') ? '
 /** A status change caused by a new message or a ticket never silently gives the call back to AI. */
 export function callLifecycle(ledger: EventEnvelope[]) {
   let phase: 'assistant' | 'waiting' | 'staff' = 'assistant'
+  let phaseRevision = 0
   let callId: string | undefined
   let owner: StaffId | undefined
-  for (const { id, actor, payload: p } of ledger) {
-    if (p.type === 'case.handed_over' && phase === 'assistant') { phase = 'waiting'; callId = id }
-    if (p.type === 'case.taken_over') { phase = 'staff'; callId ??= id; owner = p.staffId }
+  for (const { id, seq, actor, payload: p } of ledger) {
+    if (p.type === 'case.handed_over' && phase === 'assistant') { phase = 'waiting'; callId = id; phaseRevision = seq }
+    if (p.type === 'case.taken_over') { phase = 'staff'; callId ??= id; owner = p.staffId; phaseRevision = seq }
     const endedForReview = p.type === 'facts.asserted' && actor.kind === 'staff' && actor.staffId === owner &&
       p.source === 'staff_answer' && p.assertions.some(a => a.key === reviewKey && Array.isArray(a.value) && a.value[0] === callId)
-    if (endedForReview || p.type === 'case.returned_to_agent' || p.type === 'case.resolved') { phase = 'assistant'; callId = undefined; owner = undefined }
+    if (endedForReview || p.type === 'case.returned_to_agent' || p.type === 'case.resolved') {
+      phase = 'assistant'; callId = undefined; owner = undefined; phaseRevision = seq
+    }
   }
-  return { phase, callId, owner }
+  return { phase, callId, owner, phaseRevision }
 }
 
 function guestUpdateText(steps: ProposedStep[], de: boolean) {
@@ -92,7 +95,8 @@ export function createVoiceHandover(deps: Dependencies) {
   async function staffWrite(id: CaseId, ledger: EventEnvelope[], events: NewEvent[], claiming?: { callId: string; from: StaffId }) {
     const last = ledger.at(-1)?.seq ?? 0
     if (deps.submitStaffCall) return deps.submitStaffCall(id, last, events, claiming)
-    const saved = await engine.submit(events, () => (engine.eventsOfCase(id).at(-1)?.seq ?? 0) === last)
+    const saved = await engine.submit(events, () => (engine.eventsOfCase(id).at(-1)?.seq ?? 0) === last &&
+      events.every(e => e.actor.kind !== 'staff' || deps.hasActiveStaffSession?.(e.actor.staffId) !== false), {atomic:true})
     if (!saved.length) throw new CallConflict()
     return saved
   }
@@ -231,8 +235,11 @@ export function createVoiceHandover(deps: Dependencies) {
         ...(choice === 'approved' ? actions(s.c, review.steps, expected, s.ledger) : []),
         { actor: { kind: 'staff', staffId }, payload: { type: 'case.returned_to_agent', caseId: id, staffId } }])
     }),
-    turn: (id: CaseId, staffId: StaffId | undefined, input: { key: string; text: string; callId?: string; questionId?: QuestionId }) => serial(id, async () => {
-      const { c, ledger, phase, callId, owner, redact } = current(id)
+    turn: (id: CaseId, staffId: StaffId | undefined, input: { key: string; text: string; callId?: string; questionId?: QuestionId; phaseRevision?: number },
+      authorized?: () => boolean) => serial(id, async () => {
+      if (authorized && !authorized()) throw new CallConflict()
+      const { c, ledger, phase, callId, phaseRevision, owner, redact } = current(id)
+      if (input.phaseRevision !== undefined && input.phaseRevision !== phaseRevision) throw new CallConflict()
       const text = redact(input.text.trim())
       const wifiRecurrence = !staffId && !input.callId && !input.questionId && c.owner.kind === 'agent' &&
         c.playbookId === 'wifi' && reportsWifiFault(text)
@@ -267,7 +274,9 @@ export function createVoiceHandover(deps: Dependencies) {
           events.push({ actor: { kind: 'agent', component: 'signals' }, payload: { type: 'case.handed_over', caseId: id,
             reason: reason === 'severe_upset' ? 'guest_distress' : 'guest_requested', summary: context(c, redact, text) } })
         }
-        await engine.submit(events)
+        const saved = await engine.submit(events, () => (!authorized || authorized()) &&
+          callLifecycle(engine.eventsOfCase(id)).phaseRevision === phaseRevision, {atomic:true})
+        if (!saved.length) throw new CallConflict()
       }
     }),
   }

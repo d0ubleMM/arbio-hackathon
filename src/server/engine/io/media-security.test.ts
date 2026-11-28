@@ -1,3 +1,4 @@
+import { SAMPLE_HEIC, SAMPLE_HEIC_MAKER } from '../../../adapters/gemini/media-samples'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
@@ -8,7 +9,6 @@ import { asId } from '@core/contracts'
 import type { CaseId, EffectId, EventEnvelope, EventPayload, GuestMediaReceived, InboundChannelMessage, IsoTime, MessageId, NewEvent, PerceptionModel, TicketId } from '@core/contracts'
 import { createEngineWithIo } from '../engine'
 import { deferred, fakeCore, someReservation, testDeps } from '../test-support'
-import { RAW_AUDIO_FALLBACK_BYTES } from './guest-media'
 import { createEngineIoWith } from './index'
 import {
   audioArgs,
@@ -26,7 +26,8 @@ import {
   type CommandRunner,
   type ProbeRunner,
 } from './media-tools'
-import { withoutPhotoMetadata } from './photo-metadata'
+import { prepareStoredPhoto } from './photo-metadata'
+import { withPhotoDecoder } from './photo-capacity'
 import { createHarness, emptyBrief, Log, opened, S01, ticketCreated, type Harness } from './test-support'
 import { cleanText } from './validate'
 
@@ -127,14 +128,15 @@ function exifApp1(): Uint8Array {
 const SOI = new Uint8Array([0xff, 0xd8])
 const JFIF = segment(0xe0, new Uint8Array([0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]))
 const TABLE = segment(0xdb, new Uint8Array(65).fill(1))
+const FRAME = segment(0xc0, new Uint8Array([8, 0, 1, 0, 1, 1, 1, 0x11, 0]))
 const SCAN = cat(segment(0xda, new Uint8Array([1, 1, 0, 0, 63, 0])), ascii(PICTURE), new Uint8Array([0xff, 0xd9]))
 
 function cleanJpeg(): Uint8Array {
-  return cat(SOI, JFIF, TABLE, SCAN)
+  return cat(SOI, JFIF, TABLE, FRAME, SCAN)
 }
 
 function phoneJpeg(): Uint8Array {
-  return cat(SOI, JFIF, exifApp1(), segment(0xeb, ascii(CREDENTIALS)), segment(0xfe, ascii('COMMENT-BY-OWNER')), TABLE, SCAN, ascii('TRAILING-SECOND-PICTURE'))
+  return cat(SOI, JFIF, exifApp1(), segment(0xeb, ascii(CREDENTIALS)), segment(0xfe, ascii('COMMENT-BY-OWNER')), TABLE, FRAME, SCAN, ascii('TRAILING-SECOND-PICTURE'))
 }
 
 function ioSetup(): { harness: Harness; log: Log } {
@@ -240,6 +242,37 @@ describe('media-2: the video re-encode is bounded', () => {
     await engine.stop()
   })
 
+  it('prepares a phone photo outside the writer and checks the grant and final byte budget on return', async () => {
+    const original = testDeps({core: fakeCore()}).deps
+    const deps = {...original, policyRules:{...original.policyRules, media:{...original.policyRules.media, maxUploadBytes:SAMPLE_HEIC.length + 4}}}
+    const gate = deferred()
+    const entered = deferred()
+    let size = 8
+    const io = createEngineIoWith(deps, { preparePhoto: async () => {
+      entered.resolve()
+      await gate.promise
+      return {bytes:new Uint8Array(size), mime:'image/jpeg'}
+    }})
+    const engine = createEngineWithIo(deps, io)
+    await engine.start()
+    try {
+      const booking = someReservation(deps)
+      const caseId = await engine.openCase({reservationId:booking.id, channel:'web'})
+      const input = {caseId, bytes:SAMPLE_HEIC, declaredMime:'image/heic', kind:'photo' as const, capturedLive:false}
+      let valid = true
+      const waiting = engine.ingestGuestMedia(input, () => valid)
+      await entered.promise
+      expect(await engine.openCase({reservationId:booking.id, channel:'web'})).not.toBe(caseId)
+      valid = false
+      gate.resolve()
+      expect((await waiting).ok).toBe(false)
+      expect(engine.world().cases[caseId]?.media).toHaveLength(0)
+      // Synthetic compact upload with a large normalized representation. Use a small case quota in this fixture.
+      size = deps.policyRules.media.maxUploadBytes * 12 + 1
+      expect(await engine.ingestGuestMedia(input)).toEqual({ok:false, reason:'too_many'})
+    } finally { gate.resolve(); await engine.stop() }
+  })
+
   it('runs one ffmpeg at a time and hands a prepared result out once', async () => {
     let running = 0
     let most = 0
@@ -301,36 +334,52 @@ describe.runIf(hasFfmpeg())('media-2 with real ffmpeg', () => {
 // ---------------------------------------------------------------------------------------------------
 
 describe('media-3: photos are stored and handed out without camera metadata', () => {
-  it('removes position, device, time, thumbnail, comments and trailing data from a JPEG and keeps it upright', () => {
-    const cleaned = withoutPhotoMetadata(phoneJpeg(), 'image/jpeg')
+  it('removes position, device, time, thumbnail, comments and trailing data from a JPEG and keeps it upright', async () => {
+    const cleaned = (await prepareStoredPhoto(phoneJpeg(), 'image/jpeg'))!.bytes
     for (const secret of [GPS, MAKE, MODEL, TAKEN, THUMB, CREDENTIALS, 'COMMENT-BY-OWNER', 'TRAILING-SECOND-PICTURE']) expect(has(cleaned, secret)).toBe(false)
     expect(has(cleaned, PICTURE)).toBe(true)
     expect(has(cleaned, 'JFIF')).toBe(true)
     // What is left of EXIF: the orientation (6), in a block that holds nothing else.
-    expect(Buffer.from(cleaned).includes(Buffer.from([0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06]))).toBe(true)
+    expect(Buffer.from(cleaned).includes(Buffer.from([0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x00]))).toBe(true)
     expect([cleaned[cleaned.length - 2], cleaned[cleaned.length - 1]]).toEqual([0xff, 0xd9])
   })
 
-  it('leaves a JPEG without metadata byte for byte as it is', () => {
-    expect(Buffer.from(withoutPhotoMetadata(cleanJpeg(), 'image/jpeg')).equals(Buffer.from(cleanJpeg()))).toBe(true)
+  it('leaves a JPEG without metadata byte for byte as it is', async () => {
+    expect(Buffer.from((await prepareStoredPhoto(cleanJpeg(), 'image/jpeg'))!.bytes).equals(Buffer.from(cleanJpeg()))).toBe(true)
   })
 
-  it('drops the text, EXIF and time chunks of a PNG and the EXIF and XMP chunks of a WebP', () => {
+  it('drops the text, EXIF and time chunks of a PNG and the EXIF and XMP chunks of a WebP', async () => {
     const chunk = (type: string, data: Uint8Array) => cat(u32(data.length), ascii(type), data, u32(0))
     const png = cat(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', new Uint8Array(13)), chunk('eXIf', ascii(GPS)), chunk('tEXt', ascii(`Author\0${MAKE}`)), chunk('IDAT', ascii(PICTURE)), chunk('IEND', new Uint8Array(0)))
-    const cleanedPng = withoutPhotoMetadata(png, 'image/png')
+    const cleanedPng = (await prepareStoredPhoto(png, 'image/png'))!.bytes
     expect([has(cleanedPng, GPS), has(cleanedPng, MAKE)]).toEqual([false, false])
     expect([has(cleanedPng, 'IHDR'), has(cleanedPng, PICTURE), has(cleanedPng, 'IEND')]).toEqual([true, true, true])
 
     const riff = (type: string, data: Uint8Array) => cat(ascii(type), u32le(data.length), data, new Uint8Array(data.length % 2))
     const body = cat(riff('VP8X', new Uint8Array([0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0])), riff('VP8 ', ascii(PICTURE)), riff('EXIF', ascii(GPS)), riff('XMP ', ascii(MODEL)))
     const webp = cat(ascii('RIFF'), u32le(body.length + 4), ascii('WEBP'), body)
-    const cleanedWebp = withoutPhotoMetadata(webp, 'image/webp')
+    const cleanedWebp = (await prepareStoredPhoto(webp, 'image/webp'))!.bytes
     expect([has(cleanedWebp, GPS), has(cleanedWebp, MODEL)]).toEqual([false, false])
     expect(has(cleanedWebp, PICTURE)).toBe(true)
     expect(Buffer.from(cleanedWebp).readUInt32LE(4)).toBe(cleanedWebp.length - 8)
     // The extended header no longer announces EXIF and XMP.
     expect(cleanedWebp[20]).toBe(0)
+  })
+
+  it('stores a HEIC upload as a JPEG and records the derivative type and size', async () => {
+    const { harness, log } = ioSetup()
+    const io = createEngineIoWith(harness.deps, { mediaTools:harness.tools })
+    const stored = await io.storeGuestMedia({ caseId:CASE, bytes:SAMPLE_HEIC, declaredMime:'image/heic', kind:'photo', capturedLive:false }, log.world)
+    // Some ffmpeg builds do not support HEIF. They must decline it without recording or storing the original.
+    if (!stored.ok) {
+      expect(stored.reason).toBe('type_not_allowed')
+      return
+    }
+    const image = await harness.deps.media.read(stored.mediaId)
+    expect(image?.subarray(0,2)).toEqual(new Uint8Array([255,216]))
+    expect(Buffer.from(image!).includes(SAMPLE_HEIC_MAKER)).toBe(false)
+    expect((await harness.deps.media.getMeta(stored.mediaId))?.mime).toBe('image/jpeg')
+    expect(ofType(stored.events,'guest.media_received')[0]).toMatchObject({mime:'image/jpeg', bytes:image!.length})
   })
 
   it('stores the cleaned upload, and the job card hands the craftsman a link to exactly that file', async () => {
@@ -386,6 +435,27 @@ describe('media-3: photos are stored and handed out without camera metadata', ()
     const content = harness.messaging.sent()[0]?.content
     expect(content?.kind).toBe('interactive')
     expect(JSON.stringify(content)).not.toContain('/media/')
+  })
+
+  it('gives an overloaded guest a retry and sends missing technician proof to a person before completion', async () => {
+    const gate = deferred()
+    const active = [withPhotoDecoder(() => gate.promise), withPhotoDecoder(() => gate.promise)]
+    try {
+      const { harness, log } = ioSetup()
+      log.add(ticketCreated(TICKET, CASE))
+      log.add({type:'ticket.dispatch_requested', ticketId:TICKET, contractorId:S01.kowalczyk, effectId:asId<EffectId>('effect_busy')})
+      log.add({type:'ticket.dispatched', ticketId:TICKET, contractorId:S01.kowalczyk, channelMessageId:'wamid-busy'})
+      const io = createEngineIoWith(harness.deps, {mediaTools:harness.tools})
+      harness.messaging.registerMedia('https://media.example/busy', SAMPLE_HEIC, 'image/heic')
+      const events = await io.intakeContractorMessages([{providerMessageId:'in-busy', fromE164:S01.kowalczykPhone, at:AT, text:'Erledigt.',
+        media:{kind:'image', url:'https://media.example/busy', mime:'image/heic'}}], log.world)
+      expect(events.map(event => event.payload.type)).toEqual(['contractor.message_received','question.asked'])
+      const engine = createEngineWithIo(harness.deps, io)
+      await engine.start()
+      const caseId = await engine.openCase({reservationId:someReservation(harness.deps).id, channel:'web'})
+      expect(await engine.ingestGuestMedia({caseId,bytes:SAMPLE_HEIC,declaredMime:'image/heic',kind:'photo',capturedLive:false})).toEqual({ok:false, reason:'processing_busy'})
+      await engine.stop()
+    } finally { gate.resolve(); await Promise.all(active) }
   })
 
   it("stores a craftsman's proof photo without its metadata as well", async () => {
@@ -491,11 +561,10 @@ describe('media-9 and media-x1: recordings and voice notes', () => {
     expect(ofType(events, 'guest.message_received')).toEqual([])
   })
 
-  it('sends a short voice note as it is only on a machine without ffmpeg, and never a large one', async () => {
+  it('keeps original voice notes local when audio preparation is unavailable', async () => {
     const small = await voiceNote('unavailable', id3(64 * 1024))
-    expect(small.sent).toHaveLength(1)
-    const large = await voiceNote('unavailable', id3(RAW_AUDIO_FALLBACK_BYTES))
-    expect(large.sent).toEqual([])
+    expect(small.sent).toEqual([])
+    expect(ofType(small.events, 'guest.message_received')).toEqual([])
   })
 })
 

@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { trustedClientIp } from '../src/server/http/client-address.ts'
 import { loginKeyForProxy } from '../src/server/pilot/login-proxy-key.ts'
-import { noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../src/server/pilot/login-transport.ts'
+import { PILOT_DIRECT_COOKIE, noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../src/server/pilot/login-transport.ts'
 import { defineConfig, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import { isPilotApiPath, PILOT_PROXY_PATHS, pilotForwardedHeaderNames } from './src/app/pilotProxyRules'
@@ -15,8 +15,8 @@ const proxied = ['/api', '/media', '/webhooks', '/live']
  * Codex's pilot service (scripts/arbio-pilot.ts, PILOT_PORT default 8801 on loopback) serves /workload and
  * /t/:token through its back-office API /api/pilot/* and the technician API /api/t/*. In production the main
  * server forwards them (src/server/http/pilot-proxy.ts); in dev this proxy does the same with the same rules:
- * the pilot's Host and Origin, its staff session under its own cookie name and path (the pilot and the main
- * server both call their session "arbio_staff"; the main one never goes to the pilot), and the standard
+ * the pilot's Host and Origin, its staff session under its own cookie name and path (the main browser
+ * credential never goes to the pilot), and the standard
  * error body with 503 when the pilot is not running, the same request header allowlist and Authorization only on
  * the pilot's bearer integrations (src/app/pilotProxyRules.ts). Keep both in step.
  */
@@ -74,10 +74,12 @@ function pilotProxy(): ProxyOptions {
         const cookies = pilotStaffCookieAllowed(pathOf(req.url)) ? proxyRes.headers['set-cookie'] ?? [] : []
         const kept = cookies.flatMap((cookie) => {
           const [pair = '', ...attributes] = cookie.split(';')
-          if (!pair.trim().startsWith(`${PILOT_COOKIE}=`)) return []
+          const at = pair.indexOf('=')
+          const name = pair.slice(0,at).trim(), value = pair.slice(at+1).trim()
+          if (at <= 0 || !(name === PILOT_COOKIE || name === PILOT_DIRECT_COOKIE && value === '')) return []
           const rest = attributes.map((a) => a.trim()).filter((a) => a && !/^(path|domain)\s*(=|$)/i.test(a))
           if (pilotPublicHttps(process.env.PUBLIC_BASE_URL, req.socket) && !rest.some(a => a.toLowerCase() === 'secure')) rest.push('Secure')
-          return [[`${PILOT_BROWSER_COOKIE}=${pair.trim().slice(PILOT_COOKIE.length + 1)}`, 'Path=/api/pilot', ...rest].join('; ')]
+          return [[`${PILOT_BROWSER_COOKIE}=${value}`, 'Path=/api/pilot', ...rest].join('; ')]
         })
         if (kept.length) proxyRes.headers['set-cookie'] = kept
         else delete proxyRes.headers['set-cookie']

@@ -1,3 +1,4 @@
+import type { IncomingMessage } from 'node:http'
 import { isIP } from 'node:net'
 
 /**
@@ -107,4 +108,22 @@ export function clientAddress(env: unknown, headers: Headers): string {
   // An in-process caller may carry an explicit forwarding identity for rate-limit testing.
   const address = peer ? trustedClientIp(peer, headers) : forwardedAddress(headers)
   return address === undefined ? 'unknown' : addressKey(address)
+}
+
+/** Use the same address and IPv6 prefix for the HTTP upgrade budget and pending hello slots. */
+export function upgradeClientAddress(req: IncomingMessage): string {
+  if (!req.socket.remoteAddress) return 'unknown'
+  const headers = new Headers()
+  for (const name of ['cf-connecting-ip', 'x-forwarded-for', 'x-real-ip']) {
+    const field = req.headers[name]
+    const first = Array.isArray(field) ? field[0] : field
+    if (first !== undefined) {
+      try {
+        headers.set(name, first)
+      } catch {
+        // Invalid header values do not identify a client.
+      }
+    }
+  }
+  return addressKey(trustedClientIp(req.socket.remoteAddress, headers) ?? req.socket.remoteAddress)
 }

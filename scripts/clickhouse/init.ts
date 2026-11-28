@@ -21,6 +21,7 @@ import {
   isConnectionFailure,
 } from '@adapters/clickhouse'
 import type { ClickHouseClientLike } from '@adapters/clickhouse'
+import { clickHouseDatabase } from '@server/config'
 import { isoTime } from '@core/contracts'
 import type { Analytics, ClickHouseConfig, IdGenerator, Logger, TimeWindow } from '@core/contracts'
 
@@ -30,11 +31,13 @@ const DAY_MS = 24 * 60 * 60 * 1000
 function readConfig(env: Record<string, string | undefined>): ClickHouseConfig | undefined {
   const url = env.CLICKHOUSE_URL?.trim()
   if (url === undefined || url === '') return undefined
+  const database = clickHouseDatabase(env)
+  if (!database) throw new Error('Configure CLICKHOUSE_DEMO_DATABASE and a stable PSEUDONYM_SECRET for this demo.')
   return {
     url,
     username: env.CLICKHOUSE_USER?.trim() || 'default',
     password: env.CLICKHOUSE_PASSWORD ?? '',
-    database: env.CLICKHOUSE_DATABASE?.trim() || 'default',
+    database,
   }
 }
 

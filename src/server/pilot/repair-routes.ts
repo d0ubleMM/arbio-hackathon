@@ -1,3 +1,4 @@
+import { discardStagedMedia } from './media-retention'
 import { authorizedRepair, repairServicePath } from '../crew/repair-bridge'
 import { createHash } from 'node:crypto'
 import { Hono } from 'hono'
@@ -352,7 +353,7 @@ export function createRepairRoutes(deps: {
       return c.json(displayUpload(job, saved), 201)
     } finally {
       try {
-        if (staged) await media.delete(staged)
+        if (staged) await discardStagedMedia(store, media, cs.id, staged)
       } finally {
         active--
       }

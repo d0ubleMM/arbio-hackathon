@@ -26,7 +26,7 @@ describe('ffmpeg arguments', () => {
     expect(args).toEqual(expect.arrayContaining(['libx264', 'yuv420p', '+faststart']))
     expect(args.join(' ')).toContain('-map 0:v:0')
     expect(args.join(' ')).toContain('-map_metadata -1 -map_chapters -1')
-    expect(args.at(-1)).toBe('/tmp/x/output.mp4')
+    expect(args.slice(-3)).toEqual(['-fs', String(200 * 1024 * 1024), '/tmp/x/output.mp4'])
   })
 
   it('never keep a sound track: the model gets the pictures only (media-7)', () => {
@@ -58,7 +58,7 @@ describe('ffmpeg arguments', () => {
     expect(args).toEqual(expect.arrayContaining(['mjpeg', '-an']))
     // A tiled phone photo is put together by a filter graph of ffmpeg's own; a second one makes it fail.
     for (const option of ['-map', '-vf', '-filter_complex']) expect(args).not.toContain(option)
-    expect(args.at(-1)).toBe('/tmp/x/output.jpg')
+    expect(args.slice(-3)).toEqual(['-fs', String(32 * 1024 * 1024), '/tmp/x/output.jpg'])
   })
 })
 

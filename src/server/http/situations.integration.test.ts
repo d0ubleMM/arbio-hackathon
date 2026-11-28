@@ -1,3 +1,4 @@
+import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 /**
  * The HTTP layer on Arbio's real situations: the real engine, the real core modules, the seed reference and
  * playbooks and the mock adapters, driven only through app.fetch.
@@ -37,7 +38,6 @@ import { createApp } from './app'
 
 const S01_RESERVATION = 'rsv-3eeb36b503f1'
 const S03_RESERVATION = 'rsv-02979f46a940'
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, ...new Array<number>(200).fill(7), 0xff, 0xd9])
 const PASSCODE = 'situations-passcode-1234'
 
 const core: CoreModules = {

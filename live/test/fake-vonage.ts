@@ -40,7 +40,8 @@ export class FakeVonage {
   connections = new Map<string, string[]>()
   connectors: ConnectorCall[] = []
   disconnects: string[] = []
-  archives = new Map<string, { status: string; duration: number; sessionId: string }>()
+  loseArchiveStartAck = false
+  archives = new Map<string, { status: string; duration: number; sessionId: string; name?: string }>()
   requests: string[] = []
   badAuth = 0
 
@@ -132,10 +133,16 @@ export class FakeVonage {
       res.writeHead(204)
       return void res.end()
     }
+    if (req.method === 'GET' && p === `${proj}/archive`) {
+      const items = [...this.archives].map(([id, a]) => ({ id, ...a })).filter((a) => a.sessionId === url.searchParams.get('sessionId'))
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      return json(200, { count: items.length, items: items.slice(offset, offset + Number(url.searchParams.get('count') ?? 50)) })
+    }
     if (req.method === 'POST' && p === `${proj}/archive`) {
-      const b = JSON.parse(body) as { sessionId: string }
+      const b = JSON.parse(body) as { sessionId: string; name?: string }
       const id = `arch-${this.archives.size + 1}`
-      this.archives.set(id, { status: 'started', duration: 0, sessionId: b.sessionId })
+      this.archives.set(id, { status: 'started', duration: 0, sessionId: b.sessionId, name: b.name })
+      if (this.loseArchiveStartAck) { this.loseArchiveStartAck = false; return json(503, { message: 'simulated lost start response' }) }
       return json(200, { id, status: 'started', sessionId: b.sessionId, duration: 0, size: 0, createdAt: Date.now() })
     }
     m = new RegExp(`^${proj}/archive/([^/]+)/stop$`).exec(p)

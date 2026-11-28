@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
+import { resolve } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Engine } from '../../core/contracts/api'
 import type { CaseOpened, EventEnvelope, NewEvent } from '../../core/contracts/events'
@@ -47,11 +47,7 @@ const tables = `
 
 function openDatabase(path: string) {
   const file = path === ':memory:' ? path : resolve(path)
-  if (file !== ':memory:') {
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-    closeSync(openSync(file, 'a', 0o600))
-    for (const target of [file, file + '-wal', file + '-shm']) if (existsSync(target)) chmodSync(target, 0o600)
-  }
+  if (file !== ':memory:') preparePrivateSqliteFile(file)
   const db = new DatabaseSync(file, { timeout: 5000 })
   try {
     db.exec(tables)
@@ -172,7 +168,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
   const engine: Pick<Engine, 'world' | 'eventsOfCase' | 'submit'> = {
     world() { refresh(); return structuredClone(projection) },
     eventsOfCase(caseId) { refresh(); return structuredClone(caseLedger.get(caseId) ?? []) },
-    async submit(events) { return append(() => events) },
+    async submit(events, when) { return append(() => when && !when(structuredClone(projection)) ? [] : events) },
   }
   async function openCase(input: OpenCase, beforeCreate?: () => void): Promise<CaseId> {
     const channel = input.channel ?? 'voice'
@@ -227,7 +223,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     },
     verifyStaffSession(token: string) {
       const grant = verify('staff', token)
-      return grant && { staffId: asId<StaffId>(grant.subject) }
+      return grant && { staffId: asId<StaffId>(grant.subject), expiresAt: grant.expiresAt }
     },
     revokeStaffSubject(staffId: StaffId) {
       db.prepare("DELETE FROM pilot_grants WHERE role='staff' AND subject=?").run(staffId)

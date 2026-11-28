@@ -11,11 +11,9 @@ import type { DevLinksResponse } from '@core/contracts'
 
 export type BannerMode = 'full' | 'short'
 
-/** DEMO_BANNER=full or =short decides; otherwise full on a terminal, short when the output is redirected. */
+/** Credentials may be shown only at an explicitly requested interactive terminal. */
 export function bannerMode(setting: string | undefined, isTerminal: boolean): BannerMode {
-  const value = setting?.trim().toLowerCase()
-  if (value === 'full' || value === 'short') return value
-  return isTerminal ? 'full' : 'short'
+  return isTerminal && setting?.trim().toLowerCase() === 'full' ? 'full' : 'short'
 }
 
 export interface BannerInput {

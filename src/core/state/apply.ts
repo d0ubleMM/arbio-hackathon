@@ -1,11 +1,11 @@
-import type { CaseId, EventEnvelope, EventType, IsoTime, PayloadOf, WorldState } from '@core/contracts'
+import type { CaseId, EventEnvelope, EventId, EventType, IsoTime, PayloadOf, WorldState } from '@core/contracts'
 import { HANDLERS, isKnownEventType } from './handlers'
 import { collectRefs } from './refs'
 import { lookup } from './util'
 import { emptyWorld } from './world'
 
-function handle<T extends EventType>(type: T, world: WorldState, payload: PayloadOf<T>, at: IsoTime): WorldState {
-  return HANDLERS[type](world, payload, at)
+function handle<T extends EventType>(type: T, world: WorldState, payload: PayloadOf<T>, at: IsoTime, id: EventId): WorldState {
+  return HANDLERS[type](world, payload, at, id)
 }
 
 /** Every event that touches a case sets that case's lastSeq. This is the only place that does. */
@@ -23,7 +23,7 @@ function touch(cases: WorldState['cases'], caseIds: readonly CaseId[], seq: numb
 /** The fold step without the safety net of apply: throws on a malformed event. Exported for the tests. */
 export function reduce(world: WorldState, event: EventEnvelope): WorldState {
   if (!isKnownEventType(event.payload.type)) return { ...world, seq: event.seq }
-  const changed = handle(event.payload.type, world, event.payload, event.at)
+  const changed = handle(event.payload.type, world, event.payload, event.at, event.id)
   // Refs are taken from the world after the event, where a ticket created or merged by it is already linked.
   const touched = collectRefs(event.payload, changed).caseIds
   return { ...changed, cases: touch(changed.cases, touched, event.seq), seq: event.seq }

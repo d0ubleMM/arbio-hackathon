@@ -132,8 +132,9 @@ test('invalid model output has no effect, valid calls still run', async () => {
   assert.equal(result.endReason, 'complete')
   assert.equal(result.facts.length, 0)
   assert.equal(sock.json().filter((m) => m.type === 'instruction').length, 0)
-  const drops = logger.lines.filter((l) => l.msg === 'tool call dropped').map((l) => l.meta?.tool)
-  assert.deepEqual(drops, ['report_fact', 'grant_refund', 'instruct_step'])
+  const drops = logger.lines.filter((l) => l.msg === 'tool call dropped')
+  assert.equal(drops.length, 3)
+  for (const drop of drops) assert.deepEqual(Object.keys(drop.meta ?? {}), ['sessionId'])
   await manager.close()
 })
 

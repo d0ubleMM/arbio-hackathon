@@ -22,6 +22,8 @@ import { createFileSink } from './file-sink.ts'
 import type { LiveSessionSink } from '../src/types.ts'
 import { FakeRoom } from './fake-room.ts'
 import { briefFor } from './sample-brief.ts'
+import { guardUpgrades } from '../../src/server/http/upgrade-guard.ts'
+import { createRateLimiter } from '../../src/server/security/rate-limiter.ts'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const root = resolve(here, '..')
@@ -81,14 +83,14 @@ const STAFF_FILES: Record<string, string> = { '/dev/staff': 'index.html', '/dev/
 const fakeRoom = process.env.LIVE_ROOM === 'fake' ? new FakeRoom({ connectDelayMs: 300, playSpeed: 1 }) : null
 let vonageRoom: VonageVideoRoom | null = null
 if (process.env.LIVE_ROOM === 'vonage') {
-  const opts = vonageVideoOptionsFromEnv(process.env)
+  const opts = vonageVideoOptionsFromEnv({ ...process.env, DATA_DIR: process.env.DATA_DIR?.trim() || varDir })
   if (!opts) throw new Error('LIVE_ROOM=vonage needs VONAGE_APPLICATION_ID, VONAGE_PRIVATE_KEY_PATH and LIVE_ROOM_AUDIO_URL or PUBLIC_BASE_URL')
   vonageRoom = createVonageVideoRoom({ ...opts, logger: log })
 }
 const room = vonageRoom ?? fakeRoom
 const live = createLiveInspection({ sink, config, logger: log, ...(room ? { room } : {}) })
 // Everything under /live/: the guest page, MediaPipe, the hand model, the Vonage join helper (as in the main server).
-const assets = createLiveAssets({ dev: true, vonageJoiner: !!vonageRoom, recordRoom: config.recordRoom, retentionDays: config.retentionDays, logger: log, ...(process.env.LIVE_HAND_MODEL_PATH ? { handModelFile: process.env.LIVE_HAND_MODEL_PATH, handModelUrl: null } : {}) })
+const assets = createLiveAssets({ dev: true, vonageJoiner: !!vonageRoom, recordRoom: config.recordRoom, retentionDays: config.retentionDays, logger: log, ...(process.env.LIVE_HAND_MODEL_PATH ? { handModelFile: process.env.LIVE_HAND_MODEL_PATH, handModelUrl: null, handModelSha256: process.env.LIVE_HAND_MODEL_SHA256 } : {}) })
 
 const allowedOrigins = [
   `http://localhost:${port}`,
@@ -194,8 +196,13 @@ const server = createServer((req, res) => {
     send(res, 500, 'error')
   })
 })
-attachLiveWebSocket(server, live, { allowedOrigins, logger: log })
-if (vonageRoom) attachRoomAudioWebSocket(server, vonageRoom, { path: '/live/room-audio' })
+const sockets = guardUpgrades(server, {
+  paths: vonageRoom ? ['/live/ws', '/live/room-audio'] : ['/live/ws'],
+  rateLimiter: createRateLimiter({ capacity: 300, refillPerSecond: 5, clock: { now: () => new Date() } }),
+  logger: log,
+})
+attachLiveWebSocket(sockets, live, { allowedOrigins, logger: log })
+if (vonageRoom) attachRoomAudioWebSocket(sockets, vonageRoom, { path: '/live/room-audio' })
 server.listen(port, '127.0.0.1', () => {
   log.info(`dev harness on http://localhost:${port}`, { brain: config.brain, voice: config.voice, origins: allowedOrigins.join(' ') })
 })

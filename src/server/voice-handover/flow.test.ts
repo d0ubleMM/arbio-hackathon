@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { describe, expect, it, vi } from 'vitest'
 import { createVoiceHandoverDemo } from './demo-engine'
 import { createVoiceCallRoutes } from './routes'
+import { deferred } from '../engine/test-support'
 
 const wire = z.object({
   phase: z.enum(['assistant', 'waiting', 'staff']), callId: z.string().optional(),
@@ -36,6 +37,24 @@ function setup() {
   return { ...f, post, app, call, guest, staff, staffHeaders, transcribe }
 }
 describe('A human-led call and the approved work after it', () => {
+  it('submits a guest handover and a staff-approved plan as atomic commands', async () => {
+    const f = setup(), writes = vi.spyOn(f.engine,'submit')
+    const callId = await f.call()
+    expect(writes.mock.calls.find(([events]) => events.some(e => e.payload.type === 'case.handed_over'))?.[2]).toEqual({atomic:true})
+    await f.post(f.staff,'/turn',{key:randomUUID(),callId,text:'Send maintenance.'})
+    const {proposal} = await staffView(await f.post(f.staff,'/return',{callId}))
+    const savedSeq = f.engine.world().seq
+    writes.mockImplementationOnce(async (_events,_guard,options) => {
+      expect(options).toEqual({atomic:true})
+      throw Error('fixture transaction rejected')
+    })
+    const decision = {callId,revision:proposal!.revision}
+    expect((await f.post(f.staff,'/approve',decision)).status).toBe(500)
+    expect(f.engine.world().seq).toBe(savedSeq)
+    expect(f.ticketSystem.list()).toHaveLength(0)
+    expect((await f.post(f.staff,'/approve',decision)).status).toBe(200)
+    expect(f.ticketSystem.list()).toHaveLength(1)
+  })
   it('coaches live from real unit data, freezes the plan, asks for a decision, then executes once and resumes from a targeted answer', async () => {
     const f = setup(), callId = await f.call()
     const guestTurn = { key: randomUUID(), text: 'The bathroom tap is dripping again. My email is demo@example.test.', callId }
@@ -121,8 +140,34 @@ it('reads the frozen plan only to its reviewer and only when explicitly played',
   expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).toContain('Arrange cleaning')
   expect(JSON.parse(String(request.mock.calls[0][1]?.body)).text).not.toContain('bathroom')
   expect(f.ticketSystem.list()).toHaveLength(0)
+  const started = deferred(), rendered = deferred<Response>()
+  request.mockImplementationOnce(async () => { started.resolve(); return rendered.promise })
+  const pending = app.request(f.staff + suffix, {headers:f.staffHeaders})
+  await started.promise
   await f.post(f.staff, '/decline', { callId, revision: proposal!.revision })
+  rendered.resolve(new Response(Uint8Array.of(1),{headers:{'content-type':'audio/wav'}}))
+  const stale = await pending
+  expect(stale.status).toBe(409)
+  expect((await stale.bytes()).length).toBe(0)
   expect((await app.request(f.staff + suffix, { headers: f.staffHeaders })).status).toBe(409)
+})
+
+it('discards a pending guest turn if a different call episode has started and ended before commit', async () => {
+  const f = setup(), queued = deferred(), resume = deferred()
+  const app = createVoiceCallRoutes({...f,engine:{...f.engine,submit:async (events,when) => {
+    queued.resolve()
+    await resume.promise
+    return f.engine.submit(events,when)
+  }}},f.redactor)
+  const pending = app.request(f.guest+'/turn',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({key:randomUUID(),text:'Please note this detail.'})})
+  await queued.promise
+  const callId = await f.call()
+  await f.post(f.staff,'/return',{callId})
+  const seq = f.engine.world().seq
+  resume.resolve()
+  expect((await pending).status).toBe(409)
+  expect(f.engine.world().seq).toBe(seq)
 })
 
 it('posts the approved guest update itself; replaying approval does not post another message', async () => {

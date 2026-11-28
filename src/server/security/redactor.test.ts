@@ -299,3 +299,30 @@ describe('idempotence', () => {
     }
   })
 })
+
+
+describe('spoken and mixed-script service intake', () => {
+  const {redact, redactor} = setup()
+  it('protects known reservation names in mixed script without changing ordinary Cyrillic words', () => {
+    expect(redact('Јörg kommt an.')).toBe('[GUEST_NAME] kommt an.')
+    expect(redact('Добрый день')).toBe('Добрый день')
+  })
+  it('recognizes a known contact number in separated and dictated forms', () => {
+    const digits = [...'491555550142']
+    const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
+    const national = ['0', ...digits.slice(2)]
+    expect(redact(digits.slice(2).map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
+    expect(redact(national.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
+    expect(redact(digits.join('x'))).toBe('[PHONE]')
+    expect(redact(digits.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
+  })
+  it('redacts English and German dictated addresses and explicitly announced codes', () => {
+    expect(redactor.generic('Mail jan dot test at host dot example')).toBe('Mail [EMAIL]')
+    expect(redactor.generic('Mail lea klammeraffe firma punkt de')).toBe('Mail [EMAIL]')
+    expect(redactor.generic('PIN ist acht zwei sechs')).toBe('PIN ist [CODE]')
+    expect(redactor.generic('code is four six two')).toBe('code is [CODE]')
+    expect(redactor.generic('Meet at five dot thirty.')).toBe('Meet at five dot thirty.')
+    expect(redactor.generic('The router reports error code four zero four')).toBe('The router reports error code four zero four')
+    expect(redactor.generic('We need two new taps.')).toBe('We need two new taps.')
+  })
+})

@@ -13,6 +13,7 @@ function withCase(world: WorldState, id: string, status: CaseState['status'], re
   const caseState = {
     id: asId(id),
     status,
+    owner: { kind: 'agent' }, ticketIds: [], questionIds: [], compensation: [], systemActions: [], verifications: [],
     media: media.map((mediaId) => ({ mediaId })),
     transcript: [{ mediaIds: transcriptMedia }],
     resolution: { reopenCount: 0, ...(resolvedAt === undefined ? {} : { resolvedAt }) },
@@ -28,6 +29,33 @@ describe('media retention', () => {
     world = withCase(world, 'case_reopened', 'waiting_guest', new Date(NOW - 90 * DAY).toISOString(), [asId('m_4')])
     world = withCase(world, 'case_open', 'waiting_guest', undefined, [asId('m_5')])
     expect(mediaDueForDeletion(world, NOW, 30).sort()).toEqual(['m_1', 'm_2'])
+  })
+
+  it('expires abandoned agent intake only when explicitly enabled and all referenced cases release the file', () => {
+    const old = new Date(NOW - 40*DAY).toISOString(), recent = new Date(NOW-DAY).toISOString()
+    let world=withCase(emptyWorld(),'stale','waiting_guest',undefined,[asId('abandoned'),asId('shared')])
+    world=withCase(world,'active','open',undefined,[asId('shared'),asId('active')])
+    world=withCase(world,'waiting','waiting_contractor',undefined,[asId('job')])
+    expect(mediaDueForDeletion(world,NOW,0)).toEqual([])
+    const idle={days:30,lastEventAt:(id:string)=>id==='active' ? recent : old}
+    expect(mediaDueForDeletion(world,NOW,0,idle)).toEqual(['abandoned'])
+    const stale = world.cases[asId<CaseState['id']>('stale')]!
+    stale.wantsHuman = true
+    expect(mediaDueForDeletion(world, NOW, 0, idle)).toEqual([])
+    stale.wantsHuman = false
+    stale.compensation = [{status:'offered'} as CaseState['compensation'][number]]
+    expect(mediaDueForDeletion(world, NOW, 0, idle)).toEqual([])
+  })
+
+  it('rechecks the case under its writer before deleting a candidate', async () => {
+    const clock = { now: () => new Date(NOW) }
+    const media = createMemoryMediaStore({ ids: countingIds('m'), clock })
+    const photo = await media.put({bytes: new Uint8Array([1]), mime:'image/jpeg', kind:'photo', origin:'guest', capturedLive:true})
+    const old = withCase(emptyWorld(), 'case_1', 'resolved', new Date(NOW - 50 * DAY).toISOString(), [photo.id])
+    const reopened = { ...withCase(old, 'case_1', 'waiting_guest', undefined, [photo.id]), seq:old.seq + 1 }
+    const retention = createRetentionSweep({media, clock, logger:capturingLogger(), retentionDays:30, withWorld:work => work(reopened)})
+    expect(await retention.run(old)).toBe(0)
+    expect(await media.read(photo.id)).toBeDefined()
   })
 
   it('keeps shared photos and job proof until every associated case is past retention', () => {

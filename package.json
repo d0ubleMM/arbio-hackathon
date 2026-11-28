@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
     "start": "tsx src/server/index.ts",
+    "room:recover-archives": "node --env-file-if-exists=.env scripts/recover-room-archives.ts",
+    "room:archives": "node --env-file-if-exists=.env scripts/room-archives.ts",
     "wifi:pair": "node --env-file-if-exists=.env --import tsx scripts/wifi-pair.ts",
     "pilot": "node --env-file-if-exists=.env --import tsx scripts/arbio-pilot.ts",
     "demo:workload": "node --env-file-if-exists=.env --import tsx scripts/arbio-workload-demo.ts",
@@ -21,7 +23,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:web": "tsc --noEmit -p web/tsconfig.json",
-    "audit": "npm audit --omit=dev"
+    "audit": "npm audit --include=dev --audit-level=low && npm --prefix live audit --include=dev --audit-level=low && npm --prefix sim audit --include=dev --audit-level=low"
   },
   "dependencies": {
     "@clickhouse/client": "1.25.0",

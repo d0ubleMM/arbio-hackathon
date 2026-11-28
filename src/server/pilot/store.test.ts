@@ -122,7 +122,7 @@ test('grants survive restart, expire and revoke only within their own audience',
   for (const plaintext of [g.token, st.sessionId]) expect(contents.includes(plaintext)).toBe(false)
   s = connect(path, () => now)
   expect(s.tokens.verifyGuestToken(g.token)).toEqual({ reservationId: booking.reservationId, expiresAt: ends })
-  expect(s.tokens.verifyStaffSession(st.sessionId)).toEqual({ staffId })
+  expect(s.tokens.verifyStaffSession(st.sessionId)).toEqual({ staffId, expiresAt:st.expiresAt })
   expect(s.tokens.verifyStaffSession(g.token)).toBeUndefined()
   expect(s.tokens.verifyGuestToken(st.sessionId)).toBeUndefined()
   s.tokens.revokeStaffSession(g.token)

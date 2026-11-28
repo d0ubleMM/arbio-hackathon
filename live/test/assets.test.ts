@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLiveAssets } from '../src/assets.ts'
@@ -30,13 +31,18 @@ test('assets: the hand model is fetched once, cached on disk, then read from the
     calls++
     return new Response(new Uint8Array([1, 2, 3, 4]))
   }) as typeof fetch
-  const a = createLiveAssets({ handModelFile: file, handModelUrl: 'https://example.invalid/model.task', fetchImpl })
+  const a = createLiveAssets({ handModelFile: file, handModelUrl: 'https://example.invalid/model.task', handModelSha256: createHash('sha256').update(Buffer.from([1, 2, 3, 4])).digest('hex'), fetchImpl })
   const [x, y] = await Promise.all([a.get('models/hand_landmarker.task'), a.get('models/hand_landmarker.task')])
   assert.deepEqual([...x!.body], [1, 2, 3, 4])
   assert.deepEqual([...y!.body], [1, 2, 3, 4])
   assert.deepEqual([...(await readFile(file))], [1, 2, 3, 4])
   await a.get('models/hand_landmarker.task')
   assert.equal(calls, 1)
+  await writeFile(file, Buffer.from([1, 2, 9]))
+  assert.equal(await createLiveAssets({ handModelFile: file, handModelUrl: null }).get('models/hand_landmarker.task'), null)
+  assert.deepEqual([...(await a.get('models/hand_landmarker.task'))!.body], [1, 2, 3, 4])
+  assert.equal(calls, 2)
+  assert.equal(await createLiveAssets({ handModelFile: file, handModelSha256: '0'.repeat(64), fetchImpl }).get('models/hand_landmarker.task'), null)
   assert.equal(await createLiveAssets({ handModelFile: join(dir, 'missing.task'), handModelUrl: null }).get('models/hand_landmarker.task'), null)
 })
 

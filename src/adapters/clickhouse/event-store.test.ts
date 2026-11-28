@@ -1,3 +1,7 @@
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type {
@@ -19,7 +23,7 @@ import { createFakeClickHouse, createRecordingLogger, createSequentialIds, serve
 import type { FakeClickHouse } from './testing'
 
 const CONFIG: ClickHouseConfig = { url: 'http://clickhouse.invalid:8123', username: 'default', password: '', database: 'arbio' }
-const KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+const KEY = randomBytes(32).toString('hex')
 const AT = '2026-11-28T13:05:00.000Z' as IsoTime
 const TABLE = '`arbio`.`events`'
 const GUEST_TEXT = 'Der Wasserhahn im Bad tropft, bitte rufen Sie mich an'
@@ -700,5 +704,74 @@ describe('ClickHouse event store: second review', () => {
     release()
     await Promise.all([appending, closing])
     expect(order).toEqual(['append', 'close'])
+  })
+})
+
+
+describe('local checkpoint across restarts', () => {
+  function temporary(t: { onTestFinished(fn: () => void): void }) {
+    const dir = mkdtempSync(join(tmpdir(), 'arbio-checkpoint-'))
+    t.onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+    return { checkpointPath: join(dir, 'checkpoint.sqlite'), pageSize: 1 }
+  }
+
+  it('authenticates the existing log on first adoption and checks its acknowledged position after restart', async t => {
+    const options = temporary(t)
+    const legacy = setup()
+    const expected = await legacy.store.append([opened(), message()], AT)
+    await legacy.store.close()
+    const open = () => setup({ fake: legacy.fake, store: options }).store
+    let store = open()
+    expect(await store.readFrom(0)).toEqual(expected)
+    await store.close()
+    store = open()
+    expect(await store.lastSeq()).toBe(2)
+    await store.close()
+    // An incomplete restore of the remote database must not establish a new baseline.
+    legacy.fake.rows(TABLE).pop()
+    store = open()
+    await expect(store.readFrom(0, 1)).rejects.toBeInstanceOf(EventLogIntegrityError)
+    await expect(store.append([opened()], AT)).rejects.toBeInstanceOf(EventLogIntegrityError)
+    await store.close()
+  })
+
+  it('accepts a confirmed reset and detects a pre-reset snapshot of the same size', async t => {
+    const options = temporary(t)
+    const { fake, store } = setup({ store: options })
+    await store.append([opened(), message('before')], AT)
+    const previous = fake.rows(TABLE).slice()
+    await store.clear()
+    await store.close()
+    const next = setup({ fake, store: options }).store
+    expect(await next.readFrom(0)).toEqual([])
+    await next.append([opened(), message('after')], AT)
+    await next.close()
+    fake.rows(TABLE).splice(0, 2, ...previous)
+    const restored = setup({ fake, store: options }).store
+    await expect(restored.lastSeq()).rejects.toBeInstanceOf(EventLogIntegrityError)
+    await restored.close()
+  })
+
+  it('recovers the committed head after interrupted writes or a reset that was refused', async t => {
+    const options = temporary(t)
+    const { fake, store } = setup({ store: options })
+    const first = await store.append([opened()], AT)
+    fake.failInserts(1)
+    await expect(store.append([message()], AT)).rejects.toThrow()
+    await store.close()
+    let next = setup({ store: options, fake }).store
+    expect(await next.readFrom(0)).toEqual(first)
+    fake.failInserts(1, { landed: true })
+    fake.failQueries(1)
+    await expect(next.append([message()], AT)).rejects.toThrow()
+    await next.close()
+    next = setup({ store: options, fake }).store
+    expect(await next.lastSeq()).toBe(2)
+    fake.failCommands(1)
+    await expect(next.clear()).rejects.toThrow()
+    await next.close()
+    next = setup({ store: options, fake }).store
+    expect(await next.readFrom(0)).toHaveLength(2)
+    await next.close()
   })
 })

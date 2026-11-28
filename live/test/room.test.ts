@@ -395,6 +395,23 @@ test('capture: the indicator shows "starting" before the provider answers', asyn
   await sock.waitFor('recording', (m) => m.active && /Aufzeichnung/.test(m.label ?? ''))
 })
 
+test('capture: an uncertain acknowledged start keeps the indicator on while its provider stop is pending', async (t) => {
+  const room = new FakeRoom()
+  let authorizeStop!: () => void
+  const waiting = new Promise<void>((r) => { authorizeStop = r })
+  room.startRecording = async () => ({ recordingId: 'private-start-intent', stopPending: true })
+  room.stopRecording = async () => { await waiting; return { recordingId: 'confirmed-provider-archive', durationSeconds: 2 } }
+  const { manager, sock, sessionId } = await start({ room, recording: true, config: testConfig({ roomConnectTimeoutMs: 500, recordRoom: true }) })
+  t.after(() => manager.close())
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  sock.deliver({ type: 'camera', on: true })
+  await sock.waitFor('recording', (m) => m.active && /beendet/.test(m.label ?? ''))
+  assert.equal(manager.status(sessionId)?.recording, true)
+  authorizeStop()
+  await sock.waitFor('recording', (m) => !m.active)
+  assert.equal(manager.status(sessionId)?.recording, false)
+})
+
 test('capture: a failed archive start switches the indicator off again and logs an error', async (t) => {
   const room = new FakeRoom()
   room.startRecording = async () => {

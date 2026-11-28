@@ -43,7 +43,7 @@ function liveSetup() {
       running.set(sessionId, brief.caseRef as CaseId)
       return { sessionId, sessionToken: `token_${count}`, expiresAt: '2026-11-28T12:10:00.000Z' }
     },
-    attach: () => undefined,
+    attach: () => false,
     async end(sessionId, reason) {
       const caseId = running.get(sessionId)
       if (caseId === undefined) return
@@ -112,7 +112,7 @@ describe('live-voice-8: one live session per case', () => {
 })
 
 describe('live-voice-x1: the room recording id stays with the case', () => {
-  it('keeps the recording id of a finished session for the case and writes it to the log', async () => {
+  it('keeps the recording id of a finished session for the case and out of application logs', async () => {
     const { engine, deps, logger } = liveSetup()
     await engine.start()
     const caseId = await engine.openCase({ reservationId: someReservation(deps).id, channel: 'web' })
@@ -121,7 +121,7 @@ describe('live-voice-x1: the room recording id stays with the case', () => {
     await engine.completeLiveSession(result(started.sessionId, caseId, { endReason: 'complete', roomRecording: { recordingId: 'ARCHIVE-PROBE-ID', durationSeconds: 120 } }))
     expect(engine.eventsOfCase(caseId).some(event => event.payload.type === 'live.session_completed')).toBe(true)
     expect(engine.liveRecordingsOf(caseId)).toEqual([{ caseId, sessionId: started.sessionId, recordingId: 'ARCHIVE-PROBE-ID', durationSeconds: 120, endedAt: '2026-11-28T12:03:00.000Z' }])
-    expect(JSON.stringify(logger.lines)).toContain('ARCHIVE-PROBE-ID')
+    expect(JSON.stringify(logger.lines)).not.toContain('ARCHIVE-PROBE-ID')
   })
 
   it('keeps the recording of a superseded session too, once, and nothing for a case it does not know', async () => {

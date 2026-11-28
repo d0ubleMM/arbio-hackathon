@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,7 +11,7 @@ import type { FfmpegRunner } from './ffmpeg'
 import { createGradiumSpeechToText } from './stt'
 import { fakeDeps, fakeOggOpus, ndjson, recordingLogger, scriptedFetch, toneWav } from './testing'
 
-const KEY = 'gsk_test_0123456789abcdef'
+const KEY = randomBytes(32).toString('hex')
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0
 
 const transcriptLines = [

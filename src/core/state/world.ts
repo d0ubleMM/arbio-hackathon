@@ -1,11 +1,11 @@
-import type { CaseId, CaseState, EventType, IsoTime, PayloadOf, QuestionId, QuestionState, TicketId, TicketState, WorldState } from '@core/contracts'
+import type { CaseId, CaseState, EventId, EventType, IsoTime, PayloadOf, QuestionId, QuestionState, TicketId, TicketState, WorldState } from '@core/contracts'
 import { lookup, put } from './util'
 
 /**
  * One fold step for one event type. Handlers never mutate the world they receive and never set
  * WorldState.seq or CaseState.lastSeq: both are set in one place, in apply.ts.
  */
-export type Handler<T extends EventType> = (world: WorldState, payload: PayloadOf<T>, at: IsoTime) => WorldState
+export type Handler<T extends EventType> = (world: WorldState, payload: PayloadOf<T>, at: IsoTime, eventId: EventId) => WorldState
 
 export type Handlers = { [T in EventType]: Handler<T> }
 

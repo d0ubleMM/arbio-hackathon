@@ -1,5 +1,5 @@
-import type { Brand, IsoTime, MediaId, ReservationId, StaffId, UnitId } from './ids'
-import type { ScopeLevel, Team, TicketPriority } from './common'
+import type { Brand, IsoTime, MediaId, ReservationId, StaffId, UnitId } from './ids.ts'
+import type { ScopeLevel, Team, TicketPriority } from './common.ts'
 
 /**
  * DATA SECURITY RULES (binding for every module)

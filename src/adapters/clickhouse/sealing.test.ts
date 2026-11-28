@@ -1,8 +1,8 @@
-import { createDecipheriv, hkdfSync } from 'node:crypto'
+import { randomBytes, createDecipheriv, hkdfSync } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { createPayloadSealer, SealError } from './sealing'
 
-const SECRET = 'a3f1c9e07b2d4f6a8c0e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a'
+const SECRET = randomBytes(32).toString('hex')
 const CONTEXT = { id: 'event_7', seq: 7 }
 const PLAINTEXT = JSON.stringify({ payload: { type: 'guest.message_received', text: 'Der Wasserhahn tropft 💧' } })
 
@@ -86,7 +86,7 @@ describe('payload sealing', () => {
   })
 
   it('does not open with a key derived from another secret', () => {
-    const other = createPayloadSealer(`${SECRET.slice(0, -1)}b`)
+    const other = createPayloadSealer(`${SECRET}-other`)
     expect(() => other.open(sealer.seal(PLAINTEXT, CONTEXT), CONTEXT)).toThrow(SealError)
   })
 

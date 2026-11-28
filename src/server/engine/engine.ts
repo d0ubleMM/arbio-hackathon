@@ -1,3 +1,6 @@
+import { confirmedEntry } from '@core/decision/reactions/plan'
+import { isoTime } from '@core/contracts'
+import { PhotoPreparationBusy } from './io/photo-capacity'
 import { stillBroken } from '../../core/wifi'
 import { checkWifiTicket, wifiCheckDue } from '../wifi/ticket'
 import type {
@@ -23,7 +26,8 @@ import { asEvents, describeError, guarded } from './util'
 /** The engine as the composition root holds it: the contract plus the demo reset and the live hand-back. */
 export interface EngineHandle extends Engine {
   /** Waits for the queue, forgets everything in memory and replays the store (after the demo cleared it). */
-  reset(): Promise<void>
+  reset(clearDemoState?: () => Promise<void>, finishReset?: () => void): Promise<void>
+  withMediaWriter(work: (world: WorldState) => Promise<void>): Promise<void>
   /** Takes over the result of a finished live session (called by the live sink). */
   completeLiveSession(result: LiveInspectionResult): Promise<void>
   /**
@@ -48,7 +52,7 @@ export interface RoomRecordingNote {
 
 /** What the engine does with an upload before its queue, if the I/O offers it (createEngineIo does). */
 export type EngineIoWithOptionalPreparation = EngineIo & {
-  prepareGuestMedia?: (input: Parameters<Engine['ingestGuestMedia']>[0]) => Promise<void>
+  prepareGuestMedia?: (input: Parameters<Engine['ingestGuestMedia']>[0]) => Promise<number | void>
 }
 
 /** How long a new live session waits for the previous one of the same case to end. */
@@ -94,11 +98,20 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
   const loop = createLoop(deps, io, coreDeps)
   const queue = createSerialQueue()
   let stopped = false
+  let resetIncomplete = false
   let recordings: RoomRecordingNote[] = []
 
-  function serial<T>(job: () => Promise<T>): Promise<T> {
+  function serial<T>(job: () => Promise<T>, retryReset = false): Promise<T> {
     if (stopped) return Promise.reject(new Error('the engine has been stopped'))
-    return queue.run(job)
+    return queue.run(async () => {
+      if (resetIncomplete && !retryReset) throw Error('Demo reset is incomplete')
+      if (loop.needsReplay() && !retryReset) await loop.recover()
+      return job()
+    })
+  }
+
+  function assertReadable() {
+    if (resetIncomplete || loop.needsReplay()) throw Error('Event state is being recovered')
   }
 
   function caseOf(caseId: CaseId) {
@@ -134,22 +147,51 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
-  async function ingestGuestMedia(input: Parameters<Engine['ingestGuestMedia']>[0]): ReturnType<Engine['ingestGuestMedia']> {
+  async function ingestGuestMedia(...[input, when]: Parameters<Engine['ingestGuestMedia']>): ReturnType<Engine['ingestGuestMedia']> {
     // The re-encode of a video and the extraction of its sound take seconds. They run here, before the
     // queue, so that every other case is served meanwhile; the perception step inside the queue finds the
     // results ready. A stopped engine and an unknown case prepare nothing.
-    const fits = () => withinGuestMediaBudget(loop.eventsOfCase(input.caseId), input.bytes.byteLength, deps.policyRules.media.maxUploadBytes)
-    if (!fits()) return {ok:false,reason:'too_many'}
-    if (!stopped && io.prepareGuestMedia !== undefined && caseOf(input.caseId) !== undefined) {
-      await guarded(logger, 'media preparation', async () => (await io.prepareGuestMedia?.(input), []), { caseId: input.caseId })
+    const fits = (bytes: number) => withinGuestMediaBudget(loop.eventsOfCase(input.caseId), bytes, deps.policyRules.media.maxUploadBytes)
+    const authorized = () => caseOf(input.caseId) !== undefined && (!when || when(loop.world()))
+    if (!authorized()) return { ok: false, reason: 'unknown_case' }
+    let bytesToStore = input.bytes.byteLength
+    if (!fits(input.kind === 'photo' ? 0 : bytesToStore)) return { ok: false, reason: 'too_many' }
+    if (!stopped && io.prepareGuestMedia) {
+      try {
+        const preparedSize = await io.prepareGuestMedia(input)
+        if (typeof preparedSize === 'number') {
+          if (preparedSize < 0) return { ok: false, reason: 'type_not_allowed' }
+          bytesToStore = preparedSize
+        }
+      } catch (error) {
+        if (error instanceof PhotoPreparationBusy) return { ok: false, reason: 'processing_busy' }
+        if (input.kind === 'photo') return { ok: false, reason: 'type_not_allowed' }
+        logger.warn('engine: media preparation failed', { caseId: input.caseId })
+      }
     }
     return serial(async () => {
-      if (caseOf(input.caseId) === undefined) return { ok: false, reason: 'unknown_case' }
-      if (!fits()) return {ok:false,reason:'too_many'}
+      if (!authorized()) return { ok: false, reason: 'unknown_case' }
+      if (!fits(bytesToStore)) return { ok: false, reason: 'too_many' }
       try {
         const stored = await io.storeGuestMedia(input, loop.world())
         if (!stored.ok) return { ok: false, reason: stored.reason }
-        await loop.run(asEvents(stored.events))
+        const before = loop.world().seq
+        const receipt = (event: EventEnvelope) => event.payload.type === 'guest.media_received' &&
+          event.payload.caseId === input.caseId && event.payload.mediaId === stored.mediaId
+        const records = authorized() ? await loop.run(asEvents(stored.events)) : []
+        if (!records.some(receipt)) {
+          // If the writer lost the reply after committing, its durable receipt takes precedence.
+          let after = before
+          for (;;) {
+            const batch = await deps.store.readFrom(after, 128)
+            if (batch.some(receipt)) return { ok: true, mediaId: stored.mediaId }
+            if (batch.length < 128) break
+            after = batch[batch.length - 1]!.seq
+          }
+          const meta = await deps.media.getMeta(stored.mediaId)
+          if (meta?.origin === 'guest' && meta.caseId === input.caseId) await deps.media.delete(stored.mediaId)
+          return { ok: false, reason: 'store_failed' }
+        }
         return { ok: true, mediaId: stored.mediaId }
       } catch (error) {
         logger.error('engine: storing guest media failed', { caseId: input.caseId, error: describeError(error) })
@@ -162,10 +204,13 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     return serial(async () => {
       const caseState = caseOf(input.caseId)
       if (caseState === undefined) return { ok: false }
+      const entry = input.purpose === 'entry_consent' ? confirmedEntry(caseState, isoTime(deps.clock.now())) : undefined
+      if (input.purpose === 'entry_consent' && !entry) return { ok: false }
       const effectId = deps.ids.next('effect')
       const stored = await loop.run([
         {
           actor: { kind: 'guest', reservationId: caseState.reservationId },
+          ...(entry && { causedBy: entry.confirmationId }),
           payload: { type: 'verification.requested', caseId: input.caseId, purpose: input.purpose, channel: 'sms', effectId },
         },
       ])
@@ -184,7 +229,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
       if (caseOf(input.caseId) === undefined) return { ok: false, reason: 'unknown_case' }
       try {
         const result = await io.checkVerification(input, loop.world())
-        await loop.run(asEvents(result.events))
+        await loop.run(asEvents(result.events), {atomic:true})
         return result.reason === undefined ? { ok: result.ok } : { ok: result.ok, reason: result.reason }
       } catch (error) {
         logger.error('engine: verification check failed', { caseId: input.caseId, error: describeError(error) })
@@ -315,8 +360,8 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     const durationSeconds = typeof recording.durationSeconds === 'number' && Number.isFinite(recording.durationSeconds) ? recording.durationSeconds : undefined
     recordings.push({ caseId, sessionId: result.sessionId, recordingId: recording.recordingId, ...(durationSeconds === undefined ? {} : { durationSeconds }), endedAt: result.endedAt })
     if (recordings.length > MAX_RECORDING_NOTES) recordings = recordings.slice(-MAX_RECORDING_NOTES)
-    // The durable trace until the event contract can carry the id: identifiers only, no content.
-    logger.info('engine: live room recording kept at the provider', { caseId, sessionId: result.sessionId, recordingId: recording.recordingId, durationSeconds })
+    // The provider adapter keeps the durable, case-scoped reference in its private archive journal.
+    logger.info('engine: live room recording kept at the provider', { durationSeconds })
   }
 
   async function replay(): Promise<void> {
@@ -345,10 +390,17 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
   return {
     start: () => serial(replay),
     stop,
-    reset: () => serial(replay),
-    submit: (events, when): Promise<EventEnvelope[]> => serial(async () => when && !when(loop.world()) ? [] : loop.run(events)),
-    world: () => loop.world(),
-    eventsOfCase: (caseId) => loop.eventsOfCase(caseId),
+    reset: (clearDemoState, finishReset) => serial(async () => {
+      if (clearDemoState) resetIncomplete = true
+      await clearDemoState?.()
+      await replay()
+      finishReset?.()
+      resetIncomplete = false
+    }, !!clearDemoState),
+    withMediaWriter: work => serial(() => work(loop.world())),
+    submit: (events, when, options): Promise<EventEnvelope[]> => serial(async () => when && !when(loop.world()) ? [] : loop.run(events, options)),
+    world: () => { assertReadable(); return loop.world() },
+    eventsOfCase: (caseId) => { assertReadable(); return loop.eventsOfCase(caseId) },
     subscribe: (listener) => loop.subscribe(listener),
     tick,
     openCase,

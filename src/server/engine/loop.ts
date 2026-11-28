@@ -1,4 +1,5 @@
-import { isoTime } from '@core/contracts'
+import { isDeepStrictEqual } from 'node:util'
+import { EventStoreRecoveryError, isoTime } from '@core/contracts'
 import type { CaseId, CoreDeps, EngineDeps, EngineIo, EventEnvelope, EventId, NewEvent, WorldState } from '@core/contracts'
 import { pendingEffects } from './pending-effects'
 import { caseIdList, causedBy, describeError, guarded, isEffectRequest } from './util'
@@ -8,6 +9,8 @@ export const MAX_ROUNDS = 40
 /** How often the agent may take a turn on one case within one run. */
 export const MAX_STEPS_PER_CASE = 4
 const READ_PAGE = 1000
+
+class AtomicBatchRejected extends Error {}
 
 /**
  * Events that do not give the agent anything new to react to: its own output and plain delivery reports.
@@ -42,6 +45,12 @@ function mayRequestEffect(event: EventEnvelope): boolean {
 
 type Listener =(batch: EventEnvelope[], world: WorldState) => void
 
+interface WriteBatch {
+  events: NewEvent[]
+  confirmed: EventEnvelope[]
+  single?: number
+}
+
 interface Run {
   stored: EventEnvelope[]
   /** Every case touched in this run, in the order first touched. */
@@ -53,10 +62,12 @@ interface Run {
 }
 
 export interface Loop {
-  /** One run: append, react, decide, perform, mirror until quiet. Never throws. */
-  run(incoming: NewEvent[]): Promise<EventEnvelope[]>
+  /** One run: append, react, decide, perform, mirror until quiet. A storage recovery error stops the run. */
+  run(incoming: NewEvent[], options?: { atomic?: boolean }): Promise<EventEnvelope[]>
   /** Forgets everything in memory and folds the store's log again; pending effects are queued for the next run. */
   load(): Promise<void>
+  needsReplay(): boolean
+  recover(): Promise<void>
   world(): WorldState
   eventsOfCase(caseId: CaseId): EventEnvelope[]
   subscribe(listener: Listener): () => void
@@ -64,6 +75,8 @@ export interface Loop {
 
 export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): Loop {
   const { core, logger } = deps
+  let needsReplay = false
+  let interrupted: { run: Run; write: WriteBatch; fromMirror: boolean } | undefined
   let world = core.state.empty()
   let byCase = new Map<CaseId, EventEnvelope[]>()
   let performed = new Set<EventId>()
@@ -101,19 +114,30 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
     return { after: world, caseIds: index(event, world) }
   }
 
-  async function append(events: NewEvent[]): Promise<EventEnvelope[]> {
-    const at = isoTime(deps.clock.now())
+  async function appendSingles(write: WriteBatch) {
+    for (let index = write.single ?? 0; index < write.events.length; index++) {
+      write.single = index
+      const event = write.events[index]
+      try { write.confirmed.push(...await deps.store.append([event], isoTime(deps.clock.now()))) }
+      catch (error) {
+        if (error instanceof EventStoreRecoveryError) throw error
+        logger.error('engine: event rejected by the store', { type: event.payload.type, error: describeError(error) })
+      }
+    }
+    return write.confirmed
+  }
+
+  async function append(write: WriteBatch, atomic: boolean): Promise<EventEnvelope[]> {
     try {
-      return await deps.store.append(events, at)
+      return await deps.store.append(write.events, isoTime(deps.clock.now()))
     } catch (error) {
-      if (events.length <= 1) {
-        logger.error('engine: event rejected by the store', { type: events[0]?.payload.type ?? 'none', error: describeError(error) })
+      if (error instanceof EventStoreRecoveryError) throw error
+      if (atomic) throw new AtomicBatchRejected('The atomic event batch was rejected', { cause: error })
+      if (write.events.length <= 1) {
+        logger.error('engine: event rejected by the store', { type: write.events[0]?.payload.type ?? 'none', error: describeError(error) })
         return []
       }
-      // One invalid event must not take the valid ones of its batch down with it.
-      const stored: EventEnvelope[] = []
-      for (const event of events) stored.push(...(await append([event])))
-      return stored
+      return appendSingles(write)
     }
   }
 
@@ -140,13 +164,26 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
   }
 
   /** Steps 1 to 4: append one batch, fold it, collect what it causes. undefined once the round bound is hit. */
-  async function round(run: Run, events: NewEvent[], fromMirror: boolean): Promise<NewEvent[] | undefined> {
+  async function round(run: Run, events: NewEvent[], fromMirror: boolean, atomic: boolean): Promise<NewEvent[] | undefined> {
     run.rounds += 1
     if (run.rounds > MAX_ROUNDS) {
       logger.error('engine: run stopped at the round bound', { rounds: MAX_ROUNDS, caseIds: caseIdList(run.touched), pending: events.length })
       return undefined
     }
-    const stored = await append(events)
+    let stored: EventEnvelope[]
+    const write: WriteBatch = { events, confirmed: [] }
+    try { stored = await append(write, atomic) }
+    catch (error) {
+      if (error instanceof EventStoreRecoveryError) {
+        interrupted = { run, write, fromMirror }
+        needsReplay = true
+      }
+      throw error
+    }
+    return reactToStored(run, stored, fromMirror)
+  }
+
+  async function reactToStored(run: Run, stored: EventEnvelope[], fromMirror: boolean) {
     const batch: { event: EventEnvelope; after: WorldState }[] = []
     const batchCases = new Set<CaseId>()
     for (const event of stored) {
@@ -221,14 +258,13 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
     }
   }
 
-  async function run(incoming: NewEvent[]): Promise<EventEnvelope[]> {
-    const current = startRun()
+  async function run(incoming: NewEvent[], current = startRun(), fromMirror = false, atomic = false): Promise<EventEnvelope[]> {
     try {
       let next = incoming
-      let fromMirror = false
       for (;;) {
         if (next.length > 0) {
-          const caused = await round(current, next, fromMirror)
+          const caused = await round(current, next, fromMirror, atomic)
+          atomic = false
           if (caused === undefined) break
           next = caused
           fromMirror = false
@@ -243,10 +279,48 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
         fromMirror = true
       }
     } catch (error) {
+      if (error instanceof EventStoreRecoveryError || error instanceof AtomicBatchRejected) throw error
       logger.error('engine: run ended early', { error: describeError(error), caseIds: caseIdList(current.touched) })
     }
     notify(current.stored)
     return current.stored
+  }
+
+  /** Resume at the interrupted append so that an acknowledged message still gets its normal
+   * reactions, effects, notifications and analytics with its original event ID. */
+  async function recover(): Promise<void> {
+    const pending = interrupted
+    if (!pending) {
+      await load()
+      await run([])
+      return
+    }
+    const write = pending.write
+    const outstanding = write.single === undefined ? write.events : [write.events[write.single]]
+    const rows = await deps.store.readFrom(world.seq + write.confirmed.length, outstanding.length + 1)
+    if (rows.length) {
+      const originals = outstanding.map(e => [e.actor, e.payload, e.causedBy ?? null])
+      const actual = rows.map(e => [e.actor, e.payload, e.causedBy ?? null])
+      if (!isDeepStrictEqual(actual, JSON.parse(JSON.stringify(originals))))
+        throw new EventStoreRecoveryError('The recovered batch differs from the outstanding write')
+    }
+    if (write.single !== undefined) {
+      write.confirmed.push(...rows)
+      if (rows.length) write.single++
+      await appendSingles(write)
+    } else {
+      write.confirmed.push(...rows)
+    }
+    interrupted = undefined
+    needsReplay = false
+    if (write.confirmed.length) {
+      const next = await reactToStored(pending.run, write.confirmed, pending.fromMirror)
+      await run(next, pending.run)
+    } else if (pending.run.stored.length) {
+      // The caller's original input was committed, but this derived batch did not land.
+      pending.run.rounds--
+      await run(write.events, pending.run, pending.fromMirror)
+    }
   }
 
   async function readAll(): Promise<EventEnvelope[]> {
@@ -259,6 +333,7 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
   }
 
   async function load(): Promise<void> {
+    needsReplay = true
     world = core.state.empty()
     byCase = new Map()
     performed = new Set()
@@ -273,12 +348,16 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
     const log = await readAll()
     for (const event of log) fold(event)
     unperformed = pendingEffects(log, world, deps.verificationRequests)
+    needsReplay = false
+    interrupted = undefined
     logger.info('engine: log replayed', { events: log.length, seq: world.seq, pendingEffects: unperformed.length })
   }
 
   return {
-    run,
+    run: (events, options) => run(events, startRun(), false, options?.atomic),
     load,
+    recover,
+    needsReplay: () => needsReplay,
     world: () => world,
     eventsOfCase: (caseId) => [...(byCase.get(caseId) ?? [])],
     subscribe(listener) {
