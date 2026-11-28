@@ -42,13 +42,20 @@ async function usedBytes(dir: string, remaining: number) {
 // release a POSIX lock. Serialize same-process entry before checking the file or opening SQLite.
 const localWriters = new Set<string>()
 
-export async function withMediaWriterLock<T>(path: string, work: () => Promise<T>): Promise<T> {
+export class MediaWriterBusyError extends Error {
+  constructor() { super('Media writer is busy') }
+}
+
+export async function withMediaWriterLock<T>(path: string, work: () => Promise<T>, options: { waitMs?: number; signal?: AbortSignal } = {}): Promise<T> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   path = join(await realpath(dirname(path)), basename(path))
-  const deadline = Date.now() + 10_000
+  const deadline = Date.now() + (options.waitMs ?? 10_000)
+  async function waitForWriter() {
+    if (Date.now() >= deadline) throw new MediaWriterBusyError()
+    await delay(25, undefined, { signal: options.signal })
+  }
   while (localWriters.has(path)) {
-    if (Date.now() >= deadline) throw Error('Media writer is busy')
-    await delay(25)
+    await waitForWriter()
   }
   localWriters.add(path)
   let db: DatabaseSync | undefined
@@ -59,10 +66,11 @@ export async function withMediaWriterLock<T>(path: string, work: () => Promise<T
         db.exec('BEGIN IMMEDIATE')
         break
       } catch (error) {
-        if ((error as { errcode?: number }).errcode !== 5 || Date.now() >= deadline) throw error
-        await delay(25)
+        if ((error as { errcode?: number }).errcode !== 5) throw error
+        await waitForWriter()
       }
     }
+    options.signal?.throwIfAborted()
     return await work()
   } finally {
     try { db?.close() } finally { localWriters.delete(path) }
