@@ -241,6 +241,37 @@ describe('media-2: the video re-encode is bounded', () => {
     await engine.stop()
   })
 
+  it('prepares a phone photo outside the writer and checks the grant and final byte budget on return', async () => {
+    const original = testDeps({core: fakeCore()}).deps
+    const deps = {...original, policyRules:{...original.policyRules, media:{...original.policyRules.media, maxUploadBytes:SAMPLE_HEIC.length + 4}}}
+    const gate = deferred()
+    const entered = deferred()
+    let size = 8
+    const io = createEngineIoWith(deps, { preparePhoto: async () => {
+      entered.resolve()
+      await gate.promise
+      return {bytes:new Uint8Array(size), mime:'image/jpeg'}
+    }})
+    const engine = createEngineWithIo(deps, io)
+    await engine.start()
+    try {
+      const booking = someReservation(deps)
+      const caseId = await engine.openCase({reservationId:booking.id, channel:'web'})
+      const input = {caseId, bytes:SAMPLE_HEIC, declaredMime:'image/heic', kind:'photo' as const, capturedLive:false}
+      let valid = true
+      const waiting = engine.ingestGuestMedia(input, () => valid)
+      await entered.promise
+      expect(await engine.openCase({reservationId:booking.id, channel:'web'})).not.toBe(caseId)
+      valid = false
+      gate.resolve()
+      expect((await waiting).ok).toBe(false)
+      expect(engine.world().cases[caseId]?.media).toHaveLength(0)
+      // Synthetic compact upload with a large normalized representation. Use a small case quota in this fixture.
+      size = deps.policyRules.media.maxUploadBytes * 12 + 1
+      expect(await engine.ingestGuestMedia(input)).toEqual({ok:false, reason:'too_many'})
+    } finally { gate.resolve(); await engine.stop() }
+  })
+
   it('runs one ffmpeg at a time and hands a prepared result out once', async () => {
     let running = 0
     let most = 0

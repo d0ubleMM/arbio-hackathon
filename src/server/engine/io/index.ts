@@ -1,5 +1,6 @@
 import { checkWifiTicket } from '../../wifi/ticket'
 import type { EngineDeps, EngineIo, EventEnvelope, EventPayload, NewEvent, PayloadOf, WorldState } from '@core/contracts'
+import { prepareStoredPhoto } from './photo-metadata'
 import { createContext, errorKind, type IoContext } from './context'
 import { createContractorIntake } from './contractor-intake'
 import { perceiveExternal } from './external'
@@ -20,6 +21,7 @@ import { checkVerification } from './verification'
 export interface EngineIoOptions {
   /** ffmpeg by default. Tests pass their own. */
   mediaTools?: MediaTools
+  preparePhoto?: typeof prepareStoredPhoto
   /** Runs ffmpeg for the default tools. Tests inject one so that no ffmpeg starts. */
   ffmpegRunner?: CommandRunner
 }
@@ -69,7 +71,7 @@ async function guarded<T>(ctx: IoContext, what: string, event: { type: string } 
  * of the EngineIo contract; an engine that is given a plain EngineIo simply prepares nothing.
  */
 export interface EngineIoWithPreparation extends EngineIo {
-  prepareGuestMedia(input: { bytes: Uint8Array; declaredMime: string; kind: 'photo' | 'video' | 'audio'; durationSeconds?: number }): Promise<void>
+  prepareGuestMedia(input: { bytes: Uint8Array; declaredMime: string; kind: 'photo' | 'video' | 'audio'; durationSeconds?: number }): Promise<number | void>
 }
 
 export function createEngineIoWith(deps: EngineDeps, options: EngineIoOptions = {}): EngineIoWithPreparation {
@@ -77,13 +79,24 @@ export function createEngineIoWith(deps: EngineDeps, options: EngineIoOptions = 
   const tools = createPreparingTools(options.mediaTools ?? defaultMediaTools(deps, options.ffmpegRunner))
   const ctx = createContext(deps, tools)
   const intake = createContractorIntake(ctx)
+  const preparePhoto = options.preparePhoto ?? prepareStoredPhoto
+  const photos = new WeakMap<object, { bytes: Uint8Array; mime: string }>()
   return {
-    prepareGuestMedia: input => prepareGuestMedia(ctx, tools.prepare, input),
+    async prepareGuestMedia(input) {
+      if (input.kind !== 'photo') return prepareGuestMedia(ctx, tools.prepare, input)
+      if (input.bytes.length > deps.policyRules.media.maxUploadBytes) return
+      const checked = deps.security.uploadValidator.validate(input)
+      if (!checked.ok) return
+      const prepared = await preparePhoto(input.bytes, checked.mime)
+      if (!prepared) return -1
+      photos.set(input, prepared)
+      return prepared.bytes.length
+    },
     perceive: (event, world) => guarded(ctx, 'perceive', event.payload, () => perceive(ctx, event, world), []),
     perform: (event, world) => guarded(ctx, 'perform', event.payload, () => perform(ctx, event, world), []),
     mirror: (batch, world) => guarded(ctx, 'mirror', undefined, () => mirror(ctx, batch, world), []),
     intakeContractorMessages: (messages, world) => guarded(ctx, 'contractor intake', undefined, () => intake(messages, world), []),
-    storeGuestMedia: (input, world) => guarded(ctx, 'media upload', undefined, () => storeGuestMedia(ctx, input, world), { ok: false, reason: 'storage_failed' }),
+    storeGuestMedia: (input, world) => guarded(ctx, 'media upload', undefined, () => storeGuestMedia(ctx, input, world, photos.get(input)), { ok: false, reason: 'storage_failed' }),
     checkVerification: (input, world) => guarded(ctx, 'verification check', undefined, () => checkVerification(ctx, input, world), { ok: false, reason: 'failed', events: [] }),
     interpretStaffAnswer: (input, world) =>
       guarded(ctx, 'staff answer', undefined, () => interpretStaffAnswer(ctx, input, world), {

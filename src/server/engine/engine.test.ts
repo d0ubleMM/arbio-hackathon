@@ -79,6 +79,27 @@ describe('guest media', () => {
     expect(io.calls.filter((call) => call.method === 'storeGuestMedia').length).toBe(1)
   })
 
+  it('removes only its newly staged file when the ledger refuses its receipt', async () => {
+    const {engine, reservation, deps} = setup({}, {storeGuestMedia: async input => {
+      const meta = await deps.media.put({...input, origin:'guest', mime:'image/jpeg'})
+      return {ok:true, mediaId:meta.id, events:[{actor:{kind:'guest', reservationId:reservation.id}, payload:{
+        type:'guest.media_received', caseId:input.caseId, mediaId:meta.id, kind:'photo', origin:'guest',
+        mime:meta.mime, bytes:meta.bytes, sha256:meta.sha256, capturedLive:false,
+      }}]}
+    }})
+    await engine.start()
+    const caseId = await engine.openCase({reservationId:reservation.id,channel:'web'})
+    const original = deps.store.append.bind(deps.store)
+    deps.store.append = (events, at) => events.some(e => e.payload.type === 'guest.media_received') ? Promise.reject(Error('test store failure')) : original(events, at)
+    const removed: MediaId[] = []
+    const unlink = deps.media.delete.bind(deps.media)
+    deps.media.delete = async id => {removed.push(id); await unlink(id)}
+    const input = {caseId, kind:'photo' as const, declaredMime:'image/jpeg', bytes:Uint8Array.of(1), capturedLive:false}
+    expect((await engine.ingestGuestMedia(input)).ok).toBe(false)
+    expect(removed).toHaveLength(1)
+    expect(await deps.media.read(removed[0]!)).toBeUndefined()
+    await engine.stop()
+  })
   it('passes a refusal through and refuses an unknown case without touching I/O', async () => {
     const { engine, reservation, io } = setup({}, { storeGuestMedia: async () => ({ ok: false, reason: 'type_mismatch' }) })
     await engine.start()

@@ -60,3 +60,19 @@ export function createMediaRetention(store: PilotStore, media: MediaStore, days 
   }
   return () => running ??= sweep().finally(() => { running = undefined })
 }
+
+/** Only the service-generated ID staged by this request may be discarded. A committed guest receipt
+ * or repair upload wins even if its caller lost the reply. Failed disk removal stays in the retry queue. */
+export async function discardStagedMedia(store: PilotStore, media: MediaStore, caseId: CaseId, id: MediaId) {
+  let discard = false
+  await store.transact(world => {
+    if (store.repairs.isPrepared(id) || world.cases[caseId]?.media.some(item => item.mediaId === id)) return []
+    store.repairs.retireMedia(id)
+    discard = true
+    return []
+  })
+  if (discard) {
+    await media.delete(id)
+    store.repairs.markUnlinked(id)
+  }
+}

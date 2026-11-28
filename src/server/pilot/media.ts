@@ -1,3 +1,4 @@
+import { discardStagedMedia } from './media-retention'
 import type { ReadRouterPhoto } from './router-photo'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { execFile } from 'node:child_process'
@@ -257,7 +258,7 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
       }
       return ctx.json({ mediaId: receipt.mediaId, kind: receipt.kind, mime: receipt.mime },201)
     } catch (error) { return ctx.body(null,error instanceof InvalidMedia || error instanceof MediaPreparationError ? error.status : 503) }
-    finally { try { if (staged) await deps.media.delete(staged) } finally { active-- } }
+    finally { try { if (staged) await discardStagedMedia(deps.store, deps.media, caseId, staged) } finally { active-- } }
   })
   router.get(readPath, async ctx => {
     const staff = deps.store.tokens.verifyStaffSession(pilotStaffToken(ctx) ?? '')

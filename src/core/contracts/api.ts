@@ -266,7 +266,7 @@ export interface Engine {
     kind: MediaKind
     capturedLive: boolean
     durationSeconds?: number
-  }): Promise<{ ok: true; mediaId: MediaId } | { ok: false; reason: string }>
+  }, when?: (world: WorldState) => boolean): Promise<{ ok: true; mediaId: MediaId } | { ok: false; reason: string }>
   /** Starts a one-time-code verification for the guest of the case. */
   startVerification(input: { caseId: CaseId; purpose: VerificationPurpose }): Promise<{ ok: boolean }>
   checkVerification(input: { caseId: CaseId; purpose: VerificationPurpose; code: string }): Promise<{ ok: boolean; reason?: string }>

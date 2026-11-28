@@ -296,6 +296,7 @@ export async function storeGuestMedia(
   ctx: IoContext,
   input: { caseId: CaseId; bytes: Uint8Array; declaredMime: string; kind: MediaKind; capturedLive: boolean; durationSeconds?: number },
   world: WorldState,
+  preparedPhoto?: { bytes: Uint8Array; mime: string },
 ): Promise<StoreGuestMediaResult> {
   const { deps } = ctx
   const caseState = world.cases[input.caseId]
@@ -315,7 +316,7 @@ export async function storeGuestMedia(
   if (!verdict.ok) return { ok: false, reason: verdict.reason }
   // A photo is stored without position, device, capture time and thumbnail: whoever reads the stored file
   // later (the craftsman through the job card's picture link, the back office) gets the picture only.
-  const prepared = input.kind === 'photo' ? await prepareStoredPhoto(input.bytes, verdict.mime) : {bytes:input.bytes, mime:verdict.mime}
+  const prepared = preparedPhoto ?? (input.kind === 'photo' ? await prepareStoredPhoto(input.bytes, verdict.mime) : {bytes:input.bytes, mime:verdict.mime})
   if (!prepared) return { ok:false, reason:'type_not_allowed' }
   const {mime} = prepared
   const bytes = sameBytes(prepared.bytes, input.bytes) ? input.bytes : prepared.bytes

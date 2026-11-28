@@ -49,7 +49,7 @@ export interface RoomRecordingNote {
 
 /** What the engine does with an upload before its queue, if the I/O offers it (createEngineIo does). */
 export type EngineIoWithOptionalPreparation = EngineIo & {
-  prepareGuestMedia?: (input: Parameters<Engine['ingestGuestMedia']>[0]) => Promise<void>
+  prepareGuestMedia?: (input: Parameters<Engine['ingestGuestMedia']>[0]) => Promise<number | void>
 }
 
 /** How long a new live session waits for the previous one of the same case to end. */
@@ -144,22 +144,50 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
-  async function ingestGuestMedia(input: Parameters<Engine['ingestGuestMedia']>[0]): ReturnType<Engine['ingestGuestMedia']> {
+  async function ingestGuestMedia(...[input, when]: Parameters<Engine['ingestGuestMedia']>): ReturnType<Engine['ingestGuestMedia']> {
     // The re-encode of a video and the extraction of its sound take seconds. They run here, before the
     // queue, so that every other case is served meanwhile; the perception step inside the queue finds the
     // results ready. A stopped engine and an unknown case prepare nothing.
-    const fits = () => withinGuestMediaBudget(loop.eventsOfCase(input.caseId), input.bytes.byteLength, deps.policyRules.media.maxUploadBytes)
-    if (!fits()) return {ok:false,reason:'too_many'}
-    if (!stopped && io.prepareGuestMedia !== undefined && caseOf(input.caseId) !== undefined) {
-      await guarded(logger, 'media preparation', async () => (await io.prepareGuestMedia?.(input), []), { caseId: input.caseId })
+    const fits = (bytes: number) => withinGuestMediaBudget(loop.eventsOfCase(input.caseId), bytes, deps.policyRules.media.maxUploadBytes)
+    const authorized = () => caseOf(input.caseId) !== undefined && (!when || when(loop.world()))
+    if (!authorized()) return { ok: false, reason: 'unknown_case' }
+    let bytesToStore = input.bytes.byteLength
+    if (!fits(input.kind === 'photo' ? 0 : bytesToStore)) return { ok: false, reason: 'too_many' }
+    if (!stopped && io.prepareGuestMedia) {
+      try {
+        const preparedSize = await io.prepareGuestMedia(input)
+        if (typeof preparedSize === 'number') {
+          if (preparedSize < 0) return { ok: false, reason: 'type_not_allowed' }
+          bytesToStore = preparedSize
+        }
+      } catch {
+        if (input.kind === 'photo') return { ok: false, reason: 'type_not_allowed' }
+        logger.warn('engine: media preparation failed', { caseId: input.caseId })
+      }
     }
     return serial(async () => {
-      if (caseOf(input.caseId) === undefined) return { ok: false, reason: 'unknown_case' }
-      if (!fits()) return {ok:false,reason:'too_many'}
+      if (!authorized()) return { ok: false, reason: 'unknown_case' }
+      if (!fits(bytesToStore)) return { ok: false, reason: 'too_many' }
       try {
         const stored = await io.storeGuestMedia(input, loop.world())
         if (!stored.ok) return { ok: false, reason: stored.reason }
-        await loop.run(asEvents(stored.events))
+        const before = loop.world().seq
+        const receipt = (event: EventEnvelope) => event.payload.type === 'guest.media_received' &&
+          event.payload.caseId === input.caseId && event.payload.mediaId === stored.mediaId
+        const records = authorized() ? await loop.run(asEvents(stored.events)) : []
+        if (!records.some(receipt)) {
+          // If the writer lost the reply after committing, its durable receipt takes precedence.
+          let after = before
+          for (;;) {
+            const batch = await deps.store.readFrom(after, 128)
+            if (batch.some(receipt)) return { ok: true, mediaId: stored.mediaId }
+            if (batch.length < 128) break
+            after = batch[batch.length - 1]!.seq
+          }
+          const meta = await deps.media.getMeta(stored.mediaId)
+          if (meta?.origin === 'guest' && meta.caseId === input.caseId) await deps.media.delete(stored.mediaId)
+          return { ok: false, reason: 'store_failed' }
+        }
         return { ok: true, mediaId: stored.mediaId }
       } catch (error) {
         logger.error('engine: storing guest media failed', { caseId: input.caseId, error: describeError(error) })
