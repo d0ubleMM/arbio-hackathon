@@ -39,8 +39,7 @@ them in constant time before the upgrade, only one socket per bridge is accepted
 and at most 4 frames long, text messages at most 4 KB, `maxPayload` 64 KB. A socket that drops is given 3 s
 for Vonage's own retry before the session sees a close and reconnects.
 
-The browser helper (`browser/vonage-joiner.js`) loads OpenTok.js from `video.standard.vonage.com` (the URL the
-Vonage web overview documents, 2.36.0 on npm), publishes the page's own microphone track as an audio-only
+The browser helper (`browser/vonage-joiner.js`) loads OpenTok.js 2.36.0 from its versioned `video.standard.vonage.com` URL with browser-enforced SHA-384 subresource integrity, publishes the page's own microphone track as an audio-only
 stream named `audio` and the camera track as a separate stream named `camera` (no second getUserMedia),
 subscribes to the assistant (audio) and to colleagues (audio and video) by the role in their connection data.
 

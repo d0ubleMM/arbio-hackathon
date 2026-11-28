@@ -34,6 +34,11 @@ jobs:
         run: npm run audit
       - run: npm run typecheck
       - run: npm test
+      - name: Check live inspection and recording safeguards
+        working-directory: live
+        run: |
+          npm run typecheck
+          npm test
       - name: Check web types
         if: ${{ hashFiles('web/tsconfig.json') != '' }}
         run: npm run typecheck:web

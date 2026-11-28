@@ -194,3 +194,5 @@ of the correct stills (`dev/verify-check.ts`), to be checked on real photos.
 - Clips from `MediaRecorder` (MP4 fragmented without duration, or WebM) should be remuxed/transcoded with
   ffmpeg by the case engine before they are forwarded to a craftsman (WhatsApp: H.264/AAC MP4 ≤ 16 MB).
 - Run the real adapters once keys exist, measure latency, tune the STT turn threshold for German.
+
+The hand model is verified with SHA-256 on download and on reading the cache. For a different offline model in the development harness, set both `LIVE_HAND_MODEL_PATH` and `LIVE_HAND_MODEL_SHA256` to the file and the digest obtained from its trusted source.
