@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
@@ -7,7 +7,8 @@ import { asId, type RedactedText, type ReservationId } from '@core/contracts'
 import { createHarness, json } from '../http/test-support'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { createCasePhoneHandoff } from './index'
-import { type PhoneConfig } from './provider'
+import { CallbackRejected, phoneProvider, type PhoneConfig } from './provider'
+import { testKeys } from '@adapters/vonage/testing'
 import { filePhoneAgreements } from './filing'
 
 const origin = 'https://test.arbio.invalid'
@@ -38,7 +39,11 @@ async function fixture(pstn = true) {
     language: 'en',
   })
   const dir = mkdtempSync(join(tmpdir(), 'arbio-phone-test-'))
-  const provider = { transcript: vi.fn(async () => transcript()), hangup: vi.fn(async () => {}) }
+  const provider = {
+    transcript: vi.fn(async () => transcript()),
+    hangup: vi.fn(async () => {}),
+    dialGuest: vi.fn(async (_number: string, _id: string): Promise<string> => randomUUID()),
+  }
   const stt = vi.fn(async (bytes: Uint8Array) => Buffer.from(bytes).toString())
   let verified = phone
   const start = () =>
@@ -257,7 +262,7 @@ it('uses a case-scoped audio link with independent opt-in, two authenticated aud
     }
     const audioOnly = await turn(guest, 'This is private')
     expect(audioOnly.status).toBe(403)
-    expect(await audioOnly.json()).toEqual({error: 'transcription_disabled'})
+    expect(await audioOnly.json()).toEqual({ error: 'transcription_disabled' })
     expect(f.stt).not.toHaveBeenCalled()
     await f.parse(f.post(guest + '/consent', { transcription: true }))
     expect(await f.parse(f.get(guest))).toMatchObject({ notes: true })
@@ -558,5 +563,154 @@ it('rotates the staff PIN when a new authenticated operator takes a pending carr
     expect((await f.get(desk, f.staff)).status).toBe(401)
   } finally {
     await f.close()
+  }
+})
+
+it('dials the paired guest once on explicit staff claim, verifies guest PIN and connects with both recording choices', async () => {
+  const f = await fixture()
+  try {
+    const request = { requestId: 'wa-test-callback' },
+      desk = '/api/staff/cases/' + f.id + '/phone'
+    const msg = await f.svc().invite(f.id, phone, request)
+    const pin = msg!.match(/\b\d{7}\b/)![0]
+    expect(msg).toContain('callback')
+    expect(await f.svc().invite(f.id, phone, request)).toBe(msg)
+    const info = await f.parse<{ callbackId: string }>(f.get(desk, f.staff)),
+      id = info.callbackId
+    expect(f.provider.dialGuest).not.toHaveBeenCalled()
+    expect((await f.post(desk, { transcription: true }, f.staff)).status).toBe(409)
+    expect((await f.post(desk, { transcription: true, callbackId: randomUUID() }, f.staff)).status).toBe(409)
+    const leg = randomUUID(),
+      convo = 'CON-' + randomUUID(),
+      body = { callbackId: id, transcription: true }
+    expect((await f.post(desk, body, f.staff)).status).toBe(409)
+    const control = (code: string) =>
+      f.svc().callbackControl(f.id, phone, { pin: code, requestId: randomUUID(), at: +f.deps.clock.now() })
+    expect(control('wrong')).toBe('unavailable')
+    expect(control(pin)).toBe('confirmed')
+    f.provider.dialGuest.mockResolvedValue(leg)
+    await f.parse(f.post(desk, body, f.staff))
+    await f.restart()
+    await f.parse(f.post(desk, body, f.staff))
+    expect(f.provider.dialGuest.mock.calls).toEqual([[phone, id]])
+    const other = {
+      cookie: 'arbio_staff=' + f.deps.tokens.issueStaffSession(asId('second-staff')).sessionId,
+      'x-requested-with': 'backoffice',
+    }
+    expect((await f.post(desk, body, other)).status).toBe(409)
+    const cb = '/api/phone/' + id,
+      details = { uuid: leg, conversation_uuid: convo, from: cfg.number, to: phone }
+    expect((await f.post(cb + '/callback-answer', details)).status).toBe(401)
+    const answer = await f.parse<Action[]>(f.signed(cb + '/callback-answer', details))
+    expect(answer.at(-1)?.eventUrl).toEqual([origin + cb + '/callback-pin'])
+    const digits = (s: string) => ({ ...details, dtmf: { digits: s } })
+    expect(
+      (await f.parse<Action[]>(f.signed(cb + '/callback-pin', digits('wrong')))).some(
+        (a) => a.action === 'input',
+      ),
+    ).toBe(false)
+    expect((await f.parse<Action[]>(f.signed(cb + '/callback-pin', digits(pin)))).at(-1)?.eventUrl).toEqual([
+      origin + cb + '/consent',
+    ])
+    const ncco = await f.parse<Action[]>(f.signed(cb + '/consent', digits('2')))
+    expect(ncco.some((a) => a.action === 'record')).toBe(false)
+    expect(ncco.find((a) => a.action === 'connect')?.endpoint?.[0]?.number).toBe(cfg.desk)
+    expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'ringing', mine: true })
+  } finally {
+    await f.close()
+  }
+})
+it('holds an ambiguous outbound call across restart and reconciles a signed delivery to the original handset and case', async () => {
+  const f = await fixture()
+  try {
+    const request = { requestId: 'wa-ambiguous' },
+      desk = '/api/staff/cases/' + f.id + '/phone'
+    const msg = await f.svc().invite(f.id, phone, request)
+    const { callbackId } = await f.parse<{ callbackId: string }>(f.get(desk, f.staff)),
+      body = { callbackId, transcription: false }
+    expect(
+      f
+        .svc()
+        .callbackControl(f.id, phone, {
+          pin: msg!.match(/\b\d{7}\b/)![0],
+          requestId: randomUUID(),
+          at: +f.deps.clock.now(),
+        }),
+    ).toBe('confirmed')
+    f.provider.dialGuest.mockRejectedValueOnce(Error('connection lost after submission'))
+    await f.parse(f.post(desk, body, f.staff))
+    expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'callback_uncertain' })
+    await f.restart()
+    await f.parse(f.post(desk, body, f.staff))
+    expect(f.provider.dialGuest).toHaveBeenCalledTimes(1)
+    const data = { uuid: randomUUID(), conversation_uuid: 'CON-' + randomUUID(), from: cfg.number, to: phone }
+    const url = '/api/phone/' + callbackId + '/callback-event'
+    expect((await f.signed(url, { ...data, to: '491555552223', status: 'busy' })).status).toBe(204)
+    expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'callback_uncertain' })
+    await f.signed(url, { ...data, status: 'busy' })
+    expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'guest_unavailable' })
+    await f.svc().sync()
+    await f.svc().sync()
+    expect(
+      f.deps.engine
+        .eventsOfCase(f.id)
+        .filter(
+          (e) =>
+            e.payload.type === 'agent.message_sent' && e.payload.text.includes('no confirmed connection'),
+        ),
+    ).toHaveLength(1)
+    expect(await f.svc().invite(f.id, phone, request)).not.toBe(msg)
+    expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'guest_unavailable' })
+    await f.svc().invite(f.id, phone, { requestId: 'wa-retry' })
+    expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'requested' })
+    f.setSender('491555552224')
+    expect((await f.post(desk, body, f.staff)).status).toBe(404)
+    expect(f.provider.dialGuest).toHaveBeenCalledTimes(1)
+  } finally {
+    await f.close()
+  }
+})
+it('offers browser audio when a WhatsApp guest requests a callback without Voice API configuration', async () => {
+  const f = await fixture(false)
+  try {
+    const reply = await f.svc().invite(f.id, phone, { requestId: 'wa-sandbox-only' })
+    expect(reply).toContain('Telephone callbacks are unavailable')
+    expect(reply).toContain(origin)
+    expect(f.provider.dialGuest).not.toHaveBeenCalled()
+  } finally {
+    await f.close()
+  }
+})
+
+it('uses application JWT authentication and fixed case hooks for Voice API submissions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'arbio-voice-callback-key-'))
+  try {
+    const path = join(dir, 'fixture.key')
+    writeFileSync(path, testKeys().privatePem, { mode: 0o600 })
+    const f = createHarness(),
+      leg = randomUUID(),
+      id = randomUUID()
+    const send = vi.fn<typeof fetch>(async () => Response.json({ uuid: leg }))
+    const provider = phoneProvider({ ...cfg, privateKeyPath: path }, f.deps, send)
+    expect(await provider.dialGuest(phone, id)).toBe(leg)
+    expect(send).toHaveBeenCalledTimes(1)
+    const [endpoint, init] = send.mock.calls[0]!
+    expect(endpoint).toBe('https://api.nexmo.com/v1/calls')
+    expect(init?.method).toBe('POST')
+    expect(new Headers(init?.headers).get('authorization')).toMatch(/^Bearer [^.]+\.[^.]+\.[^.]+$/)
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      to: [{ type: 'phone', number: phone }],
+      from: { type: 'phone', number: cfg.number },
+      answer_url: [origin + '/api/phone/' + id + '/callback-answer'],
+      answer_method: 'POST',
+      event_url: [origin + '/api/phone/' + id + '/callback-event'],
+      event_method: 'POST',
+    })
+    await expect(provider.dialGuest(cfg.number, id)).rejects.toThrow(CallbackRejected)
+    send.mockResolvedValueOnce(new Response('', { status: 403 }))
+    await expect(provider.dialGuest(phone, id)).rejects.toThrow(CallbackRejected)
+    expect(send).toHaveBeenCalledTimes(2)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

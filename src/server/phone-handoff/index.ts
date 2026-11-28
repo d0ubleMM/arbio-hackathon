@@ -12,7 +12,15 @@ import { staffGrant, own } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { createBrowserCalls } from './browser'
 import { filePhoneAgreements } from './filing'
-import { fileUrl, legId, phoneProvider, validWebhook, type PhoneConfig, type PhoneProvider } from './provider'
+import {
+  CallbackRejected,
+  fileUrl,
+  legId,
+  phoneProvider,
+  validWebhook,
+  type PhoneConfig,
+  type PhoneProvider,
+} from './provider'
 export { phoneConfigFromEnv } from './provider'
 
 type Call = {
@@ -23,6 +31,9 @@ type Call = {
   state: string
   staff_id: StaffId | null
   staff_pin_salt: string
+  callback_confirmed: number
+  callback: number
+  callback_requested_at: number | null
   guest_leg: string | null
   desk_leg: string | null
   convo: string | null
@@ -45,7 +56,16 @@ const input = (url: string, count: number, pause = 12) => ({
   eventMethod: 'POST',
 })
 const failed = new Set(['busy', 'unanswered', 'timeout', 'failed', 'rejected', 'cancelled', 'machine'])
-const terminal = new Set(['filed', 'review', 'unrecorded', 'failed', 'no_answer', 'expired'])
+const terminal = new Set([
+  'filed',
+  'review',
+  'unrecorded',
+  'failed',
+  'no_answer',
+  'expired',
+  'guest_unavailable',
+  'guest_cancelled',
+])
 const phoneLeg = z.object({
   uuid: legId,
   conversation_uuid: z.string().min(12).max(80),
@@ -57,6 +77,7 @@ const safeEqual = (a: string, b: string) =>
   Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 const stop = [talk('This phone session is unavailable. Please return to your WhatsApp conversation.')]
 const cast = (value: unknown) => value as Call | undefined
+export type CallbackNotice = { requestId: string; kind: 'invitation' | 'confirmation' }
 export function createCasePhoneHandoff({
   deps,
   directory,
@@ -76,9 +97,10 @@ export function createCasePhoneHandoff({
   let db: DatabaseSync | undefined
   {
     const path = directory === ':memory:' ? directory : join(directory, 'phone-handoffs.sqlite')
-    db = path === ':memory:'
-      ? new DatabaseSync(path, { timeout: 3000 })
-      : new PrivateSqliteDatabase(path, { timeout: 3000 })
+    db =
+      path === ':memory:'
+        ? new DatabaseSync(path, { timeout: 3000 })
+        : new PrivateSqliteDatabase(path, { timeout: 3000 })
     db.exec(`PRAGMA journal_mode=WAL;CREATE TABLE IF NOT EXISTS phone_calls(
       id TEXT PRIMARY KEY,case_id TEXT NOT NULL,sender TEXT NOT NULL,expires INTEGER NOT NULL,state TEXT NOT NULL,staff_id TEXT,
       guest_leg TEXT,desk_leg TEXT,convo TEXT,guest_consent INTEGER,staff_consent INTEGER,desk_verified INTEGER NOT NULL DEFAULT 0,
@@ -92,6 +114,24 @@ export function createCasePhoneHandoff({
         .some((column) => column.name === 'staff_pin_salt')
     )
       db.exec("ALTER TABLE phone_calls ADD COLUMN staff_pin_salt TEXT NOT NULL DEFAULT ''")
+    const columns = db
+      .prepare('PRAGMA table_info(phone_calls)')
+      .all()
+      .map((c) => c.name)
+    if (!columns.includes('callback'))
+      db.exec('ALTER TABLE phone_calls ADD COLUMN callback INTEGER NOT NULL DEFAULT 0')
+    if (!columns.includes('callback_confirmed'))
+      db.exec('ALTER TABLE phone_calls ADD COLUMN callback_confirmed INTEGER NOT NULL DEFAULT 0')
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS phone_callback_controls(receipt TEXT PRIMARY KEY,call_id TEXT NOT NULL,result TEXT NOT NULL)',
+    )
+    if (!columns.includes('callback_notice_sent'))
+      db.exec('ALTER TABLE phone_calls ADD COLUMN callback_notice_sent INTEGER NOT NULL DEFAULT 0')
+    if (!columns.includes('callback_requested_at'))
+      db.exec('ALTER TABLE phone_calls ADD COLUMN callback_requested_at INTEGER')
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS phone_callback_receipts(receipt TEXT PRIMARY KEY,call_id TEXT NOT NULL)',
+    )
   }
   function boundSender(caseId: CaseId) {
     const c = own(deps.engine.world().cases, caseId),
@@ -147,8 +187,16 @@ export function createCasePhoneHandoff({
       ? c
       : undefined
   }
-  async function invite(caseId: CaseId, whatsappSender: string) {
-    if (!config) return browser.invite(caseId, whatsappSender)
+  async function invite(caseId: CaseId, whatsappSender: string, callback?: { requestId: string }) {
+    if (!config) {
+      const link = await browser.invite(caseId, whatsappSender)
+      if (!callback || !link) return link
+      return (
+        (deps.engine.world().cases[caseId]?.language.startsWith('de')
+          ? 'Ein Rückruf ins Telefonnetz ist hier nicht eingerichtet. Du kannst direkt im Browser mit uns sprechen. '
+          : 'Telephone callbacks are unavailable here. You can speak with us in your browser. ') + link
+      )
+    }
     if (!db || !deps.redactor) return
     const c = own(deps.engine.world().cases, caseId),
       r = c && deps.directory.getReservation(c.reservationId)
@@ -161,27 +209,37 @@ export function createCasePhoneHandoff({
       ['cancelled', 'checked_out'].includes(r.status) ||
       !sender ||
       sender === config.desk ||
+      sender === config.number ||
       sender !== boundSender(caseId)
     )
       return
     db.exec('BEGIN IMMEDIATE')
     let active: Call
     try {
-      const prev = latest(caseId)
-      if (
+      const receipt =
+        callback && mac('callback-request', caseId + '/' + sender + '/' + callback.requestId).toString('hex')
+      const recorded =
+        receipt && db.prepare('SELECT call_id FROM phone_callback_receipts WHERE receipt=?').get(receipt)
+      const prev = recorded ? row(String(recorded.call_id)) : latest(caseId)
+      const pending =
         prev &&
         !terminal.has(prev.state) &&
         (prev.expires > now() ||
           (prev.guest_leg && ['ringing', 'connected', 'processing'].includes(prev.state)))
-      )
-        active = prev
+      // An unclaimed dial-in invitation can be replaced by the guest's explicit callback request.
+      const compatible = prev && (!callback || prev.callback || prev.guest_leg || prev.staff_id)
+      if (prev && (recorded || (pending && compatible && prev.sender === guestId(sender)))) active = prev
       else {
+        if (prev && !prev.guest_leg && !prev.staff_id && prev.state === 'requested')
+          db.prepare("UPDATE phone_calls SET state='expired' WHERE id=?").run(prev.id)
         const id = randomUUID()
         db.prepare(
-          'INSERT INTO phone_calls(id,case_id,sender,expires,state,started) VALUES(?,?,?,?,?,?)',
-        ).run(id, caseId, guestId(sender), now() + 30 * 60000, 'requested', now())
+          'INSERT INTO phone_calls(id,case_id,sender,expires,state,started,callback) VALUES(?,?,?,?,?,?,?)',
+        ).run(id, caseId, guestId(sender), now() + 30 * 60000, 'requested', now(), Number(!!callback))
         active = row(id)!
       }
+      if (receipt)
+        db.prepare('INSERT OR IGNORE INTO phone_callback_receipts VALUES(?,?)').run(receipt, active.id)
       db.exec('COMMIT')
     } catch (e) {
       db.exec('ROLLBACK')
@@ -189,6 +247,27 @@ export function createCasePhoneHandoff({
     }
     const code = pin(active, 'guest'),
       number = '+' + config.number
+    if (active.callback) {
+      if (terminal.has(active.state) || active.expires <= now())
+        return c.language.startsWith('de')
+          ? 'Dieser Rückruf ist beendet. Für einen neuen Rückruf sende bitte RÜCKRUF.'
+          : 'This callback has ended. Send CALL ME for another callback.'
+      if (!callback)
+        return c.language.startsWith('de')
+          ? 'Ein Rückruf ist bereits angefragt. Für die Anleitung sende RÜCKRUF.'
+          : 'A callback has already been requested. Send CALL ME for the instructions.'
+      if (active.callback_confirmed)
+        return c.language.startsWith('de')
+          ? 'Dein Rückruf ist bestätigt. Beim Abheben brauchst du den Fallcode aus der ersten Nachricht.'
+          : 'Your callback is confirmed. When answering, use the case code from the first message.'
+      return c.language.startsWith('de')
+        ? 'Für deinen Rückruf antworte mit RÜCKRUF ' +
+            code +
+            '. Gib denselben Code beim Abheben ein. Er gilt 30 Minuten ab der ersten Anfrage. Mit RÜCKRUF STOPP kannst du vor dem Wählen absagen.'
+        : 'To confirm your callback, reply CALLBACK ' +
+            code +
+            '. Enter the same code when you answer. It is valid for 30 minutes from your first request. Send CANCEL CALLBACK to cancel before dialling.'
+    }
     return c.language.startsWith('de')
       ? 'Für ein Telefonat mit unserem Team rufen Sie ' +
           number +
@@ -201,11 +280,86 @@ export function createCasePhoneHandoff({
           code +
           '. It is valid for 30 minutes. You can choose whether the assistant takes notes.'
   }
+  function noticeCall(caseId: CaseId, number: string, notice: CallbackNotice) {
+    const id = caseId + '/' + number + '/' + notice.requestId
+    const record =
+      notice.kind === 'invitation'
+        ? db!
+            .prepare('SELECT call_id FROM phone_callback_receipts WHERE receipt=?')
+            .get(mac('callback-request', id).toString('hex'))
+        : db!
+            .prepare("SELECT call_id FROM phone_callback_controls WHERE receipt=? AND result='confirmed'")
+            .get(mac('callback-control', id).toString('hex'))
+    return record && row(String(record.call_id))
+  }
+  function currentCallbackNotice(caseId: CaseId, sender: string, notice: CallbackNotice) {
+    const number = phoneDigits(sender)
+    if (!config || !number || !db) return false
+    const call = noticeCall(caseId, number, notice)
+    return (
+      !!call &&
+      !!call.callback &&
+      !!call.callback_confirmed === (notice.kind === 'confirmation') &&
+      call.state === 'requested' &&
+      call.expires > now() &&
+      !!validCase(call) &&
+      latest(caseId)?.id === call.id &&
+      guestId(number) === call.sender
+    )
+  }
+  function callbackControl(
+    caseId: CaseId,
+    sender: string,
+    command: { pin?: string; requestId: string; at: number; target?: CallbackNotice },
+  ) {
+    const number = phoneDigits(sender)
+    if (!config || !number || !db || number !== boundSender(caseId)) return 'unavailable' as const
+    const receipt = mac('callback-control', caseId + '/' + number + '/' + command.requestId).toString('hex')
+    const applyChoice = () => {
+      const recorded = db!.prepare('SELECT result FROM phone_callback_controls WHERE receipt=?').get(receipt)
+      if (recorded) return recorded.result as 'confirmed' | 'cancelled' | 'started' | 'unavailable'
+      const call = latest(caseId)
+      if (
+        !call?.callback ||
+        !validCase(call) ||
+        call.sender !== guestId(number) ||
+        call.expires <= now() ||
+        call.started > command.at + 999 ||
+        terminal.has(call.state)
+      )
+        return 'unavailable' as const
+      if (command.target && noticeCall(caseId, number, command.target)?.id !== call.id)
+        return 'unavailable' as const
+      if (command.pin !== undefined && !deps.rateLimiter.take('phone-callback-choice/' + call.sender).ok)
+        return 'unavailable' as const
+      let answer: 'confirmed' | 'cancelled' | 'started' | 'unavailable' = 'unavailable'
+      if (call.callback_requested_at !== null) answer = 'started'
+      else if (call.state === 'requested' && command.pin === undefined) {
+        db!.prepare("UPDATE phone_calls SET state='guest_cancelled' WHERE id=?").run(call.id)
+        answer = 'cancelled'
+      } else if (call.state === 'requested' && command.pin && safeEqual(pin(call, 'guest'), command.pin)) {
+        db!.prepare('UPDATE phone_calls SET callback_confirmed=1 WHERE id=?').run(call.id)
+        answer = 'confirmed'
+      }
+      db!.prepare('INSERT INTO phone_callback_controls VALUES(?,?,?)').run(receipt, call.id, answer)
+      return answer
+    }
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const answer = applyChoice()
+      db.exec('COMMIT')
+      return answer
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+  }
   async function process(call: Call) {
     if (!call.file || !transport || !db || call.state !== 'processing') return
     if (
       !validCase(call) ||
       !call.staff_id ||
+      (call.callback && !callbackOwned(call.case_id, call.staff_id)) ||
       !call.desk_verified ||
       call.guest_consent !== 1 ||
       call.staff_consent !== 1
@@ -219,6 +373,12 @@ export function createCasePhoneHandoff({
       const raw = await transport.transcript(call.file)
       const fresh = row(call.id)
       if (!fresh || fresh.state !== 'processing' || !validCase(fresh)) return
+      if (fresh.callback && (!fresh.staff_id || !callbackOwned(fresh.case_id, fresh.staff_id))) {
+        db.prepare("UPDATE phone_calls SET state='review',file=NULL WHERE id=? AND state='processing'").run(
+          fresh.id,
+        )
+        return
+      }
       const result = await filePhoneAgreements(deps, call.case_id, call.staff_id, call.id, raw)
       db.prepare("UPDATE phone_calls SET state=?,tickets=?,file=NULL WHERE id=? AND state='processing'").run(
         result.state,
@@ -229,6 +389,35 @@ export function createCasePhoneHandoff({
       db.prepare("UPDATE phone_calls SET retry=retry+1 WHERE id=? AND state='processing'").run(call.id)
       throw Error('Phone transcript temporarily unavailable')
     }
+  }
+  async function notifyMissedCallback(call: Call) {
+    if (!validCase(call) || latest(call.case_id)?.id !== call.id) return
+    const c = deps.engine.world().cases[call.case_id]!
+    const messageId = asId<import('@core/contracts').MessageId>('callback-result-' + call.id)
+    const current = () =>
+      !deps.engine
+        .eventsOfCase(call.case_id)
+        .some((e) => e.payload.type === 'agent.message_sent' && e.payload.messageId === messageId)
+    if (current())
+      await deps.engine.submit(
+        [
+          {
+            actor: { kind: 'system', component: 'phone-handoff' },
+            payload: {
+              type: 'agent.message_sent',
+              kind: 'status',
+              caseId: c.id,
+              messageId,
+              text: c.language.startsWith('de')
+                ? 'Für deinen Rückruf liegt uns keine bestätigte Verbindung vor. Du kannst uns hier weiterschreiben oder mit RÜCKRUF einen neuen Anruf anfragen.'
+                : 'We have no confirmed connection for your callback. You can keep messaging us here, or send CALL ME to request another call.',
+            },
+          },
+        ],
+        () => !!validCase(call) && latest(call.case_id)?.id === call.id && current(),
+        { atomic: true },
+      )
+    if (!current()) db!.prepare('UPDATE phone_calls SET callback_notice_sent=1 WHERE id=?').run(call.id)
   }
   let processing: Promise<void> | undefined
   function sync() {
@@ -245,7 +434,7 @@ export function createCasePhoneHandoff({
       }
       database
         .prepare(
-          "UPDATE phone_calls SET state='expired' WHERE state IN ('requested','waiting') AND expires<?",
+          "UPDATE phone_calls SET state='expired' WHERE state IN ('requested','waiting','dialing_guest','callback_uncertain','guest_pin') AND expires<?",
         )
         .run(now())
       database
@@ -258,9 +447,26 @@ export function createCasePhoneHandoff({
         .run(now() - 3 * 3600000)
       database
         .prepare(
-          "DELETE FROM phone_calls WHERE started<? AND state IN ('filed','review','unrecorded','failed','no_answer','expired')",
+          "DELETE FROM phone_calls WHERE started<? AND state IN ('filed','review','unrecorded','failed','no_answer','guest_unavailable','guest_cancelled','expired')",
         )
         .run(now() - 30 * 86400000)
+      database.exec(
+        'DELETE FROM phone_callback_controls WHERE NOT EXISTS (SELECT 1 FROM phone_calls WHERE phone_calls.id=phone_callback_controls.call_id)',
+      )
+      const missed = database
+        .prepare(
+          "SELECT * FROM phone_calls WHERE callback=1 AND callback_notice_sent=0 AND state IN ('failed','guest_unavailable','no_answer','expired') ORDER BY started LIMIT 32",
+        )
+        .all()
+      for (const entry of missed) {
+        const call = cast(entry)!
+        if (!validCase(call) || latest(call.case_id)?.id !== call.id)
+          database.prepare('UPDATE phone_calls SET callback_notice_sent=1 WHERE id=?').run(call.id)
+        else await notifyMissedCallback(call)
+      }
+      database.exec(
+        'DELETE FROM phone_callback_receipts WHERE NOT EXISTS (SELECT 1 FROM phone_calls WHERE phone_calls.id=phone_callback_receipts.call_id)',
+      )
     })().finally(() => {
       processing = undefined
     })
@@ -286,9 +492,14 @@ export function createCasePhoneHandoff({
       return c.json(browser.staffView(cs.id, asId<StaffId>(auth.sessionRef ?? auth.staffId)))
     const call = latest(cs.id)
     if (!call) return c.json({ configured: true })
-    const mine = call.staff_id === (auth.sessionRef ?? auth.staffId)
+    const actor = asId<StaffId>(auth.sessionRef ?? auth.staffId)
+    const mine =
+      call.staff_id === actor && (!call.callback || (!!validCase(call) && callbackOwned(cs.id, actor)))
     return c.json({
       configured: true,
+      ...(call.callback
+        ? { mode: 'callback', callbackId: call.id, confirmed: !!call.callback_confirmed }
+        : {}),
       state: call.state,
       requestedAt: new Date(call.started).toISOString(),
       number: '+' + config.number,
@@ -299,7 +510,14 @@ export function createCasePhoneHandoff({
       canClaim:
         !!validCase(call) &&
         call.expires > now() &&
-        ['requested', 'waiting'].includes(call.state) &&
+        (call.callback
+          ? !!call.callback_confirmed &&
+            call.state === 'requested' &&
+            call.callback_requested_at === null &&
+            (cs.owner.kind === 'agent' ||
+              cs.owner.staffId === actor ||
+              deps.tokens.hasActiveStaffSession?.(cs.owner.staffId) === false)
+          : ['requested', 'waiting'].includes(call.state)) &&
         (!call.staff_id || mine || deps.tokens.hasActiveStaffSession?.(call.staff_id) === false),
       staffCode: mine && !terminal.has(call.state) ? pin(call, 'staff') : undefined,
       transcription: call.guest_consent === 1 && call.staff_consent === 1,
@@ -310,7 +528,7 @@ export function createCasePhoneHandoff({
     const auth = staffGrant(c, deps, { mutating: true })
     if (!auth.ok) return auth.response
     const body = z
-      .strictObject({ transcription: z.boolean() })
+      .strictObject({ transcription: z.boolean(), callbackId: z.uuid().optional() })
       .safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.body(null, 400)
     if (auth.sessionRef && deps.tokens.hasActiveStaffSession?.(auth.sessionRef) === false)
@@ -318,6 +536,47 @@ export function createCasePhoneHandoff({
     const actor = asId<StaffId>(auth.sessionRef ?? auth.staffId),
       call = latest(c.req.param('id')!)
     if (!db || !call || !validCase(call) || call.expires <= now()) return c.body(null, 404)
+    if ((call.callback && body.data.callbackId !== call.id) || (!call.callback && body.data.callbackId))
+      return c.body(null, 409)
+    if (call.callback) {
+      // Acquiring the native case owner and reserving the one provider submission are separate persisted steps.
+      // A crash before the reservation can resume. A reservation with an unknown provider outcome never dials again.
+      if (call.callback_requested_at !== null) {
+        if (
+          call.staff_id !== actor ||
+          call.staff_consent !== Number(body.data.transcription) ||
+          !callbackOwned(call.case_id, actor)
+        )
+          return c.body(null, 409)
+        return c.json({ ok: true })
+      }
+      if (
+        !call.callback_confirmed ||
+        call.state !== 'requested' ||
+        !(await ownCallback(call, actor, auth.staffId))
+      )
+        return c.body(null, 409)
+      const number = boundSender(call.case_id)
+      if (!number || !validCase(call) || call.expires <= now() || !callbackOwned(call.case_id, actor))
+        return c.body(null, 409)
+      const reserved = db
+        .prepare(
+          "UPDATE phone_calls SET state='dialing_guest',callback_requested_at=?,staff_id=?,staff_consent=? WHERE id=? AND state='requested' AND callback_confirmed=1 AND callback_requested_at IS NULL",
+        )
+        .run(now(), actor, Number(body.data.transcription), call.id)
+      if (!reserved.changes) return c.body(null, 409)
+      try {
+        const leg = await transport!.dialGuest(number, call.id)
+        db.prepare(
+          'UPDATE phone_calls SET guest_leg=? WHERE id=? AND (guest_leg IS NULL OR guest_leg=?)',
+        ).run(leg, call.id, leg)
+      } catch (error) {
+        db.prepare(
+          "UPDATE phone_calls SET state=? WHERE id=? AND state='dialing_guest' AND guest_leg IS NULL",
+        ).run(error instanceof CallbackRejected ? 'failed' : 'callback_uncertain', call.id)
+      }
+      return c.json({ staffCode: pin(call, 'staff') })
+    }
     const replacing = !!call.staff_id && call.staff_id !== actor
     if (replacing && deps.tokens.hasActiveStaffSession?.(call.staff_id!) !== false) return c.body(null, 409)
     const next = { ...call, staff_id: actor }
@@ -333,6 +592,42 @@ export function createCasePhoneHandoff({
       .run(actor, Number(body.data.transcription), next.staff_pin_salt, call.id, call.staff_id)
     return changed.changes ? c.json({ staffCode: pin(next, 'staff') }) : c.body(null, 409)
   })
+  function callbackOwned(caseId: CaseId, actor: StaffId) {
+    const owner = own(deps.engine.world().cases, caseId)?.owner
+    return (
+      owner?.kind === 'staff' &&
+      owner.staffId === actor &&
+      deps.tokens.hasActiveStaffSession?.(actor) !== false
+    )
+  }
+  async function ownCallback(call: Call, actor: StaffId, staffId: StaffId) {
+    if (call.staff_id && call.staff_id !== actor) return false
+    if (callbackOwned(call.case_id, actor)) return true
+    const written = await deps.engine.submit(
+      [
+        {
+          actor: { kind: 'staff', staffId },
+          payload: { type: 'case.taken_over', caseId: call.case_id, staffId: actor },
+        },
+      ],
+      (world) => {
+        const c = own(world.cases, call.case_id)
+        const pending = latest(call.case_id)
+        return (
+          !!c &&
+          !!validCase(call) &&
+          call.expires > now() &&
+          pending?.id === call.id &&
+          pending.state === 'requested' &&
+          !!pending.callback_confirmed &&
+          deps.tokens.hasActiveStaffSession?.(actor) !== false &&
+          (c.owner.kind === 'agent' || deps.tokens.hasActiveStaffSession?.(c.owner.staffId) === false)
+        )
+      },
+      { atomic: true },
+    )
+    return written.length > 0 && callbackOwned(call.case_id, actor)
+  }
   const providerBase = '/api/phone'
   app.use(providerBase + '/*', bodyLimit({ maxSize: 16384 }), async (c, next) => {
     c.header('cache-control', 'no-store')
@@ -371,7 +666,7 @@ export function createCasePhoneHandoff({
     if (!sender || !deps.rateLimiter.take('phone-identify/' + guestId(sender)).ok) return c.json(stop)
     const matches = db!
       .prepare(
-        "SELECT * FROM phone_calls WHERE sender=? AND expires>? AND (guest_leg IS NULL OR guest_leg=?) AND state IN ('requested','waiting')",
+        "SELECT * FROM phone_calls WHERE callback=0 AND sender=? AND expires>? AND (guest_leg IS NULL OR guest_leg=?) AND state IN ('requested','waiting')",
       )
       .all(guestId(sender), now(), p.data.uuid)
       .map((r) => cast(r)!)
@@ -384,7 +679,10 @@ export function createCasePhoneHandoff({
         "UPDATE phone_calls SET guest_leg=?,convo=?,state='waiting' WHERE id=? AND (guest_leg IS NULL OR guest_leg=?)",
       )
       .run(p.data.uuid, p.data.conversation_uuid, call.id, p.data.uuid)
-    return c.json([
+    return c.json(consentPrompt(call, de))
+  })
+  function consentPrompt(call: Call, de: boolean) {
+    return [
       talk(
         de
           ? 'Für die Aufzeichnung und Transkription zum Erstellen vereinbarter Aufträge drücken Sie eins. Für ein Gespräch ohne Aufzeichnung drücken Sie zwei.'
@@ -392,8 +690,8 @@ export function createCasePhoneHandoff({
         de,
       ),
       input(url(call, 'consent'), 1),
-    ])
-  })
+    ]
+  }
   function guestNcco(call: Call) {
     const cs = validCase(call)
     if (!cs || call.expires <= now() || call.guest_consent === null) return stop
@@ -473,8 +771,8 @@ export function createCasePhoneHandoff({
         !validCase(s) ||
         s.guest_leg !== p.data.uuid ||
         s.convo !== p.data.conversation_uuid ||
-        phoneDigits(p.data.to) !== config!.number ||
-        guestId(phoneDigits(p.data.from) ?? '') !== s.sender ||
+        !matchesGuestLeg(s, p.data) ||
+        (s.callback && (!s.staff_id || !callbackOwned(s.case_id, s.staff_id))) ||
         !['waiting', 'ringing'].includes(s.state)
       )
         return c.json(stop)
@@ -491,7 +789,13 @@ export function createCasePhoneHandoff({
   app.get(providerBase + '/:call/whisper', (c) => {
     const call = row(c.req.param('call')!),
       grant = c.req.query('grant') ?? ''
-    if (!call || call.state !== 'ringing' || !safeEqual(mac('whisper', call.id).toString('base64url'), grant))
+    if (
+      !call ||
+      call.state !== 'ringing' ||
+      (call.callback &&
+        (!validCase(call) || !call.staff_id || !callbackOwned(call.case_id, call.staff_id))) ||
+      !safeEqual(mac('whisper', call.id).toString('base64url'), grant)
+    )
       return c.body(null, 403)
     const de = !!validCase(call)?.language.startsWith('de')
     const message = de
@@ -507,6 +811,7 @@ export function createCasePhoneHandoff({
       !p.success ||
       !validCase(s) ||
       !s.staff_id ||
+      (s.callback && !callbackOwned(s.case_id, s.staff_id)) ||
       !['ringing', 'connected'].includes(s.state) ||
       p.data.uuid === s.guest_leg ||
       phoneDigits(p.data.to) !== config!.desk ||
@@ -540,6 +845,100 @@ export function createCasePhoneHandoff({
         de,
       ),
     ])
+  })
+  function matchesGuestLeg(call: Call, p: { from: string; to: string }) {
+    const sender = phoneDigits(call.callback ? p.to : p.from)
+    return (
+      !!sender &&
+      phoneDigits(call.callback ? p.from : p.to) === config!.number &&
+      guestId(sender) === call.sender
+    )
+  }
+  function callbackLeg(call: Call | undefined, p: z.infer<typeof phoneLeg>) {
+    return (
+      call &&
+      call.callback &&
+      call.callback_requested_at !== null &&
+      call.staff_id &&
+      callbackOwned(call.case_id, call.staff_id) &&
+      !!validCase(call) &&
+      call.expires > now() &&
+      (!call.guest_leg || call.guest_leg === p.uuid) &&
+      (!call.convo || call.convo === p.conversation_uuid) &&
+      matchesGuestLeg(call, p)
+    )
+  }
+  app.post(providerBase + '/:call/callback-answer', async (c) => {
+    const s = row(c.req.param('call')!),
+      p = phoneLeg.safeParse(await read(c))
+    if (
+      !s ||
+      !p.success ||
+      !callbackLeg(s, p.data) ||
+      !['dialing_guest', 'callback_uncertain', 'guest_pin'].includes(s.state)
+    )
+      return c.json(stop)
+    db!
+      .prepare("UPDATE phone_calls SET guest_leg=?,convo=?,state='guest_pin' WHERE id=?")
+      .run(p.data.uuid, p.data.conversation_uuid, s.id)
+    const de = !!validCase(s)?.language.startsWith('de')
+    return c.json([
+      talk(
+        de
+          ? 'Hier ist dein angefragter Rückruf von Arbio. Bitte gib den siebenstelligen Fallcode aus WhatsApp ein.'
+          : 'This is your requested callback from Arbio. Please enter the seven-digit case code from WhatsApp.',
+        de,
+      ),
+      input(url(s, 'callback-pin'), 7),
+    ])
+  })
+  app.post(providerBase + '/:call/callback-pin', async (c) => {
+    const s = row(c.req.param('call')!),
+      p = keys.safeParse(await read(c))
+    if (
+      !s ||
+      !p.success ||
+      !callbackLeg(s, p.data) ||
+      s.guest_leg !== p.data.uuid ||
+      s.convo !== p.data.conversation_uuid ||
+      !['guest_pin', 'waiting'].includes(s.state) ||
+      !safeEqual(pin(s, 'guest'), p.data.dtmf.digits)
+    )
+      return c.json(stop)
+    db!.prepare("UPDATE phone_calls SET state='waiting' WHERE id=? AND state='guest_pin'").run(s.id)
+    return c.json(consentPrompt(s, !!validCase(s)?.language.startsWith('de')))
+  })
+  app.post(providerBase + '/:call/callback-event', async (c) => {
+    const s = row(c.req.param('call')!),
+      p = phoneLeg.extend({ status: z.string() }).safeParse(await read(c))
+    if (
+      !s ||
+      !p.success ||
+      !s.callback ||
+      !matchesGuestLeg(s, p.data) ||
+      s.callback_requested_at === null ||
+      (s.guest_leg && s.guest_leg !== p.data.uuid) ||
+      (s.convo && s.convo !== p.data.conversation_uuid) ||
+      !['dialing_guest', 'callback_uncertain', 'guest_pin', 'waiting', 'ringing', 'connected'].includes(
+        s.state,
+      )
+    )
+      return c.body(null, 204)
+    let state = s.state
+    if (p.data.status === 'completed' || failed.has(p.data.status))
+      state = !s.desk_verified
+        ? 'guest_unavailable'
+        : s.guest_consent === 1 && s.staff_consent === 1
+          ? 'awaiting_transcript'
+          : 'unrecorded'
+    else if (!['started', 'ringing', 'answered'].includes(p.data.status)) return c.body(null, 204)
+    else if (state === 'callback_uncertain') state = 'dialing_guest'
+    db!
+      .prepare(
+        'UPDATE phone_calls SET state=?,guest_leg=?,convo=?,recording_time=CASE WHEN ? THEN ? ELSE recording_time END WHERE id=?',
+      )
+      .run(state, p.data.uuid, p.data.conversation_uuid, Number(state === 'awaiting_transcript'), now(), s.id)
+    return c.body(null, 204)
   })
   app.post(providerBase + '/:call/connection', async (c) => {
     const s = row(c.req.param('call')!),
@@ -620,6 +1019,8 @@ export function createCasePhoneHandoff({
   return {
     app,
     invite,
+    callbackControl,
+    currentCallbackNotice,
     sync,
     async close() {
       if (timer) clearInterval(timer)

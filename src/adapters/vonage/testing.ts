@@ -168,6 +168,12 @@ export function webhookToken(rawBody: Uint8Array, options: WebhookTokenOptions =
   return `${signingInput}.${signature}`
 }
 
+export function signedWebhookFixture(value: unknown, options: WebhookTokenOptions = {}): RequestInit {
+  const body = JSON.stringify(value)
+  const jwt = webhookToken(utf8(body), { issuedAt: new Date(), ...options })
+  return { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + jwt }, body }
+}
+
 export function utf8(text: string): Uint8Array {
   return new TextEncoder().encode(text)
 }

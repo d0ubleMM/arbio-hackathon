@@ -143,7 +143,7 @@ export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & H
     return grant.ok ? next() : grant.response
   })
   app.route('/api/staff/practice',practiceRoutes(() => true))
-  registerCrewRoutes(app, ctx, options.repairVisual)
+  registerCrewRoutes(app, ctx, options.repairVisual, options.crewJobLink)
   if (deps.config.demoMode && deps.demo !== undefined) registerDevRoutes(app, ctx, deps.demo)
   registerMounts(app, deps.mount ?? [], deps.config.publicBaseUrl)
   // A mounted phone adapter takes precedence. The standard desk call still runs without it.

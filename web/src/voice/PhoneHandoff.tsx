@@ -3,7 +3,9 @@ import { useParams } from 'react-router'
 import { VoiceHandover, type CallComposerSend } from './VoiceHandover'
 type Info = {
   configured: boolean
-  mode?: 'browser'
+  mode?: 'browser' | 'callback'
+  callbackId?: string
+  confirmed?: boolean
   state?: string
   caseId?: string
   language?: string
@@ -21,6 +23,14 @@ type Info = {
   tickets?: string[]
 }
 const labels: Record<string, [string, string]> = {
+  dialing_guest: ['Rückruf wird aufgebaut', 'Dialling the guest'],
+  callback_uncertain: [
+    'Rückruf unbestätigt – bitte den Providerstatus prüfen',
+    'Callback unconfirmed – check the provider status',
+  ],
+  guest_cancelled: ['Vom Gast abgesagt', 'Cancelled by the guest'],
+  guest_pin: ['Gast gibt den Fallcode ein', 'Guest is entering the case code'],
+  guest_unavailable: ['Gast nicht verbunden', 'Guest did not connect'],
   requested: ['Telefonat angefragt', 'Phone call requested'],
   waiting: ['Wartet auf Verbindung', 'Waiting to connect'],
   ringing: ['Teamtelefon klingelt', 'Ringing the service desk'],
@@ -96,7 +106,14 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
           ...(caseId ? { 'x-requested-with': 'backoffice' } : {}),
         },
         credentials: caseId ? 'same-origin' : 'omit',
-        body: JSON.stringify(value === null ? {} : { transcription: value }),
+        body: JSON.stringify(
+          value === null
+            ? {}
+            : {
+                transcription: value,
+                ...(info?.mode === 'callback' && info.callbackId ? { callbackId: info.callbackId } : {}),
+              },
+        ),
       })
       if (!res.ok) throw Error()
       if (value === null) setEnded(true)
@@ -127,7 +144,13 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
   const ownChoice = token ? info.guestConsent : info.staffConsent
   return (
     <section className="case-phone" aria-live="polite">
-      <h3>{browser ? t('Audiogespräch', 'Audio call') : t('Telefonat', 'Phone call')}</h3>
+      <h3>
+        {browser
+          ? t('Audiogespräch', 'Audio call')
+          : info.mode === 'callback'
+            ? t('Rückruf an den Gast', 'Guest callback')
+            : t('Telefonat', 'Phone call')}
+      </h3>
       {state && (
         <p>
           <strong>{t(...state)}</strong>
@@ -197,13 +220,25 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
               {info.extension && ' · ' + t('Durchwahl', 'Extension') + ' ' + info.extension}
             </p>
           )}
+          {info.mode === 'callback' && info.state === 'requested' && !info.confirmed && (
+            <p>
+              {t(
+                'Wartet auf die Bestätigung des Gasts in WhatsApp.',
+                'Waiting for the guest to confirm in WhatsApp.',
+              )}
+            </p>
+          )}
           {info.canClaim && (
             <div className="actions">
               <button type="button" disabled={busy} onClick={() => void submit(base, true)}>
-                {t('Am Telefon mit Mitschrift übernehmen', 'Answer by phone with transcription')}
+                {info.mode === 'callback'
+                  ? t('Gast mit Mitschrift zurückrufen', 'Call guest with transcription')
+                  : t('Am Telefon mit Mitschrift übernehmen', 'Answer by phone with transcription')}
               </button>
               <button type="button" disabled={busy} onClick={() => void submit(base, false)}>
-                {t('Ohne Mitschrift übernehmen', 'Answer without transcription')}
+                {info.mode === 'callback'
+                  ? t('Gast ohne Mitschrift zurückrufen', 'Call guest without transcription')
+                  : t('Ohne Mitschrift übernehmen', 'Answer without transcription')}
               </button>
             </div>
           )}

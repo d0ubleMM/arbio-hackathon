@@ -1,3 +1,4 @@
+import type { CallbackNotice } from '../phone-handoff'
 import {
   asId,
   type CaseId,
@@ -17,11 +18,16 @@ import { DESK_PLAYBOOK, fieldWorkComplete } from '@core/ticket-desk'
 import { compensationRequestTurn, currentCompensationEntry, requestReference } from '@core/compensation-request'
 import { arrivalReply, currentArrivalNotice, reviewVisitDelivery, looksLikeVisitReply } from '../crew/arrival'
 import { viewDeps } from '../http/guards'
-import { fingerprint, type Peer, type WhatsAppStore } from './store'
+import { callbackNotice, fingerprint, type Peer, type WhatsAppStore } from './store'
 import { SendError, type WhatsAppConfig } from './provider'
 
+import {createCrewChat,type CrewSpeech} from './crew'
+import type {CrewScope} from './crew-state'
+
 type Hooks = {
-  phone?: (id: CaseId, sender: string) => Promise<string | undefined>
+  crewSpeech?:CrewSpeech
+  phone?: (id: CaseId, sender: string, callback?: {requestId:string}) => Promise<string | undefined>
+  phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
   attach?: (
     id: CaseId,
     message: Inbound,
@@ -43,6 +49,7 @@ type Inbound = {
 const day = 86_400_000
 const yes = /^(?:ja|yes|passt|behoben|fixed|gelöst|geloest|bestätigen|confirm|works)[.! ]*$/iu
 const no = /^(?:nein|no|noch nicht|not fixed|nope)[.! ]*$/iu
+const callbackRequest = /^(?:(?:bitte (?:um (?:einen )?)?)?rückruf|(?:bitte )?ruf(?:t|en sie)? mich(?: bitte)? zurück|bitte (?:mich )?(?:zurückrufen|anrufen)|(?:please )?call me(?: back)?(?: please)?|call back|callback)[.!? ]*$/iu
 const callRequest =
   /^(?:anruf|anrufen|rückruf|call|call me|telefonieren|backoffice anrufen|bitte (?:anrufen|um rückruf))[.! ]*$/iu
 const videoRequest = /^(?:video|kamera|camera|live[- ]?video|videoanruf|live[- ]?check)[.! ]*$/iu
@@ -55,6 +62,7 @@ export function createGuestWhatsApp(
   hooks: Hooks = {},
 ) {
   const { directory, engine } = deps
+  const crew=createCrewChat(deps,db,cfg.crewPhones ?? new Map(),hooks.crewSpeech)
   const now = () => +deps.clock.now()
   function valid(id: ReservationId, guest: string, at = now()) {
     const r = directory.getReservation(id)
@@ -101,23 +109,27 @@ export function createGuestWhatsApp(
   }
   function receive(m: Inbound) {
     const at = Date.parse(m.timestamp)
-    if (cfg.sandbox && cfg.testPhone && m.from !== cfg.testPhone) return
+    if (cfg.sandbox && cfg.testPhone && m.from !== cfg.testPhone && !crew.member(m.from)) return
     if (!Number.isFinite(at) || at > now() + 300_000 || at < now() - day) return
+    const crewScope=crew.capture(m)
     const paired = db.peer(m.from)
     db.accept(
       fingerprint(m.from + '|' + m.message_uuid),
-      JSON.stringify({ ...m, ...(paired ? { acceptedStay: paired.stay, acceptedGuest: paired.guest } : {}) }),
+      JSON.stringify({ ...m, ...(crewScope ? {crewScope} : {}), ...(paired ? { acceptedStay: paired.stay, acceptedGuest: paired.guest } : {}) }),
       now(),
     )
   }
-  async function ingest(m: Inbound & { acceptedStay?: string; acceptedGuest?: string }, acceptedAt: number) {
+  async function ingest(m: Inbound & { crewScope?:CrewScope; acceptedStay?: string; acceptedGuest?: string }, acceptedAt: number) {
     const from = m.from,
       ts = Date.parse(m.timestamp)
+    if(m.crewScope) return crew.ingest(m,m.crewScope)
+    // An enrollment change cannot reinterpret an already accepted guest message as a crew command.
+    if(crew.member(from))return
     const acceptedFor = (stay: ReservationId, guest: string) => valid(stay, guest, acceptedAt)
     const reception = fingerprint(from + '|' + m.message_uuid)
     const messageId = asId<MessageId>('wa-' + reception.slice(0, 40))
-    const reply = (s: string, p?: Peer, cs?: CaseId, key?:string) =>
-      db.enqueue('reply:' + reception, from, p?.stay ?? '', s, cs ?? null,null,undefined,key)
+    const reply = (s: string, p?: Peer, cs?: CaseId, key?:string, notice?:CallbackNotice) =>
+      db.enqueue('reply:' + reception, from, p?.stay ?? '', s, cs ?? null,null,undefined,key,notice)
     const original = m.message_type === 'text' ? (m.text?.trim() ?? '') : ''
     if (cfg.sandbox && cfg.testPhone && from !== cfg.testPhone) return
     if (cfg.sandbox && cfg.joinPhrase && original.toLowerCase() === cfg.joinPhrase.toLowerCase()) return
@@ -178,14 +190,45 @@ export function createGuestWhatsApp(
     const language =
       active?.language ??
       preference ??
-      (/\b(?:ich|die|das|mein|hallo|anruf|hilfe|kaputt|wasser|heizung)\b/i.test(original || caption || '')
+      (/\b(?:ich|die|das|mein|hallo|anruf|rückruf|zurückrufen|anrufen|hilfe|kaputt|wasser|heizung)\b/i.test(original || caption || '')
         ? 'de'
         : (directory.getGuest(stay.guestId)?.language ?? 'en'))
     const de = language.startsWith('de')
+    const confirmCode = /^(?:rückruf|callback)\s+(\d{1,12})[.! ]*$/iu.exec(original)
+    if (confirmCode || /^(?:rückruf stopp|cancel callback)[.! ]*$/iu.test(original)) {
+      if (db.hasReply('reply:' + reception)) return
+      const quoted = !!m.context?.message_uuid
+      const target = quoted && active && prompted?.id === active.id ? lastPrompt?.callbackNotice : undefined
+      const result = active && (!quoted || target)
+        ? hooks.phoneControls?.callbackControl(active.id, from, {
+            pin: confirmCode?.[1],
+            requestId: messageId,
+            at: Math.min(ts, acceptedAt),
+            target,
+          }) ?? 'unavailable'
+        : 'unavailable'
+      const answers = {
+        confirmed: de
+          ? 'Bestätigung angekommen. Das Team kann dich jetzt anrufen. Bis dahin kannst du mit RÜCKRUF STOPP absagen.'
+          : 'Confirmation received. The team can now call you. Until dialling starts, you can send CANCEL CALLBACK.',
+        cancelled: de
+          ? 'Dein Rückruf ist abgesagt. Du kannst hier im Chat weiterschreiben.'
+          : 'Your callback is cancelled. You can continue here in this chat.',
+        started: de
+          ? 'Das Team hat den Rückruf bereits gestartet. Du kannst hier im Chat weiterschreiben.'
+          : 'The team has already started the call. You can continue here in the chat.',
+        unavailable: de
+          ? 'Für diese Antwort gibt es keinen passenden offenen Rückruf. Prüfe den Code oder sende erneut RÜCKRUF.'
+          : 'We could not match this reply to an open callback. Check the code or send CALL ME again.',
+      }
+      reply(answers[result], peer, active?.id, undefined, result === 'confirmed' ? {kind:'confirmation',requestId:messageId} : undefined)
+      return
+    }
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
     const attachmentLabel = mediaKind ? labels[mediaKind] : de ? 'Nachricht' : 'Message'
     const text = original || [attachmentLabel + ' · WhatsApp', caption].filter(Boolean).join(' — ')
-    const call = callRequest.test(original),
+    const callback = callbackRequest.test(original),
+      call = callback || callRequest.test(original),
       video = videoRequest.test(original)
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
@@ -364,11 +407,18 @@ export function createGuestWhatsApp(
           caseId,
         )
     } else if (call) {
-      const msg = await hooks.phone?.(caseId, '+' + from)
+      if (callback && now() - Math.min(acceptedAt,ts) >= 30*60_000) {
+        reply(de ? 'Deine Rückrufanfrage ist abgelaufen. Wenn du jetzt mit uns sprechen möchtest, sende bitte erneut RÜCKRUF.' :
+          'Your callback request has expired. Send CALL ME again if you would still like us to call.',peer,caseId)
+        return
+      }
+      const msg = callback ? await hooks.phone?.(caseId, '+' + from, {requestId:messageId}) : await hooks.phone?.(caseId, '+' + from)
       reply(
         msg ?? (de ? 'Dein Rückrufwunsch liegt beim Serviceteam.' : 'The service team has your call request.'),
         peer,
         caseId,
+        undefined,
+        callback && msg && /(?:CALLBACK|RÜCKRUF) [0-9]{7}\b/u.test(msg) ? {kind:'invitation',requestId:messageId} : undefined,
       )
     } else if (video) {
       reply(
@@ -383,8 +433,8 @@ export function createGuestWhatsApp(
     } else if (!active || (previous && active?.transcript.find((a) => a.from === 'guest')?.id === messageId)) {
       reply(
         de
-          ? 'Dein Anliegen ist beim Arbio-Team eingegangen. Für ein Gespräch sende ANRUF, für die Live-Kamera VIDEO.'
-          : 'Arbio has received your request. Send CALL to speak with the team or VIDEO for the live camera.',
+          ? 'Dein Anliegen ist beim Arbio-Team eingegangen. Für ein Gespräch sende ANRUF, für einen Rückruf RÜCKRUF, für die Live-Kamera VIDEO.'
+          : 'Arbio has received your request. Send CALL to speak with the team, CALL ME for a callback, or VIDEO for the live camera.',
         peer,
         caseId,
       )
@@ -403,6 +453,7 @@ export function createGuestWhatsApp(
     return requestReference(turn)
   }
   function capture(e: EventEnvelope) {
+    crew.captureAnswer(e)
     const p = e.payload
     if (!('caseId' in p) || !p.caseId) return
     const peer = db.destination(p.caseId, e.seq)
@@ -483,6 +534,10 @@ export function createGuestWhatsApp(
         const rows = db.ready(now())
         if (!rows.length) break
         for (const r of rows) {
+          if (r.crewScope ? (!r.crewExpires || now()>=r.crewExpires || !crew.authorized(r.phone,JSON.parse(r.crewScope))) : crew.member(r.phone)) {
+            db.cancel(r.ref)
+            continue
+          }
           const p = db.peer(r.phone)
           if (
             r.stay &&
@@ -530,6 +585,11 @@ export function createGuestWhatsApp(
               body = body.replace(/https?:\/\/[^\s/]+\/c\/[\w-]+\/case\/([\w-]+)(\?live=1)?/gu,
                 (link, id: string, live: string | undefined) => id === cs.id ? web(cs.reservationId, cs.id, !!live) : link)
             }
+          }
+          const notice = callbackNotice(r)
+          if (notice && (!r.caseId || !hooks.phoneControls?.currentCallbackNotice(r.caseId, r.phone, notice))) {
+            db.cancel(r.ref)
+            continue
           }
           if (!db.sending(r.ref,now())) continue
           try {
