@@ -86,13 +86,14 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
   }
   useEffect(() => {
     const el = dialog.current
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
     mounted.current = true
     el?.showModal()
     function leave() {
       const s = session.current
       if (s) finish(s,'ended')
     }
-    function hidden() { if (document.hidden && session.current?.id) leave() }
+    function hidden() { if (document.hidden && session.current) leave() }
     window.addEventListener('pagehide',leave)
     document.addEventListener('visibilitychange', hidden)
     return () => {
@@ -101,12 +102,13 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
       document.removeEventListener('visibilitychange', hidden)
       if (session.current) stop(session.current)
       el?.close()
+      if (opener?.isConnected) opener.focus({preventScroll:true})
     }
   }, [url])
 
   function command<T>(s:Session, op:string, body:object, signal = s.io.signal) {
     return request<T>(url + '/' + op, {
-      method:'POST', headers:{'content-type':'application/json'}, signal,
+      method:'POST', headers:{'content-type':'application/json'}, signal:AbortSignal.any([signal,AbortSignal.timeout(op === 'poll' ? 10000 : 35000)]),
       body:JSON.stringify({sessionId:s.id, ...body}),
     })
   }
@@ -314,7 +316,7 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
       <button type="button" className="rt-main" onClick={()=>void start()}>{withCamera?<IconVideo size={20}/>:<IconMic size={20}/>}
         {withCamera?t('Videoanruf starten','Start video call'):t('Sprachanruf starten','Start voice call')}</button>
     </div>}
-    <div className={'rt-preview' + (camera==='on' ? ' visible' : '')} aria-hidden={camera!=='on'}>
+    <div className={'rt-preview' + (camera==='on' || camera==='opening' ? ' visible' : '')} aria-hidden={camera!=='on'}>
       <video ref={preview} muted playsInline autoPlay aria-label={t('Live-Kamerabild', 'Live camera preview')}/>
       {camera==='on' && <span>{sentPicture ? t('Kamera live','Camera live') : t('Kamera startet …','Starting camera …')}</span>}
     </div>
