@@ -87,9 +87,11 @@ const { sessionToken } = await live.create(brief)   // the guest's link: /live/?
   `tsconfig.json` needs `"allowImportingTsExtensions": true` (fine with `noEmit`).
 - `/dev/*` routes exist only in `dev/server.ts`; without a `?token=` the page falls back to `/dev/session`, which
   the main server does not have (guests always come with a token).
-- Plain ES modules, no build step: `store.js` (state), `view.js` (rendering only), `connection.js`, `media.js`,
+- Plain ES modules, no build step: `store.js` (state), `compositor.js` (annotated return-video-stream `<canvas>` compositor + `captureStream(30)`), `view.js` (call-shell DOM binding), `connection.js`, `media.js`,
   `mic-worklet.js`, `hand.js` / `gesture.js` (pointing and circling), `room.js` (media room), `app.js` (wiring),
-  `i18n.js` (German and English).
+  `i18n.js` (German and English). During a call, `#return-stream` renders Arbio's warm-linen verification cards,
+  Persona-style framing, 2.2× zoom loupe, and stabilized frozen-frame pins while `#pip` keeps the raw camera live
+  (and publishes the composited stream into Vonage Video rooms when active).
 
 ## How it works
 

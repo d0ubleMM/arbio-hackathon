@@ -3,102 +3,144 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#111418">
-  <title>Live-Begehung</title>
+  <meta name="theme-color" content="#FAF8F5">
+  <title>Arbio · Live Check</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
-  <!-- Consent before anything is captured -->
-  <section id="consent" class="screen">
-    <div class="card">
-      <h1 data-t="consentTitle"></h1>
-      <p data-t="consentIntro"></p>
-      <ul class="plain">
+  <!-- Pre-session welcome & explicit recording consent (Arbio x Persona) -->
+  <section id="consent" class="screen sheet-screen">
+    <div class="sheet-card">
+      <div class="brand-row">
+        <span class="brand-mark">arbio</span>
+        <span class="brand-tag" data-t="callHeader"></span>
+      </div>
+
+      <div class="hero-copy">
+        <h1 class="editorial" data-t="consentTitle"></h1>
+        <p class="lead" data-t="consentIntro"></p>
+      </div>
+
+      <ul class="prep-list">
         <li data-t="consentMic"></li>
         <li data-t="consentCamera"></li>
         <li data-t="consentAi"></li>
       </ul>
-      <label class="check">
-        <input type="checkbox" id="consent-rec">
-        <span data-t="consentRecording"></span>
-      </label>
-      <p class="small" data-t="consentRecordingNote"></p>
-      <label class="check">
-        <input type="checkbox" id="opt-open-mic">
-        <span data-t="optOpenMic"></span>
-      </label>
-      <button id="start" class="primary" data-t="start"></button>
+
+      <div class="consent-controls">
+        <label class="check">
+          <input type="checkbox" id="consent-rec">
+          <span data-t="consentRecording"></span>
+        </label>
+        <p class="small note" data-t="consentRecordingNote"></p>
+
+        <label class="check">
+          <input type="checkbox" id="opt-open-mic">
+          <span data-t="optOpenMic"></span>
+        </label>
+      </div>
+
+      <button id="start" class="primary-pill" data-t="start"></button>
       <p class="small error" id="consent-error" hidden></p>
     </div>
   </section>
 
-  <!-- The live call -->
-  <section id="call" class="screen" hidden>
-    <header class="topbar">
-      <span id="phase" class="pill"></span>
-      <span id="rec" class="pill rec" hidden><span class="dot"></span><span id="rec-label"></span></span>
-      <span id="conn" class="pill warn" hidden></span>
-      <span id="colleague" class="pill team" hidden></span>
-      <span id="timer" class="timer"></span>
-    </header>
-
+  <!-- Zero-UI Video Call: main screen is the AI's annotated return video stream; corner PiP is raw camera input -->
+  <section id="call" class="call-screen" hidden>
     <div id="stage" class="stage">
-      <div id="colleague-video" class="pip" hidden></div>
-      <div id="orb" class="orb"><span></span></div>
-      <video id="preview" playsinline muted autoplay hidden></video>
-      <img id="frozen" alt="" hidden>
-      <canvas id="ink" class="ink" hidden></canvas>
-      <div id="box" class="box" hidden><span id="box-label"></span></div>
-      <div id="guide" class="guide" hidden></div>
-      <div id="toast" class="toast" hidden></div>
+      <canvas id="return-stream" class="return-stream"></canvas>
+      <img id="frozen" class="frozen-source" alt="" hidden>
+
+      <!-- Native video-call top status strip -->
+      <header class="call-topbar">
+        <div class="caller-chip">
+          <span class="caller-avatar">a</span>
+          <div class="caller-meta">
+            <span class="caller-name" data-t="callHeader"></span>
+            <span id="phase" class="caller-sub"></span>
+          </div>
+        </div>
+        <div class="call-badges">
+          <span id="rec" class="pill rec" hidden><span class="dot"></span><span id="rec-label"></span></span>
+          <span id="colleague" class="pill team" hidden></span>
+          <span id="conn" class="pill warn" hidden></span>
+          <span id="timer" class="timer"></span>
+        </div>
+      </header>
+
+      <!-- Incoming colleague video from Vonage room when a team member joins -->
+      <div id="colleague-video" class="colleague-pip" hidden></div>
+
+      <!-- Guest raw camera sensor preview (corner PiP) -->
+      <div id="pip" class="pip" hidden>
+        <video id="preview" playsinline muted autoplay></video>
+        <span class="pip-tag" data-t="youPip"></span>
+      </div>
+
+      <!-- Compact floating action tray (only visible when camera is requested, choices exist, or typing) -->
+      <div class="action-tray">
+        <div id="camera-request" class="tray-card" hidden>
+          <p class="tray-prompt" data-t="cameraAsk"></p>
+          <button id="camera-on" class="sage-pill" type="button" data-t="cameraOn"></button>
+        </div>
+
+        <div id="choices" class="tray-card" hidden>
+          <p id="choices-prompt" class="tray-prompt"></p>
+          <div id="choices-buttons" class="choice-pills"></div>
+        </div>
+
+        <form id="type-form" class="type-form" hidden>
+          <input id="type-input" autocomplete="off" maxlength="300">
+          <button type="submit" data-t="send"></button>
+        </form>
+      </div>
+
+      <!-- Native WhatsApp / VoIP-style floating call dock -->
+      <footer class="call-dock">
+        <button id="btn-torch" class="dock-btn" type="button" data-t-title="torchToggle" hidden aria-label="Torch">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 3h6l-1 6v11a1 1 0 01-1 1h-2a1 1 0 01-1-1V9L9 3z"/>
+          </svg>
+        </button>
+
+        <button id="btn-camera" class="dock-btn" type="button" data-t-title="cameraToggle">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+          </svg>
+          <span id="btn-camera-label" class="sr-only"></span>
+        </button>
+
+        <button id="btn-talk" class="talk-pill" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 10v2a7 7 0 01-14 0v-2M12 19v3"/>
+          </svg>
+          <span id="btn-talk-label"></span>
+        </button>
+
+        <button id="btn-type" class="dock-btn text-btn" type="button" data-t-title="typeInstead" data-t="typeShort"></button>
+
+        <button id="btn-end" class="dock-btn end-btn" type="button" data-t-title="end">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 15.5c4.5-4 13.5-4 18 0l-2.2 2.7a1.5 1.5 0 01-1.9.3l-2.4-1.4a1.5 1.5 0 01-.7-1.3v-1.2a12 12 0 00-3.6 0v1.2a1.5 1.5 0 01-.7 1.3l-2.4 1.4a1.5 1.5 0 01-1.9-.3L3 15.5z"/>
+          </svg>
+          <span class="sr-only" data-t="end"></span>
+        </button>
+      </footer>
     </div>
-
-    <div id="camera-request" class="card attention" hidden>
-      <p data-t="cameraAsk"></p>
-      <button id="camera-on" class="primary" data-t="cameraOn"></button>
-    </div>
-
-    <div id="instruction" class="card instruction" hidden>
-      <p class="label" data-t="tryThis"></p>
-      <p id="instruction-text"></p>
-    </div>
-
-    <div id="choices" class="card" hidden>
-      <p id="choices-prompt"></p>
-      <div id="choices-buttons" class="buttons"></div>
-    </div>
-
-    <div class="captions">
-      <p id="cap-assistant" class="cap assistant"></p>
-      <p id="cap-guest" class="cap guest"></p>
-    </div>
-
-    <details class="panel">
-      <summary data-t="progress"></summary>
-      <ol id="steps" class="steps"></ol>
-      <p class="label" data-t="stillNeeded"></p>
-      <ul id="evidence" class="evidence"></ul>
-    </details>
-
-    <form id="type-form" class="type-form" hidden>
-      <input id="type-input" autocomplete="off" maxlength="300">
-      <button type="submit" data-t="send"></button>
-    </form>
-
-    <footer class="controls">
-      <button id="btn-camera" class="round" data-t-title="cameraToggle"><span id="btn-camera-label"></span></button>
-      <button id="btn-talk" class="talk"><span id="btn-talk-label"></span></button>
-      <button id="btn-type" class="round" data-t-title="typeInstead" data-t="typeShort"></button>
-      <button id="btn-end" class="round end" data-t="end"></button>
-    </footer>
   </section>
 
-  <section id="ended" class="screen" hidden>
-    <div class="card">
-      <h1 data-t="endedTitle"></h1>
-      <p id="ended-text"></p>
+  <!-- Verified completion card -->
+  <section id="ended" class="screen sheet-screen" hidden>
+    <div class="sheet-card ended-card">
+      <div class="brand-row">
+        <span class="brand-mark">arbio</span>
+        <span class="verified-badge">✓</span>
+      </div>
+      <h1 class="editorial" data-t="endedTitle"></h1>
+      <p id="ended-text" class="lead"></p>
     </div>
   </section>
 </body>

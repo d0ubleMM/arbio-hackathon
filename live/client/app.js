@@ -1,4 +1,4 @@
-// Wires store, view, connection and device media. Session logic lives on the server.
+// Wires store, return-stream compositor, view, connection and device media. Session logic lives on the server.
 import { createStore, initialState } from './store.js'
 import { render } from './view.js'
 import { applyStatic, pickLang, strings } from './i18n.js'
@@ -12,10 +12,9 @@ import {
   clientToNormalized,
   dist,
   drawGestureMark,
-  drawLiveOverlay,
-  mediaRect,
 } from './gesture.js'
 import { HandTracker } from './hand.js'
+import { ReturnStreamCompositor } from './compositor.js'
 
 const params = new URLSearchParams(location.search)
 const lang = pickLang(params.get('lang'))
@@ -25,8 +24,6 @@ const speakInBrowser = params.get('speak') === 'browser' && 'speechSynthesis' in
 const store = createStore({ ...initialState, lang, micMode: isIOS ? 'ptt' : 'open' })
 applyStatic(lang)
 document.getElementById('opt-open-mic').checked = store.get().micMode === 'open'
-store.subscribe(render)
-setInterval(() => store.set({}), 500) // expire guides, highlights and toasts
 
 const $ = (id) => document.getElementById(id)
 let ctx = null
@@ -39,12 +36,107 @@ const gestureTracker = new HandGestureTracker()
 let handFeedback = null
 let pointerStroke = null // { pointerId, points, useFrozen }
 let committedMark = null // { ...gesture, at, duration }
-let inkFadeRaf = 0
 const clip = new ClipRecorder()
 let loudChunks = 0
 /** Set while the device is in the media room: audio goes through the room, not the socket. */
 let room = null
 let roomJoining = false
+
+function activeMediaForHighlight(hl) {
+  const frozen = $('frozen')
+  if (hl && hl.frozenUrl && frozen && frozen.complete && frozen.naturalWidth > 0) {
+    return { el: frozen, w: frozen.naturalWidth, h: frozen.naturalHeight, frozen: true }
+  }
+  const preview = $('preview')
+  return {
+    el: preview,
+    w: preview?.videoWidth || 0,
+    h: preview?.videoHeight || 0,
+    frozen: false,
+  }
+}
+
+const compositor = new ReturnStreamCompositor($('return-stream'), (perfNow) => {
+  const s = store.get()
+  const t = strings(s.lang)
+  const now = Date.now()
+  const srv = s.server
+  const phase = srv?.phase ?? 'connecting'
+  const hl = s.highlight && s.highlight.until > now ? s.highlight : null
+  const g = s.guide && s.guide.until > now ? s.guide : null
+  const toast = s.toast && s.toast.until > now ? s.toast : null
+  const media = activeMediaForHighlight(hl)
+
+  let mark = null
+  let markAlpha = 1
+  if (committedMark) {
+    const age = perfNow - committedMark.at
+    if (age >= committedMark.duration) committedMark = null
+    else {
+      mark = committedMark
+      const fadeStart = committedMark.duration - 600
+      markAlpha = age > fadeStart ? Math.max(0, 1 - (age - fadeStart) / 600) : 1
+    }
+  }
+
+  const currentStep = srv?.steps?.find((st) => st.state === 'current')
+  const eyebrow = s.instruction
+    ? t.tryThis
+    : currentStep
+      ? currentStep.label
+      : t.phase[phase] ?? phase
+
+  const headline = s.instruction
+    ? s.instruction.text
+    : s.choices
+      ? s.choices.prompt
+      : s.capAssistant || (srv?.cameraRequested && !s.cameraOn ? t.cameraAsk : t.voicePromptDefault)
+
+  const voiceActive = s.micMode === 'ptt' ? s.talking || phase === 'speaking' : s.micOpen || phase === 'speaking'
+
+  return {
+    cameraOn: s.cameraOn,
+    hasLiveVideo: !!(camera?.on && $('preview')?.videoWidth),
+    isFrozenFrame: media.frozen,
+    mediaSource: media.w > 0 ? media.el : null,
+    mediaW: media.w,
+    mediaH: media.h,
+    phase,
+    phaseLabel: t.phase[phase] ?? phase,
+    voiceActive,
+    recording: !!srv?.recording || s.localRecording,
+    cameraRequested: !!srv?.cameraRequested,
+    cameraRequestEyebrow: t.cameraOn,
+    lockedBadgeText: t.lockedBadge,
+    defaultVoiceHeadline: t.voicePromptDefault,
+    eyebrow,
+    headline,
+    guestLine: s.capGuest || '',
+    cues: s.choices ? s.choices.choices.map((c) => c.label) : [],
+    guideText: g?.text || '',
+    toastText: toast?.text || '',
+    steps: srv?.steps ?? [],
+    evidence: srv?.evidence ?? [],
+    highlight: hl ? { box: hl.box, label: hl.label } : null,
+    committedMark: mark,
+    committedMarkAlpha: markAlpha,
+    trail: pointerStroke ? pointerStroke.points : handFeedback?.trail ?? [],
+    hand: pointerStroke ? null : handFeedback,
+  }
+})
+
+store.subscribe((s) => {
+  render(s)
+  if (s.screen === 'call') compositor.start()
+  else compositor.stop()
+})
+setInterval(() => store.set({}), 500) // expire guides, highlights and toasts
+
+function roomVideoTrack() {
+  if (!camera?.on) return null
+  compositor.draw()
+  return compositor.captureStream(30)?.getVideoTracks()[0] ?? camera.stream?.getVideoTracks()[0] ?? null
+}
 
 async function getToken() {
   if (params.get('token')) return params.get('token')
@@ -110,7 +202,7 @@ async function joinRoom(m) {
     room = await joiner.join(m, {
       micTrack: mic?.track ?? null,
       micEnabled: store.get().micMode === 'open' ? store.get().micOpen : false,
-      videoTrack: camera?.stream?.getVideoTracks()[0] ?? null,
+      videoTrack: roomVideoTrack(),
       onError: (err) => {
         console.warn('[room] error', err)
         leaveRoom()
@@ -159,7 +251,6 @@ function onJson(m) {
       break
     case 'highlight':
       committedMark = null
-      renderInk()
       store.set({ highlight: { box: m.box, label: m.label, frameTs: m.frameTs, until: now + m.ttlMs, frozenUrl: camera?.frameUrl(m.frameTs) ?? null } })
       break
     case 'clear_highlight':
@@ -205,67 +296,17 @@ function finish(reason) {
   camera?.stop()
   setTimeout(() => leaveRoom(), 3000) // let the goodbye play out in the room
   setTimeout(() => player?.flush(), 3000) // let the goodbye play out
-  store.set({ screen: 'ended', endedReason: reason, cameraOn: false })
+  store.set({ screen: 'ended', endedReason: reason, cameraOn: false, torchOn: false, torchSupported: false })
   setTimeout(() => conn?.close(), 3500)
 }
 
-// ---- Natural hand pointing / air-circling & direct touch/mouse pointing on the video -----------
+// ---- Natural hand pointing / air-circling & direct touch/mouse pointing on the return stream ---
 
-function activeMedia() {
-  const frozen = $('frozen')
-  return !frozen.hidden && frozen.naturalWidth ? frozen : $('preview')
-}
-
-function mediaSize(el) {
-  return { w: el?.videoWidth || el?.naturalWidth || 0, h: el?.videoHeight || el?.naturalHeight || 0 }
-}
-
-function renderInk(now = performance.now()) {
-  const canvas = $('ink')
-  const stage = $('stage')
-  if (!canvas || !stage) return
-  const sw = stage.clientWidth
-  const sh = stage.clientHeight
-  if (!sw || !sh) return
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  const cw = Math.round(sw * dpr)
-  const ch = Math.round(sh * dpr)
-  if (canvas.width !== cw || canvas.height !== ch) {
-    canvas.width = cw
-    canvas.height = ch
-  }
-  const c2d = canvas.getContext('2d')
-  c2d.setTransform(dpr, 0, 0, dpr, 0, 0)
-  c2d.clearRect(0, 0, sw, sh)
-  if (!store.get().cameraOn) return
-
-  const { w, h } = mediaSize(activeMedia())
-  if (!w || !h) return
-  const rect = mediaRect(sw, sh, w, h)
-
-  if (committedMark) {
-    const age = now - committedMark.at
-    if (age >= committedMark.duration) {
-      committedMark = null
-    } else {
-      const fadeStart = committedMark.duration - 600
-      const alpha = age > fadeStart ? Math.max(0, 1 - (age - fadeStart) / 600) : 1
-      drawGestureMark(c2d, sw, sh, committedMark, { ...rect, alpha })
-      scheduleInkFade()
-    }
-  }
-
-  const trail = pointerStroke ? pointerStroke.points : handFeedback?.trail ?? []
-  const hand = pointerStroke ? null : handFeedback
-  if (trail.length >= 2 || hand?.active) drawLiveOverlay(c2d, rect, { trail, hand })
-}
-
-function scheduleInkFade() {
-  if (inkFadeRaf) return
-  inkFadeRaf = requestAnimationFrame((ts) => {
-    inkFadeRaf = 0
-    renderInk(ts)
-  })
+function activeStageMedia() {
+  const s = store.get()
+  const now = Date.now()
+  const hl = s.highlight && s.highlight.until > now ? s.highlight : null
+  return activeMediaForHighlight(hl)
 }
 
 function stopGestures() {
@@ -274,16 +315,12 @@ function stopGestures() {
   handFeedback = null
   pointerStroke = null
   committedMark = null
-  if (inkFadeRaf) cancelAnimationFrame(inkFadeRaf)
-  inkFadeRaf = 0
-  renderInk()
 }
 
 async function commitGesture(event, allowFrozen) {
   if (!event || !camera?.on || !conn) return
   if (event.source === 'hand' && store.get().highlight) store.set({ highlight: null })
   committedMark = { ...event, at: performance.now(), duration: 1500 }
-  renderInk()
   const frozenEl = allowFrozen ? $('frozen') : null
   const snap = await camera.captureMarkedFrame(event, drawGestureMark, frozenEl)
   if (!snap || !conn) return
@@ -303,7 +340,6 @@ function onHandLandmarks(landmarks, now) {
   const sample = classifyHandGesture(landmarks)
   const { event, feedback } = gestureTracker.update(sample, now)
   handFeedback = feedback
-  renderInk(now)
   if (event) void commitGesture(event, false)
 }
 
@@ -353,14 +389,14 @@ async function toggleCamera() {
     stopGestures()
     camera.stop()
     room?.setVideo(null)
-    store.set({ cameraOn: false, highlight: null, localRecording: false })
+    store.set({ cameraOn: false, torchOn: false, torchSupported: false, highlight: null, localRecording: false })
     conn.sendJson({ type: 'camera', on: false })
     return
   }
   try {
     await camera.start()
-    room?.setVideo(camera.stream?.getVideoTracks()[0] ?? null)
-    store.set({ cameraOn: true })
+    store.set({ cameraOn: true, torchOn: false, torchSupported: camera.torchSupported })
+    room?.setVideo(roomVideoTrack())
     conn.sendJson({ type: 'camera', on: true })
     if (!handTracker) handTracker = new HandTracker($('preview'), onHandLandmarks)
     gestureTracker.reset()
@@ -371,10 +407,17 @@ async function toggleCamera() {
   }
 }
 
+async function toggleTorch() {
+  if (!camera?.on) return
+  const next = !store.get().torchOn
+  if (await camera.setTorch(next)) store.set({ torchOn: next })
+}
+
 // ---- events -----------------------------------------------------------------------------------
 $('start').addEventListener('click', () => void start())
 $('camera-on').addEventListener('click', () => void toggleCamera())
 $('btn-camera').addEventListener('click', () => void toggleCamera())
+$('btn-torch').addEventListener('click', () => void toggleTorch())
 $('btn-end').addEventListener('click', () => {
   conn?.sendJson({ type: 'end' })
 })
@@ -392,49 +435,45 @@ $('choices-buttons').addEventListener('click', (e) => {
   conn?.sendJson({ type: 'choice', id })
   store.set({ choices: null })
 })
-$('instruction').addEventListener('click', () => store.set({ instruction: null }))
 
-// Direct tap/click-to-point and drag-to-circle directly on the video stage (no extra UI buttons).
-const stage = $('stage')
-stage.addEventListener('pointerdown', (e) => {
+// Direct tap/click-to-point and drag-to-circle directly on the return video stream canvas.
+const streamCanvas = $('return-stream')
+streamCanvas.addEventListener('pointerdown', (e) => {
   if (!camera?.on || (e.pointerType === 'mouse' && e.button !== 0)) return
-  const media = activeMedia()
-  const { w, h } = mediaSize(media)
-  const pt = clientToNormalized(e.clientX, e.clientY, stage.getBoundingClientRect(), w, h)
+  const media = activeStageMedia()
+  const pt = clientToNormalized(e.clientX, e.clientY, streamCanvas.getBoundingClientRect(), media.w, media.h)
   if (!pt) return
   e.preventDefault()
   try {
-    stage.setPointerCapture(e.pointerId)
+    streamCanvas.setPointerCapture(e.pointerId)
   } catch {
     /* ignore */
   }
-  pointerStroke = { pointerId: e.pointerId, points: [pt], useFrozen: media === $('frozen') }
-  renderInk()
+  pointerStroke = { pointerId: e.pointerId, points: [pt], useFrozen: media.frozen }
 })
-stage.addEventListener('pointermove', (e) => {
+streamCanvas.addEventListener('pointermove', (e) => {
   if (!pointerStroke || pointerStroke.pointerId !== e.pointerId) return
-  const { w, h } = mediaSize(pointerStroke.useFrozen ? $('frozen') : $('preview'))
-  const pt = clientToNormalized(e.clientX, e.clientY, stage.getBoundingClientRect(), w, h)
+  const el = pointerStroke.useFrozen ? $('frozen') : $('preview')
+  const mw = el?.videoWidth || el?.naturalWidth || 0
+  const mh = el?.videoHeight || el?.naturalHeight || 0
+  const pt = clientToNormalized(e.clientX, e.clientY, streamCanvas.getBoundingClientRect(), mw, mh)
   if (!pt) return
   const last = pointerStroke.points[pointerStroke.points.length - 1]
   if (!last || dist(pt, last) >= 0.008) {
     pointerStroke.points.push(pt)
     if (pointerStroke.points.length > 160) pointerStroke.points.shift()
-    renderInk()
   }
 })
 const endPointerStroke = (e) => {
   if (!pointerStroke || pointerStroke.pointerId !== e.pointerId) return
   const finished = pointerStroke
   pointerStroke = null
-  renderInk()
   if (e.type === 'pointercancel') return
   const event = classifyPointerStroke(finished.points)
   if (event) void commitGesture(event, finished.useFrozen)
 }
-stage.addEventListener('pointerup', endPointerStroke)
-stage.addEventListener('pointercancel', endPointerStroke)
-window.addEventListener('resize', () => renderInk())
+streamCanvas.addEventListener('pointerup', endPointerStroke)
+streamCanvas.addEventListener('pointercancel', endPointerStroke)
 
 const talk = $('btn-talk')
 const pressStart = (e) => {

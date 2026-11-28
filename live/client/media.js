@@ -93,9 +93,26 @@ export class Camera {
     this.ring = [] // { ts, url }
     this.small = document.createElement('canvas')
     this.markCanvas = document.createElement('canvas')
+    this.torchOn = false
   }
   get on() {
     return !!this.stream
+  }
+  get torchSupported() {
+    const track = this.stream?.getVideoTracks()[0]
+    const caps = track?.getCapabilities?.()
+    return !!(caps && 'torch' in caps && caps.torch)
+  }
+  async setTorch(on) {
+    const track = this.stream?.getVideoTracks()[0]
+    if (!track || !this.torchSupported) return false
+    try {
+      await track.applyConstraints({ advanced: [{ torch: !!on }] })
+      this.torchOn = !!on
+      return true
+    } catch {
+      return false
+    }
   }
   async start() {
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -111,6 +128,7 @@ export class Camera {
     this.timer = null
     this.stream?.getTracks().forEach((t) => t.stop())
     this.stream = null
+    this.torchOn = false
     this.video.srcObject = null
     for (const f of this.ring) URL.revokeObjectURL(f.url)
     this.ring = []

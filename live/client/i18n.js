@@ -33,6 +33,11 @@ const STRINGS = {
     stillSaved: 'Foto gespeichert',
     colleague: 'Ein Kollege aus dem Team ist dabei',
     reconnecting: 'Verbindung wird wiederhergestellt …',
+    callHeader: 'Arbio Care',
+    youPip: 'Du',
+    lockedBadge: '📌 Bild gehalten · Hände frei',
+    torchToggle: 'Taschenlampe an oder aus',
+    voicePromptDefault: 'Beschreib kurz, was nicht stimmt – ich höre zu.',
     endedTitle: 'Danke!',
     ended: {
       complete: 'Der Assistent hat alles, was der Handwerker braucht. Gleich siehst du, wie es weitergeht.',
@@ -88,6 +93,11 @@ const STRINGS = {
     stillSaved: 'Photo saved',
     colleague: 'A colleague from the team joined',
     reconnecting: 'Reconnecting …',
+    callHeader: 'Arbio Care',
+    youPip: 'You',
+    lockedBadge: '📌 Frame locked · hands-free OK',
+    torchToggle: 'Flashlight on or off',
+    voicePromptDefault: 'Tell me briefly what is wrong — I am listening.',
     endedTitle: 'Thank you!',
     ended: {
       complete: 'The assistant has everything the craftsman needs. You will see the next steps in a moment.',

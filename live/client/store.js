@@ -34,6 +34,8 @@ export const initialState = {
   colleague: false, // a colleague from the team is in the room
   localRecording: false,
   cameraOn: false,
+  torchOn: false,
+  torchSupported: false,
   micMode: 'ptt', // ptt | open
   micOpen: true, // open mode: mic muted or not
   talking: false, // ptt pressed
