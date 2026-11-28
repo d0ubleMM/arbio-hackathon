@@ -6,13 +6,9 @@ import type { NewEvent } from '../../core/contracts/events'
 import { discardStagedMedia } from './media-retention'
 import type { ReadRouterPhoto } from './router-photo'
 import { callLifecycle } from '../voice-handover/coordinator'
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { crc32 } from 'node:zlib'
+import { createFfmpegRunner, mp4IndexAtEnd } from '../../adapters/gradium/ffmpeg'
 import { Hono, type Context } from 'hono'
 import { pilotStaffToken } from './staff-cookie'
 import { asId, isoTime, type CaseId, type MediaId } from '../../core/contracts/ids'
@@ -21,7 +17,7 @@ import type { RateLimiter, UploadValidator } from '../../core/contracts/security
 import type { PilotStore } from './store'
 import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
 
-const run = promisify(execFile)
+const probeVideo = createFfmpegRunner({ binary: 'ffprobe' })
 const photoLimit = 8 * 1024 * 1024
 const clipLimit = 16 * 1024 * 1024
 const photos = new Set(['image/png', 'image/jpeg', 'image/webp'])
@@ -103,41 +99,69 @@ function validPhoto(b: Buffer, mime: string) {
 }
 
 type ProbeResult = {
-  streams?: { index: number; codec_type: string; codec_name: string; width?: number; height?: number }[]
+  streams?: { index: number; codec_type: string; codec_name: string; width?: number; height?: number; start_time?: string; duration?: string; disposition?: { attached_pic?: number; timed_thumbnails?: number; still_image?: number } }[]
   packets?: { stream_index: number; pts_time?: string; duration_time?: string }[]
   format?: { duration?: string }
 }
-export async function clipDuration(bytes: Buffer, mime: string, signal: AbortSignal) {
-  const dir = await mkdtemp(join(tmpdir(), 'arbio-clip-'))
+export async function inspectClip(
+  bytes: Buffer, mime: string, signal: AbortSignal,
+  repairImport?: { maxSeconds: number },
+) {
   try {
-    const path = join(dir, 'capture')
-    await writeFile(path, bytes, { mode: 0o600, signal })
-    const mp4 = mime === 'video/mp4'
-    const { stdout } = await run('ffprobe', ['-v','error','-protocol_whitelist','file','-f',mp4 ? 'mov' : 'matroska',
-      ...(mp4 ? ['-enable_drefs','0','-use_absolute_path','0'] : []), '-show_entries',
-      'stream=index,codec_type,codec_name,width,height:packet=stream_index,pts_time,duration_time:format=duration', '-of','json', '-i',path],
-    { timeout: 5_000, maxBuffer: 2 * 1024 * 1024, killSignal: 'SIGKILL', signal, env: { PATH: process.env.PATH, LC_ALL: 'C' } })
-    const { streams = [], packets = [], format } = JSON.parse(stdout) as ProbeResult
-    const video = streams.filter(s => s.codec_type === 'video')
-    if (video.length !== 1 || !['h264','hevc','vp8','vp9','av1'].includes(video[0].codec_name) ||
-        !pixels(video[0].width ?? 0, video[0].height ?? 0) || streams.some(s => !['video','audio'].includes(s.codec_type)) ||
-        streams.length > 2 || !packets.some(p => p.stream_index === video[0].index)) throw new InvalidMedia(415)
+    const mp4 = mime === 'video/mp4' || mime === 'video/quicktime'
+    const seek = mp4 && mp4IndexAtEnd(bytes)
+    const result = await probeVideo(['-v','error','-protocol_whitelist',seek ? 'cache,pipe' : 'pipe','-max_streams','8',
+      '-f',mp4 ? 'mov' : 'matroska', ...(mp4 ? ['-enable_drefs','0','-use_absolute_path','0'] : []),
+      ...(seek ? ['-read_ahead_limit',String(bytes.length)] : []), '-show_entries',
+      'stream=index,codec_type,codec_name,width,height,start_time,duration:stream_disposition=attached_pic,timed_thumbnails,still_image:packet=stream_index,pts_time,duration_time:format=duration',
+      '-of','json', '-i',seek ? 'cache:pipe:0' : 'pipe:0'], bytes,
+    { timeoutMs: repairImport ? 10_000 : 5_000, maxOutputBytes: (repairImport ? 8 : 2) * 1024 * 1024, signal })
+      .catch(() => { throw new InvalidMedia(signal.aborted ? 408 : 503) })
+    if (result.timedOut) throw new InvalidMedia(408)
+    if (result.overflow) throw new InvalidMedia(repairImport ? 413 : 415)
+    if (result.exitCode !== 0) throw new InvalidMedia(415)
+    const { streams = [], packets = [], format } = JSON.parse(Buffer.from(result.stdout).toString('utf8')) as ProbeResult
+    const kinds = repairImport ? ['video', 'audio', 'data'] : ['video', 'audio']
+    const video = streams.filter(stream => stream.codec_type === 'video' && !(repairImport &&
+      (stream.disposition?.attached_pic || stream.disposition?.timed_thumbnails || stream.disposition?.still_image)))
+    const codecs = repairImport ? ['h264','hevc','vp8','vp9','av1','prores','mjpeg','mpeg4'] : ['h264','hevc','vp8','vp9','av1']
+    if (video.length !== 1 || video[0].disposition?.attached_pic || !codecs.includes(video[0].codec_name) ||
+        !pixels(video[0].width ?? 0, video[0].height ?? 0) || streams.some(s => !kinds.includes(s.codec_type)) ||
+        streams.length > (repairImport ? 8 : 2) || !packets.some(p => p.stream_index === video[0].index)) throw new InvalidMedia(415)
+    const audio = streams.find(s => s.codec_type === 'audio')
+    const selected = repairImport ? [...video, ...(audio ? [audio] : [])] : streams
+    if (selected.some(s => !Number.isInteger(s.index) || s.index < 0 || s.index >= streams.length)) throw new InvalidMedia(415)
+    const included = new Set(selected.map(s => s.index))
     let first = Infinity, last = -Infinity
     for (const p of packets) {
+      if (!included.has(p.stream_index)) continue
       const pts = Number(p.pts_time), duration = Number(p.duration_time ?? 0)
       if (!Number.isFinite(pts) || !Number.isFinite(duration) || duration < 0) throw new InvalidMedia(415)
       first = Math.min(first, pts)
       last = Math.max(last, pts + duration)
     }
     // MediaRecorder WebM often omits its declared duration. Packet timestamps cover both narration and images.
-    const duration = Math.max(Number(format?.duration ?? 0), last - first)
-    if (!Number.isFinite(duration) || duration <= 0 || duration > 30) throw new InvalidMedia(415)
-    return duration
+    if (repairImport) {
+      for (const stream of selected) {
+        const duration = Number(stream.duration), start = Number(stream.start_time ?? first)
+        if (Number.isFinite(duration) && Number.isFinite(start) && duration > 0) last = Math.max(last, start + duration)
+      }
+    }
+    // A discarded soundtrack or timecode may extend the source container far beyond the retained camera clip.
+    const declared = selected.length === streams.length ? Number(format?.duration ?? 0) : 0
+    const duration = Math.max(declared, last - first)
+    if (!Number.isFinite(duration) || duration <= 0) throw new InvalidMedia(415)
+    if (duration > (repairImport?.maxSeconds ?? 30)) throw new InvalidMedia(repairImport ? 413 : 415)
+    return { durationSeconds: duration, videoStreamIndex: video[0].index, audioStreamIndex: audio?.index }
   } catch (error) {
     if (signal.aborted) throw new InvalidMedia(408)
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') throw new InvalidMedia(503)
+    if (error instanceof InvalidMedia) throw error
     throw new InvalidMedia(415)
-  } finally { await rm(dir, { recursive: true, force: true }) }
+  }
+}
+
+export async function clipDuration(bytes: Buffer, mime: string, signal: AbortSignal, repairImport?: { maxSeconds: number }) {
+  return (await inspectClip(bytes, mime, signal, repairImport)).durationSeconds
 }
 
 export function rangeFor(header: string, size: number) {

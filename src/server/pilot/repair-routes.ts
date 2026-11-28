@@ -6,7 +6,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { asId, type CaseId, type ContractorId, type MediaId, type StaffId, type TicketId } from '../../core/contracts/ids'
 import type { MediaStore } from '../../core/contracts/ports'
-import type { RateLimiter, Redactor, UploadValidator } from '../../core/contracts/security'
+import type { RateLimiter, Redactor } from '../../core/contracts/security'
 import type { CaseState, TicketState, WorldState } from '../../core/contracts/state'
 import type { PilotStore } from './store'
 import { InvalidMedia, readBody, servePrivateMedia } from './media'
@@ -26,8 +26,12 @@ import {
   type RepairVideoDraft,
 } from './repair-video'
 import { RecordingAlreadyUsed, repairGroupKey, type RepairScope, type RepairUpload } from './repair-storage'
-import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
+import { MediaPreparationError } from './media-sanitize'
+import { prepareRepairImport, repairImportMaxBytes, repairImportMime } from './repair-import'
+import type { RepairVisualReader } from './repair-visual'
 import { mainCaseFor } from './main-ownership'
+import { pilotStaffToken } from './staff-cookie'
+import { acceptsRepairSourceType } from '../../shared/repair-import'
 import type { createFieldJobs } from './field-jobs'
 import { approvedShared } from './ticket-bridge'
 import { buildPilotJobCard } from './ticket-card'
@@ -41,8 +45,15 @@ const reviewedForm = z.strictObject({
   nextAction: field,
   result: z.enum(['fixed', 'partial', 'no_access', 'needs_part', 'not_fixed']),
 })
-const cap = 16 * 1024 * 1024
 const fieldTeams = new Set(['maintenance', 'cleaning', 'local_ops'])
+
+// A completed range response can already carry the private size or type. Drop all of it on denial.
+function unavailableProof(status: 401 | 404 | 503) {
+  return new Response(null, { status, headers: {
+    'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer',
+    'Cross-Origin-Resource-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff',
+  } })
+}
 
 export function createRepairRoutes(deps: {
   store: PilotStore
@@ -51,7 +62,7 @@ export function createRepairRoutes(deps: {
   shareOrigin?: string
   crewKey?: string
   limiter: RateLimiter
-  validator: UploadValidator
+  visual?: RepairVisualReader
   redactor: Redactor
   refreshOwnership?: (caseId: CaseId) => Promise<void>
   fieldJobs: ReturnType<typeof createFieldJobs>
@@ -166,7 +177,9 @@ export function createRepairRoutes(deps: {
               .join('\n')
           }
         }
-        return [{ at: event.at, mediaId: id, ...(repairs.isRetired(id) ? {} : { videoUrl: url(id) }), ...draft }]
+        const storedScope = repairs.reviewedScope(job.id, p.contractorId, id)
+        const visual = storedScope && !repairs.isRetired(id) ? repairs.get(storedScope, id)?.visual : undefined
+        return [{ at: event.at, mediaId: id, ...(repairs.isRetired(id) ? {} : { videoUrl: url(id) }), ...draft, ...(visual ? { visual } : {}) }]
       })
       .reverse()
   }
@@ -243,19 +256,24 @@ export function createRepairRoutes(deps: {
     return c.json({ technicianUrl: (deps.shareOrigin ?? deps.origin) + '/t/' + grant.token, expiresAt: grant.expiresAt }, 201)
   })
   router.get(`${staffBase}/proof/:id`, async (c) => {
-    const w = store.engine.world(),
-      cs = w.cases[asId<CaseId>(c.req.param('caseId'))]
-    const job = w.tickets[asId<TicketId>(c.req.param('ticketId'))],
-      id = asId<MediaId>(c.req.param('id'))
-    if (!cs || !job?.caseIds.includes(cs.id) || !deps.limiter.take('repair-proof:' + cs.id).ok)
-      return c.body(null, 404)
-    const report = job.reports.find((r) => r.details.proofMediaIds?.includes(id))
-    const stored = report && staffProof(cs, job, report.contractorId, id, w)
-    if (!stored || repairs.isRetired(id)) return c.body(null, 404)
-    const meta = await media.getMeta(id)
-    if (meta?.origin !== 'contractor' || meta.caseId !== stored.caseId || meta.kind !== 'video')
-      return c.body(null, 404)
-    return servePrivateMedia(c, media, meta, repairs.isPrepared(id), repairs.rememberLegacyDigest)
+    const session = pilotStaffToken(c) ?? ''
+    const caseId = asId<CaseId>(c.req.param('caseId')), ticketId = asId<TicketId>(c.req.param('ticketId'))
+    const id = asId<MediaId>(c.req.param('id'))
+    function currentProof() {
+      const w = store.engine.world(), cs = w.cases[caseId], job = w.tickets[ticketId]
+      const report = job?.reports.find(r => r.details.proofMediaIds?.includes(id))
+      return cs && job && report && !repairs.isRetired(id) ? staffProof(cs, job, report.contractorId, id, w) : undefined
+    }
+    if (!store.tokens.verifyStaffSession(session)) return unavailableProof(401)
+    const stored = currentProof()
+    if (!stored || !deps.limiter.take('repair-proof:' + caseId).ok) return unavailableProof(404)
+    try {
+      const meta = await media.getMeta(id)
+      if (meta?.origin !== 'contractor' || meta.caseId !== stored.caseId || meta.kind !== 'video') return unavailableProof(404)
+      const response = await servePrivateMedia(c, media, meta, repairs.isPrepared(id), repairs.rememberLegacyDigest)
+      if (!store.tokens.verifyStaffSession(session)) return unavailableProof(401)
+      return currentProof()?.caseId === meta.caseId ? response : unavailableProof(404)
+    } catch { return unavailableProof(503) }
   })
   router.use(`${techBase}/*`, async (c, next) => {
     const token = c.req.param('token') ?? ''
@@ -310,7 +328,7 @@ export function createRepairRoutes(deps: {
       language: scope.groupKey ? 'de' : cs.language,
       fieldJob,
       mayEnter: fieldJob && deps.mayEnter(cs,job),
-      canReport: true,
+      canReport: !fieldJob?.requireCompletionVideo || fieldJob.canReport,
       lessons: scope.groupKey ? [] : lessons(job),
       reports: reports(
         job,
@@ -322,13 +340,17 @@ export function createRepairRoutes(deps: {
     })
   })
   router.get(`${techBase}/media/:id`, async (c) => {
-    const { scope } = c.get('job'),
-      id = asId<MediaId>(c.req.param('id'))
-    if (repairs.isRetired(id) || !repairs.get(scope, id) || repairs.recordingAlreadyUsed(scope, id)) return c.body(null, 404)
-    const meta = await media.getMeta(id)
-    if (meta?.origin !== 'contractor' || meta.caseId !== scope.caseId || meta.kind !== 'video')
-      return c.body(null, 404)
-    return servePrivateMedia(c, media, meta, repairs.isPrepared(id), repairs.rememberLegacyDigest)
+    const { scope, job } = c.get('job'), token = c.req.param('token'), id = asId<MediaId>(c.req.param('id'))
+    const mayRead = () => !repairs.isRetired(id) && !!repairs.get(scope, id) && !repairs.recordingAlreadyUsed(scope, id)
+    if (!mayRead()) return unavailableProof(404)
+    try {
+      const meta = await media.getMeta(id)
+      if (meta?.origin !== 'contractor' || meta.caseId !== scope.caseId || meta.kind !== 'video') return unavailableProof(404)
+      const response = await servePrivateMedia(c, media, meta, repairs.isPrepared(id), repairs.rememberLegacyDigest)
+      await refreshOwnership(job)
+      if (!access(token)) return unavailableProof(401)
+      return mayRead() ? response : unavailableProof(404)
+    } catch { return unavailableProof(503) }
   })
   let active = 0
   async function prune() {
@@ -340,16 +362,15 @@ export function createRepairRoutes(deps: {
   router.post(`${techBase}/video`, async (c) => {
     if (active >= 2) return c.body(null, 429)
     const mime = (c.req.header('content-type') ?? '').split(';')[0].trim().toLowerCase()
-    if (!['video/webm', 'video/mp4'].includes(mime)) return c.body(null, 415)
+    if (!acceptsRepairSourceType(mime)) return c.body(null, 415)
     const { scope, cs, job } = c.get('job'),
       token = c.req.param('token')
     const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(160_000)])
     let staged: MediaId | undefined
     active++
     try {
-      const bytes = await readBody(c.req.raw, cap, signal)
-      const checked = deps.validator.validate({ bytes, declaredMime: mime, kind: 'video' })
-      if (!checked.ok || checked.mime !== mime) return c.body(null, 415)
+      const bytes = await readBody(c.req.raw, repairImportMaxBytes, signal)
+      repairImportMime(bytes, mime)
       const sha = createHash('sha256').update(bytes).digest('hex')
       await prune()
       const current = access(token)
@@ -368,15 +389,20 @@ export function createRepairRoutes(deps: {
           : scope.groupKey
             ? 'de'
             : cs.language
-      const analysis = await processRepairVideo({ bytes, mime, language, signal })
-      if (!access(token) || signal.aborted) return c.body(null, 409)
-      const clean = await sanitizePilotMedia(bytes, mime, signal)
+      const mayAnalyzeFrame = async () => {
+        await refreshOwnership(job)
+        return !signal.aborted && Boolean(access(token))
+      }
+      const prepared = await prepareRepairImport(bytes, mime, signal)
+      if (!await mayAnalyzeFrame()) return c.body(null, 409)
+      const analysis = await processRepairVideo({ ...prepared, language, signal, visual: deps.visual, mayAnalyzeFrame })
+      if (!await mayAnalyzeFrame()) return c.body(null, 409)
       const meta = await media.put({
-        bytes: clean,
+        bytes: prepared.bytes,
         caseId: cs.id,
         origin: 'contractor',
         kind: 'video',
-        mime,
+        mime: prepared.mime,
         capturedLive: false,
         durationSeconds: analysis.durationSeconds,
       })
@@ -428,6 +454,8 @@ export function createRepairRoutes(deps: {
       (world) => {
         const current = access(token, world)
         if (!current) throw new RepairReportConflict()
+        const field = deps.fieldJobs.view(current.job)
+        if (field?.requireCompletionVideo && !field.canReport) throw new RepairReportConflict()
         if (!repairs.confirm(current.scope, mediaId)) {
           if (repairs.recordingAlreadyUsed(current.scope, mediaId)) throw new RecordingAlreadyUsed()
           throw new RepairReportConflict()

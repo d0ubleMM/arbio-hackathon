@@ -38,6 +38,8 @@ import { createWorkloadService } from './workload-service'
 import { WorkloadOperationError } from './workload-operations'
 import type { Team } from '../../core/contracts/common'
 import { createMediaRetention } from './media-retention'
+import { createGeminiRepairVisualReader } from './repair-visual'
+import type { FrameScreen } from './realtime-privacy'
 import { createRepairRoutes } from './repair-routes'
 import { createPilotMediaRoutes } from './media'
 import { createPilotInspectionRoutes } from './live'
@@ -53,6 +55,7 @@ import { transcribeLocally } from '../../adapters/gradium/local-stt'
 
 export interface PilotConfig {
   realtime?: PilotRealtimeOptions
+  repairFrameScreen?: FrameScreen
   origin: string
   localPractice?: boolean
   /** Public main application origin when the pilot is mounted behind the main proxy. */
@@ -115,7 +118,9 @@ export function createPilotApp(config: PilotConfig) {
   const loginLimit = createRateLimiter({ capacity: 10, refillPerSecond: 1 / 15, clock })
   const media = createFsMediaStore({ dir: config.mediaDir, ids: store.ids, clock })
   const pruneClosedMedia = createMediaRetention(store, media, config.mediaRetentionDays, config.inactiveMediaRetentionDays)
-  const readRouterPhoto = config.readRouterPhoto ?? (config.gemini ? routerPhotoReader(createGeminiPerception(config.gemini,{logger,clock})) : undefined)
+  const perception = config.gemini && createGeminiPerception(config.gemini, { logger, clock })
+  const readRouterPhoto = config.readRouterPhoto ?? (perception && routerPhotoReader(perception))
+  const repairVisual = config.gemini && config.repairFrameScreen && createGeminiRepairVisualReader(config.gemini, { logger, clock }, config.repairFrameScreen)
   const cases = createPilotCases(
     store,
     { ...directory, conversationHistory },
@@ -530,7 +535,7 @@ export function createPilotApp(config: PilotConfig) {
     return cs && store.guestCanAccessCase(cs,cs.reservationId) ? c.json(invite(cs.id, cs.reservationId)) : c.body(null, 404)
   })
   const repair = createRepairRoutes({store, media, crewKey:config.loginProxyKey, origin: url.origin, shareOrigin: shared?.origin, limiter: rateLimiter,
-    validator: createUploadValidator({maxUploadBytes: 16 * 1024 * 1024}), redactor, assignee: bridge.assignee, fieldJobs:bridge.fieldJobs, activeJob:t=> {
+    visual: repairVisual, redactor, assignee: bridge.assignee, fieldJobs:bridge.fieldJobs, activeJob:t=> {
       const source = ticketSource(t)
       return source === bridge.source || (source === 'operational' && bridge.source !== 'simulated')
     },

@@ -142,7 +142,7 @@ export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & H
     return grant.ok ? next() : grant.response
   })
   app.route('/api/staff/practice',practiceRoutes(() => true))
-  registerCrewRoutes(app, ctx)
+  registerCrewRoutes(app, ctx, options.repairVisual)
   if (deps.config.demoMode && deps.demo !== undefined) registerDevRoutes(app, ctx, deps.demo)
   registerMounts(app, deps.mount ?? [], deps.config.publicBaseUrl)
   registerWebClient(app, options.webDistDir ?? DEFAULT_WEB_DIST)

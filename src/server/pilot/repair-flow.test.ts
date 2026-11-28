@@ -8,17 +8,19 @@ import { asId, type TicketId } from '../../core/contracts/ids'
 import { createPilotApp } from './app'
 import { openPilotStore } from './store'
 
-vi.mock('./media-sanitize', async (load) => ({
-  ...await load<typeof import('./media-sanitize')>(),
-  sanitizePilotMedia: vi.fn(async (bytes: Buffer) => bytes),
+vi.mock('./repair-import', async (load) => ({
+  ...await load<typeof import('./repair-import')>(),
+  prepareRepairImport: vi.fn(async (bytes: Buffer) => ({ bytes, mime: 'video/mp4' as const, durationSeconds: 2 })),
 }))
+
+const visual = {status:'observed', observations:[{atSeconds:2, label:'Detached component visible'}]}
 
 vi.mock('./repair-video', async (importOriginal) => {
   const original = await importOriginal<typeof import('./repair-video')>()
   return {
     ...original,
     processRepairVideo: vi.fn(async () => ({
-      durationSeconds: 4,
+      durationSeconds: 4, visual,
       narration: 'no_audio',
       draft: { workPerformed: '', failureReason: '', part: '', nextAction: '', result: 'unknown' },
     })),
@@ -127,7 +129,7 @@ it('binds repair evidence, retries, guest updates and reviewed lessons to the au
     store.close()
     store = openPilotStore(path, { clock })
     pilot = boot()
-    expect(await (await get(a.tech)).json()).toMatchObject({ pending: { mediaId } })
+    expect(await (await get(a.tech)).json()).toMatchObject({ pending: { mediaId, visual } })
     const results = await Promise.all([post(a.tech + '/report', form), post(a.tech + '/report', form)])
     expect(results.map((r) => r.status)).toEqual([200, 200])
     expect((await post(a.tech + '/report', { ...form, result: 'fixed' })).status).toBe(409)
@@ -138,13 +140,14 @@ it('binds repair evidence, retries, guest updates and reviewed lessons to the au
       jobs: { reports: { videoUrl: string }[] }[]
     }
     expect(staffView.jobs[0].reports).toMatchObject([
-      { mediaId, result: 'not_fixed', workPerformed: form.workPerformed },
+      { mediaId, result: 'not_fixed', workPerformed: form.workPerformed, visual },
     ])
     const proof = staffView.jobs[0].reports[0].videoUrl
     expect((await get(proof)).status).toBe(401)
     expect((await get(proof, staff)).status).toBe(200)
     const guest = await (await get(a.guest + '/pilot')).text()
     expect(guest).not.toContain(mediaId)
+    expect(guest).not.toContain(visual.observations[0].label)
     expect(guest).toContain('remains open')
     const later = await openJob()
     expect(await (await get(later.tech)).json()).toMatchObject({

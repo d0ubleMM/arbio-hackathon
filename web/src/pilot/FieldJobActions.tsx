@@ -32,6 +32,7 @@ export function FieldJobActions({
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [outcome, setOutcome] = useState('done')
+  const needsVideo = !staff && job.requireCompletionVideo && outcome === 'done'
   const [note, setNote] = useState('')
   const [notice, setNotice] = useState('')
   const retry = useRef<{ body: string; id: string } | undefined>(undefined)
@@ -178,6 +179,7 @@ export function FieldJobActions({
             <form
               onSubmit={(e) => {
                 e.preventDefault()
+                if (needsVideo) return
                 submit(
                   { action: outcome, ...(note.trim() && { note: note.trim() }) },
                   t('Rückmeldung gespeichert.', 'Outcome recorded.'),
@@ -196,13 +198,15 @@ export function FieldJobActions({
                   )}
                 </select>
               </label>
-              <label>
+              {needsVideo ? <a className="pl-button" href="#repair-report">
+                {t('Videobericht zum Abschluss', 'Complete with a video report')}
+              </a> : <><label>
                 {t('Interne Einsatznotiz', 'Internal work note')}
                 <textarea maxLength={1200} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
               </label>
               <button className="pl-button" disabled={action.busy || !confirmed}>
                 {t('Rückmeldung speichern', 'Save outcome')}
-              </button>
+              </button></>}
             </form>
           </details>
         </>

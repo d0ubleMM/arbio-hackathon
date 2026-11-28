@@ -41,7 +41,7 @@ In the crew portal, open an assigned WhatsApp job and choose **Übernehmen und G
 
 For a heating visit, try **30–45 minutes** and reply from the guest conversation with **Ich muss um 15 Uhr los.** The crew sees the availability constraint on the job. Guest communications receives a task to coordinate a revised time. The acknowledgment promises a reply within 15 minutes or by the previously promised deadline, whichever comes first. Once the crew revises the time, the guest gets the replacement. A missed deadline raises a staff task and sends a holding update. An uncertain or rejected delivery also raises a task to check the status and contact the guest through their booking if needed.
 
-The ticket board retains its operational priority order. Within a priority, missed guest updates come first, followed by availability conflicts and then guest concern. A completed field report asks the guest whether the issue is fixed.
+The ticket board retains its operational priority order. Within a priority, missed guest updates come first, followed by availability conflicts and then guest concern. To complete a single-case maintenance visit, the technician records a short account or attaches existing work footage, reviews the report and confirms it. WhatsApp then asks the guest whether the issue is fixed. The footage stays with the case for staff review.
 
 Run the offline scenarios with `npm run test:guest-visit`. They exercise the production WhatsApp handlers, SQLite stores, crew login and staff desk with a simulated handset. The heating fixture supplies an approved assignment. A separate cleaning scenario runs the dispatch policy from a WhatsApp report through an assigned crew inbox and guest update.
 

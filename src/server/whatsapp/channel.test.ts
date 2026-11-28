@@ -26,6 +26,7 @@ import { createHarness } from '../http/test-support'
 import { createApp } from '../http/app'
 import { createSqliteEventStore } from '../store'
 import { checkArrivalDeadlines } from '../crew/arrival'
+import * as repairImport from '../pilot/repair-import'
 import { openWhatsApp } from './index'
 import { SendError, type WhatsAppConfig } from './provider'
 
@@ -598,12 +599,20 @@ it('takes a WhatsApp heating ticket through ETA, availability conflict, reminder
   ).toBe(200)
   await h.channel.flush()
   expect(h.sent.filter((s) => s.text.includes('jetzt vor Ort'))).toHaveLength(1)
-  const report = await h.post(
-    h.path + '/actions',
-    { requestId: randomUUID(), action: { kind: 'report', outcome: 'done', note: 'Thermostatventil ersetzt.' } },
-    h.crew,
-  )
-  expect(report.status).toBe(200)
+  const report = {requestId: randomUUID(), action: {kind: 'report', outcome: 'done', note: 'Thermostatventil ersetzt.'}}
+  expect((await h.post(h.path + '/actions', report, h.crew)).status).toBe(400)
+  const bytes = Buffer.from([0, 0, 0, 16, ...Buffer.from('ftypisom'), 0, 0, 0, 0])
+  const transcode = vi.spyOn(repairImport, 'prepareRepairImport').mockResolvedValueOnce({bytes, mime: 'video/mp4', durationSeconds: 1})
+  try {
+    const proof = new FormData()
+    proof.set('action', JSON.stringify(report))
+    proof.set('video', new Blob([bytes], {type: 'video/mp4'}), 'work.mp4')
+    const saved = await h.app.request(h.path + '/actions', {method: 'POST', headers: h.crew, body: proof})
+    expect(saved.status).toBe(200)
+    expect(h.engine.world().tickets[h.id]?.reports.at(-1)?.details.proofMediaIds).toHaveLength(1)
+  } finally {
+    transcode.mockRestore()
+  }
   await h.channel.flush()
   expect(h.engine.world().tickets[h.id]?.status).toBe('done_unconfirmed')
   expect(h.sent.filter((s) => s.text.includes('(Ja/Nein)'))).toHaveLength(1)

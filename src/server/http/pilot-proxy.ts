@@ -3,6 +3,7 @@ import type { HttpBindings } from '@hono/node-server'
 import { loginKeyForProxy } from '../pilot/login-proxy-key'
 import { PILOT_DIRECT_COOKIE, noncanonicalPilotLogin, pilotLoginAttestation, pilotPublicHttps, pilotStaffCookieAllowed } from '../pilot/login-transport'
 import type { Context, Hono } from 'hono'
+import { repairImportMaxBytes } from '../../shared/repair-import'
 import { fail } from './respond'
 import type { AppEnv } from './types'
 
@@ -33,10 +34,11 @@ export const PILOT_BROWSER_COOKIE = 'arbio_pilot_staff'
 /** The pilot's staff session cookie as the pilot reads and sets it. */
 const PILOT_COOKIE = 'arbio_staff'
 const PILOT_COOKIE_PATH = '/api/pilot'
-/** Above the pilot's own largest upload limit (16 MiB media); the pilot enforces the exact limits. */
+/** Default for all pilot requests except a technician's work-video upload. */
 export const MAX_PILOT_BODY_BYTES = 20 * 1024 * 1024
 
 const PREFIXES = ['/api/pilot/', '/api/t/']
+const REPAIR_VIDEO_UPLOAD = /^\/api\/t\/[A-Za-z0-9_-]{43}\/video$/
 
 export function isPilotApiPath(path: string): boolean {
   return path === '/api/pilot' || PREFIXES.some((prefix) => path.startsWith(prefix))
@@ -153,6 +155,33 @@ function originOf(value: string | undefined): string | undefined {
 
 class TooLarge extends Error {}
 
+/** Let the pilot check the grant before the browser finishes sending its recording. */
+function streamRepairUpload(source: ReadableStream<Uint8Array>, limit: number) {
+  const reader = source.getReader()
+  let size = 0
+  let failure: 'too_large' | 'invalid_request' | undefined
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read()
+        if (done) return controller.close()
+        size += value.byteLength
+        if (size > limit) throw new TooLarge()
+        controller.enqueue(value)
+      } catch (error) {
+        failure = error instanceof TooLarge ? 'too_large' : 'invalid_request'
+        controller.error(error)
+      }
+    },
+    cancel: reason => reader.cancel(reason),
+  }, { highWaterMark: 0 })
+  return {
+    body, failure: () => failure,
+    // Also stop reading when the pilot rejects the grant or returns a rate limit mid-upload.
+    stop: () => { void reader.cancel().catch(() => {}) },
+  }
+}
+
 async function readBody(request: Request, limit: number): Promise<ArrayBuffer | undefined> {
   if (request.method === 'GET' || request.method === 'HEAD' || !request.body) return undefined
   const declared = Number(request.headers.get('content-length') ?? '0')
@@ -224,9 +253,20 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
     const origin = pilotOriginHeader(c.req.raw.headers.get('origin'), ownOrigins, pilotOrigin)
     if (origin) headers.set('origin', origin)
 
-    let body: ArrayBuffer | undefined
+    const init: RequestInit = { method: c.req.method, headers, redirect: 'manual', signal: c.req.raw.signal }
+    let upload: ReturnType<typeof streamRepairUpload> | undefined
     try {
-      body = await readBody(c.req.raw, limit)
+      if (c.req.method === 'POST' && REPAIR_VIDEO_UPLOAD.test(incoming.pathname)) {
+        const cap = Math.min(options.maxBodyBytes ?? repairImportMaxBytes, repairImportMaxBytes)
+        if (Number(c.req.header('content-length') ?? '0') > cap) return fail(c, 'too_large')
+        if (c.req.raw.body) {
+          upload = streamRepairUpload(c.req.raw.body, cap)
+          init.body = upload.body
+          init.duplex = 'half'
+          // A technician token is the only credential. Deliver a 401 without fetch attempting to replay the stream.
+          init.credentials = 'omit'
+        }
+      } else init.body = await readBody(c.req.raw, limit)
     } catch (error) {
       if (error instanceof TooLarge) return fail(c, 'too_large')
       return fail(c, 'invalid_request')
@@ -234,9 +274,11 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
 
     let upstream: Response
     try {
-      upstream = await send(target, { method: c.req.method, headers, body, redirect: 'manual', signal: c.req.raw.signal })
+      upstream = await send(target, init)
     } catch {
-      return fail(c, 'unavailable')
+      return fail(c, upload?.failure() ?? 'unavailable')
+    } finally {
+      upload?.stop()
     }
 
     const out = new Headers()

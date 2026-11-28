@@ -20,16 +20,15 @@ import {
 import type { RedactedText } from '../../core/contracts/security'
 import { planProposed, ticketCreated } from '../../core/state/fixtures'
 import { createFsMediaStore } from '../store/fs-media-store'
-import { createUploadValidator } from '../security/upload-validator'
-import { sanitizePilotMedia } from './media-sanitize'
+import { prepareRepairImport } from './repair-import'
 import { createMainYield, mainCaseFact, mainCaseFor, pilotTicketActor } from './main-ownership'
 import { createRepairRoutes } from './repair-routes'
 import { repairProof, repairServicePath } from '../crew/repair-bridge'
 import { openPilotStore } from './store'
 
-vi.mock('./media-sanitize', async (load) => ({
-  ...await load<typeof import('./media-sanitize')>(),
-  sanitizePilotMedia: vi.fn(async (bytes: Buffer) => bytes),
+vi.mock('./repair-import', async (load) => ({
+  ...await load<typeof import('./repair-import')>(),
+  prepareRepairImport: vi.fn(async (bytes: Buffer) => ({ bytes, mime: 'video/mp4' as const, durationSeconds: 2 })),
 }))
 
 vi.mock('./repair-video', async (load) => {
@@ -78,7 +77,6 @@ function fixture(refreshOwnership?: (caseId: CaseId) => Promise<void>) {
     assignee: (t) => t.contractorId ?? contractor,
     unitLabel: (c) => 'Private apartment ' + c.unitId,
     limiter: { take: () => ({ ok: true }) },
-    validator: createUploadValidator({ maxUploadBytes: 1_000_000 }),
     redactor: {
       generic: (s) => s as RedactedText,
       forReservation: (id) => (s) => s.replaceAll('private-contact-' + id, '[GUEST]') as RedactedText,
@@ -90,7 +88,10 @@ function fixture(refreshOwnership?: (caseId: CaseId) => Promise<void>) {
       headers: { origin, 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
-  const get = (url: string, headers?: Record<string, string>) => routes.router.request(origin + url, { headers })
+  const staff = store.tokens.issueStaffSession(asId('reviewer')).sessionId
+  const get = (url: string, headers?: Record<string, string>) => routes.router.request(origin + url, {
+    headers: url.startsWith('/api/pilot/') ? { cookie: 'arbio_pilot_direct=' + staff, ...headers } : headers,
+  })
   async function job(n: number) {
     const reservationId = asId<ReservationId>('r' + n),
       unitId = asId<UnitId>('u' + n)
@@ -173,7 +174,7 @@ function fixture(refreshOwnership?: (caseId: CaseId) => Promise<void>) {
         },
       },
     ])
-  return { store, media, routes, post, get, job, base, grant, uploadResponse, upload, merge, mirror }
+  return { store, media, routes, post, get, job, base, grant, uploadResponse, upload, merge, mirror, staff }
 }
 
 it('revokes apartment grants after merge, isolates proof audiences and requests each open guest’s confirmation without copying private data', async () => {
@@ -368,8 +369,8 @@ it.skipIf(spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0)('
   expect(render.status).toBe(0)
   const raw = render.stdout
   expect(raw.includes('Private technician device')).toBe(true)
-  const actual = await vi.importActual<typeof import('./media-sanitize')>('./media-sanitize')
-  vi.mocked(sanitizePilotMedia).mockImplementationOnce(actual.sanitizePilotMedia)
+  const actual = await vi.importActual<typeof import('./repair-import')>('./repair-import')
+  vi.mocked(prepareRepairImport).mockImplementationOnce(actual.prepareRepairImport)
   const upload = (url: string, bytes: Buffer) => f.routes.router.request(origin + url + '/video', {
     method:'POST', headers:{ origin, 'content-type':'video/mp4' }, body:Uint8Array.from(bytes),
   })
@@ -407,6 +408,61 @@ it('reissuing one job link revokes its previous token immediately and keeps pend
   expect((await f.get(other)).status).toBe(200)
 })
 
+it.each(['whole', 'range'] as const)('withholds technician proof and its headers when ownership changes while reading %s video', async kind => {
+  let mainOwns = false
+  const refresh = vi.fn(async (_id: CaseId) => {}), f = fixture(refresh), job = await f.job(1)
+  refresh.mockImplementation(createMainYield(f.store, () => mainOwns ? asId<CaseId>('main') : false).refresh)
+  await f.mirror(job.ticketId)
+  const tech = await f.grant(job.caseId, job.ticketId), id = await f.upload(tech, 13)
+  if (kind === 'range') {
+    const read = f.media.readRange!.bind(f.media)
+    vi.spyOn(f.media, 'readRange').mockImplementationOnce(async (...args) => { const bytes = await read(...args); mainOwns = true; return bytes })
+  } else {
+    const read = f.media.read.bind(f.media)
+    vi.spyOn(f.media, 'read').mockImplementationOnce(async mediaId => { const bytes = await read(mediaId); mainOwns = true; return bytes })
+  }
+  const response = await f.get(tech + '/media/' + id, kind === 'range' ? {range:'bytes=1-3'} : undefined)
+  expect(mainOwns).toBe(true)
+  expectEmptyDeniedProof(response)
+})
+
+function expectEmptyDeniedProof(response: Response, status = 401) {
+  expect(response.status).toBe(status)
+  expect(response.body).toBeNull()
+  for (const header of ['content-type','content-range','content-length','accept-ranges']) expect(response.headers.has(header)).toBe(false)
+  expect(response.headers.get('cache-control')).toContain('no-store')
+}
+
+it('drops bytes and file metadata when a pending recording is retired during playback', async () => {
+  const f = fixture(), job = await f.job(1)
+  await f.mirror(job.ticketId)
+  const tech = await f.grant(job.caseId, job.ticketId), id = await f.upload(tech, 15)
+  const read = f.media.read.bind(f.media)
+  vi.spyOn(f.media, 'read').mockImplementationOnce(async mediaId => {
+    const bytes = await read(mediaId)
+    f.store.repairs.retireMedia(id)
+    return bytes
+  })
+  const response = await f.get(tech + '/media/' + id)
+  expectEmptyDeniedProof(response, 404)
+})
+
+it('withholds reviewed proof when the staff session ends during a range read', async () => {
+  const f = fixture(), job = await f.job(1)
+  await f.mirror(job.ticketId)
+  const tech = await f.grant(job.caseId, job.ticketId), id = await f.upload(tech, 14)
+  expect((await f.post(tech + '/report', { mediaId:id, result:'not_fixed', workPerformed:'Checked the fitting',
+    failureReason:'', part:'', nextAction:'' })).status).toBe(200)
+  const read = f.media.readRange!.bind(f.media)
+  vi.spyOn(f.media, 'readRange').mockImplementationOnce(async (...args) => {
+    const bytes = await read(...args)
+    f.store.tokens.revokeStaffSession(f.staff)
+    return bytes
+  })
+  const response = await f.get(f.base(job.caseId, job.ticketId) + '/proof/' + id, { range:'bytes=1-3' })
+  expectEmptyDeniedProof(response)
+})
+
 it('checks every authorized shared case for main ownership and blocks the technician as soon as another guest yields', async () => {
   const refresh = vi.fn(async (_id: CaseId) => {}), f = fixture(refresh)
   const a = await f.job(1), b = await f.job(2), c = await f.job(3)
@@ -435,12 +491,12 @@ it('rechecks ownership after video processing and discards its staged bytes when
   refresh.mockImplementation(createMainYield(f.store, () => owns ? asId<CaseId>('main') : false).refresh)
   await f.mirror(a.ticketId)
   const tech = await f.grant(a.caseId,a.ticketId)
-  vi.mocked(sanitizePilotMedia).mockImplementationOnce(async bytes => { owns = true; return bytes })
+  const put = vi.spyOn(f.media, 'put')
+  vi.mocked(prepareRepairImport).mockImplementationOnce(async bytes => { owns = true; return {bytes,mime:'video/mp4',durationSeconds:2} })
   const remove = vi.spyOn(f.media,'delete')
   expect((await f.uploadResponse(tech,10)).status).toBe(409)
-  expect(remove).toHaveBeenCalledTimes(1)
-  const removed = remove.mock.calls[0][0]
-  expect(await f.media.read(removed)).toBeUndefined()
+  expect(put).not.toHaveBeenCalled()
+  expect(remove).not.toHaveBeenCalled()
   expect(f.store.repairs.count({caseId:a.caseId,ticketId:a.ticketId,contractorId:contractor})).toBe(0)
   expect(f.store.engine.world().tickets[a.ticketId].reports).toEqual([])
 })

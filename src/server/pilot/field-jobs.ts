@@ -4,6 +4,7 @@ import type { Actor, EventEnvelope, NewEvent } from '../../core/contracts/events
 import { asId, type MessageId, type TicketId } from '../../core/contracts/ids'
 import type { Directory, Contractor } from '../../core/contracts/reference'
 import type { TicketState, WorldState } from '../../core/contracts/state'
+import { requiresCompletionVideo } from '../../core/ticket-desk'
 import { mainCaseFor } from './main-ownership'
 import type { PilotStore } from './store'
 
@@ -93,6 +94,7 @@ export function createFieldJobs(deps: {
       queue: info.queue,
       canAccept,
       canReport,
+      ...(!staff && requiresCompletionVideo(t) && { requireCompletionVideo: true }),
       window: t.window,
       ...(staff && {
         candidates:
@@ -143,6 +145,7 @@ export function createFieldJobs(deps: {
       const saved = await store.transact((w) => {
         const t = w.tickets[ticketId]
         if (!allowed(t, w)) throw new JobUnavailable()
+        if (actor.kind === 'contractor' && input.action === 'done' && requiresCompletionVideo(t)) throw new JobChanged()
         const info = context(t)
         if (!info) throw new JobUnavailable()
         if (info.revision !== input.revision) throw new JobChanged()
