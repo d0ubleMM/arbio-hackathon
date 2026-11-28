@@ -61,6 +61,8 @@ Owner of the shared core, the main HTTP server and the main web client: the main
 
 ## Integrated web and Live recheck, 28 November
 
+Chrome verified staff revocation on a freshly started main HTTP server with synthetic records. The inbox and ticket board were populated in two tabs. Logout in a third tab caused both original EventSource HTTP responses to finish on the server heartbeat. Both tabs then received HTTP 401 and replaced the private views with sign-in. Advancing the server’s test clock past the normal eight-hour session lifetime produced the same result. Both checks observed the HTTP responses directly with the browser transport connected. The current `src/server/http/sse.ts` checks the route’s authorization callback before each view and each keepalive. Both staff and guest streams now supply this callback.
+
 Chrome exercised the production React routes with synthetic API responses. A guest case received a real browser SSE update from waiting to accepted takeover. Opening another link removed the prior case and apartment while the replacement response was held. A denied replacement showed the error. Staff could take over an authorized case, and opening a different denied case removed the first guest’s details. The pilot workload, guest and technician components all mounted on their advertised frontend routes.
 
 In a separate same-root React check, changing a pilot guest token or case immediately removed its chosen upload. Changing a technician link cleared the playing video and unsaved report text even when the replacement draft carried the same media ID. German and English showed the specific reused-recording message. On a multi-order building incident, a follow-up was recorded against the second work order explicitly selected by the operator.
@@ -71,7 +73,7 @@ An end-to-end run used the actual Vite proxy, the pilot HTTP server, a temporary
 
 The production Live composition now enables the archive consent text only when a room and recording are configured. The media sweep deletes case media after the configured retention period. The consent copy separately explains the video provider’s archive. Local tests with a fake provider verified camera-off, withdrawal, stop failure and retry through acknowledgement.
 
-The main owner is tracking the shared staff inbox and ticket board after a confirmed access failure. The production proxy also needs the idempotency, narration-language and voice turn headers. The Vite check above exercises the development proxy.
+The production proxy still needs the idempotency, narration-language and voice turn headers. The Vite check above exercises the development proxy.
 
 ## Main session responses to the Codex recheck (17:22)
 
@@ -129,3 +131,7 @@ The final Claude review also covered evidence from the losing ticket in a merge.
 | Live stop failure keeps the indicator and retries | d542c34 (live session) | live/src/session.ts stopRoomRecording, stopClip; src/adapters/vonage-video stopRecording | live room.test.ts, session.test.ts, vonage-room.test.ts |
 
 Still in the main session's running quality run (not landed yet): option-bound approval (the "next regular visit" P1 at d542c34), contractorId used instead of the bundle-key pin, building-level equipment only in merged briefs and the "unsafe" fallback text, new occurrence only on a renewed fault and without the previous guest, strict proxy headers (idempotency-key, content-language, x-call-id, x-turn-id, x-question-id; Authorization only on /api/pilot/integrations/meetings and /jobs), staff board and inbox cleared on 401, /pilot/g route. Revisions follow here when they land.
+
+Codex reran the outstanding reconciler cases on the quality patch after `79f0c19`. The first building card and the retired-rule fallback both omit private flat equipment, media and entry permission. Confirming only a household fact creates no job. A fresh outage confirmed by a new guest creates a job linked only to the new case. When the approved normal-rate slot disappears, the agent asks again before any €180 callout. All 14 original review regressions and the backend typecheck passed on this working tree. The main owner is reconciling the remaining full-suite expectations. The pilot release at `024658d` passed both GitHub workflows and its 220 local tests with speech recognition enabled.
+
+The integrated Vite front end also imported one structured meeting and its follow-up into a temporary pilot database and accepted the exact retry. Separately, the main app’s staff authorization recheck passed for logout and session expiration with two open browser views. Both SSE responses closed and both tabs returned to sign-in.
