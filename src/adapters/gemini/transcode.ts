@@ -48,6 +48,7 @@ export interface FfmpegOptions {
 
 /** A guest clip is short; anything larger than this is not worth re-encoding on a request path. */
 export const MAX_TRANSCODE_INPUT_BYTES = 200 * 1024 * 1024
+// ffmpeg can exit successfully at its file limit. The muxer limit must exceed the size we accept.
 const MAX_VIDEO_OUTPUT_BYTES = 200 * 1024 * 1024
 const MAX_IMAGE_OUTPUT_BYTES = 32 * 1024 * 1024
 
@@ -110,7 +111,7 @@ export function ffmpegArgs(inputPath: string, outputPath: string): string[] {
     '-f',
     'mp4',
     '-fs',
-    String(MAX_VIDEO_OUTPUT_BYTES),
+    String(MAX_VIDEO_OUTPUT_BYTES + 1),
     outputPath,
   ]
 }
@@ -144,7 +145,7 @@ export function ffmpegImageArgs(inputPath: string, outputPath: string): string[]
     '-update',
     '1',
     '-fs',
-    String(MAX_IMAGE_OUTPUT_BYTES),
+    String(MAX_IMAGE_OUTPUT_BYTES + 1),
     outputPath,
   ]
 }

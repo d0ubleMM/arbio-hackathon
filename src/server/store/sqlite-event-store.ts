@@ -1,4 +1,4 @@
-import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
+import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLOutputValue } from 'node:sqlite'
@@ -43,8 +43,7 @@ const SETUP = `
 
 function openDatabase(path: string): DatabaseSync {
   const location = path === IN_MEMORY ? IN_MEMORY : resolve(path)
-  if (location !== IN_MEMORY) preparePrivateSqliteFile(location)
-  const db = new DatabaseSync(location, { timeout: BUSY_TIMEOUT_MS })
+  const db = location === IN_MEMORY ? new DatabaseSync(location, { timeout: BUSY_TIMEOUT_MS }) : new PrivateSqliteDatabase(location, { timeout: BUSY_TIMEOUT_MS })
   try {
     db.exec(SETUP)
   } catch (error) {

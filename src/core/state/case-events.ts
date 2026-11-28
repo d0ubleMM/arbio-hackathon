@@ -40,9 +40,13 @@ function onCase<P extends { caseId: CaseId }>(change: (current: CaseState, paylo
 function withoutPlanAccess(c: CaseState): FactSet {
   if (!c.plan?.asks.some(ask => ask.kind === 'entry_consent' || ask.kind === 'presence_window')) return c.facts
   const facts = { ...c.facts }
-  delete facts[RESERVED_FACTS.accessMode]
-  delete facts[RESERVED_FACTS.accessFrom]
-  delete facts[RESERVED_FACTS.accessTo]
+  for (const key of [RESERVED_FACTS.accessMode, RESERVED_FACTS.accessFrom, RESERVED_FACTS.accessTo]) {
+    const fact = facts[key]
+    // Old OTP grants can refer to the verification event instead of the plan confirmation.
+    // Staff scheduling details can survive a revision, but permission to enter alone never does.
+    const independent = fact?.provenance === 'staff_stated' || fact?.provenance === 'system'
+    if (!independent || (key === RESERVED_FACTS.accessMode && fact?.value !== 'guest_present')) delete facts[key]
+  }
   return facts
 }
 

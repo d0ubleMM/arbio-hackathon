@@ -297,6 +297,19 @@ describe('staff views', () => {
     expect(h.engine.listenerCount()).toBe(0)
   })
 
+  it('serves a cold gallery of legacy photos concurrently with metadata stripped from each response', async () => {
+    const h = createHarness()
+    const cookie = await h.staffCookie()
+    const photo = await h.deps.media.put({ bytes: jpegWithMetadata(), mime: 'image/jpeg', kind: 'photo', origin: 'guest', capturedLive: false })
+    const responses = await Promise.all(Array.from({ length: 8 }, () =>
+      h.app.fetch(json('GET', `/api/staff/media/${photo.id}`, undefined, { cookie })),
+    ))
+    for (const response of responses) {
+      expect(response.status).toBe(200)
+      expect(marksIn(new Uint8Array(await response.arrayBuffer()))).toEqual([])
+    }
+  })
+
   it('serves media to staff only', async () => {
     const h = createHarness()
     const stored = await h.deps.media.put({ bytes: jpegWithMetadata(), mime: 'image/jpeg', kind: 'photo', origin: 'guest', capturedLive: false })

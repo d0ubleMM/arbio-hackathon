@@ -334,6 +334,7 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
 
   async function load(): Promise<void> {
     needsReplay = true
+    interrupted = undefined
     world = core.state.empty()
     byCase = new Map()
     performed = new Set()
@@ -349,7 +350,6 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
     for (const event of log) fold(event)
     unperformed = pendingEffects(log, world, deps.verificationRequests)
     needsReplay = false
-    interrupted = undefined
     logger.info('engine: log replayed', { events: log.length, seq: world.seq, pendingEffects: unperformed.length })
   }
 

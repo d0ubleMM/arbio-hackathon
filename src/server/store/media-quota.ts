@@ -1,4 +1,4 @@
-import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
+import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
 import { lstat, mkdir, opendir, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -53,8 +53,7 @@ export async function withMediaWriterLock<T>(path: string, work: () => Promise<T
   localWriters.add(path)
   let db: DatabaseSync | undefined
   try {
-    preparePrivateSqliteFile(path)
-    db = new DatabaseSync(path, { timeout: 0 })
+    db = new PrivateSqliteDatabase(path, { timeout: 0 }, true)
     for (;;) {
       try {
         db.exec('BEGIN IMMEDIATE')
