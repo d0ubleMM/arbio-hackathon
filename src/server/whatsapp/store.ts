@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { preparePrivateSqliteFile } from '../../shared/private-sqlite-file'
+import { PrivateSqliteDatabase } from '../../shared/private-sqlite-file'
 import type { AgentMessageSent, CaseId, ReservationId } from '@core/contracts'
 
 export const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -18,8 +18,7 @@ type Row = {
   reason: string | null
 }
 export function openWhatsAppStore(path: string) {
-  if (path !== ':memory:') preparePrivateSqliteFile(path)
-  const db = new DatabaseSync(path)
+  const db = path === ':memory:' ? new DatabaseSync(path) : new PrivateSqliteDatabase(path)
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS invites(hash TEXT PRIMARY KEY,stay TEXT NOT NULL,guest TEXT NOT NULL,expires INTEGER NOT NULL,used TEXT);
     CREATE TABLE IF NOT EXISTS peers(phone TEXT PRIMARY KEY,stay TEXT UNIQUE NOT NULL,guest TEXT NOT NULL,seen INTEGER NOT NULL);

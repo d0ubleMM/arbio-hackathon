@@ -481,6 +481,21 @@ describe('sqlite event store', () => {
     expect(modeOf(`${path}-shm`)).toBe(0o600)
   })
 
+  it.runIf(onPosix)('refuses shared SQLite directories and unsafe ancestors before creating the file', () => {
+    const dir = join(tempDir(), 'shared')
+    const child = join(dir, 'private')
+    mkdirSync(child, { recursive: true, mode: 0o700 })
+    for (const mode of [0o777, 0o1777]) {
+      chmodSync(dir, mode)
+      const path = join(dir, 'events.sqlite')
+      expect(() => openSqlite(path, sequentialIds())).toThrow(/trusted directory/i)
+      expect(existsSync(path)).toBe(false)
+      if (mode === 0o777) expect(() => openSqlite(join(child, 'events.sqlite'), sequentialIds())).toThrow(/trusted directory/i)
+    }
+    const store = openSqlite(join(child, 'events.sqlite'), sequentialIds())
+    return store.close()
+  })
+
   it.runIf(onPosix)('tightens a database file that already exists and leaves an existing directory as it is', async () => {
     const dir = join(tempDir(), 'shared')
     mkdirSync(dir, { mode: 0o755 })

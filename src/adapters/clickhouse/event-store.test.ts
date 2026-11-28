@@ -1,7 +1,10 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { checkpointPathForStream, openCheckpoint } from './checkpoint'
+import { clickHouseStreamKey } from './client'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
 import type {
@@ -714,6 +717,57 @@ describe('local checkpoint across restarts', () => {
     t.onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
     return { checkpointPath: join(dir, 'checkpoint.sqlite'), pageSize: 1 }
   }
+
+  it('keeps legacy fingerprints with their original stream when demo and primary run concurrently', async t => {
+    const dir = dirname(temporary(t).checkpointPath)
+    const legacy = join(dir, 'clickhouse-checkpoint.sqlite')
+    const primary = clickHouseStreamKey(CONFIG)
+    const demo = clickHouseStreamKey({ ...CONFIG, database: 'demo' })
+    const prior = setup({ store: { checkpointPath: legacy } })
+    const expected = await prior.store.append([opened(), message()], AT)
+    await prior.store.close()
+
+    const alternate = checkpointPathForStream(dir, demo)
+    expect(alternate).not.toBe(legacy)
+    expect(checkpointPathForStream(dir, primary)).toBe(legacy)
+    const running = setup({ fake: prior.fake, store: { checkpointPath: legacy } }).store
+    try {
+      expect(await running.readFrom(0)).toEqual(expected)
+      const demoCheckpoint = openCheckpoint(checkpointPathForStream(dir, demo), demo)
+      try { demoCheckpoint.settle(0) } finally { demoCheckpoint.close() }
+    } finally { await running.close() }
+    prior.fake.rows(TABLE).pop()
+    const restarted = setup({ fake: prior.fake, store: { checkpointPath: checkpointPathForStream(dir, primary) } }).store
+    try { await expect(restarted.lastSeq()).rejects.toBeInstanceOf(EventLogIntegrityError) }
+    finally { await restarted.close() }
+  })
+
+  it('detects an incomplete restore that loses or empties the registered legacy ledger', t => {
+    const dir = dirname(temporary(t).checkpointPath)
+    const legacy = join(dir, 'clickhouse-checkpoint.sqlite')
+    const primary = clickHouseStreamKey(CONFIG)
+    const demo = clickHouseStreamKey({ ...CONFIG, database: 'demo' })
+    const prior = openCheckpoint(legacy, primary)
+    prior.settle(3)
+    prior.close()
+    expect(checkpointPathForStream(dir, primary)).toBe(legacy)
+    renameSync(legacy, join(dir, 'old.sqlite'))
+    expect(() => checkpointPathForStream(dir, primary)).toThrow(/missing/i)
+    expect(checkpointPathForStream(dir, demo)).not.toBe(legacy)
+    writeFileSync(legacy, '', { mode: 0o600 })
+    expect(() => checkpointPathForStream(dir, primary)).toThrow(/legacy checkpoint owner/i)
+  })
+
+  it('refuses to establish a fresh baseline if the historical checkpoint identity is malformed', t => {
+    const dir = dirname(temporary(t).checkpointPath)
+    const legacy = join(dir, 'clickhouse-checkpoint.sqlite')
+    const original = openCheckpoint(legacy, clickHouseStreamKey(CONFIG))
+    original.settle(4)
+    original.close()
+    const db = new DatabaseSync(legacy)
+    try { db.exec("UPDATE state SET stream = 'damaged'") } finally { db.close() }
+    expect(() => checkpointPathForStream(dir, clickHouseStreamKey(CONFIG))).toThrow(/legacy checkpoint owner/i)
+  })
 
   it('authenticates the existing log on first adoption and checks its acknowledged position after restart', async t => {
     const options = temporary(t)

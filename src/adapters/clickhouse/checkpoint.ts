@@ -1,15 +1,56 @@
 import { createHash } from 'node:crypto'
-import { preparePrivateSqliteFile } from '@shared/private-sqlite-file'
-import { DatabaseSync } from 'node:sqlite'
+import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
+import { lstatSync } from 'node:fs'
+import { join } from 'node:path'
 
 interface FingerprintRow { seq: number; id: string; payload_enc: string }
 type Operation = 'append' | 'reset' | 'idle'
 interface State { stream: string; ack: number; op: Operation }
 
+const streamKey = /^[a-f0-9]{64}$/
+
+/** Cache the identity of the legacy checkpoint separately, so the primary and demo services
+ * can start independently even while the original writer holds its lifetime lock. */
+export function checkpointPathForStream(directory: string, stream: string): string {
+  if (!streamKey.test(stream)) throw Error('Invalid ClickHouse stream key')
+  const scoped = join(directory, `clickhouse-checkpoint-${stream}.sqlite`)
+  const legacy = join(directory, 'clickhouse-checkpoint.sqlite')
+  const routingPath = join(directory, 'clickhouse-checkpoint-routing.sqlite')
+  const file = lstatSync(legacy, { bigint: true, throwIfNoEntry: false })
+  if (!file && !lstatSync(routingPath, { throwIfNoEntry: false })) return scoped
+  if (file && (!file.isFile() || file.nlink !== 1n)) throw Error('Invalid legacy checkpoint file')
+  const routing = new PrivateSqliteDatabase(routingPath, { timeout: 2500 })
+  try {
+    routing.exec('CREATE TABLE IF NOT EXISTS legacy_owner (id INTEGER PRIMARY KEY CHECK(id=1), file TEXT NOT NULL, stream TEXT NOT NULL); BEGIN IMMEDIATE')
+    const saved = routing.prepare('SELECT file,stream FROM legacy_owner WHERE id=1').get()
+    if (saved && (typeof saved.stream !== 'string' || !streamKey.test(saved.stream))) throw Error('Invalid legacy checkpoint owner')
+    if (!file) {
+      if (saved?.stream === stream) throw Error('The registered legacy ClickHouse checkpoint is missing')
+      return scoped
+    }
+    const identity = `${file.dev}:${file.ino}`
+    let owner = saved?.stream
+    if (!saved || saved.file !== identity || owner === stream) {
+      const db = new PrivateSqliteDatabase(legacy, { readOnly: true })
+      try {
+        const hasState = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='state'").get()
+        const row = hasState ? db.prepare('SELECT stream FROM state WHERE id=1').get() : undefined
+        if (!row && !saved) return scoped // No acknowledged legacy baseline exists.
+        if (!row || typeof row.stream !== 'string' || !streamKey.test(row.stream)) throw Error('Invalid legacy checkpoint owner')
+        if (saved && row.stream !== owner) throw Error('Legacy checkpoint changed streams')
+        owner = row.stream
+      } finally { db.close() }
+      if (!saved || saved.file !== identity) routing.prepare('INSERT OR REPLACE INTO legacy_owner VALUES (1,?,?)').run(identity, owner)
+    }
+    if (owner === stream && lstatSync(scoped, { throwIfNoEntry: false })) throw Error('Conflicting ClickHouse checkpoints require reconciliation')
+    routing.exec('COMMIT')
+    return owner === stream ? legacy : scoped
+  } finally { routing.close() }
+}
+
 /** The trusted local copy contains only row fingerprints and the acknowledged write position. */
 export function openCheckpoint(path: string, stream: string) {
-  preparePrivateSqliteFile(path)
-  const db = new DatabaseSync(path)
+  const db = new PrivateSqliteDatabase(path, {}, true)
   try {
     // One writer owns this checkpoint for its lifetime, including while a remote write is in flight.
     db.exec(`PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL;

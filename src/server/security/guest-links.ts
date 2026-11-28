@@ -1,12 +1,11 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import type { GuestId, ReservationId } from '@core/contracts'
-import { preparePrivateSqliteFile } from '../../shared/private-sqlite-file'
+import { PrivateSqliteDatabase } from '../../shared/private-sqlite-file'
 
 /** Only the server key and a per-stay nonce together can reconstruct a guest's link. */
 export function openGuestLinks(path: string, secret: string) {
-  preparePrivateSqliteFile(path)
-  const db = new DatabaseSync(path)
+  const db = path === ':memory:' ? new DatabaseSync(path) : new PrivateSqliteDatabase(path)
   db.exec('CREATE TABLE IF NOT EXISTS links(stay TEXT PRIMARY KEY, nonce TEXT NOT NULL, digest TEXT UNIQUE NOT NULL)')
   if (
     !db

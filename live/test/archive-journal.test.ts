@@ -57,12 +57,60 @@ test('recording is opt-in and a second owner cannot stop an active deployment', 
   try {
     const { recordingId } = await owner.start('room-a', 'session-a', 'case-a')
     assert.throws(() => f.open(), /locked/i)
+    const peer = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { DatabaseSync } from 'node:sqlite'
+      const db = new DatabaseSync(process.argv[1], { timeout: 0 })
+      try { db.exec('BEGIN EXCLUSIVE'); process.exitCode = 1 }
+      catch (error) { if (error.errcode !== 5) throw error }
+      finally { db.close() }
+    `, f.path + '.lock'], { encoding: 'utf8' })
+    assert.equal(peer.status, 0, peer.stderr)
     await owner.recover()
     assert.equal(f.records.get(recordingId)?.status, 'started')
     await owner.stop(recordingId)
     assert.equal(f.rows()[0]?.status, 'stopped')
     assert.equal(statSync(f.path).mode & 0o777, 0o600)
   } finally { await owner.close() }
+})
+
+test('definitive start refusals stay rejected across recovery and restart', async (t) => {
+  const f = fixture(t)
+  const owner = f.open()!
+  try {
+    for (const status of [404, 409]) {
+      f.provider.start = async () => { throw Object.assign(new Error('refused'), { response: { status } }) }
+      await assert.rejects(owner.start('room', 'session', 'case'), /provider refused/)
+    }
+    await owner.stopRoom('room')
+    assert.equal(owner.pendingCount(), 0)
+  } finally { await owner.close() }
+  const next = f.open(false)!
+  try {
+    await next.recover(true)
+    for (const row of f.rows()) {
+      assert.equal(row.status, 'rejected')
+      await next.stop(String(row.operation))
+    }
+    assert.equal(next.pendingCount(), 0)
+    assert.deepEqual(f.calls, [])
+  } finally { await next.close() }
+})
+
+test('orderly shutdown records a delayed start refusal before releasing the journal', async t => {
+  const f = fixture(t)
+  let respond!: () => void
+  const gate = new Promise<void>(resolve => { respond = resolve })
+  f.provider.start = async () => {
+    await gate
+    throw Object.assign(new Error('missing session'), { response: { status: 404 } })
+  }
+  const journal = f.open()!
+  const start = assert.rejects(journal.start('room', 'session', 'case'), /provider refused/)
+  const closing = journal.close()
+  respond()
+  await Promise.all([start, closing])
+  const next = f.open(false)!
+  try { assert.equal(next.pendingCount(), 0) } finally { await next.close() }
 })
 
 test('restart recovers only its running archive and preserves stopped archives and their scoped case references', async (t) => {
