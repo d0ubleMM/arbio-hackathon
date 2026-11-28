@@ -481,6 +481,15 @@ describe('sqlite event store', () => {
     expect(modeOf(`${path}-shm`)).toBe(0o600)
   })
 
+  it.runIf(onPosix)('refuses a shared writable directory before creating a SQLite file', () => {
+    const dir = join(tempDir(), 'shared')
+    mkdirSync(dir)
+    chmodSync(dir, 0o777)
+    const path = join(dir, 'events.sqlite')
+    expect(() => openSqlite(path, sequentialIds())).toThrow(/trusted directory/i)
+    expect(existsSync(path)).toBe(false)
+  })
+
   it.runIf(onPosix)('tightens a database file that already exists and leaves an existing directory as it is', async () => {
     const dir = join(tempDir(), 'shared')
     mkdirSync(dir, { mode: 0o755 })
