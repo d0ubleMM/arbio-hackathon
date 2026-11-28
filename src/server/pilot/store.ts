@@ -168,7 +168,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
   const engine: Pick<Engine, 'world' | 'eventsOfCase' | 'submit'> = {
     world() { refresh(); return structuredClone(projection) },
     eventsOfCase(caseId) { refresh(); return structuredClone(caseLedger.get(caseId) ?? []) },
-    async submit(events) { return append(() => events) },
+    async submit(events, when) { return append(() => when && !when(structuredClone(projection)) ? [] : events) },
   }
   async function openCase(input: OpenCase, beforeCreate?: () => void): Promise<CaseId> {
     const channel = input.channel ?? 'voice'

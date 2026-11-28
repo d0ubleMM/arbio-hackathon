@@ -6,7 +6,7 @@ import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { Hono, type Context } from 'hono'
 import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
 import type { HttpDeps } from '../../core/contracts/modules'
-import { asId, type CaseId } from '../../core/contracts/ids'
+import { asId, type CaseId, type ReservationId } from '../../core/contracts/ids'
 import type { Redactor } from '../../core/contracts/security'
 
 type VoiceDeps = Pick<HttpDeps,
@@ -36,14 +36,18 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
     const access = deps.tokens.verifyGuestToken(c.req.param('token'))
     if (!access) return c.body(null, 401)
 
-    const world = deps.engine.world()
     const caseId = asId<CaseId>(c.req.param('caseId'))
-    if (world.cases[caseId]?.reservationId !== access.reservationId) return c.body(null, 404)
-    const view = getView(caseId)
-    if (view.handledBy === 'team' || world.cases[caseId]?.status === 'handed_over' ||
-        callLifecycle(deps.engine.eventsOfCase(caseId)).phase !== 'assistant') return c.body(null, 409)
-    const message = view.messages.find(m => m.id === c.req.param('messageId') && m.from === 'assistant')
-    if (!message?.text.trim()) return c.body(null, 404)
+    function currentReply(reservationId: ReservationId) {
+      const cs = deps.engine.world().cases[caseId]
+      if (cs?.reservationId !== reservationId) return 404
+      const view = getView(caseId)
+      const call = callLifecycle(deps.engine.eventsOfCase(caseId))
+      if (view.handledBy === 'team' || cs.status === 'handed_over' || call.phase !== 'assistant') return 409
+      const message = view.messages.find(m => m.id === c.req.param('messageId') && m.from === 'assistant')
+      return message?.text.trim() ? {id:message.id, text:message.text, language:view.language, phaseRevision:call.phaseRevision} : 404
+    }
+    const selected = currentReply(access.reservationId)
+    if (typeof selected === 'number') return c.body(null, selected)
 
     const format = c.req.query('format') ?? 'opus'
     if (format !== 'opus' && format !== 'wav') return c.body(null, 400)
@@ -57,13 +61,13 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
     }
     try {
       const redact = redactor.forReservation(access.reservationId)
-      const safeText = redact(message.text)
+      const safeText = redact(selected.text)
       // Read a greeting naturally. Private details elsewhere stay in the authenticated text view.
       const greeting = safeText.replace(/\b(Hallo|Hi|Hey|Hello|Guten Tag)\s+(?:\[GUEST_NAME\][\s-]*)+(?=[,.!?]|$)/gi, '$1')
       const hasPrivateDetail = /\[(?:ADDRESS|CARD|CODE|EMAIL|GUEST_NAME|IBAN|NUMBER|PHONE|SECRET|TOKEN)\]/.test(greeting)
       let text = safeText
       if (hasPrivateDetail) {
-        const privateReply = view.language.toLowerCase().startsWith('de')
+        const privateReply = selected.language.toLowerCase().startsWith('de')
           ? 'Diese Antwort enthält persönliche Angaben. Du kannst sie im Chat lesen.'
           : 'This reply contains private details. You can read it in the chat.'
         text = redact(privateReply)
@@ -71,7 +75,7 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
         text = redact(greeting)
       }
       const key = createHash('sha256').update(JSON.stringify([
-        access.reservationId, caseId, message.id, text, view.language, speech.voiceId, format,
+        access.reservationId, caseId, selected.id, text, selected.language, speech.voiceId, format,
       ])).digest('base64url')
       c.header('Content-Type', audioType)
       c.header('Accept-Ranges', 'none')
@@ -96,8 +100,15 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
         return c.body(null, 429)
       }
       const audio = await cache.stream(key, c.req.raw.signal, () => streamGradiumReply(speech, { logger: deps.logger, fetch: request }, {
-        text, language: view.language, format, signal: c.req.raw.signal,
+        text, language: selected.language, format, signal: c.req.raw.signal,
       }))
+      const grant = deps.tokens.verifyGuestToken(c.req.param('token'))
+      const latest = grant?.reservationId === access.reservationId ? currentReply(grant.reservationId) : 401
+      if (typeof latest === 'number' || latest.text !== selected.text || latest.language !== selected.language ||
+          latest.phaseRevision !== selected.phaseRevision) {
+        void audio.cancel().catch(() => {})
+        return c.body(null, typeof latest === 'number' ? latest : 409)
+      }
       return c.body(audio)
     } catch {
       return c.body(null, 502)

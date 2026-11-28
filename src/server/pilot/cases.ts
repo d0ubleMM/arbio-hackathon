@@ -140,13 +140,13 @@ export function createPilotCases(
   }
   const engine = {
     ...store.engine,
-    async submit(events: NewEvent[]) {
+    async submit(events: NewEvent[], when?: (world: WorldState) => boolean) {
       const first = events.find((e) => e.payload.type === 'guest.message_received')
       if (
         first?.payload.type !== 'guest.message_received' ||
         events.some((e) => e.payload.type === 'case.handed_over')
       )
-        return store.engine.submit(events)
+        return store.engine.submit(events, when)
       const p = first.payload,
         c = store.engine.world().cases[p.caseId]
       if (!c) throw new PilotConflict()
@@ -161,10 +161,12 @@ export function createPilotCases(
         latestReview(ledger)?.status === 'review' ||
         (c.status === 'resolved' && !recurrence)
       )
-        return store.engine.submit(events)
+        return store.engine.submit(events, when)
       const assessment = await intelligence.assess(episode(c), redactor.forReservation(c.reservationId)(p.text))
+      if (when && assessment.action === 'diagnose_wifi' && !when(store.engine.world())) return []
       const report = assessment.action === 'diagnose_wifi' ? await wifi.inspect(c) : []
       return store.transact((w) => {
+        if (when && !when(w)) return []
         const stored = w.cases[c.id]
         if (!stored || (stored.status === 'resolved') !== recurrence || stored.resolution.reopenCount !== c.resolution.reopenCount) throw new PilotConflict()
         const current = episode(stored)

@@ -2,13 +2,40 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createPilotApp, pilotOrigin } from './app'
 import { openPilotStore } from './store'
+import { createPilotCases } from './cases'
+import { createDirectory } from '../directory'
+import { createRedactor, createSecretResolver } from '../security'
+import { loadPilotReference } from './reference'
 
 const upstream = 'http://127.0.0.1:8801'
 const outside = 'https://guests.example.test'
 const forwarded = { 'x-forwarded-host': 'other.example.test', 'x-forwarded-proto': 'http', forwarded: 'host=other.example.test;proto=http' }
+
+it.each(['ask_guest','diagnose_wifi'] as const)('rechecks the guest grant before %s effects after assessment', async action => {
+  const store = openPilotStore(':memory:')
+  try {
+    const { reference } = loadPilotReference(), directory = createDirectory(reference)
+    const redactor = createRedactor({directory,secrets:createSecretResolver(reference.secrets)})
+    const booking = reference.reservations[0], unit = directory.getUnit(booking.unitId)!
+    const caseId = await store.openCase({reservationId:booking.id,unitId:booking.unitId,buildingId:unit.buildingId,language:'de'})
+    const grant = store.tokens.issueGuestToken(booking.id)
+    const checkAreaOutage = vi.fn(async () => [])
+    const cases = createPilotCases(store,directory,redactor,{assess:async () => {
+      store.tokens.revokeGuestToken(grant.token)
+      return {kind:'wifi',source:'local',tone:'calm',escalation:null,action,reply:'Was fehlt?',staffTip:''}
+    }},{lookup:{checkAreaOutage}})
+    const seq = store.engine.world().seq
+    const result = await cases.engine.submit([{actor:{kind:'guest',reservationId:booking.id},payload:{
+      type:'guest.message_received',caseId,messageId:store.ids.next('message'),text:'Ich habe eine Frage.',via:'voice',mediaIds:[],
+    }}], () => !!store.tokens.verifyGuestToken(grant.token))
+    expect(result).toEqual([])
+    expect(store.engine.world().seq).toBe(seq)
+    expect(checkAreaOutage).not.toHaveBeenCalled()
+  } finally { store.close() }
+})
 
 it.each([undefined, upstream, outside])('shares case and job links on the configured origin and authorizes both Pilot namespaces independently (%s)', async shareBaseUrl => {
   const store = openPilotStore(':memory:')

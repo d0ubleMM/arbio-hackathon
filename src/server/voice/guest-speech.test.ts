@@ -29,7 +29,7 @@ function fixture() {
   const app = new Hono().route('/', createGuestVoiceRoutes(deps, {
     forReservation, generic: () => { throw new Error('Unscoped redaction') },
   }, upstream))
-  return { app, reply, config, getView, limit, upstream, forReservation }
+  return { app, reply, config, getView, limit, upstream, forReservation, verify }
 }
 
 test('renders only the reservation-redacted assistant reply in the language of the guest view', async () => {
@@ -215,6 +215,38 @@ test('a second microphone turn waits for this participant’s active transcripti
   answer.resolve('The tap is leaking.')
   expect((await first).status).toBe(200)
   expect((await turn()).status).toBe(200)
+})
+
+test('a guest grant revoked during local transcription cannot add a call turn', async () => {
+  const f = createVoiceHandoverDemo({language:'en'})
+  const ready = deferred(), answer = deferred<string>()
+  const original = f.tokens.verifyGuestToken
+  const verify = vi.fn(original)
+  const app = createVoiceCallRoutes({...f,tokens:{...f.tokens,verifyGuestToken:verify}}, f.redactor, {
+    transcribe: async () => { ready.resolve(); return answer.promise },
+  })
+  const seq = f.engine.world().seq
+  const pending = app.request('/api/g/'+f.guestToken+'/cases/'+f.caseId+'/call/turn', {method:'POST',
+    headers:{'content-type':'audio/wav','x-turn-id':randomUUID()},body:Uint8Array.of(1)})
+  await ready.promise
+  verify.mockReturnValue(undefined)
+  answer.resolve('I would like a human.')
+  expect((await pending).status).toBe(401)
+  expect(f.engine.world().seq).toBe(seq)
+})
+
+test.each(['expired','handover','changed reply'] as const)('a pending synthesized reply respects %s before returning audio', async change => {
+  const f = fixture(), started = deferred(), rendered = deferred<Response>()
+  f.upstream.mockImplementationOnce(async () => { started.resolve(); return rendered.promise })
+  const pending = f.app.request(path)
+  await started.promise
+  if (change === 'expired') f.verify.mockReturnValue(false)
+  else if (change === 'handover') f.getView.mockReturnValue({language:'de',handledBy:'team',messages:[f.reply]})
+  else f.reply.text = 'Neue Auskunft.'
+  rendered.resolve(new Response(Uint8Array.of(7),{headers:{'content-type':'audio/ogg'}}))
+  const result = await pending
+  expect(result.status).toBe(change === 'expired' ? 401 : 409)
+  expect((await result.bytes()).length).toBe(0)
 })
 
 
