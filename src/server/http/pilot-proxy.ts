@@ -254,7 +254,7 @@ export function registerPilotProxy(app: Hono<AppEnv>, options: PilotProxyOptions
     let upstream: Response
     try {
       // A slow mobile upload must not consume the Pilot's separate 45-second processing window.
-      const signal = bodySignal ? AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(50_000)]) : c.req.raw.signal
+      const signal = bodySignal ? AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(45_000)]) : c.req.raw.signal
       upstream = await send(target, { method: c.req.method, headers, body, redirect: 'manual', signal })
     } catch {
       return fail(c, 'unavailable')

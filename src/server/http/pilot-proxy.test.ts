@@ -355,19 +355,41 @@ describe('pilot assistant camera uploads', () => {
 
   it('gives the Pilot its own processing deadline after the mobile upload finishes', async () => {
     const uploadDeadline = new AbortController()
-    const timeout = AbortSignal.timeout.bind(AbortSignal)
-    const timer = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => ms === 45_000 ? uploadDeadline.signal : timeout(ms))
+    const processingDeadline = new AbortController()
+    const timer = vi.spyOn(AbortSignal, 'timeout')
+      .mockReturnValueOnce(uploadDeadline.signal)
+      .mockReturnValueOnce(processingDeadline.signal)
     try {
       const upstream = vi.fn<typeof fetch>(async (_target, init) => {
         uploadDeadline.abort()
         expect(init?.signal?.aborted).toBe(false)
+        processingDeadline.abort()
+        expect(init?.signal?.aborted).toBe(true)
         return new Response(null,{status:204})
       })
       const app = new Hono<AppEnv>()
       registerPilotProxy(app,{pilotUrl:'http://127.0.0.1:8801',fetch:upstream})
       expect((await app.request(origin+path,{method:'POST',body:'frame'})).status).toBe(204)
       expect(upstream).toHaveBeenCalledTimes(1)
+      expect(timer.mock.calls).toEqual([[45_000], [45_000]])
     } finally { timer.mockRestore() }
+  })
+
+  it('continues to propagate a real guest disconnect during Pilot processing', async () => {
+    const guest = new AbortController()
+    const upstreamAborted: (boolean | undefined)[] = []
+    const upstream = vi.fn<typeof fetch>(async (_target, init) => {
+      upstreamAborted.push(init?.signal?.aborted)
+      guest.abort()
+      upstreamAborted.push(init?.signal?.aborted)
+      throw guest.signal.reason
+    })
+    const app = new Hono<AppEnv>()
+    registerPilotProxy(app, { pilotUrl: 'http://127.0.0.1:8801', fetch: upstream })
+    const result = await app.request(origin + path, { method: 'POST', body: 'frame', signal: guest.signal })
+    expect(result.status).toBe(503)
+    expect(upstreamAborted).toEqual([false, true])
+    expect(upstream).toHaveBeenCalledTimes(1)
   })
 })
 
