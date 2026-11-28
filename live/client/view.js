@@ -56,6 +56,8 @@ export function render(s) {
   // Stage: assistant orb while the camera is off, the guest's picture only while inspecting.
   const now = Date.now()
   const hl = s.highlight && s.highlight.until > now ? s.highlight : null
+  $('stage').classList.toggle('inspecting', s.cameraOn)
+  show($('ink'), s.cameraOn)
   show($('orb'), !s.cameraOn)
   $('orb').className = `orb ${phase}`
   show($('preview'), s.cameraOn && !(hl && hl.frozenUrl))

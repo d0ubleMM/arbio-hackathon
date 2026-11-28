@@ -39,6 +39,7 @@ export function systemInstruction(brief: LiveSessionBrief): string {
     '- Lead the conversation: after the guest answered, say what comes next. Do not go silent unless you wait for something to become visible.',
     '- Ask for the camera (`request_camera`) only when seeing helps. Give one camera instruction at a time with `guide`.',
     '- When you refer to something visible, call `highlight` with a short description of the object; the system marks it on the picture.',
+    '- Watch for the guest pointing at or circling something — either physically with their hand/index finger in the camera frame or via a cyan point/circle drawn on the picture. Immediately identify the object they are indicating (not their hand), tell them briefly with `say`, record any matching fact, and call `highlight` on that exact object.',
     '- Take stills or clips only for the evidence listed, with its evidenceId, and only when the object is clearly in view in the latest frame.',
     '- Say that you see something only if it is in the latest frame. For each evidence item: ask the guest to show it, then call `wait` until the latest frame shows it, then capture. Never capture or describe something that is not in the current frame.',
     '- Report facts only with the listed keys and allowed values. Use confidence below 0.6 when unsure.',
@@ -70,8 +71,21 @@ function describeEvent(ev: BrainEvent): string {
       return ev.on ? 'The guest turned the camera on. The latest frame is attached.' : 'The guest turned the camera off.'
     case 'choice':
       return `The guest tapped the choice "${ev.label}" (id ${ev.id}).`
+    case 'point': {
+      const x1000 = Math.round(ev.x * 1000)
+      const y1000 = Math.round(ev.y * 1000)
+      const how = ev.source === 'hand' ? 'with their hand (marked in bright cyan on the image)' : 'on the picture (marked in bright cyan on the image)'
+      if (ev.mode === 'circle' && ev.box) {
+        const ymin = Math.round(ev.box.y * 1000)
+        const xmin = Math.round(ev.box.x * 1000)
+        const ymax = Math.round(Math.min(1, ev.box.y + ev.box.h) * 1000)
+        const xmax = Math.round(Math.min(1, ev.box.x + ev.box.w) * 1000)
+        return `The guest circled an area ${how} around box_2d [${ymin}, ${xmin}, ${ymax}, ${xmax}] (0-1000 scale, center y=${y1000}, x=${x1000}). Identify what is inside the circled area (not the guest's hand), briefly tell the guest what you recognize with \`say\`, report any matching fact, and call \`highlight\` on that exact object.`
+      }
+      return `The guest pointed at a spot ${how} at normalized (${ev.x.toFixed(2)}, ${ev.y.toFixed(2)}) (0-1000 scale: y=${y1000}, x=${x1000}). Identify the exact object or detail at that spot (not the guest's hand), briefly tell the guest what you recognize with \`say\`, report any matching fact, and call \`highlight\` on that exact object.`
+    }
     case 'observe':
-      return 'No new words from the guest. Look at the latest frame: has anything changed that matters (object in view, step result visible)? Call `wait` if not.'
+      return 'No new words from the guest. Look at the latest frame: has anything changed that matters (object in view, step result visible, or the guest physically pointing at or circling something with their hand)? If they are pointing at something, identify and highlight it; otherwise call `wait` if nothing changed.'
     case 'captured':
       return ev.ok ? `The ${ev.what} "${ev.label}" was captured.` : `The ${ev.what} "${ev.label}" could not be captured (${ev.reason ?? 'unknown'}).`
     case 'time_low':
@@ -236,15 +250,36 @@ async function postJson(url: string, key: string, body: unknown, signal: AbortSi
   return JSON.parse(text)
 }
 
+export interface PointAnchor {
+  mode: 'point' | 'circle'
+  x: number
+  y: number
+  box?: LiveBox
+}
+
+export function locateBoxPrompt(what: string, anchor?: PointAnchor): string {
+  const base = `Find this object in the image: ${what.slice(0, 120)}`
+  if (!anchor) {
+    return `${base}\nReturn JSON {"box_2d":[ymin,xmin,ymax,xmax]} normalised to 0-1000, or {"box_2d":null} if it is not visible.`
+  }
+  const x1000 = Math.round(anchor.x * 1000)
+  const y1000 = Math.round(anchor.y * 1000)
+  const where =
+    anchor.mode === 'circle' && anchor.box
+      ? `inside the cyan circled region near box_2d [${Math.round(anchor.box.y * 1000)},${Math.round(anchor.box.x * 1000)},${Math.round(Math.min(1, anchor.box.y + anchor.box.h) * 1000)},${Math.round(Math.min(1, anchor.box.x + anchor.box.w) * 1000)}]`
+      : `at or right next to the cyan target marker near [y=${y1000}, x=${x1000}]`
+  return `${base}\nFocus on the object ${where} (0-1000 scale). Box the object itself (not the guest's hand or fingers).\nReturn JSON {"box_2d":[ymin,xmin,ymax,xmax]} normalised to 0-1000, or {"box_2d":null} if it is not visible.`
+}
+
 /** Second call on the frame the brain saw: returns a 0..1 box for the described object, or null. */
-export async function locateBox(cfg: GeminiConfig, jpegBase64: string, what: string, signal: AbortSignal): Promise<LiveBox | null> {
+export async function locateBox(cfg: GeminiConfig, jpegBase64: string, what: string, signal: AbortSignal, anchor?: PointAnchor): Promise<LiveBox | null> {
   const body = {
     contents: [
       {
         role: 'user',
         parts: [
           { inlineData: { mimeType: 'image/jpeg', data: jpegBase64 } },
-          { text: `Find this object in the image: ${what.slice(0, 120)}\nReturn JSON {"box_2d":[ymin,xmin,ymax,xmax]} normalised to 0-1000, or {"box_2d":null} if it is not visible.` },
+          { text: locateBoxPrompt(what, anchor) },
         ],
       },
     ],
@@ -324,6 +359,7 @@ export function createGeminiBrain(brief: LiveSessionBrief, cfg: GeminiConfig, lo
       const calls: Part['functionCall'][] = (json?.candidates?.[0]?.content?.parts ?? []).map((p: Part) => p.functionCall).filter(Boolean)
       log.info('gemini decided', { event: ev.kind, ms: Date.now() - t0, calls: calls.map((c) => c!.name).join(','), frame: !!ctx.frame })
 
+      const anchor: PointAnchor | undefined = ev.kind === 'point' ? { mode: ev.mode, x: ev.x, y: ev.y, ...(ev.box ? { box: ev.box } : {}) } : undefined
       const out: unknown[] = []
       for (const c of calls) {
         const args = (c!.args ?? {}) as Record<string, unknown>
@@ -334,7 +370,7 @@ export function createGeminiBrain(brief: LiveSessionBrief, cfg: GeminiConfig, lo
           const label = String(args.label ?? what).slice(0, 60)
           // Freeze-frame highlight: locate the object on exactly this frame, then deliver the box late.
           const t1 = Date.now()
-          void locateBox(cfg, frame.jpegBase64, what, AbortSignal.timeout(10_000))
+          void locateBox(cfg, frame.jpegBase64, what, AbortSignal.timeout(10_000), anchor)
             .then((box) => {
               log.info('gemini box', { ms: Date.now() - t1, found: !!box })
               if (box) emit([{ tool: 'highlight', box, label, ttlMs: 6000 }])

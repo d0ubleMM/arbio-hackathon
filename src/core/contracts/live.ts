@@ -166,12 +166,35 @@ export type LiveServerMessage =
   | { type: 'ended'; reason: LiveEndReason }
   | { type: 'error'; code: string; message: string }
 
+/** Normalized point relative to the frame. Values 0..1, origin top-left. */
+export interface LivePoint {
+  x: number
+  y: number
+}
+
 /** Client to server. Binary frames (microphone audio, 16-bit PCM) may be sent alongside these JSON messages. */
 export type LiveClientMessage =
   | { type: 'hello'; sessionToken: string; consent: { recording: boolean }; capabilities: { camera: boolean; microphone: boolean } }
   | { type: 'audio_format'; encoding: 'pcm16'; sampleRate: number; channels: 1 }
   /** Low-rate, low-resolution preview frame. */
   | { type: 'frame'; ts: number; width: number; height: number; jpegBase64: string }
+  /**
+   * The guest pointed at or circled something in the video (with their hand in front of the camera, or by
+   * tapping / circling on the picture). The attached preview frame carries the visual mark so the model sees
+   * the exact spot; full-resolution evidence stills remain clean.
+   */
+  | {
+      type: 'point'
+      mode: 'point' | 'circle'
+      source: 'hand' | 'pointer'
+      x: number
+      y: number
+      box?: LiveBox
+      ts: number
+      width: number
+      height: number
+      jpegBase64: string
+    }
   /** Full-resolution answer to a capture request of kind 'still'. */
   | { type: 'still'; captureId: string; width: number; height: number; jpegBase64: string }
   /** Recorded clip for a capture request. Empty dataBase64 means the take was interrupted and is discarded. */

@@ -1,7 +1,7 @@
 /**
  * Local types of the live engine. The wire types come from the shared contract src/core/contracts/live.ts.
  */
-import type { LiveFactValue, LiveSessionBrief, LiveSessionState, LiveEndReason } from '../../src/core/contracts/live.ts'
+import type { LiveBox, LiveFactValue, LiveSessionBrief, LiveSessionState, LiveEndReason } from '../../src/core/contracts/live.ts'
 
 export type * from '../../src/core/contracts/live.ts'
 
@@ -36,6 +36,16 @@ export type BrainEvent =
   | { kind: 'utterance'; text: string }
   | { kind: 'camera'; on: boolean }
   | { kind: 'choice'; id: string; label: string }
+  /** The guest pointed at or circled something in the video (with their hand or directly on the picture). */
+  | {
+      kind: 'point'
+      mode: 'point' | 'circle'
+      source: 'hand' | 'pointer'
+      x: number
+      y: number
+      box?: LiveBox
+      frame: BrainFrame
+    }
   /** Periodic look at the picture while the camera is on and the assistant is waiting for something visible. */
   | { kind: 'observe' }
   | { kind: 'captured'; what: 'still' | 'clip'; label: string; evidenceId?: string; ok: boolean; reason?: string }
