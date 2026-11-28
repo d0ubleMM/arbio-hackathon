@@ -257,8 +257,9 @@ export interface VerificationService {
 
 /** Keeps provider request ids out of the event log. */
 export interface VerificationRequestStore {
-  save(input: { caseId: CaseId; purpose: VerificationPurpose; requestId: string; createdAt: IsoTime }): void
-  find(caseId: CaseId, purpose: VerificationPurpose): { requestId: string; attempts: number; createdAt: IsoTime } | undefined
+  /** Refuses a provider handle already bound to a different challenge. */
+  save(input: { caseId: CaseId; purpose: VerificationPurpose; requestId: string; createdAt: IsoTime; recipient?: string }): boolean
+  find(caseId: CaseId, purpose: VerificationPurpose, recipient?: string): { requestId: string; attempts: number; createdAt: IsoTime } | undefined
   bumpAttempts(caseId: CaseId, purpose: VerificationPurpose): number
   clear(caseId: CaseId, purpose: VerificationPurpose): void
   /** Forgets all pending requests (demo reset). */

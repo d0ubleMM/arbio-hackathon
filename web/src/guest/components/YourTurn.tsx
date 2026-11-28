@@ -273,8 +273,11 @@ function VerificationAsk({
   const [sent, setSent] = useState(false)
   const [code, setCode] = useState('')
   const [result, setResult] = useState<'wrong' | 'ok' | null>(null)
+  const [sendFailed, setSendFailed] = useState(false)
   const send = async () => {
-    if (await onStart(purpose)) setSent(true)
+    const started = await onStart(purpose)
+    setSendFailed(!started)
+    if (started) setSent(true)
   }
   const check = async (event: FormEvent) => {
     event.preventDefault()
@@ -285,6 +288,7 @@ function VerificationAsk({
   return (
     <>
       <p className="turn__question">{prompt}</p>
+      {sendFailed && <p className="field-hint is-urgent" role="alert">{t('guest.codeUnavailable')}</p>}
       {!sent ? (
         <>
           {!prompt.trim() && <p className="turn__note">{t('guest.codeIntro')}</p>}

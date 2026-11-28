@@ -20,6 +20,20 @@ describe('verification request store', () => {
     expect(store.find(caseA, 'reveal_access_secret')).toStrictEqual({ requestId: 'req_1', attempts: 0, createdAt: T1 })
   })
 
+  it('preserves attempts on retries and binds each handle to its original case, purpose and handset', () => {
+    const store = createVerificationRequestStore()
+    const first = {caseId:caseA, purpose:'entry_consent' as const, requestId:'req_bound', createdAt:T1, recipient:'+12025550139'}
+    expect(store.save(first)).toBe(true)
+    store.bumpAttempts(caseA, 'entry_consent')
+    expect(store.save({...first,createdAt:T2})).toBe(true)
+    expect(store.save({...first,caseId:caseB})).toBe(false)
+    expect(store.save({...first,purpose:'change_reservation'})).toBe(false)
+    expect(store.save({...first,recipient:'+12025550149'})).toBe(false)
+    expect(store.find(caseA,'entry_consent',first.recipient)?.attempts).toBe(1)
+    expect(store.find(caseA,'entry_consent','+12025550149')).toBeUndefined()
+    expect(store.find(caseA,'entry_consent',first.recipient)).toBeUndefined()
+  })
+
   it('counts attempts and returns the new count', () => {
     const store = createVerificationRequestStore()
     store.save({ caseId: caseA, purpose: 'accept_compensation', requestId: 'req_1', createdAt: T1 })

@@ -92,6 +92,8 @@ export interface AppConfig {
   gemini?: GeminiConfig
   gradium?: GradiumConfig
   vonage?: VonageConfig
+  /** Verify v2 credentials are independent of the Messages sender and webhook credentials. */
+  vonageVerify?: VonageConfig
   clickhouse?: ClickHouseConfig
   tavily?: TavilyConfig
   localModel?: LocalModelConfig

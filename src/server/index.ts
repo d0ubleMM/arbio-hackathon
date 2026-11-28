@@ -42,6 +42,7 @@ import { knowledgeApi } from '@core/knowledge'
 import { proactiveApi } from '@core/proactive'
 import { seedPlaybooks, seedPolicyRules, seedReference } from '@data/seed'
 import { applyDemoPhones, createDirectory, summarizeDemoPhones } from '@server/directory'
+import { fixtureVerifyHandset } from './directory/verify-handset'
 import {
   createLogger,
   createPseudonymizer,
@@ -205,6 +206,14 @@ async function build(): Promise<Runtime & { generated: string[] }> {
 
   const adapters = selectAdapters(config, { logger, clock })
   logAdapters(adapters, logger)
+  // Main currently imports Arbio's fictional seed. Real Verify must never use a seed phone or
+  // the demo override shared by several guests. Bind a separate handset to one stay on wall time.
+  const liveVerify = !!(config.vonageVerify ?? config.vonage)
+  const handset = liveVerify && config.demoMode
+    ? fixtureVerifyHandset(directory, process.env.PILOT_VERIFY_TEST_PHONE?.trim(), process.env.PILOT_VERIFY_TEST_RESERVATION?.trim(),
+      systemClock.now, seedReference.guests)
+    : undefined
+  logger.info('start.verify_fixture', { bound: !!handset, reservationId: handset?.reservationId })
 
   let engine: EngineHandle | undefined
   const sink = createLiveSink({ media, uploadValidator, logger, host: () => engine })
@@ -216,6 +225,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     store,
     media,
     verificationRequests,
+    verificationRecipient: (id: ReservationId) => handset?.recipient(id),
     directory,
     playbooks,
     policyRules,

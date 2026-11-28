@@ -21,6 +21,7 @@ describe('adapter selection', () => {
       ['decision', false],
       ['speech', false],
       ['messaging', false],
+      ['verification', false],
       ['analytics', false],
       ['tickets', false],
     ])

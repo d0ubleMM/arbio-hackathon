@@ -128,6 +128,8 @@ export interface EngineDeps {
   store: EventStore
   media: MediaStore
   verificationRequests: VerificationRequestStore
+  /** Overrides the source of the destination for Verify. An unbound booking has no destination. */
+  verificationRecipient?: (reservationId: ReservationId) => string | undefined
   directory: LiveDirectory
   playbooks: PlaybookSet
   policyRules: PolicyRules
