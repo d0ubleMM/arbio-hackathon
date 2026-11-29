@@ -107,6 +107,14 @@ test('the first upset note still classifies the incident and retains facts for s
   expect(tone).toBe('distressed')
 })
 
+test.each(['Please call me back tomorrow.', "Please don't call me.", 'No thanks.'])(
+  'a distressed voice note respects the guest contact preference in %s', async text => {
+    const wave = encodeWav(new Uint8Array(32_000), 16_000)
+    const { ledger } = await upload(wave, { recognize: () => ({ label: 'upset', confidence: 0.93, model: 'fixture' }) }, text)
+    expect(ledger.filter(e => e.payload.type === 'question.asked' && e.payload.bundleKey.startsWith('service/make-right/'))).toHaveLength(0)
+  },
+)
+
 test.skipIf(!publicGermanEvaluationAudio)('the engine preserves the German acoustic indication and German incident transcript', async () => {
   const { ledger, tone } = await upload(heldOutGerman('anger'), localVoiceEmotion, 'Das WLAN geht seit heute Morgen nicht.', { language: 'de' })
   expect(ledger.find(e => e.payload.type === 'case.classified')?.payload).toMatchObject({ category: 'wifi' })

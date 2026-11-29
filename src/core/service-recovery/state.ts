@@ -2,7 +2,7 @@ import { hasNegativeVoiceEmotion } from '../contracts/voice-emotion'
 import type { CaseState, FollowUpReply, GuestMessageReceived, IsoTime, Reservation, ServiceFollowUp, ServiceReplyContext, WorldState } from '../contracts'
 import { guestOwnsCase } from '../guest-access'
 import { workCheckReference } from '../guest-turns'
-import { explicitlyRefusesContact, hasIndependentContactWording, onlyNonImmediateContact } from '../../shared/human-call-intent'
+import { classifyGuestTurn, explicitlyRefusesContact, hasIndependentContactWording, onlyNonImmediateContact } from '../../shared/human-call-intent'
 
 export function serviceBookingAllows(c: CaseState | undefined, stay: Reservation | undefined): boolean {
   return !!c && !!stay && guestOwnsCase(c, stay) && c.unitId === stay.unitId &&
@@ -75,6 +75,10 @@ export function serviceContactPreference(text: string): 'opt_out' | 'decline' | 
 export const isServiceFaultReply = (reply: FollowUpReply | undefined): reply is 'repair_failed' | 'reported_fault' =>
   reply === 'repair_failed' || reply === 'reported_fault'
 
+function signalsAcousticDistress(p: Pick<GuestMessageReceived, 'text' | 'voiceEmotion'>): boolean {
+  return hasNegativeVoiceEmotion(p.voiceEmotion) && classifyGuestTurn(p.text, true) !== null
+}
+
 const unresolvedRepair = /\b(?:still (?:broken|not working|does(?:n't| not) (?:work|close|open))|(?:(?:it|the repair) (?:isn.t|is not) |it.s not )fixed|not fixed|immer noch (?:kaputt|defekt)|funktioniert (?:noch )?nicht|nicht (?:behoben|repariert))\b/iu
 const negative = /\b(?:dissatisfied|unhappy|not (?:at all |very |really |entirely )?(?:satisfied|happy|fixed|resolved)|still (?:broken|unresolved|not working)|unsatisfied|unzufrieden|nicht (?:wirklich |sehr |ganz )?(?:zufrieden|behoben|gelöst)|immer noch (?:kaputt|defekt))\b/iu
 const positive = /^(?:(?:yes|ja)[, .]+)?(?:(?:i(?:'m| am) |we(?:'re| are) )?(?:very |really |quite )?(?:satisfied|happy|pleased)(?: (?:now|with (?:your|the) (?:help|service|support|repair)))?|all (?:good|fixed)|everything (?:works|is fine)|(?:ich bin |wir sind )?(?:sehr |wirklich )?zufrieden(?: mit (?:dem service|der hilfe))?|alles (?:gut|in ordnung)|es funktioniert(?: wieder)?|ja|yes)(?:[,.! ]+(?:thanks|thank you|danke)(?: (?:very much|schön))?)?[.! ]*$/iu
@@ -108,7 +112,7 @@ export function interpretServiceReply(phase: ServiceFollowUp['phase'], p: Pick<G
   const response = withoutNegatedFault(text).replace(/^[\s,.!;:-]+|[\s,.!;:-]+$/g, '')
   if (phase === 'awaiting_response' && (positive.test(response) ||
       /^(?:yes[,!. ]+|ja[,!. ]+)?(?:it(?:'s| is| was) (?:great|good|fixed)|(?:everything|it) (?:is working|works) (?:again|now)|the service was (?:excellent|great|good)|(?:es (?:klappt|läuft)|alles funktioniert) wieder|der service war (?:gut|super|toll))(?:[,!. ]+(?:thank you|thanks|danke))?[.! ]*$/iu.test(response))) return 'satisfied'
-  if (hasNegativeVoiceEmotion(p.voiceEmotion) && !onlyNonImmediateContact(text)) return 'dissatisfied'
+  if (signalsAcousticDistress(p)) return 'dissatisfied'
 }
 
 export function serviceReplyContext(c: CaseState, nativeCallbackPending = false): ServiceReplyContext | undefined {
@@ -149,7 +153,7 @@ export function serviceGuestUpdate(c: CaseState, p: GuestMessageReceived): Parti
   if (preference === 'opt_out' && follow && contactClauses(p.text).every(clause => serviceContactPreference(clause) === 'opt_out')) {
     return { ...update, serviceFollowUp: { phase: 'complete', at: follow.at, replyMessageId: p.messageId } }
   }
-  if (c.status !== 'resolved' && !c.serviceRecovery && !withdrawn &&
-      hasNegativeVoiceEmotion(p.voiceEmotion) && !onlyNonImmediateContact(p.text)) update.serviceRecovery = 'negative_voice'
+  if (c.status !== 'resolved' && !c.serviceRecovery && !withdrawn && !preference &&
+      signalsAcousticDistress(p)) update.serviceRecovery = 'negative_voice'
   return update
 }
