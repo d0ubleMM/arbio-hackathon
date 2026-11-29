@@ -337,7 +337,9 @@ export function CallTicketView(props: CallTicketViewProps) {
         </details>
       )}
 
-      <form className="call-ticket__form" noValidate onSubmit={(event) => event.preventDefault()}>
+      <form className="call-ticket__form" noValidate onSubmit={(event) => event.preventDefault()} aria-busy={busy !== null}>
+        {/* Locked while a request runs: an edit made meanwhile would be lost when the answer arrives. */}
+        <fieldset className="call-ticket__fieldset" disabled={busy !== null}>
         <div className="field">
           {label('title', l('Auftrag', 'Work to do'))}
           <input id={fieldId('title')} className={inputClass('title')} value={form.title} maxLength={TITLE_MAX} autoComplete="off"
@@ -480,6 +482,7 @@ export function CallTicketView(props: CallTicketViewProps) {
             {busy === 'create' ? l('Ticket wird angelegt …', 'Creating the ticket…') : l('Ticket anlegen', 'Create ticket')}
           </button>
         </div>
+        </fieldset>
       </form>
     </section>
   )

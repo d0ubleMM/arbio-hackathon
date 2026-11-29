@@ -377,6 +377,37 @@ describe('draft from the call and correction in words (plan step 3)', () => {
     expect(onCreated).toHaveBeenCalledTimes(1)
   })
 
+  it('locks the form while a revision or the ticket is on its way, so no hand edit is lost', async () => {
+    let release: () => void = () => undefined
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    const net = fakeFetch(
+      { status: 200, body: heating },
+      { status: 200, body: { ok: true, draft: { ...heating.draft, priority: 'emergency' }, heard: [], basis: 'instruction' } },
+    )
+    const slow = async (url: string, init?: RequestInit) => {
+      if (url === DRAFT_URL && net.calls.length === 1) await pending
+      return net.fetch(url, init)
+    }
+    const { store, ready } = makeStore({ ...net, fetch: slow as typeof net.fetch })
+    await ready()
+    await store.draftFromCall('m1')
+    const titleBefore = store.getState().form.title
+    store.setInstruction('dringend')
+    const running = store.revise()
+    expect(store.getState().busy).toBe('revise')
+    store.edit('title', 'Heizung im Bad prüfen, Gast wartet')
+    store.edit('team', 'local_ops')
+    expect(store.getState().form.title).toBe(titleBefore)
+    release()
+    await running
+    const state = store.getState()
+    expect(state.busy).toBeNull()
+    expect(state.form).toMatchObject({ title: titleBefore, team: 'maintenance', priority: 'emergency' })
+    // Once the answer is in, the form takes edits again.
+    store.edit('title', 'Heizung im Bad prüfen, Gast wartet')
+    expect(store.getState().form.title).toBe('Heizung im Bad prüfen, Gast wartet')
+  })
+
   it('keeps later hand edits when a revision is taken back', async () => {
     const net = fakeFetch({ status: 200, body: heating }, { status: 200, body: { ...heating, draft: { ...heating.draft, priority: 'low', team: 'cleaning' } } })
     const { store, ready } = makeStore(net)

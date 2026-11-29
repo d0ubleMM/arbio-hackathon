@@ -409,6 +409,9 @@ export function createCallTicketStore(options: StoreOptions) {
     },
 
     edit<K extends Field>(field: K, value: FormState[K]) {
+      // While a draft, a revision or the ticket is on its way the form is locked: the answer is merged against
+      // the form that was sent, so an edit made meanwhile would be lost or undone.
+      if (state.busy) return
       if (state.form[field] === value) return
       const form = normalizeForm({ ...state.form, [field]: value })
       const held = { ...state.held }
