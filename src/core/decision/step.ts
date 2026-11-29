@@ -19,6 +19,7 @@ import { buildContext } from './context'
 import { execute } from './execute'
 import { allowedActions } from './menu'
 import { OBVIOUS_RATIONALE, obviousMove } from './obvious'
+import { heldByPerson } from './promised'
 import { withReply } from './reply'
 
 type Fallback = NonNullable<DecisionRecorded['fallback']>
@@ -30,6 +31,12 @@ const SAFE = new Set<AgentActionType>(['ask_guest', 'request_media', 'check_reso
 
 const ENGINE_REF: ModelRef = { provider: 'engine', model: 'single_choice' }
 const MAX_RATIONALE = 500
+
+/** Why the agent acted in a case a person has (promised.ts); the team reads this in the case. */
+const PROMISED_RATIONALE = {
+  act: 'promised to the guest before a person took the case and guarded by a one-time code: carried out by the system; the case stays with the person who has it',
+  remind: 'the one-time code of an action promised to the guest is still open: the guest is reminded of it; the case stays with the person who has it',
+}
 
 interface Choice {
   index: number
@@ -147,8 +154,13 @@ const allowed = (verdict: PolicyVerdict): boolean => verdict.outcome !== 'deny'
  */
 async function choose(world: WorldState, caseId: CaseId, deps: CoreDeps, model: DecisionModel, redactor: Redactor, menu: AllowedAction[]): Promise<Pick> {
   const only = menu.length === 1 ? menu[0] : undefined
-  if (only !== undefined) return { entry: only, confidence: 1, rationale: 'the only move available', model: ENGINE_REF }
   const view = viewOf(world, caseId, deps)
+  if (only !== undefined) {
+    // A case a person has only ever gets the menu of promised.ts: the team reads in the case why the agent acted.
+    const promised = view !== undefined && heldByPerson(view.case)
+    const rationale = !promised ? 'the only move available' : only.action.type === 'wait' ? PROMISED_RATIONALE.remind : PROMISED_RATIONALE.act
+    return { entry: only, confidence: 1, rationale, model: ENGINE_REF }
+  }
   const obvious = view === undefined ? undefined : obviousMove(view, menu)
   if (obvious !== undefined) return { entry: obvious.entry, confidence: 1, rationale: OBVIOUS_RATIONALE[obvious.rule], model: ENGINE_REF }
   return applyConfidence(await askModel(world, caseId, deps, model, redactor, menu), menu, deps)
@@ -166,6 +178,9 @@ export async function step(world: WorldState, caseId: CaseId, deps: CoreDeps, mo
 
   let final = picked
   const verdict = policyVerdict(world, caseId, deps, picked.entry.action)
+  // A case a person has is never handed over a second time: a promised move the policy stops simply does not happen.
+  const held = findCase(world, caseId)
+  if (!allowed(verdict) && held !== undefined && heldByPerson(held)) return []
   if (!allowed(verdict)) {
     const blocked: AgentAction = { type: 'handover', reason: 'policy_block' }
     final = {

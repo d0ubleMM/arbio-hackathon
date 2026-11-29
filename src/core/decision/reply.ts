@@ -68,6 +68,19 @@ function ticketStatus(view: CaseView, ticket: TicketState): string {
   return say(text, language, { label, by: describeDeadline(by, now, zone, language) })
 }
 
+/**
+ * The most urgent job of the case that is under way, in one or two sentences for the guest: what it is, and
+ * when someone comes or by when the next update follows. undefined when no job is running.
+ */
+export function runningJobStatus(view: CaseView): { text: string; ticketId: TicketState['id'] } | undefined {
+  const running = ticketsOf(view).filter(ticket => ON_IT.has(ticket.status))
+  const first = running.reduce<TicketState | undefined>(
+    (best, ticket) => (best === undefined || (ticket.priority !== best.priority && higherPriority(ticket.priority, best.priority) === ticket.priority) ? ticket : best),
+    undefined,
+  )
+  return first === undefined ? undefined : { text: ticketStatus(view, first), ticketId: first.id }
+}
+
 /** The state of the plan or of the work under way, if there is one to tell. */
 function knownStatus(view: CaseView): NewEvent[] | undefined {
   const language = view.case.language
@@ -78,16 +91,11 @@ function knownStatus(view: CaseView): NewEvent[] | undefined {
   }
   // Work that is already under way is named first: "as soon as you confirm, we get started" would contradict
   // an emergency job that started without waiting for the plan. The most urgent running job is the one told.
-  const running = ticketsOf(view).filter(ticket => ON_IT.has(ticket.status))
-  const first = running.reduce<TicketState | undefined>(
-    (best, ticket) => (best === undefined || (ticket.priority !== best.priority && higherPriority(ticket.priority, best.priority) === ticket.priority) ? ticket : best),
-    undefined,
-  )
+  const running = runningJobStatus(view)
   const planOpen = view.case.plan?.status === 'proposed'
-  if (first !== undefined) {
-    const status = ticketStatus(view, first)
-    const text = planOpen ? `${status} ${say(GUEST_TEXT.statusRunningPlanOpen, language)}` : status
-    return [guestMessage(view, 'status', withNightLine(view, text), { ticketId: first.id })]
+  if (running !== undefined) {
+    const text = planOpen ? `${running.text} ${say(GUEST_TEXT.statusRunningPlanOpen, language)}` : running.text
+    return [guestMessage(view, 'status', withNightLine(view, text), { ticketId: running.ticketId })]
   }
   if (planOpen) return [guestMessage(view, 'status', withNightLine(view, say(GUEST_TEXT.statusPlanWaiting, language)))]
   return undefined

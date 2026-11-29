@@ -560,7 +560,8 @@ export const accessPlaybook: Playbook = {
     {
       // The executor sends the backup key box code here, not the personal code (see contract request).
       id: 'send_backup_key_code',
-      when: allOf(is(AT_BACKUP, true), hasBackupKey),
+      // Not for a guest who is inside by now: the code of the box is only for getting in.
+      when: allOf(is(AT_BACKUP, true), hasBackupKey, not(is(INSIDE, true))),
       action: 'resend_access_code',
       confirmation: {
         en: 'Thank you, that is confirmed. The code of the key box is now shown here in the chat, visible only to you.',

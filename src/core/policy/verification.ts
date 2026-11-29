@@ -65,3 +65,22 @@ export function isRequiredPurpose(rules: PolicyRules, purpose: VerificationPurpo
 export function verificationValid(caseState: CaseState, purpose: VerificationPurpose, rules: PolicyRules, now: IsoTime): boolean {
   return checkVerification(caseState, purpose, rules, now).valid
 }
+
+/**
+ * How many one-time codes go out for one case and one purpose within the window. A code costs a text message
+ * and gives three guesses, so "send me another one" is not unlimited: after the limit a person takes it from
+ * there. The decision module asks for no further code (src/core/decision/code-requests.ts) and the engine
+ * sends none, whoever asks (src/server/engine/io/outbound.ts): both read this one constant.
+ */
+export const CODE_REQUEST_LIMIT = { max: 3, windowMinutes: 60 } as const
+
+/** How many of the given request times (ms) lie within the window that ends at `now`. A time that cannot be read counts. */
+export function codeRequestsInWindow(requestedAtMs: readonly number[], nowMs: number): number {
+  const from = nowMs - CODE_REQUEST_LIMIT.windowMinutes * MS_PER_MINUTE
+  return requestedAtMs.filter(at => Number.isNaN(at) || (at > from && at <= nowMs + CLOCK_SKEW_MS)).length
+}
+
+/** No further one-time code may be requested now. */
+export function codeRequestLimitReached(requestedAtMs: readonly number[], nowMs: number): boolean {
+  return codeRequestsInWindow(requestedAtMs, nowMs) >= CODE_REQUEST_LIMIT.max
+}

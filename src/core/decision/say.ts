@@ -17,8 +17,9 @@ function opening(view: CaseView): string | undefined {
   return undefined
 }
 
-export function guestMessage(view: CaseView, kind: AgentMessageKind, text: string, relatesTo?: AgentMessageSent['relatesTo']): NewEvent {
-  const first = opening(view)
+/** `answerFirst`: the text answers what the guest just asked, so no opening sentence is put before it. */
+export function guestMessage(view: CaseView, kind: AgentMessageKind, text: string, relatesTo?: AgentMessageSent['relatesTo'], options: { answerFirst?: boolean } = {}): NewEvent {
+  const first = options.answerFirst === true ? undefined : opening(view)
   const payload: AgentMessageSent = {
     type: 'agent.message_sent',
     caseId: view.case.id,

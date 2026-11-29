@@ -163,7 +163,7 @@ function stayNotRunning(view: CaseView): string {
  * The guest stands at the backup key box and its code does not go out: the on-call team is asked to call
  * back, once per case, and the guest is told so.
  */
-export function keyBoxUnavailable(view: CaseView, refusal: KeyBoxRefusal = 'no_code'): NewEvent[] {
+export function keyBoxUnavailable(view: CaseView, refusal: KeyBoxRefusal = 'no_code', options: { tellGuest?: boolean } = {}): NewEvent[] {
   const topic = 'confirmed-keybox/' + view.case.id
   const bundle = view.deps.knowledge.bundleKey({kind:'exception', topic, scope:unitScope(view.case)})
   if (Object.values(view.world.questions).some(q => q.caseIds.includes(view.case.id) && q.bundleKey === bundle)) return []
@@ -175,7 +175,9 @@ export function keyBoxUnavailable(view: CaseView, refusal: KeyBoxRefusal = 'no_c
     why: outside
       ? stayNotRunning(view)+' Den Code der Schlüsselbox gibt das System nur während des eigenen Aufenthalts heraus, in der Wohnung kann ein anderer Gast wohnen.'
       : 'Für diese Schlüsselbox liegt kein zur Weitergabe bestätigter Code vor.'})
-  if (view.case.status === 'handed_over' || view.case.owner.kind === 'staff') return [question]
+  // In a case a person has, the guest's message is acknowledged elsewhere (reactions/react.ts); only a guest
+  // who has just typed the one-time code and waits for the box code is told here (tellGuest).
+  if ((view.case.status === 'handed_over' || view.case.owner.kind === 'staff') && options.tellGuest !== true) return [question]
   const de = view.case.language.startsWith('de')
   const text = outside
     ? (de

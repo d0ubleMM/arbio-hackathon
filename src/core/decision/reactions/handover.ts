@@ -14,6 +14,9 @@ import type {
   WorldState,
 } from '@core/contracts'
 import { caseOf, emit, guestMessage, nowOf, playbookOf, timeZoneOf, type ReactionInput } from './context'
+import { viewOf } from '../case-view'
+import { nightLineFor } from '../night-phone'
+import { standingPromiseLine } from '../promised'
 import { hasValue } from './facts'
 import { say, type MessageKey } from './messages'
 import { describeDeadline, HANDOVER_REPLY_MINUTES, replyBy, type OutOfHours } from './time'
@@ -115,7 +118,11 @@ export function handOver(input: ReactionInput, c: CaseState, reason: HandoverRea
   const now = nowOf(input.deps)
   const by = replyBy(now, input.deps.policyRules, HANDOVER_REPLY_MINUTES, holding.outOfHours)
   const text = say(holding.key, c.language, { by: describeDeadline(by, now, timeZoneOf(c, input.deps), c.language) })
-  return emit(input, [handedOver, guestMessage(input.deps, c, 'holding', text)])
+  // One message with everything: what the assistant promised still works (promised.ts), and a guest who
+  // cannot get in has the phone number in it.
+  const view = viewOf(input.world, c.id, input.deps)
+  const parts = [text, view === undefined ? undefined : standingPromiseLine(view), nightLineFor(c, input.deps)]
+  return emit(input, [handedOver, guestMessage(input.deps, c, 'holding', parts.filter((part): part is string => part !== undefined).join(' '))])
 }
 
 /**

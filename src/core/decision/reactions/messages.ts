@@ -134,6 +134,11 @@ export const MESSAGES = {
     en: 'That did not work automatically just now. A colleague from our team can take care of it personally. Would you like that?',
     de: 'Das hat eben nicht automatisch geklappt. Eine Kollegin oder ein Kollege aus unserem Team kann sich persönlich darum kümmern. Möchtest du das?',
   },
+  // The same in a case a person already has: nobody is offered a person a second time.
+  actionFailedHeld: {
+    en: 'That did not work automatically just now. The colleague who has your request takes care of it personally and gets back to you here.',
+    de: 'Das hat eben nicht automatisch geklappt. Die Kollegin oder der Kollege, bei dem dein Anliegen liegt, kümmert sich persönlich darum und meldet sich hier bei dir.',
+  },
 } as const satisfies Record<string, LocalizedText>
 
 export type MessageKey = keyof typeof MESSAGES

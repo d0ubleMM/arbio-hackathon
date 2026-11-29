@@ -8,6 +8,7 @@ import { GUEST_TEXT, SYSTEM_ACTION_STEP, say } from './messages'
 import { planBasis } from './plan-basis'
 import type { PlanBasis } from './plan-basis'
 import { withNightLine } from './night-phone'
+import { guestWaitingForReply, runningJobStatus } from './reply'
 import { guestMessage } from './say'
 import { addDays, formatClock, localParts, zonedInstant } from './time'
 
@@ -110,6 +111,13 @@ export function proposePlan(view: CaseView): NewEvent[] {
     asks: accessAsks(view, basis),
     basedOnFacts: basis.factKeys,
     findingMediaIds: view.case.media.filter(item => (item.analysis?.findings.length ?? 0) > 0).map(item => item.mediaId),
+  }
+  // A guest who asks ("Any news?") while a job is already running (S01 at 10:20: the urgent boiler job is with
+  // the contractor before any plan) hears that job and the next update time first, then that the card covers the rest.
+  const running = guestWaitingForReply(view) ? runningJobStatus(view) : undefined
+  if (running !== undefined) {
+    const text = `${running.text} ${say(GUEST_TEXT.planAfterRunningJob, view.case.language)}`
+    return [emit(payload), guestMessage(view, 'info', withNightLine(view, text), { planId }, { answerFirst: true })]
   }
   return [emit(payload), guestMessage(view, 'info', withNightLine(view, say(GUEST_TEXT.planIntro, view.case.language)), { planId })]
 }

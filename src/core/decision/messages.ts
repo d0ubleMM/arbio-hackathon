@@ -38,6 +38,11 @@ export const GUEST_TEXT = {
     en: 'Here is what I understood and what happens next. Please check it and confirm, or tell me what is not right.',
     de: 'Hier ist, was ich verstanden habe und wie es weitergeht. Bitte prüf es und bestätige es, oder sag mir, was nicht stimmt.',
   },
+  // After the status of a job that is already running: the plan card covers what is left.
+  planAfterRunningJob: {
+    en: 'Below is what I understood and what happens next for the remaining steps. Please check it and confirm, or tell me what is not right.',
+    de: 'Darunter steht, was ich verstanden habe und wie es mit den weiteren Schritten weitergeht. Bitte prüf es und bestätige es, oder sag mir, was nicht stimmt.',
+  },
   planCompensationStep: {
     en: 'We will make you an offer for the inconvenience',
     de: 'Für die Unannehmlichkeiten machen wir dir ein Angebot',

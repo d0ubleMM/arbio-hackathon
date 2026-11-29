@@ -52,6 +52,34 @@ describe('E1: the status names the running work before any "as soon as you confi
     expect(said.indexOf('still waiting for your confirmation')).toBeGreaterThan(said.indexOf('Thank you for your message'))
   })
 
+  it('S01 at 10:20: the urgent job runs before any plan: "Any news?" gets the job and the next update time first, then the plan', async () => {
+    const deps: CoreDeps = makeDeps({ now: '2026-11-28T09:20:00.000Z' })
+    const builder = s01()
+    // The emergency job starts without a plan (work rules with actFirst): no plan was proposed yet.
+    const created = reconcilerApi.reconcile(builder.world(), deps).filter(event => event.payload.type === 'ticket.created')
+    expect(created.length).toBeGreaterThan(0)
+    builder.addAll(created)
+    expect(builder.world().cases[CASE_1]?.plan).toBeUndefined()
+    builder.guestSays('Any news? It is getting colder. The heater only warms the living room.', S01.reservationId)
+    const events = execute(builder.world(), CASE_1, { type: 'propose_plan' }, deps)
+    expect(events.map(event => event.payload.type)).toEqual(['plan.proposed', 'agent.message_sent'])
+    const [said] = texts(events)
+    if (said === undefined) throw new Error('no reply')
+    // The running job and the time of the next update come first, before any introduction ...
+    expect(said).toMatch(/^Thank you for your message\. We (?:send|have|are)/)
+    expect(said).toMatch(/by \d{2}:\d{2} at the latest/)
+    expect(said).not.toContain('I have read your messages so far')
+    expect(said).not.toContain('Here is what I understood and what happens next.')
+    // ... then the plan card for what is left.
+    expect(said.indexOf('for the remaining steps')).toBeGreaterThan(said.indexOf('at the latest'))
+  })
+
+  it('the first plan without a running job keeps its introduction', () => {
+    const deps: CoreDeps = makeDeps({ now: '2026-11-28T09:10:00.000Z' })
+    const [said] = texts(execute(s01().world(), CASE_1, { type: 'propose_plan' }, deps))
+    expect(said).toContain('Here is what I understood and what happens next.')
+  })
+
   it('a plan without any running work still says that it waits for the confirmation', async () => {
     const deps: CoreDeps = makeDeps({ now: '2026-11-28T09:10:00.000Z' })
     const builder = s01()

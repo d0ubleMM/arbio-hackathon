@@ -4,7 +4,7 @@ import type { BuildingId, CoreDeps, DecisionContext, DecisionModel, NewEvent, Re
 import { reconcilerApi } from '@core/reconciler'
 import { allowedActions } from './menu'
 import { execute } from './execute'
-import { guestLockedOut, nightPhone } from './night-phone'
+import { guestLockedOut, nightPhone, phoneAlmostEmpty } from './night-phone'
 import { step } from './step'
 import { CASE_1, KANALBLICK_LOFT, STUDIO_11, WorldBuilder, makeDeps, makeRedactor } from './test-support'
 
@@ -178,5 +178,22 @@ describe('locked out means: the stay has started, or the guest stands at the doo
     const builder = noCode(NEXT_IN_STUDIO_11).facts({ ...facts }, 'system')
     expect(guestLockedOut(caseOf(builder), deps)).toBe(true)
     expect(ask(builder, deps).question?.urgency).toBe('now')
+  })
+})
+
+describe('a guest whose phone is almost empty', () => {
+  const saying = (text: string) => lockedOut(STUDIO_11).guestSays(text, STUDIO_11.reservationId).world().cases[CASE_1]
+  const almostEmpty = (text: string): boolean => {
+    const c = saying(text)
+    if (c === undefined) throw new Error('no case')
+    return phoneAlmostEmpty(c)
+  }
+
+  it.each(['My phone has 8% battery.', 'Hello?? My phone has 8 % battery', 'my phone is at 10%', 'Mein Handy hat nur noch 5 % Akku.', 'Mein Akku ist bei 0%'])('is read from "%s"', text => {
+    expect(almostEmpty(text)).toBe(true)
+  })
+
+  it.each(['My phone has 80% battery.', 'My phone is at 100 %, no worries.', 'Mein Handy hat 80 % Akku.', 'Mein Akku ist bei 100%', 'My phone has 18% left', 'my phone shows 110%'])('is not read from "%s"', text => {
+    expect(almostEmpty(text)).toBe(false)
   })
 })

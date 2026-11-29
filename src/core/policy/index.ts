@@ -29,5 +29,6 @@ export const policyApi: PolicyApi = {
 }
 
 export { PolicyRulesError } from './rules'
+export { CODE_REQUEST_LIMIT, codeRequestLimitReached, codeRequestsInWindow } from './verification'
 export { POLICY_RULE, POLICY_RULE_LABELS, describePolicyRule, isPolicyRuleId } from './rule-ids'
 export type { PolicyRuleId } from './rule-ids'

@@ -2,7 +2,8 @@ import { viewOf } from '../case-view'
 import { keyBoxUnavailable } from '../execute-office'
 import { instructGuest } from '../execute-guest'
 import { effectiveFacts } from '../facts'
-import { nightLineFor, nightPhone } from '../night-phone'
+import { nightLineFor } from '../night-phone'
+import { heldByPerson, promisesDue } from '../promised'
 import { promptBefore, wifiReply } from '../wifi-reply'
 import { explainRouterLight, reportsFailedWifiStep, saysStillBroken, shortWifiAnswer, WIFI_CHECK, WIFI_FIRST_STEP } from '../../wifi'
 import type { CaseReopened, CaseState, CoreDeps, EventEnvelope, EventPayload, FactsAsserted, GuestMessageReceived, NewEvent, ResolutionReported, SelfHelpResult, TranscriptEntry, WorldState } from '@core/contracts'
@@ -38,13 +39,19 @@ function onGuestMessage(input: ReactionInput<GuestMessageReceived>): NewEvent[] 
       (c.selfHelp.some(s => s.stepId === 'go_to_backup_key') || c.systemActions.some(s => s.ruleId === 'send_backup_key_directions'))) {
     const text = input.event.payload.text
     const atBox = /(?:^|[.!?]\s*)(?:i (?:have )?found (?:the |it,? the )?(?:key ?box|box)|i(?:'m| am) (?:standing )?at the (?:key ?box|box)|ich (?:habe die (?:schlüssel)?box gefunden|(?:bin|stehe) (?:jetzt )?(?:an|vor) der (?:schlüssel)?box))\b/i.test(text)
-    if (atBox && c.facts['access.at_backup_key']?.value !== true) return emit(input, [{type:'facts.asserted',caseId:c.id,
-      source:'guest_answer',assertions:[{key:'access.at_backup_key',value:true,provenance:'guest_confirmed',at:input.event.at}]}])
-    if (agentMaySpeak(c) && /(?:my phone|mein (?:handy|akku)).{0,24}?(?:[0-9]|10)\s*%/i.test(text)) {
-      const de = c.language.startsWith('de'), phone = nightPhone(input.deps)
-      const line = de ? 'Bleib bitte bei der Schlüsselbox. ' + (phone ? 'Du erreichst den Gästeservice unter '+phone+'.' : 'Falls der Chat abbricht, nutze die Gästeservice-Nummer in deiner Buchungsbestätigung.'):
-        'Please stay by the key box. ' + (phone ? 'You can reach guest support on '+phone+'.' : 'If the chat drops, use the guest support contact in your booking confirmation.')
-      return emit(input, [guestMessage(input.deps, c, 'info', line)])
+    if (atBox) {
+      const reported: FactsAsserted = factsAsserted(c.id, 'guest_answer', [{key:'access.at_backup_key',value:true,provenance:'guest_confirmed',at:input.event.at}])
+      if (!heldByPerson(c)) {
+        if (c.facts['access.at_backup_key']?.value !== true) return emit(input, [reported])
+      } else {
+        // A person has the case. What the assistant promised for this moment still runs (promised.ts): the
+        // agent's turn answers then, and a guest who says it again counts as a new report. Otherwise the
+        // message is acknowledged like any other one into a case a person has.
+        const view = viewOf(input.world, c.id, input.deps)
+        const answered = view !== undefined && promisesDue({ ...view, case: stateAfter(c, reported) }).length > 0
+        if (answered) return emit(input, [reported])
+        if (c.facts['access.at_backup_key']?.value !== true) return [...emit(input, [reported]), ...acknowledgeAfterHandover(input, c)]
+      }
     }
   }
   if (c?.playbookId === 'wifi' && agentMaySpeak(c) && (c.selfHelp.length || c.ticketIds.length)) {
@@ -73,6 +80,11 @@ function onGuestMessage(input: ReactionInput<GuestMessageReceived>): NewEvent[] 
   if (c === undefined || c.status !== 'resolved') return []
   const reopened: CaseReopened = { type: 'case.reopened', caseId: c.id, reason: 'guest_reported_again' }
   return emit(input, [reopened])
+}
+
+/** The case as it stands once the reported facts are stored: what the agent's turn will see. */
+function stateAfter(c: CaseState, reported: FactsAsserted): CaseState {
+  return { ...c, facts: { ...c.facts, ...Object.fromEntries(reported.assertions.map(assertion => [assertion.key, assertion])) } }
 }
 
 const routerLightNote = (turn: TranscriptEntry): boolean => turn.from === 'agent' && turn.kind === 'info' && turn.relatesTo?.factKey === 'wifi.router_light'

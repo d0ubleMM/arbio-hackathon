@@ -4,6 +4,7 @@ import { guestUnaware, higherPriority, isUrgentPriority, ticketsOf } from './cas
 import { effectiveFacts } from './facts'
 import { GUEST_TEXT, say } from './messages'
 import { guestLockedOut, withNightLine } from './night-phone'
+import { standingPromiseLine } from './promised'
 import { guestMessage } from './say'
 import { describeDeadline, HANDOVER_REPLY_MINUTES, replyBy } from './reactions/time'
 import { formatClock, minutesOf, localParts, zonedInstant, nextShiftStart, withinBackOfficeHours } from './time'
@@ -64,7 +65,11 @@ function holdingText(view: CaseView, urgency: Urgency, kind: 'office' | 'handove
   if (guestLockedOut(view.case, view.deps)) {
     // The same reply times as after a handover: a colleague within minutes by day, the night phone at night.
     const by = describeDeadline(replyBy(now, rules, HANDOVER_REPLY_MINUTES, 'night_phone'), now, zone, language)
-    return withNightLine(view, say(kind === 'office' ? GUEST_TEXT.holdingLockedOut : GUEST_TEXT.handoverLockedOut, language, { by }), { repeat: true })
+    const text = say(kind === 'office' ? GUEST_TEXT.holdingLockedOut : GUEST_TEXT.handoverLockedOut, language, { by })
+    // One message with everything (S02 at 23:58): who takes over and until when, what the guest can still do
+    // on their own (the way to the key box that was promised stays open, promised.ts), and the phone number.
+    const standing = kind === 'handover' ? standingPromiseLine(view) : undefined
+    return withNightLine(view, standing === undefined ? text : `${text} ${standing}`, { repeat: true })
   }
   if (urgency !== 'now' && !withinBackOfficeHours(now, rules)) {
     const next = nextShiftStart(now, rules)

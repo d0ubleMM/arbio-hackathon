@@ -7,11 +7,13 @@ import type {
   SystemActionCompleted,
   SystemActionRequested,
   SystemActionRule,
+  VerificationPurpose,
   WorldState,
 } from '@core/contracts'
-import { agentMaySpeak as agentFacingCase, caseOf, emit, evaluatePolicy, factsAsserted, guestMessage, playbookOf, requestVerification, type ReactionInput } from './context'
+import { caseOf, emit, evaluatePolicy, factsAsserted, guestMessage, playbookOf, requestVerification, type ReactionInput } from './context'
 import { viewOf } from '../case-view'
 import { keyBoxUnavailable } from '../execute-office'
+import { BACKUP_KEY_CODE_RULE, heldByPerson, promiseAwaitingCode } from '../promised'
 import { local, say } from './messages'
 
 /**
@@ -19,8 +21,7 @@ import { local, say } from './messages'
  * approval, and what the guest is told once the action ran.
  */
 
-/** The system action that reveals the code of the backup key box (data/seed/playbooks/access.ts). */
-export const BACKUP_KEY_CODE_RULE = 'send_backup_key_code'
+export { BACKUP_KEY_CODE_RULE }
 
 export interface PendingSystemAction {
   rule: SystemActionRule
@@ -69,9 +70,23 @@ function fromApprovedQuestion(input: ReactionInput, world: WorldState, c: CaseSt
   return rule === undefined ? undefined : { rule, staffApproved: true }
 }
 
-/** The case's last system action that has not run yet: the agent's waiting choice, else a staff approval. */
-export function pendingSystemAction(input: ReactionInput, c: CaseState): PendingSystemAction | undefined {
-  return fromLastDecision(input, c) ?? fromApprovedQuestion(input, input.world, c)
+/**
+ * A person has the case and the guest passed the one-time code of an action the assistant had promised
+ * (promised.ts): the case changed hands between the request for the code and the code, so no choice of the
+ * agent records what the code was for.
+ */
+function fromPromise(input: ReactionInput, c: CaseState, purpose: VerificationPurpose): PendingSystemAction | undefined {
+  const view = viewOf(input.world, c.id, input.deps)
+  const rule = view === undefined ? undefined : promiseAwaitingCode(view, purpose)
+  return rule === undefined ? undefined : { rule, staffApproved: false }
+}
+
+/**
+ * The case's last system action that has not run yet: the agent's waiting choice, else a staff approval,
+ * else (after a one-time code for the given purpose) what the assistant promised before a person took the case.
+ */
+export function pendingSystemAction(input: ReactionInput, c: CaseState, purpose?: VerificationPurpose): PendingSystemAction | undefined {
+  return fromLastDecision(input, c) ?? fromApprovedQuestion(input, input.world, c) ?? (purpose === undefined ? undefined : fromPromise(input, c, purpose))
 }
 
 function requested(input: ReactionInput, c: CaseState, rule: SystemActionRule, policy: PolicyVerdict): SystemActionRequested {
@@ -121,12 +136,15 @@ export function onSystemActionCompleted(input: ReactionInput<SystemActionComplet
     return emit(input, [said, delivered])
   }
   // No code that may go out, or the guest's own stay is not running: the on-call team takes it from here.
-  if (p.ruleId === BACKUP_KEY_CODE_RULE && (p.detail === 'no_secret' || p.detail === 'outside_stay') && agentFacingCase(c)) {
+  // The guest has just typed the one-time code and is waiting: they are told so, also when a person has the case.
+  if (p.ruleId === BACKUP_KEY_CODE_RULE && (p.detail === 'no_secret' || p.detail === 'outside_stay')) {
     const view = viewOf(input.world,c.id,input.deps)
-    if (view) return keyBoxUnavailable(view, p.detail === 'outside_stay' ? 'outside_stay' : 'no_code')
+    if (view) return keyBoxUnavailable(view, p.detail === 'outside_stay' ? 'outside_stay' : 'no_code', { tellGuest: true })
   }
   if (p.detail === 'precondition_failed' && rule?.refusal !== undefined) {
     return emit(input, [guestMessage(input.deps, c, 'info', local(rule.refusal, c.language))])
   }
+  // A person has the case already: nobody is offered one, the guest hears that the colleague carries on.
+  if (heldByPerson(c)) return emit(input, [guestMessage(input.deps, c, 'holding', say('actionFailedHeld', c.language))])
   return emit(input, offerPerson(input, c, say('actionFailed', c.language)))
 }

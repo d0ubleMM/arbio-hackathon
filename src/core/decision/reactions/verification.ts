@@ -1,4 +1,4 @@
-import type { CaseState, CompensationAnswered, NewEvent, VerificationCompleted } from '@core/contracts'
+import type { CaseState, CompensationAnswered, NewEvent, VerificationCompleted, VerificationPurpose } from '@core/contracts'
 import { agentMaySpeak, caseOf, emit, evaluatePolicy, requestVerification, type ReactionInput } from './context'
 import { say } from './messages'
 import { offerPerson, pendingSystemAction, requestSystemAction } from './system-actions'
@@ -8,8 +8,8 @@ import { offerPerson, pendingSystemAction, requestSystemAction } from './system-
  * the guest is offered a person instead.
  */
 
-function systemActionAfterCode(input: ReactionInput, c: CaseState): NewEvent[] {
-  const pending = pendingSystemAction(input, c)
+function systemActionAfterCode(input: ReactionInput, c: CaseState, purpose: VerificationPurpose): NewEvent[] {
+  const pending = pendingSystemAction(input, c, purpose)
   return pending === undefined ? [] : emit(input, requestSystemAction(input, c, pending))
 }
 
@@ -28,7 +28,7 @@ export function onVerificationCompleted(input: ReactionInput<VerificationComplet
       return []
     case 'reveal_access_secret':
     case 'change_reservation':
-      return systemActionAfterCode(input, c)
+      return systemActionAfterCode(input, c, p.purpose)
     case 'accept_compensation':
       // The acceptance is already recorded; paying it out is the effects' work.
       return []

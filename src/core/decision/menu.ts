@@ -17,6 +17,7 @@ import type { CaseView } from './case-view'
 import { guestMessageCount, guestUnaware, isAgentsTurn, ticketsOf, unitScope, viewOf } from './case-view'
 import { attributeAbsent, effectiveFacts, knownValue } from './facts'
 import { planBasis, planIsCurrent } from './plan-basis'
+import { promisesDue } from './promised'
 import { selfHelpAttempts, stepAttributes } from './selfhelp'
 import { asksForOwnStep } from './wifi-reply'
 import { heatingNotice } from './reactions/heating-notice'
@@ -28,7 +29,8 @@ import { describe } from './describe'
  */
 export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps): AllowedAction[] {
   const view = viewOf(world, caseId, deps)
-  if (view === undefined || !isAgentsTurn(view.case)) return []
+  if (view === undefined) return []
+  if (!isAgentsTurn(view.case)) return promisedMenu(view)
   const forced = handoverOnly(view)
   if (forced !== undefined) return [entry(view, { type: 'handover', reason: forced })]
   const playbook = view.playbook
@@ -95,6 +97,19 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   moves.push(...humanOfferMoves(view))
   const menu = quietIfUnaware(view, playbook, facts, moves)
   return [...menu, ...tail()].map(action => entry(view, action))
+}
+
+/**
+ * A person has the case, so it is not the agent's turn, with one exception (promised.ts): a system action
+ * the assistant promised the guest and that its own one-time code guards is still carried out when the
+ * guest reports what it waits for. Nothing else is offered and no model is asked; the case stays where it is.
+ */
+function promisedMenu(view: CaseView): AllowedAction[] {
+  const due = promisesDue(view)[0]
+  if (due === undefined) return []
+  // The code check is running and the guest says again that they are there: reminded of it (reply.ts), nothing is started twice.
+  if (verificationPending(view)) return [entry(view, { type: 'wait', on: 'guest' })]
+  return [entry(view, { type: 'run_system_action', ruleId: due.rule.id })]
 }
 
 /** A one-time code for a secret was sent and the guest has not typed it in yet. */

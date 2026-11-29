@@ -69,22 +69,49 @@ const NIGHT_LINE: LocalizedText = {
   de: 'Wenn du nicht weiterkommst, erreichst du unseren Nachtdienst telefonisch unter {{phone}}.',
 }
 
-/** The sentence with the night phone number, for a locked-out guest outside the back office's hours. */
+/** By day, for a locked-out guest whose phone is almost empty: the chat may drop at any moment. */
+const CHAT_MAY_DROP_LINE: LocalizedText = {
+  en: 'If the chat drops, you can reach our guest support by phone on {{phone}}.',
+  de: 'Falls der Chat abbricht, erreichst du unseren Gästeservice telefonisch unter {{phone}}.',
+}
+
+const SAYS_PHONE_ALMOST_EMPTY = /(?:my phone|mein (?:handy|akku)).{0,24}?(?:[0-9]|10)\s*%/i
+
+/**
+ * The guest's phone is almost empty: the fact from their words, or the plain wording of their latest message
+ * ("My phone has 8% battery"). Such a guest gets the phone number in every message, because any of them can
+ * be the last one they read.
+ */
+export function phoneAlmostEmpty(c: CaseState): boolean {
+  if (Object.hasOwn(c.facts, 'guest.phone_battery_low') && c.facts['guest.phone_battery_low']?.value === true) return true
+  const latest = c.transcript.findLast(entry => entry.from === 'guest')
+  return latest !== undefined && SAYS_PHONE_ALMOST_EMPTY.test(latest.text)
+}
+
+/**
+ * The sentence with the phone number for a locked-out guest: the night service outside the back office's
+ * hours, and by day only for a guest whose phone is almost empty.
+ */
 export function nightLineFor(c: CaseState, deps: CoreDeps, language: LanguageTag = c.language): string | undefined {
-  if (!guestLockedOut(c, deps) || withinBackOfficeHours(deps.clock.now(), deps.policyRules)) return undefined
+  if (!guestLockedOut(c, deps)) return undefined
+  const night = !withinBackOfficeHours(deps.clock.now(), deps.policyRules)
+  if (!night && !phoneAlmostEmpty(c)) return undefined
   const phone = nightPhone(deps)
-  return phone === undefined ? undefined : fill(pick(NIGHT_LINE, language), { phone })
+  return phone === undefined ? undefined : fill(pick(night ? NIGHT_LINE : CHAT_MAY_DROP_LINE, language), { phone })
 }
 
 export function nightLine(view: CaseView): string | undefined {
   return nightLineFor(view.case, view.deps)
 }
 
-/** The text with the night line added, unless the guest was given the number in this case already. */
+/**
+ * The text with the night line added, unless the guest was given the number in this case already. A guest
+ * whose phone is almost empty gets it every time.
+ */
 export function withNightLine(view: CaseView, text: string, options: { repeat?: boolean } = {}): string {
   const line = nightLine(view)
   if (line === undefined) return text
   const phone = nightPhone(view.deps)
   const said = phone !== undefined && view.case.transcript.some(entry => entry.from === 'agent' && entry.historical !== true && entry.text.includes(phone))
-  return said && options.repeat !== true ? text : `${text} ${line}`
+  return said && options.repeat !== true && !phoneAlmostEmpty(view.case) ? text : `${text} ${line}`
 }
