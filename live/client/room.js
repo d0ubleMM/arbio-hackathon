@@ -58,7 +58,14 @@ export async function roomJoiner() {
 export async function joinGuestRoom(creds, { signal, microphoneTrack, micEnabled, videoTrack, onError }, load = roomJoiner) {
   const joiner = await load()
   if (signal.aborted) return null
-  const joined = await joiner.join(creds, { onError })
+  let joined
+  const failed = err => { if (!signal.aborted) onError(err, Boolean(joined)) }
+  try {
+    joined = await joiner.join(creds, { onError: failed, signal })
+  } catch (err) {
+    if (signal.aborted) return null
+    throw err
+  }
   if (signal.aborted) {
     joined.leave()
     return null
@@ -68,6 +75,6 @@ export async function joinGuestRoom(creds, { signal, microphoneTrack, micEnabled
   if (video) joined.setVideo(video)
   void microphoneTrack.then(track => {
     if (!signal.aborted && track) return joined.setMicTrack(track, micEnabled())
-  }).catch(err => { if (!signal.aborted) onError(err) })
+  }).catch(failed)
   return joined
 }

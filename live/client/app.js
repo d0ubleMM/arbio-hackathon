@@ -210,9 +210,11 @@ async function joinRoom(m) {
   if (roomAttempt) return
   const attempt = new AbortController()
   roomAttempt = attempt
-  const onError = (err) => {
+  const onError = (err, wasConnected = false) => {
     if (roomAttempt !== attempt) return
     console.warn('[room] unavailable', err?.name ?? 'error')
+    // Once the room carried audio, its server bridge may still be receiving. End both sides together.
+    if (wasConnected) return endCall('error')
     leaveRoom()
   }
   try {
@@ -469,11 +471,12 @@ $('camera-on').addEventListener('click', () => void toggleCamera())
 $('btn-camera').addEventListener('click', () => void toggleCamera())
 $('btn-torch').addEventListener('click', () => void toggleTorch())
 $('btn-end').addEventListener('click', hangUp)
-function hangUp() {
+function endCall(reason) {
   if (store.get().screen === 'ended') return closePlayback()
   conn?.sendJson({ type: 'end' })
-  finish('guest_ended')
+  finish(reason)
 }
+function hangUp() { endCall('guest_ended') }
 window.addEventListener('pagehide', hangUp)
 $('btn-type').addEventListener('click', () => store.set((s) => ({ typing: !s.typing })))
 $('type-form').addEventListener('submit', (e) => {

@@ -50,6 +50,18 @@ const call = (fn) =>
     fn((err) => (err ? reject(err) : resolve()))
   })
 
+// Loading the shared SDK and some SDK callbacks can outlive the guest page.
+async function whileJoined(signal, start) {
+  signal.throwIfAborted()
+  let abort
+  const cancelled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  try { return await Promise.race([cancelled, start()]) }
+  finally { signal.removeEventListener('abort', abort) }
+}
+
 /**
  * @param {{
  *   sdkUrl?: string,
@@ -67,96 +79,120 @@ const call = (fn) =>
 export function createVonageJoiner(opts = {}) {
   return {
     name: 'vonage',
-    async join(creds, { micTrack = null, micEnabled = true, videoTrack = null, onError } = {}) {
-      const OT = await loadSdk(opts.sdkUrl ?? VONAGE_SDK_URL)
-      const box = opts.container ?? Object.assign(document.createElement('div'), { hidden: true })
-      if (!box.isConnected) document.body.append(box)
-      const own = Object.assign(document.createElement('div'), { hidden: true }) // publishers need a target
-      document.body.append(own)
-      let left = false
+    async join(creds, { micTrack = null, micEnabled = true, videoTrack = null, onError, signal } = {}) {
+      signal?.throwIfAborted()
+      const lifetime = new AbortController()
+      const stopped = lifetime.signal
       const subs = new Map()
-      const wanted = opts.subscribe ?? { assistant: 'audio', staff: 'video' }
-      const showVideo = (role, el) => {
-        opts.onVideo?.(role, el)
-        if (role === 'staff') opts.onColleagueVideo?.(el)
+      const handlers = {}
+      let session, box, own
+      function disconnect() {
+        try { session?.disconnect() } catch { /* already disconnected */ }
       }
-
-      const session = OT.initSession(creds.applicationId, creds.sessionId)
-      session.on('streamCreated', (e) => {
-        const role = roleOf(e.stream?.connection?.data)
-        const mode = role ? wanted[role] : undefined
-        if (!mode) return
-        const el = document.createElement('div')
-        el.className = `room-${role}`
-        box.append(el)
-        const video = mode === 'video' && e.stream.hasVideo !== false
-        const sub = session.subscribe(e.stream, el, { subscribeToAudio: true, subscribeToVideo: video, insertMode: 'append', width: '100%', height: '100%' }, (err) => {
-          if (err) console.warn('[room] subscribe failed', err.name || err.code)
-        })
-        subs.set(e.stream.streamId, { sub, el, role, video })
-        if (video) showVideo(role, el)
-      })
-      session.on('streamDestroyed', (e) => {
-        const s = subs.get(e.stream?.streamId)
-        if (!s) return
-        subs.delete(e.stream.streamId)
-        s.el.remove()
-        if (s.video && ![...subs.values()].some((x) => x.role === s.role && x.video)) showVideo(s.role, null)
-      })
-      session.on('sessionDisconnected', (e) => {
-        if (!left) onError?.(new Error(`room disconnected: ${e?.reason ?? 'unknown'}`))
-      })
-
-      await call((cb) => session.connect(creds.token, cb))
-
-      let audioPub = null
-      async function setMicTrack(track, enabled) {
-        if (left || !track || audioPub) return
-        audioPub = OT.initPublisher(own, { audioSource: track, videoSource: null, publishAudio: !!enabled, publishVideo: false, name: 'audio', insertMode: 'append' })
-        await call((cb) => session.publish(audioPub, cb))
+      function leave() {
+        if (stopped.aborted) return
+        lifetime.abort()
+        signal?.removeEventListener('abort', leave)
+        for (const [event, handler] of Object.entries(handlers)) session?.off?.(event, handler)
+        disconnect()
+        own?.remove()
+        for (const s of subs.values()) s.el.remove()
+        subs.clear()
+        if (!opts.container) box?.remove()
       }
+      signal?.addEventListener('abort', leave, { once: true })
 
-      if (micTrack) await setMicTrack(micTrack, micEnabled)
+      try {
+        const OT = await whileJoined(stopped, () => loadSdk(opts.sdkUrl ?? VONAGE_SDK_URL))
+        stopped.throwIfAborted()
+        session = OT.initSession(creds.applicationId, creds.sessionId)
+        box = opts.container ?? Object.assign(document.createElement('div'), { hidden: true })
+        if (!box.isConnected) document.body.append(box)
+        own = Object.assign(document.createElement('div'), { hidden: true })
+        document.body.append(own)
+        const wanted = opts.subscribe ?? { assistant: 'audio', staff: 'video' }
+        const showVideo = (role, el) => {
+          opts.onVideo?.(role, el)
+          if (role === 'staff') opts.onColleagueVideo?.(el)
+        }
 
-      let camPub = null
-      let camChain = Promise.resolve()
-      const setVideo = (track) => {
-        camChain = camChain
-          .then(async () => {
-            if (camPub) {
-              session.unpublish(camPub)
-              camPub = null
-            }
-            if (!track || left) return
-            camPub = OT.initPublisher(own, { audioSource: null, videoSource: track, publishAudio: false, publishVideo: true, name: 'camera', insertMode: 'append' })
-            await call((cb) => session.publish(camPub, cb))
+        handlers.streamCreated = (e) => {
+          if (stopped.aborted) return
+          const role = roleOf(e.stream?.connection?.data)
+          const mode = role ? wanted[role] : undefined
+          if (!mode) return
+          const el = document.createElement('div')
+          el.className = `room-${role}`
+          box.append(el)
+          const video = mode === 'video' && e.stream.hasVideo !== false
+          const sub = session.subscribe(e.stream, el, { subscribeToAudio: true, subscribeToVideo: video, insertMode: 'append', width: '100%', height: '100%' }, (err) => {
+            if (err && !stopped.aborted) console.warn('[room] subscribe failed', err.name || err.code)
           })
-          .catch((err) => console.warn('[room] camera publish failed', err?.name || err?.code || err))
-        return camChain
-      }
-      if (videoTrack) await setVideo(videoTrack)
+          subs.set(e.stream.streamId, { sub, el, role, video })
+          if (video) showVideo(role, el)
+        }
+        handlers.streamDestroyed = (e) => {
+          const s = subs.get(e.stream?.streamId)
+          if (!s) return
+          subs.delete(e.stream.streamId)
+          s.el.remove()
+          if (s.video && ![...subs.values()].some((x) => x.role === s.role && x.video)) showVideo(s.role, null)
+        }
+        handlers.sessionDisconnected = (e) => {
+          if (stopped.aborted) return
+          leave()
+          onError?.(new Error(`room disconnected: ${e?.reason ?? 'unknown'}`))
+        }
+        for (const [event, handler] of Object.entries(handlers)) session.on(event, handler)
 
-      return {
-        setVideo,
-        setMicTrack,
-        setMicEnabled(on) {
-          audioPub?.publishAudio(!!on)
-        },
-        renew() {
-          // Tokens are checked only when connecting; the SDK reconnects by itself within the session.
-        },
-        leave() {
-          left = true
-          try {
-            session.disconnect()
-          } catch {
-            // already gone
-          }
-          own.remove()
-          for (const s of subs.values()) s.el.remove()
-          subs.clear()
-          if (!opts.container) box.remove()
-        },
+        await whileJoined(stopped, () => call(done => session.connect(creds.token, err => {
+          // Some SDKs acknowledge a connection after disconnect() was requested during the handshake.
+          if (!err && stopped.aborted) disconnect()
+          done(err)
+        })))
+        stopped.throwIfAborted()
+
+        let audioPub = null
+        async function setMicTrack(track, enabled) {
+          if (stopped.aborted || !track || audioPub) return
+          audioPub = OT.initPublisher(own, { audioSource: track, videoSource: null, publishAudio: !!enabled, publishVideo: false, name: 'audio', insertMode: 'append' })
+          await whileJoined(stopped, () => call(cb => session.publish(audioPub, cb)))
+        }
+        if (micTrack) await setMicTrack(micTrack, micEnabled)
+
+        let camPub = null
+        let camChain = Promise.resolve()
+        const setVideo = (track) => {
+          camChain = camChain
+            .then(async () => {
+              if (stopped.aborted) return
+              if (camPub) {
+                session.unpublish(camPub)
+                camPub = null
+              }
+              if (!track) return
+              camPub = OT.initPublisher(own, { audioSource: null, videoSource: track, publishAudio: false, publishVideo: true, name: 'camera', insertMode: 'append' })
+              await whileJoined(stopped, () => call(cb => session.publish(camPub, cb)))
+            })
+            .catch((err) => { if (!stopped.aborted) console.warn('[room] camera publish failed', err?.name || err?.code || err) })
+          return camChain
+        }
+        if (videoTrack) await setVideo(videoTrack)
+        stopped.throwIfAborted()
+        return {
+          setVideo,
+          setMicTrack,
+          setMicEnabled(on) {
+            if (!stopped.aborted) audioPub?.publishAudio(!!on)
+          },
+          renew() {
+            // Tokens are checked only when connecting; the SDK reconnects by itself within the session.
+          },
+          leave,
+        }
+      } catch (err) {
+        leave()
+        throw err
       }
     },
   }
