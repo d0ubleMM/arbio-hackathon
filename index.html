@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arbio · On-site video help</title>
+<meta name="description" content="Demo: a guest shows the problem through the phone camera and the Arbio assistant guides the fix live.">
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; background: #f3f2ef; color: #161616; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 20px 64px; }
+  .brand { font-size: 15px; letter-spacing: .02em; color: #5f5d58; margin: 0 0 28px; }
+  .brand b { color: #161616; font-weight: 600; }
+  h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.08; letter-spacing: -.02em; margin: 0 0 14px; font-weight: 600; }
+  p.lead { font-size: 18px; line-height: 1.5; color: #3f3d39; margin: 0 0 28px; max-width: 600px; }
+  .frame { background: #111; border-radius: 22px; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,.18); display: flex; justify-content: center; }
+  video { display: block; width: 100%; max-height: 80vh; background: #111; }
+  ul { margin: 28px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+  li { background: #fff; border-radius: 14px; padding: 14px 16px; font-size: 15px; line-height: 1.45; }
+  li b { display: block; font-size: 14px; margin-bottom: 2px; }
+  footer { margin-top: 32px; font-size: 14px; color: #5f5d58; }
+  footer a { color: #161616; }
+</style>
+</head>
+<body>
+<main>
+  <p class="brand"><b>Arbio</b> · BIG BERLIN HACK 2026 · On-site video extra</p>
+  <h1>The guest shows it. The assistant sees it and guides the fix.</h1>
+  <p class="lead">A guest opens the live video help from the Arbio chat, points the phone at the problem and talks to the assistant. It knows the case, sees what the camera sees and walks the guest through the next step by voice.</p>
+  <div class="frame">
+    <video controls playsinline preload="metadata" poster="poster.jpg">
+      <source src="arbio-onsite-video.mp4" type="video/mp4">
+    </video>
+  </div>
+  <ul>
+    <li><b>Live camera help</b>Started from the guest's chat or WhatsApp, no app to install.</li>
+    <li><b>Knows the case</b>The assistant has the conversation so far and the apartment's details.</li>
+    <li><b>A person when needed</b>If the fix needs a technician, the case goes to the Service Desk with everything already captured.</li>
+  </ul>
+  <footer>Live demo: <a href="https://arbio.datagi.de/staff">arbio.datagi.de/staff</a> · Code: <a href="https://github.com/d0ubleMM/arbio-hackathon">github.com/d0ubleMM/arbio-hackathon</a></footer>
+</main>
+</body>
+</html>
