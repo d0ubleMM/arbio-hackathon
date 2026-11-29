@@ -59,7 +59,7 @@ export function useStaffSession(demo: string | null) {
  * loaded for: a confirmed 401 or 403 removes it at once (nothing private stays on screen) and calls onSignedOut,
  * so the page shows the sign-in; a server error keeps the last view next to the error.
  */
-export function useInbox(demo: string | null, enabled: boolean, kind: 'staffInbox' | 'staffTickets' = 'staffInbox', onSignedOut?: () => void) {
+export function useInbox(demo: string | null, enabled: boolean, kind: 'staffInbox' | 'staffTickets' | 'staffChats' = 'staffInbox', onSignedOut?: () => void) {
   const fixture = demo ? fixtureFor(demo, kind) : null
   const scope = scopeOf('staff-inbox', kind, fixture?.name)
   const scopeRef = useRef(scope)

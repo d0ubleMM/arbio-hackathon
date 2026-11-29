@@ -1,4 +1,4 @@
-import type { GuestCaseView, GuestHomeView, KnowledgeRow, RuleProposalCard, StaffCaseView, StaffInboxView } from '@core/contracts'
+import type { GuestCaseView, GuestHomeView, KnowledgeRow, RuleProposalCard, StaffCaseRow, StaffCaseView, StaffInboxView } from '@core/contracts'
 import { at } from './helpers'
 import * as g from './guest'
 import * as s from './staff'
@@ -31,6 +31,7 @@ export type Fixture =
   | (Base & { kind: 'guestHome'; view: GuestHomeView; caseLinks: Record<string, string> })
   | (Base & { kind: 'staffInbox'; view: StaffInboxView })
   | (Base & { kind: 'staffTickets'; view: StaffInboxView })
+  | (Base & { kind: 'staffChats'; view: StaffInboxView })
   | (Base & { kind: 'staffCase'; view: StaffCaseView })
   | (Base & { kind: 'staffKnowledge'; rows: KnowledgeRow[]; rules: RuleProposalCard[] })
   | (Base & { kind: 'staffAnalytics'; reports: s.AnalyticsFixture })
@@ -56,6 +57,16 @@ const guestCase = (name: string, title: string, view: GuestCaseView, next?: Part
   next,
 })
 
+const exampleChats: StaffCaseRow[] = [s.staffCaseHeating, s.staffCaseCleanliness].map(view => {
+  const latest = view.messages.at(-1)!
+  return {
+    caseId: view.caseId, unitLabel: view.unitLabel, buildingName: view.buildingName, category: view.category,
+    status: view.status, handledBy: view.handledBy, source: 'import', signals: [],
+    openedAt: view.messages[0]!.at, headline: view.summary[0] ?? '',
+    chat: { guestName: view.guestName, at: latest.at, from: latest.from, preview: latest.text, hasAttachment: latest.mediaIds.length > 0 },
+  }
+})
+
 export const FIXTURES: Fixture[] = [
   { kind: 'guestHome', name: 'guest-home', title: 'Startseite: Wohnung, Aufenthalt, Anliegen', now: at(28, 15, 59), view: g.guestHome, caseLinks: { 'cas-heat-31': 'guest-on-the-way', 'cas-cot-31': 'guest-resolved' } },
   { kind: 'guestHome', name: 'guest-home-new', title: 'Startseite bei Ankunft, noch nichts gemeldet', now: at(28, 15, 5), view: g.guestHomeNew, caseLinks: {} },
@@ -79,6 +90,7 @@ export const FIXTURES: Fixture[] = [
   { kind: 'staffInbox', name: 'staff-inbox', title: 'Fragen-Eingang, Samstag 10:36', now: s.staffInbox.updatedAt, view: s.staffInbox },
   { kind: 'staffInbox', name: 'staff-inbox-evening', title: 'Fragen-Eingang mit Foto-Vergleich, 15:52', now: s.staffInboxEvening.updatedAt, view: s.staffInboxEvening },
   { kind: 'staffTickets', name: 'staff-tickets', title: 'Ticket-Board: wer ist dran', now: s.staffInbox.updatedAt, view: s.staffInbox },
+  { kind: 'staffChats', name: 'staff-chats', title: 'Bewohner-Chats', now: s.staffInboxEvening.updatedAt, view: { ...s.staffInboxEvening, cases: exampleChats } },
   { kind: 'staffCase', name: 'staff-case-heating', title: 'Fall Loft 31: Fakten, Notizen, Entscheidungen, Verlauf', now: at(28, 10, 36), view: s.staffCaseHeating },
   { kind: 'staffCase', name: 'staff-case-cleanliness', title: 'Fall Loft 4.1: Sauberkeit mit Medien', now: at(28, 15, 52), view: s.staffCaseCleanliness },
   { kind: 'staffKnowledge', name: 'staff-knowledge', title: 'Wissen und vorgeschlagene Regeln', now: at(28, 10, 36), rows: s.staffKnowledge, rules: s.staffRuleProposals },
@@ -103,6 +115,7 @@ const DEFAULTS: Record<FixtureKind, string> = {
   guestHome: 'guest-home',
   staffInbox: 'staff-inbox',
   staffTickets: 'staff-tickets',
+  staffChats: 'staff-chats',
   staffCase: 'staff-case-heating',
   staffKnowledge: 'staff-knowledge',
   staffAnalytics: 'staff-analytics',
@@ -131,6 +144,8 @@ export function fixturePath(fixture: Fixture): string {
       return `/demo/staff${q}`
     case 'staffTickets':
       return `/demo/staff/tickets${q}`
+    case 'staffChats':
+      return `/demo/staff/chats${q}`
     case 'staffCase':
       return `/demo/staff/case/${encodeURIComponent(fixture.view.caseId)}${q}`
     case 'staffKnowledge':

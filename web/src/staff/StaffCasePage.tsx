@@ -1,6 +1,6 @@
 import { MessageAttachment } from '../app/MessageAttachment'
 import { useId, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useLocation, useParams } from 'react-router'
 import type { AgentAction, FactValue, StaffCaseView } from '@core/contracts'
 import { api, type ApiError } from '../api/client'
 import { NowProvider, useDemoName, useMediaUrl, useNow } from '../app/context'
@@ -146,6 +146,7 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
   const returnFormId = useId()
   const [returnForm, setReturnForm] = useState<HTMLFormElement | null>(null)
   const [chatReturned, setChatReturned] = useState(false)
+  const fromChats = useLocation().hash === '#conv-title'
   const canInsert = !busy && !draft.trim()
   const canTake = view.staffControl === 'available' || (!view.staffControl && view.handledBy === 'assistant')
   function insertSuggestion(text: string) {
@@ -175,8 +176,8 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
   return (
     <main className="case-page case-workspace">
       <header className="case-head">
-        <Link to={staffHref('/staff', demo)} className="workspace-back">
-          <IconArrowLeft size={15} /> {lang === 'de' ? 'Posteingang' : 'Inbox'}
+        <Link to={staffHref(fromChats ? '/staff/chats' : '/staff', demo)} className="workspace-back">
+          <IconArrowLeft size={15} /> {t(fromChats ? 'staff.nav.chats' : 'staff.nav.inbox')}
         </Link>
         <div className="case-head__row">
           <div>
@@ -447,6 +448,14 @@ function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, dr
   const mediaUrl = useMediaUrl()
   const kinds = new Map(view.media.map(item => [item.mediaId, item.kind]))
   const transcript = useRef<HTMLOListElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const { hash } = useLocation()
+  useLayoutEffect(() => {
+    if (hash === '#conv-title') {
+      heading.current?.focus({ preventScroll: true })
+      heading.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [hash, view.caseId])
   const followingLatest = useRef(true)
   const lastId = view.messages.at(-1)?.id
   useLayoutEffect(() => {
@@ -493,8 +502,8 @@ function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, dr
   }
   return (
     <section className="panel" aria-labelledby="conv-title">
-      <h2 id="conv-title" className="panel__title">
-        {t('case.conversation')}
+      <h2 id="conv-title" className="panel__title" ref={heading} tabIndex={-1}>
+        {hash === '#conv-title' && view.guestName ? t('chats.withResident', { name: view.guestName }) : t('case.conversation')}
       </h2>
       <ol className="transcript" tabIndex={0} aria-labelledby="conv-title" ref={transcript} onScroll={event => {
         const list = event.currentTarget

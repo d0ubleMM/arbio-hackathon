@@ -31,6 +31,7 @@ import { STAFF_LANGUAGE, priorityLabel, teamLabel } from './labels'
 import { defaultOptions, followUpLine, questionParts } from './question-card'
 import {
   buildingNameOf,
+  caseGuestName,
   contractorName,
   takenOverByStaff,
   humanize,
@@ -228,8 +229,16 @@ function staffHandler(owner: CaseState['owner'], deps: ViewDeps): StaffCaseRow['
 export function caseRow(world: WorldState, c: CaseState, deps: ViewDeps): StaffCaseRow {
   const since = waitingSince(world, c)
   const handler = staffHandler(c.owner, deps)
+  const last = c.transcript.at(-1)
   return {
     caseId: c.id,
+    ...(last && { chat: {
+      guestName: caseGuestName(c, deps.directory),
+      at: last.at,
+      from: last.from,
+      preview: oneLine(last.text, 140),
+      hasAttachment: last.mediaIds.length > 0,
+    } }),
     unitLabel: unitLabelOf(deps.directory, c.unitId),
     buildingName: buildingNameOf(deps.directory, c.buildingId),
     category: c.category,

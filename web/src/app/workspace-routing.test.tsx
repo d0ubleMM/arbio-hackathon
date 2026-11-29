@@ -24,6 +24,17 @@ describe('operational links and design examples', () => {
     expect(render('/demo/c/demo/case/cas-wrong?demo=guest-on-the-way')).not.toContain('composer-dock')
   })
 
+  it('opens each resident chat at its own transcript and gates the operational list', () => {
+    const path = demoStaffLink('/staff/chats')
+    expect(path).toBe('/demo/staff/chats?demo=staff-chats')
+    const list = render(path)
+    for (const name of ['staff-case-heating', 'staff-case-cleanliness']) {
+      const fixture = findFixture(name)!
+      expect(list).toContain(fixturePath(fixture) + '#conv-title')
+    }
+    expect(render('/staff/chats')).not.toContain('Carlos Medina')
+  })
+
   it('requires a personal booking link for guest messages and team contact', () => {
     const markup = render(fixturePath(findFixture('guest-first-message')!))
     expect(markup).toContain('Öffne den Gästelink aus deiner Buchung')

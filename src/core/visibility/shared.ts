@@ -30,6 +30,11 @@ export function requireCase(world: WorldState, caseId: CaseId): CaseState {
   return found
 }
 
+export function caseGuestName(c: CaseState, directory: Directory): string {
+  const id = c.guestId === undefined ? directory.getReservation(c.reservationId)?.guestId : c.guestId
+  return id ? directory.getGuest(id)?.displayName ?? '' : ''
+}
+
 export function playbookOf(c: CaseState, playbooks: PlaybookSet): Playbook | undefined {
   return c.playbookId === null ? undefined : lookup(playbooks.byId, c.playbookId)
 }

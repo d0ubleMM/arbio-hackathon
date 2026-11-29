@@ -126,6 +126,26 @@ describe('staff inbox', () => {
     expect(inbox.tickets[1]?.nextStep).toBe('Haustechnik Kowalczyk has to accept the job (reminders sent: 0, escalation at 10:45)')
   })
 
+  it('lists resident conversations without tickets and distinguishes an internal case with no messages', () => {
+    const story = new Story()
+    const when = '2026-11-28T09:30:00.000Z'
+    const chat = story.openCase(S02, when)
+    const internal = story.openCase(S05, when, { source: 'proactive', history: false })
+    const deps = viewDeps()
+    const world = story.world()
+    const detail = visibilityApi.staffCase(world, chat, story.events, deps)
+    const last = detail.messages.at(-1)!
+    const inbox = visibilityApi.staffInbox(world, deps)
+    expect(inbox.tickets).toHaveLength(0)
+    expect(inbox.cases.find(row => row.caseId === chat)?.chat).toMatchObject({
+      guestName: detail.guestName, at: last.at, from: last.from, hasAttachment: last.mediaIds.length > 0,
+    })
+    expect(inbox.cases.find(row => row.caseId === internal)?.chat).toBeUndefined()
+    expect(visibilityApi.staffInbox({
+      ...world, cases: { ...world.cases, [chat]: { ...world.cases[chat]!, guestId: null } },
+    }, deps).cases.find(row => row.caseId === chat)?.chat?.guestName).toBe('')
+  })
+
   it('retains the resolved case label on a ticket after the case leaves the open list', () => {
     const m = morning()
     const world = m.story.world()

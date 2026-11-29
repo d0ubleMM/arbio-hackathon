@@ -7,6 +7,7 @@ import { GuestCasePage } from '../guest/GuestCasePage'
 import { GuestHomePage } from '../guest/GuestHomePage'
 import { AnalyticsPage } from '../staff/AnalyticsPage'
 import { InboxPage } from '../staff/InboxPage'
+import { ResidentChatsPage } from '../staff/ResidentChatsPage'
 import { KnowledgePage } from '../staff/KnowledgePage'
 import { StaffCasePage } from '../staff/StaffCasePage'
 import { TicketsPage } from '../staff/TicketsPage'
@@ -94,6 +95,7 @@ const workspacePages = <>
   <Route path="c/:token" element={<GuestHomeRoute />} />
   <Route path="c/:token/case/:caseId" element={<GuestCaseRoute />} />
   <Route path="staff" element={<InboxPage />} />
+  <Route path="staff/chats" element={<ResidentChatsPage />} />
   <Route path="staff/tickets" element={<TicketsPage />} />
   <Route path="staff/knowledge" element={<KnowledgePage />} />
   <Route path="staff/analytics" element={<AnalyticsPage />} />

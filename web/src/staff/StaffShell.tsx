@@ -3,7 +3,7 @@ import { Link, NavLink, useLocation } from 'react-router'
 import type { StaffInboxView } from '@core/contracts'
 import type { ApiError } from '../api/client'
 import { EntryPhoto, WorkspaceBrand } from '../app/WorkspaceBrand'
-import { IconArrowLeft, IconChart, IconChevron, IconClose, IconExit, IconHandbook, IconInbox, IconMenu, IconPartners, IconTickets } from '../app/icons'
+import { IconArrowLeft, IconChart, IconChat, IconChevron, IconClose, IconExit, IconHandbook, IconInbox, IconMenu, IconPartners, IconTickets } from '../app/icons'
 import { DemoBar } from '../app/DemoBar'
 import { errorText, LanguageToggle, useI18n } from '../app/i18n'
 import { demoStaffLink } from '../fixtures'
@@ -33,6 +33,7 @@ export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, 
     { title: t('staff.nav.workspace'), links: [
       { to: '/staff/tickets', label: t('staff.nav.tickets'), icon: IconTickets, count: counts?.openTickets },
       { to: '/staff', label: t('staff.nav.inbox'), icon: IconInbox, count: counts?.questionsOpen },
+      { to: '/staff/chats', label: t('staff.nav.chats'), icon: IconChat },
     ] },
     { title: t('staff.nav.manage'), links: [
       { to: '/staff/crew', label: t('staff.nav.team'), icon: IconPartners },

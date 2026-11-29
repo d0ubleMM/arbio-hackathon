@@ -84,6 +84,9 @@ export const IconHome = (p: IconProps) => (
 export const IconInbox = (p: IconProps) => (
   <Svg {...p}><path d="M3 13.5 6 5h12l3 8.5V19H3v-5.5Z"/><path d="M3 13h5l1.5 3h5l1.5-3h5"/></Svg>
 )
+export const IconChat = (p: IconProps) => (
+  <Svg {...p}><path d="M20.5 11.5a8 8 0 0 1-8.5 8 10 10 0 0 1-3.6-.7L4 20l1.1-4.1A7.4 7.4 0 0 1 3.5 11.5a8.5 8.5 0 0 1 17 0Z"/><path d="M8.5 10.3h7M8.5 13.6h4.5"/></Svg>
+)
 export const IconTickets = (p: IconProps) => (
   <Svg {...p}><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14m4-9h5m-5 4h3"/></Svg>
 )
