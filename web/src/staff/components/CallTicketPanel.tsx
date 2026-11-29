@@ -8,7 +8,7 @@ import { hasGetUserMedia, hasMediaRecorder, openStream, stopStream } from '../..
 import { baseMime, chooseAudioMime } from '../../capture/mime'
 import {
   BRIEF_MAX, INSTRUCTION_MAX, MIC_MAX_SECONDS, TITLE_MAX, clock, conversationMark, createCallTicketStore, createMicToggle, draftOffer,
-  errorSentence, hasNoText, micErrorSentence,
+  errorSentence, hasNoText, hasPanelWork, micErrorSentence,
   type DeskPriority, type DeskPurpose, type DeskScope, type DeskTeam, type DraftOffer, type Field, type FormState, type MicError,
   type MicState, type PanelState, type Recording,
 } from './callTicketLogic'
@@ -22,17 +22,27 @@ import './call-ticket.css'
 type PanelProps = { view: StaffCaseView; demo?: boolean; onCreated: () => void }
 
 export function CallTicketPanel(props: PanelProps) {
-  const filing = props.view.callTicketFiling
-  if (filing && filing.status !== 'operator') return <AutomaticCallTickets key={filing.ref} {...props} filing={filing} />
-  return <CallTicketForm key={filing?.ref ?? props.view.caseId} {...props} />
+  return <CaseTicketForms key={props.view.caseId} {...props} />
 }
 
-function AutomaticCallTickets({ filing, ...props }: PanelProps & { filing: CallTicketFiling }) {
+function CaseTicketForms(props: PanelProps) {
   const [additional, setAdditional] = useState(false)
+  const filing = props.view.callTicketFiling
+  const managed = !!filing && filing.status !== 'operator'
+  return <>
+    {managed && <AutomaticCallTickets {...props} filing={filing} showAdditional={!additional} onAdditional={() => setAdditional(true)} />}
+    <CallTicketForm {...props} managed={managed} />
+    {additional && <CallTicketForm {...props} independent />}
+  </>
+}
+
+function AutomaticCallTickets({ filing, showAdditional, onAdditional, ...props }: PanelProps & {
+  filing: CallTicketFiling; showAdditional: boolean; onAdditional: () => void
+}) {
   const { lang } = useI18n()
   const l = (de: string, en: string) => lang === 'de' ? de : en
   const review = filing.status === 'review'
-  return <>
+  return (
     <section className="panel call-ticket">
       <h2 className="panel__title">{l('Ticket aus dem Gespräch', 'Ticket from the call')}</h2>
       <p className="quiet call-ticket__intro" role="status">
@@ -44,16 +54,15 @@ function AutomaticCallTickets({ filing, ...props }: PanelProps & { filing: CallT
         const row = props.view.tickets.find(ticket => ticket.ticketId === id)
         return <li key={id}>{row && <strong>{row.title} </strong>}<span className="quiet">{id}</span></li>
       })}</ul>}
-      {!additional && props.view.status !== 'resolved' &&
-        <button type="button" className="btn btn--secondary" onClick={() => setAdditional(true)}>
+      {showAdditional && props.view.status !== 'resolved' &&
+        <button type="button" className="btn btn--secondary" onClick={onAdditional}>
           {review ? l('Auftrag manuell erfassen', 'Enter a ticket manually') : l('Zusätzlichen Auftrag anlegen', 'Create a separate ticket')}
         </button>}
     </section>
-    {additional && <CallTicketForm {...props} independent />}
-  </>
+  )
 }
 
-function CallTicketForm({ view, demo = false, onCreated, independent = false }: PanelProps & { independent?: boolean }) {
+function CallTicketForm({ view, demo = false, onCreated, independent = false, managed = false }: PanelProps & { independent?: boolean; managed?: boolean }) {
   const created = useRef(onCreated)
   created.current = onCreated
   const { lang } = useI18n()
@@ -69,16 +78,26 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false }: 
   const micState = useSyncExternalStore(mic.subscribe, mic.getState, mic.getState)
   const [canRecord] = useState(() => hasGetUserMedia() && hasMediaRecorder())
   const mark = conversationMark(view)
+  const ref = view.callTicketFiling?.ref ?? null
+  const hasWork = hasPanelWork(state) || micState.phase !== 'idle'
+  const changed = !independent && state.conversation?.ref !== ref
+  const paused = !independent && (managed || changed)
+  useEffect(() => {
+    if (changed && !hasWork) store.bindConversation(ref)
+  }, [changed, hasWork, ref, store])
 
   useEffect(() => {
     store.attach(true)
     mic.revive()
-    void store.loadCapabilities()
     return () => {
       store.attach(false)
       mic.dispose()
     }
   }, [store, mic])
+
+  useEffect(() => {
+    if (!managed && !independent) void store.loadCapabilities()
+  }, [managed, independent, store])
 
   // The draft reads the server's sentences; the view on screen catches up with the reload the draft asks for.
   useEffect(() => {
@@ -98,10 +117,13 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false }: 
     return () => document.removeEventListener('keydown', onKey)
   }, [listening, mic])
 
+  if (managed && !hasWork) return null
   return (
     <CallTicketView
       state={state}
       independent={independent}
+      paused={paused && hasWork}
+      onDiscardStale={() => store.bindConversation(ref, true)}
       mic={micState}
       offer={draftOffer(state, mark)}
       resolved={view.status === 'resolved'}
@@ -173,6 +195,8 @@ async function openRecording(): Promise<Recording | { error: MicError }> {
 
 export interface CallTicketViewProps {
   independent?: boolean
+  paused?: boolean
+  onDiscardStale?: () => void
   state: PanelState
   mic: MicState
   offer: DraftOffer
@@ -204,7 +228,7 @@ export function CallTicketView(props: CallTicketViewProps) {
   const { form, busy, error } = state
   const micActive = mic.phase !== 'idle'
   /** One thing at a time: while a request runs or the microphone is open, the other actions wait. */
-  const locked = busy !== null || micActive
+  const locked = busy !== null || micActive || props.paused === true
   const refund = form.purpose === 'refund_review'
   const empty = hasNoText(form)
   const heldFields = Object.keys(state.held) as Field[]
@@ -282,7 +306,14 @@ export function CallTicketView(props: CallTicketViewProps) {
         {l('Für diesen Fall. Ein Ticket entsteht erst mit „Ticket anlegen“.', 'For this case. A ticket is only created with "Create ticket".')}
       </p>
 
-      {props.independent ? null : offer === 'loading' ? (
+      {props.paused && <div className="banner banner--wait" role="status">
+        <p>{l('Das Gespräch hat gewechselt. Deine Eingaben stehen weiter im bisherigen Entwurf.',
+          'The conversation changed. Your entries are still in the previous draft.')}</p>
+        <button type="button" className="link-button" disabled={busy !== null || micActive} onClick={props.onDiscardStale}>
+          {l('Bisherigen Entwurf verwerfen', 'Discard previous draft')}
+        </button>
+      </div>}
+      {props.independent || props.paused ? null : offer === 'loading' ? (
         <p className="quiet">{t('common.loading')}</p>
       ) : offer === 'unavailable' ? (
         <p className="quiet call-ticket__line">
@@ -375,7 +406,7 @@ export function CallTicketView(props: CallTicketViewProps) {
 
       <form className="call-ticket__form" noValidate onSubmit={(event) => event.preventDefault()} aria-busy={busy !== null}>
         {/* Locked while a request runs: an edit made meanwhile would be lost when the answer arrives. */}
-        <fieldset className="call-ticket__fieldset" disabled={busy !== null}>
+        <fieldset className="call-ticket__fieldset" disabled={busy !== null || props.paused}>
         <div className="field">
           {label('title', l('Auftrag', 'Work to do'))}
           <input id={fieldId('title')} className={inputClass('title')} value={form.title} maxLength={TITLE_MAX} autoComplete="off"
@@ -441,7 +472,7 @@ export function CallTicketView(props: CallTicketViewProps) {
           </div>
         )}
 
-        {!props.independent && state.capabilities?.draft && (
+        {!props.independent && !props.paused && state.capabilities?.draft && (
           <div className="call-ticket__say">
             <label className="field__label" htmlFor={`${id}-say`}>
               {empty ? l('Was soll ins Ticket?', 'What should the ticket say?') : l('Was soll anders sein?', 'What should be different?')}

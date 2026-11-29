@@ -789,3 +789,16 @@ describe('spoken correction (plan step 4)', () => {
     expect(mic.getState().phase).toBe('idle')
   })
 })
+
+it('retains an unfinished draft and its source until the operator discards it', () => {
+  const {store} = makeStore(fakeFetch())
+  store.bindConversation('first')
+  store.edit('title','Bettwäsche abholen')
+  store.setInstruction('Morgen früh')
+  const requestId = store.getState().requestId
+  store.bindConversation('second')
+  expect(store.getState()).toMatchObject({conversation:{ref:'first'},form:{title:'Bettwäsche abholen'},instruction:'Morgen früh',requestId})
+  store.bindConversation('second',true)
+  expect(store.getState()).toMatchObject({conversation:{ref:'second'},form:emptyForm(),instruction:''})
+  expect(store.getState().requestId).not.toBe(requestId)
+})

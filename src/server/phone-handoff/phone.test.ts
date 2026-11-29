@@ -118,6 +118,7 @@ async function fixture(pstn = true, native = false, agentCalling = false, operat
   return {
     id,
     mainApp: h.app,
+    advance: h.clock.advance,
     provider,
     stt,
     staff,
@@ -1017,7 +1018,8 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
   async (scenario) => {
     const manual = scenario.startsWith('operator')
     const withdrew = scenario.endsWith('withdraws')
-    const f = await fixture(manual, false, true, manual, manual)
+    const withCarrier = scenario === 'operator confirmed'
+    const f = await fixture(withCarrier, false, true, manual, manual)
     try {
       let older: string | undefined
       if (scenario === 'confirmed') {
@@ -1137,6 +1139,10 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       if (manual) {
         expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'operator_review', ticketFiling: 'operator' })
         expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[]})
+        f.advance(1000)
+        const invitation = await f.svc().invite(f.id,phone)
+        expect(invitation).toMatch(withCarrier ? /\b\d{7}\b/ : /\/phone\//)
+        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[]})
         const panel = fillPanel(f, ref)
         await panel.create()
         expect(panel.getState().notice).toBe('created')
@@ -1218,5 +1224,57 @@ it('calls staff from the recorded urgent Gemini result even if the relay tab mis
   } finally {
     await f.close()
     vi.useRealTimers()
+  }
+})
+
+it('finishes the automatic agreement when an independent desk job commits during hangup', async () => {
+  const f = await fixture(false, false, false, false, true)
+  const pending = deferred(), resume = deferred()
+  try {
+    const token = (await f.svc().invite(f.id,phone))!.match(/\/phone\/([\w.-]+)/)![1]!
+    const ref = token.split('.')[0]!, guest = '/api/phone/web/'+token, staff = '/api/staff/cases/'+f.id+'/phone/browser'
+    const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+    await f.parse(f.post(staff+'/consent',{transcription:true},f.staff))
+    await f.parse(f.post(staff+'/call/join',{callId},f.staff))
+    await f.parse(f.post(guest+'/consent',{transcription:true}))
+    await f.parse(f.post(staff+'/call/turn',{callId,key:randomUUID(),text:'I will send the cleaning team.'},f.staff))
+    await f.parse(f.post(guest+'/call/turn',{callId,key:randomUUID(),text:'Yes, please.'}))
+    const submit = f.deps.engine.submit.bind(f.deps.engine)
+    let held = false
+    vi.spyOn(f.deps.engine,'submit').mockImplementation(async (events,condition,options) => {
+      if (!held && events.some(e => e.payload.type === 'facts.asserted' && e.payload.assertions.some(a => a.key === 'phone.followup.'+ref))) {
+        held = true
+        pending.resolve()
+        await resume.promise
+      }
+      return submit(events,condition,options)
+    })
+    const returning = f.post(staff+'/call/return',{callId},f.staff)
+    await pending.promise
+    const manual = fillPanel(f,ref,true,'Check lamp','Check the separate kitchen lamp.')
+    manual.edit('team','maintenance')
+    await manual.create()
+    expect(manual.getState().notice).toBe('created')
+    resume.resolve()
+    expect((await returning).status).toBe(200)
+    const tickets = Object.values(f.deps.engine.world().tickets)
+    expect(tickets.map(row => row.team).sort()).toEqual(['cleaning','maintenance'])
+    expect((await panelView(f)).callTicketFiling?.ticketIds).toEqual([tickets.find(row => row.team === 'cleaning')!.id])
+  } finally {
+    resume.resolve()
+    await f.close()
+  }
+})
+
+it('keeps an unanswered carrier invitation out of the filing panel even after it expires', async () => {
+  const f = await fixture()
+  try {
+    expect(await f.svc().invite(f.id,phone)).toBeTruthy()
+    expect((await panelView(f)).callTicketFiling).toBeUndefined()
+    f.advance(31 * 60_000)
+    await f.svc().sync()
+    expect((await panelView(f)).callTicketFiling).toBeUndefined()
+  } finally {
+    await f.close()
   }
 })
