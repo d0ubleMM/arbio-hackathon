@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
-import type { StaffCaseView } from '@core/contracts'
+import type { CallTicketFiling, StaffCaseView } from '@core/contracts'
 import { DESK_PRIORITIES, DESK_TEAMS, REFUND_REVIEW_TEAMS } from '../../../../src/core/ticket-desk'
 import { formatTime } from '../../app/format'
 import { useI18n } from '../../app/i18n'
@@ -19,14 +19,48 @@ import './call-ticket.css'
  * operator approves it with one tap, edits any field, says or types what should be different, or fills it in by
  * hand. The draft routes create nothing; "Ticket anlegen" goes through the existing ticket desk.
  */
-export function CallTicketPanel({ view, demo = false, onCreated }: { view: StaffCaseView; demo?: boolean; onCreated: () => void }) {
+type PanelProps = { view: StaffCaseView; demo?: boolean; onCreated: () => void }
+
+export function CallTicketPanel(props: PanelProps) {
+  const filing = props.view.callTicketFiling
+  if (filing && filing.status !== 'operator') return <AutomaticCallTickets key={filing.ref} {...props} filing={filing} />
+  return <CallTicketForm key={filing?.ref ?? props.view.caseId} {...props} />
+}
+
+function AutomaticCallTickets({ filing, ...props }: PanelProps & { filing: CallTicketFiling }) {
+  const [additional, setAdditional] = useState(false)
+  const { lang } = useI18n()
+  const l = (de: string, en: string) => lang === 'de' ? de : en
+  const review = filing.status === 'review'
+  return <>
+    <section className="panel call-ticket">
+      <h2 className="panel__title">{l('Ticket aus dem Gespräch', 'Ticket from the call')}</h2>
+      <p className="quiet call-ticket__intro" role="status">
+        {filing.status === 'filed' ? l('Die bestätigten Aufgaben sind erfasst.', 'The agreed work is recorded.')
+          : review ? l('Bitte prüfe, welche Aufgabe im Gespräch vereinbart wurde.', 'Please check what work was agreed during the call.')
+          : l('Nach dem Gespräch werden die bestätigten Aufgaben automatisch erfasst.', 'Agreed work will be recorded automatically after the call.')}
+      </p>
+      {filing.ticketIds.length > 0 && <ul>{filing.ticketIds.map(id => {
+        const row = props.view.tickets.find(ticket => ticket.ticketId === id)
+        return <li key={id}>{row && <strong>{row.title} </strong>}<span className="quiet">{id}</span></li>
+      })}</ul>}
+      {!additional && props.view.status !== 'resolved' &&
+        <button type="button" className="btn btn--secondary" onClick={() => setAdditional(true)}>
+          {review ? l('Auftrag manuell erfassen', 'Enter a ticket manually') : l('Zusätzlichen Auftrag anlegen', 'Create a separate ticket')}
+        </button>}
+    </section>
+    {additional && <CallTicketForm {...props} independent />}
+  </>
+}
+
+function CallTicketForm({ view, demo = false, onCreated, independent = false }: PanelProps & { independent?: boolean }) {
   const created = useRef(onCreated)
   created.current = onCreated
   const { lang } = useI18n()
   const language = useRef(lang)
   language.current = lang
   const [store] = useState(() => createCallTicketStore({
-    caseId: view.caseId, demo, fetch: (url, init) => fetch(url, init), uuid: () => crypto.randomUUID(), onCreated: () => created.current(),
+    caseId: view.caseId, demo, independent, conversation: { ref: view.callTicketFiling?.ref ?? null }, fetch: (url, init) => fetch(url, init), uuid: () => crypto.randomUUID(), onCreated: () => created.current(),
     onDrafted: () => created.current(),
     language: () => language.current,
   }))
@@ -67,6 +101,7 @@ export function CallTicketPanel({ view, demo = false, onCreated }: { view: Staff
   return (
     <CallTicketView
       state={state}
+      independent={independent}
       mic={micState}
       offer={draftOffer(state, mark)}
       resolved={view.status === 'resolved'}
@@ -137,6 +172,7 @@ async function openRecording(): Promise<Recording | { error: MicError }> {
 }
 
 export interface CallTicketViewProps {
+  independent?: boolean
   state: PanelState
   mic: MicState
   offer: DraftOffer
@@ -240,13 +276,13 @@ export function CallTicketView(props: CallTicketViewProps) {
   return (
     <section className="panel call-ticket" aria-labelledby={`${id}-heading`}>
       <h2 id={`${id}-heading`} className="panel__title">
-        {l('Ticket aus dem Gespräch', 'Ticket from the call')}
+        {props.independent ? l('Manueller Auftrag', 'Manual ticket') : l('Ticket aus dem Gespräch', 'Ticket from the call')}
       </h2>
       <p className="quiet call-ticket__intro">
         {l('Für diesen Fall. Ein Ticket entsteht erst mit „Ticket anlegen“.', 'For this case. A ticket is only created with "Create ticket".')}
       </p>
 
-      {offer === 'loading' ? (
+      {props.independent ? null : offer === 'loading' ? (
         <p className="quiet">{t('common.loading')}</p>
       ) : offer === 'unavailable' ? (
         <p className="quiet call-ticket__line">
@@ -405,7 +441,7 @@ export function CallTicketView(props: CallTicketViewProps) {
           </div>
         )}
 
-        {state.capabilities?.draft && (
+        {!props.independent && state.capabilities?.draft && (
           <div className="call-ticket__say">
             <label className="field__label" htmlFor={`${id}-say`}>
               {empty ? l('Was soll ins Ticket?', 'What should the ticket say?') : l('Was soll anders sein?', 'What should be different?')}
@@ -470,7 +506,7 @@ export function CallTicketView(props: CallTicketViewProps) {
           )}
           {state.notice && (
             <p className="field-hint is-done" role="status">
-              {state.notice === 'demo' ? t('common.demoNotSent') : l('Ticket angelegt. Es steht jetzt bei den Tickets dieses Falls.', 'Ticket created. It is now listed with this case\'s tickets.')}
+              {state.notice === 'demo' ? t('common.demoNotSent') : state.notice === 'filed' ? l('Die Aufgabe ist bereits im Fall erfasst.', 'The work is already recorded in this case.') : l('Ticket angelegt. Es steht jetzt bei den Tickets dieses Falls.', 'Ticket created. It is now listed with this case\'s tickets.')}
             </p>
           )}
           {props.resolved && (

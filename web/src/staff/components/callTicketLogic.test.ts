@@ -142,7 +142,7 @@ describe('ticket by hand (plan step 1)', () => {
     expect(net.calls).toHaveLength(1)
     expect(net.calls[0]).toMatchObject({ url: '/api/staff/ticket-desk', method: 'POST', headers: { 'x-requested-with': 'backoffice', 'content-type': 'application/json' } })
     expect(net.calls[0]!.json).toEqual({
-      requestId, caseId: CASE, title: 'Heizung prüfen', brief: 'Die Heizung bleibt kalt.', team: 'maintenance', priority: 'normal', scope: 'reservation', purpose: 'service', needsAccess: true,
+      requestId, caseId: CASE, source: {kind:'conversation',ref:null}, title: 'Heizung prüfen', brief: 'Die Heizung bleibt kalt.', team: 'maintenance', priority: 'normal', scope: 'reservation', purpose: 'service', needsAccess: true,
     })
     expect(requestId).toMatch(/^[0-9a-f-]{36}$/)
     expect(onCreated).toHaveBeenCalledTimes(1)

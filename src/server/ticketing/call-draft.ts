@@ -11,11 +11,12 @@ import {
 } from '@adapters/gemini/ticket-draft'
 import { mediaType, readJson, readLimited } from '../http/body'
 import { own, STAFF_COOKIE, staffGrant } from '../http/guards'
-import { errorBody, fail, rateLimited, requestLanguage } from '../http/respond'
+import { conflict, errorBody, fail, rateLimited, requestLanguage } from '../http/respond'
 import { ids, parseId } from '../http/schemas'
 import type { AppEnv } from '../http/types'
 import { takeSpeechBudget } from '../voice/speech-budget'
 import { localCallTranscriber } from '../voice-handover/audio-config'
+import { caseCallFiling } from './call-filing'
 import { createRuleTicketDrafter } from './call-draft-rules'
 
 /**
@@ -92,6 +93,7 @@ const fieldsSchema = z.strictObject({
   dueBy: z.iso.datetime({ offset: true }).transform((value) => new Date(value).toISOString()),
 }).partial()
 const bodySchema = z.preprocess(withoutBlanks, z.strictObject({
+  conversation: z.strictObject({ ref: z.string().max(128).nullable() }).optional(),
   current: z.preprocess(withoutBlanks, fieldsSchema).optional(),
   instruction: z.string().max(SPEECH_TEXT_MAX).optional(),
 }))
@@ -121,7 +123,7 @@ const flat = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().sli
 /** The call sentences since the last take-over, both speakers, oldest first. */
 export function callSentences(ledger: EventEnvelope[], redact: (text: string) => RedactedText): (HeardSentence & { text: RedactedText })[] {
   const start = ledger.findLastIndex((event) => event.payload.type === 'case.taken_over')
-  if (start < 0) return []
+  if (start < 0 || ledger.slice(start + 1).some(({ payload }) => payload.type === 'case.handed_over')) return []
   const heard: (HeardSentence & { text: RedactedText })[] = []
   for (const event of ledger.slice(start + 1)) {
     const p = event.payload
@@ -271,11 +273,15 @@ export function createTicketDraftRoutes(deps: HttpDeps, redactor: Redactor, opti
     if (!auth.ok) return auth.response
     const parsed = await readJson(c, bodySchema)
     if (!parsed.ok) return parsed.response
-    if (drafter === undefined) return unavailable(c, 'model_unavailable')
     const { caseState, world } = auth
+    const ledger = deps.engine.eventsOfCase(caseState.id)
+    const filing = caseCallFiling(deps, caseState.id, ledger)
+    const source = parsed.data.conversation
+    if ((filing && filing.status !== 'operator') || (source && source.ref !== (filing?.ref ?? null))) return conflict(c)
+    if (drafter === undefined) return unavailable(c, 'model_unavailable')
     const note = (key: keyof typeof NOTES) => NOTES[key][panelLanguage(c)]
     const redact = redactor.forReservation(caseState.reservationId)
-    const heard = callSentences(deps.engine.eventsOfCase(caseState.id), redact)
+    const heard = callSentences(ledger, redact)
     const instructionText = flat(parsed.data.instruction ?? '', INSTRUCTION_MAX)
     const instruction = instructionText === '' ? undefined : redact(instructionText)
     const current = instruction === undefined ? undefined : parsed.data.current
@@ -308,7 +314,12 @@ export function createTicketDraftRoutes(deps: HttpDeps, redactor: Redactor, opti
       }
     }
 
+    const stillCurrent = () => {
+      const currentFiling = caseCallFiling(deps, caseState.id)
+      return currentFiling?.ref === filing?.ref && currentFiling?.status === filing?.status
+    }
     const answer = await ask(drafter)
+    if (!stillCurrent()) return conflict(c)
     if (revising) {
       // Rebuilding from the call would overwrite what the employee has edited; the form stays as it is.
       if (answer === undefined) return unavailable(c, 'model_unavailable')
@@ -318,6 +329,7 @@ export function createTicketDraftRoutes(deps: HttpDeps, redactor: Redactor, opti
         ...(sameDraft(draft, current) ? { note: note('unchanged') } : {}) } satisfies DraftResponse)
     }
     const built = answer ?? (await ask(fallback))
+    if (!answer && !stillCurrent()) return conflict(c)
     if (built === undefined || (answer === undefined && Object.keys(built.fields).length === 0)) return unavailable(c, 'model_unavailable')
     if (built.fields.title === undefined && built.fields.brief === undefined)
       return c.json({ ok: true, draft: {}, heard, basis, note: note('noTask') } satisfies DraftResponse)
