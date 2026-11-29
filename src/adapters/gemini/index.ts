@@ -1,5 +1,6 @@
 import type { AdapterDeps, DecisionModel, GeminiConfig, ModelRef, PerceptionModel } from '@core/contracts'
 import { analyzeMedia } from './analyze-media'
+import { compareCleaningPair } from './cleaning-pair'
 import { classify } from './classify'
 import { interpretContractorMessage } from './contractor'
 import { decide } from './decision'
@@ -42,6 +43,7 @@ export function createGeminiPerception(config: GeminiConfig, deps: AdapterDeps, 
     classify: (input) => classify(runtime, input),
     extractFacts: (input) => extractFacts(runtime, input),
     analyzeMedia: (input) => analyzeMedia(runtime, input),
+    compareCleaningPair: input => compareCleaningPair(runtime, input),
     interpretContractorMessage: (input) => interpretContractorMessage(runtime, input),
     restateStaffAnswer: (input) => restateStaffAnswer(runtime, input),
     interpretExternalMessage: (input) => interpretExternalMessage(runtime, input),

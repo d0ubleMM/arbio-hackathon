@@ -44,6 +44,8 @@ export type UnitAttributeValue = string | number | boolean
 export interface ReferenceMedia {
   /** A staff-curated clean baseline cleared for model comparison. Before-work documentation is separate. */
   cleaningComparisonApproved?: true
+  /** Curated label identifying the surface in a reference photo. */
+  subject?: string
   mediaId: MediaId
   room: string
   takenAt: IsoTime

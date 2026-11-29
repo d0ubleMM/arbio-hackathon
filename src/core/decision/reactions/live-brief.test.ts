@@ -176,6 +176,16 @@ function unclearVideo(caseId: CaseId, openPoints: string[]): EventPayload[] {
 }
 
 describe('liveBrief fits the live package’s brief schema', () => {
+  it('offers an approved cleaning surface even when older general photos fill the brief', () => {
+    const deps = longDeps()
+    const unit = deps.directory.getUnit(S01.unitId)!
+    const referenceMedia = [...unit.referenceMedia, { mediaId: asId<MediaId>('counter-clean'), room: 'kitchen', subject: 'worktop',
+      takenAt: isoTime(new Date(SNAPSHOT)), source: 'cleaning' as const, cleaningComparisonApproved: true as const }]
+    const h = new Harness({ ...deps, directory: { ...deps.directory, getUnit: id => id === unit.id ? { ...unit, referenceMedia } : deps.directory.getUnit(id) } })
+    h.given(...openCase({ caseId: ANNA, ...S01, language: 'de', playbookId: 'cleanliness' }))
+    expect(liveBrief(h.world, ANNA, h.deps).reference[0]).toEqual({ mediaRef: 'counter-clean', room: 'kitchen', label: 'worktop', cleaningComparisonApproved: true })
+  })
+
   it('S01: the brief for Anna’s unclear boiler video fits', () => {
     const h = new Harness().given(
       ...openCase({ caseId: ANNA, ...S01, language: 'en', playbookId: 'heating' }, [

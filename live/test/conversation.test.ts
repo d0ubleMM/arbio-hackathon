@@ -188,7 +188,11 @@ test('telephone profile uses direct duplex PCM with a configured room, an audio-
   const {manager,sink} = makeManager({room,openConversation})
   t.after(() => manager.close())
   const connected = once(upstream,'connection')
-  const {sessionToken,sessionId} = await manager.create(drippingTapBrief(),{audioOnly:true})
+  const brief = { ...drippingTapBrief(), category: 'cleanliness', reference: [
+    { mediaRef: 'cleaning-fixture', room: 'comparison-fixture-room', cleaningComparisonApproved: true as const },
+  ] }
+  sink.canReviewCompletedWork = () => true
+  const {sessionToken,sessionId} = await manager.create(brief,{audioOnly:true})
   const guest = new FakeSocket()
   assert.ok(manager.attach(sessionToken,guest))
   guest.deliver({type:'hello',sessionToken,consent:{recording:true,geminiLive:true},capabilities:{microphone:true,camera:true}})
@@ -199,7 +203,8 @@ test('telephone profile uses direct duplex PCM with a configured room, an audio-
   assert.match(setup.systemInstruction.parts[0].text,/audio-only call/i)
   const names = setup.tools.flatMap((group:{functionDeclarations:{name:string}[]}) => group.functionDeclarations.map(f=>f.name))
   assert.ok(names.includes('finish'))
-  assert.ok(!names.some((n:string) => /camera|still|clip|highlight|guide/.test(n)))
+  assert.ok(!names.some((n:string) => /camera|still|clip|highlight|guide|compare_cleanliness/.test(n)))
+  assert.doesNotMatch(JSON.stringify(setup), /comparison-fixture-room|Approved reference slots|before-work photo/i)
   provider.send(JSON.stringify({setupComplete:{}}))
   const opening = await packet()
   assert.match(opening.clientContent.turns[0].parts[0].text, /incoming telephone call/i)
