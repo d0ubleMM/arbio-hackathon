@@ -316,8 +316,9 @@ export function createGuestWhatsApp(
     }
     const newIssue = !quoted && !privateCode && /^(?:(?:ein |mein )?neues (?:anliegen|problem)|ich habe (?:noch )?ein anderes problem|(?:a )?new (?:issue|problem)|i have (?:another|a different) (?:issue|problem))\s*[:,–—-]\s*\S/iu.test(original)
     const lastPrompt = newIssue ? undefined : db.prompt(from, stay.id, at, m.context?.message_uuid)
-    const intent = urgent ? undefined : guestContact(original, Boolean(hooks.browserAssistant || hooks.agentRooms || hooks.directVoice))
-    const contact = hooks.browserAssistant && intent === 'ai_call' ? 'video' : intent
+    const whatsAppVoice = Boolean(hooks.agentRooms || hooks.directVoice)
+    const intent = urgent ? undefined : guestContact(original, Boolean(hooks.browserAssistant || whatsAppVoice))
+    const contact = intent === 'ai_call' && hooks.browserAssistant && !whatsAppVoice ? 'video' : intent
     const quotedResend = contact === 'resend' && m.context?.message_uuid &&
       db.cameraOffers(from, stay.id, at, m.context.message_uuid).length > 0
     const video = !urgent && (roomLink?.mode === 'video' || contact === 'video' || contact === 'video_link' || !!quotedResend)

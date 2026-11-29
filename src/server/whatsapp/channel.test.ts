@@ -3312,6 +3312,29 @@ it('invites the guest to show a dirty spot in its room with one private camera l
   expect(availableLive.create).not.toHaveBeenCalled()
 })
 
+it('keeps WhatsApp voice and video separate when the browser assistant and the supervised voice room are both enabled', async () => {
+  const link = 'https://call.whatsapp.com/voice/OnlyForThisFixture'
+  const offer = vi.fn(() => 'voice-room')
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {
+    browserAssistant: true,
+    agentRooms: { offer, invitation: () => link, consent: () => false, waitForLink: () => false, deliverReady: () => {} },
+  }, true, availableLive)
+  await h.callback('inbound', h.incoming('Mein Schlüssel fehlt.'))
+  const start = h.sent.length
+  const request = h.incoming('Ich möchte die KI anrufen.')
+  await h.callback('inbound', request)
+  await h.callback('inbound', request)
+  expect(offer).toHaveBeenCalledTimes(1)
+  expect(offer).toHaveBeenCalledWith(expect.any(String), handset, 'voice', undefined)
+  expect(h.sent.slice(start).map(row => row.text)).toEqual([link])
+
+  const voiceMessage = h.sent.at(-1)!
+  await h.callback('inbound', h.incoming('Ich möchte einen Videochat starten.', randomUUID(), { context: { message_uuid: voiceMessage.id } }))
+  expect(h.sent.slice(start + 1)).toHaveLength(1)
+  expect(h.sent.at(-1)?.text).toContain('/live/?lang=de#invite=')
+  expect(offer).toHaveBeenCalledTimes(1)
+})
+
 it('offers the real browser call when the guest asks to speak to the AI', async () => {
   const h = await service(undefined, {testLanguage:'de'}, undefined, false, {browserAssistant:true}, true, availableLive)
   await h.callback('inbound',h.incoming('Ich möchte mit dem KI-Assistenten sprechen.'))
