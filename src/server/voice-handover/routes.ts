@@ -11,7 +11,7 @@ import type { GradiumConfig } from '../../core/contracts/config'
 import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
 import { latestReview } from './proposal'
 import type { Logger, Redactor } from '../../core/contracts/security'
-import { LocalCallSpeechUnavailable, localCallTranscriber, type CallTranscriber } from './audio-config'
+import { localCallTranscriber, type CallTranscriber } from './audio-config'
 import { toPcm24k } from '../../adapters/gradium/guest-audio'
 import { encodeWav } from '../../adapters/gradium/audio'
 import { localVoiceEmotion, recognizeVoiceEmotion } from '../../adapters/voice-emotion'
@@ -118,7 +118,6 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const text = spokenWords(result.text)
       return { text, voiceEmotion: text ? recognize(speechLanguage(language, result.detectedLanguage)) : undefined }
     } catch (error) {
-      if (error instanceof LocalCallSpeechUnavailable) throw error
       const voiceEmotion = recognize(language)
       if (hasNegativeVoiceEmotion(voiceEmotion)) return { text: '', voiceEmotion }
       throw error
@@ -243,8 +242,6 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       if (mime.startsWith('audio/')) {
         const microphoneOwner = ctx.req.header('x-call-owner')
         if (role === 'staff' && microphoneOwner !== undefined && microphoneOwner !== auth.staffId) return ctx.body(null, 409)
-        const readSpeech = role === 'staff' && microphoneOwner !== undefined ? options.staffTranscribe ?? transcribe : transcribe
-        if (!readSpeech) return ctx.body(null, 503)
         const meta = audioTurn.safeParse({ key: ctx.req.header('x-turn-id'), callId: ctx.req.header('x-call-id'), questionId: ctx.req.header('x-question-id') })
         if (!meta.success) return ctx.body(null, 400)
         const state = current(auth)
@@ -253,6 +250,10 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
           if (state.callId && (state.owner !== auth.staffId || meta.data.callId !== state.callId)) return ctx.body(null, 409)
           if (!auth.staffId || !q?.caseIds.includes(auth.caseId) || !q.bundleKey.startsWith('voice/') || q.status !== 'open') return ctx.body(null, 403)
         } else if (state.callId !== meta.data.callId || (role === 'staff' && state.owner !== auth.staffId)) return ctx.body(null, 409)
+        const staffSpeech = role === 'staff' && !meta.data.questionId && microphoneOwner !== undefined &&
+          state.phase === 'staff' && state.callId !== undefined && state.owner === auth.staffId ? options.staffTranscribe : undefined
+        const readSpeech = staffSpeech ?? transcribe
+        if (!readSpeech) return ctx.body(null, 503)
         const participant = role + ':' + auth.participant
         if (transcribing.size >= 4 || transcribing.has(participant)) {
           ctx.header('Retry-After', '1')
@@ -268,6 +269,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
           const bytes = new Uint8Array(await ctx.req.arrayBuffer())
           if (!auth.active()) return ctx.body(null, 401)
           if (!canCapture()) return ctx.body(null, 403)
+          if (staffSpeech && current(auth).phaseRevision !== phaseRevision) return ctx.body(null, 409)
           if (!bytes.length) return ctx.body(null, 400)
           const spoken = await readAudio(readSpeech, bytes, mime, deps.engine.world().cases[auth.caseId].language, role)
           if (!auth.active()) return ctx.body(null, 401)

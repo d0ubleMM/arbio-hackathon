@@ -48,6 +48,7 @@ test('legacy live turns use 16 kHz PCM in the local recognizer after silence', a
   for (let x = 0; x < 10; x++) session.push(voice)
   for (let x = 0; x < 10; x++) session.push(changedPitch)
   assert.equal(session.isSpeaking?.(), true)
+  assert.deepEqual(events, [])
   for (let x = 0; x < 33; x++) session.push(quiet)
   assert.equal(session.isSpeaking?.(), true)
   await setImmediate()
@@ -154,7 +155,7 @@ test('a steady input above the initial floor does not generate repeated maximum-
   capture.close()
 })
 
-test('a held vowel does not train the background floor and stays in the transcription', async () => {
+test('a held vowel stays in the transcription on changing pitch, explicit completion or silence', async () => {
   const { events, handlers } = status()
   const captured: Buffer[] = []
   const capture = createLocalVoiceIn(config, async (_selected, pcm) => {
@@ -176,6 +177,34 @@ test('a held vowel does not train the background floor and stays in the transcri
   await setImmediate()
   assert.equal(captured.length, 2)
   assert.deepEqual(captured[1], Buffer.concat(Array(40).fill(voice)))
+  assert.deepEqual(events, ['start', 'The tap still drips.', 'start', 'The tap still drips.'])
+
+  for (let i = 0; i < 40; i++) capture.push(voice)
+  for (let i = 0; i < 33; i++) capture.push(quiet)
+  await setImmediate()
+  assert.equal(captured.length, 3)
+  assert.deepEqual(captured[2]!.subarray(0, 40 * voice.length), Buffer.concat(Array(40).fill(voice)))
+  assert.deepEqual(events.slice(-2), ['start', 'The tap still drips.'])
+  capture.close()
+})
+
+test('a prolonged matching tone releases the camera hold and cannot crowd new speech out of the decoder', async () => {
+  const { events, handlers } = status()
+  const captured: Buffer[] = []
+  const capture = createLocalVoiceIn(config, async (_selected, pcm) => {
+    captured.push(pcm)
+    return 'The tap still drips.'
+  }).open({ language: 'en' }, handlers)
+  for (let i = 0; i < 1200; i++) capture.push(voice)
+  assert.equal(capture.isSpeaking?.(), false)
+  assert.equal(captured.length, 0)
+
+  utter(capture, changedPitch)
+  await setImmediate()
+  assert.deepEqual(events, ['start', 'The tap still drips.'])
+  assert.equal(captured.length, 1)
+  assert.equal(captured[0]!.length, (75 + 20 + 33) * voice.length)
+  assert.deepEqual(captured[0]!.subarray(75 * voice.length, 76 * voice.length), changedPitch)
   capture.close()
 })
 
@@ -185,9 +214,12 @@ test('a brief affirmation waits for words, while a similar undecodable sound doe
   const capture = createLocalVoiceIn(config, async () => results.shift()!).open({ language: 'de' }, handlers)
   for (let turn = 0; turn < 4; turn++) {
     for (let i = 0; i < 8; i++) capture.push(voice)
+    assert.equal(capture.isSpeaking?.(), true)
     assert.deepEqual(events, turn === 0 ? [] : ['start', 'Ja.'])
     for (let i = 0; i < 33; i++) capture.push(quiet)
+    assert.equal(capture.isSpeaking?.(), true)
     await setImmediate()
+    assert.equal(capture.isSpeaking?.(), false)
   }
   assert.deepEqual(results, [])
   assert.deepEqual(events, ['start', 'Ja.'])

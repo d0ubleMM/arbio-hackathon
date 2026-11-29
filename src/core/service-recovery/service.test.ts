@@ -148,6 +148,17 @@ describe('issue service recovery in the main engine', () => {
     expect(state().transcript.filter(t => t.text.includes('make this right'))).toHaveLength(1)
     expect(state().compensation).toMatchObject([{ ruleId: SERVICE_VOUCHER, amount: deps.policyRules.money.serviceRecoveryVoucher, status: 'offered' }])
   })
+  it.each(["Please don't phone me.", 'Do not contact me again.'])(
+    'honors an explicit contact refusal even when the voice sounds upset: %s',
+    async text => {
+      const { engine, turn, state } = await mainCase(false)
+      await engine.submit([turn(text, 'upset')])
+      expect(state().serviceRecovery).toBeUndefined()
+      expect(state().compensation).toEqual([])
+      expect(state().questionIds).toEqual([])
+      await engine.stop()
+    },
+  )
   it.each(['offer', 'staff rejection', 'policy rejection'] as const)('records staff delivery and make-right after handover with %s', async outcome => {
     const { deps, engine, id, actor, turn, state } = await mainCase(false)
     const mediaId = deps.ids.next('media')

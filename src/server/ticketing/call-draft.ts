@@ -15,7 +15,7 @@ import { conflict, errorBody, fail, rateLimited, requestLanguage } from '../http
 import { ids, parseId } from '../http/schemas'
 import type { AppEnv } from '../http/types'
 import { takeSpeechBudget } from '../voice/speech-budget'
-import { configuredCallTranscriber } from '../voice-handover/audio-config'
+import { localCallTranscriber } from '../voice-handover/audio-config'
 import { caseCallFiling, latestCall } from './call-filing'
 import { createRuleTicketDrafter } from './call-draft-rules'
 
@@ -399,10 +399,10 @@ export function createTicketDraftRoutes(deps: HttpDeps, redactor: Redactor, opti
   return app
 }
 
-/** The mount of the composition root: Gemini for drafting, Gradium STT whenever configured (else local whisper.cpp). */
+/** Drafting can use Gemini. The speech upload may contain either speaker's voice and stays local. */
 export function ticketDraftMount(deps: Omit<HttpDeps, 'mount'>, redactor: Redactor): { path: string; app: HttpApp } {
   const drafter = deps.config.gemini ? createGeminiTicketDrafter(deps.config.gemini, { logger: deps.logger, clock: deps.clock }) : undefined
-  const reader = configuredCallTranscriber(deps.config, { logger: deps.logger, clock: deps.clock }, { maxAudioSeconds: MAX_SPEECH_SECONDS })
+  const reader = localCallTranscriber(deps.config.localWhisper)
   const transcribe: SpeechTranscriber | null = reader ? async (bytes, mime, language) => {
     const result = await reader(bytes, mime, language, { role: 'staff' })
     return typeof result === 'string' ? result : result.text
