@@ -250,30 +250,30 @@ export function createCasePhoneHandoff({
     if (active.callback) {
       if (terminal.has(active.state) || active.expires <= now())
         return c.language.startsWith('de')
-          ? 'Dieser Rückruf ist beendet. Für einen neuen Rückruf sende bitte RÜCKRUF.'
-          : 'This callback has ended. Send CALL ME for another callback.'
+          ? 'Dieser Rückruf ist beendet. Schreib uns hier, wenn du noch einmal mit uns sprechen möchtest.'
+          : 'This callback has ended. Let us know here if you would like another call.'
       if (!callback)
         return c.language.startsWith('de')
-          ? 'Ein Rückruf ist bereits angefragt. Für die Anleitung sende RÜCKRUF.'
-          : 'A callback has already been requested. Send CALL ME for the instructions.'
+          ? 'Du hast schon um einen Rückruf gebeten. Deinen Fallcode findest du hier im Chat.'
+          : 'You have already requested a callback. Your case code is in this chat.'
       if (active.callback_confirmed)
         return c.language.startsWith('de')
           ? 'Dein Rückruf ist bestätigt. Beim Abheben brauchst du den Fallcode aus der ersten Nachricht.'
           : 'Your callback is confirmed. When answering, use the case code from the first message.'
       return c.language.startsWith('de')
-        ? 'Für deinen Rückruf antworte mit RÜCKRUF ' +
+        ? 'Dein Fallcode ' +
             code +
-            '. Gib denselben Code beim Abheben ein. Er gilt 30 Minuten ab der ersten Anfrage. Mit RÜCKRUF STOPP kannst du vor dem Wählen absagen.'
-        : 'To confirm your callback, reply CALLBACK ' +
+            ' gilt 30 Minuten ab deiner Anfrage. Antworte hier mit den sieben Ziffern, damit das Team dich anrufen kann. Gib denselben Code beim Abheben ein. Falls du es dir vorher anders überlegst, sag uns hier Bescheid.'
+        : 'Your case code ' +
             code +
-            '. Enter the same code when you answer. It is valid for 30 minutes from your first request. Send CANCEL CALLBACK to cancel before dialling.'
+            ' is valid for 30 minutes from your request. Reply here with those seven digits so the team can call you. Enter the same code when you answer. If you change your mind before we dial, tell us here.'
     }
     return c.language.startsWith('de')
-      ? 'Für ein Telefonat mit unserem Team rufen Sie ' +
+      ? 'Für ein Telefonat mit unserem Team ruf ' +
           number +
-          ' an und geben Sie Ihren Fallcode ' +
+          ' an und gib deinen Fallcode ' +
           code +
-          ' ein. Er gilt 30 Minuten. Sie entscheiden am Telefon, ob der Assistent mitschreiben darf.'
+          ' ein. Er gilt 30 Minuten. Am Telefon entscheidest du, ob der Assistent mitschreiben darf.'
       : 'To speak with our team, call ' +
           number +
           ' and enter your case code ' +
@@ -409,8 +409,8 @@ export function createCasePhoneHandoff({
               caseId: c.id,
               messageId,
               text: c.language.startsWith('de')
-                ? 'Für deinen Rückruf liegt uns keine bestätigte Verbindung vor. Du kannst uns hier weiterschreiben oder mit RÜCKRUF einen neuen Anruf anfragen.'
-                : 'We have no confirmed connection for your callback. You can keep messaging us here, or send CALL ME to request another call.',
+                ? 'Wir konnten keine Verbindung bestätigen. Du kannst uns hier weiterschreiben. Sag gern Bescheid, wenn wir es noch einmal versuchen sollen.'
+                : 'We could not confirm a connection. You can keep messaging us here. Let us know if you would like us to try calling again.',
             },
           },
         ],
