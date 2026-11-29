@@ -1,4 +1,5 @@
 import type { VisitArrival } from './arrival'
+import type { CrewVisitEvidence } from './crew-evidence'
 import type {
   BuildingId,
   CaseId,
@@ -558,6 +559,8 @@ export interface TicketScheduled {
 }
 
 export interface ContractorMessageReceived {
+  /** Optional on older receipts and ordinary contractor chat messages. */
+  visitEvidence?: CrewVisitEvidence
   type: 'contractor.message_received'
   contractorId: ContractorId
   messageId: MessageId

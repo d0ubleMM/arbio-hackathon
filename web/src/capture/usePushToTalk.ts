@@ -11,7 +11,7 @@ const MAX_SECONDS = 120
  * Hold to talk: the microphone is opened on press and closed on release, so nothing stays open between
  * takes. Exposes a 0..1 voice level for the meter while recording.
  */
-export function usePushToTalk(onRecorded: (result: CaptureResult) => void) {
+export function usePushToTalk(onRecorded: (result: CaptureResult) => void, maxSeconds = MAX_SECONDS) {
   const [state, setState] = useState<PushToTalkState>(() => (hasGetUserMedia() && hasMediaRecorder() ? 'idle' : 'unsupported'))
   const [error, setError] = useState<CameraErrorKind | null>(null)
   const [level, setLevel] = useState(0)
@@ -130,8 +130,8 @@ export function usePushToTalk(onRecorded: (result: CaptureResult) => void) {
     startedRef.current = performance.now()
     recorder.start(1000)
     setState('recording')
-    capRef.current = setTimeout(() => release(), MAX_SECONDS * 1000)
-  }, [release, teardown])
+    capRef.current = setTimeout(() => release(), maxSeconds * 1000)
+  }, [release, teardown, maxSeconds])
 
   useEffect(
     () => () => {

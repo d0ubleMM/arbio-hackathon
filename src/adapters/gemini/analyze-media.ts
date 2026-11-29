@@ -133,10 +133,18 @@ function findingSchema(submittedCount: number, hasReference: boolean): JsonSchem
 export function analyzeMediaDetails(input: AnalyzeInput, layout: MediaLayout, plan: FactPlan): string {
   const submitted = layout.submitted.map((item) => `${layout.submittedPrefix} ${item.number} (${item.kind === 'video' ? 'video' : 'photo'})`)
   const reference = layout.reference.length === 0 ? 'none' : layout.reference.map((item) => `REFERENCE ${item.number}`).join(', ')
+  const visitNotes = {
+    before: 'The crew member documents the starting condition.',
+    progress: 'The crew member documents work in progress.',
+    after: 'The crew member documents the condition after this visit.',
+  }
+  const purpose = input.purpose === 'work_proof' && input.workPhase && Object.hasOwn(visitNotes,input.workPhase)
+    ? visitNotes[input.workPhase] + ' Describe only what is visible. A narrated action is not evidence that the work was completed.'
+    : PURPOSE_NOTES[input.purpose]
   return paragraphs([
     [
       'TASK DETAILS',
-      `purpose: ${input.purpose}. ${PURPOSE_NOTES[input.purpose]}`,
+      `purpose: ${input.purpose}. ${purpose}`,
       `answer language: ${languageTag(input.language) ?? 'en'}`,
       `reference pictures: ${reference}`,
       `submitted items: ${submitted.join(', ')}`,

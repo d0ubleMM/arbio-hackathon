@@ -99,13 +99,17 @@ export function collectRefs(payload: EventPayload, world: WorldState): EventRefs
     case 'ticket.accepted':
     case 'ticket.declined':
     case 'ticket.scheduled':
-    case 'contractor.message_received':
     case 'ticket.work_reported':
     case 'ticket.closed':
     case 'ticket.reopened':
     case 'ticket.reminder_sent':
     case 'ticket.external_synced':
       return ofTickets(world, [payload.ticketId])
+
+    case 'contractor.message_received':
+      return payload.visitEvidence
+        ? { caseIds: [payload.visitEvidence.caseId], ticketIds: ids(payload.ticketId), questionIds: [] }
+        : ofTickets(world, [payload.ticketId])
 
     case 'question.asked':
       return ofQuestion(world, payload.questionId, payload.caseIds, [payload.ticketId, subjectTicket(payload.subject)])

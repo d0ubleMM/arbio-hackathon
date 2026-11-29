@@ -13,6 +13,10 @@ export type CrewScope = {
   jobCard?: true
   draftToken?: string
   listed?: string[]
+  evidenceSelected?: true
+  evidenceVisitId?: string
+  beforePhotoId?: import('@core/contracts').MediaId
+  voicePhoto?: string
 }
 export function sameCrewJob(s: CrewScope, other: CrewScope) {
   return (
@@ -26,6 +30,13 @@ export function sameCrewJob(s: CrewScope, other: CrewScope) {
     JSON.stringify(s.caseIds) === JSON.stringify(other.caseIds)
   )
 }
+export type PendingVisitPhoto = {
+  url: string
+  phase: 'before' | 'progress' | 'after'
+  subject: string
+  beforeMediaId?: import('@core/contracts').MediaId
+}
+
 type ReportPart =
   | { kind: 'report'; outcome: import('@core/contracts').ContractorOutcome; note: string }
   | { kind: 'video'; messageId: string; url: string }
@@ -35,6 +46,7 @@ export function crewChatState(db: DatabaseSync | PrivateSqliteDatabase) {
   db.exec(`CREATE TABLE IF NOT EXISTS crew_chat_selected(phone TEXT PRIMARY KEY,member TEXT NOT NULL,ticket TEXT NOT NULL,assignment TEXT NOT NULL,selectedAt INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS crew_chat_questions(bundle TEXT PRIMARY KEY,phone TEXT NOT NULL,scope TEXT NOT NULL,expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS crew_chat_report_parts(phone TEXT NOT NULL,ticket TEXT NOT NULL,scope TEXT NOT NULL,part TEXT NOT NULL,at INTEGER NOT NULL,expires INTEGER NOT NULL, PRIMARY KEY(phone,ticket));
+    CREATE TABLE IF NOT EXISTS crew_chat_visit_photos(phone TEXT NOT NULL,photo TEXT NOT NULL,scope TEXT NOT NULL,details TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(phone,photo));
     CREATE TABLE IF NOT EXISTS crew_chat_drafts(phone TEXT PRIMARY KEY, token TEXT NOT NULL, scope TEXT NOT NULL, command TEXT NOT NULL, expires INTEGER NOT NULL);`)
   if (
     !db
@@ -44,6 +56,19 @@ export function crewChatState(db: DatabaseSync | PrivateSqliteDatabase) {
   )
     db.exec('ALTER TABLE crew_chat_selected ADD COLUMN roster TEXT')
   return {
+    rememberVisitPhoto(phone: string, photo: string, scope: CrewScope, details: PendingVisitPhoto, now: number) {
+      db.prepare('DELETE FROM crew_chat_visit_photos WHERE expires<=?').run(now)
+      db.prepare('INSERT OR IGNORE INTO crew_chat_visit_photos VALUES(?,?,?,?,?)')
+        .run(phone, photo, JSON.stringify(scope), JSON.stringify(details), now + reportLifetime)
+    },
+    visitPhoto(phone: string, photo: string, scope: CrewScope, now: number) {
+      db.prepare('DELETE FROM crew_chat_visit_photos WHERE expires<=?').run(now)
+      const row = db.prepare('SELECT scope,details FROM crew_chat_visit_photos WHERE phone=? AND photo=?').get(phone, photo)
+      if (!row) return
+      const stored = JSON.parse(String(row.scope)) as CrewScope
+      if (sameCrewJob(scope, stored) && stored.evidenceVisitId === scope.evidenceVisitId)
+        return JSON.parse(String(row.details)) as PendingVisitPhoto
+    },
     reportPart(phone: string, scope: CrewScope, now: number) {
       db.prepare('DELETE FROM crew_chat_report_parts WHERE expires<=?').run(now)
       if (!scope.ticket) return
