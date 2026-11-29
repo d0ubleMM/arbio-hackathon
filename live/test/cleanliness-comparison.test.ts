@@ -275,6 +275,29 @@ test('completed cleaning runs one comparison on a fresh view and relays its obse
   assert.equal(comparisons, 1)
 })
 
+test('pointing during a completed cleaning compares the next unmarked preview even when the surface stays still', { timeout: 8500 }, async t => {
+  const call = await openVisitCall(t, 'cleanliness')
+  const compared: string[] = []
+  const marked = jpeg(2)
+  const nextUnmarked = jpeg(3)
+  const observation = 'There is a stain on the indicated sink rim.'
+  call.sink.compareCleanliness = async input => {
+    compared.push(Buffer.from(input.jpeg).toString('base64'))
+    return { verdict: 'dirty', sameArea: true, observation, referencePurpose: 'before_work', referenceMediaId: 'job-photo', sourceTicketId: 'job' }
+  }
+  await call.frame(1)
+  call.guest.deliver({ type: 'point', source: 'pointer', mode: 'point', x: 0.4, y: 0.5,
+    width: 80, height: 60, ts: 2, jpegBase64: marked })
+  const heartbeat = setInterval(() => call.guest.deliver({ type: 'frame', width: 80, height: 60,
+    ts: Date.now(), jpegBase64: nextUnmarked, sceneChanged: false }), 1400)
+  t.after(() => clearInterval(heartbeat))
+  assert.match(await call.changedScenePrompt(), /highlight/i)
+  assert.ok((await call.changedScenePrompt()).includes(observation))
+  assert.deepEqual(compared, [nextUnmarked])
+  assert.equal((await call.finish('complete')).ended, 'complete')
+  assert.equal((await call.sink.done).cleanlinessComparison?.referenceMediaId, 'job-photo')
+})
+
 for (const verdict of ['clean', 'dirty'] as const) {
   test('completed cleaning can finish after a verified ' + verdict + ' result on the second view', { timeout: 6000 }, async t => {
     const call = await openVisitCall(t, 'cleanliness')

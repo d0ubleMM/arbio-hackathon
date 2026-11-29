@@ -273,14 +273,15 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       frameId++
       frameTs = next.ts
       if (cleaningFollowUp && !comparisonFrame) needsObservation = true
-      if (cleaning || reviewWork) comparisonFrame = { jpegBase64: next.jpeg, at: next.observedAt }
+      // A marked frame can be a frozen preview and carries a drawn overlay. Compare the next live, unmarked image.
+      if (cleaning || reviewWork) comparisonFrame = next.point ? null : { jpegBase64: next.jpeg, at: next.observedAt }
       receivedFrameAt = next.receivedAt
       needsObservation ||= next.changed
       write({ realtimeInput: { video: { mimeType: 'image/jpeg', data: next.jpeg } } })
       if (next.point) {
         clearTimeout(observeTimer)
         observeTimer = undefined
-        needsObservation = false
+        needsObservation = cleaning
         holdFrameUntil = lastFrame + 4000
         turn(next.point + ' Use frame number ' + frameId + ' for a highlight on this image.')
       } else if (needsObservation && !observeTimer) {
