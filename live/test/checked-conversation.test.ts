@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { test } from 'node:test'
 import WebSocket from 'ws'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
+import type { ReplacementRemedy } from '../../src/core/contracts/common.ts'
 import type { HearReply } from '../src/brain/checked-reply.ts'
 import { geminiConversation } from '../src/brain/conversation.ts'
 import type { BrainContext } from '../src/types.ts'
@@ -43,7 +44,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function fixture(hear?: HearReply) {
+function fixture(hear?: HearReply, replacementRemedy?: () => ReplacementRemedy | undefined) {
   const socket = new ProviderSocket()
   const brief = drippingTapBrief()
   const context: BrainContext = {
@@ -55,6 +56,7 @@ function fixture(hear?: HearReply) {
   const played: Uint8Array[] = []
   const conversation = geminiConversation({ apiKey: 'fixture', model: 'fixture' }, () => socket as unknown as WebSocket, hear)(brief, {
     context: () => context,
+    replacementRemedy,
     redact: text => text,
     cameraOn: () => false,
     active: () => true,
@@ -152,4 +154,22 @@ test('native provider input-transcription fields cannot introduce guest turns', 
   await setImmediate()
   assert.deepEqual(f.delivery, [])
   assert.deepEqual(f.played, [])
+})
+
+test('native playback checks confirmed replacement evidence again when speech verification finishes', async t => {
+  const opening = 'We can offer you a partner hotel room for tonight.'
+  const reply = deferred<string>()
+  const verifying = deferred<void>()
+  let remedy: ReplacementRemedy | undefined = 'accommodation'
+  const f = fixture(async () => { verifying.resolve(); return reply.promise }, () => remedy)
+  t.after(() => f.conversation.close())
+  f.socket.receive({ serverContent: { ...partial.serverContent, outputTranscription: { text: opening } } })
+  f.socket.receive(boundary)
+  await verifying.promise
+  remedy = undefined
+  reply.resolve(opening)
+  await setImmediate()
+  assert.equal(f.played.length, 0)
+  assert.ok(f.delivery.some(message => message.startsWith('assistant:')))
+  assert.ok(!f.delivery.some(message => message.includes(opening)))
 })

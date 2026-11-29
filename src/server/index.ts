@@ -449,11 +449,11 @@ function voiceMounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   ].map((path) => ({ path, app: voice }))
 }
 
-function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
+function mounts(runtime: Runtime, persistArtwork: boolean): { path: string; app: HttpApp }[] {
   const list: { path: string; app: HttpApp }[] = [{path:wifiReadingPath,app:runtime.wifi.app}]
   list.push({path:'/api/staff/contact-calls',app:runtime.contactCalls.app},{path:'/api/contact-calls/provider',app:runtime.contactCalls.app})
   list.push(ticketDraftMount(runtime.httpDeps, runtime.redactor))
-  list.push(ticketArtworkMount(runtime.httpDeps, runtime.redactor))
+  list.push(ticketArtworkMount(runtime.httpDeps, runtime.redactor, persistArtwork))
   if (runtime.phone) list.push({path:'/api/phone',app:runtime.phone.app},{path:'/api/staff/cases/:id/phone',app:runtime.phone.app})
   if (runtime.browserVideo) list.push({ path: '/api/guest-video/browser', app: runtime.browserVideo.app })
   if (runtime.metaWhatsApp) list.push({path:metaWebhookPath,app:runtime.metaWhatsApp.app})
@@ -515,7 +515,7 @@ async function main(): Promise<void> {
 
   const httpDeps: HttpDeps = {
     ...runtime.httpDeps,
-    mount: mounts(runtime),
+    mount: mounts(runtime, !runtime.generated.includes('APP_SECRET')),
     ...(runtime.simDeps === undefined ? {} : { demo: demoHelpers(runtime, runtime.simDeps) }),
   }
   const repairVisual = httpDeps.crewVisitAnalysis?.video

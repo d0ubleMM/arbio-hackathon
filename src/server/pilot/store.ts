@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import type { Engine } from '../../core/contracts/api'
 import type { CaseOpened, EventEnvelope, NewEvent } from '../../core/contracts/events'
-import { asId, isoTime, type CaseId, type Clock, type IdGenerator, type IdKinds, type IsoTime,
+import { asId, isoTime, type CaseId, type Clock, type EffectId, type IdGenerator, type IdKinds, type IsoTime,
   type GuestId, type ReservationId, type StaffId, } from '../../core/contracts/ids'
 import { guestOwnsCase } from '../../core/guest-access'
 import type { Directory } from '../../core/contracts/reference'
@@ -44,6 +44,9 @@ const tables = `
   CREATE TABLE IF NOT EXISTS pilot_grants (
     role TEXT NOT NULL CHECK(role IN ('guest','staff')), hash BLOB NOT NULL, subject TEXT NOT NULL,
     expires INTEGER NOT NULL, guest TEXT, PRIMARY KEY(role, hash)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS pilot_rejected_voucher_sms (
+    effect_id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
   ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS pilot_legacy_case_guests (
     open_event TEXT PRIMARY KEY, guest TEXT NOT NULL
@@ -312,7 +315,19 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     const deps = serviceDeps
     if (deps) await transact(world => dueServiceWork(world, deps, c => !mainCaseFor(c)))
   }
-  return { configureServiceRecovery, tickServiceRecovery, engine, ids, clock, tokens, bindGuestDirectory, guestCanAccessCase, callPresence, repairs, workloadJournal, openCase, transact, revision() { refresh(); return projection.seq }, close() { if (db.isOpen) db.close() } }
+  // Only a definite rejection can release the SMS cooldown. Keep the reservation in the hourly send budget.
+  const rejectedVoucherSms = {
+    record(effectId: EffectId) {
+      const time = clock.now().getTime()
+      db.prepare('DELETE FROM pilot_rejected_voucher_sms WHERE expires_at <= ?').run(time)
+      db.prepare('INSERT OR IGNORE INTO pilot_rejected_voucher_sms VALUES (?, ?)').run(effectId, time + 3_600_000)
+    },
+    has(effectId: EffectId) {
+      return Boolean(db.prepare('SELECT 1 FROM pilot_rejected_voucher_sms WHERE effect_id = ? AND expires_at > ?')
+        .get(effectId, clock.now().getTime()))
+    },
+  }
+  return { configureServiceRecovery, tickServiceRecovery, rejectedVoucherSms, engine, ids, clock, tokens, bindGuestDirectory, guestCanAccessCase, callPresence, repairs, workloadJournal, openCase, transact, revision() { refresh(); return projection.seq }, close() { if (db.isOpen) db.close() } }
 }
 
 export type PilotStore = ReturnType<typeof openPilotStore>

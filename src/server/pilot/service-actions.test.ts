@@ -5,6 +5,9 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { asId, isoTime, type StaffId } from '../../core/contracts/ids'
 import { SERVICE_VOUCHER } from '../../core/contracts/service-recovery'
 import type { NewEvent, VerificationService } from '../../core/contracts'
+import { seedPolicyRules } from '../../../data/seed/policy'
+import { VonageError } from '../../adapters/vonage/errors'
+import type { PolicyRules } from '../../core/contracts/policy'
 import { normalizeE164 } from '../directory'
 import { deferred } from '../engine/test-support'
 import { createPilotApp } from './app'
@@ -16,7 +19,7 @@ import { mainCaseFact, pilotTicketActor } from './main-ownership'
 const origin = 'http://127.0.0.1:8801'
 const amount = { currency: 'EUR', amountMinor: 500 } as const
 
-async function fixture(mode: 'vonage' | 'demo' = 'vonage') {
+async function fixture(mode: 'vonage' | 'demo' = 'vonage', policyRules?: PolicyRules) {
   const dir = mkdtempSync(join(tmpdir(), 'pilot-voucher-'))
   let time = Date.parse('2026-11-28T14:00:00Z')
   const store = openPilotStore(':memory:', { clock: { now: () => new Date(time) } })
@@ -31,7 +34,7 @@ async function fixture(mode: 'vonage' | 'demo' = 'vonage') {
     check: vi.fn<VerificationService['check']>(async ({ code }) => code === '431089' ? { ok: true } : { ok: false, reason: 'wrong_code' }),
     cancel: vi.fn(async () => {}),
   }
-  const { app } = createPilotApp({ origin, store, passcode: 'test-staff-access-code', mediaDir: join(dir, 'media'),
+  const { app } = createPilotApp({ origin, store, policyRules, passcode: 'test-staff-access-code', mediaDir: join(dir, 'media'),
     verifyProvider: { mode, recipient: id => id === stay.id ? phone : undefined, verification } })
   const caseId = await store.openCase({ reservationId: stay.id, unitId: unit.id, buildingId: unit.buildingId, language: 'en' })
   const token = store.tokens.issueGuestToken(stay.id).token
@@ -62,6 +65,34 @@ async function fixture(mode: 'vonage' | 'demo' = 'vonage') {
   const advance = (ms: number) => { time += ms }
   return { app, store, caseId, staff, staffId, headers, guest, qid, post, offer, guestView, verification, phone, token, advance }
 }
+
+it('uses the configured voucher ceiling for the same staff delivery and guest view', async () => {
+  const f = await fixture('vonage', { ...seedPolicyRules, money: { ...seedPolicyRules.money,
+    serviceRecoveryVoucher: { currency: 'EUR', amountMinor: 100 },
+  } })
+  expect((await f.offer()).status).toBe(409)
+  expect(await f.guestView()).not.toHaveProperty('serviceVoucher')
+})
+
+it('allows another SMS after a definite refusal while keeping the hourly attempt budget', async () => {
+  const f = await fixture()
+  expect((await f.offer()).status).toBe(200)
+  vi.mocked(f.verification.start).mockRejectedValue(new VonageError({ kind: 'auth', retryable: false, operation: 'verify.start', status: 401 }))
+  const start = () => f.post(f.guest + '/service/voucher/verification/start', {})
+  for (let i = 0; i < 3; i++) expect((await start()).status).toBe(503)
+  expect((await start()).status).toBe(429)
+  expect(f.verification.start).toHaveBeenCalledTimes(3)
+})
+
+it('reserves the SMS cooldown if delivery was ambiguous', async () => {
+  const f = await fixture()
+  expect((await f.offer()).status).toBe(200)
+  vi.mocked(f.verification.start).mockRejectedValueOnce(new VonageError({ kind: 'network', retryable: true, operation: 'verify.start' }))
+  const start = () => f.post(f.guest + '/service/voucher/verification/start', {})
+  expect((await start()).status).toBe(503)
+  expect((await start()).status).toBe(429)
+  expect(f.verification.start).toHaveBeenCalledTimes(1)
+})
 
 it('offers only the approved voucher through the real Pilot mount and accepts it once after booking verification', async () => {
   const f = await fixture()

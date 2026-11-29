@@ -12,6 +12,7 @@ import type {
   UploadValidator,
   WorldState,
 } from '@core/contracts'
+import { confirmedReplacement } from '@core/service-recovery/guest-offers'
 import { prepareStoredPhoto } from './io/photo-metadata'
 import { describeError } from './util'
 import { canReviewCompletedWork, createCleaningComparison, type CleaningComparisonDeps } from './live-cleaning-reference'
@@ -53,6 +54,10 @@ export function createLiveSink(options: LiveSinkOptions): LiveSessionSink {
   const { media, logger, cleaningComparison } = options
 
   return {
+    replacementRemedy(caseRef, sessionId) {
+      const c = options.host()?.world().cases[caseRef as CaseId]
+      if (c?.liveSession?.status === 'started' && c.liveSession.sessionId === sessionId) return confirmedReplacement(c)
+    },
     ...(cleaningComparison && {
       canReviewCompletedWork: (caseRef: string, sessionId: string) =>
         canReviewCompletedWork(cleaningComparison, options.host()?.world(), caseRef as CaseId, sessionId),

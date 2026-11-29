@@ -10,6 +10,9 @@ export interface LocalizedText {
   [language: string]: string | undefined
 }
 
+/** A confirmed remedy for a failed service covered by the booking. */
+export type ReplacementRemedy = 'accommodation' | 'parking'
+
 /** Money in minor units (cents). Never use floating point amounts. */
 export interface Money {
   amountMinor: number

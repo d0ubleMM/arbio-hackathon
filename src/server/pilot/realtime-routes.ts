@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { encodeWav } from '../../adapters/gradium/audio'
-import { commercialIssueOffer, issueResponse } from '../../core/service-recovery/guest-offers'
+import { confirmedReplacement, issueResponse } from '../../core/service-recovery/guest-offers'
+import { offersPaidExtra } from '../../core/service-recovery/paid-offers'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
@@ -202,31 +203,33 @@ export function createRealtimeRoutes(deps: {
     if (s.terminal || s.handingOff || epoch !== s.outputEpoch) return
     const redact = deps.redactor.forReservation(s.reservation)
     const safeCaption = redact(raw)
-    const category = store.engine.world().cases[s.caseId]?.category ?? null
-    let prohibited = commercialIssueOffer(raw, category)
-    let play = false
+    const remedy = confirmedReplacement(store.engine.world().cases[s.caseId])
+    let spoken: string | undefined
     // Caption and audio are independent upstream fields. Check the actual waveform before playing it.
-    // On overlap or local STT failure the complete approved caption is still available.
-    if (!prohibited && raw === safeCaption && chunks.length && realtime?.transcribe) {
+    if (!offersPaidExtra(raw, remedy) && raw === safeCaption && chunks.length && realtime?.transcribe) {
       try {
         const pcm = Buffer.concat(chunks.map(data => Buffer.from(data, 'base64')))
         const signal = AbortSignal.any([s.controller.signal, s.outputAbort.signal])
         const result = await realtime.transcribe(encodeWav(pcm, 24_000), s.language, false, signal)
-        const spoken = (typeof result === 'string' ? result : result.text).trim()
-        prohibited = commercialIssueOffer(spoken, category)
-        play = !prohibited && redact(spoken) === spoken && matchesSpokenCaption(safeCaption, spoken, s.language)
+        spoken = (typeof result === 'string' ? result : result.text).trim()
       } catch { /* Fall back to the text on this turn. */ }
     }
     if (s.terminal || s.handingOff || s.outputEpoch !== epoch) return
-    const text = prohibited ? redact(issueResponse(s.language, safeCaption)) : safeCaption
     await deps.refreshOwnership(s.caseId)
-    await store.transact(w => {
+    const saved = await store.transact(w => {
       if (s.terminal || s.handingOff || s.outputEpoch !== epoch) return []
-      assistant(s.caseId,s.token,s.revision,w)
+      const currentRemedy = confirmedReplacement(assistant(s.caseId,s.token,s.revision,w))
+      const prohibited = offersPaidExtra(raw, currentRemedy) || spoken !== undefined && offersPaidExtra(spoken, currentRemedy)
+      const text = prohibited ? redact(issueResponse(s.language, safeCaption, currentRemedy)) : safeCaption
       return [assistantEvent(s,text)]
     })
     if (s.terminal || s.handingOff || s.outputEpoch !== epoch) return
-    if (play) for (const data of chunks) push(s,{type:'audio',rate:24000,data})
+    const reply = saved.find(event => event.payload.type === 'agent.message_sent')?.payload
+    if (reply?.type !== 'agent.message_sent') return
+    const text = reply.text
+    if (spoken !== undefined && text === raw && redact(spoken) === spoken && matchesSpokenCaption(text, spoken, s.language)) {
+      for (const data of chunks) push(s,{type:'audio',rate:24000,data})
+    }
     push(s,{type:'text',text}); push(s,{type:'turn_end'})
   }
   function inputEvent(s: Session, ev: RealtimeProviderEvent) {

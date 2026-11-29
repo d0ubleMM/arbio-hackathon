@@ -277,6 +277,7 @@ export type LiveProgressEvent =
 
 /** Implemented by the case engine, called by the live engine. The only way media leaves the live engine. */
 export interface LiveSessionSink {
+  replacementRemedy?(caseRef: string, sessionId: LiveSessionId): import('./common.ts').ReplacementRemedy | undefined
   /** A completed visit on this case has a before-work photo approved for this guest review. */
   canReviewCompletedWork?(caseRef: string, sessionId: string): boolean
   /** Compare a current, consented preview without persisting the pixels. The host resolves the reference. */

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
+import { isVonageError } from '../../adapters/vonage/errors'
 import { currentCompensationEntry } from '../../core/compensation-request'
 import { asId, isoTime, type CaseId, type QuestionId, type StaffId } from '../../core/contracts/ids'
 import { isServiceVoucherApproval, SERVICE_VOUCHER } from '../../core/contracts/service-recovery'
@@ -234,6 +235,7 @@ export function createPilotServiceActions(deps: {
       return ctx.json({ challengeId: existing.id, expiresAt: isoTime(new Date(existing.expires)) })
     if (starting.has(id) || starting.size >= 16 || challenges.size >= 128) return fail(429, 'verification_busy')
     starting.add(id)
+    const effectId = store.ids.next('effect')
     try {
       await store.transact(current => {
         const cs = allowGuest(current, id, token)
@@ -242,11 +244,22 @@ export function createPilotServiceActions(deps: {
         const recent = Object.values(current.cases).flatMap(other =>
           other.reservationId === cs.reservationId || recipient(other) === phone ? store.engine.eventsOfCase(other.id)
             .filter(e => e.payload.type === 'verification.requested' && e.payload.purpose === purpose && time - Date.parse(e.at) < 3_600_000) : [])
-        if (recent.length >= 3 || recent.some(event => time - Date.parse(event.at) < ttl)) return fail(429, 'resend_limited')
+        if (recent.length >= 3 || recent.some(event => event.payload.type === 'verification.requested' &&
+            time - Date.parse(event.at) < ttl && !store.rejectedVoucherSms.has(event.payload.effectId))) return fail(429, 'resend_limited')
         return [{ actor: { kind: 'guest', reservationId: cs.reservationId },
-          payload: { type: 'verification.requested', caseId: cs.id, purpose, channel: 'sms', effectId: store.ids.next('effect') } }]
+          payload: { type: 'verification.requested', caseId: cs.id, purpose, channel: 'sms', effectId } }]
       })
-      const { requestId } = await provider!.start({ toE164: phone, channel: 'sms', locale: c.language, brand: 'Arbio' })
+      let requestId: string
+      try {
+        const started = await provider!.start({ toE164: phone, channel: 'sms', locale: c.language, brand: 'Arbio' })
+        requestId = started.requestId
+      } catch (error) {
+        // A network timeout can follow a successful send. Keep its reservation until expiry in that case.
+        if (isVonageError(error) && ['auth', 'payment', 'invalid_request', 'config'].includes(error.kind)) {
+          store.rejectedVoucherSms.record(effectId)
+        }
+        return fail(503, 'verification_unavailable')
+      }
       if (!requestId || requestId.length > 256) return fail(503, 'verification_unavailable')
       try {
         await deps.refreshOwnership(id)

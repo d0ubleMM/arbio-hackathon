@@ -2,14 +2,17 @@ import { createHash, createHmac } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { asId, type CaseId, type EventPayload, type NewEvent, type ReservationId, type TicketId } from '@core/contracts'
+import { bundleKey } from '@core/knowledge/bundle'
+import { bundle } from '@core/reconciler/questions'
 import { DESK_PLAYBOOK } from '@core/ticket-desk'
 import { buildTinyReference, ids } from '../directory/test-support'
 import { createApp } from '../http/app'
 import { createHarness, json } from '../http/test-support'
 import { createRedactor, createSecretResolver } from '../security'
-import type { ArtworkProvider } from './provider'
+import { ArtworkProviderError, type ArtworkProvider } from './provider'
 import { createTicketArtworkRoutes, TICKET_ARTWORK_PATH } from './routes'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGM0SpnGwMDAxAAGAA3WATDPIOc+AAAAAElFTkSuQmCC', 'base64')
@@ -24,7 +27,7 @@ afterEach(() => {
   for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-function ticket(ticketId: TicketId, caseId: CaseId, title = TITLE, work = 'Inspect the manual crank on the balcony.'): EventPayload {
+function ticket(ticketId: TicketId, caseId: CaseId, title = TITLE, work = 'Inspect the manual crank on the balcony.'): Extract<EventPayload, { type: 'ticket.created' }> {
   return {
     type: 'ticket.created', ticketId, caseIds: [caseId], scope, category: 'other', team: 'maintenance',
     title, guestLabel: 'A repair', priority: 'normal', needsAccess: true,
@@ -33,7 +36,7 @@ function ticket(ticketId: TicketId, caseId: CaseId, title = TITLE, work = 'Inspe
   }
 }
 
-function question(ticketId: TicketId, caseId: CaseId, id: string, text: string): EventPayload {
+function question(ticketId: TicketId, caseId: CaseId, id: string, text: string): Extract<EventPayload, { type: 'question.asked' }> {
   return {
     type: 'question.asked', questionId: asId(id), ticketId, caseIds: [caseId], kind: 'approval',
     subject: { kind: 'contractor_cost', ticketId }, team: 'local_ops', urgency: 'now', text,
@@ -44,11 +47,14 @@ function question(ticketId: TicketId, caseId: CaseId, id: string, text: string):
 
 async function fixture(options: Parameters<typeof createTicketArtworkRoutes>[2] = {}) {
   const h = createHarness({ env: { PUBLIC_BASE_URL: 'https://desk.example' } })
-  const secrets = createSecretResolver(buildTinyReference().secrets)
+  const secrets = createSecretResolver([
+    ...buildTinyReference().secrets,
+    { unitId: ids.flatB, name: 'door_code', value: 'VACANT-SAGE-CODE' },
+  ])
   const redactor = createRedactor({ directory: h.deps.directory, secrets })
   const caseId = await h.engine.openCase({ reservationId: scope.reservationId, channel: 'web' })
   const cookie = await h.staffCookie()
-  const app = () => createApp({ ...h.deps, mount: [{ path: TICKET_ARTWORK_PATH, app: createTicketArtworkRoutes(h.deps, redactor, options) }] })
+  const app = () => createApp({ ...h.deps, mount: [{ path: TICKET_ARTWORK_PATH, app: createTicketArtworkRoutes({ ...h.deps, secrets }, redactor, options) }] })
   return { ...h, app, caseId, cookie }
 }
 
@@ -61,7 +67,7 @@ const fetchImage = (app: ReturnType<typeof createApp>, id: TicketId, cookie: str
 const fetchCachedImage = (app: ReturnType<typeof createApp>, id: TicketId, cookie: string) =>
   app.fetch(json('GET', `${url(id)}/image?cached=1`, undefined, { cookie }))
 
-it('requires staff, a same-origin write, and a real ticket before spending on the provider', async () => {
+it('requires staff and a same-origin write through the mounted app with local and TLS tunnel origins', async () => {
   const provider = vi.fn<ArtworkProvider>(async () => ({ kind: 'motif', motif: 'approval' }))
   const h = await fixture({ provider })
   const app = h.app()
@@ -82,6 +88,13 @@ it('requires staff, a same-origin write, and a real ticket before spending on th
   const throughTunnel = await fetchArtwork(app, id, h.cookie, { origin: 'https://desk.example' })
   expect(await throughTunnel.json()).toEqual({ kind: 'motif', motif: 'approval' })
   expect(throughTunnel.headers.get('cache-control')).toBe('private, no-store')
+  const behindVite = new Request(`http://localhost:5173${url(id)}`, {
+    method: 'POST', headers: { ...writeHeaders(h.cookie), origin: 'http://localhost:5173', 'sec-fetch-site': 'same-origin' },
+  })
+  expect(await (await app.fetch(behindVite)).json()).toEqual({ kind: 'motif', motif: 'approval' })
+  const world = vi.spyOn(h.deps.engine, 'world')
+  expect((await fetchCachedImage(app, id, h.cookie)).status).toBe(404)
+  expect(world).not.toHaveBeenCalled()
   expect(provider).toHaveBeenCalledTimes(1)
 })
 
@@ -143,6 +156,43 @@ it('skips generation when redaction leaves an unclassified card only its canned 
   expect(provider.mock.calls[0]?.[0]).toContain('motorized skylight')
 })
 
+it('redacts vacant-unit credentials, other guests in scope and the selected contact label', async () => {
+  const provider = vi.fn<ArtworkProvider>(async () => IMAGE)
+  const h = await fixture({ provider })
+  const id = asId<TicketId>('building-fixture')
+  const buildingScope = { level: 'building', buildingId: ids.north } as const
+  const contactName = 'Fictional Office Dialler'
+  vi.spyOn(h.deps.directory, 'partiesForUnit').mockReturnValue([
+    { id: 'mock-contact', name: contactName, role: 'building_management', languages: ['en'] },
+  ])
+  await h.engine.submit([event({
+    ...ticket(id, h.caseId, `Replace the entry latch near ${contactName}`, 'Check the strike plate. VACANT-SAGE-CODE. Guest Two.'),
+    scope: buildingScope,
+  })])
+  const work = h.engine.world().tickets[id]!
+  await h.engine.submit([event({
+    ...question(id, h.caseId, 'q-call', `Call ${contactName} about VACANT-SAGE-CODE`),
+    kind: 'exception', subject: { kind: 'free' }, scopeHint: buildingScope,
+    bundleKey: bundle({ knowledge: { bundleKey } }, work, 'exception', 'building_management_call'),
+  })])
+  expect((await fetchArtwork(h.app(), id, h.cookie)).status).toBe(200)
+  const [description] = provider.mock.calls[0]!
+  expect(description).toContain('Replace the entry latch')
+  expect(description).toContain('Check the strike plate')
+  expect(description).toContain('"action":"building_management"')
+  for (const privateText of [contactName, 'VACANT-SAGE-CODE', 'Guest Two']) expect(description).not.toContain(privateText)
+
+  vi.spyOn(h.deps.directory, 'listReservationsForUnit').mockReturnValue([])
+  const vacant = asId<TicketId>('vacant-building-fixture')
+  await h.engine.submit([event({
+    ...ticket(vacant, h.caseId, 'Repair a window latch near VACANT-SAGE-CODE'),
+    scope: buildingScope, caseIds: [],
+  })])
+  expect((await fetchArtwork(h.app(), vacant, h.cookie)).status).toBe(200)
+  expect(provider.mock.calls[1]?.[0]).toContain('Repair a window latch')
+  expect(provider.mock.calls[1]?.[0]).not.toContain('VACANT-SAGE-CODE')
+})
+
 it('coalesces identical misses, caps concurrent work, and rechecks the card and session after generation', async () => {
   let resolve!: (image: typeof IMAGE) => void
   const promise = new Promise<typeof IMAGE>(done => { resolve = done })
@@ -181,7 +231,7 @@ it('reuses private persisted cache entries and atomically evicts past its bound'
   const result = await (await fetchArtwork(h.app(), original, h.cookie)).json() as { version: string }
   expect(statSync(cachePath).mode & 0o777).toBe(0o600)
   const saved = readFileSync(cachePath)
-  const digestInput = `ticket-artwork-v1\0${provider.mock.calls[0]![0]}`
+  const digestInput = `ticket-artwork-v2\0${provider.mock.calls[0]![0]}`
   const keyedDigest = createHmac('sha256', h.deps.config.secrets.app).update(digestInput).digest('hex')
   expect(saved.includes(TITLE)).toBe(false)
   expect(saved.includes(createHash('sha256').update(digestInput).digest('hex'))).toBe(false)
@@ -201,6 +251,45 @@ it('reuses private persisted cache entries and atomically evicts past its bound'
   expect((await fetchImage(reopened, original, h.cookie, result.version)).status).toBe(404)
   expect((await fetchCachedImage(reopened, original, h.cookie)).status).toBe(404)
   expect(provider).toHaveBeenCalledTimes(2)
+})
+
+it('returns and serves paid artwork when persistent cache writes fail', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ticket-artwork-locked-'))
+  temporary.push(dir)
+  const cachePath = join(dir, 'artwork.sqlite')
+  const provider = vi.fn<ArtworkProvider>(async () => IMAGE)
+  const h = await fixture({ provider, cachePath })
+  const app = h.app()
+  const id = asId<TicketId>('locked-cache-ticket')
+  await h.engine.submit([event(ticket(id, h.caseId))])
+
+  const locked = new DatabaseSync(cachePath)
+  locked.exec('BEGIN IMMEDIATE')
+  try {
+    const result = await (await fetchArtwork(app, id, h.cookie)).json() as { kind: string; version: string }
+    expect(result.kind).toBe('image')
+    expect((await fetchImage(app, id, h.cookie, result.version)).status).toBe(200)
+    expect((await fetchArtwork(app, id, h.cookie)).status).toBe(200)
+    expect(provider).toHaveBeenCalledTimes(1)
+  } finally {
+    locked.close()
+  }
+})
+
+it('pauses provider traffic after an authentication error and only logs classified details', async () => {
+  const provider = vi.fn<ArtworkProvider>(async () => IMAGE)
+    .mockRejectedValueOnce(new ArtworkProviderError('match', 'http', 'private provider error', 403))
+  const h = await fixture({ provider })
+  const app = h.app()
+  const one = asId<TicketId>('awning')
+  const two = asId<TicketId>('microwave')
+  await h.engine.submit([event(ticket(one, h.caseId)), event(ticket(two, h.caseId, 'Microwave fuse failed'))])
+  const warn = vi.spyOn(h.deps.logger, 'warn')
+
+  expect((await fetchArtwork(app, one, h.cookie)).headers.get('retry-after')).toBe('300')
+  expect((await fetchArtwork(app, two, h.cookie)).headers.get('retry-after')).toBe('300')
+  expect(provider).toHaveBeenCalledTimes(1)
+  expect(warn).toHaveBeenCalledWith('ticket_artwork.generation_unavailable', { phase: 'match', reason: 'http', status: 403 })
 })
 
 it('cools down failed generations, respects the generation budget, and returns a cheap disabled response', async () => {

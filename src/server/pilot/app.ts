@@ -1,4 +1,6 @@
-import { seedPolicyRules as servicePolicyRules } from '../../../data/seed/policy'
+import { seedPolicyRules } from '../../../data/seed/policy'
+import { policyApi } from '../../core/policy'
+import type { PolicyRules } from '../../core/contracts/policy'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { practiceRoutes } from '../practice/routes'
@@ -56,6 +58,8 @@ import { toPcm24k } from '../../adapters/gradium/guest-audio'
 import { transcribeLocally } from '../../adapters/gradium/local-stt'
 
 export interface PilotConfig {
+  /** Applied to both service decisions and voucher delivery. */
+  policyRules?: PolicyRules
   realtime?: PilotRealtimeOptions
   repairFrameScreen?: FrameScreen
   origin: string
@@ -125,6 +129,7 @@ export function createPilotApp(config: PilotConfig) {
   const { reference, partnerJobs, scopeRedactor, conversationHistory } = loadPilotReference(config.packDir)
   const directory = createDirectory(reference)
   store.bindGuestDirectory(directory)
+  const servicePolicyRules = policyApi.parseRules(config.policyRules ?? seedPolicyRules)
   store.configureServiceRecovery({ directory, policyRules: servicePolicyRules })
   const redactor = scopeRedactor(
     createRedactor({ directory, secrets: createSecretResolver(reference.secrets) }),
