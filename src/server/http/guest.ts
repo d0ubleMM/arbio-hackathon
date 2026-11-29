@@ -23,6 +23,7 @@ import { COST, guestCaseGrant, guestGrant, limit, own, viewDeps } from './guards
 import { guestOwnsCase } from '@core/guest-access'
 import { hasOpenFieldWork, selfHelpMayResolve } from '@core/ticket-desk'
 import { liveCaseAccessible } from '@core/live-access'
+import { detectGuestEmergency } from '@core/guest-emergency'
 import { requestsHumanCall } from '@shared/human-call-intent'
 import { handedToTeam } from '@core/visibility/shared'
 import { callLifecycle } from '../voice-handover/coordinator'
@@ -100,6 +101,7 @@ function callRequestRevision(deps: HttpDeps, world: WorldState, caseId: CaseId):
 
 async function submitGuestText(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, text: string, checkId?: EventId) {
   const message: EventPayload = { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text, via: 'chat', mediaIds: [] }
+  if (detectGuestEmergency(text)) return submitAndView(c, deps, reservationId, caseId, [message])
   if (requestsWorkCheckRenewal(text)) {
     const view = caseView(deps, deps.engine.world(), caseId)
     if (view.handledBy === 'team') return fail(c, 'completion_unavailable')

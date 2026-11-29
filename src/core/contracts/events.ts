@@ -180,9 +180,16 @@ export interface CaseOpened {
   issueKey?: string
 }
 
+/** Internal bounds of a call contribution on the room server's wall clock (inclusive Unix ms). */
+export interface CallCaptureWindow {
+  from: number
+  until: number
+}
+
 export interface GuestMessageReceived {
   /** This feedback answers an earlier completion question and cannot answer another guest prompt. */
   supersededWorkCheck?: string
+  captureWindow?: CallCaptureWindow
   arrivalReply?: TicketId
   type: 'guest.message_received'
   caseId: CaseId
@@ -416,6 +423,7 @@ export interface CaseReturnedToAgent {
 }
 
 export interface StaffMessageSent {
+  captureWindow?: CallCaptureWindow
   type: 'staff.message_sent'
   caseId: CaseId
   staffId: StaffId

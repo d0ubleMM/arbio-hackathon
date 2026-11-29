@@ -23,6 +23,20 @@ function s01(): Harness {
 }
 
 describe('handover', () => {
+  it('keeps emergency guidance first when perceived distress accompanies a gas-or-fire classification', () => {
+    const h = new Harness().given(...openCase({ caseId: ANNA, ...S01, language: 'de', playbookId: 'gas_or_fire' }))
+    const produced = h.submit({ type: 'facts.asserted', caseId: ANNA, assertions: [], source: 'perception', tone: 'distressed' })
+    expect(messagesOf(produced)).toMatchObject([{ kind: 'safety', text: expect.stringContaining('112') }])
+    expect(ofType(produced, 'case.handed_over')[0]?.reason).toBe('safety')
+  })
+
+  it('reopens a closed case for a new emergency and places safety guidance first', () => {
+    const h = s01().given({ type: 'case.resolved', caseId: ANNA, confirmedBy: 'guest' })
+    const produced = h.submit({ type: 'guest.message_received', caseId: ANNA, messageId: asId('new-emergency'), text: 'es brennt in der wohnung', via: 'chat', mediaIds: [] })
+    expect(messagesOf(produced)).toMatchObject([{ kind: 'safety', text: expect.stringContaining('112') }])
+    expect(h.world.cases[ANNA]).toMatchObject({ status: 'handed_over', handover: { reason: 'safety' } })
+  })
+
   it('S01: human.requested hands the case over once, with an internal summary and a holding message that says until when', () => {
     const h = s01()
     const produced = h.submit({ type: 'human.requested', caseId: ANNA })

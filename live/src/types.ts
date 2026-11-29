@@ -73,6 +73,8 @@ export interface BrainContext {
   brief: LiveSessionBrief
   state: LiveSessionState
   facts: { key: string; value: LiveFactValue; confidence: number }[]
+  /** A step the guest is currently trying, including a repeat after an earlier result. */
+  activeStepId?: string
   instructedSteps: string[]
   stepResults: { stepId: string; worked: boolean | null; observation: string }[]
   capturedEvidence: string[]

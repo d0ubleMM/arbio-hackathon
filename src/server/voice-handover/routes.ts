@@ -16,6 +16,7 @@ import { takeSpeechBudget } from '../voice/speech-budget'
 import { CallConflict, callLifecycle, createVoiceHandover } from './coordinator'
 import { createCallRooms } from './room'
 import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from '../phone-handoff/audio-relay'
+import { readCaptureWindow } from './capture-window'
 import { recordGroups } from './desk-records'
 
 type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
@@ -27,6 +28,9 @@ interface Options {
   turnNamespace?: (caseId:CaseId)=>string
   finishCall?: (caseId:CaseId,owner:StaffId,callId:string)=>Promise<void>
   captureAllowed?: (caseId:CaseId, staffId?:StaffId)=>boolean
+  captureRevision?: (caseId:CaseId)=>string | undefined
+  requireCaptureRevision?: (caseId:CaseId)=>boolean
+  separateCall?: (caseId:CaseId)=>boolean
   ticketActor?: Actor
   callPresence?: Parameters<typeof createVoiceHandover>[0]['callPresence']
   submitStaffCall?: Parameters<typeof createVoiceHandover>[0]['submitStaffCall']
@@ -72,6 +76,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     if (!auth.active()) throw new CallAccessExpired()
     const audio = {
       transcription: Boolean(transcribe && (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))),
+      ...(options.requireCaptureRevision?.(auth.caseId) && { serverTime: Date.now() }),
+      ...(options.captureRevision && { consentRevision: options.captureRevision(auth.caseId) }),
       transport: options.audioTransport ?? (options.ice ? 'turn' : relay ? 'https' : null),
     }
     const state = calls.view(auth.caseId, role, auth.staffId)
@@ -107,7 +113,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         if (req.method !== 'GET' && req.header('x-requested-with') !== 'backoffice') return ctx.body(null, 403)
         if (!deps.engine.world().cases[caseId]) return ctx.body(null, 404)
         ctx.set('callAuth', { caseId, participant: grant.owner, staffId: grant.owner, staffAccount: grant.account,
-          active: () => staffGrant(token)?.owner === grant.owner })
+          active: () => !options.separateCall?.(caseId) && staffGrant(token)?.owner === grant.owner })
       } else {
         const token = req.param('token')!
         const access = deps.tokens.verifyGuestToken(token)
@@ -115,7 +121,12 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         const owns = () => guestOwnsCase(deps.engine.world().cases[caseId],deps.directory.getReservation(access.reservationId))
         if (!owns()) return ctx.body(null, 404)
         ctx.set('callAuth', { caseId, participant: access.reservationId,
-          active: () => owns() && deps.tokens.verifyGuestToken(token)?.reservationId === access.reservationId })
+          active: () => !options.separateCall?.(caseId) && owns() && deps.tokens.verifyGuestToken(token)?.reservationId === access.reservationId })
+      }
+      if (options.separateCall?.(caseId)) {
+        if (req.method !== 'GET' || !req.path.endsWith('/call')) return ctx.body(null, 409)
+        return ctx.json({ phase: callLifecycle(deps.engine.eventsOfCase(caseId)).phase, teamCallOnHold: true,
+          audio: { transcription: false, transport: null } })
       }
       await next()
     })
@@ -183,6 +194,14 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     sub.post('/turn', async ctx => {
       const auth = ctx.get('callAuth')
       const phaseRevision = current(auth).phaseRevision
+      const consent = options.captureRevision?.(auth.caseId)
+      const captureWindow = options.requireCaptureRevision?.(auth.caseId)
+        ? readCaptureWindow(ctx.req.raw.headers, Date.now()) : undefined
+      const stamped = ctx.req.header('x-transcription-revision')
+      if (consent && (stamped !== undefined || options.requireCaptureRevision?.(auth.caseId)) && stamped !== consent)
+        return ctx.json({ error: 'transcription_disabled' }, 403)
+      const canCapture = () => consent === options.captureRevision?.(auth.caseId) &&
+        (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))
       const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
       let raw: unknown
       if (mime.startsWith('audio/')) {
@@ -211,6 +230,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         try {
           const bytes = new Uint8Array(await ctx.req.arrayBuffer())
           if (!auth.active()) return ctx.body(null, 401)
+          if (!canCapture()) return ctx.body(null, 403)
           if (!bytes.length) return ctx.body(null, 400)
           const text = await transcribe(bytes, mime, deps.engine.world().cases[auth.caseId].language)
           if (!auth.active()) return ctx.body(null, 401)
@@ -224,11 +244,11 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       }
       const turn = turnSchema.safeParse(raw)
       if (!turn.success) return ctx.body(null, 400)
-      await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision,
+      await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision, captureWindow,
         via: mime.startsWith('audio/') ? 'voice' : 'chat',
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined }, () => {
         if (!auth.active()) throw new CallAccessExpired()
-        if (options.captureAllowed && !options.captureAllowed(auth.caseId, auth.staffId)) throw new TranscriptionDisabled()
+        if (!canCapture()) throw new TranscriptionDisabled()
         return true
       })
       return ctx.json(responseView(auth, role))
@@ -290,11 +310,11 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         if (!body.success) return ctx.body(null, 400)
         if (action === 'join') {
           const previous = current(auth).owner
-          await calls.join(auth.caseId, auth.staffId!, body.data.callId)
+          await calls.join(auth.caseId, auth.staffId!, body.data.callId, auth.active)
           if (previous && previous !== auth.staffId) rooms.releaseStaff(auth.caseId, body.data.callId, previous)
         } else {
           if (options.finishCall) await options.finishCall(auth.caseId,auth.staffId!,body.data.callId)
-          else await calls.handback(auth.caseId, auth.staffId!, body.data.callId, auth.staffAccount)
+          else await calls.handback(auth.caseId, auth.staffId!, body.data.callId, auth.staffAccount, auth.active)
           rooms.close(auth.caseId, body.data.callId)
         }
         return ctx.json(responseView(auth, role))

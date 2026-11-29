@@ -65,13 +65,14 @@ function apiGuard(deps: HttpDeps): MiddlewareHandler<AppEnv> {
   const caseSegment = '[A-Za-z0-9](?:[\\w.:-]|%3[aA]){0,127}'
   const guestAudio = new RegExp('^/api/g/[\\w-]{43}/cases/' + caseSegment + '/call/audio$')
   const phoneAudio = /^\/api\/phone\/web\/[0-9a-f-]{36}\.[\w-]{43}\/call\/audio$/
+  const bridgeAudio = new RegExp('^/api/staff/cases/' + caseSegment + '/phone/agent/[0-9a-f-]{36}/guest/audio$')
   const staffAudio = new RegExp('^/api/staff/cases/' + caseSegment + '(?:/phone/browser)?/call/audio$')
   return async (c, next) => {
     if (!isApiPath(c.req.path)) return next()
     const changing = c.req.method !== 'GET' && c.req.method !== 'HEAD'
     if (changing && c.req.path.startsWith('/api/') && c.req.header('sec-fetch-site') === 'cross-site') return fail(c, 'forbidden')
     if (c.req.method === 'POST' && c.req.header('content-type')?.toLowerCase() === 'audio/l16;rate=24000;channels=1' &&
-      (guestAudio.test(c.req.path) || phoneAudio.test(c.req.path) || staffAudio.test(c.req.path))) {
+      (guestAudio.test(c.req.path) || phoneAudio.test(c.req.path) || staffAudio.test(c.req.path) || bridgeAudio.test(c.req.path))) {
       const packet = voiceTraffic.take(c.get('clientAddress'))
       return packet.ok ? next() : rateLimited(c,packet.retryAfterSeconds)
     }
@@ -158,6 +159,15 @@ export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & H
     const caseId = parseId(ids.case, c.req.param('caseId'))
     if (!own(deps.engine.world().cases, caseId)) return fail(c, 'not_found')
     return c.json({ configured: false })
+  })
+  app.use('/staff/case/:id/whatsapp-call', async (c, next) => {
+    const auth = staffGrant(c, deps, { mutating: false })
+    if (!auth.ok) return auth.response
+    await next()
+    if (c.res.ok && c.res.headers.get('content-type')?.includes('text/html')) {
+      c.res.headers.set('Permissions-Policy', headers['Permissions-Policy']!.replace('display-capture=()', 'display-capture=(self)'))
+      c.res.headers.set('Cache-Control', 'private, no-store')
+    }
   })
   registerWebClient(app, options.webDistDir ?? DEFAULT_WEB_DIST)
 
