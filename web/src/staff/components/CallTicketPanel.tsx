@@ -124,7 +124,7 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
     return () => document.removeEventListener('keydown', onKey)
   }, [listening, mic])
 
-  if (managed && !hasWork) return null
+  if ((managed || alreadyFiled) && !hasWork) return null
   return (
     <CallTicketView
       state={state}
@@ -394,7 +394,7 @@ export function CallTicketView(props: CallTicketViewProps) {
             <button type="button" className="link-button link-button--small" disabled={locked} onClick={() => props.onAcceptHeld()}>
               {l('Alle Vorschläge übernehmen', 'Use all suggestions')}
             </button>
-            <button type="button" className="link-button link-button--small" onClick={props.onKeepMine}>
+            <button type="button" className="link-button link-button--small" disabled={locked} onClick={props.onKeepMine}>
               {l('Meine Eingaben behalten', 'Keep my entries')}
             </button>
           </span>
