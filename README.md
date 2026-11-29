@@ -4,7 +4,7 @@
 
 **Live demo:** [arbio.datagi.de/staff](https://arbio.datagi.de/staff) (back office, passcode `backoffice`) · [arbio.datagi.de/crew](https://arbio.datagi.de/crew) (partner portal for maintenance and cleaning). The demo runs on sample bookings from Arbio. Guest links open from a case in the back office (⋯ menu, "Gästelink & WhatsApp").
 
-**Try the partner portal as a technician or cleaner:** in the back office open **Partnerzugang**, pick a person (for example "Haustechnik Kowalczyk"), press **Einladungscode erstellen**, then open [arbio.datagi.de/crew](https://arbio.datagi.de/crew) in a second browser or on a phone, choose **Haustechnik** or **Reinigung** and enter the code. A code works once and for 15 minutes.
+**Try the partner portal as a technician or cleaner:** in the back office open **Partnerzugang**, pick a person (for example "Sophie Wendt", who has an open job), press **Einladungscode erstellen**, then open [arbio.datagi.de/crew](https://arbio.datagi.de/crew) in a second browser or on a phone, choose **Haustechnik** or **Reinigung** and enter the code. A code works once and for 15 minutes.
 
 ## Three layers
 
