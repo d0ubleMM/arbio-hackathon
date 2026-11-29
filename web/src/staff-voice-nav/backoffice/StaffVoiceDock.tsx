@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router'
 import type { StaffInboxView } from '@core/contracts'
 import { useI18n } from '../../app/i18n'
@@ -21,7 +22,22 @@ export interface StaffVoiceDockProps {
 
 type Anchor = Extract<BackofficeEffect, { kind: 'navigate' }>
 
-export function StaffVoiceDock(props: StaffVoiceDockProps) {
+// A native ticket dialog makes the rest of the page inert while it is open.
+export const StaffVoicePlacement = createContext<((slot: HTMLDivElement | null) => void) | null>(null)
+
+export function StaffVoiceDock({ slot, ...props }: StaffVoiceDockProps & { slot: HTMLDivElement | null }) {
+  const home = useRef<HTMLDivElement>(null)
+  const [container] = useState(() => {
+    const element = document.createElement('div')
+    element.className = 'staff-voice-placement'
+    return element
+  })
+  useLayoutEffect(() => {
+    // Keep one portal container so relocation preserves the same client, preview and navigation history.
+    const destination = slot ?? home.current
+    destination?.append(container)
+    return () => container.remove()
+  }, [container, slot])
   const { pathname, search, key } = useLocation()
   const navigate = useNavigate()
   const { lang } = useI18n()
@@ -124,18 +140,20 @@ export function StaffVoiceDock(props: StaffVoiceDockProps) {
     if (previous !== state.pending?.pendingActionId) setVersion((version) => version + 1)
   }, [adapter])
 
-  if (!capabilities?.commandsAvailable) return null
-
-  return (
-    <div className="staff-voice-dock" data-testid="staff-voice-dock">
-      <StaffVoiceBar
-        uiContext={adapter.buildUiContext(pathname + search, lang, props.team, props.selectedQuestionId)}
-        localSttAvailable={capabilities.localSttAvailable}
-        onStateChange={onStateChange}
-        onUiAction={onUiAction}
-        onMutated={props.onMutated}
-        onSessionLost={props.onSessionLost}
-      />
-    </div>
-  )
+  return <>
+    <div ref={home} className="staff-voice-placement" />
+    {capabilities?.commandsAvailable && createPortal(
+      <div className="staff-voice-dock" data-testid="staff-voice-dock">
+        <StaffVoiceBar
+          uiContext={adapter.buildUiContext(pathname + search, lang, props.team, props.selectedQuestionId)}
+          localSttAvailable={capabilities.localSttAvailable}
+          onStateChange={onStateChange}
+          onUiAction={onUiAction}
+          onMutated={props.onMutated}
+          onSessionLost={props.onSessionLost}
+        />
+      </div>,
+      container,
+    )}
+  </>
 }

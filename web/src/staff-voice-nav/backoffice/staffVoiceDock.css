@@ -1,3 +1,7 @@
+.staff-voice-placement {
+  display: contents;
+}
+
 .staff-voice-dock {
   position: sticky;
   bottom: 0;
