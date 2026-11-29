@@ -9,8 +9,8 @@ import type {Peer, WhatsAppStore} from './store'
 
 type Delivered = ReturnType<WhatsAppStore['prompt']>
 const codeDigits = /(?<!\d)\d(?:[\p{Zs}\t.\-–—]*\d){3,9}(?!\d)/gu
-const codeWords = new Set(('der die das mein meine unser dem den ein ich wir hier habe ist er sie lautet sind danke dank vielen bitte hallo ja okay ' +
-  'the my our a i we have here you go is it s your was received got just an and und von from für for thanks thank please ok hi hello yes ' +
+const codeWords = new Set(('der die das mein meine unser dem den ein ich wir hier habe ist er es sie klar gerne lautet sind danke dank vielen bitte hallo ja okay ' +
+  'the my our a i we have here you go this that its sure is it s your was received got just an and und von from für for thanks thank please ok hi hello yes ' +
   'code codes otp pin sms tan einmalcode einmalpasswort bestätigungscode verification passcode number nummer ziffern digits rückruf callback').split(' '))
 
 function onlyCodeAndCourtesy(masked: string) {
@@ -32,6 +32,7 @@ export function publicPartOfCodeMessage(text: string): string | undefined {
   return masked !== text && !onlyCodeAndCourtesy(masked) ? masked : undefined
 }
 
+const visitTimeRange = /^(?:(heute|morgen|today|tomorrow|\d{4}-\d\d-\d\d|\d{1,2}\.\d{1,2}\.\d{4})[, ]+)?(?:[01]?\d|2[0-3])(?::[0-5]\d)?\s*(?:uhr\s*)?(?:[-–—]|bis|to)\s*(?:[01]?\d|2[0-3])(?::[0-5]\d)?(?:\s*(?:uhr|bitte|please))?[.! ]*$/iu
 const decisive = /^(?:ja|nein|yes|no|confirm|bestätigen|annehmen|ablehnen|accept|decline|ändern|change|link|\d{1,2})[. !]*$/iu
 
 export function guestAnswerTurns(deps: HttpDeps, db: WhatsAppStore, valid: (stay: Peer['stay'], guest: string) => boolean) {
@@ -123,7 +124,15 @@ export function guestAnswerTurns(deps: HttpDeps, db: WhatsAppStore, valid: (stay
       say(texts[result] + (same ? '\n'+same.text : ''),same)
       return true
     }
-    if (privateInput) { refresh(); return true }
+    // A short clock range can resemble a grouped PIN. Interpret it only at the delivered
+    // visit-window question; a time without a day must not reserve or confirm a visit.
+    const timing = answers.choosingWindow(view,prompt.answerStep) ? visitTimeRange.exec(text) : null
+    if (timing && !timing[1]) {
+      const q = answers.question(active,view,prompt.answerStep)!
+      say(l('Für welchen Tag gilt die Uhrzeit?', 'Which day is this time for?')+'\n'+q.text,q)
+      return true
+    }
+    if (privateInput && !timing) { refresh(); return true }
     let effect: EventPayload | undefined
     if (view.pendingAsk?.kind === 'plan') {
       const result = answers.answerPlan(active, view, prompt.answerStep, text, input.statedAt)

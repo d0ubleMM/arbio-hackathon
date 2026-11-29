@@ -41,10 +41,15 @@ export function guestAnswers(deps: HttpDeps) {
     const offer = compensationOffer(ask, cs, deps.engine.eventsOfCase(cs.id))
     if (offer) return {key: offer.key, text: offer.prompt, step: null, claim: offer.claim}
   }
+  function choosingWindow(view: GuestCaseView, delivered: string | null) {
+    const draft = unpack(delivered)
+    return view.pendingAsk?.kind === 'plan' && draft && typeof draft === 'object' && 'step' in draft && draft.step === 'ask' &&
+      'answers' in draft && Array.isArray(draft.answers) && view.plan?.asks[draft.answers.length]?.kind === 'presence_window'
+  }
   function answerPlan(cs: CaseState, view: GuestCaseView, delivered: string | null, text: string, statedAt: Date) {
     if (view.pendingAsk?.kind === 'plan' && view.plan) {
       return planReply(view.plan, cs.language, deps.clock.now(), unpack(delivered), text, zone(cs), statedAt)
     }
   }
-  return {question, viewOf, verification, answerPlan}
+  return {question, viewOf, verification, choosingWindow, answerPlan}
 }

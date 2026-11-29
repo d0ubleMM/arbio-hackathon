@@ -26,7 +26,7 @@ it('keeps codes out of a durable WhatsApp inbox and binds decryption to the orig
 })
 
 it('keeps code-only replies with courtesy words private, while retaining a report about a broken keypad', () => {
-  for (const input of ["it's 1234", 'here you go 1234','1234 danke','Code 1234 bitte','ok 1234','1234 thanks']) {
+  for (const input of ["it's 1234", 'here you go 1234','1234 danke','Code 1234 bitte','ok 1234','1234 thanks','es ist 1234','this is 1234','its 1234','sure 1234','klar 1234','gerne 1234']) {
     expect(mayContainGuestCode(input)).toBe(true)
     expect(publicPartOfCodeMessage(input)).toBeUndefined()
   }
