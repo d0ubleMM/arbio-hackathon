@@ -287,7 +287,8 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
 
   function runningLiveSession(caseId: CaseId): string | undefined {
     const session = caseOf(caseId)?.liveSession
-    return session?.status === 'started' ? session.sessionId : undefined
+    if (session?.status !== 'started' || !session.sessionId) return undefined
+    return deps.extensions.live?.hasSession?.(session.sessionId) === false ? undefined : session.sessionId
   }
 
   async function endLiveSession(live: NonNullable<EngineDeps['extensions']['live']>, caseId: CaseId, sessionId: string): Promise<void> {
@@ -311,9 +312,10 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
    * open them by the dozen. The previous session is ended before the queue is entered: its result is handed
    * back through the queue (completeLiveSession), so waiting for it inside the queue would never return.
    */
-  async function startLiveSession(input: { caseId: CaseId }): ReturnType<Engine['startLiveSession']> {
+  async function startLiveSession(input: Parameters<Engine['startLiveSession']>[0]): ReturnType<Engine['startLiveSession']> {
     const service = deps.extensions.live
     const previous = runningLiveSession(input.caseId)
+    if (input.onlyIfIdle && previous !== undefined) return { ok: false, reason: 'already_active' }
     if (!stopped && deps.config.features.liveInspection && service !== undefined && previous !== undefined) await endLiveSession(service, input.caseId, previous)
     return serial(async () => {
       const live = deps.extensions.live
@@ -321,7 +323,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
       if (live === undefined) return { ok: false, reason: 'not_available' }
       const caseState = caseOf(input.caseId)
       if (caseState === undefined) return { ok: false, reason: 'unknown_case' }
-      const active = () => liveCaseAccessible(caseOf(input.caseId), deps.directory, deps.clock.now())
+      const active = () => liveCaseAccessible(caseOf(input.caseId), deps.directory, deps.clock.now()) && (input.authorized?.() ?? true)
       if (!active()) return { ok: false, reason: 'not_available' }
       try {
         const redact = deps.security.redactor.forReservation(caseState.reservationId)
@@ -329,8 +331,13 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
         // Still one running (two starts at the same moment): it is ended without waiting, because its result
         // comes back through this queue. That result finds the new session in its place and is ignored.
         const raced = runningLiveSession(input.caseId)
+        if (raced !== undefined && input.onlyIfIdle) return { ok: false, reason: 'already_active' }
         if (raced !== undefined) void endLiveSession(live, input.caseId, raced)
         const session = await live.create(brief, { redact, active })
+        if (!active()) {
+          void endLiveSession(live, input.caseId, session.sessionId)
+          return { ok: false, reason: 'not_available' }
+        }
         await loop.run([{ actor: LIVE_ACTOR, payload: { type: 'live.session_started', caseId: input.caseId, sessionId: session.sessionId } }])
         return { ok: true, sessionId: session.sessionId, sessionToken: session.sessionToken }
       } catch (error) {
@@ -431,6 +438,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     checkVerification,
     interpretStaffAnswer: (input) => serial(() => io.interpretStaffAnswer(input, loop.world())),
     handleContractorMessages,
+    isLiveSessionActive: (caseId, sessionId) => runningLiveSession(caseId) === sessionId,
     startLiveSession,
     completeLiveSession,
     liveRecordingsOf: (caseId) => recordings.filter((note) => note.caseId === caseId),

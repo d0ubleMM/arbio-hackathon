@@ -10,6 +10,8 @@ function show(el, on) {
 
 export function render(s) {
   const t = strings(s.lang)
+  show($('unavailable'), s.screen === 'unavailable')
+  if (s.screen === 'unavailable') $('entry-message').textContent = t[s.entryMessage]
   show($('consent'), s.screen === 'consent')
   show($('call'), s.screen === 'call')
   show($('ended'), s.screen === 'ended')
@@ -73,6 +75,7 @@ export function render(s) {
   show($('btn-torch'), s.cameraOn && s.torchSupported)
   $('btn-torch')?.classList.toggle('on', s.torchOn)
 
+  $('btn-camera').disabled = !s.mediaAuthorized
   $('btn-camera-label').textContent = s.cameraOn ? t.camOffShort : t.camOnShort
   $('btn-camera').classList.toggle('on', s.cameraOn)
 

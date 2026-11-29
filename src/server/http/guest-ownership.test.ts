@@ -78,6 +78,7 @@ it('retains the original guest on replay and isolates old links, messages, media
         expect((await h.get(token,base)).status).toBe(404)
         expect((await h.get(token,base+'/stream')).status).toBe(404)
         expect((await h.app.fetch(json('POST','/api/g/'+token+base+'/messages',{text:'hello'}))).status).toBe(404)
+        expect((await h.app.fetch(json('POST','/api/g/'+token+base+'/live',{}))).status).toBe(404)
         expect((await h.app.fetch(json('POST','/api/g/'+token+base+'/verification',{purpose:'entry_consent'}))).status).toBe(404)
       }
       expect((await h.get(token,'/media/'+file.id)).status).toBe(404)

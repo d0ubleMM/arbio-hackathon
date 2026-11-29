@@ -277,5 +277,6 @@ export interface Engine {
   /** Maps incoming contractor messages to contractors and tickets, downloads media, transcribes voice notes. */
   handleContractorMessages(messages: InboundChannelMessage[], when?: (world: WorldState) => boolean): Promise<void>
   /** Starts a live session for a case if the feature is on. */
-  startLiveSession(input: { caseId: CaseId }): Promise<{ ok: true; sessionId: string; sessionToken: string } | { ok: false; reason: string }>
+  isLiveSessionActive?(caseId: CaseId, sessionId: string): boolean
+  startLiveSession(input: { caseId: CaseId; onlyIfIdle?: boolean; authorized?: () => boolean }): Promise<{ ok: true; sessionId: string; sessionToken: string } | { ok: false; reason: string }>
 }

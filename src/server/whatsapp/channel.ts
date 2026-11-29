@@ -26,12 +26,14 @@ import { viewDeps } from '../http/guards'
 import { callbackNotice, fingerprint, type Peer, type WhatsAppStore } from './store'
 import { SendError, type WhatsAppConfig } from './provider'
 
+import { videoRequestRef, type guestVideo } from './guest-video'
 import { classifyGuestTurn } from '../voice-handover/interpret'
 import { callbackCode, guestContact } from './contact'
 import {createCrewChat,type CrewTools} from './crew'
 import type {CrewScope} from './crew-state'
 
 type Hooks = {
+  video?: ReturnType<typeof guestVideo>
   crewTools?:CrewTools
   phone?: (id: CaseId, sender: string, callback?: {requestId:string}) => Promise<string | undefined>
   phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
@@ -83,10 +85,10 @@ export function createGuestWhatsApp(
       Date.parse(r.checkOut) + day > at
     )
   }
-  function web(id: ReservationId, caseId: CaseId, video = false) {
+  function web(id: ReservationId, caseId: CaseId) {
     const token = deps.tokens.issueGuestToken(id).token
     return new URL(
-      '/c/' + encodeURIComponent(token) + '/case/' + encodeURIComponent(caseId) + (video ? '?live=1' : ''),
+      '/c/' + encodeURIComponent(token) + '/case/' + encodeURIComponent(caseId),
       deps.config.publicBaseUrl,
     ).href
   }
@@ -152,17 +154,20 @@ export function createGuestWhatsApp(
     const original = publicReport ?? receivedText
     if (cfg.sandbox && cfg.testPhone && from !== cfg.testPhone) return
     if (cfg.sandbox && cfg.joinPhrase && original.toLowerCase() === cfg.joinPhrase.toLowerCase()) return
-    const start = /^START\s+([A-Za-z0-9_-]{20,90})$/i.exec(original)
-    if (start) {
+    const start = /^START[ \t]+([A-Za-z0-9_-]{20,90})(?:\r?\n([^\r\n]+))?$/i.exec(original)
+    const videoRef = videoRequestRef(start?.[2] ?? original)
+    if (start && (!start[2] || videoRef)) {
       await captureEvents()
       const ok = db.bind(start[1], from, acceptedAt, acceptedFor, db.cursor())
-      reply(
-        ok
-          ? 'Arbio · Deine Buchung ist verbunden. Was ist passiert? / Your stay is connected. How can we help?'
-          : 'Bitte nutze den aktuellen WhatsApp-Link deiner Buchung. / Please use the current WhatsApp link for your stay.',
-        db.peer(from),
-      )
-      return
+      if (!ok || !videoRef) {
+        reply(
+          ok
+            ? 'Arbio · Deine Buchung ist verbunden. Was ist passiert? / Your stay is connected. How can we help?'
+            : 'Bitte nutze den aktuellen WhatsApp-Link deiner Buchung. / Please use the current WhatsApp link for your stay.',
+          db.peer(from),
+        )
+        return
+      }
     }
     let p = db.peer(from)
     if (!p && cfg.sandbox && cfg.testPhone === from && cfg.testStay) {
@@ -185,6 +190,15 @@ export function createGuestWhatsApp(
     const stay = directory.getReservation(peer.stay)!,
       unit = directory.getUnit(stay.unitId)
     if (!unit) throw Error('Reservation no longer has an apartment')
+    if (videoRef) {
+      const cs = hooks.video?.requestedCase(stay, videoRef)
+      if (!cs || !offerCamera(cs, from, reception)) {
+        reply((directory.getGuest(stay.guestId)?.language ?? 'de').startsWith('de')
+          ? 'Für dieses Anliegen ist die Kamera nicht mehr verfügbar. Schreib uns hier, wobei du Hilfe brauchst.'
+          : 'The camera is no longer available for that issue. Tell us here what you need help with.', peer)
+      }
+      return
+    }
     const histories = Object.values(engine.world().cases).filter(
       (c) =>
         guestOwnsCase(c, stay) &&
@@ -674,7 +688,9 @@ export function createGuestWhatsApp(
               db.cancel(r.ref)
               continue
             }
-            body = cameraLabel(cs.language) + web(cs.reservationId, cs.id, true)
+            const link = hooks.video?.invite(cs, r.phone, r.ref)
+            if (!link) { db.cancel(r.ref); continue }
+            body = cameraLabel(cs.language) + link
           } else if (r.reason === 'window' && r.caseId) {
             const cs = engine.world().cases[r.caseId]
             if (!cs) { db.cancel(r.ref); continue }
@@ -692,7 +708,7 @@ export function createGuestWhatsApp(
             } else {
               // Refresh generated case links after an outage or a change of the public origin.
               body = body.replace(/https?:\/\/[^\s/]+\/c\/[\w-]+\/case\/([\w-]+)(\?live=1)?/gu,
-                (link, id: string, live: string | undefined) => id === cs.id ? web(cs.reservationId, cs.id, !!live) : link)
+                (link, id: string) => id === cs.id ? web(cs.reservationId, cs.id) : link)
             }
           }
           const notice = callbackNotice(r)

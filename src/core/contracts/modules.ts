@@ -1,4 +1,4 @@
-import type { Clock, IdGenerator, IsoTime, ReservationId, SettableClock, StaffId, UnitId } from './ids'
+import type { CaseId, Clock, IdGenerator, IsoTime, ReservationId, SettableClock, StaffId, UnitId } from './ids'
 import type {
   DecisionApi,
   Engine,
@@ -174,6 +174,7 @@ export interface HttpDeps {
   guestWhatsApp?: {
     available(stay: ReservationId): boolean
     invite(stay: ReservationId): string | undefined
+    videoEntry?(stay: ReservationId, caseId: CaseId): {step: 'request' | 'pair'; url: string; sandboxJoinUrl?: string} | undefined
   }
   redactor?: Redactor
   secrets?: SecretResolver

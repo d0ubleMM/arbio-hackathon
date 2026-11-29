@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { GuestStep } from '@core/contracts'
 import { de, en } from '../app/strings'
 import { guestCleanliness, guestHandedOver, guestHandedOverWaiting, guestOnTheWay, guestPlan, guestResolved, guestScheduled, guestWaitingTeam } from '../fixtures/guest'
-import { changedStepIds, currentStep, findingAnswer, findingKey, findingVerdict, LIVE_PAGE, liveEntryInCard, liveEntryShown, livePageHref, liveStartOutcome, splitMessages, statusSubline, trackProgress, whoLine, withFindingAnswer } from './logic'
+import { changedStepIds, currentStep, findingAnswer, findingKey, findingVerdict, liveEntryInCard, liveEntryShown, whatsAppChatUrl, videoChatEntry, splitMessages, statusSubline, trackProgress, whoLine, withFindingAnswer } from './logic'
 
 const now = new Date('2026-11-28T14:58:00.000Z')
 
@@ -80,23 +80,26 @@ describe('guest logic', () => {
 })
 
 describe('live video call', () => {
-  it('opens the pagePath the server names when it is on this origin under /live/', () => {
-    expect(livePageHref('/live/', 'de')).toBe('/live/?lang=de')
-    expect(livePageHref('/live/room/', 'en')).toBe('/live/room/?lang=en')
-    expect(livePageHref(undefined, 'de')).toBe(`${LIVE_PAGE}?lang=de`)
+  it('opens only a WhatsApp conversation, with optional prepared text', () => {
+    const chat = 'https://wa.me/447700900100'
+    expect(whatsAppChatUrl(chat)).toBe(chat)
+    expect(whatsAppChatUrl(chat + '?text=Please%20send%20a%20video%20link')).toBe(chat + '?text=Please%20send%20a%20video%20link')
+    for (const other of [undefined, '/live/?token=fixture', 'https://example.invalid', 'https://wa.me/', 'https://wa.me/share',
+      'https://user@wa.me/447700900100', chat + '?token=fixture', chat + '#fixture']) expect(whatsAppChatUrl(other)).toBeUndefined()
   })
 
-  it('never follows a pagePath to another origin or outside /live/', () => {
-    for (const path of ['https://evil.example/live/', '//evil.example/live/', '/staff', '/live/../staff', 'live/', 'javascript:alert(1)']) {
-      expect(livePageHref(path, 'de')).toBe('/live/?lang=de')
+  it('offers a separate join step only for the same WhatsApp sandbox chat', () => {
+    const chat = 'https://wa.me/447700900100'
+    const url = chat + '?text=START%20fixture%0AVideo'
+    const sandboxJoinUrl = chat + '?text=Join%20fixture'
+    const entry = { step: 'pair' as const, url, sandboxJoinUrl }
+    expect(videoChatEntry(entry)).toEqual(entry)
+    expect(videoChatEntry({ step: 'request', url })).toEqual({ step: 'request', url })
+    expect(videoChatEntry({ step: 'pair', url })).toEqual({ step: 'pair', url })
+    for (const invalid of [chat, 'https://example.invalid', 'https://wa.me/447700900101?text=Join', url]) {
+      expect(videoChatEntry({ ...entry, sandboxJoinUrl: invalid })).toBeUndefined()
     }
-  })
-
-  it('reads unavailable, feature off and a missing token as "not possible now"', () => {
-    expect(liveStartOutcome({ ok: false, error: { status: 503, code: 'unavailable', message: '' } })).toEqual({ ok: false })
-    expect(liveStartOutcome({ ok: true, data: { ok: false, reason: 'feature_off' } })).toEqual({ ok: false })
-    expect(liveStartOutcome({ ok: true, data: { ok: true } })).toEqual({ ok: false })
-    expect(liveStartOutcome({ ok: true, data: { ok: true, sessionToken: 'tok', pagePath: '/live/' } })).toEqual({ ok: true, sessionToken: 'tok', pagePath: '/live/' })
+    expect(videoChatEntry({ ...entry, step: 'request' })).toBeUndefined()
   })
 
   it('offers the call on every open case, once: not in the card when the your-turn card already has it', () => {
@@ -114,8 +117,8 @@ describe('live video call', () => {
         expect(text).not.toMatch(/[\u2013\u2014]| - /)
       }
     }
-    expect(de['guest.liveCall']).toBe('Live zeigen (Videoanruf)')
-    expect(en['guest.liveCall']).toBe('Show it live (video call)')
+    expect(de['guest.liveCall']).toBe('Video über WhatsApp anfragen')
+    expect(en['guest.liveCall']).toBe('Request video on WhatsApp')
   })
 })
 

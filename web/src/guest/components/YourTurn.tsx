@@ -2,10 +2,10 @@ import { useState, type FormEvent } from 'react'
 import type { GuestAnswerRequest, GuestAsk, GuestPlanCard, VerificationPurpose } from '@core/contracts'
 import { formatMoney } from '../../app/format'
 import { useI18n } from '../../app/i18n'
-import { IconCamera, IconLive, IconVideo } from '../../app/icons'
+import { IconCamera, IconVideo } from '../../app/icons'
+import type { LiveState } from '../logic'
 import { PlanCard } from './PlanCard'
-
-export type LiveState = 'idle' | 'starting' | 'unavailable'
+import { VideoRequest } from './VideoRequest'
 
 export interface YourTurnHandlers {
   onAnswer: (request: GuestAnswerRequest) => void
@@ -72,7 +72,7 @@ function AskBody(props: Props) {
               <IconVideo />
               {t('guest.shortVideo', { s: ask.maxVideoSeconds })}
             </button>
-            {props.canStartLive && <LiveButton state={props.liveState} onLive={props.onLive} busy={busy} />}
+            {props.canStartLive && <VideoRequest state={props.liveState} onRequest={props.onLive} busy={busy} />}
           </div>
         </>
       )
@@ -91,7 +91,7 @@ function AskBody(props: Props) {
             </>
           )}
           <div className="actions actions--stack">
-            <LiveButton state={props.liveState} onLive={props.onLive} busy={busy} filled />
+            <VideoRequest state={props.liveState} onRequest={props.onLive} busy={busy} />
             <button type="button" className="btn btn--secondary btn--wide" onClick={() => props.onCapture('video', DEFAULT_VIDEO_SECONDS)} disabled={busy}>
               <IconVideo />
               {t('guest.shortVideo', { s: DEFAULT_VIDEO_SECONDS })}
@@ -151,19 +151,6 @@ function AskBody(props: Props) {
     case 'verification':
       return <VerificationAsk purpose={ask.purpose} prompt={ask.prompt} busy={busy} onStart={props.onVerificationStart} onCheck={props.onVerificationCheck} />
   }
-}
-
-function LiveButton({ state, onLive, busy, filled }: { state: LiveState; onLive: () => void; busy: boolean; filled?: boolean }) {
-  const { t } = useI18n()
-  if (state === 'unavailable') return <p className="field-hint">{t('guest.liveUnavailable')}</p>
-  return (
-    <button type="button" className={['btn', 'btn--wide', filled ? 'btn--primary' : 'btn--live'].join(' ')} onClick={onLive} disabled={busy || state === 'starting'}>
-      <span className="live-mark" aria-hidden="true">
-        <IconLive />
-      </span>
-      {state === 'starting' ? t('guest.liveStarting') : t('guest.liveCall')}
-    </button>
-  )
 }
 
 function AnswerAsk({ ask, busy, onAnswer }: { ask: Extract<GuestAsk, { kind: 'answer' }>; busy: boolean; onAnswer: (request: GuestAnswerRequest) => void }) {

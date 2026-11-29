@@ -106,6 +106,11 @@ export class LiveInspectionManager implements LiveInspectionService {
     return true
   }
 
+  hasSession(sessionId: LiveSessionId): boolean {
+    const entry = this.sessions.get(sessionId)
+    return !!entry && (entry.session.hasStarted || Date.now() < entry.expiresAt) && entry.session.checkAccess()
+  }
+
   async end(sessionId: LiveSessionId, reason: LiveEndReason): Promise<void> {
     await this.sessions.get(sessionId)?.session.end(reason)
   }

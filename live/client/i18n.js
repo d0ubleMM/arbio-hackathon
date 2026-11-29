@@ -1,6 +1,9 @@
 // UI strings in German and English. The assistant's own words come from the server in the session language.
 const STRINGS = {
   de: {
+    inviteNeeded: 'Bitte öffne deinen WhatsApp-Chat mit Arbio und bitte dort erneut um einen Video-Link.',
+    inviteUsed: 'Dieser Video-Link wird bereits verwendet. Bitte frage im WhatsApp-Chat mit Arbio nach einem neuen Link.',
+    startRetry: 'Der Live-Check konnte gerade nicht starten. Tippe noch einmal auf „Gespräch starten“.',
     consentTitle: 'Live-Begehung',
     consentIntro: 'Du sprichst gleich mit unserem digitalen Assistenten. Er hilft dir, das Problem zu zeigen, damit der Handwerker genau weiß, was zu tun ist.',
     consentMic: 'Das Mikrofon ist für das Gespräch an.',
@@ -63,6 +66,9 @@ const STRINGS = {
     },
   },
   en: {
+    inviteNeeded: 'Open your WhatsApp chat with Arbio and ask for a new video link.',
+    inviteUsed: 'This video link is already in use. Ask for a new link in your WhatsApp chat with Arbio.',
+    startRetry: 'The live check could not start. Tap “Start conversation” to try again.',
     consentTitle: 'Live check',
     consentIntro: 'You are about to talk to our digital assistant. It helps you show the problem so the craftsman knows exactly what to do.',
     consentMic: 'The microphone is on for the conversation.',

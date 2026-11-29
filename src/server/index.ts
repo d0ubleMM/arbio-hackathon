@@ -370,7 +370,7 @@ function voiceMounts(runtime: Runtime): { path: string; app: HttpApp }[] {
 function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   const list: { path: string; app: HttpApp }[] = [{path:wifiReadingPath,app:runtime.wifi.app}]
   if (runtime.phone) list.push({path:'/api/phone',app:runtime.phone.app},{path:'/api/staff/cases/:id/phone',app:runtime.phone.app})
-  if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app})
+  if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app},{path:'/api/guest-video/whatsapp',app:runtime.whatsapp.app})
   if (runtime.simDeps !== undefined) list.push({ path: '/api/dev/sim', app: createSimRoutes(runtime.simDeps) })
   try {
     list.push(...voiceMounts(runtime))

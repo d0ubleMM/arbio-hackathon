@@ -14,6 +14,7 @@ import {
   isoTime,
   type CaseId,
   type HttpDeps,
+  type LiveInspectionService,
   type MessageId,
   type MockVerificationService,
   type VerificationPurpose,
@@ -56,6 +57,7 @@ async function service(
   realDispatch=false,
   transport:Parameters<typeof openWhatsApp>[3]={},
   fullDecision=false,
+  live?:LiveInspectionService,
 ) {
   const dir = existing ?? mkdtempSync(join(tmpdir(), 'arbio-whatsapp-'))
   if (!existing) cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -69,7 +71,7 @@ async function service(
     visibility: visibilityApi,
     ...(realDispatch ? {reconciler:reconcilerApi,knowledge:knowledgeApi} : {}),
   }
-  const { deps, clock } = testDeps({ core, store })
+  const { deps, clock } = testDeps({ core, store, live, liveFeature:!!live })
   deps.ids = ids
   const harness = createHarness({ demo: false, env: { DATA_DIR: dir, PUBLIC_BASE_URL: 'https://arbio.test' } })
   if(realDispatch) deps.channels.contractor=selectAdapters(harness.deps.config,{clock,logger:deps.logger},{ticketDesk:true}).contractor
@@ -116,6 +118,7 @@ async function service(
     guestWhatsApp: channel.guestWhatsApp,
     mount: [
       { path: '/webhooks/whatsapp', app: channel.app },
+      { path: '/api/guest-video/whatsapp', app: channel.app },
       { path: '/api/staff/whatsapp', app: channel.app },
     ],
   },{crewJobLink:channel.crewJobLink})
@@ -239,9 +242,10 @@ it('files WhatsApp directly into the desk, de-duplicates simultaneous deliveries
   await h.channel.flush()
   expect(h.sent.map((s) => s.text)).toContain('Unser Team bringt die Decke.')
   expect(h.sent.map((s) => s.text)).not.toContain('PRIVATE CALL UTTERANCE')
-  const video = h.sent.find((s) => s.text.includes('?live=1'))!
+  const video = h.sent.find((s) => s.text.includes('#invite='))!
   const url = new URL(video.text.slice(video.text.indexOf('https://')))
-  expect(url.pathname.endsWith('/case/' + cs!.id)).toBe(true)
+  expect(url.pathname).toBe('/live/')
+  expect(url.hash).toMatch(/^#invite=[A-Za-z0-9_-]{43}$/)
   const ack = h.sent[0]!
   await h.callback('status', {
     channel: 'whatsapp',
@@ -975,13 +979,13 @@ it.each([
   const [cs] = Object.values(h.engine.world().cases)
   expect(cs?.language).toBe(language)
   expect(Object.values(h.engine.world().tickets)[0]?.title).toBe(language === 'de' ? 'Live-Kamera angefragt' : 'Live camera requested')
-  const links = h.sent.filter(s => s.text.includes('?live=1'))
+  const links = h.sent.filter(s => s.text.includes('#invite='))
   expect(links).toHaveLength(1)
   const url = new URL(links[0]!.text.split(' ').at(-1)!)
   expect(url.origin).toBe('https://arbio.test')
-  const token = url.pathname.split('/')[2]!
-  expect(h.http.tokens.verifyGuestToken(token)?.reservationId).toBe(h.stay.id)
-  expect(url.pathname).toBe('/c/' + token + '/case/' + cs!.id)
+  expect(url.pathname).toBe('/live/')
+  expect(url.searchParams.get('lang')).toBe(language)
+  expect(url.hash).toMatch(/^#invite=[A-Za-z0-9_-]{43}$/)
   expect(h.engine.eventsOfCase(cs!.id).some(e => e.payload.type === 'live.session_started')).toBe(false)
   expect(h.phone).not.toHaveBeenCalled()
 })
@@ -995,7 +999,7 @@ it.each(['Das Display ist nicht lesbar.', 'Ich möchte einen Videochat.'])('deli
     payload: { type: 'live.session_offered', caseId: cs.id, reason: 'agent_suggested', openPoints: [] },
   }])
   await h.channel.flush()
-  const links = h.sent.filter(s => s.text.endsWith('/case/' + cs.id + '?live=1'))
+  const links = h.sent.filter(s => s.text.includes('#invite='))
   expect(links).toHaveLength(1)
   expect(links[0]!.phone).toBe(handset)
 })
@@ -1014,9 +1018,9 @@ it.each(['open', 'resolved', 'checkout'] as const)('rechecks a legacy outbound c
     const old = 'Live-Kamera öffnen: https://old.example/c/expired-link/case/' + cs.id + '?live=1'
     db.prepare('INSERT INTO outbound(ref,phone,stay,body,caseId,attempt) VALUES(?,?,?,?,?,1)').run('legacy-live-test', handset, h.stay.id, old, cs.id)
     await h.channel.flush()
-    const links = h.sent.filter(s => s.text.includes('?live=1'))
+    const links = h.sent.filter(s => s.text.includes('#invite='))
     expect(links).toHaveLength(status === 'open' ? 1 : 0)
-    if (status === 'open') expect(links[0]!.text).toMatch(/^Live-Kamera öffnen: https:\/\/arbio\.test\/c\//)
+    if (status === 'open') expect(links[0]!.text).toMatch(/^Live-Kamera öffnen: https:\/\/arbio\.test\/live\//)
     expect(db.prepare('SELECT state FROM outbound WHERE ref=?').get('legacy-live-test')?.state).toBe(status === 'open' ? 'submitted' : 'cancelled')
   } finally { db.close() }
 })

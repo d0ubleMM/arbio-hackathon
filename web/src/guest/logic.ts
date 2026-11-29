@@ -1,5 +1,4 @@
-import type { ApiResult } from '../api/client'
-import type { GuestAnswerRequest, GuestCaseView, GuestFinding, GuestLiveStartResponse, GuestMessage, GuestStep } from '@core/contracts'
+import type { GuestAnswerRequest, GuestCaseView, GuestFinding, GuestMessage, GuestStep, GuestVideoEntry } from '@core/contracts'
 import { formatWindow, type Lang } from '../app/format'
 import type { MsgKey } from '../app/strings'
 
@@ -58,38 +57,46 @@ export function withFindingAnswer(view: GuestCaseView, mediaId: string, index: n
   return { ...view, plan: { ...plan, findings: plan.findings.map((f) => (f.mediaId === mediaId && f.index === index ? { ...f, confirmed } : f)) } }
 }
 
-/** Where the live inspection page is served when the server does not say (same origin, proxied /live). */
-export const LIVE_PAGE = '/live/'
+export type LiveState = 'idle' | 'starting' | 'unavailable' | 'disabled' | 'demo' | 'pairing'
 
-/**
- * The live page to open after POST .../live: the server's pagePath when it is a path on this origin under /live/,
- * otherwise LIVE_PAGE. The session token never goes into the URL; the live page reads it from sessionStorage.
- */
-export function livePageHref(pagePath: string | undefined, lang: Lang): string {
-  const base = 'https://same-origin.invalid'
-  let path = LIVE_PAGE
-  if (typeof pagePath === 'string' && pagePath.startsWith('/') && !pagePath.startsWith('//')) {
-    try {
-      const url = new URL(pagePath, base)
-      if (url.origin === base && url.pathname.startsWith(LIVE_PAGE)) path = url.pathname
-    } catch {
-      // keep the default
-    }
+export function videoRequestCopy(state: LiveState): { label: MsgKey; hint: MsgKey } {
+  const label = state === 'demo' ? 'guest.livePractice' : state === 'starting' ? 'common.loading' : 'guest.liveCall'
+  const hints: Record<LiveState, MsgKey> = {
+    idle: 'guest.liveCallSub',
+    starting: 'guest.liveCallSub',
+    unavailable: 'guest.whatsAppUnavailable',
+    disabled: 'guest.liveUnavailable',
+    demo: 'guest.livePracticeSub',
+    pairing: 'guest.liveAfterPairing',
   }
-  return `${path}?lang=${lang}`
+  return { label, hint: hints[state] }
 }
 
-/** The answer of POST .../live: the session token to hand to the live page, or that live is not possible now. */
-export function liveStartOutcome(result: ApiResult<GuestLiveStartResponse>): { ok: true; sessionToken: string; pagePath?: string } | { ok: false } {
-  if (!result.ok || !result.data.ok || !result.data.sessionToken) return { ok: false }
-  return { ok: true, sessionToken: result.data.sessionToken, pagePath: result.data.pagePath }
+// Follow only a direct WhatsApp conversation link. A booking or camera token never belongs in this URL.
+export function whatsAppChatUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return
+  try {
+    const url = new URL(value)
+    if (url.origin === 'https://wa.me' && !url.username && !url.password && !url.hash &&
+        /^\/[1-9]\d{6,14}$/.test(url.pathname) && [...url.searchParams.keys()].every(key => key === 'text')) return url.href
+  } catch {
+    return
+  }
 }
 
-/**
- * Whether the case card and the media menu offer "Live zeigen (Videoanruf)": on every open case, so the guest can
- * always show the problem live; the server decides when it is called (feature off answers "not possible now").
- * Fixture mode always shows it, with a fake start.
- */
+export function videoChatEntry(value: GuestVideoEntry | undefined): GuestVideoEntry | undefined {
+  if (!value || (value.step !== 'request' && value.step !== 'pair')) return
+  const url = whatsAppChatUrl(value.url)
+  if (!url || !new URL(url).searchParams.get('text')?.trim()) return
+  if (value.sandboxJoinUrl === undefined) return { step: value.step, url }
+  const joinUrl = whatsAppChatUrl(value.sandboxJoinUrl)
+  if (value.step !== 'pair' || !joinUrl) return
+  const join = new URL(joinUrl)
+  if (join.pathname !== new URL(url).pathname || !join.searchParams.get('text')?.trim() || joinUrl === url) return
+  return { step: 'pair', url, sandboxJoinUrl: joinUrl }
+}
+
+/** Open cases show the camera action or explain how to continue if WhatsApp is unavailable. */
 export function liveEntryShown(view: Pick<GuestCaseView, 'resolved'>): boolean {
   return !view.resolved
 }
