@@ -34,12 +34,14 @@ function fixture(
     channel: 'whatsapp',
     status: 'open',
   }
+  let currentPhone = guest
   let time = Date.parse('2026-11-29T15:00:00Z')
   const reopen = () =>
     createWhatsAppIncoming({
       db,
       config,
-      resolveCase: (phone) => (phone === guest ? selected : undefined),
+      resolveCase: (phone) => (phone === currentPhone ? selected : undefined),
+      resolveSender: (caseId) => (caseId === selected?.id ? currentPhone : undefined),
       now: () => time,
     })
   const call = {
@@ -66,6 +68,9 @@ function fixture(
     select: (value: typeof selected) => {
       selected = value
     },
+    bind: (phone: string) => {
+      currentPhone = phone
+    },
     advance: (ms: number) => {
       time += ms
     },
@@ -84,6 +89,7 @@ describe('incoming WhatsApp Business Calling', () => {
       from: waba,
       endpoint: [endpoint],
       timeout: 45,
+      limit: 7200,
       eventMethod: 'POST',
       eventUrl: [origin + '/api/phone/whatsapp/' + h.call.uuid + '/connection'],
     })
@@ -195,6 +201,163 @@ describe('incoming WhatsApp Business Calling', () => {
     h.svc.event({ ...old, status: 'completed', timestamp: openedAt })
     expect(h.svc.status(newer)).toBeUndefined()
     expect(h.svc.answer(old).some((a) => a.action === 'connect')).toBe(false)
+  })
+
+  it('routes a distinct second call while a previous connection has no terminal event and preserves each leg’s outcome', () => {
+    const h = fixture()
+    h.svc.answer(h.call)
+    h.svc.event({ ...h.desk, status: 'answered' }, h.call.uuid)
+    const previous = h.svc.status(id)!
+    h.advance(2_000)
+    const retry = { ...h.call, uuid: randomUUID(), conversation_uuid: 'CON-' + randomUUID() }
+    expect(h.svc.answer(retry).some((a) => a.action === 'connect')).toBe(true)
+    expect(
+      h.db.prepare('SELECT finished FROM whatsapp_voice_incoming WHERE guest_leg=?').get(h.call.uuid)
+        ?.finished,
+    ).toBeNull()
+    expect(h.svc.status(id)).toMatchObject({ state: 'ringing', startedAt: h.stamp() })
+    h.svc.event({ ...h.call, status: 'completed' })
+    expect(h.svc.status(id)?.startedAt).not.toBe(previous.startedAt)
+    expect(h.svc.status(id)?.state).toBe('ringing')
+    expect(h.svc.missed()).toEqual([])
+    h.svc.event({ ...retry, status: 'completed' })
+    expect(h.svc.status(id)?.state).toBe('missed')
+    expect(h.svc.missed()).toEqual([{ caseId: id, guestLeg: retry.uuid }])
+  })
+  it('returns only the latest missed leg with current pairing and keeps staff review idempotent across restart', () => {
+    const h = fixture()
+    h.svc.answer(h.call)
+    h.svc.event({ ...h.call, status: 'completed' })
+    expect(h.svc.missed()).toEqual([{ caseId: id, guestLeg: h.call.uuid }])
+    expect(h.svc.isCurrentMiss(h.call.uuid, id, '+' + guest)).toBe(true)
+    h.bind('447700900088')
+    expect(h.svc.missed()).toEqual([])
+    expect(h.svc.isCurrentMiss(h.call.uuid, id, '447700900088')).toBe(false)
+    expect(h.svc.isCurrentMiss(h.call.uuid, id, guest)).toBe(false)
+    h.bind(guest)
+    expect(h.reopen().missed()).toEqual([])
+    expect(h.svc.isCurrentMiss(h.call.uuid, id, guest)).toBe(false)
+    const newer = { ...h.call, uuid: randomUUID(), conversation_uuid: 'CON-' + randomUUID() }
+    h.svc.answer(newer)
+    expect(h.svc.missed()).toEqual([])
+    expect(h.svc.isCurrentMiss(h.call.uuid, id, guest)).toBe(false)
+    h.svc.event(
+      { ...h.desk, uuid: randomUUID(), conversation_uuid: newer.conversation_uuid, status: 'answered' },
+      newer.uuid,
+    )
+    h.svc.event({ ...newer, status: 'completed' })
+    expect(h.svc.missed()).toEqual([])
+    const last = { ...h.call, uuid: randomUUID(), conversation_uuid: 'CON-' + randomUUID() }
+    h.svc.answer(last)
+    h.svc.event({ ...last, status: 'completed' })
+    h.svc.markReviewed(h.call.uuid)
+    expect(h.svc.missed()).toEqual([{ caseId: id, guestLeg: last.uuid }])
+    h.svc.markReviewed(last.uuid)
+    h.svc.markReviewed(last.uuid)
+    expect(h.reopen().missed()).toEqual([])
+  })
+  it('bounds each follow-up scan to 32 unreviewed calls and retires older misses permanently', () => {
+    const h = fixture()
+    for (let i = 0; i < 34; i++) {
+      const call = { ...h.call, uuid: randomUUID(), conversation_uuid: 'CON-' + randomUUID() }
+      h.svc.answer(call)
+      h.svc.event({ ...call, status: 'completed' })
+    }
+    expect(h.svc.missed()).toEqual([])
+    const remaining = () =>
+      h.db.prepare('SELECT COUNT(*) AS n FROM whatsapp_voice_incoming WHERE reviewed=0').get()?.n
+    expect(remaining()).toBe(2)
+    const latest = h.reopen().missed()
+    expect(latest).toHaveLength(1)
+    expect(remaining()).toBe(1)
+    h.svc.markReviewed(latest[0].guestLeg)
+    expect(h.svc.missed()).toEqual([])
+    expect(remaining()).toBe(0)
+  })
+  it('accepts nullable provider fields and an exact app user when to is absent', () => {
+    const h = fixture({ type: 'app', user: 'desk-team' })
+    expect(
+      h.svc.answer({ ...h.call, from: null }).map((a) => ({ text: a.text, language: a.language })),
+    ).toEqual([
+      { text: 'Schreib uns bitte in deinem WhatsApp-Chat.', language: 'de-DE' },
+      { text: 'Please continue in your WhatsApp chat.', language: 'en-US' },
+    ])
+    h.svc.answer({ ...h.call, direction: null, to_user: null })
+    const desk = {
+      ...h.desk,
+      to: null,
+      to_user: 'desk-team',
+      from: null,
+      direction: null,
+      endpoint_type: null,
+      timestamp: null,
+      status: 'answered',
+    }
+    expect(h.svc.event({ ...desk, to_user: null }, h.call.uuid)).toBe(false)
+    expect(h.svc.event({ ...desk, to_user: 'another' }, h.call.uuid)).toBe(false)
+    expect(h.svc.event(desk, h.call.uuid)).toBe(true)
+    expect(h.svc.status(id)?.state).toBe('connected')
+    expect(
+      h.svc.event({
+        ...h.call,
+        from: null,
+        to: null,
+        direction: null,
+        endpoint_type: null,
+        timestamp: null,
+        status: 'completed',
+      }),
+    ).toBe(true)
+    expect(h.svc.status(id)?.state).toBe('ended')
+  })
+  it('accepts only equivalent SIP addresses, including configured transport parameters and the correct default port', () => {
+    const h = fixture({ type: 'sip', uri: 'sip:Desk@Voice.Example;transport=tls;media=srtp' })
+    h.svc.answer(h.call)
+    const event = (to: string) => h.svc.event({ ...h.desk, to, status: 'ringing' }, h.call.uuid)
+    for (const to of [
+      'sip:desk@voice.example',
+      'sip:Desk@elsewhere.example',
+      'sip:Desk@voice.example:5060',
+      'sip:Desk@voice.example;transport=udp',
+      'sip:Desk@voice.example;transport=tls;transport=tls',
+      'sip:Desk@voice.example?header=A',
+    ])
+      expect(event(to), to).toBe(false)
+    expect(event('SIP:Desk@VOICE.example:5061;media=SRTP;transport=TLS')).toBe(true)
+    expect(event('Desk@voice.example:5061')).toBe(true)
+    const onPort = fixture({ type: 'sip', uri: 'sip:Desk@voice.example:5070' })
+    onPort.svc.answer(onPort.call)
+    expect(
+      onPort.svc.event({ ...onPort.desk, to: 'Desk@voice.example', status: 'ringing' }, onPort.call.uuid),
+    ).toBe(false)
+    expect(
+      onPort.svc.event(
+        { ...onPort.desk, to: 'Desk@voice.example:5070', status: 'ringing' },
+        onPort.call.uuid,
+      ),
+    ).toBe(true)
+  })
+  it('drops unpaired fingerprints after the retry window while keeping the attributed missed call for thirty days', () => {
+    const h = fixture()
+    h.svc.answer(h.call)
+    h.svc.event({ ...h.call, status: 'completed' })
+    const unknown = {
+      ...h.call,
+      from: '447700900022',
+      uuid: randomUUID(),
+      conversation_uuid: 'CON-' + randomUUID(),
+    }
+    expect(h.svc.answer(unknown).some((a) => a.action === 'connect')).toBe(false)
+    h.advance(5 * 60_000)
+    h.svc.maintenance()
+    expect(h.svc.legKnown(unknown.uuid)).toBe(true)
+    h.advance(11 * 60_000)
+    h.svc.maintenance()
+    expect(h.svc.legKnown(unknown.uuid)).toBe(false)
+    h.advance(29 * 86400_000)
+    expect(h.svc.status(id)?.state).toBe('missed')
+    h.advance(86400_000)
+    expect(h.svc.status(id)).toBeUndefined()
   })
 
   it('expires a lost ringing or connected leg and removes obsolete records after retention', () => {

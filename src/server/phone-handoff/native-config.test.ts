@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { FIXED_NOW, TEST_SIGNATURE_SECRET, utf8, webhookToken } from '@adapters/vonage/testing'
-import { whatsappConfig } from '../whatsapp/provider'
+import { FIXED_NOW, TEST_SIGNATURE_SECRET, recordingLogger, utf8, webhookToken } from '@adapters/vonage/testing'
+import { deskWhatsAppConfig, whatsappConfig } from '../whatsapp/provider'
 import { nativeWhatsAppCallingConfig, phoneConfigFromEnv, validWebhook } from './provider'
 
 const env = {
@@ -17,6 +17,24 @@ const env = {
 }
 
 describe('native WhatsApp calling configuration', () => {
+  it.each([
+    { overrides: { VONAGE_WHATSAPP_SANDBOX: '1' }, reason: 'sandbox' },
+    { overrides: { ARBIO_WHATSAPP_CALLING_SIP_URI: '' }, reason: 'not_configured' },
+  ])('reports a disabled calling opt-in once on startup ($reason)', ({ overrides, reason }) => {
+    const log = recordingLogger()
+    const cfg = deskWhatsAppConfig({ ...env, ...overrides }, log)
+    expect(cfg?.whatsappNumber).toBe('447700900042')
+    expect(cfg?.nativeCalling).toBeUndefined()
+    expect(log.entries).toEqual([{ level: 'warn', message: 'start.whatsapp_calling_disabled', fields: { reason } }])
+  })
+
+  it('only warns when an explicit native calling opt-in cannot be honored', () => {
+    const log = recordingLogger()
+    deskWhatsAppConfig({ ...env, ARBIO_WHATSAPP_CALLING: '0' }, log)
+    deskWhatsAppConfig(env, log)
+    expect(log.entries).toEqual([])
+  })
+
   it('uses the enabled business sender and operator-provisioned internal SIP desk', () => {
     expect(whatsappConfig(env)?.nativeCalling).toEqual({
       number: '447700900042',

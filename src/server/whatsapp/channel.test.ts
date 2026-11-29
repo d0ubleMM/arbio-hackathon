@@ -1253,6 +1253,15 @@ it('takes a native WhatsApp call on the paired guest case while the web team and
   })
   expect(await status()).toBe('ended')
 
+  const missed = newCall()
+  await post(answerPath, missed)
+  await post('/api/phone/events', { ...missed, status: 'completed' })
+  await phone.sync()
+  await phone.sync()
+  const followUp = Object.values(h.engine.world().questions).filter(q => String(q.id).startsWith('wa-missed-'))
+  expect(followUp).toHaveLength(1)
+  expect(followUp[0]).toMatchObject({ status: 'open', team: 'guest_comms', caseIds: [cs.id], ticketId: cs.ticketIds[0] })
+
   const actor = { kind: 'system', component: 'fixture' } as const
   await h.engine.submit([{ actor, payload: { type: 'case.resolved', caseId: cs.id, confirmedBy: 'staff' } }])
   await h.callback('inbound', h.incoming('Die Spülmaschine verliert Wasser.'))

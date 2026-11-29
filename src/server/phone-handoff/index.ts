@@ -12,6 +12,7 @@ import { staffGrant, own } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { createBrowserCalls } from './browser'
 import { createWhatsAppIncoming } from './whatsapp-incoming'
+import { fileMissedWhatsAppCall } from './whatsapp-follow-up'
 import { filePhoneAgreements } from './filing'
 import {
   CallbackRejected,
@@ -161,7 +162,7 @@ export function createCasePhoneHandoff({
   const transport = provider ?? (config && phoneProvider(config, deps))
   const now = () => deps.clock.now().valueOf()
   const incoming = nativeCalling && resolveWhatsAppCase && createWhatsAppIncoming({
-    db, config: nativeCalling, resolveCase: resolveWhatsAppCase, now,
+    db, config: nativeCalling, resolveCase: resolveWhatsAppCase, resolveSender, now,
   })
   const row = (id: string) => cast(db?.prepare('SELECT * FROM phone_calls WHERE id=?').get(id))
   const latest = (caseId: string) =>
@@ -436,6 +437,16 @@ export function createCasePhoneHandoff({
     const database = db
     processing = (async () => {
       incoming?.maintenance()
+      if (incoming) {
+        for (const miss of incoming.missed()) {
+          const stillCurrent = () => incoming.isCurrentMiss(miss.guestLeg, miss.caseId, resolveSender?.(miss.caseId))
+          const result = await fileMissedWhatsAppCall(deps, miss, stillCurrent).catch(() => {
+            deps.logger.warn('whatsapp.call_follow_up_deferred')
+            return 'retry' as const
+          })
+          if (result !== 'retry') incoming.markReviewed(miss.guestLeg)
+        }
+      }
       for (const call of database
         .prepare(
           "SELECT * FROM phone_calls WHERE state='processing' AND file IS NOT NULL ORDER BY retry,started LIMIT 8",
@@ -656,17 +667,30 @@ export function createCasePhoneHandoff({
     if (!nativeEndpoint && !incoming) return next()
     if (!incoming || !nativeCalling) return c.body(null, 404)
     const signed = validWebhook(c.req.header('authorization'), bytes, nativeCalling, now())
-    if (!nativeEndpoint && (!signed || !incoming.legKnown(data.uuid))) return next()
+    if (!nativeEndpoint && config && (!signed || !incoming.legKnown(data.uuid))) return next()
     if (!signed) return c.body(null, 401)
-    if (answer) return c.json(incoming.answer(data))
-    incoming.event(data)
+    if (answer) {
+      try {
+        return c.json(incoming.answer(data))
+      } catch {
+        deps.logger.error('whatsapp.call_answer_unavailable')
+        return c.json([
+          talk('Bitte schreib uns im WhatsApp-Chat weiter.', true),
+          talk('Please continue in your WhatsApp chat.'),
+        ])
+      }
+    }
+    const handled = incoming.event(data)
+    if (!handled && (incoming.legKnown(data.uuid) || (nativeEndpoint && data.status === 'completed')))
+      deps.logger.warn('whatsapp.call_event_unmatched', { route: 'application' })
     return c.body(null, 204)
   })
   app.post(providerBase + '/whatsapp/:guestLeg/connection', async (c) => {
     if (!incoming || !nativeCalling) return c.body(null, 404)
     const bytes = Buffer.from(await c.req.arrayBuffer())
     if (!validWebhook(c.req.header('authorization'), bytes, nativeCalling, now())) return c.body(null, 401)
-    incoming.event(await read(c), c.req.param('guestLeg'))
+    if (!incoming.event(await read(c), c.req.param('guestLeg')))
+      deps.logger.warn('whatsapp.call_event_unmatched', { route: 'connection' })
     return c.body(null, 204)
   })
   app.use(providerBase + '/*', async (c, next) => {

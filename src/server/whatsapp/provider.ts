@@ -53,13 +53,16 @@ export function whatsappConfig(env: NodeJS.ProcessEnv): WhatsAppConfig | undefin
 }
 /** Optional transport: a configuration error disables its receiver and sender together. */
 export function deskWhatsAppConfig(env: NodeJS.ProcessEnv, logger: Pick<Logger, 'warn'>): WhatsAppConfig | undefined {
+  let config: WhatsAppConfig | undefined
   try {
-    return whatsappConfig(env)
+    config = whatsappConfig(env)
   } catch {
     const reason = env.VONAGE_SIGNATURE_SECRET?.trim() ? 'invalid_configuration' : 'missing_signature_secret'
     logger.warn('start.whatsapp_disabled', { reason })
-    return undefined
   }
+  if (env.ARBIO_WHATSAPP_CALLING === '1' && !config?.nativeCalling)
+    logger.warn('start.whatsapp_calling_disabled', { reason: env.VONAGE_WHATSAPP_SANDBOX === '1' ? 'sandbox' : 'not_configured' })
+  return config
 }
 
 export class SendError extends Error {
