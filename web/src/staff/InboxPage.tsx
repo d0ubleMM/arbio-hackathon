@@ -6,6 +6,7 @@ import { NowProvider, useDemoName, useNow } from '../app/context'
 import { formatTime } from '../app/format'
 import { IconArrowLeft, IconChevron, IconSpark } from '../app/icons'
 import { errorText, useI18n } from '../app/i18n'
+import { CallStrip } from './CallsPage'
 import { QuestionDetail } from './components/QuestionDetail'
 import { QuestionQueue } from './components/QuestionQueue'
 import { RunningPanel } from './components/Running'
@@ -66,7 +67,8 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     const awaitingUpdate = view.questions.length - sorted.length
     return awaitingUpdate ? { ...view.counts, questionsOpen: Math.max(0, view.counts.questionsOpen - awaitingUpdate) } : view.counts
   }, [view, sorted])
-  usePublishCounts(counts)
+  const calls = useMemo(() => view ? view.calls ?? [] : undefined, [view])
+  usePublishCounts(counts, calls)
   const visible = useMemo(() => filterQuestions(sorted, team), [sorted, team])
   const teamCounts = useMemo(() => Object.fromEntries(QUEUE_TEAMS.map((value) => [value, sorted.filter((q) => q.team === value).length])) as Partial<Record<Team, number>>, [sorted])
   // A stream can remove the submitted card before its HTTP acknowledgement arrives.
@@ -197,6 +199,7 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
 
   return (
     <main className="inbox-workspace">
+      <CallStrip calls={view.calls} demo={inbox.demo} />
       <header className="workspace-heading">
         <h1>{lang === 'de' ? 'Posteingang' : 'Inbox'}</h1>
         <time dateTime={view.updatedAt}>{lang === 'de' ? 'Aktualisiert' : 'Updated'} {formatTime(view.updatedAt, lang)}</time>

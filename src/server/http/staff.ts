@@ -13,8 +13,11 @@ import type {
   KnowledgeScope,
   MessageId,
   OkResponse,
+  StaffCallRow,
+  StaffCallSignal,
   StaffCaseView,
   StaffId,
+  StaffInboxView,
   StaffMeResponse,
   TimeWindow,
   WorldState,
@@ -30,6 +33,7 @@ import * as schema from './schemas'
 import { createStreamSlots, viewStream } from './sse'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { latestReview } from '../voice-handover/proposal'
+import { buildingNameOf, unitLabelOf } from '@core/visibility/shared'
 
 /** A dictated answer is a few seconds of speech. */
 const MAX_DICTATION_BYTES = 8 * 1024 * 1024
@@ -79,6 +83,46 @@ function sameScope(a: KnowledgeScope, b: KnowledgeScope): boolean {
 /** The live entry this one replaces: same key, same scope, not retired. */
 function superseded(world: WorldState, key: string, scope: KnowledgeScope): KnowledgeId | undefined {
   return Object.values(world.knowledge).find((entry) => !entry.retired && entry.key === key && sameScope(entry.scope, scope))?.id
+}
+
+/** The calls page path for one call: the WhatsApp AI desk has its own page, every other call joins on the case. */
+export function callJoinPath(caseId: CaseId, kind: StaffCallRow['kind']): string {
+  const base = '/staff/case/' + encodeURIComponent(caseId)
+  return kind === 'whatsapp_ai' ? base + '/whatsapp-call' : base + '#call'
+}
+
+/** Adds the calls of open cases to the inbox view. Reading them changes no call. */
+function withCalls(deps: HttpDeps, world: WorldState, view: StaffInboxView): StaffInboxView {
+  if (!deps.phoneCallsWaiting) return view
+  let signals: StaffCallSignal[]
+  try {
+    signals = deps.phoneCallsWaiting()
+  } catch {
+    deps.logger.warn('http.staff_calls_unavailable')
+    return view
+  }
+  const calls: StaffCallRow[] = []
+  const seen = new Set<CaseId>()
+  for (const signal of signals) {
+    const item = own(world.cases, signal.caseId)
+    if (!item || item.status === 'resolved' || seen.has(item.id)) continue
+    seen.add(item.id)
+    const reservation = deps.directory.getReservation(item.reservationId)
+    const guestName = reservation === undefined ? undefined : deps.directory.getGuest(reservation.guestId)?.displayName
+    calls.push({
+      caseId: item.id,
+      unitLabel: unitLabelOf(deps.directory, item.unitId),
+      buildingName: buildingNameOf(deps.directory, item.buildingId),
+      ...(guestName ? { guestName } : {}),
+      kind: signal.kind,
+      state: signal.state,
+      since: signal.since,
+      joinPath: callJoinPath(item.id, signal.kind),
+    })
+  }
+  // Waiting calls first, the newest wait on top.
+  calls.sort((a, b) => Number(a.state !== 'waiting') - Number(b.state !== 'waiting') || b.since.localeCompare(a.since))
+  return { ...view, calls }
 }
 
 function registerSession(app: Hono<AppEnv>, ctx: RouteContext): void {
@@ -136,7 +180,10 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
   const { deps } = ctx
   const streams = createStreamSlots(MAX_STREAMS_PER_SESSION)
 
-  on(app, 'staffInbox', staffOnly(deps, (c, _staffId, owner) => c.json(deps.core.visibility.staffInbox(deps.engine.world(), viewDeps(deps, owner)))))
+  on(app, 'staffInbox', staffOnly(deps, (c, _staffId, owner) => {
+    const world = deps.engine.world()
+    return c.json(withCalls(deps, world, deps.core.visibility.staffInbox(world, viewDeps(deps, owner))))
+  }))
 
   on(app, 'staffInboxStream', staffOnly(deps, (c, _staffId, owner) => {
     // The session this stream was opened with: a logout in another tab or the session's expiry ends the stream
@@ -147,7 +194,7 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
       logger: deps.logger,
       event: 'inbox',
       pingMs: ctx.options.pingMs,
-      render: (world) => deps.core.visibility.staffInbox(world, viewDeps(deps, owner)),
+      render: (world) => withCalls(deps, world, deps.core.visibility.staffInbox(world, viewDeps(deps, owner))),
       touches: () => true,
       stillAllowed: () => deps.tokens.verifyStaffSession(sessionId) !== undefined,
       slot: { slots: streams, key: sessionId },
