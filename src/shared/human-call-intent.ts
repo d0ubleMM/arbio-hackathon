@@ -47,8 +47,19 @@ const refusesContact = [
 const postponeContact = /^(?:(?:actually|aber|doch) )?(?:not now|not yet|nicht jetzt|jetzt nicht|nicht sofort)(?: please| bitte)?$/
 const withdrawsContact = /\b(?:never mind|cancel that|forget it|doch nicht|vergiss (?:das|es)|hat sich erledigt)\b/
 
+/** Bare negation after a conjunction can still belong to the preceding subject. */
+export function hasIndependentContactWording(clause: string, previous: string): boolean {
+  const words = clause.trim()
+  if (!/^(?:do not|don't|never)\b/i.test(words) || /\bplease\b/i.test(words)) return true
+  // A temporal qualifier alone can still describe what the second-person subject did.
+  return !/^you\b/i.test(previous.trim()) && /\b(?:again|anymore)\b/i.test(words)
+}
+
 function clausesOf(input: string): string[] {
-  return input.split(/[.!?;,]+|\b(?:aber|but)\b|\band (?=i\b)|\bund (?=ich\b)/).map(s => s.trim()).filter(Boolean)
+  return input.split(/[.!?;,]+/).flatMap(sentence =>
+    sentence.split(/\b(?:aber|but)\b|\band (?=i\b)|\bund (?=ich\b)/)
+      .filter((clause, index, parts) => index === 0 || hasIndependentContactWording(clause, parts[0])),
+  ).map(s => s.trim()).filter(Boolean)
 }
 
 function notAnImmediateRequest(clause: string): boolean {
@@ -65,7 +76,10 @@ function explicitlySchedulesContact(clause: string): boolean {
 const requestsInClause = (clause: string) => directRequest.some(pattern => pattern.test(clause))
 const refusesInClause = (clause: string) => refusesContact.some(pattern => {
   const match = pattern.exec(clause)
-  return match !== null && (match.index === 0 || /\b(?:and|und|so|also) $/.test(clause.slice(0, match.index)))
+  if (!match) return false
+  if (match.index === 0) return true
+  const prefix = clause.slice(0, match.index)
+  return /\b(?:and|und|so|also) $/.test(prefix) && hasIndependentContactWording(clause.slice(match.index), prefix)
 })
 
 export function explicitlyRefusesContact(text: string): boolean {

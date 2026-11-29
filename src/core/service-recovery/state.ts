@@ -2,7 +2,7 @@ import { hasNegativeVoiceEmotion } from '../contracts/voice-emotion'
 import type { CaseState, FollowUpReply, GuestMessageReceived, IsoTime, Reservation, ServiceFollowUp, ServiceReplyContext, WorldState } from '../contracts'
 import { guestOwnsCase } from '../guest-access'
 import { workCheckReference } from '../guest-turns'
-import { explicitlyRefusesContact, onlyNonImmediateContact } from '../../shared/human-call-intent'
+import { explicitlyRefusesContact, hasIndependentContactWording, onlyNonImmediateContact } from '../../shared/human-call-intent'
 
 export function serviceBookingAllows(c: CaseState | undefined, stay: Reservation | undefined): boolean {
   return !!c && !!stay && guestOwnsCase(c, stay) && c.unitId === stay.unitId &&
@@ -50,7 +50,9 @@ export function scheduleAfterResolution(c: CaseState, by: 'guest' | 'staff' | 't
 }
 
 const contactClauses = (text: string): string[] => text.normalize('NFKC').replace(/[’‘]/g, "'")
-  .split(/[.!?;]+|,(?!\s*(?:please|bitte)\b)|\b(?:but|aber|and|und)\b/iu)
+  .split(/[.!?;]+|,(?!\s*(?:please|bitte)\b)/iu)
+  .flatMap(sentence => sentence.split(/\b(?:but|aber|and|und)\b/iu)
+    .filter((clause, index, parts) => index === 0 || hasIndependentContactWording(clause, parts[0])))
   .map(clause => clause.trim().replace(/,\s*(?=(?:please|bitte)\b)/iu, ' ')).filter(Boolean)
 
 const serviceOptOut = [
@@ -58,7 +60,7 @@ const serviceOptOut = [
   /^(?:please )?(?:do not|don't|never) (?:contact|message|text) (?:me|us)(?: again| anymore)?$/iu,
   /^(?:please )?no (?:more|further) (?:messages|texts|follow[- ]ups)(?: please)?$/iu,
   /^(?:bitte )?(?:abbestellen|stopp?|keine (?:weiteren |neuen )?(?:nachrichten|nachbetreuung))$/iu,
-  /^(?:bitte )?(?:kontaktier(?:en|t|e)?|schreib(?:en|t|e)?) (?:sie )?(?:mich|mir|uns) (?:bitte )?nicht (?:mehr|erneut)$/iu,
+  /^(?:bitte )?(?:(?:kontaktieren|schreiben) sie|kontaktier(?:t|e)?|schreib(?:t|e)?) (?:mich|mir|uns) (?:bitte )?nicht (?:mehr|erneut)$/iu,
   /^(?:bitte )?nicht (?:mehr|erneut) kontaktieren$/iu,
 ]
 const decline = /^(?:no thanks|no thank you|no callback|cancel (?:the |my )?callback|nein danke|kein(?:en)? rückruf|bitte nicht anrufen)$/iu
