@@ -134,9 +134,15 @@ async function fixture(confirmHangup?: () => Promise<boolean>) {
     })
   }
   async function join() {
-    expect((await staffCommand('/consent', { transcription: true })).ok).toBe(true)
-    expect((await staffCommand('/call/join', { callId: callId() })).ok).toBe(true)
-    await connectAudio()
+    // A connected carrier keeps delivering silence while the browser claims its staff seat.
+    const silence = setInterval(() => waveform(0), 20)
+    try {
+      expect((await staffCommand('/consent', { transcription: true })).ok).toBe(true)
+      expect((await staffCommand('/call/join', { callId: callId() })).ok).toBe(true)
+      await connectAudio()
+    } finally {
+      clearInterval(silence)
+    }
   }
   async function connectAudio() {
     timer = setInterval(() => {
@@ -151,8 +157,9 @@ async function fixture(confirmHangup?: () => Promise<boolean>) {
     onAudio?.(frame)
   }
   async function talk(frames: number, value: number) {
+    const start = performance.now()
     for (let i = 0; i < frames; i++) {
-      await sleep(20)
+      await sleep(Math.max(0, start + (i + 1) * 20 - performance.now()))
       waveform(value)
     }
   }
@@ -235,12 +242,12 @@ it('relays both voices through the real desk using its claimed staff seat and it
 it('files an explicitly agreed staff action only from consented speech after join, including a real staff-initiated finish', async () => {
   const f = await fixture()
   try {
-    f.notes(true)
     await f.start()
     await f.talk(6, 2000)
-    const joining = f.join()
-    await f.talk(18, 0)
-    await joining
+    await f.join()
+    // Missed, unconsented audio before opt-in cannot invalidate the later confirmed work.
+    await sleep(300)
+    f.notes(true)
     const offer = await f.staffCommand('/call/turn', {
       key: randomUUID(),
       callId: f.callId(),
@@ -626,9 +633,9 @@ it('plays a quiet ring only to the waiting handset and clears it as the authenti
 it('carries the oldest gateway packet across partial 20ms frames and closes a final word at the last PCM receipt', async () => {
   const f = await fixture()
   try {
-    f.notes(true)
     await f.start()
     await f.join()
+    f.notes(true)
     const samples = [80, 160, 80, 480, 320, 160, 80, 560, 320, 320, 128]
     let first = 0,
       last = 0
@@ -647,6 +654,72 @@ it('carries the oldest gateway packet across partial 20ms frames and closes a fi
     expect(Number(until)).toBeGreaterThanOrEqual(last)
     expect(Number(until)).toBeLessThanOrEqual(last + 4)
     expect(sentAt - Number(until)).toBeGreaterThanOrEqual(70)
+  } finally {
+    await f.close()
+  }
+})
+
+it('holds the case for review when multiple individually small gaps add up inside the consented guest stream', async () => {
+  const f = await fixture()
+  try {
+    await f.start()
+    await f.join()
+    f.notes(true)
+    await f.staffCommand('/call/turn', {
+      key: randomUUID(),
+      callId: f.callId(),
+      text: 'I will send the cleaning team.',
+    })
+    await f.talk(16, 0)
+    for (let packet = 0; packet < 9; packet++) {
+      await sleep(55) // Only 20ms of audio delivered every 55ms, never a single 160ms outage.
+      f.waveform(1800)
+    }
+    await f.talk(34, 0)
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1))
+    expect(f.requests[0]).toMatchObject({ from: null, until: null })
+    expect((await f.staffEnd()).ok).toBe(true)
+    expect(await f.status()).toBe('review')
+    expect(f.events().filter((e) => e.type === 'ticket.created')).toHaveLength(0)
+  } finally {
+    await f.close()
+  }
+})
+
+it('watches for an entirely missing consented stream but ignores missing media before consent', async () => {
+  const f = await fixture()
+  const incomplete = vi.spyOn(f.browser, 'markBridgeIncomplete')
+  try {
+    await f.start()
+    await f.join()
+    for (let packet = 0; packet < 20; packet++) f.waveform(1000)
+    await sleep(300)
+    expect(incomplete).not.toHaveBeenCalled()
+    f.notes(true)
+    // Reception has an authenticated peer and a valid notes revision, but no more PCM arrives.
+    await vi.waitFor(() => expect(incomplete).toHaveBeenCalledWith(f.ref), { timeout: 800 })
+    expect(f.transcribe).not.toHaveBeenCalled()
+    await f.finish()
+    expect(await f.status()).toBe('review')
+  } finally {
+    await f.close()
+  }
+})
+
+it('widens the beginning of a word to cover all observed burst audio, including its interior frames', async () => {
+  const f = await fixture()
+  try {
+    await f.start()
+    await f.join()
+    f.notes(true)
+    const started = Date.now()
+    // Six 20ms packets arrive in one event-loop turn, within the 160ms jitter allowance.
+    for (let packet = 0; packet < 6; packet++) f.waveform(1800)
+    await f.finish()
+    expect(f.requests).toHaveLength(1)
+    expect(Number(f.requests[0]!.from)).toBeGreaterThan(started - 155)
+    expect(Number(f.requests[0]!.from)).toBeLessThanOrEqual(started - 105)
+    expect(Number(f.requests[0]!.until)).toBeGreaterThanOrEqual(started)
   } finally {
     await f.close()
   }

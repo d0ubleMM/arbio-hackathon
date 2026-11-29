@@ -37,7 +37,7 @@ type Session = {
   cleanup?: Cleanup
   closing?: Promise<void>
   afterAgent?: Promise<Actions | undefined>
-  choices: Map<string, { digit: string; actions: Actions }>
+  choices: Map<string, { digit: string; stage: Session['stage']; actions: Actions }>
 }
 interface Options {
   origin: string
@@ -250,8 +250,8 @@ export function createNativeReception(options: Options) {
     return [
       talk(
         s,
-        'Ich verbinde dich mit der Rezeption. Für eine freiwillige Mitschrift drücke im Gespräch die Eins, zum Stoppen die Raute.',
-        'Connecting you to reception now. During the call, press one to allow notes or hash to stop them.',
+        'Ich verbinde dich mit der Rezeption. Wenn beide zustimmen, können wir vereinbarte Aufträge mitschreiben. Eins im Gespräch erlaubt das, Raute stoppt es.',
+        'Connecting you to reception now. If you both agree, we can note the work you agree on. During the call, press one to allow notes or hash to stop them.',
       ),
       ...connect(s, 'staff'),
     ]
@@ -287,7 +287,10 @@ export function createNativeReception(options: Options) {
         await end(s)
         return closing
       }
-      if (s.afterAgent) return s.afterAgent
+      if (s.afterAgent) {
+        if (s.stage === 'notes' || (s.stage === 'staff' && urgent(s) && s.grant)) return s.afterAgent
+        return
+      }
       if (s.stage !== 'agent') return
       s.afterAgent = afterAgent(s)
       return s.afterAgent
@@ -305,7 +308,10 @@ export function createNativeReception(options: Options) {
     const silentTimeout = !digit && p.data.dtmf.timed_out === true
     if (p.data.uuid !== leg && !(p.data.uuid === undefined && silentTimeout)) return
     const prior = s.choices.get(action)
-    if (prior) return digit === prior.digit ? prior.actions : undefined
+    if (prior) {
+      const stillPending = s.stage === prior.stage && (s.stage === 'notes' || !!s.grant)
+      return stillPending && digit === prior.digit ? prior.actions : undefined
+    }
     let actions: Actions
     if (action === 'choice' && s.stage === 'choice') {
       if (digit === '1') actions = connect(s, 'agent')
@@ -325,7 +331,7 @@ export function createNativeReception(options: Options) {
       s.notes = digit === '1'
       actions = connect(s, 'staff')
     } else return
-    s.choices.set(action, { digit, actions })
+    s.choices.set(action, { digit, stage: s.stage, actions })
     return actions
   }
   function authorize(bearer: string) {
@@ -344,8 +350,8 @@ export function createNativeReception(options: Options) {
       const active = () => live(s) && s.stage === mode && s.media === media
       const handoff = (reason: HandoverReason) => {
         if (active()) {
-          s.handoverReason = reason
-          if (urgent(s)) void options.alert(s.bound, reason).catch(() => {})
+          if (s.handoverReason !== 'safety') s.handoverReason = reason
+          if (urgent(s)) void options.alert(s.bound, s.handoverReason)
           media.clear()
           media.close()
         }

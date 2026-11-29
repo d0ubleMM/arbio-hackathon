@@ -58,30 +58,42 @@ for (let i = 0; i < ringback.length / 2; i++) {
 type CaptureWindow = { from: number; until: number }
 
 /** These are local gateway-observation bounds, never handset capture times. A complete
- * decoded WebSocket packet arrives together; include its full sample duration on the lower edge. */
+ * decoded packet arrives together; the lower edge includes its duration and any observed burst. */
 function captureClock() {
   const wallStart = Date.now(),
     monoStart = performance.now()
-  let previousWall: number | undefined,
-    previousMono: number | undefined,
-    burstMs = 0
+  let previousWall = wallStart,
+    previousMono = monoStart,
+    received = false,
+    burstMs = 0,
+    missingMs = 0
   return {
-    stalled: () => previousMono !== undefined && performance.now() - previousMono > packetJitterMs,
+    stalled: () => missingMs + performance.now() - previousMono > packetJitterMs,
     accept(bytes: number): CaptureWindow | undefined {
       const until = Date.now(),
         now = performance.now(),
         packetMs = bytes / 32 // mono 16-bit PCM at 16 kHz
-      const elapsed = previousMono === undefined ? packetMs : now - previousMono
-      const clockJump =
-        (previousWall !== undefined && until < previousWall) ||
-        Math.abs(until - wallStart - (now - monoStart)) > frameMs
+      const elapsed = now - previousMono
+      const clockJump = until < previousWall || Math.abs(until - wallStart - (now - monoStart)) > frameMs
       previousWall = until
       previousMono = now
-      burstMs = Math.max(0, burstMs + packetMs - elapsed)
-      if (clockJump || elapsed > packetMs + packetJitterMs || burstMs > packetJitterMs) return
-      return { from: Math.floor(until - packetMs), until }
+      burstMs = received ? Math.max(0, burstMs + packetMs - elapsed) : 0
+      received = true
+      // Catch-up audio can repay a gap. Repeated short deliveries instead accumulate a deficit.
+      missingMs = Math.max(0, missingMs + elapsed - packetMs)
+      if (clockJump || missingMs > packetJitterMs || burstMs > packetJitterMs) return
+      return { from: Math.floor(until - packetMs - burstMs), until }
     },
   }
+}
+
+function combineCaptureWindows(
+  a: CaptureWindow | undefined | null,
+  b: CaptureWindow | undefined,
+): CaptureWindow | undefined {
+  if (a === null) return b
+  if (!a || !b) return
+  return { from: Math.min(a.from, b.from), until: Math.max(a.until, b.until) }
 }
 
 /** Include prior receipts that may still contribute a partial frame or interpolation sample. */
@@ -90,19 +102,11 @@ function timedFramer() {
   // null means no input yet; undefined means an input's timing could not be established.
   let carry: CaptureWindow | undefined | null = null,
     prior: CaptureWindow | undefined | null = null
-  function combined(
-    a: CaptureWindow | undefined | null,
-    b: CaptureWindow | undefined,
-  ): CaptureWindow | undefined {
-    if (a === null) return b
-    if (!a || !b) return
-    return { from: Math.min(a.from, b.from), until: Math.max(a.until, b.until) }
-  }
   return {
     push(chunk: Uint8Array, observed?: CaptureWindow) {
-      const window = combined(carry, observed),
+      const window = combineCaptureWindows(carry, observed),
         frames = audio.push(chunk)
-      carry = frames.length ? combined(prior, observed) : window
+      carry = frames.length ? combineCaptureWindows(prior, observed) : window
       prior = observed
       return { frames, window }
     },
@@ -126,13 +130,12 @@ function guestSpeech(emit: (wav: Uint8Array, window?: CaptureWindow) => void) {
   }
   function flush() {
     if (speaking) {
-      const from = frames[0]?.window?.from,
-        until = frames.at(-1)?.window?.until
-      const window =
-        from !== undefined && until !== undefined && frames.every((frame) => frame.window)
-          ? { from, until }
-          : undefined
-      emit(encodeWav(Buffer.concat(frames.map((frame) => frame.pcm)), sampleRate), window)
+      // A late-arriving burst can widen an interior frame earlier than the first frame.
+      const window = frames.reduce<CaptureWindow | undefined | null>(
+        (all, frame) => combineCaptureWindows(all, frame.window),
+        null,
+      )
+      emit(encodeWav(Buffer.concat(frames.map((frame) => frame.pcm)), sampleRate), window ?? undefined)
     }
     discard()
   }
@@ -194,8 +197,7 @@ export async function startNativeHuman({
   let removeAudio: void | (() => void), removeClose: void | (() => void)
   let framer = timedFramer()
   const frames: Buffer[] = []
-  const timing = captureClock()
-  let lastCapture: CaptureWindow | undefined
+  let timing: ReturnType<typeof captureClock> | undefined
   let writes = Promise.resolve()
   const request = (path: string, init: RequestInit = {}) =>
     browser.app.fetch(
@@ -257,10 +259,19 @@ export async function startNativeHuman({
         jobs--
       })
   })
+  function setCaptureRevision(revision: string | undefined) {
+    if (revision === speechRevision) return
+    speech.discard()
+    // Start a new observation interval when both participants consent, even if no first
+    // packet ever arrives. Pre-consent timing and partial audio belong to the old interval.
+    framer = timedFramer()
+    speechRevision = revision
+    timing = revision ? captureClock() : undefined
+  }
   function resetAudio() {
     generation++
     speechRevision = undefined
-    lastCapture = undefined
+    timing = undefined
     speech.discard()
     for (const frame of frames.splice(0)) frame.fill(0)
     framer = timedFramer()
@@ -284,18 +295,11 @@ export async function startNativeHuman({
       if (noteRevision()) markIncomplete()
       return
     }
-    const observed = timing.accept(chunk.byteLength)
     if (!peer) return
     updateConsent()
     const revision = noteRevision()
-    if (revision !== speechRevision) {
-      speech.discard()
-      // The resampler's partial frame also belongs to the old consent decision.
-      framer = timedFramer()
-      speechRevision = revision
-    }
-    const { frames: resampled, window } = framer.push(chunk, observed)
-    lastCapture = revision ? observed : undefined
+    setCaptureRevision(revision)
+    const { frames: resampled, window } = framer.push(chunk, timing?.accept(chunk.byteLength))
     if (revision && !window) markIncomplete()
     for (const frame of resampled) {
       const pcm = Buffer.from(frame)
@@ -348,7 +352,7 @@ export async function startNativeHuman({
           }
         }
         if (kind !== 'disconnect' && active()) {
-          if (speechRevision && lastCapture && timing.stalled()) markIncomplete()
+          if (timing?.stalled()) markIncomplete()
           if (speechRevision && noteRevision() === speechRevision) {
             const tail = framer.drain()
             if (tail.pcm?.length) speech.push(Buffer.from(tail.pcm), tail.window)
@@ -397,7 +401,8 @@ export async function startNativeHuman({
       return
     }
     updateConsent()
-    if (speechRevision && lastCapture && timing.stalled()) markIncomplete()
+    setCaptureRevision(noteRevision())
+    if (timing?.stalled()) markIncomplete()
     const response = await packet('', Buffer.concat(frames.splice(0)))
     if (!receiving || !active()) {
       if (!finishing) await stop('disconnect')
@@ -427,12 +432,7 @@ export async function startNativeHuman({
       peer = next
       cursor = 0
     }
-    const revision = noteRevision()
-    if (revision !== speechRevision) {
-      speech.discard()
-      framer = timedFramer()
-      speechRevision = revision
-    }
+    setCaptureRevision(noteRevision())
     const nextCursor = Number(response.headers.get('x-audio-cursor'))
     if (
       peer &&

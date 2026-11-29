@@ -255,6 +255,9 @@ describe('native telephone reception', () => {
     'There is no smoke in the hall, but I smell gas in the kitchen.',
     'Ich rieche Gas und weiß nicht, woher der Geruch kommt.',
     'There is a strong smell of gas and no smoke in the hallway.',
+    'The heater is not working and my room smells of gas.',
+    'Die Heizung geht nicht aus und riecht nach Gas.',
+    'Ich bin draußen, weil es nach Gas riecht.',
   ])('transfers an affirmative hazard with surrounding context: %s', async (text) => {
     const f = fixture()
     await f.open()
@@ -268,6 +271,9 @@ describe('native telephone reception', () => {
     'I don’t smell gas and there is no smoke in the hall.',
     'Es brennt nicht und es riecht nicht nach Gas.',
     "I don't see smoke in the hall or smell gas.",
+    'The heater is not working and my room does not smell of gas.',
+    'Die Heizung geht nicht aus und riecht nicht nach Gas.',
+    'Ich bin beruhigt, weil es nicht nach Gas riecht.',
   ])('keeps listening when the guest denies a hazard: %s', async (text) => {
     const f = fixture()
     const cleanup = await f.open()

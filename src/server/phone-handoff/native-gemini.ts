@@ -23,12 +23,12 @@ type Input = {
 }
 
 function needsHandoff(text: string): HandoverReason | undefined {
-  // A fresh subject starts a separate assertion. Keep coordinated objects together
+  // A new subject or a new finite verb can introduce a separate assertion. Keep coordinated objects together
   // so "I don't see smoke in the hall or smell gas" stays negated throughout.
-  const statements = /\b(?:but|aber|sondern|because|weil|denn)\b|\b(?:and|und)\s+(?=(?:i|we|it|there|the|ich|wir|es|der|die|das|no|kein\w*|cannot|can't|don't|do not|weiß nicht|weiss nicht)\b)/u
+  const statements = /\b(?:but|aber|sondern|because|weil|denn)\b|\b(?:and|und)\s+(?=(?:i|we|it|there|the|my|our|ich|wir|es|der|die|das|mein\w*|unser\w*|riecht|no|kein\w*|cannot|can't|don't|do not|weiß nicht|weiss nicht)\b)/u
   const clauses = text.split(/[,.!?;\n]+/u).flatMap((part) => normalize(part).split(statements))
   const hazard =
-    /\b(?:notfall|emergency|gasgeruch|feuer ausgebrochen|es brennt|smells? (?:of )?gas|riecht (?:es )?nach gas|rieche gas|rauch (?:in|aus)|smoke (?:in|coming from)|(?:there is |there's |on )fire|water (?:near|in) (?:the )?(?:socket|outlet)|wasser (?:in|an) der steckdose)\b/u
+    /\b(?:notfall|emergency|gasgeruch|feuer ausgebrochen|es brennt|smells? (?:of )?gas|riecht (?:es )?nach gas|nach gas riecht|rieche gas|rauch (?:in|aus)|smoke (?:in|coming from)|(?:there is |there's |on )fire|water (?:near|in) (?:the )?(?:socket|outlet)|wasser (?:in|an) der steckdose)\b/u
   const affirmed = clauses.filter((clause) => !negation.test(clause) && !/\bcannot\b/u.test(clause))
   if (affirmed.some((clause) => hazard.test(clause))) return 'safety'
   if (affirmed.some((clause) => /\b(?:urgent|dringend)\b/u.test(clause)))

@@ -191,7 +191,8 @@ export function createCasePhoneHandoff({
       }),
       startHuman: ({ call, ...input }) => startNativeHuman({ ...input, caseId: call.caseId, sender: call.sender, browser }),
       setNotes: (ref, granted) => browser.setGuestConsent(ref, granted),
-      alert: (call, reason) => browser.requestReception(call.caseId, reason, () => call.permitted(true)),
+      alert: (call, reason) => browser.requestReception(call.caseId, reason, () => call.permitted(true))
+        .catch(() => deps.logger.error('whatsapp.call_handover_unavailable')),
     })
   }
   const incoming = nativeCalling && resolveWhatsAppCase && createWhatsAppIncoming({

@@ -169,11 +169,11 @@ function receive(socket: Socket, activate: Activate) {
       }
       if (frames.length > maxFrames) return stop(1013)
       hasPlayback = true
+      lastWrite = performance.now()
       if (drain) {
         drain.marker = undefined // A late write needs a new acknowledgement after that frame.
         drain.deadline = drainDeadline(lastWrite, drain.latestEnd)
       }
-      lastWrite = performance.now()
       schedule()
     },
     flushPlayback(stillAuthorized) {

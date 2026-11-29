@@ -83,6 +83,7 @@ it('takes the caller without a keypad through reception with notes off on a prov
   expect(token).toMatch(/^[\w-]{43}$/)
   expect(service.authorize(token)).toBeTypeOf('function')
   expect(service.authorize(token)).toBeUndefined()
+  expect(await service.control(leg, 'notes', timeout)).toBeUndefined()
   expect(await service.control(leg, 'notes', body('1'))).toBeUndefined()
 })
 
