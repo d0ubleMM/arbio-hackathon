@@ -488,11 +488,14 @@ describe('staff navigator through the mounted HTTP app and real engine writer', 
     expect(h.engine.world().tickets[ticketId]).toMatchObject({ contractorId, window: { from, to: from } })
   })
 
-  it('allows retrying an unanswered one-hour-old enquiry without enabling dispatch or blind approval', async () => {
+  it.each(['after-hours call-out', 'external contractor'] as const)('allows retrying an unanswered one-hour-old %s enquiry without dispatch or blind approval', async (kind) => {
     const h = await rig()
     const browser = await h.login()
     const { ticketId, contractorId, scope } = await h.openRepair('ticket_no_quote_reply')
-    const focus = await h.ask('q_no_quote_reply', { subject: { kind: 'contractor_cost', ticketId, contractorId, awaitingOffer: true },
+    const subject = kind === 'after-hours call-out'
+      ? { kind: 'contractor_cost', ticketId, contractorId, awaitingOffer: true } as const
+      : { kind: 'external_contractor', ticketId, contractorId } as const
+    const focus = await h.ask('q_no_quote_reply', { subject,
       ticketId, bundleKey: bundleKey({ kind: 'approval', topic: `contractor_cost_after_hours:${ticketId}`, scope }) })
     const enquiries = () => Object.values(h.engine.world().effects).filter((effect) => effect.request.purpose === 'availability_enquiry')
     const readCard = async () => {
@@ -511,6 +514,10 @@ describe('staff navigator through the mounted HTTP app and real engine writer', 
     expect((await h.confirm(browser, earlier.pendingActionId)).status).toBe(409)
     expect(await readCard()).toMatchObject({ awaitingOffer: true, canRequestQuote: true })
     expect((await h.request(`/api/staff/questions/${focus.id}/answer`, { browser, body: approve })).status).toBe(409)
+    expect(await h.command(browser, 'Approve', focus)).toMatchObject({
+      kind: 'no_op', reason: 'invalid_target', message: 'The business’s quote is still pending.',
+    })
+    expect(h.engine.world().questions[focus.id].status).toBe('open')
 
     const retried = await h.stage(browser, 'Request a quote first', focus)
     expect((await h.confirm(browser, retried.pendingActionId)).status).toBe(200)
