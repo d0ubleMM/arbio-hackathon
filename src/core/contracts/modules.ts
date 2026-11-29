@@ -171,6 +171,10 @@ export interface EngineDeps {
 }
 
 export interface HttpDeps {
+  guestWhatsApp?: {
+    available(stay: ReservationId): boolean
+    invite(stay: ReservationId): string | undefined
+  }
   redactor?: Redactor
   secrets?: SecretResolver
   engine: Engine

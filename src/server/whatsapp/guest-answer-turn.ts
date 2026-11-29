@@ -5,6 +5,7 @@ import {COST} from '../http/costs'
 import {guestAnswers, isGuestDecision, type ChatQuestion} from './guest-answers'
 import {compensationAnswer, compensationOffer} from './guest-compensation'
 import {answerVerification, verificationCommand} from './guest-verification'
+import {callbackCode} from './contact'
 import type {Peer, WhatsAppStore} from './store'
 
 type Delivered = ReturnType<WhatsAppStore['prompt']>
@@ -19,15 +20,15 @@ function onlyCodeAndCourtesy(masked: string) {
 }
 
 export function mayContainGuestCode(text: string, awaitingCode = false): boolean {
-  if (verificationCommand(text)?.kind === 'check') return true
+  if (callbackCode(text) || verificationCommand(text)?.kind === 'check') return true
   const masked = text.replace(codeDigits, '••••')
   return masked !== text && (awaitingCode || onlyCodeAndCourtesy(masked) ||
-    /\b(?:otp|tan|pin|code|sms|einmalcode|bestätigungscode|einmalpasswort|verification|passcode|rückruf|callback)\b/iu.test(text))
+    /\b(?:otp|tan|pin|code|sms|fallcode|einmalcode|bestätigungscode|einmalpasswort|verification|passcode|rückruf|callback)\b/iu.test(text))
 }
 
 // Keep complaints useful without placing private keypad digits in any ticket, transcript or model input.
 export function publicPartOfCodeMessage(text: string): string | undefined {
-  if (verificationCommand(text)) return
+  if (callbackCode(text) || verificationCommand(text)) return
   const masked = text.replace(codeDigits, '••••')
   return masked !== text && !onlyCodeAndCourtesy(masked) ? masked : undefined
 }

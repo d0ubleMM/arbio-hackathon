@@ -103,15 +103,25 @@ export function openWhatsApp(
     const inboundCalling = cfg.sandbox ? 'sandbox' : cfg.nativeCalling ? 'configured' : 'off'
     return c.json({ number: cfg.whatsappNumber, sandbox: cfg.sandbox, inboundCalling, deliveries: db.status(), issues: db.issues() })
   })
+  const chatLink = (text: string) => 'https://wa.me/' + cfg.whatsappNumber + '?text=' + encodeURIComponent(text)
+  function stayInvite(id: ReservationId, selfService = false) {
+    const stay = deps.directory.getReservation(id)
+    if (!stay || !channel.valid(id, stay.guestId)) return
+    if (selfService && db.pairedStay(id,stay.guestId)) return 'https://wa.me/' + cfg.whatsappNumber
+    return chatLink('START ' + db.invite(id, stay.guestId, +deps.clock.now(), selfService))
+  }
+  function guestAvailable(id: ReservationId) {
+    if (cfg.sandbox && (!cfg.testPhone || id !== cfg.testStay)) return false
+    const stay = deps.directory.getReservation(id)
+    return !!stay && channel.valid(id, stay.guestId)
+  }
   app.post('/api/staff/whatsapp/invite', async (c) => {
     const grant = staffGrant(c, deps, { mutating: true })
     if (!grant.ok) return grant.response
     const input = await readJson(c, z.strictObject({ reservationId: z.string().min(1).max(128) }))
     if (!input.ok) return input.response
-    const r = deps.directory.getReservation(asId<ReservationId>(input.data.reservationId))
-    if (!r || !channel.valid(r.id, r.guestId)) return c.body(null, 404)
-    const code = db.invite(r.id, r.guestId, +deps.clock.now())
-    return c.json({ url: 'https://wa.me/' + cfg.whatsappNumber + '?text=' + encodeURIComponent('START ' + code) })
+    const url = stayInvite(asId<ReservationId>(input.data.reservationId))
+    return url ? c.json({ url }) : c.body(null, 404)
   })
   function start() {
     if (!timer) {
@@ -124,6 +134,14 @@ export function openWhatsApp(
     app,
     start,
     flush: channel.flush,
+    guestWhatsApp: {
+      available: guestAvailable,
+      invite(id: ReservationId) {
+        if (!guestAvailable(id)) return
+        // The sandbox joins the designated handset first and pairs it to the configured stay on its first message.
+        return cfg.sandbox && cfg.joinPhrase ? chatLink(cfg.joinPhrase) : stayInvite(id, true)
+      },
+    },
     caseForIncomingCall(phone: string) {
       const peer = db.peer(phone)
       if (!peer || cfg.crewPhones?.has(phone)) return
