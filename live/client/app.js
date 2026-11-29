@@ -34,7 +34,7 @@ const lang = pickLang(params.get('lang'))
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 const speakInBrowser = params.get('speak') === 'browser' && 'speechSynthesis' in window
 
-const store = createStore({ ...initialState, lang, micMode: isIOS ? 'ptt' : 'open' })
+const store = createStore({ ...initialState, lang, micMode: isIOS ? 'ptt' : 'open', returnPath: access?.returnPath ?? null })
 applyStatic(lang)
 document.getElementById('opt-open-mic').checked = store.get().micMode === 'open'
 
@@ -529,6 +529,14 @@ $('btn-torch').addEventListener('click', () => void toggleTorch())
 $('btn-end').addEventListener('click', hangUp)
 $('btn-team').addEventListener('click', () => conn?.sendJson({type:'text', text:strings(lang).teamRequest}))
 $('retry-team').addEventListener('click', () => void transferToTeam())
+function returnToCase() {
+  const dest = access?.returnPath
+  if (!dest) return
+  try { access.clearReturn() } catch { /* ignore */ }
+  location.assign(dest)
+}
+$('back-to-case')?.addEventListener('click', returnToCase)
+$('unavailable-back')?.addEventListener('click', returnToCase)
 if (access?.transferring) void transferToTeam()
 function endCall(reason) {
   if (store.get().screen === 'ended') return closePlayback()

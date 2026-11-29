@@ -134,6 +134,10 @@ describe('live page mount', () => {
     expect(room).toMatch(/connect-src [^;]* https: wss:/)
     expect(room).toContain("media-src 'self' blob: mediastream:")
     expect(room).toContain("style-src 'self' 'unsafe-inline'")
+    const demoCsp = livePageCsp('http://localhost:8787', false, liveOrigins('http://localhost:8787', 8787, true))
+    expect(demoCsp).toContain('ws://localhost:8787')
+    expect(demoCsp).toContain('ws://localhost:5173')
+    expect(demoCsp).toContain('ws://127.0.0.1:8787')
   })
 
   it('serves the real live page and refuses paths outside its folders', async () => {

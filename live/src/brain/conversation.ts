@@ -480,7 +480,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
           if (entry !== followUp || entry.providerInformed || !cb.active() || !cb.cameraOn() || safetyNotice) return
           const speaking = guestSpeaking || cb.guestSpeaking?.() || modelSpeaking || mutedUntilBoundary || queued > 0 || Date.now() - guestSpokeAt < 2000
           if (!speaking) announceVisit(entry, result)
-          if (speaking || pendingTools || replyPending || providerTurnOpen) {
+          if (speaking || observationBusy()) {
             if (!observeTimer) observeTimer = setTimeout(observeChangedScene, 700)
             return
           }

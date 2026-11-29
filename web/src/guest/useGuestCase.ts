@@ -273,6 +273,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
           return false
         }
         if (entry.step === 'browser') {
+          try { window.opener = null } catch { /* ignore */ }
           const invite = new URLSearchParams(new URL(entry.url, location.origin).hash.slice(1)).get('invite')
           sessionStorage.setItem('live-browser-case', JSON.stringify({ invite, token, caseId }))
         }

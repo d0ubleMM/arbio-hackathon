@@ -490,7 +490,11 @@ function mounts(runtime: Runtime, persistArtwork: boolean): { path: string; app:
     }),
   })
   if (runtime.live !== undefined) {
-    const csp = livePageCsp(runtime.config.publicBaseUrl, runtime.live.room !== undefined)
+    const csp = livePageCsp(
+      runtime.config.publicBaseUrl,
+      runtime.live.room !== undefined,
+      liveOrigins(runtime.config.publicBaseUrl, runtime.config.port, runtime.config.demoMode),
+    )
     list.push({ path: LIVE_BASE, app: liveAssetsApp(runtime.live.assets, csp) })
   }
   return list

@@ -123,6 +123,7 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
 
 export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, request?: typeof fetch, separateCall?: (id: CaseId) => boolean) {
   const app = createGuestReplyRoutes(deps, redactor, id => deps.core.visibility.guestCase(deps.engine.world(), id, deps), request)
+  // This guest route has no team-room transcript consent. Keep its microphone input on the host.
   app.route('/', createVoiceCallRoutes(deps, redactor, { separateCall, speech: deps.config.gradium, logger: deps.logger, fetch: request,
     transcribe: localCallTranscriber(deps.config.localWhisper) ?? null,
     staffTranscribe: deps.config.gradium ? configuredCallTranscriber(deps.config, { logger: deps.logger, clock: deps.clock, fetch: request }) : undefined,

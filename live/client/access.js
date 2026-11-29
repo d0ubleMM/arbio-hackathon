@@ -5,6 +5,11 @@ const inviteShape = /^[a-zA-Z0-9_-]{43}$/
 const caseIdShape = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/
 const attemptShape = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
 const validToken = (value) => typeof value === 'string' && value.length > 0 && value.length <= 8192
+const bookingCasePath = (target) =>
+  target && typeof target.token === 'string' && inviteShape.test(target.token) &&
+  typeof target.caseId === 'string' && caseIdShape.test(target.caseId)
+    ? '/c/' + encodeURIComponent(target.token) + '/case/' + encodeURIComponent(target.caseId)
+    : null
 
 export class LiveAccessError extends Error {}
 
@@ -70,10 +75,13 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
   }
   if (devPass) storage.setItem('dev-pass', devPass)
   const api = entry?.source === 'browser' ? '/api/guest-video/browser' : '/api/guest-video/whatsapp'
+  let returnPath = entry?.source === 'browser' ? bookingCasePath(entry.booking) : null
 
   return {
     get available() { return !!(entry || token || (dev && !invites.length && !misplaced)) },
     get invite() { return entry?.invite },
+    get returnPath() { return returnPath },
+    clearReturn() { returnPath = null },
     get teamAudio() { return !!entry && validToken(entry.sessionToken) && (entry.teamAudio === true || (entry.source === 'browser' && !!entry.booking)) },
     get transferring() { return entry?.transferring === true && this.teamAudio },
     beginTransfer() {
