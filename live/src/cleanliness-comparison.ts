@@ -29,6 +29,12 @@ export class CleanlinessComparison {
   busy = false
   private attempts = 0
   private seen = new Set<string>()
+  private verifiedAt = -Infinity
+
+  verifiedVisitSince(sceneStart: number): boolean {
+    return Number.isFinite(this.verifiedAt) && this.verifiedAt >= sceneStart && this.result?.referencePurpose === 'before_work' &&
+      !!this.result.sourceTicketId && this.result.sameArea && (this.result.verdict === 'dirty' || this.result.verdict === 'clean')
+  }
 
   async compare(input: {
     brief: LiveSessionBrief
@@ -59,6 +65,7 @@ export class CleanlinessComparison {
     this.seen.add(digest)
     this.attempts++
     this.busy = true
+    this.verifiedAt = -Infinity
     try {
       let checked: LiveCleanlinessComparison
       if (!sink.compareCleanliness) {
@@ -79,6 +86,7 @@ export class CleanlinessComparison {
       const dirtObservation = reportedDirt && input.redact(reportedDirt.observation).trim().slice(0, 240)
       const currentDirt = dirtObservation && reportedDirt ? { currentDirt: { area: reportedDirt.area, observation: dirtObservation } } : {}
       this.result = { ...comparison, observation, ...(nextView ? { nextView } : {}), ...currentDirt }
+      this.verifiedAt = frame.at
       const retry = this.attempts < MAX_COMPARISONS
       return {
         accepted: true, verdict: checked.verdict, sameArea: checked.sameArea, observation, ...currentDirt,
