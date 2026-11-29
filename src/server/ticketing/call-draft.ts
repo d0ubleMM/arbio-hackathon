@@ -16,7 +16,7 @@ import { ids, parseId } from '../http/schemas'
 import type { AppEnv } from '../http/types'
 import { takeSpeechBudget } from '../voice/speech-budget'
 import { localCallTranscriber } from '../voice-handover/audio-config'
-import { caseCallFiling } from './call-filing'
+import { caseCallFiling, latestCall } from './call-filing'
 import { createRuleTicketDrafter } from './call-draft-rules'
 
 /**
@@ -121,14 +121,25 @@ const NOTES = {
 const flat = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().slice(0, max)
 
 /** The call sentences since the last take-over, both speakers, oldest first. */
-export function callSentences(ledger: EventEnvelope[], redact: (text: string) => RedactedText): (HeardSentence & { text: RedactedText })[] {
+export function callSentences(ledger: EventEnvelope[], redact: (text: string) => RedactedText, room?: string): (HeardSentence & { text: RedactedText })[] {
+  const prefix = room && 'call-web-' + room + '-'
+  const lastInRoom = prefix ? ledger.findLastIndex(({payload}) => 'messageId' in payload && payload.messageId.startsWith(prefix)) : -1
+  // A pending invitation may leave the preceding completed operator room selected. Only use that room's turns.
+  if (lastInRoom >= 0) {
+    const throughRoom = ledger.slice(0, lastInRoom + 1)
+    if (latestCall(throughRoom).generation !== latestCall(ledger).generation) ledger = throughRoom
+  }
   const start = ledger.findLastIndex((event) => event.payload.type === 'case.taken_over')
-  if (start < 0 || ledger.slice(start + 1).some(({ payload }) => payload.type === 'case.handed_over')) return []
+  if (start < 0) return []
+  const sinceTakeover = ledger.slice(start)
+  // Further handover notices while staff are speaking do not start another call.
+  if (latestCall(sinceTakeover).generation !== sinceTakeover[0]!.id) return []
   const heard: (HeardSentence & { text: RedactedText })[] = []
   for (const event of ledger.slice(start + 1)) {
     const p = event.payload
     // Every call transport stores its sentences under an id that starts with "call-"; typed desk replies do not.
     if ((p.type !== 'staff.message_sent' && p.type !== 'guest.message_received') || !p.messageId.startsWith('call-')) continue
+    if (prefix && !p.messageId.startsWith(prefix)) continue
     const text = redact(flat(p.text, SENTENCE_MAX))
     if (text !== '') heard.push({ speaker: p.type === 'staff.message_sent' ? 'staff' : 'guest', text, at: event.at })
   }
@@ -281,7 +292,8 @@ export function createTicketDraftRoutes(deps: HttpDeps, redactor: Redactor, opti
     if (drafter === undefined) return unavailable(c, 'model_unavailable')
     const note = (key: keyof typeof NOTES) => NOTES[key][panelLanguage(c)]
     const redact = redactor.forReservation(caseState.reservationId)
-    const heard = callSentences(ledger, redact)
+    const room = filing?.ref !== latestCall(ledger).generation ? filing?.ref : undefined
+    const heard = callSentences(ledger, redact, room)
     const instructionText = flat(parsed.data.instruction ?? '', INSTRUCTION_MAX)
     const instruction = instructionText === '' ? undefined : redact(instructionText)
     const current = instruction === undefined ? undefined : parsed.data.current

@@ -226,6 +226,8 @@ export type ErrorKind =
 export type Step = 'draft' | 'revise' | 'speech' | 'create'
 
 export interface PanelState {
+  conversation?: {ref: string | null}
+  awaitingReceipt?: boolean
   form: FormState
   /** Fields the operator changed by hand since their value last came from a draft. */
   touched: Field[]
@@ -255,6 +257,10 @@ export interface PanelState {
   /** What the last draft or revision did to the form. */
   outcome: Outcome | null
 }
+export function hasPanelWork(state: PanelState) {
+  return !isPristine(state.form) || !!state.instruction.trim() || state.heard.length > 0 || state.busy !== null
+}
+
 export type Outcome = 'filled' | 'changed' | 'unchanged' | 'empty'
 
 export type DraftOffer = 'loading' | 'unavailable' | 'first' | 'refresh' | 'current'
@@ -324,6 +330,7 @@ export function createCallTicketStore(options: StoreOptions) {
   const listeners = new Set<() => void>()
   let attached = true
   let state: PanelState = {
+    conversation: options.conversation,
     form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '', instruction: '',
     capabilities: options.demo || options.independent ? { draft: false, speech: false } : null, capabilitiesFailed: false, busy: null, error: null, notice: null,
     requestId: options.uuid(), draftMark: null, draftSettling: false, outcome: null,
@@ -383,7 +390,7 @@ export function createCallTicketStore(options: StoreOptions) {
   }
 
   async function requestDraft(step: Step, body: { current?: DraftFields; instruction?: string }, mode: 'respect' | 'replace', mark: string | null) {
-    const reply = await postJson(options.fetch, base, { ...body, conversation: options.conversation }, spoken())
+    const reply = await postJson(options.fetch, base, { ...body, conversation: state.conversation }, spoken())
     if (reply.status !== 200) {
       if (reply.status === 409) options.onCreated()
       return fail(step, failure(reply))
@@ -395,6 +402,11 @@ export function createCallTicketStore(options: StoreOptions) {
 
   return {
     getState: () => state,
+    bindConversation(ref: string | null, discard = false) {
+      if (state.busy || options.independent || (!discard && (state.conversation?.ref === ref || hasPanelWork(state)))) return
+      set({conversation:{ref}, form:emptyForm(), touched:[], changed:[], held:{}, previous:null, heard:[], basis:null, note:'',
+        instruction:'', requestId:options.uuid(), draftMark:null, draftSettling:false, outcome:null, error:null, notice:null})
+    },
     subscribe(listener: () => void) {
       listeners.add(listener)
       return () => {
@@ -416,7 +428,7 @@ export function createCallTicketStore(options: StoreOptions) {
     edit<K extends Field>(field: K, value: FormState[K]) {
       // While a draft, a revision or the ticket is on its way the form is locked: the answer is merged against
       // the form that was sent, so an edit made meanwhile would be lost or undone.
-      if (state.busy) return
+      if (state.busy || state.awaitingReceipt) return
       if (state.form[field] === value) return
       const form = normalizeForm({ ...state.form, [field]: value })
       const held = { ...state.held }
@@ -503,16 +515,20 @@ export function createCallTicketStore(options: StoreOptions) {
       if (problem) return set({ error: { step: 'create', kind: problem }, notice: null })
       if (options.demo) return set({ notice: 'demo', error: null })
       if (!begin('create')) return
-      const source = options.independent ? { kind: 'manual' } : { kind: 'conversation', ref: options.conversation?.ref ?? null }
+      const source = options.independent ? { kind: 'manual' } : { kind: 'conversation', ref: state.conversation?.ref ?? null }
       const reply = await postJson(options.fetch, '/api/staff/ticket-desk', { ...createBody(state.form, options.caseId, state.requestId), source })
-      if (reply.status === 200) {
+      if (reply.status === 200 && isRecord(reply.body) && typeof reply.body.ticketId === 'string') {
         set({
-          busy: null, notice: isRecord(reply.body) && reply.body.alreadyFiled === true ? 'filed' : 'created', form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '',
+          awaitingReceipt:false, busy: null, notice: isRecord(reply.body) && reply.body.alreadyFiled === true ? 'filed' : 'created', form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '',
           instruction: '', requestId: options.uuid(), draftMark: null, draftSettling: false, outcome: null,
         })
         options.onCreated()
         return
       }
+      // A lost answer to an explicitly separate job must be resolved with its original body and request ID.
+      if (options.independent)
+        set({awaitingReceipt: reply.status === 0 || reply.status >= 500 || reply.status === 200 ||
+          (state.awaitingReceipt && (reply.status === 401 || reply.status === 403))})
       void fail('create', failure(reply))
       if (reply.status === 409) options.onCreated()
     },
@@ -530,8 +546,8 @@ export function errorSentence(kind: ErrorKind, german: boolean): string {
     case 'model_unavailable': return l('Der Entwurf steht gerade nicht zur Verfügung. Du kannst das Ticket von Hand ausfüllen.', 'Drafting is not available right now. You can fill in the ticket by hand.')
     case 'speech_unavailable': return l('Die Spracheingabe steht gerade nicht zur Verfügung. Du kannst den Text tippen.', 'Voice input is not available right now. You can type instead.')
     case 'too_large': return l('Die Aufnahme war zu lang. Sprich bitte kürzer oder tippe den Text.', 'The recording was too long. Please keep it shorter or type the text.')
-    case 'conflict': return l('Das Ticket konnte so nicht angelegt werden. Der Fall ist abgeschlossen, oder es geht um eine Erstattung, die der Gast in diesem Gespräch nicht angefragt hat.',
-      'The ticket could not be created like this. The case is closed, or it is about a refund the guest did not ask for in this conversation.')
+    case 'conflict': return l('Das Ticket konnte so nicht angelegt werden. Prüfe den aktuellen Fall und die Freigabe für dieses Gespräch.',
+      'The ticket could not be created like this. Check the current case and who can file work from this conversation.')
     case 'offline': return l('Der Server ist nicht erreichbar. Deine Eingaben bleiben stehen, du kannst es erneut versuchen.', 'The server cannot be reached. Your entries are kept, you can try again.')
     case 'bad_answer': return l('Die Antwort des Servers war nicht lesbar. Deine Eingaben sind unverändert.', 'The server answer could not be read. Your entries are unchanged.')
     case 'speech_empty': return l('In der Aufnahme war nichts zu verstehen. Sprich bitte noch einmal oder tippe den Text.', 'Nothing could be understood in the recording. Please speak again or type the text.')

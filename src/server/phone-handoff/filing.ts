@@ -82,6 +82,7 @@ export async function fileAgreedTurns(
   turns: CallTurn[],
   providerTranscript = false,
   guards: { sameCall?: () => boolean; mayFile?: () => boolean } = {},
+  remainingRetries = 2,
 ): Promise<{ state: 'filed' | 'review'; tickets: string[] }> {
   const w = deps.engine.world(),
     c = w.cases[caseId],
@@ -306,6 +307,9 @@ export async function fileAgreedTurns(
     }
     // A call with withdrawn consent can still ask staff to review, without using its transcript.
     if (evidenceExpired) return fileAgreedTurns(deps, caseId, staffId, call, [], false, { sameCall: guards.sameCall })
+    // A separate desk write may have won the append. Re-read the jobs and re-check this call and its consents.
+    if (remainingRetries > 0 && guards.sameCall?.() && deps.engine.eventsOfCase(caseId).at(-1)?.seq !== after)
+      return fileAgreedTurns(deps, caseId, staffId, call, turns, providerTranscript, guards, remainingRetries - 1)
     throw Error('Call follow-up changed concurrently')
   }
   return { state, tickets: result }

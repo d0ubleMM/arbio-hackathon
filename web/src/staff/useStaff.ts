@@ -126,13 +126,17 @@ export function useStaffCase(caseId: string, demo: string | null, enabled: boole
     if (!enabled) return
     let cancelled = false
     const requested = scope
-    const load = () =>
-      api.staffCase(caseId).then((result) => {
-        if (cancelled) return
-        if (result.ok && result.data.caseId !== caseId) return
-        setState((current) => applyResult(current, requested, scopeRef.current, result))
-        if (!result.ok && isSessionLost(result.error) && requested === scopeRef.current) signedOut.current?.()
-      })
+    let nextRequest = 0, applied = 0
+    const load = async () => {
+      const request = ++nextRequest
+      const result = await api.staffCase(caseId)
+      if (cancelled || request < applied || requested !== scopeRef.current) return
+      if (result.ok && result.data.caseId !== caseId) return
+      applied = request
+      setState(current => applyResult(current, requested, scopeRef.current, result, (previous, next) =>
+        (previous?.timeline.at(-1)?.seq ?? 0) > (next.timeline.at(-1)?.seq ?? 0) ? previous! : next))
+      if (!result.ok && isSessionLost(result.error)) signedOut.current?.()
+    }
     void load()
     // The case view has no stream of its own; refresh while the page is open.
     const timer = setInterval(() => {

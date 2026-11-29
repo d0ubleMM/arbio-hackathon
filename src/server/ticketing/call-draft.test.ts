@@ -452,3 +452,33 @@ it('checks the conversation before drafting, and drops an operator draft if the 
   expect((await h.draft({conversation:{ref},instruction:'Reinigung'})).status).toBe(409)
   expect(inputs).toHaveLength(1)
 })
+
+it('keeps an operator conversation after an in-call handover notice and clears it on a genuinely new call', async () => {
+  const h = await desk()
+  await h.takeOver()
+  await h.staffSays(SENTENCE)
+  const notice: NewEvent = {actor:{kind:'agent',component:'signals'},payload:{
+    type:'case.handed_over',caseId:h.caseId,reason:'safety',summary:['Service team notified'],
+  }}
+  await h.http.engine.submit([notice])
+  expect((await h.drafted()).heard.map(line => line.text)).toEqual([SENTENCE])
+  await h.http.engine.submit([{actor:{kind:'staff',staffId:STAFF},payload:{
+    type:'case.returned_to_agent',caseId:h.caseId,staffId:STAFF,note:'Call ended',
+  }},notice])
+  expect((await h.drafted()).heard).toEqual([])
+})
+
+it('drafts the retained operator room from its own turns while a different call is pending', async () => {
+  const h = await desk()
+  await h.takeOver()
+  const ref = 'completed-room'
+  h.http.deps.phoneTicketFiling = () => ({ref,status:'operator',ticketIds:[]})
+  await h.staffSays('Other desk text.', 'call-unrelated')
+  await h.staffSays(SENTENCE,'call-web-'+ref+'-one')
+  await h.http.engine.submit([{actor:{kind:'staff',staffId:STAFF},payload:{
+    type:'case.returned_to_agent',caseId:h.caseId,staffId:STAFF,note:'Done',
+  }},{actor:{kind:'agent',component:'signals'},payload:{
+    type:'case.handed_over',caseId:h.caseId,reason:'guest_requested',summary:['A new call was requested'],
+  }}])
+  expect((await h.drafted({conversation:{ref}})).heard.map(line => line.text)).toEqual([SENTENCE])
+})

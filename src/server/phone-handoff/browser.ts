@@ -15,6 +15,7 @@ import { callIce, localCallTranscriber } from '../voice-handover/audio-config'
 import { inCaptureOrder } from '../voice-handover/capture-window'
 import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { fileAgreedTurns, type CallTurn } from './filing'
+import { latestCall } from '../ticketing/call-filing'
 import type { CallCaptureWindow } from '../../core/contracts/events'
 
 type CapturedTurn = CallTurn & { captureWindow?: CallCaptureWindow }
@@ -120,6 +121,11 @@ export function createBrowserCalls({
     db.prepare('SELECT * FROM phone_web_sessions WHERE case_id=? ORDER BY rowid DESC LIMIT 1').get(id) as
       | Row
       | undefined
+  function previousGeneration(id: CaseId, generation: string) {
+    const ledger = deps.engine.eventsOfCase(id)
+    const start = ledger.findIndex(event => event.id === generation)
+    return start > 0 ? latestCall(ledger.slice(0, start)).generation : null
+  }
   const roomLifetime = 2 * 3600_000
   const videoScope = (c:CaseState) => JSON.stringify([c.reservationId, c.guestId, c.unitId])
   function available(r: Row | undefined): r is Row {
@@ -653,9 +659,14 @@ export function createBrowserCalls({
   return {
     invite,
     openSession,
-    ticketFiling(id: CaseId, generation: string | null) {
-      const row = current(id)
-      if (!row?.call_id || row.call_id !== generation) return
+    ticketFiling(id: CaseId, generation: string | null, newCallback = false) {
+      let row = current(id)
+      if (!row?.call_id || !generation) return
+      if (row.call_id === generation && row.state === 'waiting' && (row.staff_ok !== 1 || row.guest_ok !== 1)) {
+        const prior = db.prepare('SELECT * FROM phone_web_sessions WHERE case_id=? ORDER BY rowid DESC LIMIT 1 OFFSET 1').get(id) as Row | undefined
+        if (prior?.call_id && prior.state === 'operator_review' && previousGeneration(id, generation) === prior.call_id) row = prior
+      } else if (row.call_id !== generation &&
+        !(newCallback && row.state === 'operator_review' && previousGeneration(id, generation) === row.call_id)) return
       const status = row.operator_filing ? 'operator' : row.state === 'waiting' && row.expires > now() ? 'automatic' :
         row.state === 'filed' ? 'filed' : 'review'
       return { ref: row.id, status, started: row.expires - roomLifetime } as const

@@ -219,8 +219,13 @@ export function createCasePhoneHandoff({
     )
   const ticketGeneration = (id: CaseId) => latestCall(deps.engine.eventsOfCase(id)).generation ?? ''
   function ticketFiling(id: CaseId, generation: string | null, since: number): CallTicketFiling | undefined {
-    const web = browser.ticketFiling(id, generation)
-    const call = latest(id)
+    const selected = latest(id)
+    // A requested, ringing, declined or unanswered carrier leg cannot file a transcript.
+    const call = selected?.desk_verified && selected.staff_consent === 1 && selected.guest_consent === 1 ? selected : cast(db?.prepare(
+      'SELECT * FROM phone_calls WHERE case_id=? AND desk_verified=1 AND staff_consent=1 AND guest_consent=1 ORDER BY started DESC,rowid DESC LIMIT 1'
+    ).get(id))
+    const newCallback = selected?.callback === 1 && !selected.desk_verified && selected.ticket_generation === generation
+    const web = browser.ticketFiling(id, generation, newCallback)
     // Rows from before the generation column use their start time. A later handover owns its own panel.
     const sameGeneration = call && (call.ticket_generation === null ? call.started >= since : call.ticket_generation === (generation ?? ''))
     if (call && sameGeneration && (!web || call.started > web.started ||
