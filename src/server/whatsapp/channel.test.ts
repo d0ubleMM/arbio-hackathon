@@ -1126,6 +1126,29 @@ it('sends one emergency reply while an earlier ordinary WhatsApp delivery is sti
   expect(attempts.filter(text => /\b112\b/.test(text))).toHaveLength(1)
 })
 
+it('flags unconfirmed emergency delivery on the booking case for immediate staff review', async () => {
+  const attempt = vi.fn(async () => { throw new SendError('unknown') })
+  const h = await service(undefined, {}, attempt, false, {}, true)
+  const report = h.incoming('Hier riecht es nach Gas.')
+  await h.callback('inbound', report)
+  await h.callback('inbound', report)
+  const active = Object.values(h.engine.world().cases).find(c => c.reservationId === h.stay.id && c.channel === 'whatsapp')
+  expect(active).toBeDefined()
+  const status = await h.app.request('/api/staff/whatsapp', { headers: h.headers })
+  const body = await status.json() as { issues: { caseId?: string; emergency?: number; state: string }[] }
+  expect(body.issues[0]).toMatchObject({ caseId: active!.id, emergency: 1, state: 'uncertain' })
+  expect(attempt).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a private code out of the emergency case while delivering safety advice', async () => {
+  const h = await service(undefined, {}, undefined, false, {}, true)
+  const report = h.incoming('Mein Code ist 468532. Es brennt in der Wohnung!')
+  await h.callback('inbound', report)
+  expect(h.sent[0]?.text).toMatch(/\b112\b/)
+  expect(JSON.stringify(h.engine.world())).not.toContain('468532')
+  expect(JSON.stringify(h.sent)).not.toContain('468532')
+})
+
 it('recovers accepted emergency guidance once across a restart before the first send', async () => {
   const h = await service()
   const report = h.incoming('Hier riecht es nach Gas.')
@@ -2776,6 +2799,8 @@ it.each([
 
 it.each([
   'Das Licht brennt in der Wohnung. Wo ist der Schalter?',
+  'In der Küche brennt das Licht nicht.',
+  'Do I need police registration for my stay?',
   'Es brennt nicht in der Wohnung. Nur die Lampe ist kaputt.',
   'Der Rauchmelder piept einmal alle paar Minuten, kein Rauch und kein Feuer.',
 ])('keeps non-emergency reports available for ordinary handling: %s', async (text) => {

@@ -173,7 +173,7 @@ export function createGuestWhatsApp(
     const unit = booking && directory.getUnit(booking.unitId)
     const country = unit && directory.getBuilding(unit.buildingId)?.address.country
     return { key: 'emergency:wa-' + ref.slice(0, 40), phone: m.from,
-      text: guestEmergencyGuidance(danger.kind, danger.language, country), until: at + day }
+      text: guestEmergencyGuidance(danger.kind, danger.language, country), until: Math.min(now(), at) + day }
   }
 
   function receive(m: Inbound) {
@@ -502,7 +502,10 @@ export function createGuestWhatsApp(
       )
       if (!written.length) throw Error('Case changed during WhatsApp intake')
     }
-    if (urgent && original) return
+    if (urgent) {
+      db.associateEmergency('emergency:' + messageId, caseId)
+      if (original) return
+    }
     if (db.hasReply('reply:' + reception)) return
     if (call || human) {
       // The normal perception/decision turn may already have handed off. Explicit requests also work if
@@ -727,7 +730,8 @@ export function createGuestWhatsApp(
         const rows = db.readyEmergencies(now())
         if (!rows.length) return
         await Promise.all(rows.map(async row => {
-          if (crew.member(row.phone) || row.emergencyUntil === null || row.emergencyUntil <= now()) db.cancel(row.ref)
+          if (crew.member(row.phone)) db.cancel(row.ref)
+          else if (row.emergencyUntil === null || row.emergencyUntil <= now()) db.hold(row.ref, 'emergency_window_expired')
           else await deliver(row, row.body)
         }))
       }

@@ -222,6 +222,10 @@ export function openWhatsAppStore(path: string) {
     hasReply(key: string) {
       return !!db.prepare('SELECT 1 FROM outbound WHERE ref=?').get(fingerprint(key))
     },
+    associateEmergency(key: string, caseId: CaseId) {
+      db.prepare('UPDATE outbound SET caseId=? WHERE ref=? AND emergencyUntil IS NOT NULL AND caseId IS NULL')
+        .run(caseId, fingerprint(key))
+    },
     cameraOffers(phone: string, stay: ReservationId, at: number, provider?: string): CaseId[] {
       // A lost delivery can be re-requested. Exclude offers submitted after this inbound message.
       const rows = db.prepare(`SELECT caseId FROM outbound WHERE phone=? AND stay=? AND askKey='live'
@@ -333,7 +337,8 @@ export function openWhatsAppStore(path: string) {
     issues() {
       return db
         .prepare(
-          "SELECT rowid AS id,caseId,state,reason FROM outbound WHERE state IN ('held','failed','uncertain') ORDER BY rowid DESC LIMIT 20",
+          `SELECT rowid AS id,caseId,state,reason,emergencyUntil IS NOT NULL AS emergency FROM outbound
+           WHERE state IN ('held','failed','uncertain') ORDER BY emergency DESC,rowid DESC LIMIT 20`,
         )
         .all()
     },

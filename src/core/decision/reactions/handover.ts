@@ -1,4 +1,5 @@
 import { guestEmergencyGuidance, type EmergencyGuidance } from '../../guest-emergency'
+import { guestUnaware } from '../case-view'
 import type {
   CaseHandedOver,
   CaseReopened,
@@ -108,9 +109,11 @@ export function internalSummary(world: WorldState, c: CaseState, deps: CoreDeps,
 export function emergencyHandover(world: WorldState, c: CaseState, deps: CoreDeps, kind: EmergencyGuidance, language = c.language): EventPayload[] {
   const country = deps.directory.getBuilding(c.buildingId)?.address.country
   const guidance = guestEmergencyGuidance(kind, language, country)
-  const actions: EventPayload[] = [guestMessage(deps, c, 'safety', guidance)]
+  const actions: EventPayload[] = []
+  if (kind !== 'fire_or_gas' || !guestUnaware(c)) actions.push(guestMessage(deps, c, 'safety', guidance))
   if (c.status === 'resolved') actions.push({ type: 'case.reopened', caseId: c.id, reason: 'guest_reported_again' })
-  const summary = internalSummary(world, c, deps, 'safety', `possible ${kind} emergency reported by the guest`)
+  const detail = kind === 'fire_or_gas' ? 'possible gas or fire hazard identified during assessment' : `possible ${kind} emergency reported by the guest`
+  const summary = internalSummary(world, c, deps, 'safety', detail)
   actions.push({ type: 'case.handed_over', caseId: c.id, reason: 'safety', summary })
   return actions
 }

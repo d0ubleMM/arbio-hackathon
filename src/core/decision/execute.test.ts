@@ -411,6 +411,13 @@ describe('handover', () => {
     expect(only(events, 'case.handed_over').reason).toBe('safety')
   })
 
+  it('sends an internal proactive gas-or-fire assessment to staff without attributing it to the guest', () => {
+    const builder = new WorldBuilder().openCase({ ref: S01, source: 'proactive', channel: 'system' }).classify('gas_or_fire')
+    const events = run(builder, { type: 'handover', reason: 'safety' })
+    expect(guestTexts(events)).toEqual([])
+    expect(only(events, 'case.handed_over').summary.join(' ')).toContain('identified during assessment')
+  })
+
   it('Kanalblick 1.2 double booking: a guest who knows nothing yet gets no message', () => {
     const builder = new WorldBuilder().openCase({ ref: KANALBLICK_12, source: 'proactive', channel: 'system' }).classify('double_booking')
     const events = run(builder, { type: 'handover', reason: 'low_confidence' })
