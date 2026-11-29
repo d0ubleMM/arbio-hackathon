@@ -1477,6 +1477,34 @@ it('keeps a previously paired guest handset out of the crew lane if an operator 
   expect(h.sent.some((s) => s.phone === handset && s.text.includes('steht noch nicht fest'))).toBe(false)
 })
 
+function repairProofFixture() {
+  return execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=teal:s=96x64:d=0.5',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=f=400:d=0.5',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '1',
+    '-pix_fmt',
+    'yuv420p',
+    '-c:a',
+    'aac',
+    '-movflags',
+    'frag_keyframe+empty_moov',
+    '-f',
+    'mp4',
+    'pipe:1',
+  ])
+}
+
 it('reads ordinary crew replies for an offer, status, incomplete work and a refusal', async () => {
   const h = await crewTransport()
   await h.crewSend('Hallo, ich übernehme den Einsatz für euch.')
@@ -1499,31 +1527,7 @@ it
   .each(['web', 'whatsapp-report-first', 'whatsapp-video-first'] as const)(
   'keeps an authentic repair clip and report on the job until the guest confirms, via %s',
   async (lane) => {
-    const bytes = execFileSync('ffmpeg', [
-      '-v',
-      'error',
-      '-f',
-      'lavfi',
-      '-i',
-      'color=c=teal:s=96x64:d=0.5',
-      '-f',
-      'lavfi',
-      '-i',
-      'sine=f=400:d=0.5',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '1',
-      '-pix_fmt',
-      'yuv420p',
-      '-c:a',
-      'aac',
-      '-movflags',
-      'frag_keyframe+empty_moov',
-      '-f',
-      'mp4',
-      'pipe:1',
-    ])
+    const bytes = repairProofFixture()
     const request = vi.fn(async () => new Response(bytes, { headers: { 'content-type': 'video/mp4' } }))
     const h = await crewTransport({ crewMediaRequest: request })
     await h.crewSend('ANNEHMEN')
@@ -1555,6 +1559,10 @@ it
     const ids = job.reports[0]!.details.proofMediaIds!
     expect(ids).toHaveLength(1)
     expect((await h.http.media.getMeta(ids[0]!))?.kind).toBe('video')
+    await h.crewSend('in 20 bis 30 Minuten')
+    expect(h.engine.world().tickets[h.id]?.arrival).toBeUndefined()
+    await h.crewSend('Ich konnte das nur provisorisch abdichten.')
+    expect(h.engine.world().tickets[h.id]?.reports).toHaveLength(1)
     await h.crewSend('Wie ist der Stand?')
     expect(h.sent.filter((m) => m.phone === tradesPhone).at(-1)?.text).toMatch(/Bestätigung|bestätigt/iu)
     await h.callback('inbound', h.incoming('Ja'))
@@ -1564,6 +1572,7 @@ it
 
 it('offers replyable jobs and applies natural text only to the quoted assignment', async () => {
   const h = await crewTransport()
+  await h.crewSend('AUFTRAG #' + crewTicketRef(h.id))
   const actor = { kind: 'system', component: 'fixture' } as const
   await h.engine.submit([{ actor, payload: { type: 'case.resolved', caseId: h.c.id, confirmedBy: 'staff' } }])
   await h.callback('inbound', h.incoming('Die Waschmaschine verliert Wasser.'))
@@ -1716,3 +1725,100 @@ it('rechecks the assignment after interpreting a natural message', async () => {
   await sent
   expect(h.engine.world().tickets[h.id]?.status).toBe('dispatched')
 })
+
+it('checks explicit fees before booking even if the contractor model misses them', async () => {
+  const h = await crewTransport({
+    crewInterpret: async () => ({ intent: 'accept', confidence: 0.95, suspectedInjection: false, details: {} }),
+  })
+  for (const text of [
+    'Ich übernehme, Anfahrt 80 Euro extra.',
+    'Ich kann kommen, sofern der Gast den Zuschlag übernimmt.',
+  ]) {
+    await h.crewSend(text)
+    expect(h.engine.world().tickets[h.id]?.status).toBe('dispatched')
+  }
+  expect(
+    Object.values(h.engine.world().questions).filter(
+      (q) => q.ticketId === h.id && q.bundleKey.startsWith('crew-whatsapp-question/'),
+    ),
+  ).toHaveLength(2)
+})
+
+it('routes an access question to the desk and refuses an ambiguous local model timestamp', async () => {
+  const h = await crewTransport({
+    crewInterpret: async () => ({
+      intent: 'schedule',
+      confidence: 0.95,
+      suspectedInjection: false,
+      window: { from: '2030-03-05T01:30:00', to: '2030-03-05T02:30:00' } as never,
+      details: {},
+    }),
+  })
+  await h.crewSend('ANNEHMEN')
+  await h.crewSend('Wie ist der Zugang zum Auftrag geregelt?')
+  expect(Object.values(h.engine.world().questions).some((q) => q.text.includes('Zugang') && q.ticketId === h.id)).toBe(
+    true,
+  )
+  await h.crewSend('Morgen kann ich vorbeikommen.')
+  expect(h.engine.world().tickets[h.id]?.status).toBe('accepted')
+})
+
+it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
+  'resumes a pending report after restart even if its complementary video webhook arrives out of order',
+  async () => {
+    const clip = repairProofFixture()
+    const h = await crewTransport()
+    await h.crewSend('ANNEHMEN')
+    const earlier = h.crewIncoming('', randomUUID(), {
+      message_type: 'video',
+      video: { url: 'https://api-eu.nexmo.com/v3/media/' + randomUUID(), caption: 'Hier ist das Video.' },
+    })
+    h.clock.set(new Date(+h.clock.now() + 3_000))
+    await h.crewSend('Das Ventil ist ausgetauscht. Das Gerät läuft wieder.')
+    await h.close()
+    const recovered = await service(h.dir, { crewPhones: h.enrollment }, undefined, false, {
+      crewMediaRequest: async () => new Response(clip, { headers: { 'content-type': 'video/mp4' } }),
+    })
+    recovered.clock.set(h.clock.now())
+    await recovered.callback('inbound', earlier)
+    await recovered.callback('inbound', earlier)
+    const job = recovered.engine.world().tickets[h.id]!
+    expect(job.status).toBe('done_unconfirmed')
+    expect(job.reports).toHaveLength(1)
+    expect(job.reports[0]?.details.proofMediaIds).toHaveLength(1)
+  },
+)
+
+it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
+  'checks crew enrollment again while downloading a captioned repair video',
+  async () => {
+    let started!: () => void, release!: () => void
+    const opening = new Promise<void>((r) => {
+        started = r
+      }),
+      go = new Promise<void>((r) => {
+        release = r
+      })
+    const clip = repairProofFixture()
+    const h = await crewTransport({
+      crewMediaRequest: async () => {
+        started()
+        await go
+        return new Response(clip, { headers: { 'content-type': 'video/mp4' } })
+      },
+    })
+    await h.crewSend('ANNEHMEN')
+    const accepted = h.callback(
+      'inbound',
+      h.crewIncoming('', randomUUID(), {
+        message_type: 'video',
+        video: { url: 'https://api-eu.nexmo.com/v3/media/' + randomUUID(), caption: 'Das Ventil ist ausgetauscht.' },
+      }),
+    )
+    await opening
+    h.enrollment.delete(tradesPhone)
+    release()
+    await accepted
+    expect(h.engine.world().tickets[h.id]?.reports).toHaveLength(0)
+  },
+)

@@ -9,7 +9,7 @@ import { prepareRepairImport, repairImportMaxBytes } from '../pilot/repair-impor
 import { processRepairVideo } from '../pilot/repair-video'
 import type { RepairVisualReader } from '../pilot/repair-visual'
 import { createRateLimiter } from '../security/rate-limiter'
-import { submitCrewAction, validVisit } from './submit-action'
+import { crewActionSchema, submitCrewAction, validVisit } from './submit-action'
 import { arrivalCommand, crewArrival, reportArrival } from './arrival'
 import { requiresCompletionVideo } from '../../core/ticket-desk'
 import { pilotRepairs } from './repair-bridge'
@@ -27,11 +27,6 @@ import { conflict, fail, rateLimited } from '../http/respond'
 const cookie='arbio_crew'
 const roleOf=(c: Contractor) => c.team === 'cleaning' ? 'cleaning' : 'maintenance'
 const activeStatuses=['dispatching','dispatched','accepted','scheduled','awaiting_follow_up','done_unconfirmed']
-const actionSchema = z.discriminatedUnion('kind', [
-  z.strictObject({kind:z.literal('accept')}), z.strictObject({kind:z.literal('decline')}),
-  z.strictObject({kind:z.literal('schedule'),window:z.strictObject({from:z.iso.datetime(),to:z.iso.datetime()})}),
-  z.strictObject({kind:z.literal('report'),outcome:z.enum(['done','partial','needs_part','no_access','wrong_team','not_done']),note:z.string().trim().min(1).max(1500)}),
-])
 const reportable = (job: TicketState) => ['accepted','scheduled','awaiting_follow_up'].includes(job.status)
 
 export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:RepairVisualReader,crewJobLink?:import('../http/types').AppOptions['crewJobLink']) {
@@ -207,7 +202,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:Rep
     const id=asId<TicketId>(c.req.param('id'))
     const t=own(deps.engine.world().tickets,id)
     if(!t) return fail(c,'not_found')
-    const schema=z.strictObject({requestId:z.uuid(),action:actionSchema,previewId:z.uuid().optional()})
+    const schema=z.strictObject({requestId:z.uuid(),action:crewActionSchema,previewId:z.uuid().optional()})
     const multipart = c.req.header('content-type')?.startsWith('multipart/form-data')
     if (multipart && (t.contractorId!==member.id || t.caseIds.length!==1)) return fail(c,'not_found')
     if (multipart && (videoUploads.size>=2 || videoUploads.has(member.id))) return rateLimited(c,5)

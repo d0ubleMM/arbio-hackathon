@@ -1,6 +1,7 @@
 import type { ContractorOutcome, CrewAction, HttpDeps, PerceptionModel, TicketState } from '@core/contracts'
 import type { z } from 'zod'
 import { interpretContractorText } from '../../adapters/mock/contractor'
+import { crewActionSchema } from '../crew/submit-action'
 import type { arrivalCommand } from '../crew/arrival'
 import { attributeVocabulary, operatingLanguageOf, timezoneOf } from '../engine/io/lookup'
 import { redactOutside, staysOfCases } from '../engine/io/redact'
@@ -88,7 +89,7 @@ function explicitCommand(text: string): Command | undefined {
 
 export type CrewInterpreter = PerceptionModel['interpretContractorMessage']
 export const asksStatus = (s: string) =>
-  /^(?:status|(?:wie|was)\s+(?:ist|steht|sieht)\b[^?!.]{0,80}\b(?:stand|status|auftrag)\b[^?!.]{0,45}|(?:what(?:'s| is)|how is)\s+(?:the |my )?(?:job |work )?(?:status|progress)(?: of my job)?)\s*[?!.]*$/iu.test(
+  /^(?:status|(?:wie|was) ist (?:denn |gerade )?(?:der (?:aktuelle |derzeitige )?|mein )(?:stand|status)(?: (?:meines|des|von meinem|vom|zum) (?:auftrags?|einsatz(?:es)?))?|wie (?:steht es um|läuft) (?:meinen?|den) (?:auftrag|einsatz)|(?:kannst du mir |bitte )?(?:den (?:aktuellen )?)(?:stand|status) (?:sagen|nennen)|gibt es (?:schon )?neuigkeiten(?: zum (?:auftrag|einsatz))?|(?:what(?:'s| is)|how is) (?:the |my )?(?:job |work )?(?:status|progress)(?: of my job)?)\s*[?!.]*$/iu.test(
     s.trim(),
   )
 export const asksJobs = (s: string) =>
@@ -128,7 +129,12 @@ export async function readCrewCommand(
       t.scope.level === 'building' ? undefined : t.scope.unitId,
     ),
   }
-  let result = await (interpret ?? interpretContractorText)(input)
+  let result
+  try {
+    result = await (interpret ?? interpretContractorText)(input)
+  } catch {
+    result = interpretContractorText(input)
+  }
   if (result && ['other', 'schedule', 'accept'].includes(result.intent) && !result.suspectedInjection) {
     // The shared local interpreter recognises “kann nicht kommen”; a day can separate those words in a polite refusal.
     const refusal =
@@ -139,7 +145,9 @@ export async function readCrewCommand(
   // A price or a conditional commitment requires an operator before it can book or finish work.
   if (
     result.details.costEstimate ||
-    /\b(?:wenn|falls|vorausgesetzt|unter der bedingung|provided|if|unless)\b/iu.test(text)
+    /(?:[€$£]|\b(?:euro|eur|chf|gbp|usd|dollars?|zuschlag|aufpreis|anfahrtspauschale|surcharge|wenn|falls|sofern|vorausgesetzt|aber nur|nur gegen|nur bei|es sei denn|unter der bedingung|provided|as long as|if|unless)\b)/iu.test(
+      text,
+    )
   )
     return { kind: 'question', text: safe }
   if (result.intent === 'question') return { kind: 'question', text: safe }
@@ -147,9 +155,17 @@ export async function readCrewCommand(
   if (result.intent === 'accept' && /\b(?:nicht|kein(?:e[nsrm]?)?|not|no|never|cannot|can't)\b/iu.test(text)) return
   if (result.intent === 'accept' || result.intent === 'decline')
     return { kind: 'action', action: { kind: result.intent } }
-  if (result.intent === 'schedule' && result.window)
+  if (
+    result.intent === 'schedule' &&
+    result.window &&
+    crewActionSchema.safeParse({ kind: 'schedule', window: result.window }).success
+  )
     return { kind: 'action', action: { kind: 'schedule', window: result.window } }
-  if (result.intent === 'report' && result.outcome) {
+  if (
+    result.intent === 'report' &&
+    result.outcome &&
+    crewActionSchema.safeParse({ kind: 'report', outcome: result.outcome, note: safe }).success
+  ) {
     if (
       result.outcome === 'done' &&
       /\b(?:nicht|noch nicht|not|isn't|wasn't|never)\s+(?:ganz |completely |yet )?(?:fertig|erledigt|repariert|behoben|done|fixed|finished)\b/iu.test(

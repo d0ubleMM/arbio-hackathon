@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto'
 import {
   type ContractorId,
-  type CrewAction,
   type EventEnvelope,
   type HttpDeps,
   type TicketState,
   type WorldState,
 } from '@core/contracts'
 import { crewArrival, reportArrival } from '../crew/arrival'
-import { submitCrewAction } from '../crew/submit-action'
+import { actionAllowed, submitCrewAction } from '../crew/submit-action'
 import type { WhatsAppStore } from './store'
 import { sameCrewJob, type CrewScope } from './crew-state'
 import {
@@ -33,6 +32,7 @@ export type CrewSpeech = (message: CrewMessage, authorized: () => boolean) => Pr
 export type CrewTools = { transcribe?: CrewSpeech; readMedia?: CrewMediaReader; interpret?: CrewInterpreter }
 const digest = (s: string) => createHash('sha256').update(s).digest('hex')
 export const crewTicketRef = (id: string) => digest(id).slice(0, 8).toUpperCase()
+const roster = (jobs: TicketState[]) => JSON.stringify(jobs.map((t) => t.id).sort())
 const ref = (t: TicketState) => crewTicketRef(t.id)
 const active = (t: TicketState) =>
   !t.mergedInto &&
@@ -137,6 +137,7 @@ export function createCrewChat(
       : selected
         ? all.find(
             (t) =>
+              (selected.roster ? selected.roster === roster(all) : all.length === 1) &&
               t.id === selected.ticket &&
               assignment(t)?.id === selected.assignment &&
               selected.selectedAt <= Date.parse(m.timestamp),
@@ -209,22 +210,39 @@ export function createCrewChat(
           key + '/' + job.id,
           m.from,
           'Auftrag #' + ref(job) + ' · ' + scrub(job, job.title) + ' · ' + states[job.status] + '.',
-          {...scope,jobCard:true},
+          { ...scope, jobCard: true },
           at + 86_400_000,
         )
     }
     if (asksJobs(text)) return listJobs()
     if (now() - at > 5 * 60_000)
       return reply('Diese Nachricht ist verspätet eingegangen. Bitte sende deinen aktuellen Einsatzstand erneut.')
-    const current = () => authorized(m.from, s)
+    const current = (world = deps.engine.world()) => authorized(m.from, s, world)
     const t = jobFrom(deps.engine.world(), s)
+    const prefix = 'crew:' + s.member + ':' + s.ticket + ':wa-' + m.message_uuid + ':'
+    const receipt = prefix + 'reply'
+    if (
+      t &&
+      t.contractorId === s.member &&
+      assignment(t)?.id === s.assignment &&
+      t.caseIds.some((id) =>
+        deps.engine
+          .eventsOfCase(id)
+          .some(
+            ({ payload: p }) =>
+              p.type === 'contractor.message_received' &&
+              p.ticketId === t.id &&
+              p.contractorId === s.member &&
+              p.channelMessageId.startsWith(prefix),
+          ),
+      )
+    )
+      return reply('Deine Rückmeldung ist bereits im Auftrag gespeichert.')
     if (!t || !current())
       return !s.ticket && !m.context?.message_uuid && !selectCommand.test(text) && all.length > 1
         ? listJobs()
         : reply(stale)
-    if (s.jobCard && m.context?.message_uuid) db.crew.select(m.from,s.member,t.id,s.assignment!,at)
-    const receipt = (action: CrewAction) =>
-      'crew:' + s.member + ':' + t.id + ':wa-' + m.message_uuid + ':' + digest(JSON.stringify(action))
+    if (s.jobCard && m.context?.message_uuid) db.crew.select(m.from, s.member, t.id, s.assignment!, at, roster(all))
     const latestScope = () => {
       const updated = deps.engine.world().tickets[t.id]
       if (!updated || updated.contractorId !== s.member || !active(updated) || assignment(updated)?.id !== s.assignment)
@@ -233,10 +251,10 @@ export function createCrewChat(
     }
     const status = () => reply('Auftrag #' + ref(t) + ' · ' + states[t.status] + '.', s)
     if (selectCommand.test(text)) {
-      db.crew.select(m.from, s.member, t.id, s.assignment!, at)
+      db.crew.select(m.from, s.member, t.id, s.assignment!, at, roster(all))
       return reply('Auftrag #' + ref(t) + ' ist ausgewählt. ' + help, s)
     }
-    if (asksStatus(text)) return status()
+    if (asksStatus(text) || t.status === 'done_unconfirmed') return status()
     const legacyConfirm = /^(?:bestätigen|bestaetigen|confirm)\s+([A-F0-9]{8})$/iu.exec(text)
     const token = legacyConfirm?.[1]?.toUpperCase() ?? (agreement.test(text) ? s.draftToken : undefined)
     let command: Command | undefined
@@ -299,12 +317,21 @@ export function createCrewChat(
       if (content) command = await readCrewCommand(deps, t, content, tools.interpret)
     }
     if (!current()) return reply(stale)
+    if (command?.kind === 'action' && !actionAllowed(t, command.action))
+      return reply('Dieser Schritt passt gerade nicht zum Auftrag. Der aktuelle Stand ist ' + states[t.status] + '.', s)
     if (m.message_type === 'video' || (command?.kind === 'action' && command.action.kind === 'report')) {
       const report =
         command?.kind === 'action' && command.action.kind === 'report'
           ? { ...command.action, note: scrub(t, command.action.note) }
           : undefined
-      const result = await crewVideoReport(deps, db, tools.readMedia, t, s, m.from, at, m, report, receipt, current)
+      const result = await crewVideoReport(deps, db, tools.readMedia, {
+        ticket: t,
+        scope: s,
+        source: m,
+        action: report,
+        receipt,
+        current,
+      })
       if (result) {
         if (token) db.crew.clearDraft(m.from, token)
         return reply(result, latestScope())
@@ -334,7 +361,7 @@ export function createCrewChat(
     } else if (command.kind === 'action') {
       const action =
         command.action.kind === 'report' ? { ...command.action, note: scrub(t, command.action.note) } : command.action
-      const recordedId = receipt(action)
+      const recordedId = receipt
       await submitCrewAction(deps, s.member, t.id, action, recordedId, (w) => authorized(m.from, s, w))
       const recorded = t.caseIds.some((id) =>
         deps.engine

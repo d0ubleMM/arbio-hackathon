@@ -36,6 +36,13 @@ export function crewChatState(db: DatabaseSync | PrivateSqliteDatabase) {
     CREATE TABLE IF NOT EXISTS crew_chat_questions(bundle TEXT PRIMARY KEY,phone TEXT NOT NULL,scope TEXT NOT NULL,expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS crew_chat_report_parts(phone TEXT NOT NULL,ticket TEXT NOT NULL,scope TEXT NOT NULL,part TEXT NOT NULL,at INTEGER NOT NULL,expires INTEGER NOT NULL, PRIMARY KEY(phone,ticket));
     CREATE TABLE IF NOT EXISTS crew_chat_drafts(phone TEXT PRIMARY KEY, token TEXT NOT NULL, scope TEXT NOT NULL, command TEXT NOT NULL, expires INTEGER NOT NULL);`)
+  if (
+    !db
+      .prepare('PRAGMA table_info(crew_chat_selected)')
+      .all()
+      .some((c) => c.name === 'roster')
+  )
+    db.exec('ALTER TABLE crew_chat_selected ADD COLUMN roster TEXT')
   return {
     reportPart(phone: string, scope: CrewScope, now: number) {
       db.prepare('DELETE FROM crew_chat_report_parts WHERE expires<=?').run(now)
@@ -62,12 +69,13 @@ export function crewChatState(db: DatabaseSync | PrivateSqliteDatabase) {
         )
     },
     recentVoicePrompt(phone: string, at: number) {
-      const messages = db
+      const last = db
         .prepare(
-          "SELECT crewScope FROM outbound WHERE phone=? AND crewScope IS NOT NULL AND submittedAt BETWEEN ? AND ? AND state IN ('submitted','delivered','read') ORDER BY rowid DESC LIMIT 2",
+          'SELECT crewScope,state FROM outbound WHERE phone=? AND submittedAt BETWEEN ? AND ? ORDER BY rowid DESC LIMIT 1',
         )
-        .all(phone, at - 300_000, at)
-      const latest = messages[0] && (JSON.parse(String(messages[0].crewScope)) as CrewScope)
+        .get(phone, at - 300_000, at)
+      if (!last?.crewScope || !['submitted', 'delivered', 'read'].includes(String(last.state))) return
+      const latest = JSON.parse(String(last.crewScope)) as CrewScope
       if (!latest?.draftToken) return
       const prompts = db
         .prepare(
@@ -101,13 +109,15 @@ export function crewChatState(db: DatabaseSync | PrivateSqliteDatabase) {
     },
     selected(phone: string, member: ContractorId) {
       return db
-        .prepare('SELECT ticket,assignment,selectedAt FROM crew_chat_selected WHERE phone=? AND member=?')
-        .get(phone, member) as { ticket: TicketId; assignment: string; selectedAt: number } | undefined
+        .prepare('SELECT ticket,assignment,selectedAt,roster FROM crew_chat_selected WHERE phone=? AND member=?')
+        .get(phone, member) as
+        | { ticket: TicketId; assignment: string; selectedAt: number; roster: string | null }
+        | undefined
     },
-    select(phone: string, member: ContractorId, ticket: TicketId, assignment: string, at: number) {
+    select(phone: string, member: ContractorId, ticket: TicketId, assignment: string, at: number, roster: string) {
       db.prepare(
-        'INSERT INTO crew_chat_selected VALUES(?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET member=excluded.member,ticket=excluded.ticket,assignment=excluded.assignment,selectedAt=excluded.selectedAt WHERE crew_chat_selected.selectedAt<=excluded.selectedAt',
-      ).run(phone, member, ticket, assignment, at)
+        'INSERT INTO crew_chat_selected(phone,member,ticket,assignment,selectedAt,roster) VALUES(?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET member=excluded.member,ticket=excluded.ticket,assignment=excluded.assignment,selectedAt=excluded.selectedAt,roster=excluded.roster WHERE crew_chat_selected.selectedAt<=excluded.selectedAt',
+      ).run(phone, member, ticket, assignment, at, roster)
     },
     draft(phone: string, token: string, scope: CrewScope, command: string, expires: number) {
       db.prepare('DELETE FROM crew_chat_drafts WHERE expires<=?').run(expires - 300_000)

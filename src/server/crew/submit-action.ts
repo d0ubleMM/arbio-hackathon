@@ -11,6 +11,27 @@ import {
 import { requiresCompletionVideo } from '../../core/ticket-desk'
 
 import { own } from '../http/guards'
+import { z } from 'zod'
+
+export const crewActionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('accept') }),
+  z.strictObject({ kind: z.literal('decline') }),
+  z.strictObject({
+    kind: z.literal('schedule'),
+    window: z.strictObject({ from: z.iso.datetime(), to: z.iso.datetime() }),
+  }),
+  z.strictObject({
+    kind: z.literal('report'),
+    outcome: z.enum(['done', 'partial', 'needs_part', 'no_access', 'wrong_team', 'not_done']),
+    note: z.string().trim().min(1).max(1500),
+  }),
+])
+
+export function actionAllowed(ticket: TicketState, action: CrewAction) {
+  return action.kind === 'accept' || action.kind === 'decline'
+    ? ['dispatching', 'dispatched'].includes(ticket.status)
+    : ['accepted', 'scheduled', 'awaiting_follow_up'].includes(ticket.status)
+}
 
 export function validVisit(
   deps: HttpDeps,
@@ -70,6 +91,8 @@ export function submitCrewAction(
         !!t &&
         t.contractorId === contractorId &&
         authorized(world) &&
+        actionAllowed(t, action) &&
+        crewActionSchema.safeParse(action).success &&
         (action.kind !== 'schedule' || validVisit(deps, world, t, action.window)) &&
         (action.kind !== 'report' || action.outcome !== 'done' || !requiresCompletionVideo(t) || !!videoId)
       )
