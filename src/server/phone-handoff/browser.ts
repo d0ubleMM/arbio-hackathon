@@ -4,7 +4,7 @@ import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { asId, isoTime, type CaseId, type HttpDeps, type StaffId } from '@core/contracts'
+import { asId, isoTime, type CaseId, type HandoverReason, type HttpDeps, type StaffId } from '@core/contracts'
 import { phoneDigits } from '../../adapters/vonage/phone'
 import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from './audio-relay'
 import { own, staffGrant, STAFF_COOKIE } from '../http/guards'
@@ -265,7 +265,7 @@ export function createBrowserCalls({
     return !!row && !!db.prepare(`UPDATE phone_web_sessions SET state='unrecorded'
       WHERE id=? AND bridge=0 AND state='waiting' AND guest_ok IS NULL AND staff_id IS NULL`).run(row.id).changes
   }
-  async function openSession(id: CaseId, sender: string, nativeRoom?: string, allowed?: () => boolean) {
+  async function openSession(id: CaseId, sender: string, nativeRoom?: string, allowed?: () => boolean, reason: HandoverReason = 'guest_requested') {
     const ownsNativeLeg = () => !nativeRoom || (bridgeActive?.(nativeRoom) === true && allowed?.() !== false)
     if (!ownsNativeLeg() || (!nativeRoom && caseReserved?.(id))) return
     const c = own(deps.engine.world().cases, id),
@@ -300,7 +300,7 @@ export function createBrowserCalls({
             payload: {
               type: 'case.handed_over',
               caseId: id,
-              reason: 'guest_requested',
+              reason,
               summary: [
                 c.language.startsWith('de')
                   ? 'Audiogespräch über WhatsApp angefragt.'

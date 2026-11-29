@@ -24,7 +24,11 @@ interface Callbacks {
   failed(): void
 }
 
-export type OpenConversation = (brief: LiveSessionBrief, callbacks: Callbacks) => Conversation
+export type OpenConversation = (brief: LiveSessionBrief, callbacks: Callbacks, audioOnly?: true) => Conversation
+
+export function audioPhoneTool(name: string): boolean {
+  return ['report_fact', 'instruct_step', 'report_step_result', 'finish'].includes(name)
+}
 
 const endpoint = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 const blob = z.object({ mimeType: z.string(), data: z.string().max(512 * 1024) })
@@ -57,9 +61,9 @@ function connectGoogle(apiKey: string): WebSocket {
 
 /** A single directly authenticated server-to-Google connection. Only bounded PCM and preview images cross it. */
 export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, connect = connectGoogle): OpenConversation {
-  return (brief, cb) => {
+  return (brief, cb, audioOnly) => {
     const socket = connect(config.apiKey)
-    const declarations = functionDeclarations(brief).filter(d => d.name !== 'say' && d.name !== 'wait').map(d => d.name === 'highlight' ? highlight : d)
+    const declarations = functionDeclarations(brief).filter(d => audioOnly ? audioPhoneTool(d.name) : d.name !== 'say' && d.name !== 'wait').map(d => d.name === 'highlight' ? highlight : d)
     const allowed = new Set(declarations.map(d => d.name))
     let ready = false
     let closed = false
@@ -113,7 +117,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     }
     socket.on('open', () => write({ setup: {
       model: 'models/' + config.model.replace(/^models\//, ''), generationConfig: { responseModalities: ['AUDIO'] },
-      systemInstruction: { parts: [{ text: systemInstruction(brief, true) }] },
+      systemInstruction: { parts: [{ text: systemInstruction(brief, true, audioOnly) }] },
       inputAudioTranscription: {}, outputAudioTranscription: {}, tools: [{ functionDeclarations: declarations }],
     } }))
     socket.on('message', raw => {
@@ -126,7 +130,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
           ready = true
           clearTimeout(timer)
           cb.ready()
-          turn(contextText({ kind: 'start' }, cb.context()))
+          turn(contextText({ kind: 'start' }, cb.context(), audioOnly))
         }
         if (!ready) return
         const data = message.serverContent
@@ -186,7 +190,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       }
     }
     function frame(jpeg: string, ts: number, changed = false, point?: string) {
-      if (!ready || closed || !jpeg.startsWith('/9j/')) return
+      if (audioOnly || !ready || closed || !jpeg.startsWith('/9j/')) return
       // Keep a marked image until it has actually been sent. Previews never displace a guest gesture.
       if (point || !pendingFrame?.point) pendingFrame = { jpeg, ts, point, changed: changed || !!pendingFrame?.changed }
       if (point) { clearTimeout(frameTimer); frameTimer = undefined; holdFrameUntil = 0 }
@@ -209,6 +213,11 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       },
       event(event) {
         if (!ready || event.kind === 'start' || event.kind === 'observe') return
+        if (audioOnly) {
+          if (event.kind === 'time_low') turn('The call is nearly out of time. Summarize the spoken observations and finish.')
+          else if (event.kind === 'utterance') turn(event.text)
+          return
+        }
         if (event.kind === 'camera' && !event.on) clearCamera()
         if (event.kind === 'point') return frame(event.frame.jpegBase64, event.frame.ts, false, describeEvent(event))
         if (event.kind === 'camera' && event.on) return // The first actual frame starts the visual check.

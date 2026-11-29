@@ -1,3 +1,8 @@
+import type { LiveInspectionService } from '@core/contracts'
+import { liveCaseAccessible } from '@core/live-access'
+import { createNativeReception } from './native-reception'
+import { startNativeHuman } from './native-human'
+import { startNativeGemini } from './native-gemini'
 import { guestOwnsCase } from '@core/guest-access'
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -89,6 +94,7 @@ export function createCasePhoneHandoff({
   config,
   nativeCalling,
   agentCalling,
+  nativeLive,
   resolveWhatsAppCase,
   provider,
   resolveSender,
@@ -98,6 +104,7 @@ export function createCasePhoneHandoff({
   directory: string
   config?: PhoneConfig
   agentCalling?: boolean
+  nativeLive?: LiveInspectionService
   nativeCalling?: NativeWhatsAppCallingConfig
   resolveWhatsAppCase?: (phone: string) => CaseState | undefined
   provider?: PhoneProvider
@@ -160,14 +167,39 @@ export function createCasePhoneHandoff({
       resolveSender ? (resolveSender(caseId) ?? '') : (deps.directory.getGuest(r.guestId)?.phoneE164 ?? ''),
     )
   }
-  const browser = createBrowserCalls({ deps, db, boundSender, transcribe, bridgeActive:(ref:string):boolean=>agentRooms.active(ref), caseReserved:(id:CaseId):boolean=>agentRooms.reserved(id) })
+  let reception: ReturnType<typeof createNativeReception> | undefined
+  const browser = createBrowserCalls({
+    deps, db, boundSender, transcribe,
+    caseReserved: (id: CaseId): boolean => agentRooms.reserved(id) || reception?.busy(id) === true,
+    bridgeActive: (ref: string): boolean => agentRooms.active(ref) || reception?.active(ref) === true,
+  })
   app.route('/', browser.app)
-  const agentRooms = createAgentRooms(deps,db,boundSender,browser,agentCalling)
+  const agentRooms = createAgentRooms(deps, db, boundSender, {
+    ...browser,
+    canStartBridge: (id, ref) => !reception?.busy(id) && browser.canStartBridge(id, ref),
+  }, agentCalling)
   app.route('/',agentRooms.app)
   const transport = provider ?? (config && phoneProvider(config, deps))
   const now = () => deps.clock.now().valueOf()
+  if (nativeLive && nativeCalling && resolveWhatsAppCase) {
+    reception = createNativeReception({
+      origin: nativeCalling.origin, number: nativeCalling.number,
+      startAgent: ({ call, media, active, handoff, end }) => startNativeGemini({
+        caseId: call.caseId, engine: deps.engine, service: nativeLive, media, active, onHandoff: handoff, onEnd: end,
+      }),
+      startHuman: ({ call, ...input }) => startNativeHuman({ ...input, caseId: call.caseId, sender: call.sender, browser }),
+      revokeNotes: ref => browser.setGuestConsent(ref, false),
+    })
+  }
   const incoming = nativeCalling && resolveWhatsAppCase && createWhatsAppIncoming({
     db, config: nativeCalling, resolveCase: resolveWhatsAppCase, resolveSender, now,
+    agentBusy: reception && (id => reception?.busy(id) === true || agentRooms.reserved(id) || !browser.canStartBridge(id)),
+    agentOffer: reception && ((binding, retry) => {
+      const entitled = () => liveCaseAccessible(own(deps.engine.world().cases, binding.caseId), deps.directory, deps.clock.now())
+      return reception?.offer({
+        ...binding, permitted: finishing => entitled() && binding.permitted(finishing),
+      }, retry)
+    }),
   })
   const row = (id: string) => cast(db?.prepare('SELECT * FROM phone_calls WHERE id=?').get(id))
   const latest = (caseId: string) =>
@@ -689,9 +721,21 @@ export function createCasePhoneHandoff({
       }
     }
     const handled = incoming.event(data)
+    if (handled && typeof data.uuid === 'string' && typeof data.status === 'string') {
+      if (data.status === 'completed' || failed.has(data.status)) {
+        reception?.ended(data.uuid, data.status === 'completed' && data.disconnected_by === 'user')
+      }
+    }
     if (!handled && (incoming.legKnown(data.uuid) || (nativeEndpoint && data.status === 'completed')))
       deps.logger.warn('whatsapp.call_event_unmatched', { route: 'application' })
     return c.body(null, 204)
+  })
+  app.post(providerBase + '/whatsapp/:guestLeg/agent/:action', async (c) => {
+    if (!nativeCalling || !reception) return c.body(null, 404)
+    const raw = Buffer.from(await c.req.arrayBuffer())
+    if (!validWebhook(c.req.header('authorization'),raw, nativeCalling, now())) return c.body(null, 401)
+    const actions = await reception.control(c.req.param('guestLeg') ?? '', c.req.param('action') ?? '', await read(c))
+    return actions ? c.json(actions) : c.body(null, 410)
   })
   app.post(providerBase + '/whatsapp/:guestLeg/connection', async (c) => {
     if (!incoming || !nativeCalling) return c.body(null, 404)
@@ -1091,7 +1135,8 @@ export function createCasePhoneHandoff({
   return {
     app,
     agentRooms,
-    isNativeBridge: (id:CaseId) => browser.isNativeBridge(id) || agentRooms.reserved(id),
+    nativeReception: reception,
+    isNativeBridge: (id: CaseId) => browser.isNativeBridge(id) || agentRooms.reserved(id) || reception?.busy(id) === true,
     invite,
     callbackControl,
     currentCallbackNotice,
@@ -1099,6 +1144,7 @@ export function createCasePhoneHandoff({
     async close() {
       if (timer) clearInterval(timer)
       await processing
+      await reception?.close()
       agentRooms.close()
       await browser.close()
       db?.close()
