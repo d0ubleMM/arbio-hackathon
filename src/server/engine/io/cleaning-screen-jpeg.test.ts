@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { expect, it } from 'vitest'
 import { jpegSize } from '@adapters/gemini/metadata'
-import { CLEAN_TINY_JPEG } from '@adapters/gemini/media-samples'
+import { CLEAN_TINY_JPEG, SAMPLE_PNG } from '@adapters/gemini/media-samples'
 import { cleaningScreenJpeg } from './cleaning-screen-jpeg'
 
 it('uses an already screenable raster without another encoding', async () => {
@@ -16,4 +16,10 @@ it.skipIf(spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0)('
   expect(checked).toBeDefined()
   expect(checked?.byteLength).toBeLessThanOrEqual(400000)
   expect(jpegSize(checked!)).toEqual({ width: 800, height: 600 })
+})
+
+it.skipIf(spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0)('turns a validated crew PNG into the JPEG that can be screened and compared', async () => {
+  const image = await cleaningScreenJpeg(SAMPLE_PNG, 'image/png')
+  expect(image?.subarray(0, 3)).toEqual(new Uint8Array([255, 216, 255]))
+  expect(jpegSize(image!)).toEqual({ width: 32, height: 16 })
 })
