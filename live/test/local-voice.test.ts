@@ -35,7 +35,6 @@ function utter(session: Pick<VoiceInSession, 'push'>, frame = voice, change = fr
 }
 
 test('legacy live turns use 16 kHz PCM in the local recognizer after silence', async () => {
-  const { events, handlers } = status()
   const port = createLocalVoiceIn(config, async (selected, pcm, language, options) => {
     assert.equal(selected, config)
     assert.equal(language, 'de')
@@ -43,18 +42,21 @@ test('legacy live turns use 16 kHz PCM in the local recognizer after silence', a
     assert.deepEqual(pcm.subarray(0, voice.length), voice)
     return 'Das Wasser ist kalt.'
   })
-  const session = port.open({ language: 'de' }, handlers)
-  assert.equal(session.isSpeaking?.(), false)
-  for (let x = 0; x < 10; x++) session.push(voice)
-  for (let x = 0; x < 10; x++) session.push(changedPitch)
-  assert.equal(session.isSpeaking?.(), true)
-  assert.deepEqual(events, [])
-  for (let x = 0; x < 33; x++) session.push(quiet)
-  assert.equal(session.isSpeaking?.(), true)
-  await setImmediate()
-  assert.equal(session.isSpeaking?.(), false)
-  assert.deepEqual(events, ['start', 'Das Wasser ist kalt.'])
-  session.close()
+  for (const ending of [voice, changedPitch]) {
+    const { events, handlers } = status()
+    const session = port.open({ language: 'de' }, handlers)
+    assert.equal(session.isSpeaking?.(), false)
+    for (let x = 0; x < 10; x++) session.push(voice)
+    for (let x = 0; x < 10; x++) session.push(ending)
+    assert.equal(session.isSpeaking?.(), true)
+    assert.deepEqual(events, ending === voice ? [] : ['start'])
+    for (let x = 0; x < 33; x++) session.push(quiet)
+    assert.equal(session.isSpeaking?.(), true)
+    await setImmediate()
+    assert.equal(session.isSpeaking?.(), false)
+    assert.deepEqual(events, ['start', 'Das Wasser ist kalt.'])
+    session.close()
+  }
 })
 
 test('closing the call cancels local speech processing and discards a late result', async () => {
