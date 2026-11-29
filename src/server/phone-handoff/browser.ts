@@ -38,6 +38,7 @@ type Row = {
   consent_revision: number
   incomplete: number
   video_scope: string | null
+  staff_join_revision: number | null
 }
 export function createBrowserCalls({
   deps,
@@ -84,6 +85,9 @@ export function createBrowserCalls({
         THEN 1 ELSE incomplete END
       WHERE bridge=0 AND operator_filing=0 AND state='waiting' AND expires>?`).run(+deps.clock.now())
   }
+  if (!columns.includes('staff_join_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN staff_join_revision INTEGER')
+  const recordStaffJoin = db.prepare(`UPDATE phone_web_sessions SET staff_join_revision=?
+    WHERE id=? AND state='waiting' AND call_id=? AND staff_id=?`)
   db.exec(`CREATE TABLE IF NOT EXISTS phone_pending_voice_turns (
     room TEXT NOT NULL, side TEXT NOT NULL, turn TEXT NOT NULL, PRIMARY KEY(room,side,turn))`)
   const rememberTurn = db.prepare(`INSERT OR IGNORE INTO phone_pending_voice_turns
@@ -472,7 +476,8 @@ export function createBrowserCalls({
   }
   function staffView(id: CaseId, who: StaffId) {
     const r = current(id)
-    if (!available(r)) return { configured: false, mode: 'browser' }
+    if (!available(r) || (r.state === 'waiting' && r.call_id !== callLifecycle(deps.engine.eventsOfCase(id)).callId))
+      return { configured: false, mode: 'browser' }
     const mine = r.staff_id === who,
       canClaim = !r.staff_id || mine || deps.tokens.hasActiveStaffSession?.(r.staff_id) === false
     return { ...view(r, true), mine, canClaim, ...(!mine && { staffConsent: null, notes: false }) }
@@ -677,7 +682,13 @@ export function createBrowserCalls({
           if (response.ok) acknowledgeTurn.run(r.id, side, key)
           return response
         }
-        return forward(c.req.raw, to + segment)
+        const response = await forward(c.req.raw, to + segment)
+        if (side === 'staff' && segment === '/join' && c.req.method === 'POST' && response.ok) {
+          const state = callLifecycle(deps.engine.eventsOfCase(r.case_id))
+          if (state.callId === r.call_id && state.owner === r.staff_id)
+            recordStaffJoin.run(state.phaseRevision, r.id, r.call_id, r.staff_id)
+        }
+        return response
       })
   }
   return {
@@ -763,10 +774,14 @@ export function createBrowserCalls({
     /** Read only: the open audio room of the case and whether a team member joined it. */
     staffCall(id: CaseId) {
       const r = current(id)
-      if (!available(r) || r.state !== 'waiting' || r.video_scope || (r.bridge && !bridgeActive?.(r.id))) return
-      // An invitation the guest has not opened yet keeps nobody waiting.
-      if (!r.bridge && r.guest_ok === null) return
-      const joined = !!r.staff_id && deps.tokens.hasActiveStaffSession?.(r.staff_id) !== false
+      if (!available(r) || r.state !== 'waiting' || (r.bridge && !bridgeActive?.(r.id))) return
+      // A camera handoff already comes from the guest requesting reception in their active session.
+      if (!r.bridge && !r.video_scope && r.guest_ok === null) return
+      const state = callLifecycle(deps.engine.eventsOfCase(id))
+      if (!state.callId || r.call_id !== state.callId) return
+      // An existing case owner can connect their audio directly without a second join.
+      const joined = !!r.staff_id && r.staff_id === state.owner && deps.tokens.hasActiveStaffSession?.(r.staff_id) !== false &&
+        (r.staff_join_revision === state.phaseRevision || !!relay.connection(id, r.id, 'staff'))
       return { whatsApp: r.bridge === 1, joined, since: r.expires - roomLifetime }
     },
     app,

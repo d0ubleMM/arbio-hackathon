@@ -856,6 +856,7 @@ it('reclaims a waiting room after operator logout and service restart, requiring
     await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
     await f.parse(f.post(guest + '/consent', { transcription: true }))
     await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+    expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['connected'])
     const previous = callLifecycle(f.deps.engine.eventsOfCase(f.id)).owner!
     expect(await f.parse(f.get(desk, inc))).toMatchObject({
       canClaim: false,
@@ -865,6 +866,7 @@ it('reclaims a waiting room after operator logout and service restart, requiring
     expect((await f.post(staff + '/consent', { transcription: true }, inc)).status).toBe(409)
     f.deps.tokens.revokeStaffSession(f.staff.cookie.split('=')[1]!)
     await f.restart()
+    expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['waiting'])
     const next = second()
     expect(await f.parse(f.get(desk, next))).toMatchObject({
       canClaim: true,
@@ -882,7 +884,9 @@ it('reclaims a waiting room after operator logout and service restart, requiring
     expect((await turn()).status).toBe(403)
     await f.parse(f.post(guest + '/consent', { transcription: true }))
     expect((await turn()).status).toBe(403)
+    expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['waiting'])
     await f.parse(f.post(staff + '/call/join', { callId }, next))
+    expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['connected'])
     const owner = callLifecycle(f.deps.engine.eventsOfCase(f.id)).owner
     expect(owner).not.toBe(previous)
     await f.parse(
@@ -1410,17 +1414,32 @@ it('lists a guest waiting for a WhatsApp AI call in the inbox without changing t
   }
 })
 
-it('lists a browser audio call once the guest is in the room, and as running after staff joins', async () => {
-  const f = await fixture(false)
+it('lists only the current audio generation and distinguishes staff consent from a room join', async () => {
+  const f = await fixture(false, false, false, false, true)
   try {
+    const casePath = '/api/staff/cases/' + f.id
+    const browser = casePath + '/phone/browser'
     const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]!
-    // An invitation the guest has not opened keeps nobody waiting.
-    expect(f.svc().callsWaiting()).toEqual([])
+    const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId
+    const listed = () => f.svc().callsWaiting().map(call => [call.kind, call.state])
+    expect(listed()).toEqual([])
     await f.parse(f.post('/api/phone/web/' + token + '/consent', { transcription: false }))
-    expect(f.svc().callsWaiting()).toEqual([expect.objectContaining({ caseId: f.id, kind: 'browser', state: 'waiting' })])
-    expect((await f.get('/api/phone/web/' + token)).status).toBe(200)
-    await f.parse(f.post('/api/staff/cases/' + f.id + '/phone/browser/consent', { transcription: false }, f.staff))
-    expect(f.svc().callsWaiting()).toEqual([expect.objectContaining({ caseId: f.id, kind: 'browser', state: 'connected' })])
+    expect(listed()).toEqual([['browser', 'waiting']])
+    await f.parse(f.post(browser + '/consent', { transcription: false }, f.staff))
+    expect.soft(listed()).toEqual([['browser', 'waiting']])
+    expect((await f.post(browser + '/call/join', { callId: 'wrong-call' }, f.staff)).status).toBe(409)
+    expect.soft(listed()).toEqual([['browser', 'waiting']])
+
+    await f.parse(f.post(browser + '/call/join', { callId }, f.staff))
+    expect(listed()).toEqual([['browser', 'connected']])
+    await f.restart()
+    expect(listed()).toEqual([['browser', 'connected']])
+
+    // The normal case desk can also return the conversation, outside the browser phone subrouter.
+    expect((await f.mainApp.fetch(json('POST', casePath + '/return', {}, f.staff))).status).toBe(200)
+    expect(callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId).toBeUndefined()
+    expect.soft(listed()).toEqual([])
+    expect.soft(await f.parse(f.get(casePath + '/phone', f.staff))).not.toMatchObject({ state: 'waiting' })
   } finally {
     await f.close()
   }
