@@ -1,3 +1,4 @@
+import { isConversationTurn } from '../guest-turns'
 import type { NewEvent, TicketPriority, TicketState } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import type { CaseView } from './case-view'
@@ -29,7 +30,7 @@ const ANSWERING = new Set<NewEvent['payload']['type']>([
 
 /** The guest wrote last: their newest message has no answer from us yet (imported history counts). */
 export function guestWaitingForReply(view: CaseView): boolean {
-  const last = view.case.transcript.at(-1)
+  const last = view.case.transcript.findLast(isConversationTurn)
   return last !== undefined && last.from === 'guest' && !guestUnaware(view.case)
 }
 

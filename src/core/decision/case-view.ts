@@ -1,3 +1,4 @@
+import { isGuestTurn } from '../guest-turns'
 import type {
   Actor,
   CaseId,
@@ -60,7 +61,7 @@ export function unitScope(c: CaseState): KnowledgeScope {
 }
 
 export function guestMessageCount(c: CaseState): number {
-  return c.transcript.filter(entry => entry.from === 'guest').length
+  return c.transcript.filter(isGuestTurn).length
 }
 
 /** Whether the agent itself has written to the guest since the system took the case over. */

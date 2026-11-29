@@ -4,6 +4,7 @@ import type {
   BuildingId,
   CaseId,
   ContractorId,
+  EventId,
   KnowledgeId,
   MediaId,
   PlanId,
@@ -82,12 +83,12 @@ export const guestOpenCase = z.strictObject({
   language: languageTag.optional(),
 })
 
-export const guestMessage = z.strictObject({ text: text(4000) })
+export const guestMessage = z.strictObject({ text: text(4000), checkId: id<EventId>().optional() })
 
 export const guestAnswer = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('fact'), factKey: z.string().regex(KEY), value: factValue, label: text(300) }),
   z.strictObject({ kind: z.literal('self_help_result'), stepId: z.string().regex(KEY), worked: z.boolean() }),
-  z.strictObject({ kind: z.literal('resolution'), worked: z.boolean(), note: z.string().trim().max(1000).optional() }),
+  z.strictObject({ kind: z.literal('resolution'), checkId: id<EventId>().optional(), worked: z.boolean(), note: z.string().trim().max(1000).optional() }),
   z.strictObject({ kind: z.literal('human_offer'), accepted: z.boolean() }),
   z.strictObject({ kind: z.literal('compensation'), ruleId: z.string().regex(KEY), accepted: z.boolean() }),
   z.strictObject({ kind: z.literal('finding'), mediaId: ids.media, index: z.number().int().min(0).max(MAX_FINDING_INDEX), confirmed: z.boolean() }),

@@ -1,4 +1,5 @@
 import { detectGuestEmergency, guestEmergencyGuidance } from '@core/guest-emergency'
+import { completionReply, requestsWorkCheckRenewal, WORK_CHECK_UNAVAILABLE } from '@core/guest-turns'
 import { guestAnswers, isGuestDecision } from './guest-answers'
 import { guestAnswerTurns, mayContainGuestCode, publicPartOfCodeMessage } from './guest-answer-turn'
 import { guestCodeSpool } from './guest-code-spool'
@@ -161,10 +162,17 @@ export function createGuestWhatsApp(
   }
 
   function askKey(ask:GuestCaseView['pendingAsk'],cs:CaseState) {
-    if (ask?.kind === 'resolution') return 'resolution/'+cs.resolution.checkSentAt
+    if (ask?.kind === 'resolution') return 'resolution/'+(ask.checkId ?? cs.resolution.checkSentAt)
     if (ask?.kind === 'plan') return 'plan/'+ask.planId+'/'+ask.version
     if (ask?.kind === 'self_help_result') return 'self-help/'+ask.stepId+'/'+cs.selfHelp.at(-1)?.attempt+'/'+cs.selfHelp.at(-1)?.at
     return undefined
+  }
+  function matchesAsk(key: string, ask: GuestCaseView['pendingAsk'], cs: CaseState): boolean {
+    if (key === askKey(ask, cs)) return true
+    // Outbox rows written by earlier versions used the clock. Honour an unambiguous earlier delivery.
+    if (ask?.kind !== 'resolution' || !ask.checkId || key !== 'resolution/'+cs.resolution.checkSentAt) return false
+    const checks = engine.eventsOfCase(cs.id).filter(e => e.payload.type === 'resolution.check_sent' && e.at === cs.resolution.checkSentAt)
+    return checks.length === 1 && checks[0]?.id === ask.checkId
   }
   function prompt(view: GuestCaseView, cs: CaseState) {
     const ask = view.pendingAsk
@@ -337,7 +345,8 @@ export function createGuestWhatsApp(
         .eventsOfCase(c.id)
         .some((e) => e.payload.type === 'guest.message_received' && e.payload.messageId === messageId),
     )
-    const prompted = lastPrompt && histories.find(c => c.id === lastPrompt.caseId && c.status !== 'resolved')
+    const promptCase = lastPrompt && histories.find(c => c.id === lastPrompt.caseId)
+    const prompted = promptCase?.status === 'resolved' ? undefined : promptCase
     const active = previous ?? (newIssue ? undefined : prompted ?? histories.filter((c) => c.status !== 'resolved').sort((a, b) => b.lastSeq - a.lastSeq)[0])
     const caseId = active?.id ?? asId<CaseId>('case-wa-' + reception.slice(0, 30))
     const mediaKind =
@@ -353,16 +362,17 @@ export function createGuestWhatsApp(
         ? 'de'
         : (directory.getGuest(stay.guestId)?.language ?? 'en'))
     const de = language.startsWith('de')
-    const roomPrompt = !urgent && lastPrompt?.askKey?.startsWith('agent-room/') && m.context?.message_uuid && lastPrompt.delivered
-    if (roomPrompt && contact === 'resend' && prompted) {
-      const ref = lastPrompt.askKey!.slice(11)
+    const roomRef = !urgent && lastPrompt?.askKey?.startsWith('agent-room/') && m.context?.message_uuid && lastPrompt.delivered
+      ? lastPrompt.askKey.slice(11) : undefined
+    if (roomRef && contact === 'resend' && prompted) {
+      const ref = roomRef
       if (hooks.agentRooms?.invitation(prompted.id,from,ref))
         db.enqueue('agent-invite:'+ref+':'+reception,from,peer.stay,'',prompted.id,null,undefined,'agent-room/'+ref)
       else reply(de ? 'Diese Anrufeinladung ist abgelaufen. Frag hier nach einem neuen Anruf.' : 'That call invitation has expired. Ask for a new call here.',peer)
       return
     }
-    if (roomPrompt && /^(ja|nein|yes|no)[.! ]*$/iu.test(receivedText)) {
-      const accepted = !!prompted && hooks.agentRooms?.consent(prompted.id,from,lastPrompt.askKey!.slice(11),/^(ja|yes)/iu.test(receivedText), ts, acceptedAt)
+    if (roomRef && /^(ja|nein|yes|no)[.! ]*$/iu.test(receivedText)) {
+      const accepted = !!prompted && hooks.agentRooms?.consent(prompted.id,from,roomRef,/^(ja|yes)/iu.test(receivedText), ts, acceptedAt)
       reply(accepted ? (de ? 'Deine Auswahl zur Mitschrift ist gespeichert.' : 'Your transcription choice has been saved.') :
         (de ? 'Diese Anrufeinladung ist abgelaufen.' : 'This call invitation has expired.'),peer)
       return
@@ -430,6 +440,53 @@ export function createGuestWhatsApp(
         : answers[result]
       reply(response, peer, active?.id, undefined, result === 'confirmed' ? {kind:'confirmation',requestId:messageId} : undefined)
       return
+    }
+    if (!mediaKind && requestsWorkCheckRenewal(original)) {
+      if (previous) return
+      const target = quoted ? promptCase : active
+      const unavailable = () => reply(de ? WORK_CHECK_UNAVAILABLE.de : WORK_CHECK_UNAVAILABLE.en, peer, target?.id)
+      if (!target?.resolution.workCheck || target.status === 'resolved') { unavailable(); return }
+      const view = deps.core.visibility.guestCase(engine.world(), target.id, viewDeps(deps))
+      if (view.handledBy === 'team') { unavailable(); return }
+      if (view.pendingAsk?.kind === 'resolution') {
+        reply(view.pendingAsk.question + (de ? ' (Ja/Nein)' : ' (Yes/No)'), peer, target.id, askKey(view.pendingAsk, target))
+        return
+      }
+      if (!view.renewWorkCheckText) { unavailable(); return }
+      const written = await engine.submit([{ actor: { kind: 'guest', reservationId: stay.id }, payload: {
+        type: 'guest.message_received', caseId: target.id, messageId, text: original, via: 'chat', mediaIds: [],
+      } }], world => world.cases[target.id]?.lastSeq === target.lastSeq)
+      if (!written.length) throw Error('Case changed during completion renewal')
+      if (deps.core.visibility.guestCase(engine.world(), target.id, viewDeps(deps)).pendingAsk?.kind !== 'resolution') unavailable()
+      return
+    }
+    const completionAnswer = lastPrompt?.askKey?.startsWith('resolution/')
+      ? completionReply(original) ?? (yes.test(original) ? true : no.test(original) ? false : undefined) : undefined
+    const savedFeedback = previous?.transcript.find(turn => turn.id === messageId)?.relatesTo?.workCheckKey
+    if (!urgent && (!previous || savedFeedback) && promptCase && lastPrompt?.askKey && completionAnswer !== undefined) {
+      const view = deps.core.visibility.guestCase(engine.world(), promptCase.id, viewDeps(deps))
+      if (savedFeedback || !matchesAsk(lastPrompt.askKey, view.pendingAsk, promptCase)) {
+        const current = view.pendingAsk?.kind === 'resolution' ? view.pendingAsk : undefined
+        const negativeFeedback = !current && completionAnswer === false
+        if (negativeFeedback && !savedFeedback) {
+          // Keep the guest's own words and the question they answered, without applying them to a later decision.
+          const stored = await engine.submit([{ actor: { kind: 'guest', reservationId: stay.id }, payload: {
+            type: 'guest.message_received', caseId: promptCase.id, messageId, text: original, via: 'chat', mediaIds: [],
+            supersededWorkCheck: lastPrompt.askKey,
+          } }], world => world.cases[promptCase.id]?.lastSeq === promptCase.lastSeq)
+          if (!stored.length) throw Error('Case changed during completion feedback')
+        }
+        const stale = negativeFeedback
+          ? (de ? 'Deine Rückmeldung zur früheren Abschlussfrage ist beim Team vermerkt.' : 'Your feedback on the earlier completion question has been recorded for the team.')
+          : (de ? 'Diese Abschlussfrage ist nicht mehr aktuell.' : 'That completion question is no longer current.')
+        let body = stale
+        if (current) body += ' ' + current.question + (de ? ' (Ja/Nein)' : ' (Yes/No)')
+        else if (view.renewWorkCheckText) body += de
+          ? ' Wenn du den Abschluss erneut prüfen möchtest, schreibe „' + view.renewWorkCheckText + '“.'
+          : ' To review completion again, reply “' + view.renewWorkCheckText + '”.'
+        reply(body, peer, promptCase.id, askKey(current, promptCase))
+        return
+      }
     }
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
     const attachmentLabel = mediaKind ? labels[mediaKind] : de ? 'Nachricht' : 'Message'
@@ -537,11 +594,11 @@ export function createGuestWhatsApp(
         },
       })
       const ask = active && deps.core.visibility.guestCase(engine.world(), caseId, viewDeps(deps)).pendingAsk
-      if (!urgent && ask && active && lastPrompt?.askKey && lastPrompt.askKey===askKey(ask,active) && prompted?.id === caseId && (yes.test(text) || no.test(text))) {
+      if (!urgent && ask && active && lastPrompt?.askKey && matchesAsk(lastPrompt.askKey, ask, active) && prompted?.id === caseId && (completionAnswer !== undefined || yes.test(text) || no.test(text))) {
         let effect: EventPayload | undefined
         if (ask.kind === 'self_help_result')
           effect = { type: 'self_help.result', caseId, stepId: ask.stepId, worked: yes.test(text), via: 'guest_report' }
-        if (ask.kind === 'resolution') effect = { type: 'resolution.reported', caseId, worked: yes.test(text) }
+        if (ask.kind === 'resolution' && completionAnswer !== undefined) effect = { type: 'resolution.reported', caseId, worked: completionAnswer }
         if (effect) events.push({ actor: guest, payload: effect })
         if (
           effect?.type === 'resolution.reported' &&
@@ -780,7 +837,7 @@ export function createGuestWhatsApp(
         const source=engine.eventsOfCase(cs.id).findLast(x=>x.seq<=e.seq &&
           (p.kind==='check' ? x.payload.type==='resolution.check_sent' :
            x.payload.type==='self_help.attempted' && x.payload.stepId===p.relatesTo?.stepId))
-        if (source?.payload.type==='resolution.check_sent') key='resolution/'+source.at
+        if (source?.payload.type==='resolution.check_sent') key='resolution/'+(source.payload.ticketIds.length ? source.id : source.at)
         if (source?.payload.type==='self_help.attempted') key='self-help/'+source.payload.stepId+'/'+source.payload.attempt+'/'+source.at
       }
       db.enqueue('event:'+e.id,peer.phone,peer.stay,text,cs.id,claim,p.type==='agent.message_sent'?p.arrivalNotice:undefined,key)
@@ -939,7 +996,7 @@ export function createGuestWhatsApp(
             if (!cs) { db.cancel(r.ref); continue }
             if (r.askKey && !isGuestDecision(r.askKey)) {
               const view = deps.core.visibility.guestCase(engine.world(), cs.id, viewDeps(deps))
-              if (cs.status === 'resolved' || askKey(view.pendingAsk, cs) !== r.askKey) {
+              if (cs.status === 'resolved' || !matchesAsk(r.askKey, view.pendingAsk, cs)) {
                 db.cancel(r.ref)
                 continue
               }

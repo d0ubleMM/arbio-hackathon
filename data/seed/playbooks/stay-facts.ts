@@ -271,7 +271,7 @@ export const arrivalTimeFact: FactSpec = {
   key: fact('stay.arrival_time'),
   type: 'text',
   description:
-    'Local time at which the guest expects to arrive at the apartment, as HH:mm (24 hours). Use the latest time the guest gave, for example after a delayed flight. Leave unset if no time is given.',
+    'Local check-in arrival time (HH:mm, midnight = 00:00). Use the guest’s current expected time, including an approximate ETA or a new ETA after a confirmed delay. Leave unset for a hypothetical delay, a question about permitted hours without an ETA, or an unrelated journey after check-in. If a plan and a contingency are both given, use the planned time.',
   source: 'guest',
   askGuest: { en: 'At about what time will you arrive at the apartment?', de: 'Um wie viel Uhr ungefähr kommst du an der Wohnung an?' },
   summary: { en: 'Arrival at about {{value}}', de: 'Ankunft gegen {{value}}' },
@@ -281,7 +281,7 @@ export const arrivalTimeFact: FactSpec = {
 export const lateArrivalFact: FactSpec = {
   key: fact('stay.late_arrival'),
   type: 'boolean',
-  description: 'true if the guest will arrive at the apartment after 22:00 local time, including after midnight. false if earlier. Leave unset if unclear.',
+  description: 'Only the first arrival to start this stay. If the guest has already checked in and later returns from an outing, leave unset even when they are locked out at night. For the first check-in, use their current ETA (approximate counts) or the time they actually reached the property: true after 22:00 including midnight and overnight, false at or before 22:00 in the evening. Leave unset for a possible delay or a question about allowed hours. A contingency does not replace their planned ETA.',
   source: 'guest',
   summary: { en: 'Late arrival: {{value}}', de: 'Späte Anreise: {{value}}' },
   requiredFor: [],
