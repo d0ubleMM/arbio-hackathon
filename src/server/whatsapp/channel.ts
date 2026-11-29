@@ -316,8 +316,13 @@ export function createGuestWhatsApp(
     }
     const newIssue = !quoted && !privateCode && /^(?:(?:ein |mein )?neues (?:anliegen|problem)|ich habe (?:noch )?ein anderes problem|(?:a )?new (?:issue|problem)|i have (?:another|a different) (?:issue|problem))\s*[:,–—-]\s*\S/iu.test(original)
     const lastPrompt = newIssue ? undefined : db.prompt(from, stay.id, at, m.context?.message_uuid)
-    const intent = urgent ? undefined : guestContact(original, Boolean(hooks.browserAssistant || hooks.agentRooms || hooks.directVoice))
-    const contact = hooks.browserAssistant && intent === 'ai_call' ? 'video' : intent
+    const nativeCalling = Boolean(cfg.nativeCalling)
+    const whatsAppAssistant = Boolean(hooks.agentRooms || hooks.directVoice)
+    let contact = urgent ? undefined : guestContact(original, Boolean(whatsAppAssistant || nativeCalling || hooks.browserAssistant))
+    if (contact === 'ai_call' && !whatsAppAssistant) {
+      if (nativeCalling) contact = 'call'
+      else if (hooks.browserAssistant) contact = 'video'
+    }
     const quotedResend = contact === 'resend' && m.context?.message_uuid &&
       db.cameraOffers(from, stay.id, at, m.context.message_uuid).length > 0
     const video = !urgent && (roomLink?.mode === 'video' || contact === 'video' || contact === 'video_link' || !!quotedResend)
@@ -708,7 +713,6 @@ export function createGuestWhatsApp(
           'Your callback request has expired. Let us know here if you would still like us to call.',peer,caseId)
         return
       }
-      const nativeCalling = 'nativeCalling' in cfg && !!cfg.nativeCalling
       const msg = callback ? await hooks.phone?.(caseId, '+' + from, {requestId:messageId})
         : nativeCalling ? (de ? 'Für einen Anruf tippe oben im WhatsApp-Chat auf den Hörer.' : 'To call, tap the phone at the top of this WhatsApp chat.')
         : await hooks.phone?.(caseId, '+' + from)

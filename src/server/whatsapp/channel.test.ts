@@ -2017,7 +2017,7 @@ it('takes a native WhatsApp call on the paired guest case while the web team and
     testPhone: undefined,
     testStay: undefined,
     nativeCalling: cfg,
-  })
+  }, undefined, false, { browserAssistant: true }, false, availableLive)
   const deskConfig = await h.app.request('/api/staff/whatsapp', { headers: h.headers })
   expect(await deskConfig.json()).toMatchObject({ sandbox: false, inboundCalling: 'configured' })
   const phone = createCasePhoneHandoff({
@@ -2055,6 +2055,10 @@ it('takes a native WhatsApp call on the paired guest case while the web team and
   await h.callback('inbound', h.incoming(new URL(url).searchParams.get('text')!))
   await h.callback('inbound', h.incoming('Hallo, die Heizung bleibt kalt.'))
   const cs = Object.values(h.engine.world().cases)[0]!
+  const beforeVoiceRequest = h.sent.length
+  await h.callback('inbound', h.incoming('Can I call you?'))
+  expect(h.sent.slice(beforeVoiceRequest)).toHaveLength(1)
+  expect(h.sent.at(-1)?.text).toMatch(/Hörer|phone at the top/i)
   expect(h.channel.caseForIncomingCall(handset)?.id).toBe(cs.id)
   const leg = newCall()
   const unsigned = await app.request(answerPath, { method: 'POST', body: JSON.stringify(leg) })
@@ -3310,6 +3314,29 @@ it('invites the guest to show a dirty spot in its room with one private camera l
   const [cs] = Object.values(h.engine.world().cases)
   expect(cs?.transcript.filter(t => t.relatesTo?.stepId === 'whatsapp_visual_inspection')).toHaveLength(1)
   expect(availableLive.create).not.toHaveBeenCalled()
+})
+
+it('keeps WhatsApp voice and video separate when the browser assistant and the supervised voice room are both enabled', async () => {
+  const link = 'https://call.whatsapp.com/voice/OnlyForThisFixture'
+  const offer = vi.fn(() => 'voice-room')
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {
+    browserAssistant: true,
+    agentRooms: { offer, invitation: () => link, consent: () => false, waitForLink: () => false, deliverReady: () => {} },
+  }, true, availableLive)
+  await h.callback('inbound', h.incoming('Mein Schlüssel fehlt.'))
+  const start = h.sent.length
+  const request = h.incoming('Ich möchte die KI anrufen.')
+  await h.callback('inbound', request)
+  await h.callback('inbound', request)
+  expect(offer).toHaveBeenCalledTimes(1)
+  expect(offer).toHaveBeenCalledWith(expect.any(String), handset, 'voice', undefined)
+  expect(h.sent.slice(start).map(row => row.text)).toEqual([link])
+
+  const voiceMessage = h.sent.at(-1)!
+  await h.callback('inbound', h.incoming('Ich möchte einen Videochat starten.', randomUUID(), { context: { message_uuid: voiceMessage.id } }))
+  expect(h.sent.slice(start + 1)).toHaveLength(1)
+  expect(h.sent.at(-1)?.text).toContain('/live/?lang=de#invite=')
+  expect(offer).toHaveBeenCalledTimes(1)
 })
 
 it('offers the real browser call when the guest asks to speak to the AI', async () => {
