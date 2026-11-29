@@ -73,6 +73,7 @@ const yes = (a: Answer | null) => !!a && (a.id ? a.id === 'yes' : /\b(ja|yes|gen
 // S01 heating: boiler shows F.28
 // ---------------------------------------------------------------------------------------------
 function heating(b: LiveSessionBrief): Beat[] {
+  if (b.knownFacts.some(f => f.key === 'heating.scope' && f.value === 'building')) return generic(b)
   const k = kit(b)
   const STEPS: [string, string][] = [['Display', 'Display'], ['Druck', 'Pressure'], ['Reset', 'Reset'], ['Typenschild', 'Type plate'], ['Fertig', 'Done']]
   return [
