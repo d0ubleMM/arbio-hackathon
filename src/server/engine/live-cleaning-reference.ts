@@ -61,6 +61,13 @@ function complaintArea(c: CaseState) {
   }
 }
 
+function matchesComplaintRoom(room: string, target: TargetArea | undefined) {
+  if (!target) return true
+  const first = room.toLowerCase().trim().split(/[\s_./-]+/u)[0]
+  const labels = { kitchen: ['kitchen', 'küche'], bathroom: ['bathroom', 'bad', 'badezimmer'], bedding: ['bedroom', 'schlafzimmer', 'bedding'] }
+  return !!first && labels[target].includes(first)
+}
+
 function activeLiveCase(deps: CleaningComparisonDeps, world: WorldState, caseId: CaseId, sessionId: string) {
   const c = world.cases[caseId]
   if (!c || c.id !== caseId || c.owner.kind !== 'agent' || c.status === 'handed_over' ||
@@ -168,7 +175,7 @@ export function createCleaningComparison(
       if (c.playbookId !== 'cleanliness') return
       const eligible = unit.referenceMedia.filter(r =>
         r.cleaningComparisonApproved === true && (r.source === 'cleaning' || r.source === 'inspection') && !!r.room.trim() &&
-        r.mediaId === input.referenceMediaId)
+        r.mediaId === input.referenceMediaId && matchesComplaintRoom(r.room, targetArea))
       if (eligible.length === 1) return { source: { purpose: 'clean_reference', photo: eligible[0]! } }
     }
 

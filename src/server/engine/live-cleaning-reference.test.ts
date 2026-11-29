@@ -93,6 +93,13 @@ describe('current camera view and the approved reference of the same stay', () =
     expect(await f.compare(f.input)).toMatchObject({ verdict: 'unclear', sameArea: false })
   })
 
+  it('refuses a clean reference slot from a different room of the same apartment', async () => {
+    const f = await setup()
+    f.confirm('kitchen_dirty')
+    expect(await f.compare(f.input)).toMatchObject({ verdict: 'unclear', sameArea: false })
+    expect(f.model).not.toHaveBeenCalled()
+  })
+
   it('treats an unmatched image as unclear and returns only an independently observed confirmed area', async () => {
     const f = await setup()
     f.input.referenceMediaId = undefined
