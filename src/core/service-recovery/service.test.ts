@@ -83,6 +83,9 @@ describe('issue service recovery in the main engine', () => {
     expect(offersPaidExtra('We can offer a hotel room. It costs €50.', accommodationRemedy)).toBe(true)
     expect(offersPaidExtra('Would you like to book a hotel room?', accommodationRemedy)).toBe(true)
     expect(offersPaidExtra('We can offer another parking space and a luggage storage option.', parkingRemedy)).toBe(true)
+    expect(offersPaidExtra('We can offer free extra cleaning tomorrow.')).toBe(false)
+    expect(offersPaidExtra('We can offer a free mobile hotspot until the visit.')).toBe(false)
+    expect(offersPaidExtra('We can offer free extra cleaning and a breakfast package.')).toBe(true)
 
     const event = { actor: { kind: 'agent', component: 'decision' } as const, payload: {
       type: 'agent.message_sent' as const, caseId: id, messageId: deps.ids.next('message'), kind: 'offer' as const, text: room,
@@ -150,8 +153,19 @@ describe('issue service recovery in the main engine', () => {
     expect(state().compensation).toMatchObject([{ status:'approved', ruleId: SERVICE_VOUCHER }])
     const tasks = Object.values(engine.world().questions)
     expect(tasks.filter(q => q.bundleKey === 'service/make-right/' + id)).toHaveLength(1)
-    expect(tasks.filter(q => q.bundleKey === 'service/deliver-voucher/' + id)).toHaveLength(1)
+    const delivery = tasks.find(q => q.bundleKey === 'service/deliver-voucher/' + id)!
+    expect(delivery).toMatchObject({ kind: 'approval', status: 'open' })
+    const staffId = asId<import('../contracts').StaffId>('service-staff')
+    const answer: NewEvent<import('../contracts').QuestionAnswered> = { actor: { kind: 'staff', staffId }, payload: {
+      type: 'question.answered', staffId, questionId: delivery.id, answerText: 'Send voucher offer', understoodAs: 'Send voucher offer',
+      via: 'tap', store: { as: 'none', scope: { level: 'case' } },
+    } }
+    await engine.submit([answer])
+    expect(engine.world().questions[delivery.id].status).toBe('open')
+    await engine.submit([{ ...answer, payload: { ...answer.payload, decision: 'approve' } }])
     await engine.tick()
+    expect(state().compensation).toMatchObject([{ status: 'offered', ruleId: SERVICE_VOUCHER }])
+    expect(engine.eventsOfCase(id).filter(e => e.payload.type === 'compensation.offered')).toHaveLength(1)
     expect(Object.values(engine.world().questions)).toHaveLength(tasks.length)
   })
   it('keeps ordinary compensation gated on a claim and caps the acoustic voucher itself', async () => {
@@ -284,8 +298,9 @@ describe('end-of-stay service follow-up', () => {
     const reply = turn('Hmm, let me think.')
     await engine.submit([{ ...reply, payload: { ...reply.payload, via: 'voice', serviceReply: serviceReplyContext(state()) } }])
     expect(state().status).toBe('resolved')
-    expect(state().serviceFollowUp).toEqual(initial)
+    expect(state().serviceFollowUp).toMatchObject({ ...initial, reply: 'needs_review' })
     expect(state().transcript.at(-1)).toMatchObject({ from: 'guest', text: 'Hmm, let me think.' })
+    expect(Object.values(engine.world().questions)).toMatchObject([{ team: 'guest_comms', status: 'open' }])
   })
 
   it('preserves explicit positive feedback and ratings when the speaker also sounds upset', async () => {
@@ -295,7 +310,7 @@ describe('end-of-stay service follow-up', () => {
     await engine.tick()
     await engine.submit([turn('Yes, all good.', 'upset')])
     expect(state().serviceFollowUp?.phase).toBe('awaiting_rating')
-    await engine.submit([turn('5', 'upset')])
+    await engine.submit([turn('five stars', 'upset')])
     expect(state().serviceFollowUp).toMatchObject({ phase: 'complete', rating: 5 })
     expect(Object.values(engine.world().questions)).toEqual([])
   })
@@ -311,6 +326,29 @@ describe('end-of-stay service follow-up', () => {
     expect(state().serviceFollowUp).toMatchObject({ phase: 'complete', rating: 5 })
     expect(state().questionIds).toEqual([])
   })
+  it('persists an explicit opt-out across replay and a later repair for the same stay', async () => {
+    const { engine, clock, stay, turn, state, resolve, actor, id } = await mainCase()
+    await resolve()
+    clock.set(new Date(stay.checkOut))
+    await engine.tick()
+    await engine.submit([turn('Please do not contact me again.')])
+    expect(state()).toMatchObject({ serviceContactWithdrawn: true, serviceFollowUp: { phase: 'complete' } })
+    await engine.submit([{ actor, payload: { type: 'case.reopened', caseId: id, reason: 'guest_reported_again' } }])
+    await resolve()
+    await engine.tick()
+    expect(state().serviceFollowUp).toBeUndefined()
+    const other = await engine.openCase({ reservationId: stay.id, channel: 'web', language: 'en' })
+    await engine.submit([
+      { actor: { kind: 'agent', component: 'perception' }, payload: { type: 'case.classified', caseId: other,
+        category: 'tap', playbookId: 'tap', confidence: 1, model: { provider: 'test', model: 'fixture' } } },
+      { actor, payload: { type: 'case.resolved', caseId: other, confirmedBy: 'guest' } },
+    ])
+    expect(engine.world().cases[other].serviceFollowUp?.phase).toBe('scheduled')
+    expect(engine.eventsOfCase(id).filter(e => e.payload.type === 'agent.message_sent' && e.payload.serviceFollowUp?.phase === 'awaiting_response')).toHaveLength(1)
+    const replayed = (await import('../state/apply')).replay(engine.eventsOfCase(id))
+    expect(replayed.cases[id].serviceContactWithdrawn).toBe(true)
+  })
+
   it('rechecks checkout changes and suppresses outreach after reopening', async () => {
     const { engine, clock, stay, resolve, state, id, actor } = await mainCase()
     await resolve()

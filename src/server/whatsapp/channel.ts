@@ -311,6 +311,13 @@ export function createGuestWhatsApp(
     }
     db.touch(from, ts)
     const peer = p
+    if (m.message_type === 'audio' && deps.localSpeechAvailable === false) {
+      const current = directory.getReservation(peer.stay)
+      const de = current && directory.getGuest(current.guestId)?.language?.startsWith('de')
+      reply(de ? 'Spracherkennung ist gerade nicht verfügbar. Bitte schreibe deine Nachricht hier.'
+        : 'Voice transcription is unavailable. Please type your message here.', peer)
+      return
+    }
     const stay = directory.getReservation(peer.stay)!,
       unit = directory.getUnit(stay.unitId)
     if (!unit) throw Error('Reservation no longer has an apartment')
@@ -391,7 +398,7 @@ export function createGuestWhatsApp(
       const nativeInvite = !quoted && contact === 'cancel_callback' && histories.some(c =>
         c.status !== 'resolved' && db.callbackInvitation(from, stay.id, c.id, at))
       const serviceContact = context?.phase === 'callback_offered' &&
-        (intended === 'asap' || intended === 'decline' && !nativeInvite)
+        (intended === 'asap' || intended === 'opt_out' || intended === 'decline' && !nativeInvite)
       const competing = histories.some(c => c.id !== target?.id && c.status !== 'resolved')
       const eligible = target && context && (audio || intended !== undefined &&
         (!contact || serviceContact) &&

@@ -113,7 +113,8 @@ export function createPilotServiceActions(deps: {
     if (question.subject.kind !== 'free') return
     if (key === 'service/deliver-voucher/' + c.id && item?.status === 'approved' && item.amount && booking(c))
       return { kind: 'voucher_delivery' as const, actions: ['offer'] as Action[], amount: item.amount }
-    if (key === 'service/make-right/' + c.id || key === 'service/callback/' + c.reservationId || key.startsWith('service/fault/'))
+    if (key === 'service/make-right/' + c.id || key === 'service/callback/' + c.reservationId || key.startsWith('service/fault/') ||
+        key.startsWith('service/review/' + c.id + '/'))
       return { kind: 'task' as const, actions: ['done'] as Action[] }
   }
 

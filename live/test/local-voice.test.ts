@@ -110,3 +110,25 @@ test('a locally verified assistant reply can play only the approved words in an 
   assert.equal(upsell.play, false)
   assert.doesNotMatch(upsell.text, /paid parking/i)
 })
+
+test('a single short acoustic transient does not interrupt the assistant', async () => {
+  const { events, handlers } = status()
+  const capture = createLocalVoiceIn(config, async () => { assert.fail('A transient opened transcription') })
+    .open({ language: 'en' }, handlers)
+  capture.push(voice)
+  for (let i = 0; i < 40; i++) capture.push(quiet)
+  capture.endTurn()
+  await setImmediate()
+  assert.deepEqual(events, [])
+  capture.close()
+})
+
+test('a steady input above the initial floor does not generate repeated maximum-length turns', async () => {
+  const { events, handlers } = status()
+  const capture = createLocalVoiceIn(config, async () => '[BLANK_AUDIO]')
+    .open({ language: 'en' }, handlers)
+  for (let i = 0; i < 2400; i++) capture.push(voice)
+  await setImmediate()
+  assert.deepEqual(events, ['start'])
+  capture.close()
+})

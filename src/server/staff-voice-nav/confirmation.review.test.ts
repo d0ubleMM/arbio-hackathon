@@ -6,6 +6,7 @@ import {
   isoTime,
   type BuildingId,
   type CaseId,
+  type EventId,
   type IsoTime,
   type MessageId,
   type QuestionId,
@@ -22,7 +23,7 @@ import type { StaffInboxView } from '../../core/contracts/views'
 import { createStaffVoiceNavController, THRESHOLDS } from './controller'
 import { createStaffVoiceNavDemoFixture } from './demo-fixture'
 import { createStaffVoiceNavRoutes } from './routes'
-import type { NavigatorOutput, StaffVoiceNavigator } from './types'
+import type { NavigatorOutput, RememberScope, StaffVoiceNavigator } from './types'
 
 function makeNav(override: Partial<NavigatorOutput>): StaffVoiceNavigator {
   return {
@@ -222,6 +223,83 @@ function makeMoneyFixture(opts?: { secondFactorMinor?: number; seniorApprovalMin
 
   return { world, buildInbox, policyRules, ids: { c1, c2, c3, qBundled, qHighOpts, rHighComp, rAutoAnswer } }
 }
+
+test('voucher delivery checks its case owner and case-only scope before staging and at the serialized write', async () => {
+  const { world, buildInbox, policyRules, ids } = makeMoneyFixture()
+  const staffId = asId<StaffId>('operator')
+  const ownerId = asId<StaffId>('session-owner')
+  const otherId = asId<StaffId>('session-other')
+  const item = world.cases[ids.c1]
+  const question = world.questions[ids.qHighOpts]
+  item.owner = { kind: 'staff', staffId: ownerId }
+  question.subject = { kind: 'free' }
+  question.bundleKey = 'service/deliver-voucher/' + item.id
+  question.text = 'Send the guest the approved service recovery voucher offer?'
+  delete question.amount
+  let scope: RememberScope = 'case'
+  let modifiesAmount = false
+  let transferDuringWrite = false
+  const written: NewEvent[] = []
+  const submit = vi.fn(async (events: NewEvent[], admit?: (world: WorldState) => boolean) => {
+    if (transferDuringWrite) item.owner = { kind: 'staff', staffId: otherId }
+    if (admit?.(world) === false) return []
+    written.push(...events)
+    return events.map((event, index) => ({
+      ...event, id: asId<EventId>('saved-' + index), seq: world.seq + index + 1, at: question.askedAt,
+    }))
+  })
+  const controller = createStaffVoiceNavController({
+    engine: { world: () => world, submit, interpretStaffAnswer: async () => ({
+      answerText: 'Offer a different amount', understoodAs: 'Approve a €30 voucher', decision: 'approve',
+      amount: { amountMinor: 3000, currency: 'EUR' }, suggestedStore: { as: 'none', scopeLevel: 'case' },
+    }) },
+    visibility: { staffInbox: buildInbox },
+    directory: { getUnit: () => undefined, getBuilding: () => undefined } as never,
+    playbooks: {} as never,
+    policyRules,
+    clock: { now: () => new Date(question.askedAt) },
+    hasActiveStaffSession: () => true,
+    ids: { next: () => asId<MessageId>('M1') as never },
+    redactor: { forReservation: () => (t) => t as RedactedText, generic: (t) => t as RedactedText },
+    navigator: { model: 'stub-decision-1', evaluate: (input) => makeNav({
+      intent: { key: 'answer_question_approve', probability: 0.95, confidence: 0.95, margin: 0.9, topCandidates: [] },
+      rememberScope: { key: scope, probability: 0.95, confidence: 0.95, margin: 0.9, topCandidates: [] },
+      modifiesAmount: { probability: modifiesAmount ? 0.95 : 0.05, confidence: 0.95 },
+    }).evaluate(input) },
+  })
+  const command = { staffId, ownerId, sessionHash: ownerId, utterance: 'Send the voucher offer',
+    uiContext: { activeTab: 'questions', focused: { kind: 'question', id: question.id }, language: 'en' } } as const
+
+  await expect(controller.handleCommand({ ...command, ownerId: otherId, sessionHash: otherId }))
+    .resolves.toMatchObject({ kind: 'no_op', reason: 'invalid_target' })
+  scope = 'global'
+  await expect(controller.handleCommand(command)).resolves.toMatchObject({ kind: 'no_op', reason: 'invalid_target' })
+  scope = 'case'
+  modifiesAmount = true
+  await expect(controller.handleCommand({ ...command, utterance: 'Send a 30 euro voucher instead' }))
+    .resolves.toMatchObject({ kind: 'no_op', reason: 'invalid_target' })
+  modifiesAmount = false
+  const staged = await controller.handleCommand(command)
+  expect(staged).toMatchObject({ kind: 'stage_confirmation', effectPreview: { storeAs: 'none', storeScope: 'case' } })
+  expect(submit).not.toHaveBeenCalled()
+  if (staged.kind !== 'stage_confirmation') throw Error('Expected voucher confirmation')
+  const confirmation = { staffId, ownerId, sessionHash: ownerId, decision: 'confirm' } as const
+  transferDuringWrite = true
+  await expect(controller.confirmPending({ ...confirmation, pendingActionId: staged.pendingActionId }))
+    .resolves.toMatchObject({ ok: false, reason: 'stale_state' })
+  expect(written).toEqual([])
+
+  transferDuringWrite = false
+  item.owner = { kind: 'staff', staffId: ownerId }
+  const restaged = await controller.handleCommand(command)
+  if (restaged.kind !== 'stage_confirmation') throw Error('Expected fresh voucher confirmation')
+  await expect(controller.confirmPending({ ...confirmation, pendingActionId: restaged.pendingActionId }))
+    .resolves.toMatchObject({ ok: true, status: 'committed', committedEventTypes: ['question.answered'] })
+  expect(written).toEqual([expect.objectContaining({ payload: expect.objectContaining({
+    type: 'question.answered', questionId: question.id, decision: 'approve', store: { as: 'none', scope: { level: 'case' } },
+  }) })])
+  expect(written[0]?.payload).not.toHaveProperty('amount')
+})
 
 describe('Security 3: 2FA must be enforced on all money-impacting mutations', () => {
   test('bundled multi-case payout (3 x €40 = €120 > €100 threshold) requires 2FA and tap-only', async () => {

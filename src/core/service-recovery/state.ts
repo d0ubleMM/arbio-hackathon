@@ -11,7 +11,8 @@ export function serviceBookingAllows(c: CaseState | undefined, stay: Reservation
 
 export function acceptsServiceReply(c: CaseState): boolean {
   const phase = c.serviceFollowUp?.phase
-  return phase === 'callback_offered' || (c.status === 'resolved' && (phase === 'awaiting_response' || phase === 'awaiting_rating'))
+  return !c.serviceContactWithdrawn && (phase === 'callback_offered' ||
+    c.status === 'resolved' && (phase === 'awaiting_response' || phase === 'awaiting_rating'))
 }
 
 export const incidentCategories: ReadonlySet<string> = new Set([
@@ -37,30 +38,38 @@ export function reportedIssue(c: IssueCase): boolean {
 }
 
 export function scheduleAfterResolution(c: CaseState, by: 'guest' | 'staff' | 'timeout', at: IsoTime): ServiceFollowUp | undefined {
+  if (c.serviceContactWithdrawn) return
   if (c.serviceFollowUp) return c.serviceFollowUp
   if (by === 'timeout' || !reportedIssue(c)) return
   return { phase: 'scheduled', at }
 }
 
+const optsOutOfService = /^(?:stop|unsubscribe|abbestellen|stopp?)[.! ]*$|\b(?:do not|don't|never) (?:contact|message|text) (?:me|us)\b|\b(?:bitte )?(?:keine (?:weiteren |neuen )?(?:nachrichten|nachbetreuung)|(?:nicht mehr|nicht erneut) kontaktieren)\b/iu
 const decline = /^(?:no thanks|no thank you|no callback|do not contact me|please (?:stop|don.t call)|nein danke|kein(?:en)? rückruf|bitte nicht anrufen|stop)[.! ]*$/iu
 const unresolvedRepair = /\b(?:still (?:broken|not working)|(?:(?:it|the repair) (?:isn.t|is not) |it.s not )fixed|not fixed|immer noch (?:kaputt|defekt)|funktioniert (?:noch )?nicht|nicht (?:behoben|repariert))\b/iu
 const negative = /\b(?:dissatisfied|unhappy|not (?:at all |very |really |entirely )?(?:satisfied|happy|fixed|resolved)|still (?:broken|unresolved|not working)|unsatisfied|unzufrieden|nicht (?:wirklich |sehr |ganz )?(?:zufrieden|behoben|gelöst)|immer noch (?:kaputt|defekt))\b/iu
 const positive = /^(?:(?:yes|ja)[, .]+)?(?:(?:i(?:'m| am) |we(?:'re| are) )?(?:very |really |quite )?(?:satisfied|happy|pleased)(?: (?:now|with (?:your|the) (?:help|service|support|repair)))?|all (?:good|fixed)|everything (?:works|is fine)|(?:ich bin |wir sind )?(?:sehr |wirklich )?zufrieden(?: mit (?:dem service|der hilfe))?|alles (?:gut|in ordnung)|es funktioniert(?: wieder)?|ja|yes)(?:[,.! ]+(?:thanks|thank you|danke)(?: (?:very much|schön))?)?[.! ]*$/iu
 
+const ratingWords: Readonly<Record<string, number>> = {
+  one: 1, ein: 1, eins: 1, einen: 1, two: 2, zwei: 2, three: 3, drei: 3, four: 4, vier: 4, five: 5, fünf: 5,
+}
+
 export function interpretServiceReply(phase: ServiceFollowUp['phase'], p: Pick<GuestMessageReceived, 'text' | 'voiceEmotion'>): FollowUpReply | undefined {
   const text = p.text.normalize('NFKC').replace(/[’‘]/g, "'").replace(/,\s*/g, ' ').replace(/\s+/g, ' ').trim()
-  if (decline.test(text)) return 'decline'
+  if (optsOutOfService.test(text)) return 'opt_out'
+  if (decline.test(text) || explicitlyRefusesContact(text)) return 'decline'
   if (phase === 'callback_offered') {
-    if (explicitlyRefusesContact(text) || /^(?:no|nein|cancel (?:the |my )?callback)[.! ]*$/iu.test(text)) return 'decline'
+    if (/^(?:no|nein|cancel (?:the |my )?callback)[.! ]*$/iu.test(text)) return 'decline'
     if (/^(?:yes(?: please)?|ja(?: bitte)?|asap|sofort|baldmöglichst|so schnell wie möglich|as soon as possible|(?:please )?call me(?: back)?|bitte zurückrufen)[.! ]*$/iu.test(text)) return 'asap'
     return
   }
-  const rating = /^(?:rating\s*|bewertung\s*)?([1-5])(?:\s*(?:\/|of|out of|von)\s*5|\s*(?:stars?|sterne?))?[.! ]*$/iu.exec(text)
-  if (rating && Number(rating[1]) <= 3) return { rating: Number(rating[1]) }
+  const rating = /^(?:rating\s*|bewertung\s*)?([1-5]|one|two|three|four|five|ein(?:s|en)?|zwei|drei|vier|fünf)(?:\s*(?:\/|of|out of|von)\s*(?:5|five|fünf)|\s*(?:stars?|sterne?))?[.! ]*$/iu.exec(text)
+  const value = rating ? ratingWords[rating[1].toLowerCase()] ?? Number(rating[1]) : undefined
+  if (value !== undefined && value <= 3) return { rating: value }
   if (unresolvedRepair.test(text)) return 'repair_failed'
   if (reportsProblem(text)) return 'reported_fault'
   if (negative.test(text)) return 'dissatisfied'
-  if (rating) return { rating: Number(rating[1]) }
+  if (value !== undefined) return { rating: value }
   if (/^(?:no|nein)[.! ]*$/iu.test(text)) return phase === 'awaiting_response' ? 'dissatisfied' : 'decline'
   const response = withoutNegatedFault(text).replace(/^[\s,.!;:-]+|[\s,.!;:-]+$/g, '')
   if (phase === 'awaiting_response' && (positive.test(response) ||
@@ -81,16 +90,20 @@ export function serviceReplyTo(c: CaseState, p: GuestMessageReceived): FollowUpR
   const context = p.serviceReply
   if (context === false || (c.channel === 'whatsapp' && !context)) return
   if (context && (context.phase !== follow.phase || context.at !== follow.at)) return
-  if (c.status !== 'resolved' && follow.phase === 'callback_offered' &&
-      !/\b(?:call(?:back)?|rückruf|zurückrufen)\b/iu.test(p.text) && !explicitlyRefusesContact(p.text)) return
   const reply = interpretServiceReply(follow.phase, p)
-  return reply === 'asap' && context?.nativeCallbackPending ? 'callback_already_pending' : reply
+  if (c.status !== 'resolved' && follow.phase === 'callback_offered' && reply !== 'opt_out' &&
+      !/\b(?:call(?:back)?|rückruf|zurückrufen)\b/iu.test(p.text) && !explicitlyRefusesContact(p.text)) return
+  if (reply === 'asap' && context?.nativeCallbackPending) return 'callback_already_pending'
+  return reply ?? (context && c.status === 'resolved' && p.via === 'voice' && p.text.trim() && !onlyNonImmediateContact(p.text) ? 'needs_review' : undefined)
 }
 
 export function serviceGuestUpdate(c: CaseState, p: GuestMessageReceived): Partial<CaseState> {
   if (acceptsServiceReply(c) && c.serviceFollowUp) {
     const reply = serviceReplyTo(c, p)
-    if (reply !== undefined) return { serviceFollowUp: { ...c.serviceFollowUp, reply, replyMessageId: p.messageId } }
+    if (reply !== undefined) return {
+      ...(reply === 'opt_out' && { serviceContactWithdrawn: true }),
+      serviceFollowUp: { ...c.serviceFollowUp, reply, replyMessageId: p.messageId },
+    }
   }
   if (c.status !== 'resolved' && !c.serviceRecovery && hasNegativeVoiceEmotion(p.voiceEmotion)) {
     return { serviceRecovery: 'negative_voice' }

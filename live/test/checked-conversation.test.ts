@@ -44,7 +44,8 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function fixture(hear?: HearReply, replacementRemedy?: () => ReplacementRemedy | undefined) {
+function fixture(hear?: HearReply, replacementRemedy?: () => ReplacementRemedy | undefined,
+  readCheckedReply?: (text: string, signal: AbortSignal) => Promise<boolean>) {
   const socket = new ProviderSocket()
   const brief = drippingTapBrief()
   const context: BrainContext = {
@@ -57,6 +58,7 @@ function fixture(hear?: HearReply, replacementRemedy?: () => ReplacementRemedy |
   const conversation = geminiConversation({ apiKey: 'fixture', model: 'fixture' }, () => socket as unknown as WebSocket, hear)(brief, {
     context: () => context,
     replacementRemedy,
+    readCheckedReply,
     redact: text => text,
     cameraOn: () => false,
     active: () => true,
@@ -172,4 +174,17 @@ test('native playback checks confirmed replacement evidence again when speech ve
   assert.equal(f.played.length, 0)
   assert.ok(f.delivery.some(message => message.startsWith('assistant:')))
   assert.ok(!f.delivery.some(message => message.includes(opening)))
+})
+
+test('native playback can synthesize the checked caption while dropping a mismatched paid pitch', async t => {
+  const fallback: string[] = []
+  const f = fixture(async () => 'Would you like to buy an extra night for €60?', undefined,
+    async text => { fallback.push(text); return true })
+  t.after(() => f.conversation.close())
+  f.socket.receive(partial)
+  f.socket.receive(boundary)
+  await setImmediate()
+  assert.deepEqual(fallback, [output])
+  assert.deepEqual(f.played, [])
+  assert.deepEqual(f.delivery, ['assistant: ' + output, 'turn complete'])
 })

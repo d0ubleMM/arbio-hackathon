@@ -49,6 +49,7 @@ const STRINGS = {
     youPip: 'Du',
     lockedBadge: '📌 Bild gehalten · Hände frei',
     torchToggle: 'Taschenlampe an oder aus',
+    speechUnavailable: 'Spracherkennung ist gerade nicht verfügbar. Bitte schreibe deine Nachricht.',
     voicePromptDefault: 'Beschreib kurz, was nicht stimmt – ich höre zu.',
     endedTitle: 'Danke!',
     ended: {
@@ -121,6 +122,7 @@ const STRINGS = {
     youPip: 'You',
     lockedBadge: '📌 Frame locked · hands-free OK',
     torchToggle: 'Flashlight on or off',
+    speechUnavailable: 'Voice transcription is unavailable. Please type your message.',
     voicePromptDefault: 'Tell me briefly what is wrong — I am listening.',
     endedTitle: 'Thank you!',
     ended: {
