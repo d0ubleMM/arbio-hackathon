@@ -42,6 +42,7 @@ const labels: Record<string, [string, string]> = {
   processing: ['Mitschrift wird ausgewertet', 'Processing transcript'],
   filed: ['Vereinbarter Auftrag erfasst', 'Agreed work filed'],
   review: ['Rückfrage beim Serviceteam', 'Staff clarification needed'],
+  operator_review: ['Gespräch beendet. Der Desk entscheidet über das Ticket.', 'Call ended. The desk decides which ticket to file.'],
   no_answer: ['Team nicht erreicht', 'Service desk did not answer'],
   unrecorded: ['Ohne Mitschrift beendet', 'Ended without transcription'],
   failed: ['Verbindung fehlgeschlagen', 'Connection failed'],
@@ -158,7 +159,7 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
   const state = info.state && labels[info.state]
   const live = info.state === 'waiting' || info.state === 'requested'
   const browser = info.mode === 'browser'
-  const phoneFinished = ['filed', 'review', 'unrecorded', 'no_answer', 'failed', 'expired'].includes(info.state ?? '')
+  const phoneFinished = ['filed', 'review', 'operator_review', 'unrecorded', 'no_answer', 'failed', 'expired'].includes(info.state ?? '')
   const ownChoice = token ? info.guestConsent : info.staffConsent
   return (
     <>

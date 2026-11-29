@@ -31,7 +31,7 @@ const transcript = (staff = 'I will send the cleaning team.', guest = 'Yes, plea
     { transcript: [{ sentence: staff, timestamp: 100, words: [{ confidence }] }] },
   ],
 })
-async function fixture(pstn = true, native = false, agentCalling = false) {
+async function fixture(pstn = true, native = false, agentCalling = false, operatorFiling = false) {
   const h = createHarness({ env: { PUBLIC_BASE_URL: origin } }),
     deps = h.deps
   deps.redactor = { generic: (s) => s as RedactedText, forReservation: () => (s) => s as RedactedText }
@@ -54,6 +54,7 @@ async function fixture(pstn = true, native = false, agentCalling = false) {
       directory: dir,
       config: pstn ? cfg : undefined,
       agentCalling,
+      operatorFiling,
       nativeCalling: native ? { ...cfg, endpoint: { type: 'sip', uri: 'sip:guestdesk@example.invalid' } } : undefined,
       resolveWhatsAppCase: sender => sender === verified ? deps.engine.world().cases[id] : undefined,
       provider,
@@ -947,10 +948,12 @@ it('uses application JWT authentication and fixed case hooks for Voice API submi
   }
 })
 
-it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
+it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed', 'operator unclear'] as const)(
   'keeps a WhatsApp caller on the same call and scopes the ticket to both consents (%s)',
   async (scenario) => {
-    const f = await fixture(false, false, true)
+    const manual = scenario.startsWith('operator')
+    const withdrew = scenario.endsWith('withdraws')
+    const f = await fixture(manual, false, true, manual)
     try {
       let older: string | undefined
       if (scenario === 'confirmed') {
@@ -990,7 +993,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
       const { callId } = await f.parse<{ callId: string }>(f.post(bridge + '/handover', { attempt }, f.staff))
       expect(model).toHaveBeenCalledTimes(1)
       expect(model.mock.calls[0]![0].authorized?.()).toBe(false)
-      expect(await f.svc().invite(f.id, phone)).toBeUndefined()
+      if (!manual) expect(await f.svc().invite(f.id, phone)).toBeUndefined()
       const h = { ...f.staff, 'x-bridge-attempt': attempt }
       expect(await f.parse(f.get(input + '/state', h))).toMatchObject({ notes: false })
       const decisions = f.svc().agentRooms
@@ -1001,6 +1004,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
       const staff = desk + '/browser'
       await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
       await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+      const offerTime = Date.now() - 3_000
       let revision: string | undefined
       async function say(path: string, text: string, staffSide: boolean, atRevision = revision) {
         return f.svc().app.request(new URL(path, origin), {
@@ -1010,6 +1014,8 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
             'content-type': 'audio/wav',
             'x-turn-id': randomUUID(),
             'x-call-id': callId,
+            'x-turn-capture-from': String(offerTime + (staffSide ? 0 : 1_000)),
+            'x-turn-capture-until': String(offerTime + (staffSide ? 500 : 1_300)),
             ...(atRevision ? { 'x-transcription-revision': atRevision } : {}),
             ...(staffSide ? {} : { 'x-bridge-attempt': attempt }),
           },
@@ -1025,7 +1031,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
       revision = granted.consentRevision
       expect((await f.post(input + '/turn', { key: randomUUID(), text: 'Yes.' }, h)).status).toBe(415)
       expect((await say(staff + '/call/turn', 'I will send the cleaning team.', true)).status).toBe(200)
-      if (scenario !== 'confirmed') {
+      if (withdrew) {
         const started = deferred(),
           resume = deferred()
         f.stt.mockImplementationOnce(async (bytes) => {
@@ -1053,7 +1059,8 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
             .some((e) => JSON.stringify(e.payload).includes('must never be saved')),
         ).toBe(false)
       }
-      expect((await say(input + '/turn', 'Yes, please.', false)).status).toBe(200)
+      const answer = scenario === 'operator unclear' ? 'Can you hear me?' : 'Yes, please.'
+      expect((await say(input + '/turn', answer, false)).status).toBe(200)
       expect((await f.post(input + '/end', {}, h)).status).toBe(204)
       const expected = scenario === 'confirmed' ? 1 : 0
       if (expected)
@@ -1062,7 +1069,11 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
         ])
       await f.post(input + '/end', {}, h)
       expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(expected)
-      expect(f.stt).toHaveBeenCalledTimes(expected ? 2 : 3)
+      expect(f.stt).toHaveBeenCalledTimes(withdrew ? 3 : 2)
+      if (manual) {
+        expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'operator_review', ticketFiling: 'operator' })
+        expect(f.deps.engine.eventsOfCase(f.id).some(e => e.payload.type === 'question.asked' && e.payload.bundleKey === 'phone-review/' + ref)).toBe(false)
+      }
     } finally {
       await f.close()
     }
@@ -1127,6 +1138,14 @@ it('calls staff from the recorded urgent Gemini result even if the relay tab mis
     expect(f.deps.engine.eventsOfCase(f.id).filter((e) => e.payload.type === 'case.handed_over')).toHaveLength(
       1,
     )
+    const end = base + '/' + ref + '/end'
+    expect((await f.post(end, { attempt: randomUUID() }, f.staff)).status).toBe(409)
+    const headers = { ...f.staff, 'x-bridge-attempt': attempt }
+    expect((await f.get(base + '/' + ref + '/guest/state', headers)).status).toBe(200)
+    expect((await f.post(end, { attempt }, f.staff)).status).toBe(204)
+    expect((await f.get(base + '/' + ref + '/guest/state', headers)).status).toBe(409)
+    expect(await f.parse(f.get('/api/staff/cases/' + f.id + '/phone', f.staff))).toMatchObject({ state: 'unrecorded' })
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
   } finally {
     await f.close()
     vi.useRealTimers()

@@ -80,6 +80,8 @@ The guest describes the issue in WhatsApp, then asks “Ich möchte die KI anruf
 
 This operator-assisted route works with WhatsApp call links. The Mac must stay in the call with the return tab shared. Watch the WhatsApp participant list and end the bridge immediately when the guest leaves or another WhatsApp participant appears. Keep private call links within the booking chat and its staff desk.
 
+By default, a confirmed agreement can file a follow-up at hangup. Desks that approve tickets manually can set `ARBIO_WHATSAPP_CALL_TICKETS=operator`. Each new WhatsApp team call then closes for an operator decision. Its staff phone status exposes `ticketFiling: "operator"` so a ticket-draft panel can offer approval. Only the operator's submission creates the ticket in this mode.
+
 ### Guest-requested phone callback
 
 A guest on the paired WhatsApp handset can ask for a callback in their case. With telephone service configured, the guest receives a seven-digit case code valid for 30 minutes from the request. Replying to the invitation with those digits confirms the request. The guest can cancel in the chat until the operator starts dialling. Earlier invitations still accept the original command wording with the current unexpired code. An undelivered or expired code leaves the call button disabled.

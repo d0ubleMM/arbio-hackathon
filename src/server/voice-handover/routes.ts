@@ -16,6 +16,7 @@ import { takeSpeechBudget } from '../voice/speech-budget'
 import { CallConflict, callLifecycle, createVoiceHandover } from './coordinator'
 import { createCallRooms } from './room'
 import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from '../phone-handoff/audio-relay'
+import { readCaptureWindow } from './capture-window'
 import { recordGroups } from './desk-records'
 
 type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
@@ -75,6 +76,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     if (!auth.active()) throw new CallAccessExpired()
     const audio = {
       transcription: Boolean(transcribe && (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))),
+      ...(options.requireCaptureRevision?.(auth.caseId) && { serverTime: Date.now() }),
       ...(options.captureRevision && { consentRevision: options.captureRevision(auth.caseId) }),
       transport: options.audioTransport ?? (options.ice ? 'turn' : relay ? 'https' : null),
     }
@@ -193,6 +195,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const auth = ctx.get('callAuth')
       const phaseRevision = current(auth).phaseRevision
       const consent = options.captureRevision?.(auth.caseId)
+      const captureWindow = options.requireCaptureRevision?.(auth.caseId)
+        ? readCaptureWindow(ctx.req.raw.headers, Date.now()) : undefined
       const stamped = ctx.req.header('x-transcription-revision')
       if (consent && (stamped !== undefined || options.requireCaptureRevision?.(auth.caseId)) && stamped !== consent)
         return ctx.json({ error: 'transcription_disabled' }, 403)
@@ -240,7 +244,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       }
       const turn = turnSchema.safeParse(raw)
       if (!turn.success) return ctx.body(null, 400)
-      await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision,
+      await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision, captureWindow,
         via: mime.startsWith('audio/') ? 'voice' : 'chat',
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined }, () => {
         if (!auth.active()) throw new CallAccessExpired()

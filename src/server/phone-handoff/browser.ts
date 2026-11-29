@@ -11,8 +11,12 @@ import { own, staffGrant, STAFF_COOKIE } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { callLifecycle, CallConflict } from '../voice-handover/coordinator'
 import { callIce, localCallTranscriber } from '../voice-handover/audio-config'
+import { inCaptureOrder } from '../voice-handover/capture-window'
 import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { fileAgreedTurns, type CallTurn } from './filing'
+import type { CallCaptureWindow } from '../../core/contracts/events'
+
+type CapturedTurn = CallTurn & { captureWindow?: CallCaptureWindow }
 
 type Row = {
   id: string
@@ -25,6 +29,7 @@ type Row = {
   state: string
   call_id: string | null
   bridge: number
+  operator_filing: number
   consent_after: number
   consent_revision: number
   incomplete: number
@@ -36,11 +41,13 @@ export function createBrowserCalls({
   transcribe,
   bridgeActive,
   caseReserved,
+  operatorFiling = false,
 }: {
   deps: HttpDeps
   db: DatabaseSync
   bridgeActive?: (ref:string)=>boolean
   caseReserved?: (id:CaseId)=>boolean
+  operatorFiling?: boolean
   boundSender: (id: CaseId) => string | undefined
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
 }) {
@@ -49,6 +56,7 @@ export function createBrowserCalls({
     CREATE INDEX IF NOT EXISTS phone_web_case ON phone_web_sessions(case_id,expires);`)
   const columns=db.prepare('PRAGMA table_info(phone_web_sessions)').all().map(column=>column.name)
   if (!columns.includes('bridge')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN bridge INTEGER NOT NULL DEFAULT 0')
+  if (!columns.includes('operator_filing')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN operator_filing INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('incomplete')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_revision INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_after')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_after INTEGER NOT NULL DEFAULT 0')
@@ -167,9 +175,9 @@ export function createBrowserCalls({
       (e) => e.payload.type === 'case.taken_over' && e.payload.staffId === who,
     )?.seq
     const reservationId = own(deps.engine.world().cases, id)?.reservationId
-    const turns: CallTurn[] =
-      completeEvidence && !r.incomplete && r.guest_ok === 1 && r.staff_ok === 1 && joined
-        ? ledger.flatMap<CallTurn>((e) => {
+    const turns: CapturedTurn[] =
+      !r.operator_filing && completeEvidence && !r.incomplete && r.guest_ok === 1 && r.staff_ok === 1 && joined
+        ? ledger.flatMap<CapturedTurn>((e) => {
             const p = e.payload
             if (e.seq <= joined || !('messageId' in p) || !p.messageId.startsWith('call-web-' + r.id + '-'))
               return []
@@ -180,14 +188,14 @@ export function createBrowserCalls({
               e.actor.reservationId === reservationId &&
               (p.via === 'voice' || p.via === 'chat')
             )
-              return [{ speaker: 'guest' as const, text: p.text, at: e.seq, reliable: true }]
+              return [{ speaker: 'guest' as const, text: p.text, at: e.seq, reliable: true, captureWindow: p.captureWindow }]
             if (
               p.type === 'staff.message_sent' &&
               p.staffId === who &&
               e.actor.kind === 'staff' &&
               e.actor.staffId === who
             )
-              return [{ speaker: 'staff' as const, text: p.text, at: e.seq, reliable: true }]
+              return [{ speaker: 'staff' as const, text: p.text, at: e.seq, reliable: true, captureWindow: p.captureWindow }]
             return []
           })
         : []
@@ -199,13 +207,18 @@ export function createBrowserCalls({
         latest.call_id === expected && latest.staff_id === who &&
         lifecycle.callId === expected && lifecycle.owner === who
     }
-    const result = await fileAgreedTurns(deps, id, who, r.id, turns, false, {
-      sameCall,
-      mayFile: () => {
-        const latest = current(id)
-        return !!latest && !latest.incomplete && latest.consent_revision === r.consent_revision && granted(id, who)
-      },
-    })
+    let nextState = 'operator_review'
+    if (!r.operator_filing) {
+      const evidence = r.bridge ? inCaptureOrder(turns) : turns
+      const result = await fileAgreedTurns(deps, id, who, r.id, evidence, false, {
+        sameCall,
+        mayFile: () => {
+          const latest = current(id)
+          return !!latest && !latest.incomplete && latest.consent_revision === r.consent_revision && granted(id, who)
+        },
+      })
+      nextState = result.state
+    }
     const recent = callLifecycle(deps.engine.eventsOfCase(id))
     if (recent.callId === expected && recent.owner === who) {
       await deps.engine.submit(
@@ -224,7 +237,7 @@ export function createBrowserCalls({
         { atomic: true },
       )
     }
-    db.prepare("UPDATE phone_web_sessions SET state=? WHERE id=? AND state='waiting'").run(result.state, r.id)
+    db.prepare("UPDATE phone_web_sessions SET state=? WHERE id=? AND state='waiting'").run(nextState, r.id)
     connectedBridges.delete(r.id)
   }
   const rooms =
@@ -294,12 +307,13 @@ export function createBrowserCalls({
     if (!available(row) || row.state !== 'waiting') {
       if (nativeRoom && db.prepare('SELECT 1 FROM phone_web_sessions WHERE id=?').get(nativeRoom)) return
       const ref = nativeRoom ?? randomUUID()
-      db.prepare('INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge) VALUES(?,?,?,?,?)').run(
+      db.prepare('INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge,operator_filing) VALUES(?,?,?,?,?,?)').run(
         ref,
         id,
         mac('sender', number),
         now() + 2 * 3600000,
         Number(!!nativeRoom),
+        Number(!!nativeRoom && operatorFiling),
       )
       row = current(id)!
     }
@@ -341,6 +355,7 @@ export function createBrowserCalls({
       transcriptionAvailable: Boolean(callTranscriber),
       notes: r.guest_ok === 1 && r.staff_ok === 1,
       ...(staffView && { tickets: cs?.facts['phone.followup.' + r.id]?.value }),
+      ...(staffView && r.bridge === 1 && { ticketFiling: r.operator_filing ? 'operator' : 'automatic' }),
     }
   }
   function staffView(id: CaseId, who: StaffId) {
