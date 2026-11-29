@@ -58,6 +58,14 @@
       margin-top: 1rem;
       overflow: hidden;
     }
+    .chat-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #11463c;
+    }
+    .chat-header form { margin: 0 0.6rem; }
+    .chat-header button { min-height: 44px; }
     h2 {
       font-size: 1rem;
       padding: 1rem;
@@ -140,15 +148,19 @@
   <main>
     <h1>Heizungsbesuch durchspielen</h1>
     <p id="instructions">
-      Du bist der Gast. Öffne das Techniker-Handy im zweiten Tab und melde dort, wann du ankommst.
+      Du übst hier den WhatsApp-Chat mit dem Gästeservice. Im Webchat kannst du denselben Fall öffnen und das Team anrufen.
     </p>
     <div class="roles">
+      <form method="post" target="_blank" action="/training/guest" id="web-chat"><button>Webchat öffnen ↗</button></form>
       <form target="_blank" action="/handwerker" id="other-handset"><button>Techniker-Handy öffnen ↗</button></form>
       <form method="post" target="_blank" action="/training/crew"><button>Crew-Portal öffnen ↗</button></form>
       <form method="post" target="_blank" action="/training/staff"><button>Ticketdesk öffnen ↗</button></form>
     </div>
     <section>
-      <h2 id="handset-name">Gast-Handy · WhatsApp mit Arbio</h2>
+      <div class="chat-header">
+        <h2 id="handset-name">WhatsApp-Übung · Gast</h2>
+        <form id="team-call" method="post" action="/training/guest?call=1"><button type="submit" aria-label="Team im Webchat anrufen">Anrufen</button></form>
+      </div>
       <ol id="chat" aria-label="Nachrichten"></ol>
       <p class="quote" id="quote"></p>
       <form class="compose" id="send">
@@ -173,9 +185,11 @@
     const crew = location.pathname === '/handwerker'
     const chatPath = crew ? '/training/crew-chat' : '/training/chat'
     if (crew) {
+      el('team-call').hidden = true
+      el('web-chat').hidden = true
       document.title = 'Arbio · Techniker-Handy'
-      el('instructions').textContent = 'Die Heizung in der Ferienwohnung ist ausgefallen. Sende ANNEHMEN, um den zugewiesenen Einsatz zu übernehmen.'
-      el('handset-name').textContent = 'Techniker-Handy · WhatsApp mit Arbio'
+      el('instructions').textContent = 'Die Heizung in der Ferienwohnung ist ausgefallen. Schreib dem Team, ob du den Einsatz übernehmen kannst und wann du ankommst.'
+      el('handset-name').textContent = 'WhatsApp-Übung · Techniker'
       el('other-handset').action = '/'
       el('other-handset').querySelector('button').textContent = 'Gast-Handy öffnen ↗'
       el('text').placeholder = 'Als Techniker schreiben …'

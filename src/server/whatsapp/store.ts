@@ -81,9 +81,14 @@ export function openWhatsAppStore(path: string) {
   }
   if (!db.prepare('PRAGMA table_info(inbound)').all().some(c => c.name === 'verificationAttempted'))
     db.exec('ALTER TABLE inbound ADD COLUMN verificationAttempted INTEGER NOT NULL DEFAULT 0')
+  if (!db.prepare('PRAGMA table_info(invites)').all().some(c => c.name === 'selfService'))
+    db.exec('ALTER TABLE invites ADD COLUMN selfService INTEGER NOT NULL DEFAULT 0')
+  const pairedStay = (stay: ReservationId, guest: string) =>
+    db.prepare('SELECT phone FROM peers WHERE stay=? AND guest=?').get(stay,guest)?.phone as string | undefined
   const peer = (phone: string) => db.prepare('SELECT * FROM peers WHERE phone=?').get(phone) as Peer | undefined
   return {
     peer,
+    pairedStay,
     crew:crewChatState(db),
     enqueueCrew(key:string,phone:string,body:string,scope:CrewScope,expires:number){
       db.prepare("INSERT OR IGNORE INTO outbound(ref,phone,stay,body,crewScope,crewExpires) VALUES(?,?,'',?,?,?)").run(fingerprint(key),phone,body,JSON.stringify(scope),expires)
@@ -108,14 +113,15 @@ export function openWhatsAppStore(path: string) {
     defer(ref: string, at: number) {
       db.prepare('UPDATE inbound SET attempt=attempt+1,retryAt=? WHERE ref=?').run(at, ref)
     },
-    invite(stay: ReservationId, guest: string, now: number) {
+    invite(stay: ReservationId, guest: string, now: number, selfService = false) {
       db.prepare('DELETE FROM invites WHERE expires<=?').run(now)
       const code = randomBytes(18).toString('base64url')
-      db.prepare('INSERT INTO invites(hash,stay,guest,expires) VALUES(?,?,?,?)').run(
+      db.prepare('INSERT INTO invites(hash,stay,guest,expires,selfService) VALUES(?,?,?,?,?)').run(
         fingerprint(code),
         stay,
         guest,
         now + 86_400_000,
+        Number(selfService),
       )
       return code
     },
@@ -133,6 +139,7 @@ export function openWhatsAppStore(path: string) {
         const ok =
           !!r &&
           (!r.used || r.used === phone) &&
+          (!r.selfService || !db.prepare('SELECT 1 FROM peers WHERE stay=? AND guest=? AND phone<>?').get(r.stay,r.guest,phone)) &&
           valid(r.stay as ReservationId, String(r.guest)) &&
           (!r.used || (peer(phone)?.stay === r.stay && peer(phone)?.guest === r.guest))
         if (ok) {
@@ -194,6 +201,12 @@ export function openWhatsAppStore(path: string) {
     },
     hasReply(key: string) {
       return !!db.prepare('SELECT 1 FROM outbound WHERE ref=?').get(fingerprint(key))
+    },
+    callbackInvitation(phone: string, stay: ReservationId, caseId: CaseId, at: number): CallbackNotice | undefined {
+      const sent = db.prepare(`SELECT pinRequest FROM outbound WHERE phone=? AND stay=? AND caseId=? AND pinRequest IS NOT NULL
+        AND state IN ('submitted','delivered','read') AND submittedAt<=? AND submittedAt>? ORDER BY rowid DESC LIMIT 1`)
+        .get(phone, stay, caseId, at, at-30*60_000)
+      return sent && callbackNotice(sent)
     },
     prompt(phone: string, stay: string, at:number, provider?: string) {
       const base = "SELECT ref,caseId,arrival,askKey,answerStep,pinRequest,confirmationRequest,state,deliveredAt FROM outbound WHERE phone=? AND stay=? AND state IN ('submitted','delivered','read','sending','uncertain')"

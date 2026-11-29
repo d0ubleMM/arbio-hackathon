@@ -176,7 +176,15 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
   on(app, 'guestHome', (c) => {
     const grant = guestGrant(c, deps, COST.read)
     if (!grant.ok) return grant.response
-    return c.json(deps.core.visibility.guestHome(deps.engine.world(), grant.reservationId, viewDeps(deps)))
+    const home = deps.core.visibility.guestHome(deps.engine.world(), grant.reservationId, viewDeps(deps))
+    return c.json(deps.guestWhatsApp?.available(grant.reservationId) ? { ...home, whatsappAvailable: true } : home)
+  })
+
+  on(app, 'guestWhatsApp', c => {
+    const grant = guestGrant(c, deps, COST.write)
+    if (!grant.ok) return grant.response
+    const url = deps.guestWhatsApp?.invite(grant.reservationId)
+    return url ? c.json({ url }) : fail(c, 'not_found')
   })
 
   on(app, 'guestOpenCase', async (c) => {

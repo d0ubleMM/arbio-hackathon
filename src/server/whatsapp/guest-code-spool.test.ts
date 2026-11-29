@@ -8,8 +8,9 @@ it('keeps codes out of a durable WhatsApp inbox and binds decryption to the orig
   const store = openWhatsAppStore(':memory:')
   const spool = guestCodeSpool('synthetic spool test')
   try {
-    for (const code of ['123456', 'CODE 12 34 56', 'Mein Code ist 123456']) {
+    for (const code of ['123456', 'CODE 12 34 56', 'Mein Code ist 123456', 'Fallcode 1234567.', 'Case code: 1234567', 'CALLBACK 1234567']) {
       expect(mayContainGuestCode(code)).toBe(true)
+      expect(publicPartOfCodeMessage(code)).toBeUndefined()
       const ref = fingerprint(code)
       const sealed = spool.seal(code,ref)
       store.accept(ref,JSON.stringify({sealed}),100)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { api } from '../../api/client'
 import { useI18n } from '../../app/i18n'
 
 export function GuestWhatsAppLink({ token }: { token: string }) {
@@ -15,13 +16,9 @@ export function GuestWhatsAppLink({ token }: { token: string }) {
     setPending(true)
     setFailed(false)
     try {
-      const response = await fetch(`/api/g/${encodeURIComponent(token)}/whatsapp`, {
-        method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-        headers: { accept: 'application/json', 'content-type': 'application/json' }, body: '{}',
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
-      })
-      if (!response.ok) throw new Error('Unavailable')
-      const data: unknown = await response.json()
+      const result = await api.guestWhatsApp(token, AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]))
+      if (!result.ok) throw new Error('Unavailable')
+      const data: unknown = result.data
       if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string') throw new Error('Invalid link')
       const url = new URL(data.url)
       if (url.origin !== 'https://wa.me' || url.username || url.password) throw new Error('Invalid link')

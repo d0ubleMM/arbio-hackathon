@@ -3,6 +3,7 @@ import {execFileSync,spawnSync} from 'node:child_process'
 import {crewTicketRef} from './crew'
 import {enrolledCrew} from './crew-config'
 import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { createLocalSpeechToText } from '@adapters/gradium/offline-stt'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,6 +30,7 @@ import { knowledgeApi } from '@core/knowledge'
 import { selectAdapters } from '../http/wiring/adapters'
 import { decisionApi } from '@core/decision'
 import { createEngine, createIdGenerator } from '../engine'
+import { coreModules } from '../engine/core-modules'
 import { fakeCore, testDeps } from '../engine/test-support'
 import { createHarness } from '../http/test-support'
 import { createApp } from '../http/app'
@@ -37,6 +39,7 @@ import { createSqliteEventStore } from '../store'
 import { checkArrivalDeadlines } from '../crew/arrival'
 import * as repairImport from '../pilot/repair-import'
 import { openWhatsApp } from './index'
+import { fingerprint } from './store'
 import { deskWhatsAppConfig, SendError, whatsappConfig, type WhatsAppConfig } from './provider'
 
 const handset = '447700900091'
@@ -52,12 +55,13 @@ async function service(
   attempt?: (phone: string, body: string, ref: string) => Promise<string>,
   realDispatch=false,
   transport:Parameters<typeof openWhatsApp>[3]={},
+  fullDecision=false,
 ) {
   const dir = existing ?? mkdtempSync(join(tmpdir(), 'arbio-whatsapp-'))
   if (!existing) cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   const ids = createIdGenerator()
   const store = createSqliteEventStore({ path: join(dir, 'events.sqlite'), ids })
-  const core = {
+  const core = fullDecision ? coreModules() : {
     ...fakeCore({
       decisionReact: (world, event, deps) =>
         event.payload.type === 'ticket.work_reported' ? decisionApi.react(world, event, deps) : [],
@@ -109,6 +113,7 @@ async function service(
   const channel = openWhatsApp(http, store, cfg, { send, phone,...transport })
   const app = createApp({
     ...http,
+    guestWhatsApp: channel.guestWhatsApp,
     mount: [
       { path: '/webhooks/whatsapp', app: channel.app },
       { path: '/api/staff/whatsapp', app: channel.app },
@@ -837,15 +842,183 @@ it('sends one confirmation after field work during a human handover and closes o
   expect(h.sent.filter((s) => s.text.includes('abgeschlossen'))).toHaveLength(1)
 })
 
-it('opens the first VIDEO request in the designated handset language and asks for camera access through the same case', async () => {
-  const h = await service(undefined, { testLanguage: 'de' })
-  await h.callback('inbound', h.incoming('VIDEO'))
+it('routes a first free-form request to a person and keeps the colleague’s reply in the same WhatsApp chat', async () => {
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true)
+  const message = h.incoming('Ich will mit einem Menschen sprechen.')
+  await h.callback('inbound', message)
+  await h.callback('inbound', message)
   const [cs] = Object.values(h.engine.world().cases)
-  expect(cs?.language).toBe('de')
-  expect(Object.values(h.engine.world().tickets)[0]?.title).toBe('Live-Kamera angefragt')
-  expect(
-    h.sent.some((s) => s.text.startsWith('Live-Kamera öffnen: ') && s.text.endsWith('/case/' + cs?.id + '?live=1')),
-  ).toBe(true)
+  const events = h.engine.eventsOfCase(cs!.id).map(e => e.payload)
+  expect(events.filter(e => e.type === 'case.handed_over')).toMatchObject([{reason:'guest_requested'}])
+  expect(events.filter(e => e.type === 'guest.message_received')).toHaveLength(1)
+  expect(h.phone).not.toHaveBeenCalled()
+  expect(h.sent.filter(m => m.phone === handset)).toHaveLength(1)
+  expect(h.sent[0]!.text).toMatch(/hier/)
+  expect(h.sent[0]!.text).not.toMatch(/https?:|sende ANRUF/i)
+  const staffId = asId<StaffId>('front-desk')
+  await h.engine.submit([
+    {actor: {kind:'staff',staffId}, payload: {type:'case.taken_over',caseId:cs!.id,staffId}},
+    {actor: {kind:'staff',staffId}, payload: {type:'staff.message_sent',caseId:cs!.id,staffId,messageId: h.http.ids.next('message'),text:'Hier ist Anna von der Rezeption. Wie kann ich dir helfen?'}},
+  ])
+  await h.channel.flush()
+  expect(h.sent.at(-1)).toMatchObject({phone:handset,text:'Hier ist Anna von der Rezeption. Wie kann ich dir helfen?'})
+  const token = h.http.tokens.issueGuestToken(h.stay.id).token
+  const web = await h.app.request('/api/g/'+token+'/cases/'+cs!.id)
+  expect(web.status).toBe(200)
+  expect(await web.text()).toContain('Hier ist Anna von der Rezeption')
+})
+
+it('retries an explicit request for reception after the guest sends another detail', async () => {
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true)
+  const submit = h.engine.submit.bind(h.engine)
+  let retry = true
+  vi.spyOn(h.engine, 'submit').mockImplementation((batch, when, options) => {
+    if (retry && batch[0]?.payload.type === 'human.requested') {
+      retry = false
+      return Promise.reject(new Error('Temporary write failure'))
+    }
+    return submit(batch, when, options)
+  })
+  await h.callback('inbound', h.incoming('Die Heizung bleibt kalt. Ich möchte mit der Rezeption sprechen.'))
+  expect(retry).toBe(false)
+  await h.callback('inbound', h.incoming('Ich bin hier noch im Chat.'))
+  h.clock.set(new Date(+h.clock.now() + 10_000))
+  await h.channel.flush()
+  const cs = Object.values(h.engine.world().cases)[0]!
+  expect(h.engine.eventsOfCase(cs.id).filter(e => e.payload.type === 'case.handed_over')).toHaveLength(1)
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
+it('only offers a real WhatsApp entry for an allowed stay and pairs its invitation to that stay', async () => {
+  const h = await service(undefined,{testPhone:undefined,testStay:undefined,sandbox:false})
+  const token = h.http.tokens.issueGuestToken(h.stay.id).token
+  const path = '/api/g/'+token
+  expect(await (await h.app.request(path)).json()).toMatchObject({whatsappAvailable:true})
+  expect((await h.app.request('/api/g/invalid/whatsapp',{method:'POST'})).status).toBe(401)
+  const result = await h.app.request(path+'/whatsapp',{method:'POST'})
+  expect(result.status).toBe(200)
+  const link = new URL(((await result.json()) as {url: string}).url)
+  expect(link.origin+link.pathname).toBe('https://wa.me/'+sender)
+  await h.callback('inbound',h.incoming(link.searchParams.get('text')!))
+  await h.callback('inbound',h.incoming('Could a colleague please help with my stay?'))
+  expect(Object.values(h.engine.world().cases)).toMatchObject([{reservationId:h.stay.id,channel:'whatsapp'}])
+  const again=await h.app.request(path+'/whatsapp',{method:'POST'})
+  expect(await again.json()).toEqual({url:'https://wa.me/'+sender})
+  const secondPhone='447700900099'
+  await h.callback('inbound',h.incoming(link.searchParams.get('text')!,randomUUID(),{from:secondPhone}))
+  await h.callback('inbound',h.incoming('I need to change rooms.',randomUUID(),{from:secondPhone}))
+  expect(h.channel.senderForCase(Object.values(h.engine.world().cases)[0]!.id)).toBe(handset)
+  expect(Object.values(h.engine.world().cases)).toHaveLength(1)
+  const restricted = await service(undefined,{testStay:'another-fixture-stay'})
+  const home = '/api/g/'+restricted.http.tokens.issueGuestToken(restricted.stay.id).token
+  expect(await (await restricted.app.request(home)).json()).not.toHaveProperty('whatsappAvailable')
+  expect((await restricted.app.request(home+'/whatsapp',{method:'POST'})).status).toBe(404)
+})
+
+it.each([
+  ['Könnt ihr mich bitte kurz zurückrufen?', true],
+  ['Could someone please call me back?', true],
+  ['Wie kann ich euch anrufen?', false],
+])('distinguishes a callback from the guest placing the call: %s', async (message, callback) => {
+  const h = await service()
+  await h.callback('inbound',h.incoming(message))
+  expect(h.phone).toHaveBeenCalledTimes(1)
+  expect(h.phone.mock.calls[0]?.length).toBe(callback ? 3 : 2)
+  expect(h.sent.at(-1)?.text).toBe('AUDIO ROOM')
+})
+
+it('pairs the corrected guest of a booking without transferring any conversation of its previous guest', async () => {
+  const h = await service(undefined, { sandbox: false, testPhone: undefined, testStay: undefined })
+  const start = async () => {
+    const token = h.http.tokens.issueGuestToken(h.stay.id).token
+    const res = await h.app.request('/api/g/' + token + '/whatsapp', { method: 'POST' })
+    expect(res.status).toBe(200)
+    const link = new URL(((await res.json()) as {url: string}).url)
+    return link.searchParams.get('text')!
+  }
+  await h.callback('inbound', h.incoming(await start()))
+  await h.callback('inbound', h.incoming('The heating is broken.'))
+  const first = Object.values(h.engine.world().cases)[0]!
+  const next = h.http.directory.listReservations().find(r => r.guestId !== h.stay.guestId)!.guestId
+  const get = h.http.directory.getReservation.bind(h.http.directory)
+  vi.spyOn(h.http.directory, 'getReservation').mockImplementation(id => id === h.stay.id ? {...h.stay, guestId: next} : get(id))
+  const newPhone = '447700900099'
+  await h.callback('inbound', h.incoming(await start(), randomUUID(), { from: newPhone }))
+  await h.callback('inbound', h.incoming('The window sticks.', randomUUID(), { from: newPhone }))
+  const corrected = Object.values(h.engine.world().cases).find(cs => cs.guestId === next)
+  expect(corrected?.reservationId).toBe(h.stay.id)
+  expect(h.channel.senderForCase(corrected!.id)).toBe(newPhone)
+  expect(h.channel.senderForCase(first.id)).toBeUndefined()
+  expect(h.engine.world().cases[first.id]!.transcript.some(m => m.text.includes('window'))).toBe(false)
+})
+
+it.each(['Wenn ich irgendwann einen Rückruf brauche, melde ich mich.', 'My partner said “call me back”.', 'Bitte ruft unseren Techniker an.'])(
+  'leaves conditional, quoted and third-party calls in the conversation: %s', async text => {
+    const h = await service()
+    await h.callback('inbound',h.incoming(text))
+    expect(h.phone).not.toHaveBeenCalled()
+    expect(Object.values(h.engine.world().cases)[0]?.transcript.some(entry => entry.text === text)).toBe(true)
+  },
+)
+
+it.each([
+  ['de', 'VIDEO'],
+  ['de', 'Ich möchte einen Videochat starten.'],
+  ['de', 'Können wir kurz einen Videoanruf machen?'],
+  ['en', 'Can we start a video call?'],
+  ['en', 'Can I show you the heater on video?'],
+] as const)('offers one booking-scoped camera link for the first %s request "%s" without starting a call', async (language, message) => {
+  const h = await service(undefined, { testLanguage: language })
+  const inbound = h.incoming(message)
+  await h.callback('inbound', inbound)
+  await h.callback('inbound', inbound)
+  const [cs] = Object.values(h.engine.world().cases)
+  expect(cs?.language).toBe(language)
+  expect(Object.values(h.engine.world().tickets)[0]?.title).toBe(language === 'de' ? 'Live-Kamera angefragt' : 'Live camera requested')
+  const links = h.sent.filter(s => s.text.includes('?live=1'))
+  expect(links).toHaveLength(1)
+  const url = new URL(links[0]!.text.split(' ').at(-1)!)
+  expect(url.origin).toBe('https://arbio.test')
+  const token = url.pathname.split('/')[2]!
+  expect(h.http.tokens.verifyGuestToken(token)?.reservationId).toBe(h.stay.id)
+  expect(url.pathname).toBe('/c/' + token + '/case/' + cs!.id)
+  expect(h.engine.eventsOfCase(cs!.id).some(e => e.payload.type === 'live.session_started')).toBe(false)
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
+it.each(['Das Display ist nicht lesbar.', 'Ich möchte einen Videochat.'])('delivers a camera offer from the decision engine once for "%s"', async message => {
+  const h = await service(undefined, { testLanguage: 'de' })
+  await h.callback('inbound', h.incoming(message))
+  const cs = Object.values(h.engine.world().cases)[0]!
+  await h.engine.submit([{
+    actor: { kind: 'system', component: 'decision' },
+    payload: { type: 'live.session_offered', caseId: cs.id, reason: 'agent_suggested', openPoints: [] },
+  }])
+  await h.channel.flush()
+  const links = h.sent.filter(s => s.text.endsWith('/case/' + cs.id + '?live=1'))
+  expect(links).toHaveLength(1)
+  expect(links[0]!.phone).toBe(handset)
+})
+
+it.each(['open', 'resolved', 'checkout'] as const)('rechecks a legacy outbound camera invitation when its booking or case is %s', async status => {
+  const h = await service(undefined, { testLanguage: 'de' })
+  await h.callback('inbound', h.incoming('Meine Heizung ist kalt.'))
+  const cs = Object.values(h.engine.world().cases)[0]!
+  if (status === 'resolved') {
+    await h.engine.submit([{ actor: {kind:'staff',staffId:asId<StaffId>('staff-test')}, payload:{type:'case.resolved', caseId:cs.id, confirmedBy:'staff'} }])
+  }
+  if (status === 'checkout') h.clock.set(new Date(h.stay.checkOut))
+  const db = new DatabaseSync(join(h.dir, 'whatsapp.sqlite'))
+  try {
+    db.prepare('UPDATE peers SET seen=? WHERE phone=?').run(+h.clock.now(), handset)
+    const old = 'Live-Kamera öffnen: https://old.example/c/expired-link/case/' + cs.id + '?live=1'
+    db.prepare('INSERT INTO outbound(ref,phone,stay,body,caseId,attempt) VALUES(?,?,?,?,?,1)').run('legacy-live-test', handset, h.stay.id, old, cs.id)
+    await h.channel.flush()
+    const links = h.sent.filter(s => s.text.includes('?live=1'))
+    expect(links).toHaveLength(status === 'open' ? 1 : 0)
+    if (status === 'open') expect(links[0]!.text).toMatch(/^Live-Kamera öffnen: https:\/\/arbio\.test\/c\//)
+    expect(db.prepare('SELECT state FROM outbound WHERE ref=?').get('legacy-live-test')?.state).toBe(status === 'open' ? 'submitted' : 'cancelled')
+  } finally { db.close() }
 })
 
 async function openHeatingVisit(attempt?: Parameters<typeof service>[2],crewPhones?:Map<string,ContractorId>,transport?:Parameters<typeof openWhatsApp>[3]) {
@@ -1373,17 +1546,19 @@ async function callbackFixture(deliver?: Parameters<typeof service>[2]) {
     })
   return { ...h, id, provider, request, claim, state, callbackId }
 }
+// The instruction may be in either language. Only the actual seven-digit code matters to the guest.
+const containsCallCode = (text: string) => /(?:Fallcode|case code|RÜCKRUF|CALLBACK) (\d{7})\b/iu.exec(text)
 it('routes a signed guest PIN confirmation through the paired stay, staff claim and one simulated Voice submission', async () => {
   const h = await callbackFixture()
-  const msg = h.sent.find((s) => s.text.includes('antworte mit RÜCKRUF'))
+  const msg = h.sent.find((s) => containsCallCode(s.text))
   expect(msg?.phone).toBe(handset)
-  const pin = msg!.text.match(/RÜCKRUF (\d{7})/)![1]
+  const pin = containsCallCode(msg!.text)![1]
   expect((await h.state()).canClaim).toBe(false)
   expect((await h.claim()).status).toBe(409)
   expect(h.provider.dialGuest).not.toHaveBeenCalled()
   await h.callback('inbound', h.incoming('RÜCKRUF 0'))
   expect((await h.state()).canClaim).toBe(false)
-  const yes = h.incoming('RÜCKRUF ' + pin)
+  const yes = h.incoming(pin, randomUUID(), {context: {message_uuid: msg!.id}})
   expect((await h.callback('inbound', yes, 'wrong-secret')).status).toBe(401)
   expect((await h.state()).canClaim).toBe(false)
   await h.callback('inbound', yes)
@@ -1395,17 +1570,87 @@ it('routes a signed guest PIN confirmation through the paired stay, staff claim 
   expect((await h.claim()).status).toBe(200)
   expect(h.provider.dialGuest.mock.calls).toEqual([[handset, h.callbackId]])
 })
+it.each(['', 'Fallcode ', 'Case code: '])('accepts "%s" plus the case code after an intervening staff message and seals the incoming digits', async prefix => {
+  const h = await callbackFixture()
+  const invitation = h.sent.find(m=>containsCallCode(m.text))!
+  const pin = containsCallCode(invitation.text)![1]
+  await h.staff(h.id,'Ich bin von der Rezeption und schaue mir dein Anliegen an.')
+  await h.channel.flush()
+  expect(h.sent.at(-1)?.text).toContain('Rezeption')
+  const answer = h.incoming(prefix + pin + '.')
+  const accepted = await h.app.request('/webhooks/whatsapp/inbound', signedWebhookFixture(answer, { secret: TEST_SIGNATURE_SECRET }))
+  expect(accepted.status).toBe(200)
+  const db = new DatabaseSync(join(h.dir, 'whatsapp.sqlite'), { readOnly: true })
+  try {
+    const row = db.prepare('SELECT body FROM inbound WHERE processed=0').get()
+    const pending = JSON.parse(String(row?.body))
+    expect(pending.sealedCode).toEqual(expect.any(String))
+    expect(pending.text).toBeUndefined()
+    expect(row?.body).not.toContain(pin)
+  } finally { db.close() }
+  await h.channel.flush()
+  await h.callback('inbound',answer)
+  expect((await h.state()).canClaim).toBe(true)
+  expect(JSON.stringify(h.engine.eventsOfCase(h.id))).not.toContain(pin)
+  expect(h.provider.dialGuest).not.toHaveBeenCalled()
+})
+it.each([false, true])('requires a scoped reply after a staff update during verification, with a legacy inbox row = %s', async legacy => {
+  const h = await callbackFixture()
+  const invitation = h.sent.find(m => containsCallCode(m.text))!
+  const pin = containsCallCode(invitation.text)![1]!
+  const purpose = 'change_reservation'
+  expect(await h.engine.startVerification({ caseId: h.id, purpose })).toEqual({ ok: true })
+  await h.channel.flush()
+  const verify = h.sent.findLast(m => /SMS-Code|SMS code/i.test(m.text))!
+  await h.callback('status', {channel:'whatsapp', from:sender, to:handset, message_uuid:verify.id, status:'delivered', timestamp:h.clock.now().toISOString()})
+  await h.staff(h.id, 'Ich bin von der Rezeption und schaue mir das an.')
+  await h.channel.flush()
+  if (legacy) {
+    const db = new DatabaseSync(join(h.dir, 'whatsapp.sqlite'))
+    try {
+      const msg = h.incoming('Fallcode ' + pin)
+      db.prepare('INSERT INTO inbound(ref,body,received) VALUES(?,?,?)').run(fingerprint(handset + '|' + msg.message_uuid), JSON.stringify(msg), +h.clock.now())
+    } finally { db.close() }
+    await h.channel.flush()
+  } else await h.callback('inbound', h.incoming(pin))
+  expect((await h.state()).canClaim).toBe(false)
+  expect(h.engine.eventsOfCase(h.id).some(e => e.payload.type === 'verification.completed')).toBe(false)
+  expect(humanFacingLedger(h, h.id)).not.toContain(pin)
+  expect(h.sent.at(-1)?.text).toMatch(/antworte direkt/i)
+  await h.callback('inbound', h.incoming(pin, randomUUID(), {context:{message_uuid:invitation.id}}))
+  expect((await h.state()).canClaim).toBe(true)
+})
+it.each(['Ich möchte den Rückruf absagen.', 'Sagt den Rückruf bitte ab.', "I don't need the callback anymore.", 'Please cancel the call.'])(
+  'withdraws a confirmed callback before dialing when the guest writes %s',async text=>{
+    const h=await callbackFixture()
+    const invitation=h.sent.find(m=>containsCallCode(m.text))!
+    await h.callback('inbound',h.incoming(containsCallCode(invitation.text)![1]))
+    expect((await h.state()).canClaim).toBe(true)
+    await h.callback('inbound',h.incoming(text))
+    expect(await h.state()).toMatchObject({state:'guest_cancelled',canClaim:false})
+    expect((await h.claim()).status).toBe(409)
+  },
+)
+it('responds neutrally to a seven-digit number without a callback invitation and does not file the digits', async () => {
+  const h=await service(undefined,{testLanguage:'de'})
+  await h.callback('inbound',h.incoming('Die Heizung ist kalt.'))
+  const [cs]=Object.values(h.engine.world().cases)
+  await h.callback('inbound',h.incoming('5234917.'))
+  expect(h.sent.at(-1)?.text).toContain('Wofür steht die Zahl')
+  expect(JSON.stringify(h.engine.eventsOfCase(cs!.id))).not.toContain('5234917')
+  expect(h.phone).not.toHaveBeenCalled()
+})
 it('cancels before dial and suppresses the queued PIN after a WhatsApp delivery failure', async () => {
   const attempted: string[] = []
   const h = await callbackFixture(async (_phone, body) => {
     attempted.push(body)
-    if (body.includes('antworte mit RÜCKRUF')) throw new SendError('retry')
+    if (containsCallCode(body)) throw new SendError('retry')
     return randomUUID()
   })
-  const notices = () => attempted.filter((m) => m.includes('antworte mit RÜCKRUF'))
+  const notices = () => attempted.filter((m) => containsCallCode(m))
   expect(notices()).toHaveLength(1)
   expect((await h.claim()).status).toBe(409)
-  const cancel = h.incoming('CANCEL CALLBACK')
+  const cancel = h.incoming('Bitte den Rückruf absagen.')
   await h.callback('inbound', cancel)
   await h.callback('inbound', cancel)
   expect(await h.state()).toMatchObject({ state: 'guest_cancelled', canClaim: false })
@@ -1425,7 +1670,7 @@ it('suppresses a delayed confirmation acknowledgement after the guest cancels', 
     return randomUUID()
   })
   const acknowledgements = () => attempted.filter(body => body.startsWith('Bestätigung angekommen'))
-  const code = attempted.find(body => body.includes('antworte mit RÜCKRUF'))!.match(/RÜCKRUF (\d{7})/)![0]
+  const code = containsCallCode(attempted.find(containsCallCode)!)![1]
   const confirm = h.incoming(code)
   await h.callback('inbound', confirm)
   expect((await h.state()).canClaim).toBe(true)
@@ -1441,12 +1686,12 @@ it('suppresses a delayed confirmation acknowledgement after the guest cancels', 
 
 it('keeps a confirmed replacement callback intact when the guest quotes an old PIN or another message', async () => {
   const h = await callbackFixture()
-  const notices = () => h.sent.filter((m) => m.text.includes('antworte mit RÜCKRUF'))
+  const notices = () => h.sent.filter((m) => containsCallCode(m.text))
   const first = notices()[0]!
   const reply = (body: string, target: string) =>
     h.callback('inbound', h.incoming(body, randomUUID(), { context: { message_uuid: target } }))
   const confirmations = () => h.sent.filter(m => m.text.startsWith('Bestätigung angekommen'))
-  await reply(first.text.match(/RÜCKRUF (\d{7})/)![0], first.id)
+  await reply(containsCallCode(first.text)![1], first.id)
   expect((await h.state()).canClaim).toBe(true)
   const firstConfirmation = confirmations()[0]!
   await reply('RÜCKRUF STOPP', firstConfirmation.id)
@@ -1454,7 +1699,7 @@ it('keeps a confirmed replacement callback intact when the guest quotes an old P
   h.clock.set(new Date(+h.clock.now() + 10_000))
   await h.callback('inbound', h.incoming('RÜCKRUF'))
   const current = notices().at(-1)!
-  const code = current.text.match(/RÜCKRUF (\d{7})/)![0]
+  const code = containsCallCode(current.text)![1]
   expect(current.id).not.toBe(first.id)
   await reply(code, first.id)
   await reply(code, randomUUID())
