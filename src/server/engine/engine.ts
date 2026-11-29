@@ -286,10 +286,10 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
-  function runningLiveSession(caseId: CaseId): string | undefined {
+  function runningLiveSession(caseId: CaseId, includeFinishing = false): string | undefined {
     const session = caseOf(caseId)?.liveSession
     if (session?.status !== 'started' || !session.sessionId) return undefined
-    return deps.extensions.live?.hasSession?.(session.sessionId) === false ? undefined : session.sessionId
+    return deps.extensions.live?.hasSession?.(session.sessionId, includeFinishing) === false ? undefined : session.sessionId
   }
 
   async function endLiveSession(live: NonNullable<EngineDeps['extensions']['live']>, caseId: CaseId, sessionId: string, reason: LiveEndReason = 'guest_ended'): Promise<void> {
@@ -318,7 +318,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     const service = deps.extensions.live
     const active = () => liveCaseAccessible(caseOf(input.caseId), deps.directory, deps.clock.now()) && (input.authorized?.() ?? true)
     const mayStart = () => active() && (input.shouldStart?.() ?? true)
-    const previous = runningLiveSession(input.caseId)
+    const previous = runningLiveSession(input.caseId, input.onlyIfIdle)
     if (input.onlyIfIdle && previous !== undefined) return { ok: false, reason: 'already_active' }
     if (!stopped && deps.config.features.liveInspection && service !== undefined && previous !== undefined) {
       if (!mayStart()) return { ok: false, reason: 'not_available' }
@@ -338,7 +338,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
         const brief = briefForProvider(core.decision.liveBrief(loop.world(), input.caseId, coreDeps), input.caseId, redact)
         // Still one running (two starts at the same moment): it is ended without waiting, because its result
         // comes back through this queue. That result finds the new session in its place and is ignored.
-        const raced = runningLiveSession(input.caseId)
+        const raced = runningLiveSession(input.caseId, input.onlyIfIdle)
         if (raced !== undefined && input.onlyIfIdle) return { ok: false, reason: 'already_active' }
         if (raced !== undefined) void endLiveSession(live, input.caseId, raced)
         const session = await live.create(brief, { redact, active })

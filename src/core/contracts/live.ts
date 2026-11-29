@@ -349,6 +349,7 @@ export interface LiveInspectionService {
   ): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }>
   /** Returns true only after authenticating the guest connection. Re-attaching with the same token resumes the session. */
   attach(sessionToken: string, socket: LiveSocket): boolean
-  hasSession?(sessionId: LiveSessionId): boolean
+  /** Admission can also wait for an ended session whose report is still being filed. */
+  hasSession?(sessionId: LiveSessionId, includeFinishing?: boolean): boolean
   end(sessionId: LiveSessionId, reason: LiveEndReason): Promise<void>
 }

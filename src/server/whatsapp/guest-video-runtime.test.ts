@@ -25,6 +25,7 @@ function gate() {
 /** Public camera HTTP boundary, real engine and both SQLite stores, with a controllable offline video provider. */
 async function fixture() {
   const running = new Set<string>(),
+    finishing = new Set<string>(),
     ended: string[] = []
   let serial = 0
   const create = vi.fn<LiveInspectionService['create']>(async () => {
@@ -34,7 +35,7 @@ async function fixture() {
   })
   const live: LiveInspectionService = {
     create,
-    hasSession: (id) => running.has(id),
+    hasSession: (id, includeFinishing) => running.has(id) || (!!includeFinishing && finishing.has(id)),
     end: async (id) => {
       ended.push(id)
       running.delete(id)
@@ -98,6 +99,7 @@ async function fixture() {
     create,
     ended,
     running,
+    finishing,
     invites,
     invite,
     start,
@@ -281,4 +283,34 @@ it('leaves the current room untouched when an ordinary replacement attempt loses
   expect(denied).toEqual({ ok: false, reason: 'not_available' })
   expect(h.ended).toEqual([])
   expect([...h.running]).toEqual(['room-1'])
+})
+
+it('withholds a replay and waits for the previous room’s outstanding report before granting a new invitation', async () => {
+  const h = await fixture(),
+    old = h.invite(),
+    attempt = randomUUID()
+  expect((await h.start(old, attempt)).status).toBe(200)
+  h.running.delete('room-1')
+  h.finishing.add('room-1')
+  expect((await h.start(old, attempt)).status).toBe(409)
+  expect((await h.start(h.invite())).status).toBe(409)
+  await h.engine().submit([
+    {
+      actor: { kind: 'agent', component: 'live' },
+      payload: {
+        type: 'live.session_completed',
+        caseId: h.caseId,
+        sessionId: 'room-1',
+        endReason: 'guest_ended',
+        summary: [],
+        stillIds: [],
+        clipIds: [],
+        missingEvidence: [],
+      },
+    },
+  ])
+  h.finishing.delete('room-1')
+  expect((await h.start(h.invite())).status).toBe(200)
+  expect(h.ended).toEqual([])
+  expect([...h.running]).toEqual(['room-2'])
 })
