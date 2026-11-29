@@ -2,7 +2,7 @@ import WebSocket from 'ws'
 import { z } from 'zod'
 import type { BrainContext, BrainEvent, LiveConfig, LiveSessionBrief } from '../types.ts'
 import { comparisonReferences, type ComparisonReply } from '../cleanliness-comparison.ts'
-import { contextText, describeEvent, functionDeclarations, mapCall, systemInstruction } from './gemini.ts'
+import { cameraCheck, contextText, describeEvent, functionDeclarations, mapCall, systemInstruction } from './gemini.ts'
 
 export interface Conversation {
   audio(pcm: Uint8Array): void
@@ -83,12 +83,14 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     let lastFrame = -Infinity
     let audioSent = false
     let comparisonFrame: { jpegBase64: string; at: number } | null = null
-    let pendingFrame: { jpeg: string; ts: number; at: number; point?: string; changed: boolean } | undefined
+    let pendingFrame: { jpeg: string; ts: number; receivedAt: number; observedAt: number; point?: string; changed: boolean } | undefined
     let frameId = 0
     let frameTs: number | undefined
     let holdFrameUntil = 0
     let frameTimer: ReturnType<typeof setTimeout> | undefined
     let observeTimer: ReturnType<typeof setTimeout> | undefined
+    let receivedFrameAt = -Infinity
+    let needsObservation = false
     let lastCue = -Infinity
     let modelSpeaking = false
     let guestSpokeAt = -Infinity
@@ -96,8 +98,10 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       clearTimeout(frameTimer)
       clearTimeout(observeTimer)
       frameTimer = undefined
+      observeTimer = undefined
       pendingFrame = undefined
       comparisonFrame = null
+      needsObservation = false
       frameTs = undefined
       holdFrameUntil = 0
     }
@@ -187,6 +191,25 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     })
     socket.on('error', fail)
     socket.on('close', fail)
+    function observeChangedScene() {
+      observeTimer = undefined
+      if (closed || !cb.active() || !cb.cameraOn() || frameTs === undefined) return
+      const now = Date.now()
+      // A stable camera sends heartbeats. Resume on the next frame if the feed stalled during speech.
+      if (pendingFrame || now - receivedFrameAt >= 4000) return
+      const delay = Math.max(lastCue + 4000 - now, guestSpokeAt + 2000 - now, modelSpeaking || pendingTools ? 700 : 0)
+      if (delay > 0) {
+        observeTimer = setTimeout(observeChangedScene, delay)
+        return
+      }
+      needsObservation = false
+      lastCue = now
+      const focus = cleaning
+        ? 'If the guest shows the reported surface, call compare_cleanliness. Wait for the result before describing it.'
+        : cameraCheck(cb.context())
+      turn(['Look at frame ' + frameId + '. Respond briefly only if something relevant to the case has visibly changed.', focus]
+        .filter(Boolean).join(' '))
+    }
     function transmitFrame() {
       frameTimer = undefined
       const next = pendingFrame
@@ -195,27 +218,25 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       lastFrame = Date.now()
       frameId++
       frameTs = next.ts
-      if (cleaning) comparisonFrame = { jpegBase64: next.jpeg, at: next.at }
+      if (cleaning) comparisonFrame = { jpegBase64: next.jpeg, at: next.observedAt }
+      receivedFrameAt = next.receivedAt
+      needsObservation ||= next.changed
       write({ realtimeInput: { video: { mimeType: 'image/jpeg', data: next.jpeg } } })
       if (next.point) {
         clearTimeout(observeTimer)
+        observeTimer = undefined
+        needsObservation = false
         holdFrameUntil = lastFrame + 4000
         turn(next.point + ' Use frame number ' + frameId + ' for a highlight on this image.')
-      } else if (next.changed && lastFrame - lastCue >= 4000) {
-        lastCue = lastFrame
-        clearTimeout(observeTimer)
-        observeTimer = setTimeout(() => {
-          if (!closed && cb.active() && cb.cameraOn() && !modelSpeaking && Date.now() - guestSpokeAt > 2000) {
-            turn(cleaning ? 'Look at frame ' + frameId + '. If the guest is showing the reported surface, call compare_cleanliness with its matching reference. Wait silently for a new view when a comparison is already in progress.'
-              : 'Look at frame ' + frameId + '. Respond briefly only if the visible indicator or result relevant to the case has changed.')
-          }
-        }, 700)
+      } else if (needsObservation && !observeTimer) {
+        // A scene can change during speech or the cue cooldown and then stay perfectly still.
+        observeTimer = setTimeout(observeChangedScene, 700)
       }
     }
     function frame(jpeg: string, ts: number, changed = false, point?: string) {
       if (!ready || closed || !jpeg.startsWith('/9j/')) return
       // Keep a marked image until it has actually been sent. Previews never displace a guest gesture.
-      if (point || !pendingFrame?.point) pendingFrame = { jpeg, ts, at: performance.now(), point, changed: changed || !!pendingFrame?.changed }
+      if (point || !pendingFrame?.point) pendingFrame = { jpeg, ts, receivedAt: Date.now(), observedAt: performance.now(), point, changed: changed || !!pendingFrame?.changed }
       if (point) { clearTimeout(frameTimer); frameTimer = undefined; holdFrameUntil = 0 }
       if (frameTimer) return
       const delay = Math.max(lastFrame + 1000, holdFrameUntil) - Date.now()
