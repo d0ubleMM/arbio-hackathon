@@ -17,7 +17,9 @@ export function render(s) {
   show($('ended'), s.screen === 'ended')
 
   if (s.screen === 'ended') {
-    $('ended-text').textContent = t.ended[s.endedReason] ?? t.ended.error
+    $('ended-title').textContent = s.teamStatus ? t.teamTitle : t.endedTitle
+    $('ended-text').textContent = s.teamStatus ? t[s.teamStatus] : t.ended[s.endedReason] ?? t.ended.error
+    show($('retry-team'), s.teamStatus === 'teamRetry')
     return
   }
   if (s.screen !== 'call') {
@@ -27,6 +29,8 @@ export function render(s) {
   }
 
   const srv = s.server
+  show($('btn-team'), !!s.teamAudio && !s.colleague)
+  $('btn-team').disabled = s.conn !== 'open'
   const phase = srv?.phase ?? 'connecting'
   $('phase').textContent = t.phase[phase] ?? phase
   const left = srv?.secondsLeft ?? 0

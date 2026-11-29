@@ -73,6 +73,7 @@
           </div>
         </div>
         <div class="call-badges">
+          <button id="btn-team" class="pill team-action" type="button" data-t="teamButton" hidden></button>
           <span id="rec" class="pill rec" hidden><span class="dot"></span><span id="rec-label"></span></span>
           <span id="colleague" class="pill team" hidden></span>
           <span id="conn" class="pill warn" hidden></span>
@@ -149,8 +150,9 @@
         <span class="brand-mark">arbio</span>
         <span class="verified-badge">✓</span>
       </div>
-      <h1 class="editorial" data-t="endedTitle"></h1>
-      <p id="ended-text" class="lead"></p>
+      <h1 class="editorial" id="ended-title" data-t="endedTitle"></h1>
+      <p id="ended-text" class="lead" role="status"></p>
+      <button id="retry-team" class="primary-pill" type="button" data-t="retryTeam" hidden></button>
     </div>
   </section>
 </body>

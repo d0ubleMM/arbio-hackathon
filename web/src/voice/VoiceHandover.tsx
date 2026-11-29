@@ -12,7 +12,7 @@ import {
 type Phase = 'assistant' | 'waiting' | 'staff'
 export interface CallComposerSend {
   deliver(text: string, key: string): Promise<boolean>
-  discard(key: string): void
+  discard(key: string): Promise<boolean>
 }
 export interface VoiceHandoverProps {
   composerSendRef?: RefObject<CallComposerSend | null>
@@ -368,11 +368,31 @@ function CallControls({
     } else await micStopping.current
   }
 
+  async function reportDiscarded(turn: Turn | undefined): Promise<boolean> {
+    if (!automaticFollowUp || !turn) return true
+    if (!turn.callId || !turn.consentRevision) return false
+    try {
+      await request('/incomplete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ callId: turn.callId, consentRevision: turn.consentRevision }),
+      })
+      return true
+    } catch {
+      if (active.current) setSendError(true)
+      return false
+    }
+  }
+  async function discardPending() {
+    const turn = pending.current[0]
+    if (!(await reportDiscarded(turn)) || turn !== pending.current[0]) return false
+    discardTurns()
+    return true
+  }
   async function finishTurns(discardUnsent = false) {
     if (discardUnsent) {
-      discardTurns()
       await stopMic(false)
-      return true
+      return discardPending()
     }
     await stopMic(captureEnabled.current)
     return !captureEnabled.current || drain()
@@ -403,17 +423,21 @@ function CallControls({
         else turn.composer = 'retry'
         return turn.delivered === true
       },
-      discard(key) {
-        const i = pending.current.findIndex(turn => turn.key === key && turn.composer === 'retry')
-        if (i < 0) return
+      async discard(key) {
+        const turn = pending.current.find(item => item.key === key && item.composer === 'retry')
+        if (!turn) return true
+        if (!await reportDiscarded(turn)) return false
+        const i = pending.current.indexOf(turn)
+        if (i < 0) return true
         pending.current.splice(i, 1)
-        if (!active.current) return
+        if (!active.current) return true
         setCount(pending.current.length)
         setQueuePaused(false)
         if (i === 0) {
           setSendError(false)
           if (pending.current.length) void drain()
         }
+        return true
       },
     }
     composerSendRef.current = send
@@ -695,7 +719,7 @@ function CallControls({
     </form>}
     {count > 0 && pending.current[0]?.composer !== 'retry' && (sendError
       ? <p role="alert">{t.sendFailed} <button type="button" onClick={() => void drain()}>{t.retry}</button>
-        <button type="button" onClick={() => { if (!inFlight.current) { pending.current = []; setCount(0); setSendError(false) } }}>{t.discard}</button></p>
+        <button type="button" onClick={() => { if (!inFlight.current) void discardPending() }}>{t.discard}</button></p>
       : <p role="status">{t.pending}</p>)}
     <audio ref={audio} autoPlay playsInline />
     {autoplayBlocked && <button type="button" onClick={() => { void audio.current?.play().then(() => setAutoplayBlocked(false)).catch(() => {}) }}>{t.hear}</button>}
