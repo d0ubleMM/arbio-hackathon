@@ -11,9 +11,10 @@ const rate = 16_000
 const frameBytes = 640 // 20 ms of mono PCM16, independent of the transport packet size.
 const maximumFrames = 1_000
 const finalSilenceFrames = 33
+const minimumSpeechFrames = 7
 const onsetFrames = 14
 const preOnsetGapFrames = 6
-const steadyToneFrames = 24
+const steadyToneFrames = 32
 const minimumPower = 220 ** 2
 const quietFloor = minimumPower / 4
 const maxWorkers = 2
@@ -27,7 +28,7 @@ export class LocalVoiceUnclear extends Error {}
 function pitchLag(samples: Float64Array): number | undefined {
   let previous = 0
   let beforePrevious = 0
-  for (let lag = 8; lag <= 50; lag++) {
+  for (let lag = 6; lag <= 50; lag++) {
     let dot = 0
     let leftPower = 0
     let rightPower = 0
@@ -39,7 +40,7 @@ function pitchLag(samples: Float64Array): number | undefined {
       rightPower += right ** 2
     }
     const correlation = dot / Math.sqrt(Math.max(1, leftPower * rightPower))
-    if (previous >= 0.68 && previous > beforePrevious && previous >= correlation) return lag - 1
+    if (lag >= 9 && previous >= 0.68 && previous > beforePrevious && previous >= correlation) return lag - 1
     beforePrevious = previous
     previous = correlation
   }
@@ -91,6 +92,8 @@ export function createLocalVoiceIn(
       function resetTurn() {
         chunks = []
         speech = silence = 0
+        toneFrames = 0
+        toneLag = undefined
         onsetLag = undefined
         variedPitch = false
         started = false
@@ -110,6 +113,7 @@ export function createLocalVoiceIn(
           } else await Promise.resolve()
           if (closed) return
           if (result === undefined) {
+            if (!announced) return
             const emotion = analyze(language)
             if (emotion && (emotion.label === 'stressed' || emotion.label === 'upset') && emotion.confidence >= 0.75)
               handlers.onFinal('', emotion)
@@ -123,7 +127,7 @@ export function createLocalVoiceIn(
             // until Whisper has words when there was no convincing acoustic onset.
             if (!announced) handlers.onSpeechStart()
             if (!closed) handlers.onFinal(text, analyze(speechLanguage(language, value.detectedLanguage)))
-          } else handlers.onError(new LocalVoiceUnclear('Local speech was not understood'))
+          } else if (announced) handlers.onError(new LocalVoiceUnclear('Local speech was not understood'))
         } finally {
           running = undefined
           workers--
@@ -133,7 +137,8 @@ export function createLocalVoiceIn(
 
       function endTurn(explicit = false) {
         const audio = chunks
-        const heard = speech >= onsetFrames
+        const onlySteadyTone = toneFrames === speech && toneFrames >= steadyToneFrames
+        const heard = speech >= minimumSpeechFrames && (explicit || !onlySteadyTone)
         const announced = started || explicit
         const announce = explicit && !started
         resetTurn()
@@ -141,7 +146,7 @@ export function createLocalVoiceIn(
         if (announce) handlers.onSpeechStart()
         if (closed) return
         if (queue.length >= maxQueued || queue.filter(turn => turn.owner === owner).length >= maxQueuedPerSession) {
-          handlers.onError(new LocalVoiceBusy('Local speech recognition busy'))
+          if (announced) handlers.onError(new LocalVoiceBusy('Local speech recognition busy'))
           return
         }
         const pcm = Buffer.concat(audio)
@@ -167,18 +172,19 @@ export function createLocalVoiceIn(
           for (let i = 0; i < samples.length; i++) samples[i] -= mean
         }
         const lag = power >= minimumPower ? pitchLag(samples) : undefined
-        // A persistent machine tone can be harmonic. Learn it from its pitch and broad power band,
-        // while broadband background can update the floor even when adjacent frames vary substantially.
-        const steady = lag !== undefined && toneLag !== undefined && Math.abs(lag - toneLag) <= 1 &&
-          power >= tonePower / 3 && power <= tonePower * 3
-        toneFrames = steady ? toneFrames + 1 : 1
-        tonePower = steady ? tonePower + (power - tonePower) * 0.12 : power
-        toneLag = lag
-        if (lag !== undefined && toneFrames >= steadyToneFrames) noiseFloor = Math.max(noiseFloor, tonePower)
-        const voiced = lag !== undefined && toneFrames < steadyToneFrames && power >= threshold
-        if (!voiced) noiseFloor = Math.max(quietFloor, noiseFloor + (power - noiseFloor) * (power > noiseFloor ? 0.2 : 0.04))
+        // Only unpitched frames train the broadband floor. Hold a stationary pitched candidate
+        // in the bounded turn buffer in case the guest changes pitch or explicitly ends the turn.
+        if (lag === undefined) noiseFloor = Math.max(quietFloor, noiseFloor + (power - noiseFloor) * (power > noiseFloor ? 0.2 : 0.04))
+        const voiced = lag !== undefined && power >= threshold
 
         if (voiced) {
+          if (toneLag !== undefined && Math.abs(lag - toneLag) <= 1 && power >= tonePower / 3 && power <= tonePower * 3) {
+            toneFrames++
+          } else {
+            toneLag = lag
+            tonePower = power
+            toneFrames = 1
+          }
           onsetLag ??= lag
           variedPitch ||= Math.abs(lag - onsetLag) > 1
           speech++
@@ -189,7 +195,7 @@ export function createLocalVoiceIn(
           }
         } else {
           silence++
-          if (!started && (toneFrames >= steadyToneFrames || speech < onsetFrames && silence >= preOnsetGapFrames)) resetTurn()
+          if (speech < minimumSpeechFrames && silence >= preOnsetGapFrames) resetTurn()
         }
         if (closed || speech === 0) return
         chunks.push(Buffer.from(pcm))
@@ -219,10 +225,8 @@ export function createLocalVoiceIn(
         },
         endTurn() {
           if (closed) return
-          if (speech >= onsetFrames && partialBytes) chunks.push(Buffer.from(partial.subarray(0, partialBytes)))
+          if (speech >= minimumSpeechFrames && partialBytes) chunks.push(Buffer.from(partial.subarray(0, partialBytes)))
           partialBytes = 0
-          toneFrames = 0
-          toneLag = undefined
           endTurn(true)
         },
         close() {
