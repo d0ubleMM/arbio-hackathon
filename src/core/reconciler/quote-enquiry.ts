@@ -5,6 +5,8 @@ import { isCallOutQuestion, isNobodyQuestion } from './questions'
 import { operatingLanguage } from './brief'
 import { BACK_OFFICE_LANGUAGE, say } from './texts'
 
+const QUOTE_RETRY_AFTER_MS = 60 * 60_000
+
 export function quoteEnquiryWasRejected(world: WorldState, request: EffectState['request']): boolean {
   const questionId = request.relatesTo.questionId
   const question = questionId === undefined ? undefined : world.questions[questionId]
@@ -58,7 +60,9 @@ function quoteCandidate(world: WorldState, question: QuestionState, directory: D
 export function quoteEnquiryTarget(world: WorldState, question: QuestionState, directory: Directory, now: number) {
   const target = quoteCandidate(world, question, directory, now)
   if (!target) return
-  const outstanding = outstandingQuoteEnquiry(world, target.ticket)
+  const pending = outstandingQuoteEnquiry(world, target.ticket)
+  const outstanding = pending &&
+    (pending.status === 'pending' || Date.parse(pending.requestedAt) + QUOTE_RETRY_AFTER_MS > now) ? pending : undefined
   const to = outstanding?.request.to
   if (to?.kind === 'contractor' && to.contractorId !== target.contractorId) return
   return { ...target, outstanding }

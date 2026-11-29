@@ -81,6 +81,14 @@ describe('parseBackofficeRoute & staffBackofficePath', () => {
     })
   })
 
+  it.each([
+    ['/staff/case/c-resolved', { kind: 'case', id: 'c-resolved' }],
+    ['/staff/tickets?ticket=t-closed', { kind: 'ticket', id: 't-closed' }],
+    ['/staff?question=q-answered', { kind: 'question', id: 'q-answered' }],
+  ])('keeps stale route focus in commands on %s', (pathname, focused) => {
+    expect(buildBackofficeUiContext({ pathname, demo: null, inbox: makeInbox(), language: 'en' }).focused).toEqual(focused)
+  })
+
   it('preserves fixture query links when demo mode is active and keeps clean paths in live mode', () => {
     expect(staffBackofficePath('/staff', null)).toBe('/staff')
     expect(staffBackofficePath('/staff/tickets', null)).toBe('/staff/tickets')
