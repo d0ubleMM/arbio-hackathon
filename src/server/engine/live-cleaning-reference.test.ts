@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { asId, type CaseState, type LiveCleanlinessComparison, type PerceptionModel, type ReferenceMedia } from '@core/contracts'
+import { asId, type CaseState, type LiveCleanlinessComparison, type PerceptionModel, type ReferenceMedia, type TicketState } from '@core/contracts'
 import { CLEAN_TINY_JPEG, SAMPLE_JPEG } from '@adapters/gemini/media-samples'
+import { ticketFixture } from '@core/policy/policy.fixtures'
+import type { ApprovedBeforeWorkPhoto, CleaningComparisonDeps } from './live-cleaning-reference'
 import { createEngineWithIo } from './engine'
 import { createLiveSink } from './live-sink'
 import { fakeIo, inHouseReservation, testDeps } from './test-support'
@@ -12,7 +14,16 @@ async function setup() {
   const id = await engine.openCase({ reservationId: stay.id, channel: 'web' })
   let c: CaseState = { ...engine.world().cases[id]!, language: 'de', playbookId: 'cleanliness',
     liveSession: { status: 'started', sessionId: 'live-current', openPoints: [], missingEvidence: [] } }
-  const world = () => ({ ...engine.world(), cases: { [id]: c } })
+  const tickets = { ...engine.world().tickets }
+  const world = () => ({ ...engine.world(), cases: { [id]: c }, tickets })
+  const beforeWork = vi.fn<NonNullable<CleaningComparisonDeps['beforeWork']>>()
+  function addJob(over: Partial<TicketState> = {}) {
+    const job = ticketFixture('accepted', { id: deps.ids.next('ticket'), team: 'cleaning', contractorId: asId('cleaner'),
+      caseIds: [id], scope: { level: 'unit', unitId: c.unitId, buildingId: c.buildingId }, ...over })
+    c = { ...c, ticketIds: [...c.ticketIds, job.id] }
+    tickets[job.id] = job
+    return job
+  }
   const stored = await deps.media.put({ bytes: SAMPLE_JPEG, mime: 'image/jpeg', kind: 'photo', origin: 'reference', capturedLive: false })
   const approved: ReferenceMedia = { mediaId: stored.id, room: 'bathroom basin', source: 'cleaning', takenAt: stored.createdAt, cleaningComparisonApproved: true }
   const unit = deps.directory.getUnit(stay.unitId)!
@@ -20,10 +31,10 @@ async function setup() {
   const directory = { ...deps.directory, getUnit: () => ({ ...unit, referenceMedia: refs }) }
   const result: LiveCleanlinessComparison = { sameArea: true, verdict: 'dirty', observation: 'A dark mark on enamel.' }
   const model = vi.fn<NonNullable<PerceptionModel['compareCleaningPair']>>(async () => result)
-  const screenFrame = vi.fn(async () => true)
+  const screenFrame = vi.fn<CleaningComparisonDeps['screenFrame']>(async () => true)
   const sink = createLiveSink({
     media: deps.media, logger, uploadValidator: deps.security.uploadValidator,
-    cleaningComparison: { screenFrame, clock: deps.clock, directory, redactor: deps.security.redactor, perception: { ...deps.models.perception, compareCleaningPair: model } },
+    cleaningComparison: { beforeWork, screenFrame, clock: deps.clock, directory, redactor: deps.security.redactor, perception: { ...deps.models.perception, compareCleaningPair: model } },
     host: () => ({ world, submit: engine.submit, completeLiveSession: engine.completeLiveSession }),
   })
   let active = true
@@ -33,7 +44,7 @@ async function setup() {
       key: asId('cleanliness.issue'), value, provenance: inferred ? 'inferred' : 'guest_confirmed', at: stored.createdAt,
     } } }
   }
-  return { deps, id, screenFrame, stored, approved, refs, result, model, input, compare: sink.compareCleanliness!, confirm,
+  return { deps, id, stay, beforeWork, addJob, screenFrame, stored, approved, refs, result, model, input, compare: sink.compareCleanliness!, confirm,
     revoke() { active = false }, update(patch: Partial<CaseState>) { c = { ...c, ...patch } } }
 }
 
@@ -156,5 +167,75 @@ describe('current camera view and the approved reference of the same stay', () =
     else f.screenFrame.mockRejectedValueOnce(new Error('unavailable'))
     expect((await f.compare(f.input)).verdict).toBe('unclear')
     expect(f.model).not.toHaveBeenCalled()
+  })
+})
+
+async function crewBefore() {
+  const f = await setup()
+  f.confirm('bathroom_dirty')
+  f.input.referenceMediaId = undefined
+  const job = f.addJob()
+  const image = await f.deps.media.put({ bytes: SAMPLE_JPEG, mime: 'image/jpeg', kind: 'photo',
+    origin: 'contractor', caseId: f.id, capturedLive: false })
+  const photo: ApprovedBeforeWorkPhoto = { caseId: f.id, unitId: f.stay.unitId, ticketId: job.id, contractorId: job.contractorId!,
+    visitId: 'current-visit', sha256: image.sha256, mediaId: image.id, mime: image.mime, room: 'bathroom', subject: 'sink' }
+  f.beforeWork.mockImplementation(() => photo)
+  return { ...f, image, job, photo }
+}
+
+describe('explicitly approved photo from the active cleaning visit', () => {
+  it('binds the origin, digest, job and exact surface to a before-work pair', async () => {
+    const f = await crewBefore()
+    expect(await f.compare(f.input)).toMatchObject({ verdict: 'dirty', sameArea: true,
+      referencePurpose: 'before_work', sourceTicketId: f.job.id, referenceMediaId: f.image.id })
+    const [call] = f.model.mock.calls[0]!
+    expect(call.reference).toMatchObject({ mediaId: f.image.id, mime: 'image/jpeg', room: 'bathroom', label: 'sink' })
+    expect(call.reference?.bytes).not.toEqual(SAMPLE_JPEG)
+    expect(f.screenFrame.mock.calls[1]?.[0]).toEqual(call.reference?.bytes)
+    expect((await f.compare({ ...f.input, referenceMediaId: 'unknown' })).referenceMediaId).toBeUndefined()
+    expect(f.model).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['second job', 'foreign case', 'foreign unit', 'wrong job', 'wrong contractor', 'wrong digest', 'wrong origin', 'other room', 'unapproved subject', 'visit changed'] as const)(
+    'a %s never yields a before-work assessment', async scenario => {
+      const f = await crewBefore()
+      if (scenario === 'second job') f.addJob()
+      if (scenario === 'foreign case') f.photo.caseId = asId('elsewhere')
+      if (scenario === 'foreign unit') f.photo.unitId = asId('elsewhere')
+      if (scenario === 'wrong job') f.photo.ticketId = asId('another-job')
+      if (scenario === 'wrong contractor') f.job.contractorId = asId('another-cleaner')
+      if (scenario === 'wrong digest') f.photo.sha256 = '1'.repeat(64)
+      if (scenario === 'other room') f.photo.room = 'kitchen'
+      if (scenario === 'unapproved subject') f.beforeWork.mockReturnValue(undefined)
+      if (scenario === 'wrong origin') vi.spyOn(f.deps.media, 'getMeta').mockResolvedValue({ ...f.image, origin: 'guest' })
+      if (scenario === 'visit changed') f.model.mockImplementationOnce(async input => {
+        expect(input.active?.()).toBe(true)
+        f.photo.visitId = 'new-visit'
+        expect(input.active?.()).toBe(false)
+        return f.result
+      })
+      const result = await f.compare(f.input)
+      expect(result.verdict).toBe('unclear')
+      expect(result.referencePurpose).toBeUndefined()
+      expect(result.sourceTicketId).toBeUndefined()
+      if (scenario !== 'visit changed') expect(f.model.mock.calls.every(([call]) => !call.reference)).toBe(true)
+    })
+
+  it('can compare the precise surface of this assigned job even with no prior room category', async () => {
+    const f = await crewBefore()
+    f.confirm('stains')
+    f.result.currentDirt = { area: 'bathroom', observation: 'A visible stain.' }
+    const outcome = await f.compare(f.input)
+    expect(outcome).toMatchObject({ verdict: 'dirty', referencePurpose: 'before_work', sourceTicketId: f.job.id })
+    expect(outcome.currentDirt).toBeUndefined()
+    expect(f.model.mock.calls[0]![0].targetArea).toBeUndefined()
+  })
+
+  it('requires matching visible landmarks even with a valid before-work photo', async () => {
+    const f = await crewBefore()
+    f.result.sameArea = false
+    f.result.nextView = 'Zeig bitte den Rand des Waschbeckens.'
+    expect(await f.compare(f.input)).toMatchObject({ verdict: 'unclear', sameArea: false, nextView: f.result.nextView })
+    expect((await f.compare(f.input)).referenceMediaId).toBeUndefined()
   })
 })
