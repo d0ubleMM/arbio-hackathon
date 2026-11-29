@@ -27,6 +27,7 @@ interface Options {
   turnNamespace?: (caseId:CaseId)=>string
   finishCall?: (caseId:CaseId,owner:StaffId,callId:string)=>Promise<void>
   captureAllowed?: (caseId:CaseId, staffId?:StaffId)=>boolean
+  captureRevision?: (caseId:CaseId)=>string | undefined
   ticketActor?: Actor
   callPresence?: Parameters<typeof createVoiceHandover>[0]['callPresence']
   submitStaffCall?: Parameters<typeof createVoiceHandover>[0]['submitStaffCall']
@@ -183,6 +184,9 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     sub.post('/turn', async ctx => {
       const auth = ctx.get('callAuth')
       const phaseRevision = current(auth).phaseRevision
+      const consent = options.captureRevision?.(auth.caseId)
+      const canCapture = () => consent === options.captureRevision?.(auth.caseId) &&
+        (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))
       const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
       let raw: unknown
       if (mime.startsWith('audio/')) {
@@ -211,6 +215,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         try {
           const bytes = new Uint8Array(await ctx.req.arrayBuffer())
           if (!auth.active()) return ctx.body(null, 401)
+          if (!canCapture()) return ctx.body(null, 403)
           if (!bytes.length) return ctx.body(null, 400)
           const text = await transcribe(bytes, mime, deps.engine.world().cases[auth.caseId].language)
           if (!auth.active()) return ctx.body(null, 401)
@@ -228,7 +233,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         via: mime.startsWith('audio/') ? 'voice' : 'chat',
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined }, () => {
         if (!auth.active()) throw new CallAccessExpired()
-        if (options.captureAllowed && !options.captureAllowed(auth.caseId, auth.staffId)) throw new TranscriptionDisabled()
+        if (!canCapture()) throw new TranscriptionDisabled()
         return true
       })
       return ctx.json(responseView(auth, role))
