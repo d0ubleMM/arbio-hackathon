@@ -74,6 +74,7 @@ export function coreDepsOf(deps: EngineDeps): CoreDeps {
     directory: deps.directory,
     playbooks: deps.playbooks,
     policyRules: deps.policyRules,
+    guestLiveVideoAvailable: deps.config.features.liveInspection && !!deps.extensions.live,
     clock: deps.clock,
     ids: deps.ids,
     ...(deps.config.guestHelpPhone ? {guestHelpPhone:deps.config.guestHelpPhone} : {}),

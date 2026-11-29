@@ -45,6 +45,7 @@ import type { LiveInspectionResult, LiveSessionBrief } from './live'
  */
 
 export interface CoreDeps {
+  guestLiveVideoAvailable?: boolean
   guestHelpPhone?: string
   directory: Directory
   playbooks: PlaybookSet
