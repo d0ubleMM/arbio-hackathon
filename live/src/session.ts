@@ -725,7 +725,7 @@ export class LiveSession {
           return played
         } catch (err) {
           this.log.warn('checked reply synthesis failed', { sessionId: this.id, error: errorInfo(err) })
-          return false
+          return played
         } finally {
           signal.removeEventListener('abort', cancel)
           if (this.speaking === stream) this.speaking = null
@@ -835,7 +835,7 @@ export class LiveSession {
           void sink.guestVoiceTurn({ caseRef: this.brief.caseRef, sessionId: this.id, messageId, text: clean ?? '', emotion }, active)
             .then(status => {
               if (!active()) return
-              if (status === 'handover') return this.end('needs_human')
+              if (status === 'handover') return this.guestHandoff(clean ?? '')
               if (status === 'accepted' && clean) this.enqueue({ kind: 'utterance', text: clean })
             }).catch(err => {
               this.log.warn('guest voice turn could not be saved', { sessionId: this.id, error: errorInfo(err) })
@@ -888,6 +888,10 @@ export class LiveSession {
     this.enqueue({ kind: 'choice', id: choice.id, label: choice.label })
   }
 
+  private guestHandoff(text: string): Promise<void> {
+    return this.conversation?.warnBeforeHandoff?.(text) ? this.finish([], 'needs_human') : this.end('needs_human')
+  }
+
   private onGuestText(rawText: string, messageId?: string, dispatch = true): string | undefined {
     this.guestSpeakingUntil = 0
     const text = this.redactGuest(rawText.trim()).slice(0, this.deps.config.limits.maxTextChars)
@@ -899,7 +903,7 @@ export class LiveSession {
     }
     if (this.listenOnly) return // A colleague is already in this call.
     if (this.deps.requestsTeamAudio?.(text)) {
-      void this.end('needs_human')
+      void this.guestHandoff(text)
       return
     }
     // A spoken answer to an open question closes the choice card; the brain matches it.
