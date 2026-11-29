@@ -197,5 +197,31 @@ test('a browser booking tab requests reception once and opens its own call panel
     const isolated = other.open(url,exchange,false,inherited).access
     await isolated.start(signal())
     assert.equal(isolated.beginTransfer(),false)
+    assert.equal(isolated.returnPath, null)
   }
+})
+
+test('browser booking tab keeps a validated return-to-case path across session end and rejects WhatsApp or malformed bookings', async () => {
+  const { storage, open } = tab()
+  const booking = { invite: first, token: 'x'.repeat(43), caseId: 'cas_123' }
+  const url = '/live/?lang=de&source=browser#invite=' + first
+  storage.setItem('live-browser-case', JSON.stringify(booking))
+  const { access, clean } = open(url, async () => ok('camera'))
+  assert.equal(access.returnPath, '/c/' + booking.token + '/case/cas_123')
+  // Reload keeps the same return path from the saved browser entry.
+  const reloaded = open(clean, async () => ok('camera')).access
+  assert.equal(reloaded.returnPath, '/c/' + booking.token + '/case/cas_123')
+  // Clearing session credentials on end keeps the in-memory return path until cleared explicitly.
+  reloaded.clear()
+  assert.equal(reloaded.available, false)
+  assert.equal(reloaded.returnPath, '/c/' + booking.token + '/case/cas_123')
+  reloaded.clearReturn()
+  assert.equal(reloaded.returnPath, null)
+  // WhatsApp invitations and malformed booking tokens never expose a return path.
+  const wa = tab()
+  wa.storage.setItem('live-browser-case', JSON.stringify(booking))
+  assert.equal(wa.open('/live/?lang=de#invite=' + first).access.returnPath, null)
+  const bad = tab()
+  bad.storage.setItem('live-browser-case', JSON.stringify({ invite: first, token: '../staff', caseId: 'cas_123' }))
+  assert.equal(bad.open(url).access.returnPath, null)
 })

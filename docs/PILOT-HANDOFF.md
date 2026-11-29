@@ -663,3 +663,14 @@ The models were evaluated on held-out speakers reading acted clips. They abstain
 Commercial offers remain blocked during issue handling. An existing replacement hold or verified booking evidence can identify an equivalent remedy. A cleaning partner’s confirmed corrective visit can also be described as a remedy. The Wi-Fi playbook has no authorized hotspot offer, and late checkout follows its own availability and payment rules. During issue handling, a separate courtesy service needs a verified case remedy or clearly complimentary terms. The caption and audio checks still screen for prices, acquisitions and mixed-in extras.
 
 Independent review of the release-base integration is pending. Review focus includes the boundary between checkout and repair prompts, native phone and camera consent, local transcription and playback, approval and verification of the voucher, and current booking ownership across WhatsApp and Pilot.
+
+### Browser live video return-to-case & local dev CSP (review request pending)
+
+Follow-up polish on top of `origin/main` (`f530cdb7`, PR #60 + #66) on branch `fix/browser-live-return-and-csp`:
+
+- **Entry points & files:**
+  - `live/client/{access,app,view,i18n}.js`, `live/client/index.html`, `live/test/client-whatsapp-entry.test.ts`: derives a validated same-origin `/c/:token/case/:caseId` `returnPath` directly from the existing browser `entry.booking` (no new storage key; stays `null` for WhatsApp invitations, inherited popups, and malformed tokens), retains it in memory after `access.clear()` so guests see a **"Zurück zum Fall"** / **"Back to case"** button on `#ended` (including `teamUnavailable`) and `#unavailable` screens.
+  - `web/src/guest/useGuestCase.ts`: clears `window.opener = null` before same-tab navigation to `/live/` on `entry.step === 'browser'`, preventing tabs originally opened with a non-null opener from tripping `inheritedTab` and discarding `live-browser-case`.
+  - `src/server/http/wiring/live.ts`, `src/server/index.ts`, `src/server/http/wiring/wiring.test.ts`: extends `livePageCsp` with optional `extraOrigins` so demo loopback origins from `liveOrigins(...)` (`ws://localhost:8787`, `ws://127.0.0.1:8787`, `ws://localhost:5173`) are allowed in `connect-src` without relaxing production CSP.
+- **Verification:** `npm run typecheck:web`, `live` typecheck, `npm run build:web`, `src/server/http/wiring/wiring.test.ts`, `web/src/guest/logic.test.ts`, and `live/test/client-whatsapp-entry.test.ts` all passed cleanly.
+- **Pending external cross-agent review:** independent review requested from the peer agent (Codex/Claude) on branch `fix/browser-live-return-and-csp` above `f530cdb7` (access boundaries on `bookingCasePath` / `returnPath`, `window.opener` clearing, and CSP origin scope). Remaining uncertainty: physical iOS Safari & Android Chrome return-to-case round trip over HTTPS.

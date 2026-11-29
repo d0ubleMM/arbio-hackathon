@@ -68,9 +68,15 @@ function socketOrigin(publicBaseUrl: string): string | undefined {
  * the hand tracking; with a Vonage room also the provider's SDK, its media servers, mediastream: and the inline
  * styles the SDK injects. The rest of the app keeps the stricter policy of the security module.
  */
-export function livePageCsp(publicBaseUrl: string, room: boolean): string {
-  const socket = socketOrigin(publicBaseUrl)
-  const connect = ["'self'", ...(socket === undefined ? [] : [socket]), 'blob:', ...(room ? ['https:', 'wss:'] : [])]
+export function livePageCsp(publicBaseUrl: string, room: boolean, extraOrigins: readonly string[] = []): string {
+  const sockets = new Set<string>()
+  const primary = socketOrigin(publicBaseUrl)
+  if (primary !== undefined) sockets.add(primary)
+  for (const origin of extraOrigins) {
+    const extra = socketOrigin(origin)
+    if (extra !== undefined) sockets.add(extra)
+  }
+  const connect = ["'self'", ...sockets, 'blob:', ...(room ? ['https:', 'wss:'] : [])]
   return [
     "default-src 'self'",
     "base-uri 'self'",
