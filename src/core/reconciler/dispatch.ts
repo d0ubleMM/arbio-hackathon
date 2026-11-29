@@ -1,3 +1,4 @@
+import { liveCleaningJob, cleaningVisitConfirmed } from '../live-cleanliness'
 import { isoTime } from '@core/contracts'
 import type {
   Contractor,
@@ -86,6 +87,10 @@ export function withoutUnreachable(world: WorldState, ticket: TicketState): Tick
 function dispatchTicket(world: WorldState, ticket: TicketState, deps: CoreDeps): NewEvent[] {
   if (!goesToCrew(ticket, deps) || waitsForEquipment(world, ticket, deps)) return []
   if (hasOpenQuestion(world, ticket, ['external_contractor', 'contractor_cost', 'no_contractor'])) return []
+  if (liveCleaningJob(ticket)) {
+    const c = world.cases[ticket.caseIds[0]]
+    if (!c || !cleaningVisitConfirmed(c, ticket) || ticket.brief.access.mode === 'unknown') return []
+  }
   const visitDecisions = [...questionsOfTicket(world, ticket, 'external_contractor'), ...questionsOfTicket(world, ticket, 'contractor_cost')]
     .filter(q => q.status !== 'withdrawn' && (!ticket.dispatchedAt || q.askedAt >= ticket.dispatchedAt))
   if (visitDecisions.some(q => q.subject.kind === 'external_contractor' && q.subject.quote ||

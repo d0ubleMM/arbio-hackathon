@@ -1,0 +1,90 @@
+import { RESERVED_FACTS } from '@core/contracts'
+import type { CaseState, CoreDeps, LiveInspectionResult, TicketState, WorkRule, WorldState } from '@core/contracts'
+import { cleanerFor } from './reconciler/brief'
+import { scopeCovers } from './ticket-desk'
+
+export const LIVE_CLEANING_RULE = 'live_spot_cleaning'
+const ARRIVAL_RULES = new Set(['cleaning_partner_decides', 'quick_clean', 'cleaning_quality_review'])
+
+/** Once the inspection has its own job, do not propose a second arrival clean or internal review for it. */
+export function newArrivalCleaning(c: CaseState, rule: WorkRule, world: WorldState): boolean {
+  return c.playbookId === 'cleanliness' && !!c.liveSession?.cleanlinessComparison && ARRIVAL_RULES.has(rule.id) &&
+    !c.plan?.steps.some(s => s.workRuleId === rule.id) && !c.ticketIds.some(id => world.tickets[id]?.derivedFrom.workRuleId === rule.id)
+}
+
+export function cleaningVisitRule(ticket: TicketState): WorkRule {
+  return {
+    id: LIVE_CLEANING_RULE + '_' + ticket.id, when: { always: true }, team: 'cleaning', skill: 'cleaning',
+    scopeLevel: 'reservation', title: { de: 'Gezeigte Stelle nachreinigen', en: 'Clean the spot shown by the guest' },
+    guestLabel: { de: 'Reinigung der gezeigten Stelle', en: 'Cleaning the spot you showed' }, priority: 'normal',
+    due: { kind: 'within_hours', hours: 2 }, needsAccess: true, actFirst: false, equipment: [], blockOnMissingEquipment: false, evidence: [],
+  }
+}
+
+export function cleaningVisitConfirmed(c: CaseState, ticket: TicketState): boolean {
+  const plan = c.plan
+  const access = c.facts[RESERVED_FACTS.accessMode]
+  return plan?.status === 'confirmed' && !!plan.confirmationEventId &&
+    plan.steps.some(s => s.workRuleId === cleaningVisitRule(ticket).id) &&
+    access?.provenance === 'guest_confirmed' && access.sourceEventId === plan.confirmationEventId &&
+    (access.value === 'guest_present' || access.value === 'entry_consented')
+}
+
+
+/** A source job may never introduce evidence from a different stay or a shared building job. */
+export function ownCleaningWork(c: CaseState, t: TicketState | undefined): t is TicketState {
+  return !!t && t.caseIds.length === 1 && t.caseIds[0] === c.id && c.ticketIds.includes(t.id) &&
+    t.scope.level === 'reservation' && scopeCovers(t.scope, c)
+}
+
+export function liveCleaningJob(t: Pick<TicketState, 'derivedFrom'>): boolean {
+  return t.derivedFrom.playbookId === 'cleanliness' && t.derivedFrom.workRuleId === LIVE_CLEANING_RULE
+}
+
+/** The crew ledger is optional on tickets created before job-scoped photo capture. */
+interface VisitPhoto {
+  caseId: string
+  ticketId: string
+  contractorId: string
+  visitId: string
+  phase: string
+  kind: string
+  mediaId: string
+  subject: string
+}
+
+function beforePhoto(c: CaseState, job: TicketState & { visitEvidence?: readonly VisitPhoto[] }, mediaId?: string) {
+  const visit = job.visitEvidence?.at(-1)
+  if (!visit || visit.contractorId !== job.contractorId) return undefined
+  return job.visitEvidence?.find(photo => photo.mediaId === mediaId && photo.phase === 'before' && photo.kind === 'photo' &&
+    photo.caseId === c.id && photo.ticketId === job.id && photo.visitId === visit.visitId && photo.contractorId === job.contractorId)
+}
+
+/** The comparison adapter supplies structured observations. Text, transcripts and generic inferred facts cannot authorize work. */
+export function checkedCleanliness(world: WorldState, c: CaseState, result: LiveInspectionResult, deps: CoreDeps) {
+  const raw = result.cleanlinessComparison
+  if (!raw || c.liveSession?.status !== 'started' || c.liveSession.sessionId !== result.sessionId ||
+      result.caseRef !== c.id || !['complete', 'guest_ended', 'cannot_see'].includes(result.endReason)) return undefined
+  const source = raw.sourceTicketId ? world.tickets[raw.sourceTicketId as TicketState['id']] : undefined
+  if (raw.sourceTicketId && (!ownCleaningWork(c, source) || !['maintenance', 'cleaning'].includes(source.team))) return undefined
+  if (c.playbookId !== 'cleanliness' && !source) return undefined
+  const clean = cleanerFor([c], deps, c.language)
+  const line = (text: unknown) => typeof text === 'string' ? clean(text.replace(/\s+/g, ' ').trim()).slice(0, 200) : ''
+  const directoryPhoto = deps.directory.getUnit(c.unitId)?.referenceMedia.find(m =>
+    m.mediaId === raw.referenceMediaId && m.cleaningComparisonApproved === true)
+  const before = raw.referencePurpose === 'before_work' && source ? beforePhoto(c, source, raw.referenceMediaId) : undefined
+  const sourceValid = raw.referencePurpose === 'clean_reference' ? !!directoryPhoto && !source : !!before
+  const observation = line(raw.observation)
+  const matched = raw.sameArea === true && sourceValid && !!observation
+  const verdict = matched && (raw.verdict === 'clean' || raw.verdict === 'dirty') ? raw.verdict : 'unclear'
+  const current = raw.currentDirt
+  const currentArea = line(current?.area)
+  const currentObservation = line(current?.observation)
+  return {
+    verdict, sameArea: !!matched, observation, nextView: line(raw.nextView),
+    ...(matched && raw.referenceMediaId ? { referenceMediaId: raw.referenceMediaId, referencePurpose: raw.referencePurpose } : {}),
+    ...(before && source ? { sourceTicketId: source.id } : {}),
+    ...(before ? { room: line(before.subject) } : directoryPhoto && matched ? { room: line(directoryPhoto.room) } : {}),
+    ...(currentArea && currentObservation ? { currentDirt: { area: currentArea, observation: currentObservation } } : {}),
+  } as const
+}

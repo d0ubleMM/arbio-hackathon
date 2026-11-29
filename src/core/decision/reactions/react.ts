@@ -1,3 +1,4 @@
+import { onCleanlinessCompared } from './live-cleanliness'
 import { viewOf } from '../case-view'
 import { keyBoxUnavailable } from '../execute-office'
 import { instructGuest } from '../execute-guest'
@@ -236,6 +237,8 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
       return onSignalRaised(input(payload))
     case 'human.offer_answered':
       return onHumanOfferAnswered(input(payload))
+    case 'live.session_completed':
+      return onCleanlinessCompared(input(payload))
     case 'media.analyzed': {
       const handover = onMediaAnalyzedHandover(input(payload))
       const c = world.cases[payload.caseId]

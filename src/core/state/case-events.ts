@@ -432,7 +432,7 @@ export const caseHandlers = {
 
   'live.session_started': onCase((c, p, at) => ({
     ...c,
-    liveSession: { status: 'started', sessionId: p.sessionId, openPoints: c.liveSession?.openPoints ?? [], missingEvidence: [] },
+    liveSession: { status: 'started', startedAt: at, sessionId: p.sessionId, openPoints: c.liveSession?.openPoints ?? [], missingEvidence: [] },
     lastGuestActivityAt: at,
   })),
 
@@ -440,6 +440,8 @@ export const caseHandlers = {
     ...c,
     liveSession: {
       status: 'completed',
+      ...(c.liveSession?.startedAt ? { startedAt: c.liveSession.startedAt } : {}),
+      ...(p.cleanlinessComparison ? { cleanlinessComparison: p.cleanlinessComparison } : {}),
       sessionId: p.sessionId,
       openPoints: c.liveSession?.openPoints ?? [],
       endReason: p.endReason,
