@@ -79,3 +79,56 @@ test('a configured case call uses the native Gemini audio model without a second
   assert.equal(configFromEnv({GEMINI_API_KEY:'fixture',GEMINI_LIVE_ENABLED:'0'}).realtime, undefined)
   assert.equal(configFromEnv({}).realtime, undefined)
 })
+
+test('the provider receives the marked image before a pointing prompt and stale highlights cannot be applied', { timeout: 6000 }, async t => {
+  const { WebSocket, WebSocketServer } = await import('ws')
+  const { once } = await import('node:events')
+  const { geminiConversation } = await import('../src/brain/conversation.ts')
+  const upstream = new WebSocketServer({ host:'127.0.0.1', port:0 })
+  await once(upstream, 'listening')
+  t.after(() => upstream.close())
+  const addr = upstream.address()
+  assert.ok(addr && typeof addr === 'object')
+  const openConversation = geminiConversation({apiKey:'unused',model:'fixture'}, () => new WebSocket('ws://127.0.0.1:' + addr.port))
+  const {manager} = makeManager({openConversation})
+  t.after(() => manager.close())
+  const connection = once(upstream, 'connection')
+  const {sessionToken} = await manager.create(drippingTapBrief())
+  const guest = new FakeSocket()
+  manager.attach(sessionToken, guest)
+  guest.deliver({type:'hello',sessionToken,consent:{recording:false,geminiLive:true},capabilities:{microphone:true,camera:true}})
+  const [server] = await connection as [InstanceType<typeof WebSocket>]
+  const frames: string[] = []
+  let notify!: (frameId: number) => void
+  const pointed = new Promise<number>(resolve => { notify = resolve })
+  let ack!: (accepted: boolean) => void
+  server.on('message', raw => {
+    const msg = JSON.parse(raw.toString())
+    if (msg.setup) server.send(JSON.stringify({setupComplete:{}}))
+    if (msg.realtimeInput?.video) frames.push(msg.realtimeInput.video.data)
+    const text = msg.clientContent?.turns?.[0]?.parts?.[0]?.text ?? ''
+    const point = /Use frame number (\d+) for a highlight/.exec(text)
+    if (point) notify(Number(point[1]))
+    if (msg.toolResponse) ack(msg.toolResponse.functionResponses[0].response.accepted)
+  })
+  await guest.waitFor('state', msg => msg.state.phase === 'listening')
+  guest.deliver({type:'camera',on:true})
+  const frame = { width:80, height:80, ts:101, jpegBase64:TINY_JPEG_B64 }
+  guest.deliver({type:'frame',...frame})
+  const marked = Buffer.from([255,216,255,1,2,3,255,217]).toString('base64')
+  guest.deliver({type:'point', mode:'point',source:'pointer',x:0.3,y:0.4,...frame,ts:202,jpegBase64:marked})
+  guest.deliver({type:'frame',...frame,ts:303})
+  const id = await pointed
+  assert.deepEqual(frames, [TINY_JPEG_B64, marked])
+  async function highlight() {
+    const replied = new Promise<boolean>(resolve => { ack = resolve })
+    server.send(JSON.stringify({toolCall:{functionCalls:[{id:'p',name:'highlight',args:{
+      frameId:id, label:'indicator', box:{x:0.1,y:0.1,w:0.2,h:0.2},
+    }}]}}))
+    return replied
+  }
+  assert.equal(await highlight(), true)
+  assert.equal((await guest.waitFor('highlight')).frameTs, 202)
+  guest.deliver({type:'camera',on:false})
+  assert.equal(await highlight(), false)
+})

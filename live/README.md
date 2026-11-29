@@ -64,12 +64,13 @@ compression; and a third-party benchmark put the cascade ahead. The `Brain` inte
 ```ts
 import { attachLiveWebSocket, attachRoomAudioWebSocket, configFromEnv, createLiveAssets, createLiveInspection } from '../live/src/index.ts'
 
-const live = createLiveInspection({ sink, config: configFromEnv(process.env), logger, room })   // room optional (Vonage)
+const config = configFromEnv(process.env)
+const live = createLiveInspection({ sink, config, logger, room })   // room optional (Vonage)
 attachLiveWebSocket(httpServer, live, { path: '/live/ws', allowedOrigins: [process.env.PUBLIC_BASE_URL!] })
 if (room) attachRoomAudioWebSocket(httpServer, room, { path: '/live/room-audio' })
-const assets = createLiveAssets({ vonageJoiner: !!room, logger })
+const assets = createLiveAssets({ geminiLive: !!config.realtime, vonageJoiner: !!room, logger })
 // GET /live -> 302 /live/ (the page uses relative paths), GET /live/<rest> -> await assets.get(rest): { body, type } or null (404)
-const { sessionToken } = await live.create(brief)   // the guest's link: /live/?token=...&lang=de
+const { sessionToken } = await live.create(brief)   // the authenticated guest page hands this to /live/ via sessionStorage
 ```
 
 - Everything the page loads sits under `/live/`: the page and its modules, MediaPipe hand tracking

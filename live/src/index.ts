@@ -49,6 +49,8 @@ export function createLiveInspection(opts: CreateLiveInspectionOptions): LiveIns
   const voiceOut =
     opts.voiceOut ??
     (config.voice === 'gradium' && config.gradium ? createGradiumVoiceOut(config.gradium, logger) : createMockVoiceOut({ msPerChar: config.mockMsPerChar }))
-  logger.info('live inspection ready', { brain: config.brain, voice: config.voice, model: config.realtime?.model ?? config.gemini?.model ?? '-', room: opts.room ? 'yes' : 'no' })
-  return new LiveInspectionManager({ config, sink: opts.sink, logger, parts: { brainFactory, voiceIn, voiceOut, ...(config.realtime ? { openConversation: geminiConversation(config.realtime) } : {}), ...(opts.room ? { room: opts.room } : {}) } })
+  // Explicit voice/brain overrides also drive the standalone inspection and latency harnesses.
+  const native = config.brain === 'gemini' && !opts.brainFactory && !opts.voiceIn && !opts.voiceOut ? config.realtime : undefined
+  logger.info('live inspection ready', { brain: config.brain, voice: config.voice, model: native?.model ?? config.gemini?.model ?? '-', room: opts.room ? 'yes' : 'no' })
+  return new LiveInspectionManager({ config, sink: opts.sink, logger, parts: { brainFactory, voiceIn, voiceOut, ...(native ? { openConversation: geminiConversation(native) } : {}), ...(opts.room ? { room: opts.room } : {}) } })
 }

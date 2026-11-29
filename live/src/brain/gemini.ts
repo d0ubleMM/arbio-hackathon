@@ -36,7 +36,7 @@ export function systemInstruction(brief: LiveSessionBrief, nativeAudio = false):
     '',
     'How to act:',
     ...(nativeAudio ? [
-      `- Speak ${lang} directly using your own audio, one or two short sentences. Keep silent when there is nothing new. Use functions for on-screen controls and structured findings.`,
+      `- Speak ${lang} directly using your own audio, one or two short sentences. Speak only the final reply for the guest; omit planning and self-corrections. Keep silent when there is nothing new. Use functions for on-screen controls and structured findings.`,
     ] : [
       '- You act only through the provided functions. Every reply must consist of function calls. Call `wait` when nothing should happen right now (for example while the guest is still trying a step).',
       `- Speak ${lang}. Use \`say\` for everything you want to say: short, warm, plain sentences, at most two per call. You are a machine; never pretend to be a person.`,
