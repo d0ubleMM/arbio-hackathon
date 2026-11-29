@@ -121,9 +121,9 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
   return app
 }
 
-export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, request?: typeof fetch) {
+export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, request?: typeof fetch, separateCall?: (id: CaseId) => boolean) {
   const app = createGuestReplyRoutes(deps, redactor, id => deps.core.visibility.guestCase(deps.engine.world(), id, deps), request)
-  app.route('/', createVoiceCallRoutes(deps, redactor, { speech: deps.config.gradium, logger: deps.logger, fetch: request,
+  app.route('/', createVoiceCallRoutes(deps, redactor, { separateCall, speech: deps.config.gradium, logger: deps.logger, fetch: request,
     transcribe: localCallTranscriber(deps.config.localWhisper) ?? null, ice: callIce(process.env), httpsAudioFallback: true }))
   return app
 }

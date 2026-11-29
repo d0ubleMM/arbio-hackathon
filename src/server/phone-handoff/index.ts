@@ -11,6 +11,7 @@ import { phoneDigits } from '../../adapters/vonage/phone'
 import { staffGrant, own } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { createBrowserCalls } from './browser'
+import { createAgentRooms } from './agent-room'
 import { createWhatsAppIncoming } from './whatsapp-incoming'
 import { fileMissedWhatsAppCall } from './whatsapp-follow-up'
 import { filePhoneAgreements } from './filing'
@@ -87,6 +88,8 @@ export function createCasePhoneHandoff({
   directory,
   config,
   nativeCalling,
+  agentCalling,
+  operatorFiling,
   resolveWhatsAppCase,
   provider,
   resolveSender,
@@ -95,6 +98,8 @@ export function createCasePhoneHandoff({
   deps: HttpDeps
   directory: string
   config?: PhoneConfig
+  agentCalling?: boolean
+  operatorFiling?: boolean
   nativeCalling?: NativeWhatsAppCallingConfig
   resolveWhatsAppCase?: (phone: string) => CaseState | undefined
   provider?: PhoneProvider
@@ -157,8 +162,14 @@ export function createCasePhoneHandoff({
       resolveSender ? (resolveSender(caseId) ?? '') : (deps.directory.getGuest(r.guestId)?.phoneE164 ?? ''),
     )
   }
-  const browser = createBrowserCalls({ deps, db, boundSender, transcribe })
+  const browser = createBrowserCalls({
+    deps, db, boundSender, transcribe, operatorFiling,
+    bridgeActive: (ref: string): boolean => agentRooms.active(ref),
+    caseReserved: (id: CaseId): boolean => agentRooms.reserved(id),
+  })
   app.route('/', browser.app)
+  const agentRooms = createAgentRooms(deps,db,boundSender,browser,agentCalling)
+  app.route('/',agentRooms.app)
   const transport = provider ?? (config && phoneProvider(config, deps))
   const now = () => deps.clock.now().valueOf()
   const incoming = nativeCalling && resolveWhatsAppCase && createWhatsAppIncoming({
@@ -511,16 +522,21 @@ export function createCasePhoneHandoff({
     const cs = own(deps.engine.world().cases, asId<CaseId>(c.req.param('id')))
     if (!cs) return c.body(null, 404)
     const whatsAppCall = incoming?.status(cs.id)
-    if (!config || !db || !deps.redactor)
-      return c.json({ ...browser.staffView(cs.id, asId<StaffId>(auth.sessionRef ?? auth.staffId)), whatsAppCall })
+    const agentRoomAvailable = agentRooms.available(cs.id)
+    const agentCallWaiting = agentRoomAvailable && agentRooms.waiting(cs.id).length > 0
+    const browserInfo=browser.staffView(cs.id,asId<StaffId>(auth.sessionRef??auth.staffId))
+    if (!config || !db || !deps.redactor || browser.isNativeBridge(cs.id))
+      return c.json({ ...browserInfo, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     const call = latest(cs.id)
-    if (!call) return c.json({ configured: true, whatsAppCall })
+    if (!call && 'state' in browserInfo && browserInfo.state === 'operator_review')
+      return c.json({ ...browserInfo, whatsAppCall, agentRoomAvailable, agentCallWaiting })
+    if (!call) return c.json({ configured: true, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     const actor = asId<StaffId>(auth.sessionRef ?? auth.staffId)
     const mine =
       call.staff_id === actor && (!call.callback || (!!validCase(call) && callbackOwned(cs.id, actor)))
     return c.json({
       configured: true,
-      whatsAppCall,
+      whatsAppCall, agentRoomAvailable, agentCallWaiting,
       ...(call.callback
         ? { mode: 'callback', callbackId: call.id, confirmed: !!call.callback_confirmed }
         : {}),
@@ -1082,6 +1098,8 @@ export function createCasePhoneHandoff({
     })
   return {
     app,
+    agentRooms,
+    isNativeBridge: (id:CaseId) => browser.isNativeBridge(id) || agentRooms.reserved(id),
     invite,
     callbackControl,
     currentCallbackNotice,
@@ -1089,6 +1107,7 @@ export function createCasePhoneHandoff({
     async close() {
       if (timer) clearInterval(timer)
       await processing
+      agentRooms.close()
       await browser.close()
       db?.close()
     },

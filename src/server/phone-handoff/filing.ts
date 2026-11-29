@@ -29,6 +29,12 @@ const transcript = z.object({
 })
 const yes =
   /^(?:yes(?:[, ]+(?:please|that works(?: for (?:me|us))?|go ahead))?|that works(?: for (?:me|us))?|please do(?: that)?|agreed|sounds good(?: to me)?|ja(?:[, ]+(?:bitte|gerne?|das passt))?|einverstanden|das passt(?: für (?:mich|uns))?|sehr gerne?)[.! ]*$/iu
+// A standalone prompt can refer back to the open offer. Any other turn needs its own answer.
+const confirmationPrompt =
+  /(?:^|[.!;,\n]\s*)(?:does that work for you|is that (?:ok(?:ay)?|all right)(?: with you)?|passt das(?: für (?:dich|euch|sie))?|ist das(?: für (?:dich|euch|sie))? (?:in ordnung|ok(?:ay)?))[?!.]?\s*$/iu
+// In speech transcripts a second question can lose both its separator and its question mark.
+const spokenQuestion =
+  /\b(?:(?:can|could|would|will|do|does|did|are|is|have|has)\s+(?:you|it|the|your|that|this)|(?:kannst|können|bist|ist|sind|wird|hast|haben|hörst|hören)\s+(?:du|sie|ihr|das|der|die|es)|(?:stimmt|passt)\s+das)\b/iu
 const normalized = (text: string) =>
   text
     .normalize('NFKC')
@@ -75,7 +81,8 @@ export async function fileAgreedTurns(
   call: string,
   turns: CallTurn[],
   providerTranscript = false,
-) {
+  guards: { sameCall?: () => boolean; mayFile?: () => boolean } = {},
+): Promise<{ state: 'filed' | 'review'; tickets: string[] }> {
   const w = deps.engine.world(),
     c = w.cases[caseId],
     ledger = deps.engine.eventsOfCase(caseId)
@@ -93,6 +100,7 @@ export async function fileAgreedTurns(
     byTeam = new Set<string>()
   let ambiguous = !turns.length
   if (turns.length) {
+    const sentences = new Intl.Segmenter(c.language.startsWith('de') ? 'de' : 'en', { granularity: 'sentence' })
     let pending: ProposedStep[] = []
     for (const turn of turns) {
       const text = redact(turn.text)
@@ -102,23 +110,35 @@ export async function fileAgreedTurns(
         continue
       }
       if (turn.speaker === 'guest') {
-        if (pending.length && turn.reliable && yes.test(text)) {
-          promises.push(...pending)
+        if (pending.length) {
+          if (turn.reliable && yes.test(text)) promises.push(...pending)
+          else ambiguous = true
           pending = []
         }
         continue
       }
-      const interpreted = interpretStaffSteps(text, redact)
+      const staffText = text.trim()
+      const prompt = confirmationPrompt.exec(staffText)
+      if (pending.length) {
+        if (turn.reliable && prompt?.index === 0) continue
+        ambiguous = true
+        pending = []
+      }
+      const offer = prompt ? redact(staffText.slice(0, prompt.index)) : text
+      const interpreted = interpretStaffSteps(offer, redact)
       if (!interpreted.length) continue
-      if (pending.length) ambiguous = true
-      pending = []
+      if (!turn.reliable || !commitment.test(offer) || offer.includes('?') || spokenQuestion.test(offer)) {
+        ambiguous = true
+        continue
+      }
       for (const part of interpreted) {
         const step = proposalStep('phone-' + call + '-' + turn.at, part.excerpt, part.interpretation)
+        // Each interpreted step must contain just its own commitment, even when the
+        // provider bundled several sentences into a single speaker turn.
         if (
-          !turn.reliable ||
-          !commitment.test(text) ||
           step.action.kind !== 'task' ||
-          step.action.task === 'guest_update'
+          step.action.task === 'guest_update' ||
+          [...sentences.segment(part.clause)].length > 1
         ) {
           ambiguous = true
           continue
@@ -266,21 +286,27 @@ export async function fileAgreedTurns(
     },
   })
   const after = ledger.at(-1)?.seq
+  let evidenceExpired = false
   const saved = await deps.engine.submit(
     events,
-    (latest) =>
-      latest.cases[caseId]?.status !== 'resolved' &&
-      !latest.cases[caseId].facts[seenKey] &&
-      deps.engine.eventsOfCase(caseId).at(-1)?.seq === after,
+    (latest) => {
+      const current = latest.cases[caseId]
+      if (!current || current.status === 'resolved' || current.facts[seenKey] || guards.sameCall?.() === false)
+        return false
+      evidenceExpired = state === 'filed' && guards.mayFile?.() === false
+      return !evidenceExpired && deps.engine.eventsOfCase(caseId).at(-1)?.seq === after
+    },
     { atomic: true },
   )
   if (!saved.length) {
     const committed = deps.engine.world().cases[caseId]?.facts[seenKey]?.value
-    if (!Array.isArray(committed)) throw Error('Call follow-up changed concurrently')
-    return {
+    if (Array.isArray(committed)) return {
       state: committed[0] === 'filed' ? ('filed' as const) : ('review' as const),
       tickets: committed.slice(1),
     }
+    // A call with withdrawn consent can still ask staff to review, without using its transcript.
+    if (evidenceExpired) return fileAgreedTurns(deps, caseId, staffId, call, [], false, { sameCall: guards.sameCall })
+    throw Error('Call follow-up changed concurrently')
   }
   return { state, tickets: result }
 }

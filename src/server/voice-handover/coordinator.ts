@@ -2,7 +2,7 @@ import { reportsWifiFault } from '../../core/wifi'
 import { createHash } from 'node:crypto'
 import type { Engine } from '../../core/contracts/api'
 import type { Team } from '../../core/contracts/common'
-import type { Actor, EventEnvelope, NewEvent, QuestionAsked, TicketCreated } from '../../core/contracts/events'
+import type { Actor, CallCaptureWindow, EventEnvelope, NewEvent, QuestionAsked, TicketCreated } from '../../core/contracts/events'
 import { asId, isoTime, type CaseId, type Clock, type IdGenerator, type MessageId, type QuestionId, type StaffId } from '../../core/contracts/ids'
 import { lookupRecords, type DeskDirectory, type RecordGroup } from './desk-records'
 import type { RedactedText, Redactor } from '../../core/contracts/security'
@@ -22,7 +22,7 @@ type Dependencies = {
   redactor: Redactor
   hasActiveStaffSession?: (who: StaffId) => boolean
   callPresence?: { present(id: CaseId, callId: string, who: StaffId): boolean; heartbeat(id: CaseId, callId: string, who: StaffId): void }
-  submitStaffCall?: (id: CaseId, lastSeq: number, events: NewEvent[], claiming?: { callId: string; from: StaffId }) => Promise<unknown>
+  submitStaffCall?: (id: CaseId, lastSeq: number, events: NewEvent[], claiming?: { callId: string; from: StaffId }, authorized?: () => boolean) => Promise<unknown>
 }
 
 export class CallConflict extends Error {}
@@ -93,10 +93,10 @@ export function createVoiceHandover(deps: Dependencies) {
     return { c, world, ledger, ...callLifecycle(ledger), redact: deps.redactor.forReservation(c.reservationId) }
   }
 
-  async function staffWrite(id: CaseId, ledger: EventEnvelope[], events: NewEvent[], claiming?: { callId: string; from: StaffId }) {
+  async function staffWrite(id: CaseId, ledger: EventEnvelope[], events: NewEvent[], claiming?: { callId: string; from: StaffId }, authorized?: () => boolean) {
     const last = ledger.at(-1)?.seq ?? 0
-    if (deps.submitStaffCall) return deps.submitStaffCall(id, last, events, claiming)
-    const saved = await engine.submit(events, () => (engine.eventsOfCase(id).at(-1)?.seq ?? 0) === last &&
+    if (deps.submitStaffCall) return deps.submitStaffCall(id, last, events, claiming, authorized)
+    const saved = await engine.submit(events, () => (!authorized || authorized()) && (engine.eventsOfCase(id).at(-1)?.seq ?? 0) === last &&
       events.every(e => e.actor.kind !== 'staff' || deps.hasActiveStaffSession?.(e.actor.staffId) !== false), {atomic:true})
     if (!saved.length) throw new CallConflict()
     return saved
@@ -205,7 +205,7 @@ export function createVoiceHandover(deps: Dependencies) {
       if (phase !== 'staff' || !owner || owner !== staffId || callId !== expected) throw new CallConflict()
       return {records: lookupRecords(c, deps.directory, group, redact, isoTime(clock.now()))}
     },
-    join: (id: CaseId, staffId: StaffId, expected: string) => serial(id, async () => {
+    join: (id: CaseId, staffId: StaffId, expected: string, authorized?: () => boolean) => serial(id, async () => {
       const s = current(id)
       if (!s.callId) {
         const review = latestReview(s.ledger)
@@ -214,20 +214,20 @@ export function createVoiceHandover(deps: Dependencies) {
         if (!unavailable(id, expected, review.staffId)) throw new CallConflict()
         const revision = createHash('sha256').update(JSON.stringify([review.revision, staffId])).digest('hex')
         await staffWrite(id, s.ledger, [reviewRecord(id, { ...review, staffId, revision }, 'review', isoTime(clock.now()))],
-          { callId: expected, from: review.staffId })
+          { callId: expected, from: review.staffId }, authorized)
         return
       }
       if (s.callId !== expected || (s.owner && s.owner !== staffId && !unavailable(id, expected, s.owner))) throw new CallConflict()
       if (s.owner !== staffId) await staffWrite(id, s.ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'case.taken_over', caseId: id, staffId } }],
-        s.owner ? {callId:expected, from:s.owner} : undefined)
+        s.owner ? {callId:expected, from:s.owner} : undefined, authorized)
     }),
-    handback: (id: CaseId, staffId: StaffId, expected: string, staffAccount = staffId) => serial(id, async () => {
+    handback: (id: CaseId, staffId: StaffId, expected: string, staffAccount = staffId, authorized?: () => boolean) => serial(id, async () => {
       const s = current(id)
       const prior = latestReview(s.ledger)
       if (prior?.callId === expected && prior.staffId === staffId && !s.callId) return
       if (s.owner !== staffId || s.callId !== expected) throw new CallConflict()
       const review = draftCall(s.ledger, expected, staffId, s.redact, staffAccount)
-      await staffWrite(id, s.ledger, [reviewRecord(id, review, 'review', isoTime(clock.now()))])
+      await staffWrite(id, s.ledger, [reviewRecord(id, review, 'review', isoTime(clock.now()))], undefined, authorized)
     }),
     decide: (id: CaseId, staffId: StaffId, expected: string, revision: string, choice: 'approved' | 'declined') => serial(id, async () => {
       const s = current(id)
@@ -239,7 +239,7 @@ export function createVoiceHandover(deps: Dependencies) {
         ...(choice === 'approved' ? actions(s.c, review.steps, expected, s.ledger) : []),
         { actor: { kind: 'staff', staffId }, payload: { type: 'case.returned_to_agent', caseId: id, staffId } }])
     }),
-    turn: (id: CaseId, staffId: StaffId | undefined, input: { key: string; text: string; callId?: string; questionId?: QuestionId; phaseRevision?: number; via?: 'chat' | 'voice' },
+    turn: (id: CaseId, staffId: StaffId | undefined, input: { key: string; text: string; callId?: string; questionId?: QuestionId; phaseRevision?: number; via?: 'chat' | 'voice'; captureWindow?: CallCaptureWindow },
       authorized?: () => boolean) => serial(id, async () => {
       if (authorized && !authorized()) throw new CallConflict()
       const { c, ledger, phase, callId, phaseRevision, owner, redact } = current(id)
@@ -263,12 +263,13 @@ export function createVoiceHandover(deps: Dependencies) {
         if (!steps.length || steps.some(x => x.action.kind !== 'task')) throw new CallConflict()
         await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'question.answered', questionId: question.id,
           staffId, via: 'voice', answerText: text, understoodAs: text, store: { as: 'none', scope: { level: 'case' } } } },
-          ...actions(c, steps, question.bundleKey, ledger)])
+          ...actions(c, steps, question.bundleKey, ledger)], undefined, authorized)
         return
       }
       if (input.callId !== callId || (staffId && (phase !== 'staff' || owner !== staffId))) throw new CallConflict()
+      const timing = input.callId && input.captureWindow ? { captureWindow: input.captureWindow } : {}
       if (staffId) {
-        await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'staff.message_sent', caseId: id, staffId, messageId, text } }])
+        await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'staff.message_sent', caseId: id, staffId, messageId, text, ...timing } }], undefined, authorized)
       } else {
         const actor = { kind: 'guest', reservationId: c.reservationId } as const
         const events: NewEvent[] = []
@@ -280,7 +281,7 @@ export function createVoiceHandover(deps: Dependencies) {
             reason: reason === 'severe_upset' ? 'guest_distress' : 'guest_requested', summary: context(c, redact, text) } })
           if (reason === 'human_requested') events.push({ actor, payload: { type: 'human.requested', caseId: id } })
         }
-        events.push({ actor, payload: { type: 'guest.message_received', caseId: id, messageId, text, via: input.via ?? 'voice', mediaIds: [] } })
+        events.push({ actor, payload: { type: 'guest.message_received', caseId: id, messageId, text, via: input.via ?? 'voice', mediaIds: [], ...timing } })
         const saved = await engine.submit(events, () => (!authorized || authorized()) &&
           callLifecycle(engine.eventsOfCase(id)).phaseRevision === phaseRevision, {atomic:true})
         if (!saved.length) throw new CallConflict()
