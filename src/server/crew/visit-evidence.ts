@@ -7,24 +7,96 @@ import {
   type CrewVisitComparison,
   type CrewVisitEvidence,
   type CrewVisitScope,
+  type EventEnvelope,
   type HttpDeps,
   type MediaId,
   type StoredMedia,
   type TicketId,
+  type TicketStatus,
   type WorldState,
 } from '@core/contracts'
 import { scopeCovers } from '@core/ticket-desk'
+import { liveCaseAccessible } from '@core/live-access'
+import { TICKET_STATUS_AFTER, TICKET_STATUS_AFTER_REPORT } from '@core/state/status'
 import { own } from '../http/guards'
 
 const digest = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
-/** Derived from durable event identities. The same company returning to the same apartment gets a new visit. */
-export function currentCrewVisit(
+const working = (status: TicketStatus) => ['accepted', 'scheduled', 'awaiting_follow_up'].includes(status)
+
+function visitBoundary({ payload: p }: EventEnvelope, ticketId: TicketId) {
+  if (p.type === 'ticket.merged') return p.survivorTicketId === ticketId
+  if (!('ticketId' in p) || p.ticketId !== ticketId) return false
+  return (
+    p.type === 'ticket.scheduled' ||
+    p.type === 'ticket.work_reported' ||
+    p.type === 'ticket.reopened' ||
+    (p.type === 'ticket.updated' && (p.changes.window !== undefined || p.changes.scope !== undefined))
+  )
+}
+
+function statusAtEvent({ payload: p }: EventEnvelope, ticketId: TicketId): TicketStatus | undefined {
+  if (p.type === 'ticket.merged' && p.mergedTicketIds.includes(ticketId) && p.survivorTicketId !== ticketId)
+    return 'closed'
+  if (!('ticketId' in p) || p.ticketId !== ticketId) return
+  if (p.type === 'ticket.work_reported') return TICKET_STATUS_AFTER_REPORT[p.outcome]
+  if (Object.hasOwn(TICKET_STATUS_AFTER, p.type)) return TICKET_STATUS_AFTER[p.type as keyof typeof TICKET_STATUS_AFTER]
+}
+
+/** Both halves of a contractor's completion must belong to the same active incarnation on this case. */
+function completedVisitReport(
+  work: EventEnvelope[],
+  caseLog: EventEnvelope[],
+  ticketId: TicketId,
+  member: ContractorId,
+) {
+  const report = work.findLast(({ payload: p }) => p.type === 'ticket.work_reported' && p.ticketId === ticketId)
+  if (
+    report?.payload.type !== 'ticket.work_reported' ||
+    report.payload.outcome !== 'done' ||
+    report.payload.contractorId !== member ||
+    report.actor.kind !== 'contractor' ||
+    report.actor.contractorId !== member
+  )
+    return
+  const sourceId = report.payload.sourceMessageId
+  const receipt = caseLog.findLast(
+    ({ payload: p }) => p.type === 'contractor.message_received' && p.messageId === sourceId,
+  )
+  if (
+    receipt?.payload.type !== 'contractor.message_received' ||
+    receipt.payload.ticketId !== ticketId ||
+    receipt.payload.contractorId !== member ||
+    receipt.actor.kind !== 'contractor' ||
+    receipt.actor.contractorId !== member ||
+    receipt.payload.visitEvidence ||
+    receipt.seq >= report.seq ||
+    !caseLog.some((e) => e.id === report.id)
+  )
+    return
+  // Ignore ordinary timeline notes while ruling out a replayed report against a different assignment.
+  const previous = work.findLast((e) => e.seq < receipt.seq && statusAtEvent(e, ticketId) !== undefined)
+  if (!previous || !working(statusAtEvent(previous, ticketId)!)) return
+  if (
+    work.some(
+      (e) =>
+        e.seq > receipt.seq &&
+        e.id !== report.id &&
+        (statusAtEvent(e, ticketId) !== undefined || visitBoundary(e, ticketId)),
+    )
+  )
+    return
+  return { report, receipt }
+}
+
+/** Derived from durable event identities. A return to the same apartment gets a new visit. */
+function resolveCrewVisit(
   deps: Pick<HttpDeps, 'engine'>,
   contractorId: ContractorId,
   ticketId: TicketId,
   caseId: CaseId,
-  world = deps.engine.world(),
+  world: WorldState,
+  allowCompleted: boolean,
   asOf?: number,
 ): CrewVisitScope | undefined {
   const ticket = own(world.tickets, ticketId)
@@ -35,43 +107,66 @@ export function currentCrewVisit(
     cs.status === 'resolved' ||
     ticket.mergedInto ||
     ticket.contractorId !== contractorId ||
-    !['accepted', 'scheduled', 'awaiting_follow_up'].includes(ticket.status) ||
+    !(working(ticket.status) || (allowCompleted && ticket.status === 'done_unconfirmed')) ||
     !ticket.caseIds.includes(caseId) ||
     !cs.ticketIds.includes(ticketId) ||
     !scopeCovers(ticket.scope, cs)
   )
     return
   // A linked case can join after dispatch. The original case carries the ticket's entire work history.
-  const workLog = deps.engine.eventsOfCase(ticket.caseIds[0]!)
-  const assignment = workLog.findLast(
+  const work = deps.engine.eventsOfCase(ticket.caseIds[0]!)
+  const caseLog = caseId === ticket.caseIds[0] ? work : deps.engine.eventsOfCase(caseId)
+  const completion =
+    ticket.status === 'done_unconfirmed' ? completedVisitReport(work, caseLog, ticketId, contractorId) : undefined
+  if (ticket.status === 'done_unconfirmed' && !completion) return
+  const assignment = work.findLast(
     ({ payload: p }) =>
       (p.type === 'ticket.accepted' || p.type === 'ticket.dispatched' || p.type === 'ticket.dispatch_requested') &&
       p.ticketId === ticketId &&
       p.contractorId === contractorId,
   )
   if (!assignment) return
-  const visit = workLog.findLast(({ payload: p }) => {
-    if (p.type === 'ticket.merged') return p.survivorTicketId === ticketId
-    if (!('ticketId' in p) || p.ticketId !== ticketId) return false
-    return (
-      p.type === 'ticket.scheduled' ||
-      p.type === 'ticket.work_reported' ||
-      p.type === 'ticket.reopened' ||
-      (p.type === 'ticket.updated' && (p.changes.window !== undefined || p.changes.scope !== undefined))
-    )
-  })
-  const caseLog = caseId === ticket.caseIds[0] ? workLog : deps.engine.eventsOfCase(caseId)
+  const visit = work.findLast((e) => e.id !== completion?.report.id && visitBoundary(e, ticketId))
   const caseBoundary = caseLog.findLast(
     ({ payload: p }) =>
       (p.type === 'case.reopened' && p.caseId === caseId) ||
       (p.type === 'ticket.case_linked' && p.ticketId === ticketId && p.caseId === caseId),
   )
   const anchors = [assignment, visit, caseBoundary]
+  if (completion && anchors.some((e) => e && e.seq >= completion.receipt.seq)) return
   if (asOf !== undefined && (!Number.isFinite(asOf) || anchors.some((e) => e && Date.parse(e.at) > asOf))) return
   const visitId = digest(
     JSON.stringify(['crew-visit-v1', caseId, ticketId, contractorId, ...anchors.map((e) => e?.id)]),
   )
   return { caseId, ticketId, contractorId, visitId }
+}
+
+/** A writable crew visit. Reports close the work incarnation to new uploads and retries. */
+export function currentCrewVisit(
+  deps: Pick<HttpDeps, 'engine'>,
+  contractorId: ContractorId,
+  ticketId: TicketId,
+  caseId: CaseId,
+  world = deps.engine.world(),
+  asOf?: number,
+) {
+  return resolveCrewVisit(deps, contractorId, ticketId, caseId, world, false, asOf)
+}
+
+/** Internal read scope for the guest's own current stay; guest authentication and media selection remain with the caller. */
+export function crewVisitForGuestReview(
+  deps: Pick<HttpDeps, 'engine' | 'directory' | 'clock'>,
+  contractorId: ContractorId,
+  ticketId: TicketId,
+  caseId: CaseId,
+  world = deps.engine.world(),
+) {
+  if (
+    world.seq !== deps.engine.world().seq ||
+    !liveCaseAccessible(own(world.cases, caseId), deps.directory, deps.clock.now())
+  )
+    return
+  return resolveCrewVisit(deps, contractorId, ticketId, caseId, world, true)
 }
 
 function sameScope(a: CrewVisitScope, b: CrewVisitScope) {

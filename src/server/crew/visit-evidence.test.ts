@@ -3,14 +3,16 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { asId, isoTime, type CaseId, type CrewVisitEvidence, type TicketId } from '@core/contracts'
+import { asId, isoTime, type CaseId, type CrewVisitEvidence, type MessageId, type TicketId } from '@core/contracts'
 import { visibilityApi } from '../../core/visibility'
 import { createEngine } from '../engine/create-engine'
-import { someReservation, testDeps } from '../engine/test-support'
+import { inHouseReservation, testDeps } from '../engine/test-support'
 import { createHarness } from '../http/test-support'
 import { createFsMediaStore, createSqliteEventStore } from '../store'
+import { submitCrewAction } from './submit-action'
 import {
   currentCrewVisit,
+  crewVisitForGuestReview,
   findCrewVisitReceipt,
   listCrewVisitEvidence,
   readCrewVisitPhoto,
@@ -38,7 +40,7 @@ async function fixture() {
     return createEngine(deps)
   }
   const engine = openFiles()
-  const http = { ...createHarness().deps, engine, ids: deps.ids, media: deps.media, clock }
+  const http = { ...createHarness().deps, engine, ids: deps.ids, media: deps.media, directory: deps.directory, clock }
   const close = async () => {
     await http.engine.stop()
     deps.store.close?.()
@@ -48,7 +50,7 @@ async function fixture() {
     rmSync(temp, { recursive: true, force: true })
   })
   await engine.start()
-  const stay = someReservation(deps)
+  const stay = inHouseReservation(deps)
   const c1 = await engine.openCase({ reservationId: stay.id, channel: 'web' })
   const c2 = await engine.openCase({ reservationId: stay.id, channel: 'whatsapp' })
   const contractorId = deps.directory.listContractors({ team: 'maintenance' })[0]!.id
@@ -274,4 +276,179 @@ it('requires the same physical area for a conclusive comparison even when the ca
     async () => ({ verdict: 'clean', sameArea: false, observation: 'The contractor photographed another counter.' }),
   )
   expect(after).toMatchObject({ ok: true, evidence: { comparison: { verdict: 'unclear', sameArea: false } } })
+})
+
+type Fixture = Awaited<ReturnType<typeof fixture>>
+async function finish(f: Fixture) {
+  await submitCrewAction(
+    f.http,
+    f.contractorId,
+    f.ticketId,
+    { kind: 'report', outcome: 'done', note: 'Visit completed.' },
+    randomUUID(),
+    allowed,
+  )
+  expect(f.http.engine.world().tickets[f.ticketId]?.status).toBe('done_unconfirmed')
+}
+function review(f: Fixture, caseId = f.c1) {
+  return crewVisitForGuestReview(f.http, f.contractorId, f.ticketId, caseId)
+}
+
+it('reviews the completed working visit after replay without letting the crew upload or read another case', async () => {
+  const f = await fixture(),
+    before = f.input()
+  expect(review(f)).toEqual(before.scope)
+  const saved = await saveCrewVisitEvidence(f.http, before, allowed)
+  if (!saved.ok) throw Error('missing before photo')
+  const staleWorld = f.http.engine.world()
+  const otherScope = review(f, f.c2)
+  expect(otherScope?.visitId).not.toBe(before.scope.visitId)
+  await finish(f)
+  expect(crewVisitForGuestReview(f.http, f.contractorId, f.ticketId, f.c1, staleWorld)).toBeUndefined()
+  expect(currentCrewVisit(f.http, f.contractorId, f.ticketId, f.c1)).toBeUndefined()
+  expect(await saveCrewVisitEvidence(f.http, before, allowed)).toMatchObject({ ok: false, reason: 'forbidden' })
+  await f.restart()
+  expect(review(f)).toEqual(before.scope)
+  expect((await readCrewVisitPhoto(f.http, review(f)!, saved.evidence.mediaId))?.evidence).toEqual(saved.evidence)
+  expect(await readCrewVisitPhoto(f.http, review(f, f.c2)!, saved.evidence.mediaId)).toBeUndefined()
+  expect(crewVisitForGuestReview(f.http, asId('another-member'), f.ticketId, f.c1)).toBeUndefined()
+  const foreign = await f.create('another-job', [f.c2])
+  expect(crewVisitForGuestReview(f.http, f.contractorId, foreign, f.c1)).toBeUndefined()
+  const changedBooking = {
+    ...f.http,
+    directory: {
+      ...f.http.directory,
+      getReservation: () => ({ ...f.stay, guestId: asId<typeof f.stay.guestId>('replacement') }),
+    },
+  }
+  expect(crewVisitForGuestReview(changedBooking, f.contractorId, f.ticketId, f.c1)).toBeUndefined()
+  const moved = {
+    ...f.http,
+    directory: {
+      ...f.http.directory,
+      getReservation: () => ({ ...f.stay, unitId: asId<typeof f.stay.unitId>('another-flat') }),
+    },
+  }
+  expect(crewVisitForGuestReview(moved, f.contractorId, f.ticketId, f.c1)).toBeUndefined()
+  f.clock.set(new Date(f.stay.checkOut))
+  expect(review(f)).toBeUndefined()
+})
+
+it('only returns the newest completed incarnation after a return visit and closes review on a reopened case or job', async () => {
+  const f = await fixture(),
+    original = f.input().scope
+  await finish(f)
+  await f.http.engine.submit([
+    { actor, payload: { type: 'ticket.reopened', ticketId: f.ticketId, reason: 'Return visit' } },
+  ])
+  expect(review(f)).toBeUndefined()
+  await f.http.engine.submit([
+    { actor, payload: { type: 'ticket.accepted', ticketId: f.ticketId, contractorId: f.contractorId } },
+  ])
+  const second = f.input().scope
+  expect(second.visitId).not.toBe(original.visitId)
+  await finish(f)
+  expect(review(f)).toEqual(second)
+  await f.http.engine.submit([
+    { actor, payload: { type: 'case.resolved', caseId: f.c1, confirmedBy: 'staff' } },
+    { actor, payload: { type: 'case.reopened', caseId: f.c1, reason: 'guest_reported_again' } },
+  ])
+  expect(f.http.engine.world().tickets[f.ticketId]?.status).toBe('done_unconfirmed')
+  expect(review(f)).toBeUndefined()
+})
+
+it.each([
+  'missing receipt',
+  'wrong receipt signer',
+  'wrong report signer',
+  'wrong ticket',
+  'superseded receipt',
+] as const)('rejects completion with %s', async (invalid) => {
+  const f = await fixture()
+  const contractor = { kind: 'contractor', contractorId: f.contractorId } as const
+  const sourceMessageId = asId<MessageId>(randomUUID())
+  if (invalid !== 'missing receipt') {
+    const ticketId = invalid === 'wrong ticket' ? await f.create('foreign-report', [f.c1]) : f.ticketId
+    await f.http.engine.submit([
+      {
+        actor: invalid === 'wrong receipt signer' ? actor : contractor,
+        payload: {
+          type: 'contractor.message_received',
+          contractorId: f.contractorId,
+          ticketId,
+          messageId: sourceMessageId,
+          text: 'done',
+          wasVoice: false,
+          mediaIds: [],
+          channelMessageId: randomUUID(),
+        },
+      },
+    ])
+  }
+  if (invalid === 'superseded receipt')
+    await f.http.engine.submit([
+      {
+        actor,
+        payload: {
+          type: 'ticket.scheduled',
+          ticketId: f.ticketId,
+          source: 'staff',
+          window: { from: isoTime(f.clock.now()), to: isoTime(new Date(+f.clock.now() + 60000)) },
+        },
+      },
+    ])
+  await f.http.engine.submit([
+    {
+      actor: invalid === 'wrong report signer' ? actor : contractor,
+      payload: {
+        type: 'ticket.work_reported',
+        contractorId: f.contractorId,
+        ticketId: f.ticketId,
+        sourceMessageId,
+        outcome: 'done',
+        details: { note: 'Done.' },
+        confidence: 1,
+      },
+    },
+  ])
+  expect(f.http.engine.world().tickets[f.ticketId]?.status).toBe('done_unconfirmed')
+  expect(review(f)).toBeUndefined()
+})
+
+it('rejects a completion superseded by a window edit or ticket merger even if status stays done_unconfirmed', async () => {
+  const f = await fixture()
+  await finish(f)
+  const from = isoTime(f.clock.now()),
+    to = isoTime(new Date(+f.clock.now() + 60000))
+  await f.http.engine.submit([
+    {
+      actor,
+      payload: {
+        type: 'ticket.updated',
+        ticketId: f.ticketId,
+        changes: { window: { from, to } },
+        reason: 'changed after completion',
+      },
+    },
+  ])
+  expect(review(f)).toBeUndefined()
+  const another = await f.create('second-completed', [f.c1, f.c2]),
+    otherFixture = { ...f, ticketId: another }
+  await finish(otherFixture)
+  expect(review(otherFixture)).toBeDefined()
+  const ticket = f.http.engine.world().tickets[another]!
+  await f.http.engine.submit([
+    {
+      actor,
+      payload: {
+        type: 'ticket.merged',
+        survivorTicketId: another,
+        mergedTicketIds: [f.ticketId],
+        scope: ticket.scope,
+        reason: 'related work',
+      },
+    },
+  ])
+  expect(review(otherFixture)).toBeUndefined()
+  expect(review(f)).toBeUndefined()
 })
