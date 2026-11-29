@@ -314,3 +314,17 @@ it('withholds a replay and waits for the previous room’s outstanding report be
   expect(h.ended).toEqual([])
   expect([...h.running]).toEqual(['room-2'])
 })
+
+it('releases a room and withholds credentials when the invitation store closes during start', async () => {
+  const h = await fixture()
+  const invite = h.invite()
+  const pending = h.delayCreation()
+  const response = h.start(invite)
+  await pending.entered
+  h.invites.close()
+  pending.resume()
+  expect((await response).status).toBe(403)
+  expect(h.running.size).toBe(0)
+  expect(h.ended).toEqual(['room-1'])
+  expect((await h.start(invite)).status).toBe(403)
+})

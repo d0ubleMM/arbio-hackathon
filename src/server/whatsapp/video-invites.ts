@@ -66,7 +66,7 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
     return digits && /^[1-9]\d{6,14}$/.test(digits) ? mac('peer', outboxRef + '\0' + digits) : undefined
   }
   const lookup = (token: string) =>
-    tokenFormat.test(token) ? (byHash.get(mac('lookup', token)) as Row | undefined) : undefined
+    db.isOpen && tokenFormat.test(token) ? (byHash.get(mac('lookup', token)) as Row | undefined) : undefined
   function transaction<T>(action: () => T): T {
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -186,7 +186,7 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
       return row && bindingOf(row)
     },
     fail(token: string, browserAttempt: string) {
-      if (!tokenFormat.test(token) || !attemptFormat.test(browserAttempt)) return
+      if (!db.isOpen || !tokenFormat.test(token) || !attemptFormat.test(browserAttempt)) return
       db.prepare(
         "UPDATE video_invites SET state='failed' WHERE lookupHash=? AND state='starting' AND attempt=?",
       ).run(mac('lookup', token), mac('attempt', browserAttempt))
