@@ -16,6 +16,7 @@ export type TaskName =
   | 'analyze_media'
   | 'contractor_message'
   | 'staff_answer'
+  | 'ticket_draft'
   | 'external_message'
   | 'decision'
   | 'decision_topic'

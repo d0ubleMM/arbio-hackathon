@@ -1,0 +1,212 @@
+/*
+ * "Ticket aus dem Gespräch" (CallTicketPanel.tsx). The panel uses the back office's shared classes
+ * (panel, field, input, btn, link-button, tag, field-hint, banner); this file adds only its own layout,
+ * the changed-field mark and the recording state of the microphone button.
+ */
+
+.call-ticket {
+  gap: 14px;
+  min-width: 0;
+  scroll-margin-top: 1rem;
+}
+
+.call-ticket__intro {
+  font-size: 15px;
+}
+
+/* A sentence with a small action behind it: wraps under the sentence when the panel is narrow. */
+.call-ticket__line,
+.call-ticket__held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+}
+
+.call-ticket__line .link-button,
+.call-ticket__held .link-button {
+  margin-left: 0;
+}
+
+.call-ticket__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+
+.call-ticket .banner {
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+}
+
+.call-ticket__draft {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.call-ticket__heard {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.call-ticket__heard summary {
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.call-ticket__heard ol {
+  display: grid;
+  gap: 8px;
+  max-height: 15rem;
+  margin-top: 10px;
+  overflow-y: auto;
+}
+
+.call-ticket__heard li {
+  display: grid;
+  grid-template-columns: 3.6rem minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.call-ticket__heard .tag {
+  justify-content: center;
+  font-size: 13px;
+}
+
+.call-ticket__heard .from-guest {
+  color: var(--ink-2);
+}
+
+.call-ticket__form {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.call-ticket .field {
+  min-width: 0;
+  align-content: start;
+}
+
+.call-ticket .field__label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 26px;
+}
+
+.call-ticket .input {
+  min-width: 0;
+}
+
+.call-ticket textarea.input {
+  min-height: 5.5rem;
+}
+
+.call-ticket .input.is-changed {
+  border-color: var(--wait-dot);
+  box-shadow: inset 3px 0 0 var(--wait-dot);
+}
+
+.call-ticket__pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.call-ticket__check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.call-ticket__check input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--ink);
+}
+
+.call-ticket__say,
+.call-ticket__create {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.call-ticket__say textarea.input {
+  min-height: 4.2rem;
+}
+
+.call-ticket__say-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.call-ticket__say-actions .btn {
+  flex: 1 1 9rem;
+  min-height: 44px;
+}
+
+.call-ticket__say-actions .call-ticket__mic {
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+/* Recording is a status, so it takes the status colour, a pulsing dot, the running time and the word "Stopp". */
+.call-ticket__say-actions .call-ticket__mic.is-recording {
+  flex: 1 0 100%;
+  border: 2px solid var(--urgent);
+  background: var(--urgent-soft);
+  color: var(--urgent);
+}
+
+.call-ticket__dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--urgent-dot);
+  animation: call-ticket-pulse 1.2s ease-in-out infinite;
+}
+
+.call-ticket__stop {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--urgent);
+  color: var(--surface);
+  font-size: 14px;
+}
+
+@keyframes call-ticket-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .call-ticket__dot {
+    animation: none;
+  }
+}
+
+.call-ticket__fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
