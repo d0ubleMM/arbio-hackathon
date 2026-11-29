@@ -41,15 +41,9 @@ import type {
   ReservationId,
   SimDeps,
 } from '@core/contracts'
-import { stateApi } from '@core/state'
+import { coreModules } from './engine/core-modules'
 import { playbookApi } from '@core/playbook'
 import { policyApi } from '@core/policy'
-import { decisionApi } from '@core/decision'
-import { reconcilerApi } from '@core/reconciler'
-import { visibilityApi } from '@core/visibility'
-import { signalsApi } from '@core/signals'
-import { knowledgeApi } from '@core/knowledge'
-import { proactiveApi } from '@core/proactive'
 import { loadArbioSnapshot } from '@data/arbio'
 import { seedPlaybooks, seedPolicyRules, seedReference } from '@data/seed'
 import { applyDemoPhones, createDirectory, summarizeDemoPhones } from '@server/directory'
@@ -94,19 +88,6 @@ function loadDotEnv(): void {
   }
 }
 
-function coreModules(): CoreModules {
-  return {
-    state: stateApi,
-    playbook: playbookApi,
-    policy: policyApi,
-    decision: decisionApi,
-    reconciler: reconcilerApi,
-    visibility: visibilityApi,
-    signals: signalsApi,
-    knowledge: knowledgeApi,
-    proactive: proactiveApi,
-  }
-}
 
 function eventStore(config: AppConfig, generatedAppSecret: boolean, ids: IdGenerator, logger: Logger): EventStore {
   const wantsClickHouse = process.env.CLICKHOUSE_EVENT_STORE?.trim() === '1'
@@ -309,6 +290,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
     runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
+  if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
   if (settable !== undefined) {
     runtime.settable = settable
     runtime.simDeps = simDepsOf({ journal, engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests })

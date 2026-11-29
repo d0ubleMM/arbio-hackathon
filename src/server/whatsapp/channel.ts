@@ -21,6 +21,8 @@ import { viewDeps } from '../http/guards'
 import { callbackNotice, fingerprint, type Peer, type WhatsAppStore } from './store'
 import { SendError, type WhatsAppConfig } from './provider'
 
+import { classifyGuestTurn } from '../voice-handover/interpret'
+import { guestContact } from './contact'
 import {createCrewChat,type CrewSpeech} from './crew'
 import type {CrewScope} from './crew-state'
 
@@ -49,10 +51,6 @@ type Inbound = {
 const day = 86_400_000
 const yes = /^(?:ja|yes|passt|behoben|fixed|gelöst|geloest|bestätigen|confirm|works)[.! ]*$/iu
 const no = /^(?:nein|no|noch nicht|not fixed|nope)[.! ]*$/iu
-const callbackRequest = /^(?:(?:bitte (?:um (?:einen )?)?)?rückruf|(?:bitte )?ruf(?:t|en sie)? mich(?: bitte)? zurück|bitte (?:mich )?(?:zurückrufen|anrufen)|(?:please )?call me(?: back)?(?: please)?|call back|callback)[.!? ]*$/iu
-const callRequest =
-  /^(?:anruf|anrufen|rückruf|call|call me|telefonieren|backoffice anrufen|bitte (?:anrufen|um rückruf))[.! ]*$/iu
-const videoRequest = /^(?:video|kamera|camera|live[- ]?video|videoanruf|live[- ]?check)[.! ]*$/iu
 export function createGuestWhatsApp(
   deps: HttpDeps,
   store: EventStore,
@@ -194,14 +192,21 @@ export function createGuestWhatsApp(
         ? 'de'
         : (directory.getGuest(stay.guestId)?.language ?? 'en'))
     const de = language.startsWith('de')
-    const confirmCode = /^(?:rückruf|callback)\s+(\d{1,12})[.! ]*$/iu.exec(original)
-    if (confirmCode || /^(?:rückruf stopp|cancel callback)[.! ]*$/iu.test(original)) {
+    const contact = guestContact(original)
+    const legacyPin = /^(?:rückruf|callback)\s+(\d{1,12})[.! ]*$/iu.exec(original)?.[1]
+    const barePin = /^\d{7}$/.test(original)
+    const quoted = !!m.context?.message_uuid
+    const notice = prompted?.id === caseId ? lastPrompt?.callbackNotice : undefined
+    // A booking verification and a callback are separate challenges. Only their own prompt may accept the code.
+    const callbackPin = barePin && !lastPrompt?.askKey?.startsWith('verification')
+    const confirmCode = legacyPin ?? (callbackPin ? original : undefined)
+    if (confirmCode || contact === 'cancel_callback') {
       if (db.hasReply('reply:' + reception)) return
-      const quoted = !!m.context?.message_uuid
-      const target = quoted && active && prompted?.id === active.id ? lastPrompt?.callbackNotice : undefined
-      const result = active && (!quoted || target)
+      const target = quoted || callbackPin ? notice : undefined
+      const matched = callbackPin ? notice?.kind === 'invitation' && (!lastPrompt?.ambiguous || quoted) : !quoted || !!notice
+      const result = active && matched
         ? hooks.phoneControls?.callbackControl(active.id, from, {
-            pin: confirmCode?.[1],
+            pin: confirmCode,
             requestId: messageId,
             at: Math.min(ts, acceptedAt),
             target,
@@ -209,8 +214,8 @@ export function createGuestWhatsApp(
         : 'unavailable'
       const answers = {
         confirmed: de
-          ? 'Bestätigung angekommen. Das Team kann dich jetzt anrufen. Bis dahin kannst du mit RÜCKRUF STOPP absagen.'
-          : 'Confirmation received. The team can now call you. Until dialling starts, you can send CANCEL CALLBACK.',
+          ? 'Bestätigung angekommen. Das Team kann dich jetzt anrufen. Wenn du es dir anders überlegst, kannst du den Rückruf hier absagen.'
+          : 'Confirmation received. The team can now call you. You can cancel the callback here until dialling starts.',
         cancelled: de
           ? 'Dein Rückruf ist abgesagt. Du kannst hier im Chat weiterschreiben.'
           : 'Your callback is cancelled. You can continue here in this chat.',
@@ -218,8 +223,8 @@ export function createGuestWhatsApp(
           ? 'Das Team hat den Rückruf bereits gestartet. Du kannst hier im Chat weiterschreiben.'
           : 'The team has already started the call. You can continue here in the chat.',
         unavailable: de
-          ? 'Für diese Antwort gibt es keinen passenden offenen Rückruf. Prüfe den Code oder sende erneut RÜCKRUF.'
-          : 'We could not match this reply to an open callback. Check the code or send CALL ME again.',
+          ? 'Für diese Antwort gibt es keinen passenden offenen Rückruf. Prüfe den Code oder bitte uns hier um einen neuen Rückruf.'
+          : 'We could not match this reply to an open callback. Check the code or ask us here for another callback.',
       }
       reply(answers[result], peer, active?.id, undefined, result === 'confirmed' ? {kind:'confirmation',requestId:messageId} : undefined)
       return
@@ -227,9 +232,9 @@ export function createGuestWhatsApp(
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
     const attachmentLabel = mediaKind ? labels[mediaKind] : de ? 'Nachricht' : 'Message'
     const text = original || [attachmentLabel + ' · WhatsApp', caption].filter(Boolean).join(' — ')
-    const callback = callbackRequest.test(original),
-      call = callback || callRequest.test(original),
-      video = videoRequest.test(original)
+    const callback = contact === 'callback'
+    const call = callback || contact === 'call'
+    const video = contact === 'video'
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
     if (!previous && active && original && !call && !video) {
@@ -358,7 +363,6 @@ export function createGuestWhatsApp(
           )
         }
       }
-      if (call) events.push({ actor: guest, payload: { type: 'human.requested', caseId } })
       db.chat(caseId, peer, engine.world().seq)
       const written = await engine.submit(
         events,
@@ -368,6 +372,20 @@ export function createGuestWhatsApp(
       if (!written.length) throw Error('Case changed during WhatsApp intake')
     }
     if (db.hasReply('reply:' + reception)) return
+    const human = !!original && classifyGuestTurn(deps.redactor!.forReservation(stay.id)(original)) === 'human_requested'
+    if (call || human) {
+      // The normal perception/decision turn may already have handed off. Explicit requests also work if
+      // perception was unavailable. A retried inbox row must never request a second takeover.
+      const requests = engine.eventsOfCase(caseId)
+      const turn = requests.find(e => e.payload.type === 'guest.message_received' && e.payload.messageId === messageId)
+      if (turn && !requests.some(e => e.seq >= turn.seq && e.payload.type === 'human.requested')) {
+        await engine.submit([{ actor: {kind: 'guest', reservationId: stay.id}, payload: {type:'human.requested',caseId} }], world => {
+          const c = world.cases[caseId]
+          return !!c && c.owner.kind === 'agent' && c.status !== 'handed_over' && c.status !== 'resolved' &&
+            c.transcript.findLast(entry => entry.from === 'guest')?.id === messageId
+        })
+      }
+    }
     if (!original) {
       const result =
         mediaKind && hooks.attach
@@ -392,8 +410,8 @@ export function createGuestWhatsApp(
       if (result.status === 'attached')
         reply(
           de
-            ? 'Dein Anhang ist im Fall angekommen. Für die Live-Kamera sende VIDEO.'
-            : 'Your attachment is in the case. Send VIDEO for the live camera.',
+            ? 'Dein Anhang ist beim Team angekommen. Du kannst hier weiterschreiben.'
+            : 'The team has received your attachment. You can keep writing here.',
           peer,
           caseId,
         )
@@ -408,17 +426,21 @@ export function createGuestWhatsApp(
         )
     } else if (call) {
       if (callback && now() - Math.min(acceptedAt,ts) >= 30*60_000) {
-        reply(de ? 'Deine Rückrufanfrage ist abgelaufen. Wenn du jetzt mit uns sprechen möchtest, sende bitte erneut RÜCKRUF.' :
-          'Your callback request has expired. Send CALL ME again if you would still like us to call.',peer,caseId)
+        reply(de ? 'Deine Rückrufanfrage ist abgelaufen. Wenn du noch einen Rückruf möchtest, sag uns hier Bescheid.' :
+          'Your callback request has expired. Let us know here if you would still like us to call.',peer,caseId)
         return
       }
-      const msg = callback ? await hooks.phone?.(caseId, '+' + from, {requestId:messageId}) : await hooks.phone?.(caseId, '+' + from)
+      const nativeCalling = 'nativeCalling' in cfg && !!cfg.nativeCalling
+      const msg = callback ? await hooks.phone?.(caseId, '+' + from, {requestId:messageId})
+        : nativeCalling ? (de ? 'Für einen Anruf tippe oben im WhatsApp-Chat auf den Hörer.' : 'To call, tap the phone at the top of this WhatsApp chat.')
+        : await hooks.phone?.(caseId, '+' + from)
+      const invitation: CallbackNotice = {kind:'invitation',requestId:messageId}
       reply(
         msg ?? (de ? 'Dein Rückrufwunsch liegt beim Serviceteam.' : 'The service team has your call request.'),
         peer,
         caseId,
         undefined,
-        callback && msg && /(?:CALLBACK|RÜCKRUF) [0-9]{7}\b/u.test(msg) ? {kind:'invitation',requestId:messageId} : undefined,
+        callback && msg && hooks.phoneControls?.currentCallbackNotice(caseId, from, invitation) ? invitation : undefined,
       )
     } else if (video) {
       reply(
@@ -430,11 +452,15 @@ export function createGuestWhatsApp(
         peer,
         caseId,
       )
-    } else if (!active || (previous && active?.transcript.find((a) => a.from === 'guest')?.id === messageId)) {
+    } else {
+      const transcript = engine.world().cases[caseId]!.transcript
+      const index = transcript.findIndex(entry => entry.id === messageId)
+      if (index < 0 || transcript.slice(index + 1).some(entry => entry.from === 'agent' || entry.from === 'staff')) return
+      if (!human && transcript.find(entry => entry.from === 'guest')?.id !== messageId) return
       reply(
         de
-          ? 'Dein Anliegen ist beim Arbio-Team eingegangen. Für ein Gespräch sende ANRUF, für einen Rückruf RÜCKRUF, für die Live-Kamera VIDEO.'
-          : 'Arbio has received your request. Send CALL to speak with the team, CALL ME for a callback, or VIDEO for the live camera.',
+          ? 'Dein Anliegen ist beim Arbio-Team eingegangen. Du kannst hier im Chat weiterschreiben.'
+          : 'The Arbio team has received your request. You can continue here in the chat.',
         peer,
         caseId,
       )
@@ -578,8 +604,8 @@ export function createGuestWhatsApp(
               if (view.pendingAsk?.kind === 'plan') body = prompt(view, cs) ?? body
             } else if (/^(?:Öffnen Sie diesen privaten Link für das Audiogespräch|Open this private link for an audio call)/u.test(body)) {
               body = cs.language.startsWith('de')
-                ? 'Sende ANRUF, wenn du jetzt mit dem Serviceteam sprechen möchtest.'
-                : 'Send CALL if you would like to speak to guest services now.'
+                ? 'Wenn du jetzt telefonieren möchtest, sag uns hier Bescheid.'
+                : 'Let us know here if you would like to call the service team now.'
             } else {
               // Refresh generated case links after an outage or a change of the public origin.
               body = body.replace(/https?:\/\/[^\s/]+\/c\/[\w-]+\/case\/([\w-]+)(\?live=1)?/gu,

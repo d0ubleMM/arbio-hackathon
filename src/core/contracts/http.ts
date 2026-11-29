@@ -19,6 +19,8 @@ export const ROUTES = {
   // ---- guest ------------------------------------------------------------------------------------
   /** -> GuestHomeView */
   guestHome: { method: 'GET', path: '/api/g/:token' },
+  /** -> { url: string }. Opens the WhatsApp conversation for this booking. */
+  guestWhatsApp: { method: 'POST', path: '/api/g/:token/whatsapp' },
   /** GuestOpenCaseRequest -> GuestCaseView. Appends case.opened (+ guest.message_received if text). */
   guestOpenCase: { method: 'POST', path: '/api/g/:token/cases' },
   /** -> GuestCaseView */

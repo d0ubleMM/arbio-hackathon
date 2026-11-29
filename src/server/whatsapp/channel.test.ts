@@ -27,6 +27,7 @@ import { knowledgeApi } from '@core/knowledge'
 import { selectAdapters } from '../http/wiring/adapters'
 import { decisionApi } from '@core/decision'
 import { createEngine, createIdGenerator } from '../engine'
+import { coreModules } from '../engine/core-modules'
 import { fakeCore, testDeps } from '../engine/test-support'
 import { createHarness } from '../http/test-support'
 import { createApp } from '../http/app'
@@ -50,12 +51,13 @@ async function service(
   attempt?: (phone: string, body: string, ref: string) => Promise<string>,
   realDispatch=false,
   transport:Parameters<typeof openWhatsApp>[3]={},
+  fullDecision=false,
 ) {
   const dir = existing ?? mkdtempSync(join(tmpdir(), 'arbio-whatsapp-'))
   if (!existing) cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   const ids = createIdGenerator()
   const store = createSqliteEventStore({ path: join(dir, 'events.sqlite'), ids })
-  const core = {
+  const core = fullDecision ? coreModules() : {
     ...fakeCore({
       decisionReact: (world, event, deps) =>
         event.payload.type === 'ticket.work_reported' ? decisionApi.react(world, event, deps) : [],
@@ -107,6 +109,7 @@ async function service(
   const channel = openWhatsApp(http, store, cfg, { send, phone,...transport })
   const app = createApp({
     ...http,
+    guestWhatsApp: channel.guestWhatsApp,
     mount: [
       { path: '/webhooks/whatsapp', app: channel.app },
       { path: '/api/staff/whatsapp', app: channel.app },
@@ -519,6 +522,72 @@ it('sends one confirmation after field work during a human handover and closes o
   expect(h.engine.world().cases[cs.id]?.status).toBe('resolved')
   expect(h.sent.filter((s) => s.text.includes('abgeschlossen'))).toHaveLength(1)
 })
+
+it('routes a first free-form request to a person and keeps the colleague’s reply in the same WhatsApp chat', async () => {
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true)
+  const message = h.incoming('Ich will mit einem Menschen sprechen.')
+  await h.callback('inbound', message)
+  await h.callback('inbound', message)
+  const [cs] = Object.values(h.engine.world().cases)
+  const events = h.engine.eventsOfCase(cs!.id).map(e => e.payload)
+  expect(events.filter(e => e.type === 'case.handed_over')).toMatchObject([{reason:'guest_requested'}])
+  expect(events.filter(e => e.type === 'guest.message_received')).toHaveLength(1)
+  expect(h.phone).not.toHaveBeenCalled()
+  expect(h.sent.filter(m => m.phone === handset)).toHaveLength(1)
+  expect(h.sent[0]!.text).toMatch(/hier/)
+  expect(h.sent[0]!.text).not.toMatch(/https?:|sende ANRUF/i)
+  const staffId = asId<StaffId>('front-desk')
+  await h.engine.submit([
+    {actor: {kind:'staff',staffId}, payload: {type:'case.taken_over',caseId:cs!.id,staffId}},
+    {actor: {kind:'staff',staffId}, payload: {type:'staff.message_sent',caseId:cs!.id,staffId,messageId: h.http.ids.next('message'),text:'Hier ist Anna von der Rezeption. Wie kann ich dir helfen?'}},
+  ])
+  await h.channel.flush()
+  expect(h.sent.at(-1)).toMatchObject({phone:handset,text:'Hier ist Anna von der Rezeption. Wie kann ich dir helfen?'})
+  const token = h.http.tokens.issueGuestToken(h.stay.id).token
+  const web = await h.app.request('/api/g/'+token+'/cases/'+cs!.id)
+  expect(web.status).toBe(200)
+  expect(await web.text()).toContain('Hier ist Anna von der Rezeption')
+})
+
+it('only offers a real WhatsApp entry for an allowed stay and pairs its invitation to that stay', async () => {
+  const h = await service(undefined,{testPhone:undefined,testStay:undefined,sandbox:false})
+  const token = h.http.tokens.issueGuestToken(h.stay.id).token
+  const path = '/api/g/'+token
+  expect(await (await h.app.request(path)).json()).toMatchObject({whatsappAvailable:true})
+  expect((await h.app.request('/api/g/invalid/whatsapp',{method:'POST'})).status).toBe(401)
+  const result = await h.app.request(path+'/whatsapp',{method:'POST'})
+  expect(result.status).toBe(200)
+  const link = new URL(((await result.json()) as {url: string}).url)
+  expect(link.origin+link.pathname).toBe('https://wa.me/'+sender)
+  await h.callback('inbound',h.incoming(link.searchParams.get('text')!))
+  await h.callback('inbound',h.incoming('Could a colleague please help with my stay?'))
+  expect(Object.values(h.engine.world().cases)).toMatchObject([{reservationId:h.stay.id,channel:'whatsapp'}])
+  const restricted = await service(undefined,{testStay:'another-fixture-stay'})
+  const home = '/api/g/'+restricted.http.tokens.issueGuestToken(restricted.stay.id).token
+  expect(await (await restricted.app.request(home)).json()).not.toHaveProperty('whatsappAvailable')
+  expect((await restricted.app.request(home+'/whatsapp',{method:'POST'})).status).toBe(404)
+})
+
+it.each([
+  ['Könnt ihr mich bitte kurz zurückrufen?', true],
+  ['Could someone please call me back?', true],
+  ['Wie kann ich euch anrufen?', false],
+])('distinguishes a callback from the guest placing the call: %s', async (message, callback) => {
+  const h = await service()
+  await h.callback('inbound',h.incoming(message))
+  expect(h.phone).toHaveBeenCalledTimes(1)
+  expect(h.phone.mock.calls[0]?.length).toBe(callback ? 3 : 2)
+  expect(h.sent.at(-1)?.text).toBe('AUDIO ROOM')
+})
+
+it.each(['Wenn ich irgendwann einen Rückruf brauche, melde ich mich.', 'My partner said “call me back”.', 'Bitte ruft unseren Techniker an.'])(
+  'leaves conditional, quoted and third-party calls in the conversation: %s', async text => {
+    const h = await service()
+    await h.callback('inbound',h.incoming(text))
+    expect(h.phone).not.toHaveBeenCalled()
+    expect(Object.values(h.engine.world().cases)[0]?.transcript.some(entry => entry.text === text)).toBe(true)
+  },
+)
 
 it('opens the first VIDEO request in the designated handset language and asks for camera access through the same case', async () => {
   const h = await service(undefined, { testLanguage: 'de' })
@@ -1056,17 +1125,19 @@ async function callbackFixture(deliver?: Parameters<typeof service>[2]) {
     })
   return { ...h, id, provider, request, claim, state, callbackId }
 }
+// The instruction may be in either language. Only the actual seven-digit code matters to the guest.
+const containsCallCode = (text: string) => /(?:Fallcode|case code|RÜCKRUF|CALLBACK) (\d{7})\b/iu.exec(text)
 it('routes a signed guest PIN confirmation through the paired stay, staff claim and one simulated Voice submission', async () => {
   const h = await callbackFixture()
-  const msg = h.sent.find((s) => s.text.includes('antworte mit RÜCKRUF'))
+  const msg = h.sent.find((s) => containsCallCode(s.text))
   expect(msg?.phone).toBe(handset)
-  const pin = msg!.text.match(/RÜCKRUF (\d{7})/)![1]
+  const pin = containsCallCode(msg!.text)![1]
   expect((await h.state()).canClaim).toBe(false)
   expect((await h.claim()).status).toBe(409)
   expect(h.provider.dialGuest).not.toHaveBeenCalled()
   await h.callback('inbound', h.incoming('RÜCKRUF 0'))
   expect((await h.state()).canClaim).toBe(false)
-  const yes = h.incoming('RÜCKRUF ' + pin)
+  const yes = h.incoming(pin, randomUUID(), {context: {message_uuid: msg!.id}})
   expect((await h.callback('inbound', yes, 'wrong-secret')).status).toBe(401)
   expect((await h.state()).canClaim).toBe(false)
   await h.callback('inbound', yes)
@@ -1082,13 +1153,13 @@ it('cancels before dial and suppresses the queued PIN after a WhatsApp delivery 
   const attempted: string[] = []
   const h = await callbackFixture(async (_phone, body) => {
     attempted.push(body)
-    if (body.includes('antworte mit RÜCKRUF')) throw new SendError('retry')
+    if (containsCallCode(body)) throw new SendError('retry')
     return randomUUID()
   })
-  const notices = () => attempted.filter((m) => m.includes('antworte mit RÜCKRUF'))
+  const notices = () => attempted.filter((m) => containsCallCode(m))
   expect(notices()).toHaveLength(1)
   expect((await h.claim()).status).toBe(409)
-  const cancel = h.incoming('CANCEL CALLBACK')
+  const cancel = h.incoming('Bitte den Rückruf absagen.')
   await h.callback('inbound', cancel)
   await h.callback('inbound', cancel)
   expect(await h.state()).toMatchObject({ state: 'guest_cancelled', canClaim: false })
@@ -1108,7 +1179,7 @@ it('suppresses a delayed confirmation acknowledgement after the guest cancels', 
     return randomUUID()
   })
   const acknowledgements = () => attempted.filter(body => body.startsWith('Bestätigung angekommen'))
-  const code = attempted.find(body => body.includes('antworte mit RÜCKRUF'))!.match(/RÜCKRUF (\d{7})/)![0]
+  const code = containsCallCode(attempted.find(containsCallCode)!)![1]
   const confirm = h.incoming(code)
   await h.callback('inbound', confirm)
   expect((await h.state()).canClaim).toBe(true)
@@ -1124,12 +1195,12 @@ it('suppresses a delayed confirmation acknowledgement after the guest cancels', 
 
 it('keeps a confirmed replacement callback intact when the guest quotes an old PIN or another message', async () => {
   const h = await callbackFixture()
-  const notices = () => h.sent.filter((m) => m.text.includes('antworte mit RÜCKRUF'))
+  const notices = () => h.sent.filter((m) => containsCallCode(m.text))
   const first = notices()[0]!
   const reply = (body: string, target: string) =>
     h.callback('inbound', h.incoming(body, randomUUID(), { context: { message_uuid: target } }))
   const confirmations = () => h.sent.filter(m => m.text.startsWith('Bestätigung angekommen'))
-  await reply(first.text.match(/RÜCKRUF (\d{7})/)![0], first.id)
+  await reply(containsCallCode(first.text)![1], first.id)
   expect((await h.state()).canClaim).toBe(true)
   const firstConfirmation = confirmations()[0]!
   await reply('RÜCKRUF STOPP', firstConfirmation.id)
@@ -1137,7 +1208,7 @@ it('keeps a confirmed replacement callback intact when the guest quotes an old P
   h.clock.set(new Date(+h.clock.now() + 10_000))
   await h.callback('inbound', h.incoming('RÜCKRUF'))
   const current = notices().at(-1)!
-  const code = current.text.match(/RÜCKRUF (\d{7})/)![0]
+  const code = containsCallCode(current.text)![1]
   expect(current.id).not.toBe(first.id)
   await reply(code, first.id)
   await reply(code, randomUUID())
