@@ -1,0 +1,220 @@
+import WebSocket from 'ws'
+import { z } from 'zod'
+import type { BrainContext, BrainEvent, LiveConfig, LiveSessionBrief } from '../types.ts'
+import { contextText, describeEvent, functionDeclarations, mapCall, systemInstruction } from './gemini.ts'
+
+export interface Conversation {
+  audio(pcm: Uint8Array): void
+  frame(jpeg: string, ts: number, changed?: boolean): void
+  endAudio(): void
+  event(event: BrainEvent): void
+  close(): void
+}
+
+interface Callbacks {
+  context(): BrainContext
+  cameraOn(): boolean
+  active(): boolean
+  ready(): void
+  audio(pcm: Uint8Array): void
+  transcript(speaker: 'assistant' | 'guest', text: string): void
+  interrupt(): void
+  turnComplete?(): void
+  tool(call: unknown, frameTs?: number): Promise<boolean>
+  failed(): void
+}
+
+export type OpenConversation = (brief: LiveSessionBrief, callbacks: Callbacks) => Conversation
+
+const endpoint = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
+const blob = z.object({ mimeType: z.string(), data: z.string().max(512 * 1024) })
+const transcription = z.object({ text: z.string().max(8192).optional(), finished: z.boolean().optional() })
+const incoming = z.object({
+  setupComplete: z.object({}).optional(),
+  error: z.unknown().optional(),
+  serverContent: z.object({
+    interrupted: z.boolean().optional(), turnComplete: z.boolean().optional(),
+    inputTranscription: transcription.optional(), outputTranscription: transcription.optional(),
+    modelTurn: z.object({ parts: z.array(z.object({ inlineData: blob.optional(), thought: z.boolean().optional() })).max(128) }).optional(),
+  }).optional(),
+  toolCall: z.object({ functionCalls: z.array(z.object({
+    name: z.string().max(64), id: z.string().max(256).optional(), args: z.record(z.string(), z.unknown()).optional(),
+  })).max(16) }).optional(),
+})
+const highlight = {
+  name: 'highlight', description: 'Mark the indicated object in the camera image using normalized top-left coordinates and size.',
+  parameters: { type: 'OBJECT', required: ['label', 'box', 'frameId'], properties: { frameId: { type: 'INTEGER', description: 'The frame number named in the camera or gesture prompt.' }, label: { type: 'STRING' }, box: {
+    type: 'OBJECT', properties: Object.fromEntries(['x','y','w','h'].map(k => [k, { type: 'NUMBER' }])), required: ['x','y','w','h'],
+  } } },
+}
+
+function connectGoogle(apiKey: string): WebSocket {
+  return new WebSocket(endpoint, {
+    headers: { 'x-goog-api-key': apiKey }, followRedirects: false,
+    handshakeTimeout: 9000, maxPayload: 1024 * 1024, perMessageDeflate: false,
+  })
+}
+
+/** A single directly authenticated server-to-Google connection. Only bounded PCM and preview images cross it. */
+export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, connect = connectGoogle): OpenConversation {
+  return (brief, cb) => {
+    const socket = connect(config.apiKey)
+    const declarations = functionDeclarations(brief).filter(d => d.name !== 'say' && d.name !== 'wait').map(d => d.name === 'highlight' ? highlight : d)
+    const allowed = new Set(declarations.map(d => d.name))
+    let ready = false
+    let closed = false
+    let pendingTools = 0
+    let lastFrame = -Infinity
+    let audioSent = false
+    let pendingFrame: { jpeg: string; ts: number; point?: string; changed: boolean } | undefined
+    let frameId = 0
+    let frameTs: number | undefined
+    let holdFrameUntil = 0
+    let frameTimer: ReturnType<typeof setTimeout> | undefined
+    let observeTimer: ReturnType<typeof setTimeout> | undefined
+    let lastCue = -Infinity
+    let modelSpeaking = false
+    let guestSpokeAt = -Infinity
+    function clearCamera() {
+      clearTimeout(frameTimer)
+      clearTimeout(observeTimer)
+      frameTimer = undefined
+      pendingFrame = undefined
+      frameTs = undefined
+      holdFrameUntil = 0
+    }
+    const transcripts = { guest: '', assistant: '' }
+    const timer = setTimeout(fail, 12_000)
+    function close() {
+      if (closed) return
+      closed = true
+      clearCamera()
+      clearTimeout(timer)
+      if (socket.readyState === WebSocket.OPEN) socket.close(1000)
+      else if (socket.readyState === WebSocket.CONNECTING) socket.terminate()
+    }
+    function fail() {
+      if (closed) return
+      close()
+      cb.failed()
+    }
+    function write(data: unknown) {
+      if (closed || socket.readyState !== WebSocket.OPEN || !cb.active()) return
+      if (socket.bufferedAmount > 512 * 1024) return fail()
+      try { socket.send(JSON.stringify(data), err => { if (err) fail() }) } catch { fail() }
+    }
+    function turn(text: string) {
+      write({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true } })
+    }
+    function flush(speaker: keyof typeof transcripts) {
+      const text = transcripts[speaker].trim()
+      transcripts[speaker] = ''
+      if (text) cb.transcript(speaker, text)
+    }
+    socket.on('open', () => write({ setup: {
+      model: 'models/' + config.model.replace(/^models\//, ''), generationConfig: { responseModalities: ['AUDIO'] },
+      systemInstruction: { parts: [{ text: systemInstruction(brief, true) }] },
+      inputAudioTranscription: {}, outputAudioTranscription: {}, tools: [{ functionDeclarations: declarations }],
+    } }))
+    socket.on('message', raw => {
+      if (closed || !cb.active()) return
+      try {
+        const parsed = incoming.safeParse(JSON.parse(raw.toString()))
+        if (!parsed.success || parsed.data.error) return fail()
+        const message = parsed.data
+        if (message.setupComplete && !ready) {
+          ready = true
+          clearTimeout(timer)
+          cb.ready()
+          turn(contextText({ kind: 'start' }, cb.context()))
+        }
+        if (!ready) return
+        const data = message.serverContent
+        if (data?.interrupted) { modelSpeaking = false; transcripts.assistant = ''; cb.interrupt() }
+        if (data?.inputTranscription?.text) guestSpokeAt = Date.now()
+        for (const [speaker, part] of [['guest', data?.inputTranscription], ['assistant', data?.outputTranscription]] as const) {
+          if (!part || (speaker === 'assistant' && data?.interrupted)) continue
+          transcripts[speaker] += part.text ?? ''
+          if (transcripts[speaker].length > 8192) return fail()
+          if (part.finished) flush(speaker)
+        }
+        for (const part of data?.modelTurn?.parts ?? []) {
+          if (data?.interrupted || part.thought || !part.inlineData) continue
+          const { mimeType, data: encoded } = part.inlineData
+          if (!/^audio\/pcm(;\s*rate=24000)?$/i.test(mimeType) || !encoded || !z.base64().safeParse(encoded).success) continue
+          const pcm = Buffer.from(encoded, 'base64')
+          if (!(pcm.length % 2)) { modelSpeaking = true; cb.audio(pcm) }
+        }
+        if (data?.turnComplete) { modelSpeaking = false; flush('guest'); flush('assistant'); cb.turnComplete?.() }
+        for (const call of message.toolCall?.functionCalls ?? []) {
+          if (++pendingTools > 16) return fail()
+          const args = call.args ?? {}
+          let mapped: unknown = null
+          if (allowed.has(call.name) && !Object.hasOwn(args, 'tool')) {
+            if (call.name !== 'highlight') mapped = mapCall(brief, call.name, args)
+            else if (frameTs !== undefined && args.frameId === frameId) mapped = { tool: 'highlight', label: args.label, box: args.box }
+          }
+          void (mapped ? cb.tool(mapped, frameTs) : Promise.resolve(false)).then(accepted => {
+            write({ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response: { accepted } }] } })
+          }).catch(fail).finally(() => { pendingTools-- })
+        }
+      } catch { fail() }
+    })
+    socket.on('error', fail)
+    socket.on('close', fail)
+    function transmitFrame() {
+      frameTimer = undefined
+      const next = pendingFrame
+      pendingFrame = undefined
+      if (!next || closed || !ready || !cb.active() || !cb.cameraOn()) return
+      lastFrame = Date.now()
+      frameId++
+      frameTs = next.ts
+      write({ realtimeInput: { video: { mimeType: 'image/jpeg', data: next.jpeg } } })
+      if (next.point) {
+        clearTimeout(observeTimer)
+        holdFrameUntil = lastFrame + 4000
+        turn(next.point + ' Use frame number ' + frameId + ' for a highlight on this image.')
+      } else if (next.changed && lastFrame - lastCue >= 4000) {
+        lastCue = lastFrame
+        clearTimeout(observeTimer)
+        observeTimer = setTimeout(() => {
+          if (!closed && cb.active() && cb.cameraOn() && !modelSpeaking && Date.now() - guestSpokeAt > 2000) {
+            turn('Look at frame ' + frameId + '. Respond briefly only if the visible indicator or result relevant to the case has changed.')
+          }
+        }, 700)
+      }
+    }
+    function frame(jpeg: string, ts: number, changed = false, point?: string) {
+      if (!ready || closed || !jpeg.startsWith('/9j/')) return
+      // Keep a marked image until it has actually been sent. Previews never displace a guest gesture.
+      if (point || !pendingFrame?.point) pendingFrame = { jpeg, ts, point, changed: changed || !!pendingFrame?.changed }
+      if (point) { clearTimeout(frameTimer); frameTimer = undefined; holdFrameUntil = 0 }
+      if (frameTimer) return
+      const delay = Math.max(lastFrame + 1000, holdFrameUntil) - Date.now()
+      if (delay <= 0) transmitFrame()
+      else frameTimer = setTimeout(transmitFrame, delay)
+    }
+    return {
+      audio(pcm) {
+        if (!ready || !pcm.byteLength || pcm.byteLength > 16_000 || pcm.byteLength % 2) return
+        audioSent = true
+        write({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: Buffer.from(pcm).toString('base64') } } })
+      },
+      frame,
+      endAudio() {
+        if (!ready || !audioSent) return
+        audioSent = false
+        write({ realtimeInput: { audioStreamEnd: true } })
+      },
+      event(event) {
+        if (!ready || event.kind === 'start' || event.kind === 'observe') return
+        if (event.kind === 'camera' && !event.on) clearCamera()
+        if (event.kind === 'point') return frame(event.frame.jpegBase64, event.frame.ts, false, describeEvent(event))
+        if (event.kind === 'camera' && event.on) return // The first actual frame starts the visual check.
+        turn(event.kind === 'utterance' ? event.text : describeEvent(event))
+      },
+      close,
+    }
+  }
+}

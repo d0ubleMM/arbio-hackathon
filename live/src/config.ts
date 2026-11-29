@@ -56,6 +56,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env, overrides: P
   return defaultConfig({
     brain,
     voice,
+    ...(brain === 'gemini' && pick(env, 'GEMINI_LIVE_ENABLED') !== '0'
+      ? { realtime: { apiKey: geminiKey, model: pick(env, 'GEMINI_MODEL_REALTIME') || 'gemini-3.8-live' } } : {}),
     verifyEvidence: pick(env, 'LIVE_VERIFY_EVIDENCE') === '1',
     recordRoom: pick(env, 'LIVE_RECORD_ROOM') === '1',
     ...(Number(pick(env, 'LIVE_RETENTION_DAYS')) > 0 ? { retentionDays: Math.floor(Number(pick(env, 'LIVE_RETENTION_DAYS'))) } : {}),

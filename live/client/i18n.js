@@ -5,6 +5,7 @@ const STRINGS = {
     consentIntro: 'Du sprichst gleich mit unserem digitalen Assistenten. Er hilft dir, das Problem zu zeigen, damit der Handwerker genau weiß, was zu tun ist.',
     consentMic: 'Das Mikrofon ist für das Gespräch an.',
     consentCamera: 'Du entscheidest, wann du die Kamera einschaltest. Der Assistent sieht dann, was du zeigst. Du kannst sie jederzeit ausschalten.',
+    consentGemini: 'Wenn du startest, verarbeitet Google Gemini Live dein freigegebenes Mikrofon und bei eingeschalteter Kamera einzelne Bilder, um dir im Gespräch zu antworten.',
     consentAi: 'Der Assistent ist eine KI, kein Mensch.',
     consentRecording: 'Ich erlaube Fotos und kurze Videos ohne Ton, die der Assistent im Gespräch mit meiner Kamera macht.',
     consentRecordingNote: 'Gespeichert werden nur diese Fotos und Videos, kein durchgehendes Video. Dazu wird das Gespräch als Text mitgeschrieben. Alles kommt nur in deinen Fall für den Handwerker.{retention} Solange aufgenommen wird, siehst du oben eine rote Anzeige. Schaltest du die Kamera aus, wird sofort nichts mehr aufgenommen. Ohne Häkchen klappt das Gespräch auch, dann werden keine Fotos und Videos gespeichert.',
@@ -66,6 +67,7 @@ const STRINGS = {
     consentIntro: 'You are about to talk to our digital assistant. It helps you show the problem so the craftsman knows exactly what to do.',
     consentMic: 'The microphone is on for the conversation.',
     consentCamera: 'You choose when to turn on the camera. The assistant can then see what you show. You can turn it off at any time.',
+    consentGemini: 'When you start, Google Gemini Live processes the microphone audio you share and individual images while your camera is on to answer you during the call.',
     consentAi: 'The assistant is an AI, not a person.',
     consentRecording: 'I allow photos and short videos without sound that the assistant takes with my camera during the call.',
     consentRecordingNote: 'Only these photos and videos are stored, no continuous video. The conversation is also written down as text. Everything goes into your case for the craftsman only.{retention} While anything is being recorded you see a red indicator at the top. When you turn the camera off, nothing more is recorded. Without the tick the call works too, then no photos or videos are stored.',
@@ -144,7 +146,7 @@ export function applyStatic(lang, root = document) {
   const days = /^[1-9]\d{0,3}$/.test(html.dataset.retentionDays ?? '') ? html.dataset.retentionDays : ''
   const retention = days ? s.consentRetention.replaceAll('{days}', days) : ''
   const roomKey = { consentRecording: 'consentRecordingRoom', consentRecordingNote: 'consentRecordingRoomNote' }
-  const text = (key) => s[room && roomKey[key] ? roomKey[key] : key] ?? key
+  const text = (key) => key === 'consentAi' && html.dataset.geminiLive === '1' ? s.consentGemini : s[room && roomKey[key] ? roomKey[key] : key] ?? key
   for (const el of root.querySelectorAll('[data-t]')) el.textContent = text(el.dataset.t).replaceAll('{retention}', retention)
   for (const el of root.querySelectorAll('[data-t-title]')) el.title = s[el.dataset.tTitle] ?? ''
 }

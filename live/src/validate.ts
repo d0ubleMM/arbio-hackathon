@@ -194,7 +194,7 @@ export function clientMessageSchema(limits: { maxFrameBytes: number; maxStillByt
     z.strictObject({
       type: z.literal('hello'),
       sessionToken: z.string().min(16).max(200),
-      consent: z.strictObject({ recording: z.boolean() }),
+      consent: z.strictObject({ recording: z.boolean(), geminiLive: z.boolean().optional() }),
       capabilities: z.strictObject({ camera: z.boolean(), microphone: z.boolean() }),
     }),
     z.strictObject({

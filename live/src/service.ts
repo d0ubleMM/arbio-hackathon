@@ -13,12 +13,14 @@ import type {
   VoiceIn,
   VoiceOut,
 } from './types.ts'
+import type { OpenConversation } from './brain/conversation.ts'
 import { LiveSession } from './session.ts'
 import { briefSchema } from './validate.ts'
 import { looksPersonal } from './privacy.ts'
 
 export interface ServiceParts {
   brainFactory: BrainFactory
+  openConversation?: OpenConversation
   voiceIn: VoiceIn
   voiceOut: VoiceOut
   /** Optional media room (Vonage Video). */
@@ -58,8 +60,11 @@ export class LiveInspectionManager implements LiveInspectionService {
       throw new Error(`invalid brief: ${issue?.path.join('.')} ${issue?.message}`)
     }
     // The contract forbids personal data in the brief; refuse rather than pass it to a model.
-    const strings = JSON.stringify(brief)
-    if (looksPersonal(strings)) throw new Error('invalid brief: looks like it contains personal data')
+    // Generated case keys are routing metadata. A run of digits in a random hash is not guest speech.
+    // Keep scanning every other field and any case reference outside the two generated formats.
+    const generatedCase = /^(?:case-wa-[0-9a-f]{30}|cas_[A-Za-z0-9_-]{21}[AQgw])$/.test(brief.caseRef)
+    const screened = generatedCase ? { ...brief, caseRef: '' } : brief
+    if (looksPersonal(JSON.stringify(screened))) throw new Error('invalid brief: looks like it contains personal data')
 
     const session = new LiveSession(brief, {
       config: this.cfg,
@@ -67,6 +72,7 @@ export class LiveInspectionManager implements LiveInspectionService {
       logger: this.log,
       brain: this.parts.brainFactory(brief),
       ...opts,
+      openConversation: this.parts.openConversation,
       voiceIn: this.parts.voiceIn,
       voiceOut: this.parts.voiceOut,
       onEnded: (id) => this.scheduleRemoval(id),

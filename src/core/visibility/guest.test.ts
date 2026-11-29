@@ -28,11 +28,11 @@ describe('S01 guest view, stage by stage (Lindenhof Loft 31, boiler F.28)', () =
     expect(view.canRequestHuman).toBe(true)
   })
 
-  it('a WhatsApp case can start a live inspection before classification and stops offering a call after closure', () => {
+  it.each(['web', 'whatsapp'] as const)('a fresh %s case can start a live inspection until checkout or closure', (channel) => {
     const { story, ids } = s01Until('opened')
     const world = story.world()
     const c = world.cases[ids.caseId]
-    c.channel = 'whatsapp'
+    c.channel = channel
     const deps = viewDeps(fixedClock('2026-11-28T09:00:00.000Z'))
     expect(visibilityApi.guestCase(world, c.id, deps).canStartLiveSession).toBe(true)
     const checkout = deps.directory.getReservation(c.reservationId)!.checkOut
