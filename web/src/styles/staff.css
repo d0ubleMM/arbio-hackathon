@@ -8,83 +8,6 @@
   line-height: 1.5;
 }
 
-.staff-top {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  min-height: 56px;
-  padding: 0 20px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-}
-
-.staff-top__brand {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.staff-top__product {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.staff-nav {
-  display: flex;
-  gap: 4px;
-  flex: 1;
-}
-
-.staff-nav__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 10px;
-  color: var(--muted);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.staff-nav__link:hover {
-  color: var(--ink);
-  background: var(--surface-2);
-}
-
-.staff-nav__link.is-active {
-  color: var(--ink);
-  background: var(--surface-3);
-}
-
-.staff-nav__count {
-  min-width: 22px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--ink);
-  color: var(--surface);
-  font-size: 14px;
-  font-weight: 650;
-  text-align: center;
-  line-height: 1.5;
-}
-
-.staff-top__end {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-left: auto;
-}
-
-.staff-top__waiting {
-  color: var(--wait);
-  font-weight: 650;
-}
-
 .staff-center {
   display: grid;
   place-content: center;
@@ -148,30 +71,6 @@
 }
 
 /* ---- inbox: queue | detail | running -------------------------------------------------------------- */
-
-/* On desktop the page never scrolls; the three columns scroll on their own. */
-.staff:has(> .inbox) {
-  height: 100dvh;
-  overflow: hidden;
-}
-
-.inbox {
-  flex: 1;
-  display: grid;
-  grid-template-columns: minmax(290px, 340px) minmax(0, 1fr) minmax(300px, 380px);
-  grid-template-rows: auto minmax(0, 1fr);
-  min-height: 0;
-}
-
-.inbox > .queue,
-.inbox > .inbox__detail,
-.inbox > .running {
-  grid-row: 2;
-}
-
-.inbox > .banner {
-  grid-column: 1 / -1;
-}
 
 .queue,
 .inbox__detail,
@@ -714,57 +613,14 @@
   color: var(--urgent);
 }
 
-/* ---- board ------------------------------------------------------------------------------------------ */
+/* ---- content pages ---------------------------------------------------------------------------------- */
 
-.board-page,
 .page,
 .case-page {
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
   padding: 24px 28px 64px;
-}
-
-.board {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(270px, 1fr);
-  gap: 12px;
-  overflow-x: auto;
-  padding-bottom: 12px;
-}
-
-.board__column {
-  display: grid;
-  align-content: start;
-  gap: 10px;
-  padding: 12px;
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-}
-
-.board__title {
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.board__list {
-  display: grid;
-  gap: 8px;
-}
-
-.board__empty {
-  padding: 8px 2px;
-  font-size: 14px;
-}
-
-.cases-table {
-  margin-top: 28px;
-}
-
-.cases-table .column-title {
-  margin-bottom: 10px;
 }
 
 /* ---- tables and panels ----------------------------------------------------------------------------- */
@@ -1102,8 +958,34 @@
 
 .reports {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(480px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
   gap: 16px;
+}
+
+/* A report wider than its card scrolls inside the card instead of pushing the page sideways. */
+.report-table {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+/* The desk's compact table text, so five columns fit a half-width card: headers may wrap, numbers stay whole. */
+.report-table .table {
+  font-size: 13px;
+}
+
+.report-table .table :is(th, td) {
+  padding: 9px 8px;
+}
+
+.report-table .table thead th {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+.report-table .share__bar {
+  width: 40px;
 }
 
 .share {
@@ -1138,22 +1020,6 @@
 /* ---- tablet ------------------------------------------------------------------------------------------- */
 
 @media (max-width: 1180px) {
-  .staff:has(> .inbox) {
-    height: auto;
-    overflow: visible;
-  }
-
-  .inbox {
-    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
-    grid-template-rows: auto;
-  }
-
-  .inbox > .queue,
-  .inbox > .inbox__detail,
-  .inbox > .running {
-    grid-row: auto;
-  }
-
   .queue,
   .inbox__detail {
     max-height: calc(100dvh - 57px);
@@ -1193,26 +1059,6 @@
 }
 
 @media (max-width: 760px) {
-  .staff-top {
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    padding: 8px 14px;
-  }
-
-  .staff-nav {
-    order: 3;
-    flex-basis: 100%;
-    overflow-x: auto;
-  }
-
-  .staff-top__waiting {
-    display: none;
-  }
-
-  .inbox {
-    grid-template-columns: 1fr;
-  }
-
   .queue,
   .inbox__detail {
     position: static;
@@ -1223,7 +1069,6 @@
     grid-template-columns: 1fr;
   }
 
-  .board-page,
   .page,
   .case-page {
     padding: 16px;

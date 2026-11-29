@@ -102,18 +102,7 @@ export function useInbox(demo: string | null, enabled: boolean, kind: 'staffInbo
     onFatal: () => setAttempt((n) => n + 1),
   })
 
-  /** Local change after an action (e.g. an answered question leaves the queue); only on this page's own view. */
-  const setView = useCallback(
-    (update: (current: StaffInboxView | undefined) => StaffInboxView | undefined) =>
-      setState((current) => {
-        if (current.scope !== scopeRef.current) return current
-        const next = update(current.view)
-        return next === current.view ? current : { ...current, view: next }
-      }),
-    [],
-  )
-
-  return { view, setView, error, stream: fixture ? ('live' as const) : stream, now: fixture?.now, demo: fixture?.name ?? null, reload: () => setAttempt((n) => n + 1) }
+  return { view, error, stream: fixture ? ('live' as const) : stream, now: fixture?.now, demo: fixture?.name ?? null, reload: () => setAttempt((n) => n + 1) }
 }
 
 export function useStaffCase(caseId: string, demo: string | null, enabled: boolean, onSignedOut?: () => void) {

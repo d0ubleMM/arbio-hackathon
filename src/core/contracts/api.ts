@@ -1,4 +1,4 @@
-import type { CaseId, Clock, EventId, GuestId, IdGenerator, IsoTime, MediaId, MessageId, QuestionId, ReservationId, TicketId, UnitId } from './ids'
+import type { CaseId, Clock, EventId, GuestId, IdGenerator, IsoTime, MediaId, MessageId, QuestionId, ReservationId, StaffId, TicketId, UnitId } from './ids'
 import type { KnowledgeScope, LanguageTag, Money, TimeWindow } from './common'
 import type { AgentAction, AllowedAction, DecisionContext, QuestionKind } from './actions'
 import type { FactSet, MediaKind } from './facts'
@@ -183,6 +183,11 @@ export interface ProactiveApi extends Reactor {
 }
 
 export interface ViewDeps {
+  staffViewer?: {
+    ownerId: StaffId
+    members: ReadonlyArray<{ id: StaffId; name: string }>
+    canReclaim: (id: StaffId) => boolean
+  }
   directory: Directory
   playbooks: PlaybookSet
   policyRules: PolicyRules

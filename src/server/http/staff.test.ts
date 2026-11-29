@@ -147,6 +147,45 @@ describe('staff session', () => {
     expect((await login()).status).toBe(429)
   })
 
+  it('replays an acknowledged chat retry once, scoped to the case and owning session', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const path = '/api/staff/cases/' + caseId
+    const mine = { cookie: await h.staffCookie(), ...BACKOFFICE }
+    const other = { cookie: await h.staffCookie(), ...BACKOFFICE }
+    const message = { text: 'The spare key is ready.', requestId: '66e45023-68df-4ee9-b63e-d576f29a7357' }
+    const send = (headers: typeof mine, input = message) => h.app.fetch(json('POST', path + '/messages', input, headers))
+    const control = async (headers: typeof mine) => (await (await h.app.fetch(json('GET', path, undefined, headers))).json() as StaffCaseView).staffControl
+    expect(await control(mine)).toBe('available')
+    expect((await send(mine)).status).toBe(409)
+    expect((await h.app.fetch(json('POST', path + '/takeover', {}, mine))).status).toBe(200)
+    expect(await control(mine)).toBe('mine')
+    expect(await control(other)).toBe('other')
+    const posts = await Promise.all([send(mine), send(mine)])
+    expect(posts.map(response => response.status)).toEqual([200, 200])
+    expect((await send(mine, { ...message, text: 'Different reply' })).status).toBe(409)
+    expect((await send(other)).status).toBe(409)
+    expect(h.engine.events.filter(event => event.payload.type === 'staff.message_sent')).toHaveLength(1)
+  })
+
+  it('returns an owned chat directly and rejects a stale handback after a call starts', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const path = '/api/staff/cases/' + caseId
+    const headers = { cookie: await h.staffCookie(), ...BACKOFFICE }
+    const post = (action: string) => h.app.fetch(json('POST', path + '/' + action, { via: 'chat' }, headers))
+    const view = async () => (await (await h.app.fetch(json('GET', path, undefined, headers))).json()) as StaffCaseView
+    expect((await post('takeover')).status).toBe(200)
+    expect((await view()).canReturnChat).toBe(true)
+    expect((await post('return')).status).toBe(200)
+    expect((await view()).staffControl).toBe('available')
+    expect((await post('takeover')).status).toBe(200)
+    await h.engine.submit([system({ type: 'case.handed_over', caseId, reason: 'guest_requested', summary: [] })])
+    expect((await view()).canReturnChat).toBeUndefined()
+    expect((await post('return')).status).toBe(409)
+    expect(lastPayload(h)?.type).toBe('case.handed_over')
+  })
+
   it('logs out and revokes the session', async () => {
     const h = createHarness()
     const cookie = await h.staffCookie()

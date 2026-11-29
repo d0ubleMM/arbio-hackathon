@@ -47,16 +47,22 @@ export function callLifecycle(ledger: EventEnvelope[]) {
   let phaseRevision = 0
   let callId: string | undefined
   let owner: StaffId | undefined
+  let deskChat = false
   for (const { id, seq, actor, payload: p } of ledger) {
-    if (p.type === 'case.handed_over' && phase === 'assistant') { phase = 'waiting'; callId = id; phaseRevision = seq }
-    if (p.type === 'case.taken_over') { phase = 'staff'; callId ??= id; owner = p.staffId; phaseRevision = seq }
+    if (p.type === 'case.handed_over' && phase === 'assistant') { phase = 'waiting'; callId = id; phaseRevision = seq; deskChat = false }
+    if (p.type === 'case.taken_over') {
+      // The case and its audio call have separate owners until a call is actually requested.
+      deskChat = p.via === 'chat' && !callId
+      if (!deskChat) { phase = 'staff'; callId ??= id; owner = p.staffId }
+      phaseRevision = seq
+    }
     const endedForReview = p.type === 'facts.asserted' && actor.kind === 'staff' && actor.staffId === owner &&
       p.source === 'staff_answer' && p.assertions.some(a => a.key === reviewKey && Array.isArray(a.value) && a.value[0] === callId)
     if (endedForReview || p.type === 'case.returned_to_agent' || p.type === 'case.resolved') {
-      phase = 'assistant'; callId = undefined; owner = undefined; phaseRevision = seq
+      phase = 'assistant'; callId = undefined; owner = undefined; phaseRevision = seq; deskChat = false
     }
   }
-  return { phase, callId, owner, phaseRevision }
+  return { phase, callId, owner, phaseRevision, deskChat }
 }
 
 function guestUpdateText(steps: ProposedStep[], de: boolean) {

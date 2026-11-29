@@ -104,7 +104,7 @@ export function staffName(directory: Directory, staffId: StaffId): string {
 }
 
 export function contractorName(directory: Directory, contractorId: TicketState['contractorId']): string | undefined {
-  return contractorId === undefined ? undefined : (directory.getContractor(contractorId)?.name ?? contractorId)
+  return contractorId === undefined ? undefined : directory.getContractor(contractorId)?.name
 }
 
 export function factIsKnown(facts: FactSet, key: string): boolean {

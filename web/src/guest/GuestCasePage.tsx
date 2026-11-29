@@ -80,7 +80,7 @@ function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCas
   const { view, actions } = data
   const maxVideoSeconds = view?.pendingAsk?.kind === 'media' ? view.pendingAsk.maxVideoSeconds : DEFAULT_VIDEO_SECONDS
 
-  const homeHref = `/c/${encodeURIComponent(token)}${data.demo ? '?demo=guest-home' : ''}`
+  const homeHref = data.demo ? '/demo/c/demo?demo=guest-home' : `/c/${encodeURIComponent(token)}`
   const withTeam = view?.handledBy === 'team'
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [callFailed, setCallFailed] = useState(false)
@@ -146,7 +146,7 @@ function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCas
     setFocusCall(true)
   }
   const header = <GuestHeader homeHref={homeHref} place={place} callBusy={data.busy} inTeamCall={withTeam}
-    onCall={!view.resolved && (view.canRequestHuman || withTeam) ? () => void openTeamCall() : undefined} />
+    onCall={!data.demo && !view.resolved && (view.canRequestHuman || withTeam) ? () => void openTeamCall() : undefined} />
 
   if (data.videoSetup || (askedForVideo && !callLink)) {
     return (
@@ -194,7 +194,7 @@ function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCas
         </details>
         {data.notice && (
           <p className="toast" role="status">
-            {data.notice === 'demo' ? t('common.demoNotSent') : data.notice === 'live_demo' ? t('guest.liveDemo') : t('guest.humanAsked')}
+            {data.notice === 'demo' ? t('guest.openBookingLink') : data.notice === 'live_demo' ? t('guest.liveDemo') : t('guest.humanAsked')}
           </p>
         )}
         <CaseCard
@@ -203,7 +203,7 @@ function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCas
           stream={data.stream}
           humanBusy={data.busy}
           humanAsked={data.humanAsked}
-          onHuman={() => void openTeamCall()}
+          onHuman={data.demo ? undefined : () => void openTeamCall()}
           liveState={data.liveState}
           onLive={requestVideo}
         />
@@ -233,7 +233,7 @@ function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCas
         {!data.demo && view.releases?.map(item => <ReleasedCode key={JSON.stringify([token,view.caseId,item.id])} token={token} caseId={view.caseId} item={item} />)}
         <Conversation messages={view.messages} now={now} />
       </main>
-      <div className="composer-dock">
+      {data.demo ? <p className="guest quiet">{t('guest.openBookingLink')}</p> : <div className="composer-dock">
         <Composer
           checkId={view.pendingAsk?.kind === 'resolution' ? view.pendingAsk.checkId : undefined}
           busy={data.busy}
@@ -245,7 +245,7 @@ function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCas
           liveState={data.liveState}
           maxVideoSeconds={maxVideoSeconds}
         />
-      </div>
+      </div>}
       {capture && <CaptureSheet mode={capture.mode} maxVideoSeconds={capture.maxVideoSeconds} onClose={() => setCapture(null)} onSubmit={uploadWithMessage} />}
     </>
   )

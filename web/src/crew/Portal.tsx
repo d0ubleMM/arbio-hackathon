@@ -1,3 +1,5 @@
+import { WorkspaceChooser } from './WorkspaceChooser'
+import { WorkspaceBrand } from '../app/WorkspaceBrand'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrivalForm, type Arrival } from './Arrival'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
@@ -22,9 +24,7 @@ async function request<T>(path:string, data?:unknown,staff=false,signal?:AbortSi
   if(!response.ok) throw Object.assign(new Error(response.status===409?'Dieser Auftrag hat sich geändert. Bitte prüfe den aktuellen Stand.':response.status===429?'Zu viele Versuche. Bitte warte einen Moment.':'Die Anfrage konnte nicht abgeschlossen werden.'),{status:response.status})
   return response.json()
 }
-export function RoleHome(){
-  return <main className="crew"><header><span className="wordmark">arbio</span></header><h1>Arbeitsbereich wählen</h1><nav className="crew-choices">{[['Haustechnik','Reparaturen und Vor-Ort-Termine','/crew/maintenance'],['Reinigung','Reinigungsaufträge und Rückmeldungen','/crew/cleaning'],['Backoffice','Gästekommunikation und Einsatzplanung','/staff']].map(([label,detail,path])=><Link to={path} key={path}><strong>{label}</strong><span>{detail}</span><b aria-hidden="true">→</b></Link>)}</nav><footer><Link to="/practice">Trainingsanruf starten</Link></footer></main>
-}
+export const RoleHome = WorkspaceChooser
 function JobCard({job,role,refresh}:{job:Job;role:Role;refresh:()=>Promise<void>}){
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
   const [form,setForm]=useState<'schedule'|'report'|'media'|null>(null)
@@ -312,7 +312,7 @@ export function CrewPortal(){
   },[refresh])
   if(role!=='maintenance'&&role!=='cleaning')return <RoleHome/>
   async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();setError('');const form=new FormData(e.currentTarget);try{await request('/api/crew/login',{role,code:form.get('code')});await refresh()}catch{setError('Anmeldung fehlgeschlagen. Prüfe den Bereich und deinen persönlichen Einladungscode.')}}
-  return <main className="crew"><header><Link className="wordmark" to="/">arbio</Link>{desk&&<button className="crew-link" onClick={async()=>{try{await request('/api/crew/logout',{});currentRequest.current++;boundCrew.current=undefined;needsIdentityCheck.current=false;setChecking(false);setDesk(null);setSnapshot(undefined);setError('')}catch(e){setError((e as Error).message)}}}>Abmelden</button>}</header>
+  return <main className="crew"><header><Link className="crew-home-link" to="/"><WorkspaceBrand /></Link>{desk&&<button className="crew-link" onClick={async()=>{try{await request('/api/crew/logout',{});currentRequest.current++;boundCrew.current=undefined;needsIdentityCheck.current=false;setChecking(false);setDesk(null);setSnapshot(undefined);setError('')}catch(e){setError((e as Error).message)}}}>Abmelden</button>}</header>
   <h1>{desk?'Meine Aufträge':roles[role]}</h1>{checking&&<p role="status">Anmeldung wird geprüft …</p>}<div hidden={checking} inert={checking}>{!loaded?<p>Lädt …</p>:!desk?<form className="crew-form" onSubmit={login}><label>Persönlicher Einladungscode<input name="code" autoComplete="one-time-code" required/></label><p>Den Code erhältst du vom Arbio-Backoffice.</p><button>Anmelden</button></form>:<><div className="crew-meta"><span>{desk.name} · {roles[role]}</span><CrewPushButton key={crewIdentity(desk)} publicKey={desk.pushKey}/></div><CrewWorkspace key={crewIdentity(desk)} desk={desk} refresh={refresh} rebind={rebind} confirmed={snapshot}/></>}</div>{error&&<p role="alert">{error}</p>}</main>
 }
 function Invitations(){

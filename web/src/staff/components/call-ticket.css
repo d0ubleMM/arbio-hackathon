@@ -1,7 +1,9 @@
 /*
- * "Ticket aus dem Gespräch" (CallTicketPanel.tsx). The panel uses the back office's shared classes
- * (panel, field, input, btn, link-button, tag, field-hint, banner); this file adds only its own layout,
- * the changed-field mark and the recording state of the microphone button.
+ * "Ticket aus dem Gespräch" (CallTicketPanel.tsx). The panel is one of the Service Desk's cards on the case page
+ * (panel, panel__title from case-workspace.css) and uses the shared classes (field, input, btn, link-button, tag,
+ * field-hint, banner). This file sizes them like the desk's other cards and its ticket form: 12px labels, 14px
+ * inputs with a 9px radius, black pill for the main action, outline pills for the others, the microphone as a
+ * toggle that turns black while it records (like the inbox dictation button).
  */
 
 .call-ticket {
@@ -10,8 +12,82 @@
   scroll-margin-top: 1rem;
 }
 
-.call-ticket__intro {
-  font-size: 15px;
+/* Small print under the title and between fields: the desk's muted 13px. */
+.call-ticket .call-ticket__intro {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.call-ticket .quiet {
+  font-size: 13px;
+}
+
+.call-ticket .field-hint {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.call-ticket .field-hint:is(.is-urgent, .is-wait, .is-done) {
+  font-weight: 560;
+}
+
+/* Text actions ("Übernehmen", "Änderung zurücknehmen") read as quiet links in the desk's size. */
+.call-ticket .link-button {
+  min-height: 30px;
+  margin-left: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 550;
+  text-underline-offset: 3px;
+}
+
+/* ---- buttons: the desk's pills -------------------------------------------------------------------------- */
+
+.call-ticket.panel .btn {
+  min-height: 37px;
+  padding: 8px 15px;
+  gap: 7px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1.25;
+}
+
+.call-ticket.panel .btn--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.call-ticket.panel .btn--primary:hover:not(:disabled) {
+  background: var(--accent-press);
+}
+
+.call-ticket.panel .btn--secondary {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.call-ticket.panel .btn--secondary:hover:not(:disabled) {
+  border-color: var(--ink-2);
+  background: var(--surface-2);
+}
+
+/* "Entwurf aktualisieren": the conversation moved on, so the outline is drawn in ink. */
+.call-ticket.panel .btn--live {
+  border: 1.5px solid var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.call-ticket.panel .btn--live:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.call-ticket.panel .btn:disabled {
+  opacity: 0.45;
 }
 
 /* A sentence with a small action behind it: wraps under the sentence when the panel is narrow. */
@@ -23,20 +99,18 @@
   gap: 0 12px;
 }
 
-.call-ticket__line .link-button,
-.call-ticket__held .link-button {
-  margin-left: 0;
-}
-
 .call-ticket__choices {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 16px;
+  gap: 0 14px;
 }
 
 .call-ticket .banner {
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 520;
+  line-height: 1.45;
 }
 
 .call-ticket__draft {
@@ -45,16 +119,50 @@
   justify-items: start;
 }
 
+/* ---- automatic filing: the recorded tickets as a quiet list ---------------------------------------------- */
+
+.call-ticket__filed {
+  display: grid;
+  gap: 2px;
+}
+
+.call-ticket__filed li {
+  display: grid;
+  gap: 1px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.call-ticket__filed li:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.call-ticket__filed strong {
+  font-weight: 580;
+}
+
+.call-ticket__filed .quiet {
+  font-size: 11.5px;
+}
+
+.call-ticket > .btn {
+  justify-self: start;
+}
+
+/* ---- what was heard in the call -------------------------------------------------------------------------- */
+
 .call-ticket__heard {
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: 12px;
   background: var(--surface-2);
 }
 
 .call-ticket__heard summary {
   cursor: pointer;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -68,29 +176,42 @@
 
 .call-ticket__heard li {
   display: grid;
-  grid-template-columns: 3.6rem minmax(0, 1fr);
+  grid-template-columns: 3.4rem minmax(0, 1fr);
   gap: 8px;
   align-items: baseline;
-  font-size: 15px;
+  font-size: 13px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .call-ticket__heard .tag {
   justify-content: center;
-  font-size: 13px;
+  font-size: 11px;
 }
 
 .call-ticket__heard .from-guest {
   color: var(--ink-2);
 }
 
+/* ---- the form: the ticket desk's fields ----------------------------------------------------------------- */
+
 .call-ticket__form {
   display: grid;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
+.call-ticket__fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .call-ticket .field {
+  gap: 5px;
   min-width: 0;
   align-content: start;
 }
@@ -100,15 +221,35 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  min-height: 26px;
+  min-height: 20px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.call-ticket .field__label .tag {
+  font-size: 11px;
 }
 
 .call-ticket .input {
   min-width: 0;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background-color: var(--surface);
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.4;
 }
 
 .call-ticket textarea.input {
   min-height: 5.5rem;
+}
+
+.call-ticket .input::placeholder {
+  color: var(--muted);
 }
 
 .call-ticket .input.is-changed {
@@ -119,7 +260,7 @@
 .call-ticket__pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
-  gap: 12px;
+  gap: 14px 12px;
   align-items: start;
 }
 
@@ -127,17 +268,22 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
-  min-height: 44px;
-  font-size: 16px;
+  gap: 6px 9px;
+  min-height: 36px;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
 }
 
 .call-ticket__check input {
-  width: 20px;
-  height: 20px;
+  width: 17px;
+  height: 17px;
   flex: none;
-  accent-color: var(--ink);
+  margin: 0;
+  accent-color: var(--accent);
 }
+
+/* ---- "Was soll ins Ticket?" and the creation step, each set off by a line ------------------------------ */
 
 .call-ticket__say,
 .call-ticket__create {
@@ -148,7 +294,7 @@
 }
 
 .call-ticket__say textarea.input {
-  min-height: 4.2rem;
+  min-height: 4.4rem;
 }
 
 .call-ticket__say-actions {
@@ -157,27 +303,26 @@
   gap: 8px;
 }
 
-.call-ticket__say-actions .btn {
-  flex: 1 1 9rem;
-  min-height: 44px;
+.call-ticket__create .btn {
+  justify-self: start;
 }
 
-.call-ticket__say-actions .call-ticket__mic {
-  flex: 0 0 auto;
-  gap: 8px;
+/* Recording is a mode of the microphone toggle: like the desk's dictation button it fills in ink, with a
+   pulsing dot, the running time and "Stopp". */
+.call-ticket.panel .call-ticket__mic.is-recording {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
 }
 
-/* Recording is a status, so it takes the status colour, a pulsing dot, the running time and the word "Stopp". */
-.call-ticket__say-actions .call-ticket__mic.is-recording {
-  flex: 1 0 100%;
-  border: 2px solid var(--urgent);
-  background: var(--urgent-soft);
-  color: var(--urgent);
+.call-ticket.panel .call-ticket__mic.is-recording:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--ink-2);
 }
 
 .call-ticket__dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   flex: none;
   border-radius: 50%;
   background: var(--urgent-dot);
@@ -186,10 +331,10 @@
 
 .call-ticket__stop {
   padding: 1px 8px;
-  border-radius: 6px;
-  background: var(--urgent);
-  color: var(--surface);
-  font-size: 14px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
 }
 
 @keyframes call-ticket-pulse {
@@ -204,9 +349,13 @@
   }
 }
 
-.call-ticket__fieldset {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
+/* Phones: 16px keeps iOS from zooming into a field; buttons keep a 44px target. */
+@media (max-width: 670px) {
+  .call-ticket .input {
+    font-size: 16px;
+  }
+
+  .call-ticket.panel .btn {
+    min-height: 44px;
+  }
 }

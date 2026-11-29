@@ -9,6 +9,7 @@ import './styles/base.css'
 import './styles/guest.css'
 import './styles/capture.css'
 import './styles/staff.css'
+import './styles/workspace.css'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('missing #root')

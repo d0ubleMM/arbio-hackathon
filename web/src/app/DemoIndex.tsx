@@ -19,6 +19,7 @@ export function DemoIndex() {
       </header>
       <h1 className="page-title">{t('demo.title')}</h1>
       <p className="quiet demo-index__intro">{t('demo.intro')}</p>
+      <Link className="link" to="/staff/tickets">{t('demo.openWorkspace')}</Link>
       <div className="demo-index__columns">
         <FixtureList title={t('demo.guest')} items={guest} />
         <FixtureList title={t('demo.staff')} items={staff} />

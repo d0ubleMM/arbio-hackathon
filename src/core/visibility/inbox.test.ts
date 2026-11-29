@@ -121,9 +121,20 @@ describe('staff inbox', () => {
     const m = morning()
     const inbox = visibilityApi.staffInbox(m.story.world(), viewDeps(fixedClock('2026-11-28T10:00:00.000Z')))
     expect(inbox.tickets.map((t) => t.ticketId)).toEqual([m.ids.ticketId, m.washerTicket])
-    expect(inbox.tickets[0]).toMatchObject({ owner: 'staff', nextStep: 'Property Management: Approve the weekend call-out for Loft 31?', contractorName: 'Haustechnik Kowalczyk', priority: 'emergency' })
+    expect(inbox.tickets[0]).toMatchObject({ owner: 'staff', actionTeam: 'local_ops', nextStep: 'Property Management: Approve the weekend call-out for Loft 31?', contractorName: 'Haustechnik Kowalczyk', priority: 'emergency' })
     expect(inbox.tickets[1]).toMatchObject({ owner: 'contractor', scopeLabel: 'Kanalblick', status: 'dispatched' })
     expect(inbox.tickets[1]?.nextStep).toBe('Haustechnik Kowalczyk has to accept the job (reminders sent: 0, escalation at 10:45)')
+  })
+
+  it('retains the resolved case label on a ticket after the case leaves the open list', () => {
+    const m = morning()
+    const world = m.story.world()
+    const ticket = world.tickets[m.ids.ticketId]!
+    const id = ticket.caseIds[0]!
+    const cases = { ...world.cases, [id]: { ...world.cases[id]!, status: 'resolved' as const } }
+    const inbox = visibilityApi.staffInbox({ ...world, cases }, viewDeps())
+    expect(inbox.cases.some(row => row.caseId === id)).toBe(false)
+    expect(inbox.tickets.find(row => row.ticketId === ticket.id)?.resolvedCases).toContainEqual({ caseId: id, unitLabel: 'Lindenhof Loft 31' })
   })
 
   it('S01 once its question is answered: the contractor owns the next step again', () => {
@@ -131,6 +142,9 @@ describe('staff inbox', () => {
     m.story.add('2026-11-28T09:40:00.000Z', { type: 'question.answered', questionId: m.questions.boilerCost, staffId: asId('ee1603d1d91df0af67ac0065'), via: 'tap', answerText: 'Yes', understoodAs: 'Approved', decision: 'approve', store: { as: 'none', scope: { level: 'case' } } })
     const inbox = visibilityApi.staffInbox(m.story.world(), viewDeps(fixedClock('2026-11-28T10:00:00.000Z')))
     expect(inbox.tickets[0]).toMatchObject({ owner: 'contractor', nextStep: 'Haustechnik Kowalczyk comes 16:00–18:00' })
+    const detail = visibilityApi.staffCase(m.story.world(), m.ids.caseId, m.story.events, viewDeps())
+    expect(detail.questions.map(question => question.questionId)).not.toContain(m.questions.boilerCost)
+    expect(detail.timeline.some(entry => entry.type === 'question.answered')).toBe(true)
   })
 
   it('S02/S06/S09: case rows put the cases waiting for people first and show where they came from', () => {

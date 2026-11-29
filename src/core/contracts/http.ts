@@ -69,9 +69,10 @@ export const ROUTES = {
    * -> StaffAnswerDraft. Stores nothing.
    */
   staffQuestionInterpret: { method: 'POST', path: '/api/staff/questions/:questionId/interpret' },
+  staffDictation: { method: 'POST', path: '/api/staff/dictation' },
   /** StaffAnswerRequest -> OkResponse. Appends question.answered. */
   staffQuestionAnswer: { method: 'POST', path: '/api/staff/questions/:questionId/answer' },
-  /** -> OkResponse. Appends case.taken_over. */
+  /** StaffTakeoverRequest -> OkResponse. Appends case.taken_over. */
   staffTakeover: { method: 'POST', path: '/api/staff/cases/:caseId/takeover' },
   /** StaffReturnRequest -> OkResponse. Appends case.returned_to_agent. */
   staffReturn: { method: 'POST', path: '/api/staff/cases/:caseId/return' },
@@ -98,6 +99,7 @@ export const ROUTES = {
   // ---- demo helpers, only mounted when demoMode is true -------------------------------------------
   /** -> DevLinksResponse: guest links for the seeded reservations. */
   devLinks: { method: 'GET', path: '/api/dev/links' },
+  devDictation: { method: 'POST', path: '/api/dev/dictation' },
   /** Clears the event log and media and reloads the seed. */
   devReset: { method: 'POST', path: '/api/dev/reset' },
   /** DevContractorReplyRequest: simulates a contractor message as if it came through the webhook. */
@@ -200,12 +202,20 @@ export interface StaffAnswerRequest {
   store: { as: 'fact' | 'precedent' | 'none'; scope: KnowledgeScope | { level: 'case' } }
 }
 
+export interface StaffTakeoverRequest {
+  via?: 'chat'
+}
+
 export interface StaffReturnRequest {
   note?: string
+  /** Only return if the same case is still a plain desk chat. */
+  via?: 'chat'
 }
 
 export interface StaffMessageRequest {
   text: string
+  /** Reuse for a retry of the same message after a lost response. */
+  requestId?: string
 }
 
 export interface StaffKnowledgeAddRequest {

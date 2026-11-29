@@ -74,6 +74,7 @@ interface HomeProps {
 
 function HomeScreen({ token, view, busy, caseHref, onCall, onReport, onVoice }: HomeProps) {
   const { t, lang } = useI18n()
+  const example = useDemoName()
   const now = useNow()
   const [text, setText] = useState('')
   const [choosingCase, setChoosingCase] = useState(false)
@@ -95,7 +96,7 @@ function HomeScreen({ token, view, busy, caseHref, onCall, onReport, onVoice }: 
 
   return (
     <>
-      <GuestHeader callBusy={busy} callExpanded={open.length ? choosingCase : undefined} callControls={choosingCase ? 'call-case-choice' : undefined} onCall={() => {
+      <GuestHeader callBusy={busy} callExpanded={open.length ? choosingCase : undefined} callControls={choosingCase ? 'call-case-choice' : undefined} onCall={example ? undefined : () => {
         if (open.length) setChoosingCase(!choosingCase)
         else call()
       }} />
@@ -126,8 +127,8 @@ function HomeScreen({ token, view, busy, caseHref, onCall, onReport, onVoice }: 
           <h2 id="report-title" className="report__title">
             {t('guest.homeDescribe')}
           </h2>
-          <p className="quiet">{t('guest.homeDescribeHint')}</p>
-          <form className="report__form" onSubmit={(event) => void submit(event)}>
+          <p className="quiet">{t(example ? 'guest.openBookingLink' : 'guest.homeDescribeHint')}</p>
+          {!example && <form className="report__form" onSubmit={(event) => void submit(event)}>
             <label className="visually-hidden" htmlFor="report-text">
               {t('guest.homeDescribe')}
             </label>
@@ -143,8 +144,8 @@ function HomeScreen({ token, view, busy, caseHref, onCall, onReport, onVoice }: 
                 {errorText(t, error)}
               </p>
             )}
-          </form>
-          {view.whatsappAvailable === true && <GuestWhatsAppLink token={token} />}
+          </form>}
+          {!example && view.whatsappAvailable === true && <GuestWhatsAppLink token={token} />}
         </section>
 
         <section className="home-cases" aria-labelledby="cases-title">

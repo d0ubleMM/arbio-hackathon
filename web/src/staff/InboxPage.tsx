@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { OkResponse, StaffAnswerDraft, StaffAnswerRequest, StaffInterpretRequest, Team } from '@core/contracts'
-import { api, type ApiResult } from '../api/client'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router'
+import type { OkResponse, QuestionCard, StaffAnswerDraft, StaffAnswerRequest, StaffInterpretRequest, Team } from '@core/contracts'
+import { api, contactCallRequest, type ApiResult } from '../api/client'
 import { NowProvider, useDemoName, useNow } from '../app/context'
+import { formatTime } from '../app/format'
+import { IconArrowLeft, IconChevron, IconSpark } from '../app/icons'
 import { errorText, useI18n } from '../app/i18n'
 import { QuestionDetail } from './components/QuestionDetail'
 import { QuestionQueue } from './components/QuestionQueue'
@@ -10,13 +13,14 @@ import { filterQuestions, QUEUE_TEAMS, sortQuestions } from './logic'
 import { StaffMedia, StaffPage, usePublishCounts } from './StaffPage'
 import { staffHref } from './StaffShell'
 import { useInbox } from './useStaff'
+import './case-workspace.css'
 
 /** /staff: question queue, the selected question, and what is running. */
 export function InboxPage() {
   const demo = useDemoName()
   return (
     <StaffPage demo={demo}>
-      {(signedIn, signedOut) => <Inbox demo={demo} enabled={signedIn} onSignedOut={signedOut} />}
+      {(signedIn, signedOut) => <Inbox key={demo ?? ''} demo={demo} enabled={signedIn} onSignedOut={signedOut} />}
     </StaffPage>
   )
 }
@@ -28,7 +32,6 @@ function typingInField(target: EventTarget | null): boolean {
 
 function Inbox({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
   const inbox = useInbox(demo, enabled, 'staffInbox', onSignedOut)
-  usePublishCounts(inbox.view?.counts)
   return (
     <NowProvider frozen={inbox.now}>
       <StaffMedia demo={!!inbox.demo}>
@@ -39,20 +42,96 @@ function Inbox({ demo, enabled, onSignedOut }: { demo: string | null; enabled: b
 }
 
 function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const now = useNow()
   const [team, setTeam] = useState<Team | 'all'>('all')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [params, setParams] = useSearchParams()
+  const urlId = params.get('question')
+  // URL replaces may commit after the optimistic answer removes its card.
+  const [pendingSelection, setPendingSelection] = useState<{ from: string | null; id: string | null } | null>(null)
+  const selectedId = pendingSelection?.from === urlId ? pendingSelection.id : urlId
+  const [mobileDetail, setMobileDetail] = useState(Boolean(urlId))
+  const [answering, setAnswering] = useState<QuestionCard | null>(null)
+  const [answeredIds, setAnsweredIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [handoff, setHandoff] = useState<{scope:string; call:boolean} | null>(null)
+  const selectionRevision = useRef(0)
+  const detailPanel = useRef<HTMLDivElement>(null)
+  const focusAfterSelection = useRef<'card' | 'detail' | 'list' | 'handoff' | null>(null)
+  const mounted = useRef(false)
   const view = inbox.view
-  const sorted = useMemo(() => sortQuestions(view?.questions ?? []), [view?.questions])
+  // A delayed inbox snapshot may still contain a question that the server has already accepted.
+  const sorted = useMemo(() => sortQuestions((view?.questions ?? []).filter(q => !answeredIds.has(q.questionId))), [view?.questions, answeredIds])
+  const counts = useMemo(() => {
+    if (!view) return undefined
+    const awaitingUpdate = view.questions.length - sorted.length
+    return awaitingUpdate ? { ...view.counts, questionsOpen: Math.max(0, view.counts.questionsOpen - awaitingUpdate) } : view.counts
+  }, [view, sorted])
+  usePublishCounts(counts)
   const visible = useMemo(() => filterQuestions(sorted, team), [sorted, team])
   const teamCounts = useMemo(() => Object.fromEntries(QUEUE_TEAMS.map((value) => [value, sorted.filter((q) => q.team === value).length])) as Partial<Record<Team, number>>, [sorted])
-  const selected = visible.find((q) => q.questionId === selectedId) ?? visible[0]
+  // A stream can remove the submitted card before its HTTP acknowledgement arrives.
+  const submittingCard = answering && (team === 'all' || team === answering.team) ? answering : null
+  const selected = selectedId
+    ? visible.find(q => q.questionId === selectedId) ?? (submittingCard?.questionId === selectedId ? submittingCard : undefined)
+    : handoff === null ? submittingCard ?? visible[0] : undefined
+  const selectionClosed = !!selectedId && !selected && !sorted.some(question => question.questionId === selectedId)
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, inbox.demo)
 
-  useEffect(() => () => clearTimeout(toastTimer.current), [])
+  const ticketHref = (id: string) => {
+    const [path, search] = staffHref('/staff/tickets', inbox.demo).split('?')
+    const params = new URLSearchParams(search)
+    params.set('ticket', id)
+    return path + '?' + params
+  }
+
+  const selectQuestion = (id: string | null) => {
+    selectionRevision.current += 1
+    setHandoff(null)
+    setPendingSelection(urlId === id ? null : { from: urlId, id })
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (id) next.set('question', id)
+      else next.delete('question')
+      return next
+    }, { replace: true, preventScrollReset: true })
+  }
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (pendingSelection && pendingSelection.from !== urlId) setPendingSelection(null)
+  }, [urlId, pendingSelection])
+
+  useLayoutEffect(() => {
+    if (detailPanel.current) detailPanel.current.scrollTop = 0
+  }, [selected?.questionId])
+
+  useLayoutEffect(() => {
+    if (!view) return
+    if (mobileDetail && !selected) {
+      setMobileDetail(false)
+      focusAfterSelection.current ??= 'list'
+    }
+    const intent = focusAfterSelection.current
+    if (!intent) return
+    focusAfterSelection.current = null
+    if (intent === 'handoff') {
+      const heading = document.getElementById('inbox-handoff-title')
+      heading?.focus({ preventScroll: true })
+      heading?.closest('section')?.scrollIntoView({ block: 'nearest' })
+    } else if (intent === 'detail' && selected && detailPanel.current?.getClientRects().length) {
+      document.getElementById('detail-question')?.focus()
+    } else {
+      const card = document.querySelector<HTMLElement>('.qcard.is-selected')
+      const target = card?.getClientRects().length ? card : document.getElementById('queue-title')
+      target?.focus()
+    }
+  })
 
   // J and K move through the queue.
   useEffect(() => {
@@ -62,41 +141,43 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
       if (key !== 'j' && key !== 'k') return
       if (!visible.length) return
       event.preventDefault()
-      const index = Math.max(0, visible.findIndex((q) => q.questionId === selected?.questionId))
-      const next = visible[Math.min(visible.length - 1, Math.max(0, index + (key === 'j' ? 1 : -1)))]!
-      setSelectedId(next.questionId)
-      document.querySelector<HTMLElement>(`[data-question="${CSS.escape(next.questionId)}"]`)?.scrollIntoView({ block: 'nearest' })
+      const index = visible.findIndex((q) => q.questionId === selected?.questionId)
+      const nextIndex = index === -1 && key === 'k' ? visible.length - 1 : index + (key === 'j' ? 1 : -1)
+      const next = visible[Math.min(visible.length - 1, Math.max(0, nextIndex))]!
+      if (next.questionId === selected?.questionId) return
+      const inDetail = detailPanel.current?.contains(event.target as Node)
+      focusAfterSelection.current = inDetail ? 'detail' : 'card'
+      if (inDetail) setMobileDetail(true)
+      selectQuestion(next.questionId)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [visible, selected?.questionId])
+  }, [visible, selected?.questionId, urlId])
 
-  const flash = (text: string) => {
-    setToast(text)
-    clearTimeout(toastTimer.current)
-    toastTimer.current = setTimeout(() => setToast(null), 2600)
-  }
-
-  const onInterpret = async (input: StaffInterpretRequest | Blob): Promise<ApiResult<StaffAnswerDraft>> => {
-    if (!selected) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
-    if (inbox.demo) {
-      const text = input instanceof Blob ? selected.proposal?.answer ?? '…' : input.text
-      return { ok: true, data: { answerText: text, understoodAs: text, suggestedStore: { as: selected.kind === 'knowledge' ? 'fact' : 'precedent', scopeLevel: selected.scopeHint.level } } }
-    }
+  const onInterpret = async (input: StaffInterpretRequest): Promise<ApiResult<StaffAnswerDraft>> => {
+    if (!selected || inbox.demo) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
     return api.staffQuestionInterpret(selected.questionId, input)
   }
 
-  const onAnswer = async (request: StaffAnswerRequest): Promise<ApiResult<OkResponse>> => {
-    if (!selected) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
+  const complete = async (send: (id: string) => Promise<ApiResult<OkResponse>>): Promise<ApiResult<OkResponse>> => {
+    if (!selected || inbox.demo) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
     const id = selected.questionId
-    const result: ApiResult<OkResponse> = inbox.demo ? { ok: true, data: { ok: true } } : await api.staffQuestionAnswer(id, request)
-    if (result.ok && result.data.ok) {
-      // Move on to the next card right away; the stream confirms shortly after.
-      const index = visible.findIndex((q) => q.questionId === id)
-      const next = visible[index + 1] ?? visible[index - 1]
-      setSelectedId(next?.questionId ?? null)
-      inbox.setView((current) => (current ? { ...current, questions: current.questions.filter((q) => q.questionId !== id), counts: { ...current.counts, questionsOpen: Math.max(0, current.counts.questionsOpen - 1) } } : current))
-      flash(inbox.demo ? `${t('staff.answered')} (${t('common.demoNotSent')})` : t('staff.answered'))
+    const revision = selectionRevision.current
+    const locationAtSubmit = new URL(window.location.href)
+    setAnswering(selected)
+    const result = await send(id)
+    // The browser can already be on another route while React commits the navigation.
+    if (!mounted.current || window.location.pathname !== locationAtSubmit.pathname ||
+        new URLSearchParams(window.location.search).get('demo') !== locationAtSubmit.searchParams.get('demo')) return result
+    setAnswering(current => current?.questionId === id ? null : current)
+    if (result.ok && result.data?.ok === true) {
+      setAnsweredIds(current => new Set(current).add(id))
+      if (selectionRevision.current === revision && window.location.href === locationAtSubmit.href) {
+        selectQuestion(null)
+        setHandoff({scope:selected.scopeLabel || selected.text,call:!!selected.contactCall})
+        setMobileDetail(false)
+        focusAfterSelection.current = 'handoff'
+      }
     }
     return result
   }
@@ -115,12 +196,11 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   }
 
   return (
-    <main className="inbox">
-      {toast && (
-        <p className="toast toast--staff" role="status">
-          {toast}
-        </p>
-      )}
+    <main className="inbox-workspace">
+      <header className="workspace-heading">
+        <h1>{lang === 'de' ? 'Posteingang' : 'Inbox'}</h1>
+        <time dateTime={view.updatedAt}>{lang === 'de' ? 'Aktualisiert' : 'Updated'} {formatTime(view.updatedAt, lang)}</time>
+      </header>
       {inbox.error && (
         <p className="banner banner--wait" role="alert">
           {errorText(t, inbox.error)}{' '}
@@ -134,17 +214,50 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
           {t('common.reconnecting')}
         </p>
       )}
-      <QuestionQueue questions={visible} allCount={sorted.length} teamCounts={teamCounts} selectedId={selected?.questionId ?? null} team={team} now={now} onSelect={setSelectedId} onTeam={setTeam} />
-      <div className="inbox__detail">
-        {selected ? (
-          <QuestionDetail key={selected.questionId} question={selected} now={now} caseHref={caseHref} onInterpret={onInterpret} onAnswer={onAnswer} />
-        ) : (
-          <div className="detail detail--empty">
-            <p className="quiet">{t('staff.empty')}</p>
-          </div>
-        )}
+      {selectionClosed && <p className="banner" role="status">{lang === 'de' ? 'Diese Frage ist im aktuellen Posteingang nicht verfügbar. Wähle eine offene Frage aus der Liste.' : 'This question is unavailable in the current inbox. Choose an open question from the list.'}</p>}
+      <div className="inbox-layout" data-detail={mobileDetail && !!selected} data-handoff={handoff !== null && !selected}>
+        <QuestionQueue questions={visible} allCount={sorted.length} teamCounts={teamCounts} selectedId={selected?.questionId ?? null}
+          team={team} now={now} onSelect={id => {
+            focusAfterSelection.current = 'detail'
+            selectQuestion(id)
+            setMobileDetail(true)
+          }} onTeam={value => {
+            setTeam(value)
+            selectQuestion(null)
+            setMobileDetail(false)
+          }} />
+        <div className="inbox__detail" ref={detailPanel}>
+          {selected && <button type="button" className="workspace-back inbox-list-back" onClick={() => {
+            focusAfterSelection.current = 'list'
+            selectQuestion(null)
+            setMobileDetail(false)
+          }}>
+            <IconArrowLeft size={16} /> {lang === 'de' ? 'Zur Fragenliste' : 'Back to questions'}
+          </button>}
+          {selected ? (
+            <QuestionDetail key={selected.questionId} question={selected} now={now} caseHref={caseHref} demo={!!inbox.demo} onInterpret={onInterpret} onAnswer={(request: StaffAnswerRequest) => complete(id => api.staffQuestionAnswer(id, request))}
+              onCallAccept={call => complete(id => contactCallRequest<OkResponse>(id, '/' + call + '/accept', {}))} />
+          ) : handoff !== null ? (
+            <section className="inbox-handoff" aria-labelledby="inbox-handoff-title">
+              <span className="inbox-handoff__icon"><IconSpark size={22} /></span>
+              <div role="status">
+                <h2 id="inbox-handoff-title" tabIndex={-1}>{handoff.call ? (lang === 'de' ? 'Der Agent übernimmt den nächsten Schritt' : 'The agent takes the next step') : t('staff.answerHandoff')}</h2>
+                <p>{t('staff.taskClosed')} · {handoff.scope}</p>
+              </div>
+              {visible[0] && <button type="button" className="btn btn--secondary" onClick={() => {
+                focusAfterSelection.current = 'detail'
+                selectQuestion(visible[0].questionId)
+                setMobileDetail(true)
+              }}>{t('staff.nextQuestion')} <IconChevron size={16} /></button>}
+            </section>
+          ) : (
+            <div className="detail detail--empty">
+              <p className="quiet">{visible.length ? (lang === 'de' ? 'Wähle eine offene Frage.' : 'Select an open question.') : t('staff.empty')}</p>
+            </div>
+          )}
+        </div>
+        <RunningPanel tickets={view.tickets} issues={view.issues} notices={view.notices} now={now} caseHref={caseHref} ticketHref={ticketHref} />
       </div>
-      <RunningPanel tickets={view.tickets} issues={view.issues} notices={view.notices} now={now} caseHref={caseHref} />
     </main>
   )
 }

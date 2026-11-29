@@ -3,6 +3,7 @@ import type { StaffInboxView } from '@core/contracts'
 import { urls } from '../api/client'
 import { MediaProvider } from '../app/context'
 import { fixtureMediaUrl } from '../fixtures/media'
+import { releaseContactSession } from './contact-session'
 import { StaffShell } from './StaffShell'
 import { useStaffSession } from './useStaff'
 
@@ -23,13 +24,14 @@ export function usePublishCounts(counts: Counts | undefined) {
  */
 export function StaffPage({ demo, children }: { demo: string | null; children: (signedIn: boolean, signedOut: () => void) => ReactNode }) {
   const session = useStaffSession(demo)
+  useEffect(() => {if (session.state.status === 'signed_out') releaseContactSession()}, [session.state.status])
   const [counts, setCounts] = useState<Counts | undefined>(undefined)
   useEffect(() => {
     document.title = 'Arbio · Back Office'
   }, [])
   return (
     <CountsContext.Provider value={setCounts}>
-      <StaffShell demo={demo} session={session.state} counts={counts} onLogin={session.login} onLogout={() => void session.logout()} onRetry={session.recheck}>
+      <StaffShell demo={demo} session={session.state} counts={counts} onLogin={session.login} onLogout={() => {releaseContactSession(); void session.logout()}} onRetry={session.recheck}>
         {children(session.state.status === 'signed_in', session.expired)}
       </StaffShell>
     </CountsContext.Provider>

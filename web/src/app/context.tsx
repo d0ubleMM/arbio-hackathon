@@ -1,5 +1,4 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router'
 
 /** The current time. Fixtures freeze it at the moment of the scene; live pages tick every 30 seconds. */
 const NowContext = createContext<Date | null>(null)
@@ -21,12 +20,9 @@ export function useNow(): Date {
   return useContext(NowContext) ?? new Date()
 }
 
-/** Name of the fixture requested with ?demo=<name>, or null for live data. */
-export function useDemoName(): string | null {
-  const [params] = useSearchParams()
-  const value = params.get('demo')
-  return value && /^[a-z0-9-]{1,60}$/.test(value) ? value : null
-}
+/** Only the example gallery supplies this context. Ordinary staff and guest links always use the server. */
+export const ExampleContext = createContext<string | null>(null)
+export const useDemoName = () => useContext(ExampleContext)
 
 /** Turns a media id into a URL the current audience may load. */
 export type MediaResolver = (mediaId: string) => string
