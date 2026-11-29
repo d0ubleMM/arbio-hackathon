@@ -1601,7 +1601,7 @@ it('keeps substantive feedback quoting a checkout prompt on its original WhatsAp
   expect(h.engine.world().cases[sibling.id].transcript.some(t => t.from === 'guest' && t.text === feedback)).toBe(false)
 })
 
-it('keeps a mixed repair and contact withdrawal on the WhatsApp case that sent the quoted checkout prompt', async () => {
+it.each([false, true])('keeps the mixed repair and withdrawal on its WhatsApp case even if the quoted prompt is stale (%s)', async stale => {
   const h = await service(undefined, { testLanguage: 'en' })
   await h.callback('inbound', h.incoming('The tap is leaking.'))
   const original = Object.values(h.engine.world().cases)[0]!
@@ -1609,17 +1609,23 @@ it('keeps a mixed repair and contact withdrawal on the WhatsApp case that sent t
   await h.engine.submit([
     { actor, payload: { type: 'case.resolved', caseId: original.id, confirmedBy: 'staff' } },
     { actor, payload: { type: 'agent.message_sent', kind: 'info', messageId: asId('service-check'), caseId: original.id,
-      text: 'All fixed now?', serviceFollowUp: { phase: 'awaiting_response' } } },
+      text: 'All fixed now?', serviceFollowUp: { phase: 'callback_offered' } } },
   ], undefined, { atomic: true })
   await h.channel.flush()
   const check = h.sent.find(record => record.text === 'All fixed now?')!
+  if (stale) {
+    h.clock.set(new Date(h.clock.now().getTime() + 1000))
+    await h.engine.submit([{ actor, payload: { type: 'agent.message_sent', kind: 'info', messageId: asId('new-check'),
+      caseId: original.id, text: 'How would you rate the service?', serviceFollowUp: { phase: 'awaiting_rating' } } }])
+    await h.channel.flush()
+  }
   const mixed = 'The tap is still broken. Do not contact me again.'
   await h.callback('inbound', h.incoming(mixed, randomUUID(), { context: { message_uuid: check.id } }))
   const world = h.engine.world()
   expect(world.cases[original.id]).toMatchObject({ serviceContactWithdrawn: true })
   expect(world.cases[original.id].status).not.toBe('resolved')
   expect(world.cases[original.id].transcript.some(turn => turn.from === 'guest' && turn.text === mixed)).toBe(true)
-  expect(Object.values(world.questions).some(q => q.team === 'local_ops' && q.bundleKey.startsWith('service/fault/'))).toBe(true)
+  if (!stale) expect(Object.values(world.questions).some(q => q.team === 'local_ops' && q.bundleKey.startsWith('service/fault/'))).toBe(true)
   expect(h.sent.some(record => record.text.includes('call you back'))).toBe(false)
 })
 
