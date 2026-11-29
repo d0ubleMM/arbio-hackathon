@@ -140,7 +140,7 @@ export interface EngineDeps {
     perception: PerceptionModel
     decision: DecisionModel
     speechToText: SpeechToText
-    /** Guest recordings and private staff answers use only this on-host transcriber, when installed. */
+    /** Optional on-host transcriber required for private staff answer recordings. */
     localSpeechToText?: SpeechToText
     textToSpeech?: TextToSpeech
   }

@@ -167,6 +167,7 @@ function relevantForRedaction(secret: StoredSecret, query: SecretValueQuery, dev
   return units.has(secret.unitId) && query.sharedNames.includes(secret.name)
 }
 
+/** Registered resolvers own an immutable copy of all secret values for their entire lifetime. */
 export function hasCompleteSecretValues(resolver: SecretResolver): boolean {
   return registry.has(resolver)
 }

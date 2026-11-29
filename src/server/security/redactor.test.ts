@@ -13,6 +13,18 @@ function setup(options: { secrets?: SecretResolver } = {}) {
   return { reference, redactor, redact: redactor.forReservation(RESERVATION) }
 }
 
+describe('forReservations: secret snapshots', () => {
+  it('refreshes values from an external resolver when the directory records stay the same', () => {
+    let password = 'secret-example-8453-old'
+    const secrets: SecretResolver = { resolve: (ref) => ref.name === 'wifi_password' ? password : undefined }
+    const { redactor } = setup({ secrets })
+    const redact = (text: string) => redactor.forReservations!([RESERVATION, OTHER_RESERVATION])(text)
+    expect(redact('Wi-Fi: ' + password)).toBe('Wi-Fi: [SECRET]')
+    password = 'secret-example-7192-new'
+    expect(redact('Wi-Fi: ' + password)).toBe('Wi-Fi: [SECRET]')
+  })
+})
+
 describe('forReservation: the guest name', () => {
   const { redact } = setup()
 

@@ -136,7 +136,8 @@ function routeFixture() {
   const deps: StaffVoiceRouteDeps = {
     engine: {
       world: () => world,
-      submit: async (events: import('@core/contracts').NewEvent[]) => {
+      submit: async (events: import('@core/contracts').NewEvent[], when?: (latest: WorldState) => boolean) => {
+        if (when && !when(world)) return []
         submitted.push(events)
         return events.map((event, index) => ({ ...event, id: asId<import('@core/contracts').EventId>('saved-' + index), seq: index + 1, at: isoTime(new Date()) }))
       },

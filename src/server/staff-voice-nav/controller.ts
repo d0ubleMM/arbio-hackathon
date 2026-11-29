@@ -255,6 +255,7 @@ function toTelemetry(output: NavigatorOutput, cascadedToModelFast: boolean): Dec
 
 export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
   const pendingStore = new Map<string, PendingActionRecord>()
+  const confirming = new Set<string>()
 
   function nowDate(): Date {
     return deps.clock.now()
@@ -495,6 +496,9 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
       return { ok: false, reason: 'expired', message: 'Confirmation expired. Please repeat the command.' }
     }
     pruneExpired()
+    if (confirming.has(record.id)) {
+      return { ok: false, reason: 'stale_state', message: 'This action is already being confirmed.' }
+    }
 
     if (input.decision === 'cancel') {
       pendingStore.delete(record.id)
@@ -521,41 +525,14 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
       return { ok: false, reason: 'stale_state', message: 'This item changed since staging. Please review and repeat the command.' }
     }
 
-    let secondFactorPassed = Boolean(input.secondFactorVerified)
-    if (record.requiresSecondFactor && !secondFactorPassed) {
-      if (!input.verifySecondFactor) {
-        return {
-          ok: false,
-          reason: 'second_factor_required',
-          message: 'Second-factor verification is required for this approval.',
-        }
-      }
-      const verdict = input.verifySecondFactor()
-      if (verdict.ok) {
-        secondFactorPassed = true
-      } else if (verdict.throttled) {
-        return {
-          ok: false,
-          reason: 'second_factor_required',
-          message: 'Too many second-factor verification attempts. Please wait before retrying.',
-        }
-      } else {
-        const attempts = (record.failedSecondFactorAttempts ?? 0) + 1
-        record.failedSecondFactorAttempts = attempts
-        if (attempts >= THRESHOLDS.MAX_SECOND_FACTOR_ATTEMPTS) {
-          pendingStore.delete(record.id)
-          return {
-            ok: false,
-            reason: 'invalid_passcode',
-            message: 'Too many invalid second-factor attempts. Confirmation cancelled; please repeat the command.',
-          }
-        }
-        return {
-          ok: false,
-          reason: 'invalid_passcode',
-          message: 'Invalid second-factor passcode.',
-        }
-      }
+    const needsSecondFactor = (current: WorldState): boolean =>
+      record.requiresSecondFactor ||
+      (m.kind === 'answer_question' && approvalImpact(current, current.questions[m.questionId], m).requiresSecondFactor) ||
+      (m.kind === 'decide_rule' && m.approved && current.ruleProposals[m.ruleProposalId]?.effect.kind === 'auto_approve_compensation')
+    const requiresSecondFactor = needsSecondFactor(world)
+    const verify = requiresSecondFactor && !input.secondFactorVerified ? input.verifySecondFactor : undefined
+    if (requiresSecondFactor && !input.secondFactorVerified && !verify) {
+      return { ok: false, reason: 'second_factor_required', message: 'Second-factor verification is required for this approval.' }
     }
 
     const actor = { kind: 'staff' as const, staffId: input.staffId }
@@ -564,6 +541,10 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
     switch (m.kind) {
       case 'request_quote': {
         const target = quoteRequestTarget(world, m.questionId)!
+        if (m.outstandingId !== undefined && target.outstanding?.id !== m.outstandingId) {
+          pendingStore.delete(record.id)
+          return { ok: false, reason: 'stale_state', message: 'The quote request is ready to retry. Please review and repeat the command.' }
+        }
         if (!target.outstanding) events.push({ actor,
           payload: { type: 'question.quote_requested', questionId: m.questionId, staffId: input.staffId } })
         break
@@ -573,13 +554,6 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
         if (!q || q.status !== 'open') {
           pendingStore.delete(record.id)
           return { ok: false, reason: 'stale_state', message: 'This question is no longer open.' }
-        }
-        if (approvalImpact(world, q, m).requiresSecondFactor && !secondFactorPassed) {
-          return {
-            ok: false,
-            reason: 'second_factor_required',
-            message: 'Second-factor verification is required for this approval amount.',
-          }
         }
         events.push({
           actor,
@@ -604,13 +578,6 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
         if (!rule || rule.status !== 'proposed') {
           pendingStore.delete(record.id)
           return { ok: false, reason: 'stale_state', message: 'This rule proposal has already been decided.' }
-        }
-        if (m.approved && rule.effect.kind === 'auto_approve_compensation' && !secondFactorPassed) {
-          return {
-            ok: false,
-            reason: 'second_factor_required',
-            message: 'Second-factor verification is required for this automation rule.',
-          }
         }
         events.push({
           actor,
@@ -733,15 +700,39 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
       }
     }
 
-    // Claim the confirmation before queueing, then revalidate against the engine's serialized world.
+    // Claim before queueing. A code is checked only after the serialized writer confirms the preview is current.
+    let verdict: SecondFactorCheckResult | undefined
+    const admitted = (latest: WorldState): boolean => {
+      if (pendingStore.get(record.id) !== record || Date.parse(record.expiresAt) <= confirmationNow().getTime() ||
+          input.sessionActive?.() === false || !matchesPreview(latest) ||
+          (m.kind === 'request_quote' && quoteRequestTarget(latest, m.questionId)?.outstanding)) return false
+      if (!requiresSecondFactor && needsSecondFactor(latest)) return false
+      verdict ??= verify?.()
+      return verdict?.ok !== false
+    }
+    confirming.add(record.id)
+    let committed: Awaited<ReturnType<Engine['submit']>>
+    try {
+      committed = events.length === 0 ? [] : await deps.engine.submit(events, admitted, { atomic: true })
+    } catch (error) {
+      pendingStore.delete(record.id)
+      throw error
+    } finally {
+      confirming.delete(record.id)
+    }
+    if (verdict?.ok === false) {
+      if (verdict.throttled) {
+        return { ok: false, reason: 'second_factor_required', message: 'Too many second-factor verification attempts. Please wait before retrying.' }
+      }
+      record.failedSecondFactorAttempts = (record.failedSecondFactorAttempts ?? 0) + 1
+      if (record.failedSecondFactorAttempts >= THRESHOLDS.MAX_SECOND_FACTOR_ATTEMPTS) {
+        pendingStore.delete(record.id)
+        return { ok: false, reason: 'invalid_passcode',
+          message: 'Too many invalid second-factor attempts. Confirmation cancelled; please repeat the command.' }
+      }
+      return { ok: false, reason: 'invalid_passcode', message: 'Invalid second-factor passcode.' }
+    }
     pendingStore.delete(record.id)
-    const committed = events.length === 0 ? [] : await deps.engine.submit(events, (latest) =>
-      Date.parse(record.expiresAt) > confirmationNow().getTime() &&
-      input.sessionActive?.() !== false && matchesPreview(latest) &&
-      (m.kind !== 'answer_question' || secondFactorPassed ||
-        !approvalImpact(latest, latest.questions[m.questionId], m).requiresSecondFactor) &&
-      (m.kind !== 'request_quote' || !quoteRequestTarget(latest, m.questionId)?.outstanding),
-    { atomic: true })
     const alreadyRequested = () => {
       const latest = deps.engine.world()
       return m.kind === 'request_quote' && Date.parse(record.expiresAt) > confirmationNow().getTime() &&
@@ -846,6 +837,9 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
     rankedByKey: Map<string, RankedInboxItem>,
     expectedKind?: 'question' | 'case' | 'rule',
   ): { ok: true; item: RankedInboxItem } | { ok: false; disambiguate?: RankedInboxItem[]; reason: 'ambiguous' | 'missing' } {
+    if (uiContext.focused && !rankedByKey.has(itemKey(uiContext.focused.kind, uiContext.focused.id))) {
+      return { ok: false, reason: 'missing' }
+    }
     if (output.target.key === 'none') {
       return { ok: false, reason: 'missing' }
     }
@@ -1418,7 +1412,7 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
           effectPreview: { actionLabel: `${summary} · ${questionTarget}`, affectedCases, scopeLabel: actualScope,
             note: de ? 'Die Frage bleibt bis zur Rückmeldung des Betriebs offen.' : 'The question stays open for the business’s reply.' },
           requiresSecondFactor: false,
-          mutation: { kind: 'request_quote', questionId: question.questionId }, telemetry,
+          mutation: { kind: 'request_quote', questionId: question.questionId, outstandingId: target.outstanding?.id }, telemetry,
         })
       }
       const waitingForQuote = awaitsQuote(world, questionState, deps.directory, nowDate().getTime())
@@ -1957,7 +1951,8 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
       summary: `${directiveLabel} (${caseRow.unitLabel})`,
       effectPreview: {
         actionLabel: directive === 'handover_to_human' ? (de ? 'Fall selbst übernehmen' : 'Take ownership of the case') :
-          (de ? 'An Agent zurückgeben und Anweisung hinterlegen' : 'Return the case to the agent with guidance'),
+          (de ? 'An den Agenten zurückgeben. Die Anweisung gilt beim nächsten möglichen Schritt.' :
+          'Return the case to the agent with guidance for its next available action.'),
         affectedCases: 1,
         note,
       },
