@@ -7,6 +7,7 @@ export function WhatsAppInvite() {
   const { lang } = useI18n()
   const t = (de: string, en: string) => (lang === 'de' ? de : en)
   const [number, setNumber] = useState('')
+  const [inboundCalling, setInboundCalling] = useState<'sandbox' | 'configured' | 'off'>()
   const [issues, setIssues] = useState<DeliveryIssue[]>([])
   const [deliveries, setDeliveries] = useState<{ state: string; count: number }[]>([])
   const [open, setOpen] = useState(false),
@@ -24,6 +25,7 @@ export function WhatsAppInvite() {
           const v = await r.json()
           if (alive) {
             setNumber(v.number)
+            setInboundCalling(v.inboundCalling)
             setIssues(v.issues ?? [])
             setDeliveries(v.deliveries)
           }
@@ -70,6 +72,12 @@ export function WhatsAppInvite() {
       )}
       {open && (
         <div className="panel desk-panel">
+          {inboundCalling && <p>{inboundCalling === 'sandbox'
+            ? t('Die Messages-Sandbox unterstützt hier ausschließlich Nachrichten.', 'This Messages Sandbox supports messaging only.')
+            : inboundCalling === 'configured'
+              ? t('Eingehende WhatsApp-Anrufe sind im Desk konfiguriert.', 'Inbound WhatsApp calling is configured in this desk.')
+              : t('Eingehende WhatsApp-Anrufe sind im Desk ausgeschaltet.', 'Inbound WhatsApp calling is disabled in this desk.')
+          }</p>}
           <header>
             <h2>WhatsApp · +{number}</h2>
           </header>

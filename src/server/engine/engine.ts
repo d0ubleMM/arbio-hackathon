@@ -215,10 +215,10 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
-  async function startVerification(input: Parameters<Engine['startVerification']>[0]): Promise<{ ok: boolean }> {
+  async function startVerification(...[input, stillAuthorized]: Parameters<Engine['startVerification']>): Promise<{ ok: boolean }> {
     return serial(async () => {
       const caseState = caseOf(input.caseId)
-      if (!caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId)) || (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState))) return { ok: false }
+      if ((stillAuthorized && !stillAuthorized()) || !caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId)) || (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState))) return { ok: false }
       const entry = input.purpose === 'entry_consent' ? confirmedEntry(caseState, isoTime(deps.clock.now())) : undefined
       if (input.purpose === 'entry_consent' && !entry) return { ok: false }
       const effectId = deps.ids.next('effect')
@@ -239,13 +239,16 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
-  async function checkVerification(input: Parameters<Engine['checkVerification']>[0]): Promise<{ ok: boolean; reason?: string }> {
+  async function checkVerification(...[input, stillAuthorized]: Parameters<Engine['checkVerification']>): Promise<{ ok: boolean; reason?: string }> {
     return serial(async () => {
       const caseState = caseOf(input.caseId)
       if (!caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId))) return { ok: false, reason: 'unknown_case' }
       if (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState)) return { ok: false, reason: 'not_requested' }
+      const authorized = () => guestOwnsCase(caseState, deps.directory.getReservation(caseState.reservationId)) && (!stillAuthorized || stillAuthorized())
+      if (!authorized()) return { ok: false, reason: 'stale' }
       try {
         const result = await io.checkVerification(input, loop.world())
+        if (!authorized()) return { ok: false, reason: 'stale' }
         await loop.run(asEvents(result.events), {atomic:true})
         return result.reason === undefined ? { ok: result.ok } : { ok: result.ok, reason: result.reason }
       } catch (error) {
