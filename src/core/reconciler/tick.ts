@@ -1,4 +1,5 @@
 import type { CaseState, CoreDeps, NewEvent, TicketState, TranscriptEntry, WorldState } from '@core/contracts'
+import { isGuestTurn } from '../guest-turns'
 import { pick } from '@shared/i18n'
 import { timeZoneOf } from './contractors'
 import { placeLabel, reminderEvents } from './dispatch-events'
@@ -158,7 +159,7 @@ function isQuiet(ms: number, timeZone: string): boolean {
 function guestWroteBefore(c: CaseState, at: number): number | undefined {
   let last: number | undefined
   for (const entry of c.transcript) {
-    if (entry.from !== 'guest' || entry.historical === true) continue
+    if (!isGuestTurn(entry) || entry.historical === true) continue
     const ms = toMs(entry.at)
     if (ms <= at && (last === undefined || ms > last)) last = ms
   }

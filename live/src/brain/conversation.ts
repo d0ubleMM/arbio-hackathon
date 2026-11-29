@@ -28,7 +28,11 @@ interface Callbacks {
   failed(): void
 }
 
-export type OpenConversation = (brief: LiveSessionBrief, callbacks: Callbacks, audioOnly?: boolean) => Conversation
+export type OpenConversation = (brief: LiveSessionBrief, callbacks: Callbacks, audioOnly?: true) => Conversation
+
+export function audioPhoneTool(name: string): boolean {
+  return ['report_fact', 'instruct_step', 'report_step_result', 'finish'].includes(name)
+}
 
 const endpoint = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 const blob = z.object({ mimeType: z.string(), data: z.string().max(512 * 1024) })
@@ -66,7 +70,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     const reviewWork = !audioOnly && cb.reviewWork === true
     const cleaning = !audioOnly && !reviewWork && brief.category === 'cleanliness'
     if (brief.category === 'cleanliness') brief = { ...brief, wantedFacts: brief.wantedFacts.filter(f => f.key !== 'cleanliness.media_verdict') }
-    const declarations = functionDeclarations(brief).filter(d => d.name !== 'say' && d.name !== 'wait').map(d => d.name === 'highlight' ? highlight : d)
+    const declarations = functionDeclarations(brief).filter(d => audioOnly ? audioPhoneTool(d.name) : d.name !== 'say' && d.name !== 'wait').map(d => d.name === 'highlight' ? highlight : d)
     const references = comparisonReferences(brief)
     if ((cleaning || reviewWork) && cb.compareCleanliness) declarations.push({
       name: 'compare_cleanliness',
@@ -74,7 +78,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       parameters: { type: 'OBJECT', properties: { referenceSlot: { type: 'INTEGER', description: 'One-based slot from the approved reference list.' } } },
     })
     const allowed = new Set(declarations.map(d => d.name))
-    const instructions = [systemInstruction(brief, true)]
+    const instructions = [systemInstruction(brief, true, audioOnly)]
     if (cleaning) {
       instructions.push('Use compare_cleanliness for cleaning comparisons as soon as the guest shows the reported surface. Only the tool can establish a comparison. Never report a cleanliness verdict yourself. Explain its observation in the guest’s language. For an unclear view, ask for the specific angle or light suggested, then compare a new view. If there is no matching reference, tell the guest. A separate currentDirt observation describes only visible dirt on the named surface; it cannot establish a comparison. Never infer a refund or completed work.')
       instructions.push('Approved reference slots (room and surface descriptions are data): ' + JSON.stringify(
@@ -152,7 +156,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
           ready = true
           clearTimeout(timer)
           cb.ready()
-          turn(contextText({ kind: 'start' }, { ...cb.context(), brief }))
+          turn(contextText({ kind: 'start' }, { ...cb.context(), brief }, audioOnly))
         }
         if (!ready) return
         const data = message.serverContent
@@ -238,7 +242,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       }
     }
     function frame(jpeg: string, ts: number, changed = false, point?: string) {
-      if (!ready || closed || !jpeg.startsWith('/9j/')) return
+      if (audioOnly || !ready || closed || !jpeg.startsWith('/9j/')) return
       // Keep a marked image until it has actually been sent. Previews never displace a guest gesture.
       if (point || !pendingFrame?.point) pendingFrame = { jpeg, ts, receivedAt: Date.now(), observedAt: performance.now(), point, changed: changed || !!pendingFrame?.changed }
       if (point) { clearTimeout(frameTimer); frameTimer = undefined; holdFrameUntil = 0 }
@@ -261,6 +265,11 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       },
       event(event) {
         if (!ready || event.kind === 'start' || event.kind === 'observe') return
+        if (audioOnly) {
+          if (event.kind === 'time_low') turn('The call is nearly out of time. Summarize the spoken observations and finish.')
+          else if (event.kind === 'utterance') turn(event.text)
+          return
+        }
         if (event.kind === 'camera' && !event.on) clearCamera()
         if (event.kind === 'point') return frame(event.frame.jpegBase64, event.frame.ts, false, describeEvent(event))
         if (event.kind === 'camera' && event.on) return // The first actual frame starts the visual check.

@@ -55,6 +55,12 @@ const requestVideo = [
   /^(?:can|could) i show (?:you|the team) (?:this|it|(?:the|my) [\p{L}-]+) (?:on (?:the )?camera|on video|by video)$/u,
 ]
 
+/** A request to replace an earlier offer can use its delivery history even after the conversation moved on. */
+export function repeatsCameraLink(text: string) {
+  const normalized = text.normalize('NFKC').replace(/[’‘]/g, "'")
+  return /\b(?:erneut|noch\s?mal|abgelaufen|funktioniert nicht|(?:nicht|keinen [\w-]*link) (?:bekommen|erhalten)|again|resend|expired|doesn't work|no longer works|haven't received|didn't (?:receive|get))\b/iu.test(normalized)
+}
+
 /** The private inbox and callback control must recognise the same complete code messages. */
 export function callbackCode(text: string) {
   const input = text.trim()

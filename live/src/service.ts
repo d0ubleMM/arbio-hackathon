@@ -67,6 +67,10 @@ export class LiveInspectionManager implements LiveInspectionService {
     const screened = generatedCase ? { ...brief, caseRef: '' } : brief
     if (looksPersonal(JSON.stringify(screened))) throw new Error('invalid brief: looks like it contains personal data')
 
+    if (opts.audioOnly) {
+      if (!this.parts.openConversation) throw new Error('Native voice conversation unavailable')
+      brief = { ...brief, wantedEvidence: [], reference: [], limits: { ...brief.limits, maxStills: 0, maxClipSeconds: 0 } }
+    }
     const session = new LiveSession(brief, {
       config: this.cfg,
       sink: this.sink,
@@ -77,7 +81,7 @@ export class LiveInspectionManager implements LiveInspectionService {
       voiceIn: this.parts.voiceIn,
       voiceOut: this.parts.voiceOut,
       onEnded: (id) => this.scheduleRemoval(id),
-      ...(this.parts.room ? { room: this.parts.room } : {}),
+      ...(!opts.audioOnly && this.parts.room ? { room: this.parts.room } : {}),
     })
     const token = randomBytes(32).toString('base64url')
     const tokenHash = hashToken(token)

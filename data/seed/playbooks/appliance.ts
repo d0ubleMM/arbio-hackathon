@@ -234,7 +234,7 @@ export const appliancePlaybook: Playbook = {
     {
       key: ERROR_CODE,
       type: 'text',
-      description: 'Error code or message on the appliance display, exactly as shown (for example "F21", "E:15"). Only if stated or readable in a photo. Never guess.',
+      description: 'Exact error code or message on this appliance display. Use a clear reading in a submitted image or a definite first-hand report from the guest. If the only information is a guess between alternatives, a manual example or a partial reading, leave this fact unset. Keep the spelling of a confirmed reading.',
       source: 'media',
       summary: { en: 'Display shows: {{value}}', de: 'Anzeige zeigt: {{value}}' },
       requiredFor: [],
@@ -243,7 +243,7 @@ export const appliancePlaybook: Playbook = {
       key: RESTORED,
       type: 'boolean',
       description:
-        'true if the appliance works again. false if it still does not after what was tried, or the guest says so explicitly. Do not set from the first report alone.',
+        'true if the guest reports that the appliance works again. false if a check failed or the guest explicitly reports a continuing fault. For a dishwasher that stopped mid-cycle, water still pooled inside together with an error currently visible on the display, or a display that has stayed dark since the stop, describes an ongoing fault even on the first report. A past programme stop by itself, a quoted error example or an untested appliance does not establish its current state: leave it unset.',
       source: 'guest',
       askGuest: { en: 'Does it work now?', de: 'Funktioniert es jetzt?' },
       summary: { en: 'Works again: {{value}}', de: 'Funktioniert wieder: {{value}}' },

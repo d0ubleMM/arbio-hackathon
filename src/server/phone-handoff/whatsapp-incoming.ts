@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { CaseId, CaseState } from '@core/contracts'
+import type { NativeCaller } from './native-reception'
 import { phoneDigits } from '../../adapters/vonage/phone'
 import { legId, type NativeWhatsAppCallingConfig } from './provider'
 
@@ -33,6 +34,7 @@ type Call = {
   case_id: CaseId | null
   reviewed: number
   staff_endpoint: string
+  agent_flow: number
   started: number
   updated: number
   answered: number | null
@@ -76,12 +78,16 @@ export function createWhatsAppIncoming({
   config,
   resolveCase,
   resolveSender,
+  agentOffer,
+  agentBusy,
   now,
 }: {
   db: DatabaseSync
   config: NativeWhatsAppCallingConfig
   resolveCase: (phone: string) => BoundCase | undefined
   resolveSender?: (id: CaseId) => string | undefined
+  agentBusy?: (id:CaseId)=>boolean
+  agentOffer?: (caller: NativeCaller, retry: boolean) => Record<string, unknown>[] | undefined
   now: () => number
 }) {
   db.exec(`CREATE TABLE IF NOT EXISTS whatsapp_voice_incoming(
@@ -96,6 +102,8 @@ export function createWhatsAppIncoming({
       .some((c) => c.name === 'reviewed')
   )
     db.exec('ALTER TABLE whatsapp_voice_incoming ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0')
+  if (!db.prepare('PRAGMA table_info(whatsapp_voice_incoming)').all().some(c => c.name === 'agent_flow'))
+    db.exec('ALTER TABLE whatsapp_voice_incoming ADD COLUMN agent_flow INTEGER NOT NULL DEFAULT 0')
   db.exec(`CREATE INDEX IF NOT EXISTS whatsapp_voice_unreviewed ON whatsapp_voice_incoming(finished)
     WHERE reviewed=0 AND case_id IS NOT NULL AND answered IS NULL AND finished IS NOT NULL`)
   const route = config.endpoint
@@ -216,11 +224,38 @@ export function createWhatsAppIncoming({
         if (latest(cs.id)?.guest_leg !== same.guest_leg) return generic
       } else {
         if (byConversation(p.conversation_uuid)) return generic
-        if (!cs) {
+        if (!cs || agentBusy?.(cs.id)) {
           add(p, from, null, true)
           return generic
         }
         add(p, from, cs.id, false)
+      }
+      if ((!same || same.agent_flow) && agentOffer && cs && resolveSender && phoneDigits(resolveSender(cs.id) ?? '') === from) {
+        const caseId = cs.id
+        const bound: NativeCaller = {
+          caseId, guestLeg: p.uuid, conversation: p.conversation_uuid, sender: from, language: cs.language,
+          permitted(finishing = false) {
+            const row = latest(caseId)
+            return !!row && row.guest_leg === p.uuid && row.conversation === p.conversation_uuid &&
+              (row.finished === null || (finishing && row.finished >= now() - callbackGraceMs)) &&
+              currentCase(from)?.id === caseId && phoneDigits(resolveSender(caseId) ?? '') === from
+          },
+          answered() {
+            if (this.permitted()) db.prepare(
+              'UPDATE whatsapp_voice_incoming SET answered=COALESCE(answered,?),updated=? WHERE guest_leg=? AND finished IS NULL',
+            ).run(now(),now(),p.uuid)
+          },
+        }
+        const actions = agentOffer(bound, !!same)
+        if (actions) {
+          if (!same) db.prepare('UPDATE whatsapp_voice_incoming SET agent_flow=1 WHERE guest_leg=?').run(p.uuid)
+          return actions
+        }
+      }
+      if (same?.agent_flow || (agentOffer && !same)) {
+        // An agent-capable Answer may only proceed on the original case and reservation grant.
+        db.prepare('UPDATE whatsapp_voice_incoming SET finished=COALESCE(finished,?),updated=? WHERE guest_leg=?').run(now(),now(),p.uuid)
+        return generic
       }
       const de = cs!.language.startsWith('de')
       return [
@@ -391,6 +426,7 @@ export function createWhatsAppIncoming({
           : 'ringing'
     return {
       state,
+      ...(call.agent_flow && { agentReception: true as const }),
       startedAt: new Date(call.started).toISOString(),
       updatedAt: new Date(call.updated).toISOString(),
     } as const

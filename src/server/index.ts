@@ -113,6 +113,7 @@ function logAdapters(adapters: Adapters, logger: Logger): void {
 type LivePackage = typeof import('../../live/src/index.ts')
 
 interface LiveSetup {
+  nativeVoice?: LiveInspectionService
   geminiCaller: boolean
   module: LivePackage
   /** The package's own type: besides the contract's methods it has close(), which a stop needs. */
@@ -158,7 +159,7 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   const retentionDays = liveConfig.retentionDays
   const assets = module.createLiveAssets({ geminiLive: !!liveConfig.realtime, vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
   input.logger.info('start.live', { room: room === undefined ? 'none' : 'vonage', recordRoom, retentionDays })
-  return { module, service, assets, retentionDays, ...(room && {room}), geminiCaller:!!liveConfig.realtime && !room }
+  return { module, service, assets, retentionDays, ...(room && {room}), ...(liveConfig.realtime && { nativeVoice: service }), geminiCaller:!!liveConfig.realtime && !room }
 }
 
 interface Runtime {
@@ -297,7 +298,9 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   if (wa) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
       operatorFiling: process.env.ARBIO_WHATSAPP_CALL_TICKETS === 'operator',
-      nativeCalling:wa.nativeCalling, agentCalling:live?.geminiCaller===true, resolveWhatsAppCase:phone => runtime.whatsapp?.caseForIncomingCall(phone),
+      nativeLive: live?.nativeVoice,
+      nativeCalling: wa.nativeCalling, agentCalling: live?.geminiCaller === true,
+      resolveWhatsAppCase: phone => runtime.whatsapp?.caseForIncomingCall(phone),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
     runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
@@ -457,11 +460,17 @@ async function main(): Promise<void> {
     const live = runtime.live
     // The live package's listeners sit behind the guard: they see an upgrade request only for their own path
     // and within the client's budget, and whatever they throw is caught (see http/upgrade-guard.ts).
+    const reception = runtime.phone?.nativeReception
+    const nativeMedia = reception && await import('./phone-handoff/native-media')
+    const paths = [LIVE_SOCKET_PATH]
+    if (live.room) paths.push(LIVE_ROOM_AUDIO_PATH)
+    if (nativeMedia) paths.push(nativeMedia.NATIVE_MEDIA_PATH)
     const sockets = guardUpgrades(server, {
-      paths: live.room === undefined ? [LIVE_SOCKET_PATH] : [LIVE_SOCKET_PATH, LIVE_ROOM_AUDIO_PATH],
+      paths,
       rateLimiter: runtime.httpDeps.rateLimiter,
       logger,
     })
+    if (nativeMedia && reception) nativeMedia.attachNativeMedia(sockets, reception.authorize)
     live.module.attachLiveWebSocket(sockets, live.service, { path: LIVE_SOCKET_PATH, allowedOrigins: liveOrigins(config.publicBaseUrl, config.port, config.demoMode), logger: liveLogger(logger) })
     if (live.room !== undefined) live.module.attachRoomAudioWebSocket(sockets, live.room, { path: LIVE_ROOM_AUDIO_PATH })
   }

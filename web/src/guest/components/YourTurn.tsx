@@ -114,7 +114,7 @@ function AskBody(props: Props) {
         </>
       )
     case 'resolution':
-      return <ResolutionAsk question={ask.question} busy={busy} onAnswer={props.onAnswer} />
+      return <ResolutionAsk key={ask.checkId} ask={ask} busy={busy} onAnswer={props.onAnswer} />
     case 'plan':
       return props.plan ? (
         <PlanCard plan={props.plan} now={props.now} busy={busy} onConfirm={props.onPlanConfirm} onCorrect={props.onPlanCorrect} onFinding={props.onFinding} />
@@ -201,19 +201,19 @@ function AnswerAsk({ ask, busy, onAnswer }: { ask: Extract<GuestAsk, { kind: 'an
   )
 }
 
-function ResolutionAsk({ question, busy, onAnswer }: { question: string; busy: boolean; onAnswer: (request: GuestAnswerRequest) => void }) {
+function ResolutionAsk({ ask, busy, onAnswer }: { ask: Extract<GuestAsk, { kind: 'resolution' }>; busy: boolean; onAnswer: (request: GuestAnswerRequest) => void }) {
   const { t } = useI18n()
   const [notFixed, setNotFixed] = useState(false)
   const [note, setNote] = useState('')
   return (
     <>
-      <p className="turn__question">{question}</p>
+      <p className="turn__question">{ask.question}</p>
       {notFixed ? (
         <form
           className="stack"
           onSubmit={(event) => {
             event.preventDefault()
-            onAnswer({ kind: 'resolution', worked: false, note: note.trim() || undefined })
+            onAnswer({ kind: 'resolution', checkId: ask.checkId, worked: false, note: note.trim() || undefined })
           }}
         >
           <label className="field">
@@ -231,7 +231,7 @@ function ResolutionAsk({ question, busy, onAnswer }: { question: string; busy: b
         </form>
       ) : (
         <div className="actions actions--pair">
-          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => onAnswer({ kind: 'resolution', worked: true })}>
+          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => onAnswer({ kind: 'resolution', checkId: ask.checkId, worked: true })}>
             {t('guest.fixedYes')}
           </button>
           <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => setNotFixed(true)}>
