@@ -1,3 +1,5 @@
+import { guestCallRequest } from '../../../src/shared/human-call-entry'
+
 /** UI strings. German is the default; every key exists in both languages (checked by the type of `en`). */
 export const de = {
   // common
@@ -108,6 +110,14 @@ export const de = {
   'guest.mediaTitle': 'Zeig uns, was los ist',
   'guest.voiceHint': 'Sprachnachricht: Mikrofon unten rechts gedrückt halten.',
   'guest.voiceToggle': 'Sprechen statt tippen',
+  'guest.callTeam': 'Team anrufen',
+  'guest.teamCall': 'Teamgespräch',
+  'guest.chooseCallCase': 'Worum geht es bei deinem Anruf?',
+  'guest.callNewCase': 'Etwas anderes',
+  'guest.openWhatsApp': 'Auf WhatsApp schreiben',
+  'guest.openingWhatsApp': 'WhatsApp wird geöffnet …',
+  'guest.whatsAppUnavailable': 'WhatsApp lässt sich gerade nicht öffnen. Versuche es erneut oder schreib uns hier.',
+  'guest.callRequest': guestCallRequest.de,
   'guest.voiceTitle': 'Vorlesen und sprechen',
   'guest.voiceDemo': 'In der Demo ohne Ton. Mit Server liest der Assistent seine Antworten hier vor.',
   'guest.voiceDemoAuto': 'Neue Antworten vorlesen',
@@ -497,6 +507,14 @@ export const en: Record<MsgKey, string> = {
   'guest.mediaTitle': 'Show us what is wrong',
   'guest.voiceHint': 'Voice message: press and hold the microphone at the bottom right.',
   'guest.voiceToggle': 'Talk instead of typing',
+  'guest.callTeam': 'Call the team',
+  'guest.teamCall': 'Team call',
+  'guest.chooseCallCase': 'Which issue are you calling about?',
+  'guest.callNewCase': 'Something else',
+  'guest.openWhatsApp': 'Message us on WhatsApp',
+  'guest.openingWhatsApp': 'Opening WhatsApp …',
+  'guest.whatsAppUnavailable': 'WhatsApp could not be opened. Try again or message us here.',
+  'guest.callRequest': guestCallRequest.en,
   'guest.voiceTitle': 'Read aloud and speak',
   'guest.voiceDemo': 'Silent in the demo. With the server, the assistant reads its replies aloud here.',
   'guest.voiceDemoAuto': 'Read new replies aloud',

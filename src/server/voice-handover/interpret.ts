@@ -1,3 +1,5 @@
+import { conditional, negation, normalize, reportedOrQuoted } from '../../shared/speech-clauses'
+export { classifyGuestTurn } from '../../shared/human-call-intent'
 import type { RedactedText } from '../../core/contracts/security'
 
 export type CallTaskKind = 'maintenance' | 'cleaning' | 'local_team' | 'guest_update'
@@ -5,42 +7,6 @@ export type StaffTurnInterpretation =
   | { kind: 'task'; task: CallTaskKind }
   | { kind: 'clarify'; reason: 'team' | 'scope' | 'policy' }
   | { kind: 'none' }
-
-const reported = /\b(?:said|says|asked|told me|quoted|the example|for example|hat gesagt|hat geschrieben|meinte|sagte|sagt|zitat|zum beispiel)\b/
-const conditional = /\b(?:if|unless|suppose|assuming|whether|hypothetically|falls|wenn|sofern|ob|angenommen|hypothetisch)\b/
-const negation = /\b(?:not|never|no|without|(?:don|doesn|didn|isn|wasn|won|can|shouldn|wouldn)'?t|nicht|nie|kein(?:e[rmns]?)?|ohne)\b/
-const reportedOrQuoted = (text: string) => reported.test(text) || /["„“”«»]/.test(text) || /(?:^|\s)'[^']+'(?:\s|[.!?,]|$)/.test(text)
-const normalize = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim()
-
-const directRequest = [
-  /\b(?:i (?:want|need|would like) to|i'd like to|(?:can|may|could) i|let me) (?:please )?(?:speak|talk|chat) (?:directly )?(?:to|with) (?:a |an |the |your )?(?:real |live |human )?(?:person|human|agent|representative|employee|manager|supervisor)\b/,
-  /\b(?:(?:i (?:want|need|demand)|get me|put me (?:through )?to|connect me (?:to|with)|transfer me to) (?:a |an |the |your )?(?:real |live |human )?(?:person|human|agent|representative|employee|manager|supervisor))\b/,
-  /^(?:a |an )?(?:real |live )?(?:human|agent|human agent|human being|person)(?: now)?(?: please)?[!?. ]*$/,
-  /\b(?:ich (?:will|möchte|moechte)|(?:kann|darf|könnte) ich) (?:bitte |jetzt |sofort )*(?:mit (?:einem |einer |dem |der |jemandem )?(?:echten |echter )?(?:menschen|person|mitarbeiter(?:in)?|mitarbeitenden|vorgesetzten|team) (?:reden|sprechen|verbunden werden)|mit jemandem (?:vom team |aus dem team )?(?:sprechen|reden))\b/,
-  /\b(?:ich (?:will|möchte|moechte|brauche|verlange)|(?:verbind|verbinde|verbinden sie|verbinden) (?:sie )?mich mit) (?:jetzt |sofort )?(?:mit )?(?:eine[mnr]? |der |dem |den )?(?:echten |echte )?(?:menschen|mitarbeiter(?:in)?|person|vorgesetzten)\b/,
-  /^(?:bitte )?(?:einen (?:echten )?menschen|eine echte person|einen mitarbeiter|eine mitarbeiterin)(?: bitte)?[!?. ]*$/,
-]
-
-const severeUpset = [
-  /\bi(?:'m| am| feel) (?:(?:really|absolutely|completely|so) )?(?:furious|livid|enraged|terrified|scared for my safety)\b/,
-  /\bi(?:'m| am) (?:extremely|absolutely|incredibly) (?:upset|angry)\b/,
-  /\b(?:this|that)(?: is|'s) (?:absolutely|completely|totally|utterly) unacceptable\b/,
-  /\bich (?:bin|werde) (?:(?:wirklich|total|richtig|absolut|so|extrem) )?(?:stinksauer|außer mir|ausser mir|rasend|wütend|wuetend)\b/,
-  /\bich bin (?:richtig|extrem|total) sauer\b/,
-  /\b(?:ich raste (?:gleich|jetzt) aus|das ist (?:absolut|völlig|voellig|komplett) (?:inakzeptabel|untragbar|unzumutbar))\b/,
-]
-
-export function classifyGuestTurn(text: RedactedText): 'human_requested' | 'severe_upset' | null {
-  const input = normalize(text)
-  if (reportedOrQuoted(input) || conditional.test(input)) return null
-  const clauses = input.split(/[.!?;,]+|\b(?:aber|but)\b|\band (?=i\b)|\bund (?=ich\b)/).map(s => s.trim()).filter(Boolean)
-  // Honour a withdrawal even if the speaker requested someone earlier in this turn.
-  if (/\b(?:never mind|cancel that|forget it|doch nicht|vergiss (?:das|es)|hat sich erledigt)\b/.test(input)) return null
-  const asserted = clauses.filter(clause => !negation.test(clause))
-  if (asserted.some(clause => directRequest.some(pattern => pattern.test(clause)))) return 'human_requested'
-  if (asserted.some(clause => severeUpset.some(pattern => pattern.test(clause)))) return 'severe_upset'
-  return null
-}
 
 const teams: ReadonlyArray<readonly [CallTaskKind, RegExp]> = [
   ['maintenance', /\b(?:maintenance(?: team)?|plumber|technician|repair team|handwerker(?:in)?|haustechnik|hausmeister(?:in)?|techniker(?:in)?|klempner(?:in)?|installateur(?:in)?)\b/],

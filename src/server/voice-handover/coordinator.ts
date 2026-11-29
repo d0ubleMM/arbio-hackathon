@@ -152,7 +152,10 @@ export function createVoiceHandover(deps: Dependencies) {
     deps.hasActiveStaffSession?.(who) === false || deps.callPresence?.present(id, callId, who) === false
   function view(id: CaseId, audience: 'guest' | 'staff', staffId?: StaffId) {
     const { c, world, ledger, phase, callId, owner, redact } = current(id)
-    if (audience === 'guest') return { phase, callId }
+    if (audience === 'guest') {
+      const teamCallOnHold = phase === 'assistant' && latestReview(ledger)?.status === 'review'
+      return { phase, callId, ...(teamCallOnHold && {teamCallOnHold:true as const}) }
+    }
     const callEvents: CallConversationEvent[] = []
     const bindings: CallWorkBinding[] = []
     for (const e of ledger) {
@@ -236,7 +239,7 @@ export function createVoiceHandover(deps: Dependencies) {
         ...(choice === 'approved' ? actions(s.c, review.steps, expected, s.ledger) : []),
         { actor: { kind: 'staff', staffId }, payload: { type: 'case.returned_to_agent', caseId: id, staffId } }])
     }),
-    turn: (id: CaseId, staffId: StaffId | undefined, input: { key: string; text: string; callId?: string; questionId?: QuestionId; phaseRevision?: number },
+    turn: (id: CaseId, staffId: StaffId | undefined, input: { key: string; text: string; callId?: string; questionId?: QuestionId; phaseRevision?: number; via?: 'chat' | 'voice' },
       authorized?: () => boolean) => serial(id, async () => {
       if (authorized && !authorized()) throw new CallConflict()
       const { c, ledger, phase, callId, phaseRevision, owner, redact } = current(id)
@@ -268,13 +271,16 @@ export function createVoiceHandover(deps: Dependencies) {
         await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'staff.message_sent', caseId: id, staffId, messageId, text } }])
       } else {
         const actor = { kind: 'guest', reservationId: c.reservationId } as const
-        const events: NewEvent[] = [{ actor, payload: { type: 'guest.message_received', caseId: id, messageId, text, via: 'voice', mediaIds: [] } }]
+        const events: NewEvent[] = []
         const reason = classifyGuestTurn(text)
         if (phase === 'assistant' && reason && latestReview(ledger)?.status !== 'review') {
-          if (reason === 'human_requested') events.push({ actor, payload: { type: 'human.requested', caseId: id } })
+          // Main reacts to the state immediately after each event; Pilot persists this batch directly.
+          // Record the handover first so the request cannot trigger a second handover on Main.
           events.push({ actor: { kind: 'agent', component: 'signals' }, payload: { type: 'case.handed_over', caseId: id,
             reason: reason === 'severe_upset' ? 'guest_distress' : 'guest_requested', summary: context(c, redact, text) } })
+          if (reason === 'human_requested') events.push({ actor, payload: { type: 'human.requested', caseId: id } })
         }
+        events.push({ actor, payload: { type: 'guest.message_received', caseId: id, messageId, text, via: input.via ?? 'voice', mediaIds: [] } })
         const saved = await engine.submit(events, () => (!authorized || authorized()) &&
           callLifecycle(engine.eventsOfCase(id)).phaseRevision === phaseRevision, {atomic:true})
         if (!saved.length) throw new CallConflict()

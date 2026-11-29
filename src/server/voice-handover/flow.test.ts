@@ -79,6 +79,8 @@ describe('A human-led call and the approved work after it', () => {
     const f = setup(), callId = await f.call()
     const guestTurn = { key: randomUUID(), text: 'The bathroom tap is dripping again. My email is demo@example.test.', callId }
     expect((await f.post(f.guest, '/turn', guestTurn)).status).toBe(200)
+    // The pre-handover dictation is submitted as audio/wav; the guest types the next turn in the active call.
+    expect(f.engine.eventsOfCase(f.caseId).flatMap(e => e.payload.type === 'guest.message_received' ? [e.payload.via] : []).slice(-2)).toEqual(['voice','chat'])
     const message = { key: randomUUID(), text: 'Please send maintenance tomorrow morning. Then please send cleaning.', callId }
     const live = await staffView(await f.post(f.staff, '/turn', message))
     expect(live.copilot.listening).toBe(true)
