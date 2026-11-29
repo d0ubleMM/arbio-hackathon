@@ -16,7 +16,7 @@ export function describe(view: CaseView, action: AgentAction): string {
     case 'request_media':
       return `Ask the guest for a photo or a short video (${action.purpose}) so the problem can be seen.`
     case 'offer_live_session':
-      return 'Offer the guest a short live video session to show what the photo left unclear.'
+      return 'Offer a live video call so the guest can show the problem and receive spoken guidance.'
     case 'instruct_guest': {
       const step = playbook?.selfHelp.find(item => item.id === action.stepId)
       const check = step?.successCheck?.en

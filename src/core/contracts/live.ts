@@ -367,7 +367,7 @@ export interface LiveInspectionService {
    */
   create(
     brief: LiveSessionBrief,
-    opts?: { redact?: (text: string) => string; active?: () => boolean },
+    opts?: { redact?: (text: string) => string; active?: () => boolean; audioOnly?: true },
   ): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }>
   /** Returns true only after authenticating the guest connection. Re-attaching with the same token resumes the session. */
   attach(sessionToken: string, socket: LiveSocket): boolean
