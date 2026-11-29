@@ -389,13 +389,21 @@ export function whatsAppCallMedia(o: Options) {
           void handover().catch(() => {})
           return
         }
-        if (m.type === 'ended' || m.type === 'error') {
+        if (m.type === 'error' || (m.type === 'ended' && m.reason === 'error')) {
+          void handover().catch(() => {})
+          return
+        }
+        if (m.type === 'ended') {
           o.status('Das KI-Gespräch ist beendet.')
           void finish()
         }
       }
       ws.onclose = () => {
-        if (phase === 'agent' || phase === 'opening') {
+        if (stopping) return
+        if (phase === 'agent') {
+          // Losing the model socket does not end the guest's WhatsApp call.
+          void handover().catch(() => {})
+        } else if (phase === 'opening') {
           o.status('KI-Verbindung getrennt.')
           void finish()
         }
