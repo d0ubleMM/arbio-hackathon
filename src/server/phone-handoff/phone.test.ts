@@ -29,7 +29,7 @@ const transcript = (staff = 'I will send the cleaning team.', guest = 'Yes, plea
     { transcript: [{ sentence: staff, timestamp: 100, words: [{ confidence }] }] },
   ],
 })
-async function fixture(pstn = true) {
+async function fixture(pstn = true, native = false) {
   const h = createHarness({ env: { PUBLIC_BASE_URL: origin } }),
     deps = h.deps
   deps.redactor = { generic: (s) => s as RedactedText, forReservation: () => (s) => s as RedactedText }
@@ -51,6 +51,8 @@ async function fixture(pstn = true) {
       deps,
       directory: dir,
       config: pstn ? cfg : undefined,
+      nativeCalling: native ? { ...cfg, endpoint: { type: 'sip', uri: 'sip:guestdesk@example.invalid' } } : undefined,
+      resolveWhatsAppCase: sender => sender === verified ? deps.engine.world().cases[id] : undefined,
       provider,
       resolveSender: () => verified,
       transcribe: stt,
@@ -128,6 +130,40 @@ type Action = {
   transcription?: { eventUrl: string[] }
   endpoint?: { number: string; dtmfAnswer?: string; onAnswer: { url: string } }[]
 }
+it('keeps carrier and WhatsApp calls separate on the shared signed Voice webhook URLs', async () => {
+  const leg = { uuid: randomUUID(), conversation_uuid: 'CON-' + randomUUID(), from: phone, to: cfg.number }
+  const nativeLeg = { ...leg, endpoint_type: 'whatsapp' }
+  const carrierOnly = await fixture()
+  try {
+    expect((await carrierOnly.signed('/api/phone/answer', nativeLeg)).status).toBe(404)
+    const carrier = await carrierOnly.parse<Action[]>(carrierOnly.signed('/api/phone/answer', { ...leg, endpoint_type: 'phone' }))
+    expect(carrier.some(a => a.action === 'input')).toBe(true)
+  } finally {
+    await carrierOnly.close()
+  }
+  const both = await fixture(true, true)
+  try {
+    const native = await both.parse<Action[]>(both.signed('/api/phone/answer', nativeLeg))
+    const connect = native.find(a => a.action === 'connect')!
+    expect(connect.endpoint).toEqual([{ type: 'sip', uri: 'sip:guestdesk@example.invalid' }])
+    const connection = new URL(connect.eventUrl![0]!).pathname
+    const agent = { uuid: randomUUID(), conversation_uuid: leg.conversation_uuid, direction: 'outbound',
+      endpoint_type: 'sip', to: 'sip:guestdesk@example.invalid', status: 'answered' }
+    expect((await both.post(connection, agent)).status).toBe(401)
+    expect((await both.signed(connection, agent)).status).toBe(204)
+    expect((await both.signed('/api/phone/events', { ...agent, status:'completed' })).status).toBe(204)
+    expect(await both.parse(both.get('/api/staff/cases/' + both.id + '/phone', both.staff))).toMatchObject({
+      whatsAppCall:{ state:'ended' },
+    })
+    const regular = await both.parse<Action[]>(both.signed('/api/phone/answer', {
+      ...leg, uuid: randomUUID(), endpoint_type:'phone',
+    }))
+    expect(regular.some(a => a.action === 'input')).toBe(true)
+    expect(both.provider.dialGuest).not.toHaveBeenCalled()
+  } finally {
+    await both.close()
+  }
+})
 async function pstnSetup(guestConsent = '1') {
   const f = await fixture(),
     { id } = f

@@ -14,19 +14,58 @@ export interface PhoneConfig {
   applicationId: string
   privateKeyPath: string
 }
+
+export interface NativeWhatsAppCallingConfig {
+  number: string
+  origin: string
+  signature: string
+  apiKey: string
+  applicationId: string
+  endpoint: { type: 'sip'; uri: string } | { type: 'app'; user: string }
+}
+
+function httpsOrigin(value: string | undefined) {
+  if (!value || !URL.canParse(value)) return
+  const url = new URL(value)
+  if (url.protocol === 'https:' && url.href === url.origin + '/') return url.origin
+}
+
+// Only named desks or short internal extensions. SIP headers and dial-through URI parameters are excluded.
+function deskEndpoint(sip?: string, user?: string): NativeWhatsAppCallingConfig['endpoint'] | undefined {
+  if (user && !sip && /^[a-z\d][\w.-]{0,99}$/i.test(user)) return { type: 'app', user }
+  if (!sip || user || sip.length > 512) return
+  const [address, ...parameters] = sip.split(';')
+  const match = /^sip:([a-z\d_.-]+)@([a-z\d.-]+|\[[a-f\d:]+\])(?::(\d{1,5}))?$/i.exec(address)
+  if (!match || !URL.canParse('https://' + match[2]) || (match[3] && (+match[3] === 0 || +match[3] > 65535))) return
+  if (!/[a-z]/i.test(match[1]) && !/^\d{1,6}$/.test(match[1])) return
+  if (parameters.some((p) => !/^(?:transport=(?:tls|tcp|udp)|media=srtp)$/.test(p))) return
+  if (new Set(parameters.map((p) => p.split('=')[0])).size !== parameters.length) return
+  return { type: 'sip', uri: sip }
+}
+
+export function nativeWhatsAppCallingConfig(env: Record<string, string | undefined>): NativeWhatsAppCallingConfig | undefined {
+  if (env.ARBIO_WHATSAPP !== '1' || env.ARBIO_WHATSAPP_CALLING !== '1' || (env.VONAGE_WHATSAPP_SANDBOX ?? '0') !== '0') return
+  const number = (env.VONAGE_WHATSAPP_NUMBER?.trim() || '').replace(/^\+/, '')
+  const origin = httpsOrigin(env.PUBLIC_BASE_URL)
+  const apiKey = env.VONAGE_API_KEY?.trim()
+  const signature = env.VONAGE_SIGNATURE_SECRET?.trim()
+  const applicationId = env.VONAGE_APPLICATION_ID?.trim()
+  const endpoint = deskEndpoint(env.ARBIO_WHATSAPP_CALLING_SIP_URI?.trim(), env.ARBIO_WHATSAPP_CALLING_APP_USER?.trim())
+  if (!/^[1-9]\d{6,14}$/.test(number) || !origin || !apiKey || !signature || !applicationId || !endpoint) return
+  return { number, origin, signature, apiKey, applicationId, endpoint }
+}
+
 export function phoneConfigFromEnv(env: Record<string, string | undefined>): PhoneConfig | undefined {
   if (!env.ARBIO_VOICE_NUMBER && !env.ARBIO_BACKOFFICE_PHONE) return
   const number = phoneDigits(env.ARBIO_VOICE_NUMBER ?? ''),
     desk = phoneDigits(env.ARBIO_BACKOFFICE_PHONE ?? '')
-  const url = URL.canParse(env.PUBLIC_BASE_URL ?? '') ? new URL(env.PUBLIC_BASE_URL!) : undefined
+  const origin = httpsOrigin(env.PUBLIC_BASE_URL)
   const extension = env.ARBIO_BACKOFFICE_EXTENSION?.trim()
   if (
     !number ||
     !desk ||
     number === desk ||
-    !url ||
-    url.protocol !== 'https:' ||
-    url.href !== url.origin + '/' ||
+    !origin ||
     !env.VONAGE_API_KEY ||
     !env.VONAGE_SIGNATURE_SECRET ||
     !env.VONAGE_APPLICATION_ID ||
@@ -38,14 +77,14 @@ export function phoneConfigFromEnv(env: Record<string, string | undefined>): Pho
     number,
     desk,
     extension,
-    origin: url.origin,
+    origin,
     apiKey: env.VONAGE_API_KEY,
     signature: env.VONAGE_SIGNATURE_SECRET,
     applicationId: env.VONAGE_APPLICATION_ID,
     privateKeyPath: env.VONAGE_PRIVATE_KEY_PATH,
   }
 }
-export function validWebhook(token: string | undefined, body: string, config: PhoneConfig, now: number) {
+export function validWebhook(token: string | undefined, body: string | Uint8Array, config: PhoneConfig | NativeWhatsAppCallingConfig, now: number) {
   if (!token || token.length > 6000 || !token.startsWith('Bearer ')) return false
   const parts = token.slice(7).split('.')
   if (parts.length !== 3 || parts.some((p) => !/^[a-zA-Z0-9_-]+$/.test(p))) return false
@@ -61,7 +100,7 @@ export function validWebhook(token: string | undefined, body: string, config: Ph
       header.alg === 'HS256' &&
       p.iss === 'Vonage' &&
       p.api_key === config.apiKey &&
-      p.application_id === config.applicationId &&
+      (p.application_id === config.applicationId || ('endpoint' in config && p.application_id === undefined)) &&
       typeof p.jti === 'string' &&
       p.jti.length > 0 &&
       Number.isInteger(p.iat) &&
