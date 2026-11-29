@@ -6,6 +6,7 @@ import { CrewPortal, CrewInvites, RoleHome } from '../crew/Portal'
 import { GuestCasePage } from '../guest/GuestCasePage'
 import { GuestHomePage } from '../guest/GuestHomePage'
 import { AnalyticsPage } from '../staff/AnalyticsPage'
+import { CallsPage } from '../staff/CallsPage'
 import { InboxPage } from '../staff/InboxPage'
 import { ResidentChatsPage } from '../staff/ResidentChatsPage'
 import { KnowledgePage } from '../staff/KnowledgePage'
@@ -97,6 +98,7 @@ const workspacePages = <>
   <Route path="staff" element={<InboxPage />} />
   <Route path="staff/chats" element={<ResidentChatsPage />} />
   <Route path="staff/tickets" element={<TicketsPage />} />
+  <Route path="staff/calls" element={<CallsPage />} />
   <Route path="staff/knowledge" element={<KnowledgePage />} />
   <Route path="staff/analytics" element={<AnalyticsPage />} />
   <Route path="staff/case/:caseId" element={<StaffCaseRoute />} />

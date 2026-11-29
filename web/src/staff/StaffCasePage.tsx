@@ -1,5 +1,5 @@
 import { MessageAttachment } from '../app/MessageAttachment'
-import { useId, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
 import type { AgentAction, FactValue, StaffCaseView } from '@core/contracts'
 import { api, type ApiError } from '../api/client'
@@ -143,6 +143,14 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
   const composer = useRef<HTMLInputElement>(null)
   const composerSend = useRef<CallComposerSend | null>(null)
   const callTitle = useRef<HTMLHeadingElement>(null)
+  // "Jetzt beitreten" from the calls folder opens the case at #call: the call box comes into view with focus, once.
+  const jumpedToCall = useRef(false)
+  useEffect(() => {
+    if (jumpedToCall.current || typeof window === 'undefined' || window.location.hash !== '#call' || !callTitle.current) return
+    jumpedToCall.current = true
+    callTitle.current.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    callTitle.current.focus({ preventScroll: true })
+  })
   const returnFormId = useId()
   const [returnForm, setReturnForm] = useState<HTMLFormElement | null>(null)
   const [chatReturned, setChatReturned] = useState(false)

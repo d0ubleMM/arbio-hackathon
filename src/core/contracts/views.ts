@@ -267,7 +267,27 @@ export interface IssueRow {
   caseIds: CaseId[]
 }
 
+/** A call the back office can join from the calls page. No phone numbers, tokens or guest links. */
+export interface StaffCallRow {
+  caseId: CaseId
+  unitLabel: string
+  buildingName: string
+  /** Only the display name the staff case view shows as well. */
+  guestName?: string
+  kind: 'whatsapp_ai' | 'whatsapp' | 'browser'
+  /** waiting: the guest is on the line and nobody from the team joined yet. */
+  state: 'waiting' | 'connected'
+  since: IsoTime
+  /** A back-office path, never a guest link. */
+  joinPath: string
+}
+
+/** What the call service reports per case; the inbox route adds the labels. */
+export type StaffCallSignal = Pick<StaffCallRow, 'caseId' | 'kind' | 'state' | 'since'>
+
 export interface StaffInboxView {
+  /** Calls waiting for the team or running, filled by the inbox route when calling is configured. */
+  calls?: StaffCallRow[]
   questions: QuestionCard[]
   cases: StaffCaseRow[]
   tickets: TicketRow[]

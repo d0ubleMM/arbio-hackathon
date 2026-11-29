@@ -2,7 +2,7 @@ import { jpegWithMetadata, marksIn } from '@adapters/gemini/media-samples'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
-import type { CaseId, EventPayload, KnowledgeId, NewEvent, QuestionId, ReservationId, RuleProposalId } from '@core/contracts'
+import type { CaseId, EventPayload, IsoTime, KnowledgeId, NewEvent, QuestionId, ReservationId, RuleProposalId } from '@core/contracts'
 import type { StaffAnswerDraft, StaffCaseView, StaffInboxView } from '@core/contracts'
 import { createRateLimiter } from '@server/security'
 import { testClock } from '@server/security/test-support'
@@ -319,6 +319,39 @@ describe('staff views', () => {
     const view = await body<StaffCaseView>(await staff(h, 'GET', `/api/staff/cases/${caseId}`))
     expect(view.timeline.map((entry) => entry.type)).toEqual(['case.opened'])
     expect((await staff(h, 'GET', '/api/staff/cases/case_unknown')).status).toBe(404)
+  })
+
+  it('adds calls to the inbox only when calling is configured, with staff paths and no guest contact', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    expect('calls' in await body<StaffInboxView>(await staff(h, 'GET', '/api/staff/inbox'))).toBe(false)
+    h.deps.phoneCallsWaiting = () => []
+    expect((await body<StaffInboxView>(await staff(h, 'GET', '/api/staff/inbox'))).calls).toEqual([])
+    const reads: number[] = []
+    h.deps.phoneCallsWaiting = () => {
+      reads.push(h.engine.events.length)
+      return [
+        { caseId, kind: 'browser', state: 'connected', since: '2026-11-28T11:58:00.000Z' as IsoTime },
+        { caseId: asId<CaseId>('case_unknown'), kind: 'browser', state: 'waiting', since: '2026-11-28T11:59:30.000Z' as IsoTime },
+        { caseId, kind: 'whatsapp_ai', state: 'waiting', since: '2026-11-28T11:59:00.000Z' as IsoTime },
+      ]
+    }
+    expect((await h.app.fetch(json('GET', '/api/staff/inbox'))).status).toBe(401)
+    expect(reads).toEqual([])
+    const before = h.engine.events.length
+    const view = await body<StaffInboxView>(await staff(h, 'GET', '/api/staff/inbox'))
+    expect(view.calls).toEqual([{
+      caseId, unitLabel: 'Flat A', buildingName: 'North House', guestName: 'Guest One',
+      kind: 'browser', state: 'connected', since: '2026-11-28T11:58:00.000Z', joinPath: '/staff/case/' + caseId + '#call',
+    }])
+    expect(JSON.stringify(view.calls)).not.toContain('+49')
+    expect(h.engine.events.length).toBe(before)
+    h.deps.phoneCallsWaiting = () => [{ caseId, kind: 'whatsapp_ai', state: 'waiting', since: '2026-11-28T11:59:00.000Z' as IsoTime }]
+    expect((await body<StaffInboxView>(await staff(h, 'GET', '/api/staff/inbox'))).calls?.[0]?.joinPath).toBe('/staff/case/' + caseId + '/whatsapp-call')
+    h.deps.phoneCallsWaiting = () => { throw new Error('unavailable') }
+    const failed = await staff(h, 'GET', '/api/staff/inbox')
+    expect(failed.status).toBe(200)
+    expect('calls' in await body<StaffInboxView>(failed)).toBe(false)
   })
 
   it('validates analytics report and range', async () => {

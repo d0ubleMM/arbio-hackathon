@@ -1,0 +1,35 @@
+/* The calls page and the strip at the top of the inbox, in the Service Desk style. */
+.calls-workspace { width: 100%; min-width: 0; max-width: 1450px; margin-inline: auto; padding: clamp(24px, 3vw, 46px); color: var(--ink); }
+.calls-heading { margin: 0 0 24px; }
+.calls-heading h1 { margin: 0; font-size: clamp(30px, 3vw, 43px); font-weight: 580; letter-spacing: -.045em; line-height: 1.16; }
+.calls-heading p { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+.calls-section-title { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.calls-workspace section + section { margin-top: 30px; }
+.call-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; max-width: 880px; }
+.call-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.call-card--waiting { border-color: var(--line-strong); box-shadow: 0 1px 0 var(--line); }
+.call-card__icon, .call-strip__icon { position: relative; display: grid; place-content: center; width: 42px; height: 42px; border-radius: 12px; background: var(--surface-3); color: var(--ink); }
+.call-card__icon .call-pulse, .call-strip__icon .call-pulse { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; }
+.call-card__body { min-width: 0; }
+.call-card__body h3 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.02em; }
+.call-card__guest { margin: 2px 0 0; color: var(--ink-2); font-size: 14px; }
+.call-card__meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+.call-card__since.is-waiting { color: var(--ink); font-weight: 600; }
+.call-card__actions, .call-strip__actions { display: flex; align-items: center; gap: 16px; }
+.calls-workspace .call-join, .inbox-workspace .call-join { min-height: 40px; padding: 8px 17px; border-radius: 999px; font-size: 14px; gap: 8px; white-space: nowrap; }
+.call-card__case, .call-strip__all { color: var(--ink-2); font-size: 14px; font-weight: 550; text-underline-offset: 3px; white-space: nowrap; }
+.call-card__case:hover, .call-strip__all:hover { color: var(--ink); }
+.calls-empty { display: flex; align-items: center; gap: 12px; max-width: 880px; margin: 0; padding: 22px 20px; border: 1px dashed var(--line-strong); border-radius: 16px; color: var(--muted); font-size: 15px; }
+.call-strip { display: flex; align-items: center; gap: 14px; margin: 0 0 18px; padding: 12px 14px 12px 12px; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--surface); }
+.call-strip__icon { width: 38px; height: 38px; }
+.call-strip__text { display: grid; gap: 1px; flex: 1; min-width: 0; margin: 0; }
+.call-strip__text strong { font-size: 15px; font-weight: 650; }
+.call-strip__text span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 670px) {
+  .calls-workspace { padding: 19px 14px 30px; }
+  .call-card { grid-template-columns: auto minmax(0, 1fr); padding: 16px; gap: 12px 14px; }
+  .call-card__actions { grid-column: 1 / -1; justify-content: space-between; }
+  .call-strip { flex-wrap: wrap; }
+  .call-strip__actions { width: 100%; justify-content: space-between; }
+  .calls-workspace .call-join, .inbox-workspace .call-join { min-height: 44px; }
+}

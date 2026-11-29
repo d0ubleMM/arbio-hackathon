@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import type { StaffCaseRow } from '@core/contracts'
+import type { StaffCallRow, StaffCaseRow } from '@core/contracts'
 import { useDemoName } from '../app/context'
 import { categoryLabel, formatDateTime } from '../app/format'
 import { errorText, useI18n } from '../app/i18n'
@@ -17,6 +17,8 @@ export function ResidentChatsPage() {
   }</StaffPage>
 }
 
+const noCalls: StaffCallRow[] = []
+
 type ChatRow = StaffCaseRow & { chat: NonNullable<StaffCaseRow['chat']> }
 
 function searchable(text: string): string {
@@ -26,7 +28,7 @@ function searchable(text: string): string {
 function Chats({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
   const { t, lang } = useI18n()
   const { view, error, reload } = useInbox(demo, enabled, 'staffChats', onSignedOut)
-  usePublishCounts(view?.counts)
+  usePublishCounts(view?.counts, view ? view.calls ?? noCalls : undefined)
   const [query, setQuery] = useState('')
   const chats = (view?.cases ?? []).filter((row): row is ChatRow => !!row.chat)
     .sort((a, b) => Date.parse(b.chat.at) - Date.parse(a.chat.at) || a.caseId.localeCompare(b.caseId))
