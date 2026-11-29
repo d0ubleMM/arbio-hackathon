@@ -1005,6 +1005,19 @@ it.each(['Das Display ist nicht lesbar.', 'Ich möchte einen Videochat.'])('deli
   expect(links[0]!.phone).toBe(handset)
 })
 
+it('opens the existing sandbox chat from the booking once the designated handset is paired', async () => {
+  const h = await service(undefined, { joinPhrase: 'join fixture' })
+  const { token } = h.http.tokens.issueGuestToken(h.stay.id)
+  async function chatUrl() {
+    const res = await h.app.request('/api/g/' + token + '/whatsapp', { method: 'POST' })
+    expect(res.status).toBe(200)
+    return new URL((await res.json() as { url: string }).url)
+  }
+  expect((await chatUrl()).searchParams.get('text')).toBe('join fixture')
+  await h.callback('inbound', h.incoming('Die Wohnung ist kalt.'))
+  expect((await chatUrl()).href).toBe('https://wa.me/' + sender)
+})
+
 it.each(['open', 'resolved', 'checkout'] as const)('rechecks a legacy outbound camera invitation when its booking or case is %s', async status => {
   const h = await service(undefined, { testLanguage: 'de' })
   await h.callback('inbound', h.incoming('Meine Heizung ist kalt.'))

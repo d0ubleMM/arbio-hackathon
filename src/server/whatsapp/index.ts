@@ -120,7 +120,11 @@ export function openWhatsApp(
   function stayInvite(id: ReservationId, selfService = false) {
     const stay = deps.directory.getReservation(id)
     if (!stay || !channel.valid(id, stay.guestId)) return
-    if (selfService && db.pairedStay(id,stay.guestId)) return 'https://wa.me/' + cfg.whatsappNumber
+    if (selfService) {
+      const paired = db.pairedStay(id, stay.guestId)
+      if (paired && (!cfg.sandbox || paired === cfg.testPhone)) return 'https://wa.me/' + cfg.whatsappNumber
+      if (cfg.sandbox && cfg.joinPhrase) return chatLink(cfg.joinPhrase)
+    }
     return chatLink('START ' + db.invite(id, stay.guestId, +deps.clock.now(), selfService))
   }
   function guestAvailable(id: ReservationId) {
@@ -155,8 +159,7 @@ export function openWhatsApp(
       },
       invite(id: ReservationId) {
         if (!guestAvailable(id)) return
-        // The sandbox joins the designated handset first and pairs it to the configured stay on its first message.
-        return cfg.sandbox && cfg.joinPhrase ? chatLink(cfg.joinPhrase) : stayInvite(id, true)
+        return stayInvite(id, true)
       },
     },
     caseForIncomingCall(phone: string) {
