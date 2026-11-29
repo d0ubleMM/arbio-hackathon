@@ -64,7 +64,7 @@ function HomeFallback({ error, onRetry }: { error: ApiError | null; onRetry: () 
 
 interface HomeProps {
   token: string
-  view: GuestHomeView & { whatsappAvailable?: boolean }
+  view: GuestHomeView
   busy: boolean
   caseHref: (caseId: string) => string
   onCall: (existing: GuestCaseView | undefined, text: string) => Promise<ApiError | null>
