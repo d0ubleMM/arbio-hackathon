@@ -1,7 +1,7 @@
 import { guestRequestedCompensation } from '@core/compensation-request'
 import { guestOwnsCase } from '@core/guest-access'
 import { liveCaseAccessible } from '@core/live-access'
-import { sameCleaningVisit } from '@core/live-cleanliness'
+import { currentCleaningComparison } from '@core/live-cleanliness'
 import { confirmedEntry } from '@core/decision/reactions/plan'
 import { isoTime } from '@core/contracts'
 import { PhotoPreparationBusy } from './io/photo-capacity'
@@ -413,12 +413,10 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
           result.transcript?.some(line => line.speaker === 'guest' && stillBroken.test(line.text))),
       } : result
       const comparison = feedback.cleanlinessComparison
-      if (comparison?.referencePurpose === 'before_work' && comparison.sourceTicketId &&
-          !sameCleaningVisit(loop.eventsOfCase(caseId), session.sessionId, comparison.sourceTicketId)) {
-        feedback = { ...feedback, cleanlinessComparison: {
-          verdict: 'unclear', sameArea: false, observation: caseState.language.startsWith('de')
-            ? 'Der Einsatz hat sich während der Liveansicht geändert.' : 'The visit changed during the live inspection.',
-        } }
+      if (comparison) {
+        feedback = { ...feedback, cleanlinessComparison: currentCleaningComparison(
+          caseState, session.sessionId, comparison, loop.eventsOfCase(caseId),
+        ) }
       }
       const events = await guarded(logger, 'decision.absorbLiveResult', () => core.decision.absorbLiveResult(loop.world(), caseId, feedback, mediaIds, coreDeps), {
         caseId,

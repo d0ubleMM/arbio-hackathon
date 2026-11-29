@@ -1,11 +1,14 @@
-import { RESERVED_FACTS } from '@core/contracts'
-import type { CaseState, CoreDeps, EventEnvelope, LiveInspectionResult, TicketState, TimeWindow, WorkRule, WorldState } from '@core/contracts'
+import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
+import type { CaseState, CoreDeps, EventEnvelope, LiveCleanlinessComparison, LiveInspectionResult, TicketState, TimeWindow, WorkRule, WorldState } from '@core/contracts'
 import { cleanerFor } from './reconciler/brief'
 import { accessAnswers } from './decision/reactions/plan'
 import { scopeCovers } from './ticket-desk'
 
 export const LIVE_CLEANING_RULE = 'live_spot_cleaning'
 const ARRIVAL_RULES = new Set(['cleaning_partner_decides', 'quick_clean', 'cleaning_quality_review'])
+const COMPLAINT_AREAS = new Map([
+  ['bathroom_dirty', 'bathroom'], ['kitchen_dirty', 'kitchen'], ['bedding_used', 'bedding'],
+])
 const VISIT_BOUNDARIES = new Set([
   'ticket.case_linked', 'ticket.dispatch_requested', 'ticket.dispatched', 'ticket.dispatch_failed', 'ticket.accepted',
   'ticket.declined', 'ticket.scheduled', 'ticket.work_reported', 'ticket.reopened', 'ticket.closed',
@@ -95,7 +98,7 @@ function beforePhoto(c: CaseState, job: TicketState & { visitEvidence?: readonly
 }
 
 /** A call may finish later than the image comparison. Check the job again in the serialized commit. */
-export function sameCleaningVisit(events: readonly EventEnvelope[], sessionId: string, ticketId: string): boolean {
+function sameCleaningVisit(events: readonly EventEnvelope[], sessionId: string, ticketId: string): boolean {
   for (let i = events.length - 1; i >= 0; i--) {
     const p = events[i].payload
     if (p.type === 'live.session_started') return p.sessionId === sessionId
@@ -106,6 +109,47 @@ export function sameCleaningVisit(events: readonly EventEnvelope[], sessionId: s
     if (p.type === 'ticket.updated' && (p.changes.scope !== undefined || p.changes.window !== undefined)) return false
   }
   return false
+}
+
+function complaintChangedDuringCall(events: readonly EventEnvelope[], sessionId: string): boolean {
+  let lastIssue: string | undefined
+  let inCall = false
+  for (const { payload } of events) {
+    if (payload.type === 'live.session_started') inCall = payload.sessionId === sessionId
+    if (payload.type !== 'facts.asserted') continue
+    for (const fact of payload.assertions) {
+      if (fact.key !== 'cleanliness.issue' || typeof fact.value !== 'string' || !fact.value.trim()) continue
+      if (inCall && fact.value !== lastIssue && (lastIssue !== undefined || isConfirmed(fact))) return true
+      lastIssue = fact.value
+    }
+  }
+  return false
+}
+
+/** The camera can finish after the guest has corrected which part of the apartment needs attention. */
+export function currentCleaningComparison(
+  c: CaseState, sessionId: string, result: LiveCleanlinessComparison, events: readonly EventEnvelope[],
+): LiveCleanlinessComparison {
+  const german = c.language.startsWith('de')
+  if (result.referencePurpose === 'before_work' && result.sourceTicketId && !sameCleaningVisit(events, sessionId, result.sourceTicketId)) {
+    return { verdict: 'unclear', sameArea: false, observation: german
+      ? 'Der Einsatz hat sich während der Liveansicht geändert.' : 'The visit changed during the live inspection.' }
+  }
+  const issue = c.facts['cleanliness.issue']
+  const area = isConfirmed(issue) && typeof issue.value === 'string' ? COMPLAINT_AREAS.get(issue.value) : undefined
+  const changed = complaintChangedDuringCall(events, sessionId)
+  const dirt = result.currentDirt
+  const applicableDirt = dirt && (area ? dirt.area === area : !issue && !changed)
+  if (changed) {
+    return { verdict: 'unclear', sameArea: false, observation: german
+      ? 'Der gemeldete Bereich hat sich während der Liveansicht geändert.' : 'The reported area changed during the live inspection.',
+      ...(applicableDirt && { currentDirt: dirt }) }
+  }
+  if (dirt && !applicableDirt) {
+    const { currentDirt: _stale, ...comparison } = result
+    return comparison
+  }
+  return result
 }
 
 /** The comparison adapter supplies structured observations. Text, transcripts and generic inferred facts cannot authorize work. */
