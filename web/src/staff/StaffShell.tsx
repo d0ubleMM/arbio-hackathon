@@ -88,7 +88,7 @@ export function StaffShell({ demo, session, counts, calls, onLogin, onLogout, on
                     <item.icon size={18}/><span>{item.label}</span>
                     {'ringing' in item && item.ringing && <span className="call-pulse rail-call-pulse" aria-hidden="true" />}
                     {'count' in item && typeof item.count === 'number' && item.count > 0 && <span className={'rail-count num' + ('ringing' in item && item.ringing ? ' rail-count--call' : '')}
-                      {...('ringing' in item && item.ringing ? { 'aria-label': t('staff.nav.callsWaiting', { n: item.count }) } : {})}>{item.count}</span>}
+                      {...('ringing' in item && item.ringing ? { 'aria-label': callsShortText(item.count, lang) } : {})}>{item.count}</span>}
                   </NavLink>)}
                 </div>)}
               </nav>

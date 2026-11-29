@@ -126,7 +126,7 @@ describe('calls entry in the sidebar', () => {
     const html = shell([call(), call({ caseId: asId('cas-2') }), running])
     expect(html).toContain('href="/staff/calls"')
     expect(html).toContain('<span>Anrufe</span>')
-    expect(html).toContain('aria-label="2 warten"')
+    expect(html).toContain('aria-label="2 Anrufe warten"')
     expect(html).toContain('rail-count--call')
     expect(html).toContain('call-pulse rail-call-pulse')
     expect(html).toContain('2 Anrufe warten')

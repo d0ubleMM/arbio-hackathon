@@ -342,7 +342,7 @@ describe('staff views', () => {
     const view = await body<StaffInboxView>(await staff(h, 'GET', '/api/staff/inbox'))
     expect(view.calls).toEqual([{
       caseId, unitLabel: 'Flat A', buildingName: 'North House', guestName: 'Guest One',
-      kind: 'browser', state: 'connected', since: '2026-11-28T11:58:00.000Z', joinPath: '/staff/case/' + caseId,
+      kind: 'browser', state: 'connected', since: '2026-11-28T11:58:00.000Z', joinPath: '/staff/case/' + caseId + '#call',
     }])
     expect(JSON.stringify(view.calls)).not.toContain('+49')
     expect(h.engine.events.length).toBe(before)

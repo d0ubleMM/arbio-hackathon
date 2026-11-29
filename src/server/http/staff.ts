@@ -88,7 +88,7 @@ function superseded(world: WorldState, key: string, scope: KnowledgeScope): Know
 /** The calls page path for one call: the WhatsApp AI desk has its own page, every other call joins on the case. */
 export function callJoinPath(caseId: CaseId, kind: StaffCallRow['kind']): string {
   const base = '/staff/case/' + encodeURIComponent(caseId)
-  return kind === 'whatsapp_ai' ? base + '/whatsapp-call' : base
+  return kind === 'whatsapp_ai' ? base + '/whatsapp-call' : base + '#call'
 }
 
 /** Adds the calls of open cases to the inbox view. Reading them changes no call. */

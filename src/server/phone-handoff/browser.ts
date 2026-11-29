@@ -747,7 +747,7 @@ export function createBrowserCalls({
       const r = current(id)
       if (!available(r) || r.state !== 'waiting' || r.video_scope || (r.bridge && !bridgeActive?.(r.id))) return
       // An invitation the guest has not opened yet keeps nobody waiting.
-      if (!r.bridge && r.guest_ok === null && !r.staff_id) return
+      if (!r.bridge && r.guest_ok === null) return
       const joined = !!r.staff_id && deps.tokens.hasActiveStaffSession?.(r.staff_id) !== false
       return { whatsApp: r.bridge === 1, joined, since: r.expires - roomLifetime }
     },
