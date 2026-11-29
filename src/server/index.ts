@@ -288,6 +288,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const wa = deskWhatsAppConfig(process.env, logger)
   if (wa) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
+      operatorFiling: process.env.ARBIO_WHATSAPP_CALL_TICKETS === 'operator',
       nativeCalling:wa.nativeCalling, agentCalling:live?.geminiCaller===true, resolveWhatsAppCase:phone => runtime.whatsapp?.caseForIncomingCall(phone),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
     runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
