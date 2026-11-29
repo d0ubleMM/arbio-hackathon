@@ -52,6 +52,7 @@ export function openWhatsApp(
     send?: (phone: string, body: string, ref: string) => Promise<string>
     phone?: (id: CaseId, number: string, callback?: {requestId:string}) => Promise<string | undefined>
     phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
+  agentRooms?: import('../phone-handoff/agent-room').WhatsAppAgentCalls
   } = {},
 ) {
   if (!deps.redactor) throw Error('WhatsApp requires case redaction')

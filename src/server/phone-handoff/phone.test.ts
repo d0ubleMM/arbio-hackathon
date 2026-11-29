@@ -6,11 +6,12 @@ import { expect, it, vi } from 'vitest'
 import { asId, type RedactedText, type ReservationId } from '@core/contracts'
 import { createHarness, json } from '../http/test-support'
 import { createApp } from '../http/app'
+import { deferred } from '../engine/test-support'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { createCasePhoneHandoff } from './index'
 import { CallbackRejected, phoneProvider, type PhoneConfig } from './provider'
 import { testKeys } from '@adapters/vonage/testing'
-import { filePhoneAgreements } from './filing'
+import { fileAgreedTurns, filePhoneAgreements, type CallTurn } from './filing'
 
 const origin = 'https://test.arbio.invalid'
 const cfg: PhoneConfig = {
@@ -30,7 +31,7 @@ const transcript = (staff = 'I will send the cleaning team.', guest = 'Yes, plea
     { transcript: [{ sentence: staff, timestamp: 100, words: [{ confidence }] }] },
   ],
 })
-async function fixture(pstn = true, native = false) {
+async function fixture(pstn = true, native = false, agentCalling = false, operatorFiling = false) {
   const h = createHarness({ env: { PUBLIC_BASE_URL: origin } }),
     deps = h.deps
   deps.redactor = { generic: (s) => s as RedactedText, forReservation: () => (s) => s as RedactedText }
@@ -52,6 +53,8 @@ async function fixture(pstn = true, native = false) {
       deps,
       directory: dir,
       config: pstn ? cfg : undefined,
+      agentCalling,
+      operatorFiling,
       nativeCalling: native ? { ...cfg, endpoint: { type: 'sip', uri: 'sip:guestdesk@example.invalid' } } : undefined,
       resolveWhatsAppCase: sender => sender === verified ? deps.engine.world().cases[id] : undefined,
       provider,
@@ -431,6 +434,116 @@ it.each(['room', 'ordinary chat', 'previous room', 'different reservation'] as c
     }
   },
 )
+
+const offer = 'I will send the cleaning team.'
+const staffTurn = (text: string, reliable = true) => ({ speaker: 'staff' as const, text, reliable })
+const guestTurn = (text: string, reliable = true) => ({ speaker: 'guest' as const, text, reliable })
+const yesTurn = guestTurn('Yes.')
+it.each<{
+  example: string
+  turns: Omit<CallTurn, 'at'>[]
+  tickets: number
+}>([
+  {
+    example: 'an unrelated staff question',
+    turns: [staffTurn(offer), staffTurn('Can you hear me?'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'an unrelated question in the same turn',
+    turns: [staffTurn(offer + ' Is the window open?'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'a transcribed question with a full stop',
+    turns: [staffTurn('Ich schicke die Reinigung, ist das Fenster offen.'), guestTurn('Ja.')],
+    tickets: 0,
+  },
+  {
+    example: 'a confirmation prompt after a comma-separated question',
+    turns: [staffTurn('I will send the cleaner, is the door open, is that okay?'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'a question transcribed without punctuation',
+    turns: [staffTurn('Ich schicke die Reinigung ist das Fenster offen'), guestTurn('Ja.')],
+    tickets: 0,
+  },
+  {
+    example: 'a visit availability question after a commitment',
+    turns: [staffTurn('I will send the cleaner. Will you be home.'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'the guest changing subject',
+    turns: [staffTurn(offer), guestTurn('When is checkout?'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'an unreliable intervening turn',
+    turns: [staffTurn(offer), guestTurn('Yes.', false), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'a confirmation prompt following a different question',
+    turns: [staffTurn(offer), staffTurn('Ist das Fenster offen'), staffTurn('Passt das für dich?'), guestTurn('Ja.')],
+    tickets: 0,
+  },
+  {
+    example: 'two questions in one turn',
+    turns: [staffTurn(offer + ' Is the window open? Is that okay?'), yesTurn],
+    tickets: 0,
+  },
+  { example: 'direct agreement', turns: [staffTurn(offer), yesTurn], tickets: 1 },
+  {
+    example: 'a commitment including the time',
+    turns: [staffTurn('I will send the cleaner at 2 p.m. tomorrow.'), yesTurn],
+    tickets: 1,
+  },
+  {
+    example: 'a separate confirmation prompt',
+    turns: [staffTurn('Ich schicke die Reinigung.'), staffTurn('Passt das für dich?'), guestTurn('Ja, bitte.')],
+    tickets: 1,
+  },
+  {
+    example: 'a confirmation prompt in the same turn',
+    turns: [staffTurn(offer + ' Does that work for you?'), yesTurn],
+    tickets: 1,
+  },
+  {
+    example: 'a confirmed offer involving two teams',
+    turns: [staffTurn('I will send the cleaning team and contact maintenance. Is that okay?'), yesTurn],
+    tickets: 2,
+  },
+])('checks what the guest agreed to in the case of $example', async ({ turns, tickets }) => {
+  const f = await fixture(false)
+  try {
+    const call = randomUUID()
+    const ordered = turns.map((turn, at) => ({ ...turn, at }))
+    const file = () => fileAgreedTurns(f.deps, f.id, asId('operator'), call, ordered)
+    const result = await file()
+    expect(result.state).toBe(tickets ? 'filed' : 'review')
+    expect(await file()).toEqual(result)
+    const ledger = f.deps.engine.eventsOfCase(f.id).map(event => event.payload)
+    expect(ledger.filter(event => event.type === 'ticket.created')).toHaveLength(tickets)
+    expect(ledger.filter(event => event.type === 'question.asked' && event.bundleKey === 'phone-review/' + call))
+      .toHaveLength(tickets ? 0 : 1)
+  } finally {
+    await f.close()
+  }
+})
+
+it('respects an intervening staff question when combining the two provider transcript channels', async () => {
+  const f = await fixture()
+  try {
+    const raw = transcript(offer, 'Yes.')
+    raw.channels[1].transcript.push({ sentence: 'Can you hear me?', timestamp: 150, words: [{ confidence: 1 }] })
+    expect(await filePhoneAgreements(f.deps, f.id, asId('operator'), randomUUID(), raw))
+      .toEqual({ state: 'review', tickets: [] })
+  } finally {
+    await f.close()
+  }
+})
 
 it('a second phone agreement for the same work preserves one job, while a different scope reaches staff', async () => {
   const f = await fixture()
@@ -832,5 +945,209 @@ it('uses application JWT authentication and fixed case hooks for Voice API submi
     expect(send).toHaveBeenCalledTimes(2)
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed', 'operator unclear'] as const)(
+  'keeps a WhatsApp caller on the same call and scopes the ticket to both consents (%s)',
+  async (scenario) => {
+    const manual = scenario.startsWith('operator')
+    const withdrew = scenario.endsWith('withdraws')
+    const f = await fixture(manual, false, true, manual)
+    try {
+      let older: string | undefined
+      if (scenario === 'confirmed') {
+        older = await f.svc().invite(f.id, phone)
+        expect(older).toContain('/phone/')
+      }
+      const desk = '/api/staff/cases/' + f.id + '/phone'
+      const base = desk + '/agent',
+        attempt = randomUUID()
+      const link = 'https://call.whatsapp.com/voice/abcdefghijklmnopqrstuv'
+      const model = vi.spyOn(f.deps.engine, 'startLiveSession').mockImplementation(async (req) => {
+        expect(req.authorized?.()).toBe(true)
+        expect(req.onlyIfIdle).toBe(true)
+        expect(req.finalizeStart?.({ sessionId: 'live_test', sessionToken: 'model-fixture' })).toBe(true)
+        return { ok: true, sessionId: 'live_test', sessionToken: 'model-fixture' }
+      })
+      expect((await f.get(base)).status).toBe(401)
+      const registered = await f.parse<{ rooms: { ref: string }[] }>(f.post(base, { link }, f.staff))
+      const ref = registered.rooms[0]!.ref,
+        bridge = base + '/' + ref,
+        input = bridge + '/guest'
+      expect((await f.post(bridge + '/start', { attempt, consent: true }, f.staff)).status).toBe(404)
+      expect(f.svc().agentRooms.offer(f.id, phone, 'voice')).toBe(ref)
+      expect(f.svc().agentRooms.invitation(f.id, phone, ref)).toContain(link)
+      expect(f.svc().agentRooms.invitation(f.id, '491555559111', ref)).toBeUndefined()
+      expect(await f.parse(f.post(bridge + '/start', { attempt, consent: true }, f.staff))).toEqual({
+        token: 'model-fixture',
+      })
+      expect((await f.post(bridge + '/start', { attempt: randomUUID(), consent: true }, f.staff)).status).toBe(
+        409,
+      )
+      if (older) {
+        const token=older.match(/\/phone\/([^\s]+)/)?.[1]
+        expect(await f.parse(f.get(bridge+'/presence',{...f.staff,'x-bridge-attempt':attempt}))).toMatchObject({needsTeam:false})
+        expect((await f.post('/api/phone/web/'+token+'/consent',{transcription:false})).ok).toBe(false)
+      }
+      const { callId } = await f.parse<{ callId: string }>(f.post(bridge + '/handover', { attempt }, f.staff))
+      expect(model).toHaveBeenCalledTimes(1)
+      expect(model.mock.calls[0]![0].authorized?.()).toBe(false)
+      if (!manual) expect(await f.svc().invite(f.id, phone)).toBeUndefined()
+      const h = { ...f.staff, 'x-bridge-attempt': attempt }
+      expect(await f.parse(f.get(input + '/state', h))).toMatchObject({ notes: false })
+      const decisions = f.svc().agentRooms
+      decisions.consent(f.id, phone, ref, true, 3)
+      decisions.consent(f.id, phone, ref, false, 6)
+      decisions.consent(f.id, phone, ref, true, 5)
+      decisions.consent(f.id, phone, ref, true, 6)
+      const staff = desk + '/browser'
+      await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
+      await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+      const offerTime = Date.now() - 3_000
+      let revision: string | undefined
+      async function say(path: string, text: string, staffSide: boolean, atRevision = revision) {
+        return f.svc().app.request(new URL(path, origin), {
+          method: 'POST',
+          headers: {
+            ...h,
+            'content-type': 'audio/wav',
+            'x-turn-id': randomUUID(),
+            'x-call-id': callId,
+            'x-turn-capture-from': String(offerTime + (staffSide ? 0 : 1_000)),
+            'x-turn-capture-until': String(offerTime + (staffSide ? 500 : 1_300)),
+            ...(atRevision ? { 'x-transcription-revision': atRevision } : {}),
+            ...(staffSide ? {} : { 'x-bridge-attempt': attempt }),
+          },
+          body: Buffer.from(text),
+        })
+      }
+      expect(await f.parse(f.get(input + '/state', h))).toMatchObject({ notes: false })
+      expect((await say(input + '/turn', 'unconsented words', false)).status).toBe(403)
+      expect(f.svc().agentRooms.consent(f.id, '491555559111', ref, true, 10)).toBe(false)
+      expect(f.svc().agentRooms.consent(f.id, phone, ref, true, 10)).toBe(true)
+      const granted = await f.parse<{ notes: boolean; consentRevision: string }>(f.get(input + '/state', h))
+      expect(granted.notes).toBe(true)
+      revision = granted.consentRevision
+      expect((await f.post(input + '/turn', { key: randomUUID(), text: 'Yes.' }, h)).status).toBe(415)
+      expect((await say(staff + '/call/turn', 'I will send the cleaning team.', true)).status).toBe(200)
+      if (withdrew) {
+        const started = deferred(),
+          resume = deferred()
+        f.stt.mockImplementationOnce(async (bytes) => {
+          started.resolve()
+          await resume.promise
+          return Buffer.from(bytes).toString()
+        })
+        const delayed = say(input + '/turn', 'This must never be saved.', false)
+        await started.promise
+        if (scenario === 'staff withdraws') {
+          for (const allowed of [false, true])
+            await f.parse(f.post(staff + '/consent', { transcription: allowed }, f.staff))
+        } else {
+          for (const allowed of [false, true])
+            expect(f.svc().agentRooms.consent(f.id, phone, ref, allowed, allowed ? 12 : 11)).toBe(true)
+        }
+        resume.resolve()
+        expect((await delayed).status).toBe(403)
+        expect((await say(staff + '/call/turn', 'Stale staff recording', true)).status).toBe(403)
+        expect((await say(input + '/turn', 'Stale guest recording', false)).status).toBe(403)
+        revision = (await f.parse<{ consentRevision: string }>(f.get(input + '/state', h))).consentRevision
+        expect(
+          f.deps.engine
+            .eventsOfCase(f.id)
+            .some((e) => JSON.stringify(e.payload).includes('must never be saved')),
+        ).toBe(false)
+      }
+      const answer = scenario === 'operator unclear' ? 'Can you hear me?' : 'Yes, please.'
+      expect((await say(input + '/turn', answer, false)).status).toBe(200)
+      expect((await f.post(input + '/end', {}, h)).status).toBe(204)
+      const expected = scenario === 'confirmed' ? 1 : 0
+      if (expected)
+        expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([
+          { caseIds: [f.id], team: 'cleaning' },
+        ])
+      await f.post(input + '/end', {}, h)
+      expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(expected)
+      expect(f.stt).toHaveBeenCalledTimes(withdrew ? 3 : 2)
+      if (manual) {
+        expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'operator_review', ticketFiling: 'operator' })
+        expect(f.deps.engine.eventsOfCase(f.id).some(e => e.payload.type === 'question.asked' && e.payload.bundleKey === 'phone-review/' + ref)).toBe(false)
+      }
+    } finally {
+      await f.close()
+    }
+  },
+)
+
+it('keeps an already answered web phone room when a WhatsApp AI call is requested', async () => {
+  const f = await fixture(false, false, true)
+  try {
+    const previous = await f.svc().invite(f.id, phone)
+    const token = previous?.match(/\/phone\/([^\s]+)/)?.[1]
+    expect(token).toBeTruthy()
+    expect((await f.post('/api/phone/web/' + token + '/consent', { transcription: false })).status).toBe(200)
+    expect(f.svc().agentRooms.waitForLink(f.id, phone, 'voice')).toBe(false)
+    expect(
+      f.svc().agentRooms.offer(f.id, phone, 'voice', 'https://call.whatsapp.com/voice/abcdefghijklmnopqrstuv'),
+    ).toBeUndefined()
+    expect((await f.get('/api/phone/web/' + token)).status).toBe(200)
+  } finally {
+    await f.close()
+  }
+})
+
+it('calls staff from the recorded urgent Gemini result even if the relay tab misses the handover message', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const f = await fixture(false, false, true)
+  try {
+    const base = '/api/staff/cases/' + f.id + '/phone/agent'
+    const attempt = randomUUID()
+    vi.spyOn(f.deps.engine, 'startLiveSession').mockImplementation(async (req) => {
+      req.finalizeStart?.({ sessionId: 'live_escalate', sessionToken: 'fixture' })
+      return { ok: true, sessionId: 'live_escalate', sessionToken: 'fixture' }
+    })
+    const ref = f
+      .svc()
+      .agentRooms.offer(f.id, phone, 'voice', 'https://call.whatsapp.com/voice/sonlySyntheticReceiptXYZ')!
+    expect((await f.post(base + '/' + ref + '/start', { attempt, consent: true }, f.staff)).status).toBe(200)
+    const actor = { kind: 'system', component: 'live' } as const
+    await f.deps.engine.submit([
+      { actor, payload: { type: 'live.session_started', caseId: f.id, sessionId: 'live_escalate' } },
+      {
+        actor,
+        payload: {
+          type: 'live.session_completed',
+          caseId: f.id,
+          sessionId: 'live_escalate',
+          endReason: 'needs_human',
+          summary: ['The guest needs someone from the team.'],
+          stillIds: [],
+          clipIds: [],
+          missingEvidence: [],
+        },
+      },
+    ])
+    await vi.advanceTimersByTimeAsync(5000)
+    const state = await f.get(base + '/' + ref + '/guest/state', { ...f.staff, 'x-bridge-attempt': attempt })
+    expect(state.status).toBe(200)
+    expect(f.deps.engine.eventsOfCase(f.id).filter((e) => e.payload.type === 'case.handed_over')).toHaveLength(
+      1,
+    )
+    expect((await f.post(base + '/' + ref + '/handover', { attempt }, f.staff)).status).toBe(200)
+    expect(f.deps.engine.eventsOfCase(f.id).filter((e) => e.payload.type === 'case.handed_over')).toHaveLength(
+      1,
+    )
+    const end = base + '/' + ref + '/end'
+    expect((await f.post(end, { attempt: randomUUID() }, f.staff)).status).toBe(409)
+    const headers = { ...f.staff, 'x-bridge-attempt': attempt }
+    expect((await f.get(base + '/' + ref + '/guest/state', headers)).status).toBe(200)
+    expect((await f.post(end, { attempt }, f.staff)).status).toBe(204)
+    expect((await f.get(base + '/' + ref + '/guest/state', headers)).status).toBe(409)
+    expect(await f.parse(f.get('/api/staff/cases/' + f.id + '/phone', f.staff))).toMatchObject({ state: 'unrecorded' })
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
+  } finally {
+    await f.close()
+    vi.useRealTimers()
   }
 })

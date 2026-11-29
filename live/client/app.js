@@ -569,19 +569,15 @@ streamCanvas.addEventListener('pointerup', endPointerStroke)
 streamCanvas.addEventListener('pointercancel', endPointerStroke)
 
 const talk = $('btn-talk')
-const pressStart = (e) => {
-  e.preventDefault()
-  const s = store.get()
-  if (s.micMode !== 'ptt') {
-    room?.setMicEnabled(!s.micOpen)
-    return store.set({ micOpen: !s.micOpen })
-  }
-  player?.flush() // pressing to talk interrupts the assistant
+// The talk button is a toggle: one tap starts the guest's turn, the next tap ends and sends it. Nobody has to
+// hold the button. In hands-free mode a tap switches the microphone on or off.
+const startTurn = () => {
+  player?.flush() // starting to talk interrupts the assistant
   if (speakInBrowser) speechSynthesis.cancel()
   room?.setMicEnabled(true)
   store.set({ talking: true })
 }
-const pressEnd = () => {
+const endTurn = () => {
   const s = store.get()
   if (s.micMode !== 'ptt' || !s.talking) return
   store.set({ talking: false })
@@ -589,7 +585,14 @@ const pressEnd = () => {
   // Let the last 100 ms chunk go out, then close the turn.
   setTimeout(() => conn?.sendJson({ type: 'turn_end' }), 150)
 }
-talk.addEventListener('pointerdown', pressStart)
-talk.addEventListener('pointerup', pressEnd)
-talk.addEventListener('pointercancel', pressEnd)
-talk.addEventListener('pointerleave', pressEnd)
+const toggleTalk = (e) => {
+  e.preventDefault()
+  const s = store.get()
+  if (s.micMode !== 'ptt') {
+    room?.setMicEnabled(!s.micOpen)
+    return store.set({ micOpen: !s.micOpen })
+  }
+  if (s.talking) endTurn()
+  else startTurn()
+}
+talk.addEventListener('click', toggleTalk)

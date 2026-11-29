@@ -818,7 +818,8 @@ export function createPilotApp(config: PilotConfig) {
       ticketActor: pilotTicketActor,
       callPresence: store.callPresence,
       hasActiveStaffSession: store.tokens.hasActiveStaffSession,
-      submitStaffCall: (id, lastSeq, events, claiming) => store.transact(() => {
+      submitStaffCall: (id, lastSeq, events, claiming, authorized) => store.transact(() => {
+        if (authorized && !authorized()) throw new CallConflict()
         if (claiming && store.tokens.hasActiveStaffSession(claiming.from) && store.callPresence.present(id, claiming.callId, claiming.from))
           throw new CallConflict()
         if ((store.engine.eventsOfCase(id).at(-1)?.seq ?? 0) !== lastSeq ||
