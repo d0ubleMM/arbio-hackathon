@@ -13,6 +13,7 @@ import type {
 } from '@core/contracts'
 import { prepareStoredPhoto } from './io/photo-metadata'
 import { describeError } from './util'
+import { createCleaningComparison, type CleaningComparisonDeps } from './live-cleaning-reference'
 
 /** The part of the engine the live sink talks to (an EngineHandle is one). */
 export interface LiveSinkHost {
@@ -23,6 +24,7 @@ export interface LiveSinkHost {
 
 export interface LiveSinkOptions {
   media: MediaStore
+  cleaningComparison?: CleaningComparisonDeps
   uploadValidator: UploadValidator
   logger: Logger
   /**
@@ -49,6 +51,9 @@ export function createLiveSink(options: LiveSinkOptions): LiveSessionSink {
   const { media, logger } = options
 
   return {
+    ...(options.cleaningComparison && { compareCleanliness: createCleaningComparison(
+      options.cleaningComparison, media, options.uploadValidator, () => options.host()?.world(),
+    ) }),
     async storeMedia(input): Promise<{ mediaRef: string }> {
       const host = requireHost(options)
       const caseId = input.caseRef as CaseId
