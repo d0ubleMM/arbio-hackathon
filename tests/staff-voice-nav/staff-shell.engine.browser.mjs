@@ -53,6 +53,20 @@ try {
   const caseId = await engine.openCase({ reservationId: reservation.id, channel: 'web', language: 'en' })
   const initialOwner = engine.world().cases[caseId].owner
   assert.equal(initialOwner.kind, 'agent')
+  const unrelatedReservation = deps.directory.listReservations().find(item => item.id !== reservation.id && item.status !== 'cancelled')
+  assert.ok(unrelatedReservation)
+  const unrelatedCaseId = await engine.openCase({ reservationId: unrelatedReservation.id, channel: 'web', language: 'en' })
+  const ticketId = deps.ids.next('ticket')
+  const { buildingId, unitId } = engine.world().cases[caseId]
+  const ticketTitle = 'Fixture heating repair'
+  await engine.submit([{
+    actor: { kind: 'system', component: 'sim' },
+    payload: { type: 'ticket.created', ticketId, caseIds: [caseId], scope: { level: 'unit', buildingId, unitId },
+      team: 'maintenance', skill: 'heating', category: 'heating', title: ticketTitle, guestLabel: ticketTitle,
+      priority: 'high', needsAccess: false,
+      brief: { problem: [], tried: [], equipment: [], evidence: [], access: { mode: 'unknown' }, missingEquipment: [], likelyParts: [] },
+      derivedFrom: { playbookId: 'heating', playbookVersion: 1, workRuleId: 'repair_boiler_urgent' }, dedupeKey: ticketId },
+  }])
 
   const config = loadConfig({
     DEMO_MODE: '1',
@@ -122,11 +136,22 @@ try {
   await dock.getByText(read.action.text, { exact: true }).waitFor()
   assert.equal(engine.world().cases[caseId].owner.kind, 'agent')
 
+  await dock.evaluate(element => { element.dataset.browserFixture = 'persistent' })
   await page.locator('.rail-nav a[href="/staff/tickets"]').click()
   await page.getByRole('button', { name: /^Cases / }).click()
-  await page.locator(`main a[href="/staff/case/${caseId}"]`).click()
-  await page.getByRole('button', { name: 'Take over case', exact: true }).waitFor()
+  await page.locator(`main a[href="/staff/case/${caseId}"]`).waitFor()
+  await page.getByRole('button', { name: /^Tickets /, exact: false }).click()
+  await page.locator(`button[data-ticket="${ticketId}"]`).click()
+  await page.waitForURL(url => url.searchParams.get('ticket') === ticketId)
+  const drawer = page.getByRole('dialog', { name: ticketTitle })
+  await drawer.getByTestId('staff-voice-dock').waitFor()
+  assert.equal(await drawer.getByTestId('staff-voice-dock').getAttribute('data-browser-fixture'), 'persistent')
+  const sent = page.waitForRequest(request => request.url().endsWith(`${prefix}/command`))
   const stage = await command('Take over')
+  const { uiContext } = (await sent).postDataJSON()
+  assert.equal(uiContext.activeTab, 'tickets')
+  assert.equal(uiContext.teamFilter, 'all')
+  assert.deepEqual(uiContext.focused, { kind: 'ticket', id: ticketId })
   assert.equal(stage.kind, 'stage_confirmation')
   assert.equal(stage.effectPreview.affectedCases, 1)
   assert.equal(stage.requiresSecondFactor, false)
@@ -141,7 +166,13 @@ try {
   assert.equal(receipt.status, 'committed')
   assert.deepEqual(receipt.committedEventTypes, ['case.taken_over'])
   assert.equal(engine.world().cases[caseId].owner.kind, 'staff')
+  assert.equal(engine.world().cases[unrelatedCaseId].owner.kind, 'agent')
   assert.equal(engine.eventsOfCase(caseId).filter(({ payload }) => payload.type === 'case.taken_over').length, 1)
+  await drawer.getByRole('button', { name: 'Dismiss' }).click()
+  await drawer.waitFor({ state: 'hidden' })
+  assert.equal(await dock.getAttribute('data-browser-fixture'), 'persistent')
+  await page.getByRole('button', { name: /^Cases / }).click()
+  await page.locator(`main a[href="/staff/case/${caseId}"]`).click()
   await page.getByRole('button', { name: 'Hand back to the assistant', exact: true }).waitFor()
   assert.deepEqual(browserErrors, [])
   console.log('Staff shell browser regression passed against mounted routes and real engine')

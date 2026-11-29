@@ -1,4 +1,4 @@
-export { StaffVoiceDock } from './StaffVoiceDock'
+export { StaffVoiceDock, StaffVoicePlacement } from './StaffVoiceDock'
 export type { StaffVoiceDockProps } from './StaffVoiceDock'
 export {
   applyBackofficeEffect,
