@@ -46,30 +46,103 @@ const sampleRate = 24_000
 const frameMs = 20
 const frameSize = ((sampleRate * frameMs) / 1000) * 2
 const maxFrames = MAX_AUDIO_PACKET / frameSize
+const packetJitterMs = 160
+
+// Local ringback is played only to the handset. Use short fades at either end to avoid clicks.
+const ringback = Buffer.alloc(16_000 * 0.24 * 2)
+for (let i = 0; i < ringback.length / 2; i++) {
+  const envelope = Math.min(1, i / 160, (ringback.length / 2 - 1 - i) / 160)
+  ringback.writeInt16LE(Math.round(620 * envelope * Math.sin((2 * Math.PI * 425 * i) / 16_000)), i * 2)
+}
+
+type CaptureWindow = { from: number; until: number }
+
+/** These are local gateway-observation bounds, never handset capture times. A complete
+ * decoded WebSocket packet arrives together; include its full sample duration on the lower edge. */
+function captureClock() {
+  const wallStart = Date.now(),
+    monoStart = performance.now()
+  let previousWall: number | undefined,
+    previousMono: number | undefined,
+    burstMs = 0
+  return {
+    stalled: () => previousMono !== undefined && performance.now() - previousMono > packetJitterMs,
+    accept(bytes: number): CaptureWindow | undefined {
+      const until = Date.now(),
+        now = performance.now(),
+        packetMs = bytes / 32 // mono 16-bit PCM at 16 kHz
+      const elapsed = previousMono === undefined ? packetMs : now - previousMono
+      const clockJump =
+        (previousWall !== undefined && until < previousWall) ||
+        Math.abs(until - wallStart - (now - monoStart)) > frameMs
+      previousWall = until
+      previousMono = now
+      burstMs = Math.max(0, burstMs + packetMs - elapsed)
+      if (clockJump || elapsed > packetMs + packetJitterMs || burstMs > packetJitterMs) return
+      return { from: Math.floor(until - packetMs), until }
+    },
+  }
+}
+
+/** Include prior receipts that may still contribute a partial frame or interpolation sample. */
+function timedFramer() {
+  const audio = new PcmFramer(16_000, sampleRate, frameMs)
+  // null means no input yet; undefined means an input's timing could not be established.
+  let carry: CaptureWindow | undefined | null = null,
+    prior: CaptureWindow | undefined | null = null
+  function combined(
+    a: CaptureWindow | undefined | null,
+    b: CaptureWindow | undefined,
+  ): CaptureWindow | undefined {
+    if (a === null) return b
+    if (!a || !b) return
+    return { from: Math.min(a.from, b.from), until: Math.max(a.until, b.until) }
+  }
+  return {
+    push(chunk: Uint8Array, observed?: CaptureWindow) {
+      const window = combined(carry, observed),
+        frames = audio.push(chunk)
+      carry = frames.length ? combined(prior, observed) : window
+      prior = observed
+      return { frames, window }
+    },
+    drain() {
+      return { pcm: audio.drain(), window: carry ?? undefined }
+    },
+  }
+}
 
 /** Only submitted guest speech can become a note. Silence and short clicks do not make turns. */
-function guestSpeech(emit: (wav: Uint8Array) => void) {
-  let frames: Buffer[] = [],
+function guestSpeech(emit: (wav: Uint8Array, window?: CaptureWindow) => void) {
+  let frames: { pcm: Buffer; window?: CaptureWindow }[] = [],
     loudFrames = 0,
     quietFrames = 0,
     speaking = false
   function discard() {
-    for (const frame of frames) frame.fill(0)
+    for (const frame of frames) frame.pcm.fill(0)
     frames = []
     loudFrames = quietFrames = 0
     speaking = false
   }
   function flush() {
-    if (speaking) emit(encodeWav(Buffer.concat(frames), sampleRate))
+    if (speaking) {
+      const from = frames[0]?.window?.from,
+        until = frames.at(-1)?.window?.until
+      const window =
+        from !== undefined && until !== undefined && frames.every((frame) => frame.window)
+          ? { from, until }
+          : undefined
+      emit(encodeWav(Buffer.concat(frames.map((frame) => frame.pcm)), sampleRate), window)
+    }
     discard()
   }
-  function push(frame: Buffer) {
+  function push(frame: Buffer, window?: CaptureWindow) {
     let squares = 0
     for (let offset = 0; offset < frame.length; offset += 2) squares += frame.readInt16LE(offset) ** 2
     const loud = squares / (frame.length / 2) > 420 ** 2
-    frames.push(Buffer.from(frame))
+    frames.push({ pcm: Buffer.from(frame), window })
     if (!speaking) {
-      if (frames.length > 9) frames.shift()!.fill(0)
+      if (frames.length > 9) frames.shift()!.pcm.fill(0)
       loudFrames = loud ? loudFrames + 1 : 0
       if (loudFrames >= 5) speaking = true
     } else {
@@ -116,10 +189,13 @@ export async function startNativeHuman({
     jobs = 0
   let timer: ReturnType<typeof setTimeout> | undefined, finishing: Promise<void> | undefined
   const answerBy = performance.now() + initialAnswerWindow
-  let answered = false
+  let answered = false,
+    nextRing = performance.now() + 1500
   let removeAudio: void | (() => void), removeClose: void | (() => void)
-  let framer = new PcmFramer(16_000, sampleRate, frameMs)
+  let framer = timedFramer()
   const frames: Buffer[] = []
+  const timing = captureClock()
+  let lastCapture: CaptureWindow | undefined
   let writes = Promise.resolve()
   const request = (path: string, init: RequestInit = {}) =>
     browser.app.fetch(
@@ -147,7 +223,7 @@ export async function startNativeHuman({
     const revision = browser.captureRevision(caseId)
     return revision?.startsWith(ref + '/') ? revision : undefined
   }
-  const speech = guestSpeech((wav) => {
+  const speech = guestSpeech((wav, window) => {
     if (!speechRevision || noteRevision() !== speechRevision || jobs >= 3) {
       if (jobs >= 3) markIncomplete()
       wav.fill(0)
@@ -164,6 +240,10 @@ export async function startNativeHuman({
             'content-type': 'audio/wav',
             'x-turn-id': randomUUID(),
             'x-transcription-revision': revision,
+            ...(window && {
+              'x-turn-capture-from': String(window.from),
+              'x-turn-capture-until': String(window.until),
+            }),
           },
           body: Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength),
         })
@@ -180,9 +260,10 @@ export async function startNativeHuman({
   function resetAudio() {
     generation++
     speechRevision = undefined
+    lastCapture = undefined
     speech.discard()
     for (const frame of frames.splice(0)) frame.fill(0)
-    framer = new PcmFramer(16_000, sampleRate, frameMs)
+    framer = timedFramer()
     media.clear()
   }
   function packet(path = '', bytes: Buffer<ArrayBufferLike> = Buffer.alloc(0)) {
@@ -198,18 +279,27 @@ export async function startNativeHuman({
     })
   }
   function receive(chunk: Uint8Array) {
-    if (!receiving || !peer || !active() || chunk.byteLength > 32_000) return
+    if (!receiving || !active()) return
+    if (!chunk.byteLength || chunk.byteLength % 2 || chunk.byteLength > 2560) {
+      if (noteRevision()) markIncomplete()
+      return
+    }
+    const observed = timing.accept(chunk.byteLength)
+    if (!peer) return
     updateConsent()
     const revision = noteRevision()
     if (revision !== speechRevision) {
       speech.discard()
       // The resampler's partial frame also belongs to the old consent decision.
-      framer = new PcmFramer(16_000, sampleRate, frameMs)
+      framer = timedFramer()
       speechRevision = revision
     }
-    for (const frame of framer.push(chunk)) {
+    const { frames: resampled, window } = framer.push(chunk, observed)
+    lastCapture = revision ? observed : undefined
+    if (revision && !window) markIncomplete()
+    for (const frame of resampled) {
       const pcm = Buffer.from(frame)
-      if (revision) speech.push(pcm)
+      if (revision) speech.push(pcm, window)
       if (frames.length >= maxFrames) {
         if (revision) markIncomplete()
         frames.shift()!.fill(0)
@@ -258,9 +348,10 @@ export async function startNativeHuman({
           }
         }
         if (kind !== 'disconnect' && active()) {
+          if (speechRevision && lastCapture && timing.stalled()) markIncomplete()
           if (speechRevision && noteRevision() === speechRevision) {
             const tail = framer.drain()
-            if (tail?.length) speech.push(Buffer.from(tail))
+            if (tail.pcm?.length) speech.push(Buffer.from(tail.pcm), tail.window)
             speech.flush()
           } else speech.discard()
           // The staff's finalization waits up to twelve seconds for the guest's last note.
@@ -306,6 +397,7 @@ export async function startNativeHuman({
       return
     }
     updateConsent()
+    if (speechRevision && lastCapture && timing.stalled()) markIncomplete()
     const response = await packet('', Buffer.concat(frames.splice(0)))
     if (!receiving || !active()) {
       if (!finishing) await stop('disconnect')
@@ -322,6 +414,11 @@ export async function startNativeHuman({
     if (!response.ok) throw new Error('Native audio lease ended')
     const next =
       response.headers.get('x-audio-peer') === '1' ? (response.headers.get('x-audio-stream') ?? '') : ''
+    const now = performance.now()
+    if (!next && !answered && now >= nextRing && now < answerBy) {
+      media.write(ringback, 16_000)
+      nextRing = now + 4000
+    }
     if (next !== peer) {
       if (next) answered = true
       // A dropped staff seat can interrupt a correction to an earlier agreement.
@@ -333,7 +430,7 @@ export async function startNativeHuman({
     const revision = noteRevision()
     if (revision !== speechRevision) {
       speech.discard()
-      framer = new PcmFramer(16_000, sampleRate, frameMs)
+      framer = timedFramer()
       speechRevision = revision
     }
     const nextCursor = Number(response.headers.get('x-audio-cursor'))

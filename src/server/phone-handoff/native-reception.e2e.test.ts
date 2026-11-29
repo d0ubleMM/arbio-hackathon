@@ -321,7 +321,7 @@ async function joinReception(f: Awaited<ReturnType<typeof fixture>>) {
       await r.arrayBuffer()
       return exchange(true)
     }
-    expect(r.ok).toBe(true)
+    expect(r.ok, 'staff audio HTTP ' + r.status).toBe(true)
     const next = r.headers.get('x-audio-stream') ?? ''
     if (next !== stream) cursor = 0
     stream = next
@@ -338,6 +338,46 @@ async function joinReception(f: Awaited<ReturnType<typeof fixture>>) {
   const revision = (await staffSnapshot()).audio.consentRevision
   expect(revision).toBeTruthy()
   return { callId, revision, exchange, inboundFromGuest }
+}
+
+/** Continuous gateway ingress, including handset silence during staff pickup and transcription. */
+function streamingHandset(socket: Peer) {
+  let amplitude = 0
+  const microphone = setInterval(() => {
+    if (socket.readyState === socket.OPEN) socket.send(pcm(320, amplitude))
+  }, 20)
+  socket.once('close', () => clearInterval(microphone))
+  return async (duration: number) => {
+    amplitude = 1800
+    await sleep(duration)
+    amplitude = 0
+  }
+}
+
+async function postStaffOffer(
+  f: Awaited<ReturnType<typeof fixture>>,
+  seat: Awaited<ReturnType<typeof joinReception>>,
+) {
+  const from = Date.now()
+  for (let i = 0; i < 5; i++) {
+    await sleep(40)
+    await seat.exchange(false, pcm(960, 7000).swap16())
+  }
+  const until = Date.now()
+  const turn = await fetch(f.base + f.staffPath + '/call/turn', {
+    method: 'POST',
+    headers: {
+      ...f.auth,
+      'content-type': 'audio/wav',
+      'x-call-id': seat.callId,
+      'x-turn-id': randomUUID(),
+      'x-transcription-revision': seat.revision!,
+      'x-turn-capture-from': String(from),
+      'x-turn-capture-until': String(until),
+    },
+    body: Buffer.from(encodeWav(pcm(4800, 7000), 24000)),
+  })
+  expect(turn.ok, await turn.text()).toBe(true)
 }
 
 it.each(['user', 'platform', 'user after media loss'] as const)(
@@ -362,6 +402,7 @@ it.each(['user', 'platform', 'user after media loss'] as const)(
     await vi.waitFor(() => expect(f.ai()).toBeDefined())
     expect(f.create).toHaveBeenCalledTimes(1)
     expect(f.create.mock.calls[0][1]).toMatchObject({ audioOnly: true })
+    expect(await ok(f.staff(''))).toMatchObject({whatsAppCall:{state:'connected',agentReception:true}})
     ai.send(pcm(320, 1200))
     await vi.waitFor(() => expect(f.heard).toHaveLength(1))
     expect(Buffer.from(f.heard[0])).toEqual(pcm(320, 1200))
@@ -385,29 +426,22 @@ it.each(['user', 'platform', 'user after media loss'] as const)(
     await transferred
     const notify = action(agent, 'notify')
     const notice = { payload: notify.payload, conversation_uuid: f.leg.conversation_uuid, uuid: f.leg.uuid }
-    const notes = await ok<Action[]>(f.signed(notify.eventUrl![0], notice))
-    expect(notes.map((a) => a.action)).toEqual(['talk', 'input'])
-    expect(notes[0].text).toMatch(/transcrib/i)
+    await vi.waitFor(() => expect(f.events()).toContainEqual(expect.objectContaining({type:'case.handed_over',reason:'safety'})))
+    const team = await ok<Action[]>(f.signed(notify.eventUrl![0], notice))
+    expect(team.map(a=>a.action)).not.toContain('input')
+    expect(team[0].text).toMatch(/allow notes/i)
     expect(f.transcribe).not.toHaveBeenCalled()
-    const team = await ok<Action[]>(f.input(notes, '1')),
-      staffMedia = await f.connect(team)
-    const { callId, exchange, revision } = await joinReception(f)
-    const turn = await fetch(f.base + f.staffPath + '/call/turn', {
-      method: 'POST',
-      headers: {
-        ...f.auth,
-        'content-type': 'audio/wav',
-        'x-call-id': callId,
-        'x-turn-id': randomUUID(),
-        'x-transcription-revision': revision!,
-      },
-      body: Buffer.from(encodeWav(pcm(4800, 7000), 24000)),
-    })
-    expect(turn.ok, await turn.text()).toBe(true)
-    for (let n = 0; n < 42; n++) {
-      staffMedia.send(pcm(320, n < 9 ? 1800 : 0))
-      await sleep(20)
-      if (n % 4 === 0) await exchange()
+    const staffMedia = await f.connect(team)
+    staffMedia.send(JSON.stringify({event:'websocket:dtmf',digit:'1',duration:180}))
+    const speak = streamingHandset(staffMedia)
+    const seat = await joinReception(f)
+    const { exchange } = seat
+    await postStaffOffer(f, seat)
+    await sleep(480) // A separate guest utterance after the staff offer finishes.
+    await speak(200)
+    for (let n = 0; n < 10; n++) {
+      await sleep(80)
+      await exchange()
     }
     await vi.waitFor(() =>
       expect(f.events()).toContainEqual(
@@ -433,7 +467,9 @@ it.each(['user', 'platform', 'user after media loss'] as const)(
     const outcome = disconnectedBy === 'user' ? 'ticket.created' : 'question.asked'
     await vi.waitFor(
       async () => {
-        if (!f.events().some((e) => e.type === outcome)) await exchange()
+        // Once the handover is closed, report the actual filing result; another audio poll
+        // would only return an expired-seat error and hide the recorded disposition.
+        if (!f.events().some((e) => e.type === outcome || e.type === 'case.returned_to_agent')) await exchange()
         expect(f.events()).toContainEqual(
           expect.objectContaining({
             type: outcome,
@@ -493,4 +529,55 @@ it('lets the guest reach a human directly and withdraw notes with the hash key w
   expect(f.events().filter((e) => e.type === 'ticket.created')).toEqual([])
   expect(f.events().filter((e) => e.type === 'guest.message_received' && e.via === 'voice')).toEqual([])
   expect(f.carrier.dialGuest).not.toHaveBeenCalled()
+})
+
+
+it('keeps an older yes out of a later cleaning offer across the actual carrier socket, staff seat and signed guest hangup', async () => {
+  const f = await fixture(),
+    welcome = await f.call()
+  const notes = await ok<Action[]>(f.input(welcome, '2'))
+  const human = await ok<Action[]>(f.input(notes, '1'))
+  const socket = await f.connect(human),
+    speak = streamingHandset(socket)
+  const seat = await joinReception(f)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  f.transcribe.mockImplementationOnce(async () => {
+    await gate
+    return accepted
+  })
+  try {
+    await speak(200)
+    await vi.waitFor(() => expect(f.transcribe).toHaveBeenCalledOnce(), { timeout: 1800 })
+    // The entire guest WAV has reached STT. Only now does reception make the offer.
+    await postStaffOffer(f, seat)
+    expect(f.events().filter((e) => e.type === 'guest.message_received')).toHaveLength(0)
+    release()
+    await vi.waitFor(() =>
+      expect(f.events()).toContainEqual(
+        expect.objectContaining({ type: 'guest.message_received', text: accepted }),
+      ),
+    )
+    const ended = once(socket, 'close')
+    expect(
+      (await f.signed('/api/phone/events', { ...f.leg, status: 'completed', disconnected_by: 'user' }))
+        .status,
+    ).toBe(204)
+    await vi.waitFor(
+      async () => {
+        if (!f.events().some((e) => e.type === 'case.returned_to_agent')) await seat.exchange()
+        expect(f.events()).toContainEqual(
+          expect.objectContaining({ type: 'question.asked', team: 'guest_comms' }),
+        )
+      },
+      { timeout: 3500, interval: 70 },
+    )
+    await ended
+    expect(f.events().filter((e) => e.type === 'ticket.created')).toHaveLength(0)
+    expect(f.transcribe).toHaveBeenCalledTimes(2)
+  } finally {
+    release()
+  }
 })

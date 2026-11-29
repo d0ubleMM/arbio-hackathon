@@ -36,6 +36,19 @@ async function fixture(confirmHangup?: () => Promise<boolean>) {
     transcribe,
     bridgeActive: (id) => live && id === ref,
   })
+  const requests: { from: string | null; until: string | null; sentAt: number }[] = []
+  const dispatch = browser.app.fetch.bind(browser.app)
+  vi.spyOn(browser.app, 'fetch').mockImplementation((request, ...args) => {
+    const path = new URL(request.url).pathname
+    if (path.startsWith('/api/phone/web/') && path.endsWith('/call/turn')) {
+      requests.push({
+        from: request.headers.get('x-turn-capture-from'),
+        until: request.headers.get('x-turn-capture-until'),
+        sentAt: Date.now(),
+      })
+    }
+    return dispatch(request, ...args)
+  })
   let onAudio: ((chunk: Uint8Array) => void) | undefined, onClose: (() => void) | undefined
   const media = {
     clear: vi.fn(),
@@ -52,16 +65,22 @@ async function fixture(confirmHangup?: () => Promise<boolean>) {
   const cookie = await staffCookie()
   const callId = () => callLifecycle(deps.engine.eventsOfCase(caseId)).callId!
   const actor = { cookie, 'x-requested-with': 'backoffice' }
-  const staffCommand = (path: string, data: unknown) =>
-    browser.app.request('http://desk.invalid' + staff + path, {
+  const staffCommand = (path: string, data: unknown) => {
+    const typedAt = String(Date.now())
+    return browser.app.request('http://desk.invalid' + staff + path, {
       method: 'POST',
       headers: {
         ...actor,
         'content-type': 'application/json',
-        ...(path === '/call/turn' && { 'x-transcription-revision': browser.captureRevision(caseId) ?? '' }),
+        ...(path === '/call/turn' && {
+          'x-transcription-revision': browser.captureRevision(caseId) ?? '',
+          'x-turn-capture-from': typedAt,
+          'x-turn-capture-until': typedAt,
+        }),
       },
       body: JSON.stringify(data),
     })
+  }
   const connection = randomUUID(),
     received: Buffer[] = []
   let seq = 0,
@@ -126,15 +145,15 @@ async function fixture(confirmHangup?: () => Promise<boolean>) {
     await vi.waitFor(() => expect(stream).not.toBe(''))
     await sleep(100)
   }
-  const waveform = (value: number) => {
-    const frame = Buffer.alloc(640)
+  const waveform = (value: number, samples = 320) => {
+    const frame = Buffer.alloc(samples * 2)
     for (let i = 0; i < frame.length; i += 2) frame.writeInt16LE(value, i)
     onAudio?.(frame)
   }
   async function talk(frames: number, value: number) {
     for (let i = 0; i < frames; i++) {
-      waveform(value)
       await sleep(20)
+      waveform(value)
     }
   }
   async function close() {
@@ -157,6 +176,8 @@ async function fixture(confirmHangup?: () => Promise<boolean>) {
     onNoAnswer,
     received,
     transcribe,
+    requests,
+    waveform,
     talk,
     connectAudio,
     leaveAudio: async () => {
@@ -217,19 +238,23 @@ it('files an explicitly agreed staff action only from consented speech after joi
     f.notes(true)
     await f.start()
     await f.talk(6, 2000)
-    await f.join()
+    const joining = f.join()
+    await f.talk(18, 0)
+    await joining
     const offer = await f.staffCommand('/call/turn', {
       key: randomUUID(),
       callId: f.callId(),
       text: 'I will send the cleaning team.',
     })
     expect(offer.ok).toBe(true)
+    await f.talk(20, 0)
     await f.talk(6, 1600)
     await f.talk(34, 0)
     await vi.waitFor(() =>
       expect(f.events().some((p) => p.type === 'guest.message_received' && p.via === 'voice')).toBe(true),
     )
     expect(f.transcribe).toHaveBeenCalledOnce()
+    expect(Number(f.requests[0]!.until)).toBeGreaterThan(Number(f.requests[0]!.from))
     const end = await f.staffEnd()
     expect(end.status, await end.text()).toBe(200)
     await vi.waitFor(() => expect(f.events().filter((p) => p.type === 'ticket.created')).toHaveLength(1))
@@ -277,6 +302,7 @@ it.each(['confirmed-before-close', 'closed-before-confirmed', 'unconfirmed-close
         text: 'I will send the cleaning team.',
       })
       expect(offer.ok).toBe(true)
+      await f.talk(16, 0)
       await f.talk(11, 1400)
       expect(f.transcribe).not.toHaveBeenCalled()
       if (order === 'confirmed-before-close') {
@@ -475,6 +501,153 @@ it('never announces no answer if the guest ended the call while waiting', async 
     expect(f.media.close).toHaveBeenCalledOnce()
   } finally {
     vi.useRealTimers()
+    await f.close()
+  }
+})
+
+it('requires staff review after a gap in continuous guest PCM', async () => {
+  const f = await fixture()
+  try {
+    f.notes(true)
+    await f.start()
+    await f.join()
+    expect(
+      (
+        await f.staffCommand('/call/turn', {
+          key: randomUUID(),
+          callId: f.callId(),
+          text: 'I will send the cleaning team.',
+        })
+      ).ok,
+    ).toBe(true)
+    await f.talk(8, 1850)
+    await sleep(240)
+    await f.talk(34, 0)
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1))
+    expect(f.requests[0]).toMatchObject({ from: null, until: null })
+    expect((await f.staffEnd()).ok).toBe(true)
+    expect(await f.status()).toBe('review')
+    expect(f.events().filter((e) => e.type === 'ticket.created')).toHaveLength(0)
+  } finally {
+    await f.close()
+  }
+})
+
+it('keeps capture windows on queued speech so delayed earlier affirmations cannot confirm a later cleaning offer', async () => {
+  const f = await fixture()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  f.transcribe.mockImplementationOnce(async () => {
+    await gate
+    return 'Yes, please.'
+  })
+  try {
+    f.notes(true)
+    await f.start()
+    await f.join()
+    await f.talk(8, 1500)
+    await f.talk(34, 0)
+    await vi.waitFor(() => expect(f.transcribe).toHaveBeenCalledOnce())
+    await f.talk(12, 0)
+    await f.talk(8, 1800)
+    await f.talk(34, 0)
+    const offeredAt = Date.now()
+    expect(
+      (
+        await f.staffCommand('/call/turn', {
+          key: randomUUID(),
+          callId: f.callId(),
+          text: 'I will send the cleaning team.',
+        })
+      ).ok,
+    ).toBe(true)
+    expect(f.requests).toHaveLength(1)
+    await f.talk(5, 0)
+    release()
+    await vi.waitFor(() =>
+      expect(f.events().filter((e) => e.type === 'guest.message_received' && e.via === 'voice')).toHaveLength(
+        2,
+      ),
+    )
+    expect(f.requests).toHaveLength(2)
+    for (const frame of f.requests) {
+      expect(Number(frame.from)).toBeGreaterThan(0)
+      expect(Number(frame.until)).toBeGreaterThan(Number(frame.from))
+      expect(Number(frame.until)).toBeLessThan(offeredAt)
+    }
+    expect(Number(f.requests[1]!.from)).toBeGreaterThan(Number(f.requests[0]!.until))
+    expect(f.requests[1]!.sentAt).toBeGreaterThan(offeredAt)
+    expect((await f.staffEnd()).ok).toBe(true)
+    expect(f.events().filter((e) => e.type === 'ticket.created')).toHaveLength(0)
+    expect(await f.status()).toBe('review')
+  } finally {
+    release()
+    await f.close()
+  }
+})
+
+it('plays a quiet ring only to the waiting handset and clears it as the authenticated desk audio connects', async () => {
+  vi.useFakeTimers()
+  const f = await fixture()
+  try {
+    f.notes(true)
+    await f.start()
+    await vi.advanceTimersByTimeAsync(7_600)
+    expect(f.media.write).toHaveBeenCalledTimes(2)
+    const [samples, rate] = f.media.write.mock.calls[0]!
+    expect(rate).toBe(16_000)
+    const pcm = Buffer.from(samples)
+    expect(pcm.byteLength).toBe(7680)
+    let peak = 0
+    for (let offset = 0; offset < pcm.length; offset += 2)
+      peak = Math.max(peak, Math.abs(pcm.readInt16LE(offset)))
+    expect(peak).toBeGreaterThan(0)
+    expect(peak).toBeLessThan(700)
+    expect(f.transcribe).not.toHaveBeenCalled()
+    const clears = f.media.clear.mock.calls.length
+    await f.staffCommand('/consent', { transcription: true })
+    await f.staffCommand('/call/join', { callId: f.callId() })
+    await vi.advanceTimersByTimeAsync(90)
+    await f.staffPacket()
+    await vi.advanceTimersByTimeAsync(180)
+    expect(f.media.clear.mock.calls.length).toBeGreaterThan(clears)
+    await vi.advanceTimersByTimeAsync(4_200)
+    expect(f.media.write).toHaveBeenCalledTimes(2)
+    expect(f.received).toHaveLength(0)
+    expect(f.transcribe).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    await f.close()
+  }
+})
+
+it('carries the oldest gateway packet across partial 20ms frames and closes a final word at the last PCM receipt', async () => {
+  const f = await fixture()
+  try {
+    f.notes(true)
+    await f.start()
+    await f.join()
+    const samples = [80, 160, 80, 480, 320, 160, 80, 560, 320, 320, 128]
+    let first = 0,
+      last = 0
+    for (const count of samples) {
+      await sleep(count / 16)
+      last = Date.now()
+      if (!first) first = last
+      f.waveform(1800, count)
+    }
+    await sleep(80)
+    await f.finish()
+    expect(f.requests).toHaveLength(1)
+    const { from, until, sentAt } = f.requests[0]!
+    expect(Number(from)).toBeGreaterThanOrEqual(first - 6)
+    expect(Number(from)).toBeLessThanOrEqual(first + 1)
+    expect(Number(until)).toBeGreaterThanOrEqual(last)
+    expect(Number(until)).toBeLessThanOrEqual(last + 4)
+    expect(sentAt - Number(until)).toBeGreaterThanOrEqual(70)
+  } finally {
     await f.close()
   }
 })
