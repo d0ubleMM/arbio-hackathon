@@ -254,8 +254,8 @@ export function createCasePhoneHandoff({
           : 'This callback has ended. Let us know here if you would like another call.'
       if (!callback)
         return c.language.startsWith('de')
-          ? 'Du hast schon um einen Rückruf gebeten. Deinen Fallcode findest du hier im Chat.'
-          : 'You have already requested a callback. Your case code is in this chat.'
+          ? 'Du hast schon um einen Rückruf gebeten. Falls dir der Fallcode fehlt, bitte uns hier noch einmal um einen Rückruf.'
+          : 'You have already requested a callback. If you haven’t received the case code, ask us for a callback again here.'
       if (active.callback_confirmed)
         return c.language.startsWith('de')
           ? 'Dein Rückruf ist bestätigt. Beim Abheben brauchst du den Fallcode aus der ersten Nachricht.'
@@ -263,10 +263,10 @@ export function createCasePhoneHandoff({
       return c.language.startsWith('de')
         ? 'Dein Fallcode ' +
             code +
-            ' gilt 30 Minuten ab deiner Anfrage. Antworte hier mit den sieben Ziffern, damit das Team dich anrufen kann. Gib denselben Code beim Abheben ein. Falls du es dir vorher anders überlegst, sag uns hier Bescheid.'
+            ' gilt 30 Minuten ab deiner ersten Anfrage. Antworte hier mit den sieben Ziffern, damit das Team dich anrufen kann. Gib denselben Code beim Abheben ein. Falls du es dir vor dem Anruf anders überlegst, schreib uns zum Beispiel „Bitte den Rückruf absagen“.'
         : 'Your case code ' +
             code +
-            ' is valid for 30 minutes from your request. Reply here with those seven digits to confirm your callback. Enter the same code when you answer. If you change your mind before we dial, tell us here.'
+            ' is valid for 30 minutes from your first request. Reply here with those seven digits to confirm your callback. Enter the same code when you answer. If you change your mind before we dial, you can write “Please cancel my callback”.'
     }
     return c.language.startsWith('de')
       ? 'Für ein Telefonat mit unserem Team ruf ' +

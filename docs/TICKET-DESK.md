@@ -71,7 +71,7 @@ To try the crew conversation yourself, start `npm run demo:guest-visit` and open
 
 ### Guest-requested phone callback
 
-A guest on the paired WhatsApp handset can ask for a callback in their case. With telephone service configured, the guest receives a seven-digit case code valid for 30 minutes from the request. Replying to the invitation with those digits confirms the request. The guest can cancel in the chat until the operator starts dialling. Codes and commands in earlier invitations remain supported. An undelivered or expired code leaves the call button disabled.
+A guest on the paired WhatsApp handset can ask for a callback in their case. With telephone service configured, the guest receives a seven-digit case code valid for 30 minutes from the request. Replying to the invitation with those digits confirms the request. The guest can cancel in the chat until the operator starts dialling. Earlier invitations still accept the original command wording with the current unexpired code. An undelivered or expired code leaves the call button disabled.
 
 The operator opens the phone card in that case, takes ownership and chooses whether to allow transcription. The Voice application calls the paired handset. The guest enters the same case code on the call, chooses whether to allow recording and then connects to the configured desk. The operator enters the desk code shown on the phone card. Both participants must choose recording for transcription and work extraction. A missed connection posts a case update. A submission with an uncertain provider response is held for review and cannot automatically dial again.
 
