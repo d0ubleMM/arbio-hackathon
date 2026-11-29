@@ -10,6 +10,7 @@ export interface HandoverAudioOptions {
   stream: MediaStream
   onRemoteStream(stream: MediaStream): void
   onState?(state: HandoverAudioState): void
+  onAccessLost?(): void
   iceServers?: RTCIceServer[]
   httpsAudio?: boolean
   audioContext?: AudioContext
@@ -18,7 +19,7 @@ export interface HandoverAudioOptions {
   signal?: AbortSignal
 }
 
-/** Two-person audio. The guest offers, staff answers; only ICE and session descriptions hit the server. */
+/** Use the transport advertised for this call. In WebRTC mode the guest offers and staff answers. */
 export async function connectHandoverAudio(options: HandoverAudioOptions): Promise<{ close(): void }> {
   if (options.httpsAudio) return connectHttpsAudio(options)
   const url = new URL(options.endpoint, location.href)

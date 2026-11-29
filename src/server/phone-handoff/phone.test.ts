@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { asId, type RedactedText, type ReservationId } from '@core/contracts'
 import { createHarness, json } from '../http/test-support'
+import { createApp } from '../http/app'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { createCasePhoneHandoff } from './index'
 import { CallbackRejected, phoneProvider, type PhoneConfig } from './provider'
@@ -476,16 +477,21 @@ it('relays audio without recording on the private call, rejects another operator
       staff = '/api/staff/cases/' + f.id + '/phone/browser'
     const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
     const connection = { guest: randomUUID(), staff: randomUUID() }
+    const mounted = createApp({ ...f.deps, mount: [
+      { path: '/api/phone', app: f.svc().app },
+      { path: '/api/staff/cases/:id/phone', app: f.svc().app },
+    ] })
     const packet = (
       role: 'guest' | 'staff',
       n: number,
       bytes: Uint8Array,
       extra: Record<string, string> = {},
     ) =>
-      f.svc().app.request(new URL((role === 'guest' ? guest : staff) + '/call/audio', origin), {
+      mounted.request(new URL((role === 'guest' ? guest : staff) + '/call/audio', 'http://127.0.0.1'), {
         method: 'POST',
         headers: {
           ...(role === 'staff' ? f.staff : {}),
+          origin,
           'x-requested-with': 'backoffice',
           'content-type': 'audio/l16;rate=24000;channels=1',
           'x-call-id': callId,
@@ -507,6 +513,7 @@ it('relays audio without recording on the private call, rejects another operator
     expect((await packet('staff', 2, empty, { cookie: 'arbio_staff=' + foreign })).status).toBe(401)
     expect((await packet('guest', 2, empty, { 'x-call-id': 'wrong' })).status).toBe(401)
     expect((await packet('guest', 2, empty, { origin: 'https://other.invalid' })).status).toBe(403)
+    expect((await packet('staff', 2, empty, { origin: 'https://other.invalid' })).status).toBe(403)
     await new Promise((resolve) => setTimeout(resolve, 35))
     const receive = await packet('guest', 2, Uint8Array.of(3, 4))
     expect(await receive.arrayBuffer()).toEqual(Uint8Array.of(1, 2).buffer)
