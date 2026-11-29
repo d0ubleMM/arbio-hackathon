@@ -3,7 +3,7 @@ import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
  * The HTTP layer on Arbio's real situations: the real engine, the real core modules, the seed reference and
  * playbooks and the mock adapters, driven only through app.fetch.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { asId, SIM_ROUTES } from '@core/contracts'
 import type {
   CaseId,
@@ -14,6 +14,7 @@ import type {
   HttpDeps,
   ReservationId,
   SimDeps,
+  SpeechToText,
   StaffCaseView,
   StaffInboxView,
 } from '@core/contracts'
@@ -33,6 +34,10 @@ import { createEngine } from '@server/engine'
 import { createEngineWithIo } from '@server/engine/engine'
 import { createEngineIoWith } from '@server/engine/io'
 import { encodeWav } from '@adapters/gradium/audio'
+import { createGradiumSpeechToText } from '@adapters/gradium/stt'
+import { createLocalSpeechToText } from '@adapters/gradium/offline-stt'
+import { localVoiceEmotion } from '@adapters/voice-emotion'
+import { heldOutGerman, publicGermanEvaluationAudio } from '@adapters/voice-emotion/test-support'
 import type { VoiceEmotionRecognizer } from '@core/contracts'
 import { testDeps } from '@server/engine/test-support'
 import { createRateLimiter } from '@server/security'
@@ -59,7 +64,7 @@ const core: CoreModules = {
   proactive: proactiveApi,
 }
 
-async function rig(voiceEmotion?: VoiceEmotionRecognizer) {
+async function rig(voiceEmotion?: VoiceEmotionRecognizer, guestSpeechFetch?: typeof fetch, local?: SpeechToText) {
   const base = testDeps({ core })
   const messaging = createMockMessaging({ clock: base.clock })
   const engineDeps = { ...base.deps, channels: { ...base.deps.channels, contractor: messaging } }
@@ -69,9 +74,12 @@ async function rig(voiceEmotion?: VoiceEmotionRecognizer) {
       async stripVideo() { throw Error('Only audio is used by this fixture') },
     },
   })) : createEngine(engineDeps)
+  if (guestSpeechFetch) {
+    engineDeps.models.speechToText = createGradiumSpeechToText({ apiKey: 'fixture-gradium' }, { logger: base.logger, fetch: guestSpeechFetch })
+  }
   if (voiceEmotion) {
     engineDeps.models.voiceEmotion = voiceEmotion
-    engineDeps.models.localSpeechToText = undefined
+    engineDeps.models.localSpeechToText = local
   }
   await engine.start()
   const simDeps: SimDeps = {
@@ -85,7 +93,8 @@ async function rig(voiceEmotion?: VoiceEmotionRecognizer) {
     logger: base.logger,
   }
   const imported = await importSnapshot(simDeps)
-  const config = loadConfig({ DEMO_MODE: '1', STAFF_PASSCODE: PASSCODE, APP_SECRET: 'a'.repeat(40), PSEUDONYM_SECRET: 'p'.repeat(40) })
+  const config = loadConfig({ DEMO_MODE: '1', STAFF_PASSCODE: PASSCODE, APP_SECRET: 'a'.repeat(40), PSEUDONYM_SECRET: 'p'.repeat(40),
+    ...(guestSpeechFetch && { GRADIUM_API_KEY: 'fixture-gradium' }) })
   const sink = createMemorySink()
   const tokens = engineDeps.security.tokens
   const deps: HttpDeps = {
@@ -111,7 +120,8 @@ async function rig(voiceEmotion?: VoiceEmotionRecognizer) {
 }
 
 it('accepts a current booking’s voice reply on a resolved case with an active follow-up and offers a callback', async () => {
-  const { app, engine, tokens } = await rig({ recognize: () => ({ label: 'upset', confidence: 0.93, model: 'fixture' }) })
+  const cloud = vi.fn<typeof fetch>(async () => { throw new Error('Guest voice note must not leave the server') })
+  const { app, engine, tokens } = await rig({ recognize: () => ({ label: 'upset', confidence: 0.93, model: 'fixture' }) }, cloud)
   try {
     const reservationId = asId<ReservationId>(S01_RESERVATION)
     const caseId = await engine.openCase({ reservationId, channel: 'web', language: 'en' })
@@ -136,10 +146,36 @@ it('accepts a current booking’s voice reply on a resolved case with an active 
     })
     expect(engine.world().cases[caseId]).toMatchObject({ status: 'resolved', serviceFollowUp: { phase: 'callback_offered' } })
     expect(record().filter(e => e.payload.type === 'case.handed_over')).toHaveLength(0)
+    expect(cloud).not.toHaveBeenCalled()
   } finally {
     await engine.stop()
   }
 })
+
+it.skipIf(!publicGermanEvaluationAudio || !process.env.LOCAL_WHISPER_MODEL)(
+  'recognizes a guest voice note on-host with a raw Gradium adapter also configured', async () => {
+    const cloud = vi.fn<typeof fetch>(async () => { throw Error('Guest voice note must not use cloud ASR') })
+    const local = createLocalSpeechToText({ modelPath: process.env.LOCAL_WHISPER_MODEL!, executable: process.env.LOCAL_WHISPER_BIN },
+      { logger: { info() {}, warn() {}, error() {} } })
+    const { app, engine, tokens } = await rig(localVoiceEmotion, cloud, local)
+    try {
+      const reservationId = asId<ReservationId>(S01_RESERVATION)
+      const caseId = await engine.openCase({ reservationId, channel: 'web', language: 'en' })
+      const token = tokens.issueGuestToken(reservationId).token
+      const response = await app.request(`/api/g/${token}/cases/${caseId}/media`, {
+        method: 'POST', headers: { 'content-type': 'audio/wav', 'x-media-kind': 'audio', 'x-captured-live': '1' },
+        body: new Uint8Array(heldOutGerman('anger', 24_000)),
+      })
+      expect(await response.json()).toMatchObject({ ok: true })
+      expect(engine.eventsOfCase(caseId)).toContainEqual(expect.objectContaining({
+        actor: { kind: 'guest', reservationId },
+        payload: expect.objectContaining({ type: 'guest.message_received', via: 'voice',
+          text: expect.stringMatching(/wochenenden|besucht/i) }),
+      }))
+      expect(cloud).not.toHaveBeenCalled()
+    } finally { await engine.stop() }
+  }, 90_000,
+)
 
 function request(method: string, path: string, init: { body?: unknown; headers?: Record<string, string> } = {}): Request {
   return new Request(`http://localhost${path}`, {

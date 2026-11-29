@@ -479,7 +479,7 @@ function CallControls({
     setOpening(true); setMicError(false); setQueuePaused(false)
     try {
       const device = await openCallMicrophone((blob, consentRevision, spoken) => {
-        if (captureCurrent()) enqueue(blob, { consentRevision, spoken, ownerId: requirePeer ? seat?.ownerId : undefined })
+        if (captureCurrent()) enqueue(blob, { consentRevision, spoken, ownerId: seat?.ownerId })
       }, () => {
         if (!active.current || attempt !== micGeneration.current) return
         setMicError(true); void stopMic()

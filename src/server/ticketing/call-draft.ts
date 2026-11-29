@@ -404,7 +404,7 @@ export function ticketDraftMount(deps: Omit<HttpDeps, 'mount'>, redactor: Redact
   const drafter = deps.config.gemini ? createGeminiTicketDrafter(deps.config.gemini, { logger: deps.logger, clock: deps.clock }) : undefined
   const reader = configuredCallTranscriber(deps.config, { logger: deps.logger, clock: deps.clock }, { maxAudioSeconds: MAX_SPEECH_SECONDS })
   const transcribe: SpeechTranscriber | null = reader ? async (bytes, mime, language) => {
-    const result = await reader(bytes, mime, language)
+    const result = await reader(bytes, mime, language, { role: 'staff' })
     return typeof result === 'string' ? result : result.text
   } : null
   return { path: TICKET_DRAFT_PATH, app: createTicketDraftRoutes(deps, redactor, { ...(drafter ? { drafter } : {}), transcribe }) }

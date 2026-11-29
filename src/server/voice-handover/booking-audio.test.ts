@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { encodeWav } from '@adapters/gradium/audio'
+import { heldOutGerman, publicGermanEvaluationAudio } from '@adapters/voice-emotion/test-support'
 import { afterEach, expect, it, vi } from 'vitest'
 import { asId, type ReservationId } from '@core/contracts'
 import { createApp } from '../http/app'
@@ -9,13 +14,13 @@ import { createVoiceHandoverDemo } from './demo-engine'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
-async function fixture(useTurn = false) {
+async function fixture(useTurn = false, options: { env?: Record<string, string>; fetch?: typeof fetch } = {}) {
   vi.stubEnv('PILOT_TURN_URLS', useTurn ? 'turn:example.test' : '')
   vi.stubEnv('PILOT_TURN_SECRET', useTurn ? 'sample' : '')
   let time = Date.now()
   vi.spyOn(Date, 'now').mockImplementation(() => (time += 40))
-  const h = createHarness({env:{PUBLIC_BASE_URL:'https://desk.test'}})
-  const voice = createGuestVoiceRoutes(h.deps, createVoiceHandoverDemo().redactor)
+  const h = createHarness({env:{PUBLIC_BASE_URL:'https://desk.test', ...options.env}})
+  const voice = createGuestVoiceRoutes(h.deps, createVoiceHandoverDemo().redactor, options.fetch)
   const app = createApp({...h.deps,mount:[
     {path:'/api/g/:token/cases/:caseId/call',app:voice},
     {path:'/api/staff/cases/:caseId/call',app:voice},
@@ -50,6 +55,96 @@ async function fixture(useTurn = false) {
   }
   return { h, app, call, ring, staff, colleague, command, peer, packet }
 }
+
+it('keeps guest WAV on-host on the mounted route even when Gradium is configured', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'arbio-booking-local-'))
+  const localModel = join(dir, 'model')
+  const binary = join(dir, 'whisper')
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => { throw new Error('Guest audio must not leave the server') })
+  try {
+    writeFileSync(localModel, 'fixture')
+    writeFileSync(join(dir, 'ffmpeg'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+    vi.stubEnv('PATH', dir)
+    writeFileSync(binary, [
+      '#!/bin/sh',
+      '[ "$4" = auto ] || exit 1',
+      '/bin/cat >/dev/null',
+      'echo "whisper_full_with_state: auto-detected language: de (p = 0.990000)" >&2',
+      'echo "Das warme Wasser fehlt noch."',
+    ].join('\n'), { mode: 0o700 })
+    const { app, h, call, staff, command } = await fixture(false, {
+      env: { GRADIUM_API_KEY: 'fixture-gradium', LOCAL_WHISPER_MODEL: localModel, LOCAL_WHISPER_BIN: binary }, fetch,
+    })
+    expect(await (await app.request(call.guestUrl)).json()).toMatchObject({ audio: { transcription: true } })
+    expect((await command(call, 'join')).status).toBe(200)
+    const microphoneOwner = h.deps.tokens.verifyStaffSession(staff.split('=')[1]!)?.sessionRef
+    const wave = new Uint8Array(encodeWav(new Uint8Array(48_000), 24_000))
+    const turn = () => app.request(call.guestUrl + '/turn', {
+      method: 'POST',
+      headers: { 'content-type': 'audio/wav', 'x-turn-id': randomUUID(), 'x-call-id': call.call, 'x-call-owner': microphoneOwner! },
+      body: wave,
+    })
+    expect((await turn()).status).toBe(200)
+    expect(h.engine.eventsOfCase(call.id)).toContainEqual(expect.objectContaining({
+      actor: { kind: 'guest', reservationId: asId('r_now') },
+      payload: expect.objectContaining({ type: 'guest.message_received', via: 'voice', text: 'Das warme Wasser fehlt noch.' }),
+    }))
+    writeFileSync(binary, '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+    expect((await turn()).status).toBe(503)
+    expect(fetch).not.toHaveBeenCalled()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it.skipIf(!publicGermanEvaluationAudio || !process.env.LOCAL_WHISPER_MODEL)(
+  'recognizes public German speech locally on the mounted booking call with Gradium configured', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => { throw Error('Guest call must not use cloud ASR') })
+    const { app, h, call, command } = await fixture(false, { env: {
+      GRADIUM_API_KEY: 'fixture-gradium', LOCAL_WHISPER_MODEL: process.env.LOCAL_WHISPER_MODEL!,
+      ...(process.env.LOCAL_WHISPER_BIN && { LOCAL_WHISPER_BIN: process.env.LOCAL_WHISPER_BIN }),
+    }, fetch })
+    expect((await command(call, 'join')).status).toBe(200)
+    const response = await app.request(call.guestUrl + '/turn', {
+      method: 'POST', headers: { 'content-type': 'audio/wav', 'x-turn-id': randomUUID(), 'x-call-id': call.call },
+      body: new Uint8Array(heldOutGerman('anger', 24_000)),
+    })
+    expect(response.status).toBe(200)
+    expect(h.engine.eventsOfCase(call.id)).toContainEqual(expect.objectContaining({
+      actor: { kind: 'guest', reservationId: asId('r_now') },
+      payload: expect.objectContaining({ type: 'guest.message_received', voiceSource: 'call',
+        text: expect.stringMatching(/wochenenden|besucht/i), voiceEmotion: { model: 'emodb-acoustic-v1', label: 'upset', confidence: expect.any(Number) } }),
+    }))
+    expect(fetch).not.toHaveBeenCalled()
+  }, 90_000,
+)
+
+it('only sends a session-bound staff call turn to configured Gradium when local input is unavailable', async () => {
+  vi.stubEnv('LOCAL_WHISPER_MODEL', '')
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    new Response('{"type":"text","text":"Staff microphone test","start_s":0}\n', {
+      headers: { 'content-type': 'application/x-ndjson' },
+    }),
+  )
+  const { app, h, call, staff, colleague, command } = await fixture(false, { env: { GRADIUM_API_KEY: 'fixture-gradium' }, fetch })
+  expect((await command(call, 'join')).status).toBe(200)
+  const microphoneOwner = h.deps.tokens.verifyStaffSession(staff.split('=')[1]!)?.sessionRef
+  expect(await (await app.request(call.guestUrl)).json()).toMatchObject({ audio: { transcription: false } })
+  expect(await (await app.request(call.staffUrl, { headers: { cookie: staff } })).json()).toMatchObject({ audio: { transcription: true } })
+  const turn = (url: string, cookie?: string, owner?: string) => app.request(url + '/turn', {
+    method: 'POST',
+    headers: { 'content-type': 'audio/wav', 'x-turn-id': randomUUID(), 'x-call-id': call.call,
+      ...(owner && { 'x-call-owner': owner }), ...(cookie && { cookie, 'x-requested-with': 'backoffice' }) },
+    body: new Uint8Array(encodeWav(new Uint8Array(48_000), 24_000)),
+  })
+  expect((await turn(call.guestUrl)).status).toBe(503)
+  expect((await turn(call.staffUrl, staff)).status).toBe(503)
+  expect((await turn(call.staffUrl, colleague, microphoneOwner)).status).toBe(409)
+  expect(fetch).not.toHaveBeenCalled()
+  expect((await turn(call.staffUrl, staff, microphoneOwner)).status).toBe(200)
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(String(fetch.mock.calls[0]![0])).toContain('/speech/asr')
+})
 
 it('advertises the HTTPS fallback on the booking and desk paths and keeps TURN preferred', async () => {
   for (const useTurn of [false, true]) {
