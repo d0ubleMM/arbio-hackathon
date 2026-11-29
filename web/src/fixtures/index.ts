@@ -124,19 +124,19 @@ export function fixturePath(fixture: Fixture): string {
   const q = `?demo=${fixture.name}`
   switch (fixture.kind) {
     case 'guestCase':
-      return `/c/demo/case/${encodeURIComponent(fixture.view.caseId)}${q}`
+      return `/demo/c/demo/case/${encodeURIComponent(fixture.view.caseId)}${q}`
     case 'guestHome':
-      return `/c/demo${q}`
+      return `/demo/c/demo${q}`
     case 'staffInbox':
-      return `/staff${q}`
+      return `/demo/staff${q}`
     case 'staffTickets':
-      return `/staff/tickets${q}`
+      return `/demo/staff/tickets${q}`
     case 'staffCase':
-      return `/staff/case/${encodeURIComponent(fixture.view.caseId)}${q}`
+      return `/demo/staff/case/${encodeURIComponent(fixture.view.caseId)}${q}`
     case 'staffKnowledge':
-      return `/staff/knowledge${q}`
+      return `/demo/staff/knowledge${q}`
     case 'staffAnalytics':
-      return `/staff/analytics${q}`
+      return `/demo/staff/analytics${q}`
   }
 }
 
@@ -146,10 +146,8 @@ export function demoStaffLink(path: string): string {
   if (caseMatch) {
     const caseId = decodeURIComponent(caseMatch[1]!)
     const fixture = FIXTURES.find((f) => f.kind === 'staffCase' && f.view.caseId === caseId)
-    return `${path}?demo=${fixture?.name ?? DEFAULTS.staffCase}`
+    return fixture ? fixturePath(fixture) : '/demo/unavailable'
   }
-  if (path.startsWith('/staff/tickets')) return `${path}?demo=staff-tickets`
-  if (path.startsWith('/staff/knowledge')) return `${path}?demo=staff-knowledge`
-  if (path.startsWith('/staff/analytics')) return `${path}?demo=staff-analytics`
-  return `${path}?demo=staff-inbox`
+  const fixture = FIXTURES.find(item => item.kind.startsWith('staff') && fixturePath(item).split('?')[0] === '/demo' + path)
+  return fixture ? fixturePath(fixture) : path
 }

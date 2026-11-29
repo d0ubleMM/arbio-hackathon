@@ -134,7 +134,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     setUnavailable(location.key)
     closeLink()
   }, [inbox.view, linkedId, linkedTicket, location.key, closeLink])
-  const [tab, setTab] = useState<'tickets' | 'cases'>('tickets')
+  const [tab, setTab] = useState<'tickets' | 'cases'>(() => new URLSearchParams(location.search).get('view') === 'cases' ? 'cases' : 'tickets')
   const [query, setQuery] = useState('')
   const [owner, setOwner] = useState<OwnerGroup | ''>('')
   const [filter, setFilter] = useState<QueueFilter>('all')

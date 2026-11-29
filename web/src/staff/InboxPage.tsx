@@ -78,9 +78,10 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, inbox.demo)
 
   const ticketHref = (id: string) => {
-    const url = new URL(staffHref('/staff/tickets', inbox.demo), window.location.origin)
-    url.searchParams.set('ticket', id)
-    return url.pathname + url.search
+    const [path, search] = staffHref('/staff/tickets', inbox.demo).split('?')
+    const params = new URLSearchParams(search)
+    params.set('ticket', id)
+    return path + '?' + params
   }
 
   const selectQuestion = (id: string | null) => {
@@ -154,26 +155,22 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   }, [visible, selected?.questionId, urlId])
 
   const onInterpret = async (input: StaffInterpretRequest): Promise<ApiResult<StaffAnswerDraft>> => {
-    if (!selected) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
-    if (inbox.demo) {
-      const text = input.text
-      return { ok: true, data: { answerText: text, understoodAs: text, suggestedStore: { as: selected.kind === 'knowledge' ? 'fact' : 'precedent', scopeLevel: selected.scopeHint.level } } }
-    }
+    if (!selected || inbox.demo) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
     return api.staffQuestionInterpret(selected.questionId, input)
   }
 
   const onAnswer = async (request: StaffAnswerRequest): Promise<ApiResult<OkResponse>> => {
-    if (!selected) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
+    if (!selected || inbox.demo) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
     const id = selected.questionId
     const revision = selectionRevision.current
     const locationAtSubmit = new URL(window.location.href)
     setAnswering(selected)
-    const result: ApiResult<OkResponse> = inbox.demo ? { ok: true, data: { ok: true } } : await api.staffQuestionAnswer(id, request)
+    const result = await api.staffQuestionAnswer(id, request)
     // The browser can already be on another route while React commits the navigation.
     if (!mounted.current || window.location.pathname !== locationAtSubmit.pathname ||
         new URLSearchParams(window.location.search).get('demo') !== locationAtSubmit.searchParams.get('demo')) return result
     setAnswering(current => current?.questionId === id ? null : current)
-    if (result.ok && result.data.ok) {
+    if (result.ok && result.data?.ok === true) {
       setAnsweredIds(current => new Set(current).add(id))
       if (selectionRevision.current === revision && window.location.href === locationAtSubmit.href) {
         selectQuestion(null)
@@ -217,7 +214,7 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
           {t('common.reconnecting')}
         </p>
       )}
-      {selectionClosed && <p className="banner" role="status">{lang === 'de' ? 'Diese Frage ist nicht mehr offen.' : 'This question is no longer open.'}</p>}
+      {selectionClosed && <p className="banner" role="status">{lang === 'de' ? 'Diese Frage ist im aktuellen Posteingang nicht verfügbar. Wähle eine offene Frage aus der Liste.' : 'This question is unavailable in the current inbox. Choose an open question from the list.'}</p>}
       <div className="inbox-layout" data-detail={mobileDetail && !!selected} data-handoff={handoff !== null && !selected}>
         <QuestionQueue questions={visible} allCount={sorted.length} teamCounts={teamCounts} selectedId={selected?.questionId ?? null}
           team={team} now={now} onSelect={id => {
@@ -245,7 +242,6 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
               <div role="status">
                 <h2 id="inbox-handoff-title" tabIndex={-1}>{t('staff.answerHandoff')}</h2>
                 <p>{t('staff.taskClosed')} · {handoff}</p>
-                {inbox.demo && <small>{t('common.demoNotSent')}</small>}
               </div>
               {visible[0] && <button type="button" className="btn btn--secondary" onClick={() => {
                 focusAfterSelection.current = 'detail'

@@ -269,6 +269,10 @@ export interface StaffCaseView {
   status: CaseStatus
   category: string | null
   handledBy: 'assistant' | 'team'
+  /** Whether this signed-in session owns the case or can take it over. */
+  staffControl?: 'mine' | 'available' | 'other'
+  /** This session can return the chat directly, without ending or reviewing an audio call. */
+  canReturnChat?: true
   summary: string[]
   /** label: plain words for the fact (from the playbook), value already readable. */
   facts: { key: string; label?: string; value: FactValue; provenance: FactProvenance; at: IsoTime }[]

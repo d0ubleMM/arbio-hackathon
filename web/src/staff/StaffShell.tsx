@@ -40,7 +40,7 @@ export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, 
       { to: '/staff/analytics', label: t('staff.nav.analytics'), icon: IconChart },
     ] },
   ]
-  const current = groups.flatMap(group => group.links).find(link => link.to === pathname)
+  const current = groups.flatMap(group => group.links).find(link => (demo ? '/demo' : '') + link.to === pathname)
   if (session.status === 'checking') {
     return <main className="workspace-theme workspace-loading" lang={lang} aria-busy="true">
       <p role="status">{t('common.loading')}</p>

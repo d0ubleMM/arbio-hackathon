@@ -34,6 +34,7 @@ import {
   type StaffMeResponse,
   type StaffMessageRequest,
   type StaffReturnRequest,
+  type StaffTakeoverRequest,
   type StaffRuleDecideRequest,
 } from '@core/contracts'
 import { buildPath, type ParamsOf } from './path'
@@ -213,7 +214,7 @@ export const api = {
     ),
   staffQuestionAnswer: (questionId: string, body: StaffAnswerRequest) =>
     send<OkResponse, 'staffQuestionAnswer'>('staffQuestionAnswer', { questionId }, { json: body }),
-  staffTakeover: (caseId: string) => send<OkResponse, 'staffTakeover'>('staffTakeover', { caseId }, { json: {} }),
+  staffTakeover: (caseId: string, body: StaffTakeoverRequest = {}) => send<OkResponse, 'staffTakeover'>('staffTakeover', { caseId }, { json: body }),
   staffReturn: (caseId: string, body: StaffReturnRequest) => send<OkResponse, 'staffReturn'>('staffReturn', { caseId }, { json: body }),
   staffMessage: (caseId: string, body: StaffMessageRequest) => send<OkResponse, 'staffMessage'>('staffMessage', { caseId }, { json: body }),
   staffKnowledgeList: () => send<KnowledgeRow[], 'staffKnowledgeList'>('staffKnowledgeList', NO_PARAMS),

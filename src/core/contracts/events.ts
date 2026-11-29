@@ -404,6 +404,8 @@ export interface CaseTakenOver {
   type: 'case.taken_over'
   caseId: CaseId
   staffId: StaffId
+  /** A desk chat takeover does not start an audio call. */
+  via?: 'chat'
 }
 
 export interface CaseReturnedToAgent {

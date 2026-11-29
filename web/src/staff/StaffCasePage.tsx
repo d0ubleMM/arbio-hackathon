@@ -31,29 +31,25 @@ export function StaffCasePage() {
 function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; demo: string | null; enabled: boolean; onSignedOut: () => void }) {
   const data = useStaffCase(caseId, demo, enabled, onSignedOut)
   const { t } = useI18n()
-  const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
 
   const act = async (call: () => Promise<{ ok: boolean; error?: ApiError }>) => {
-    if (data.demo) {
-      setNotice(t('common.demoNotSent'))
-      setTimeout(() => setNotice(null), 2400)
-      return true
-    }
+    if (data.demo) return false
     setBusy(true)
     setError(null)
     const result = await call()
     setBusy(false)
     if (!result.ok && result.error) setError(result.error)
-    if (result.ok) data.reload()
+    if (result.ok || result.error?.status === 409) data.reload()
     return result.ok
   }
 
   if (!data.view) {
     return (
       <main className="staff-center" role={data.error ? 'alert' : undefined}>
-        <p className="quiet">{data.error ? errorText(t, data.error) : t('common.loading')}</p>
+        <p className="quiet">{data.error?.code === 'not_found' ? t('case.unavailable') : data.error ? errorText(t, data.error) : t('common.loading')}</p>
+        {data.error && <Link to="/staff/tickets?view=cases" className="link">{t('case.chooseCurrent')}</Link>}
       </main>
     )
   }
@@ -67,12 +63,11 @@ function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; de
           view={data.view}
           demo={data.demo}
           busy={busy}
-          notice={notice}
           error={error}
           onCallChange={data.reload}
-          onTakeover={() => void act(async () => toOk(await api.staffTakeover(id)))}
-          onReturn={() => void act(async () => toOk(await api.staffReturn(id, {})))}
-          onMessage={(text) => act(async () => toOk(await api.staffMessage(id, { text })))}
+          onTakeover={() => void act(async () => toOk(await api.staffTakeover(id, { via: 'chat' })))}
+          onReturnChat={() => act(async () => toOk(await api.staffReturn(id, { via: 'chat' })))}
+          onMessage={(text, requestId) => act(async () => toOk(await api.staffMessage(id, { text, requestId })))}
         />
       </StaffMedia>
     </NowProvider>
@@ -80,7 +75,8 @@ function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; de
 }
 
 function toOk(result: Awaited<ReturnType<typeof api.staffTakeover>>): { ok: boolean; error?: ApiError } {
-  return result.ok ? { ok: result.data.ok } : { ok: false, error: result.error }
+  if (!result.ok) return { ok: false, error: result.error }
+  return result.data?.ok === true ? { ok: true } : { ok: false, error: { status: 0, code: 'unavailable', message: '' } }
 }
 
 export function factValueText(value: FactValue, t: Translate): string {
@@ -130,15 +126,14 @@ interface ScreenProps {
   view: StaffCaseView
   demo: string | null
   busy: boolean
-  notice: string | null
   error: ApiError | null
   onCallChange: () => void
   onTakeover: () => void
-  onReturn: () => void
-  onMessage: (text: string) => Promise<boolean>
+  onReturnChat: () => Promise<boolean>
+  onMessage: (text: string, requestId: string) => Promise<boolean>
 }
 
-function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover, onReturn, onMessage }: ScreenProps) {
+function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onReturnChat, onMessage }: ScreenProps) {
   const { t, lang } = useI18n()
   const now = useNow()
   const mediaUrl = useMediaUrl()
@@ -148,7 +143,9 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
   const callTitle = useRef<HTMLHeadingElement>(null)
   const returnFormId = useId()
   const [returnForm, setReturnForm] = useState<HTMLFormElement | null>(null)
+  const [chatReturned, setChatReturned] = useState(false)
   const canInsert = !busy && !draft.trim()
+  const canTake = view.staffControl === 'available' || (!view.staffControl && view.handledBy === 'assistant')
   function insertSuggestion(text: string) {
     if (!canInsert) return
     setDraft(text)
@@ -169,16 +166,11 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
       const fixture = FIXTURES.find(item => item.kind === 'staffInbox' && item.view.questions.some(question => question.questionId === id))
       params.set('demo', fixture?.name ?? 'staff-inbox')
     }
-    return `/staff?${params}`
+    return `${demo ? '/demo/staff' : '/staff'}?${params}`
   }
 
   return (
     <main className="case-page case-workspace">
-      {notice && (
-        <p className="toast toast--staff" role="status">
-          {notice}
-        </p>
-      )}
       <header className="case-head">
         <Link to={staffHref('/staff', demo)} className="workspace-back">
           <IconArrowLeft size={15} /> {lang === 'de' ? 'Posteingang' : 'Inbox'}
@@ -202,18 +194,24 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
             {!demo && view.handledBy === 'team' && <a className="btn btn--secondary" href="#call-title">
               {t('case.call')}
             </a>}
-            {view.handledBy === 'assistant' ? (
+            {!demo && (canTake ? (
               <button type="button" className="btn btn--secondary" onClick={onTakeover} disabled={busy}>
                 {t('case.takeover')}
               </button>
-            ) : (demo || returnForm) && (
-              <button type={demo ? 'button' : 'submit'} form={demo ? undefined : returnFormId} className="btn btn--secondary"
-                onClick={demo ? onReturn : () => callTitle.current?.focus()} disabled={busy}>
+            ) : returnForm ? (
+              <button type="submit" form={returnFormId} className="btn btn--secondary"
+                onClick={() => callTitle.current?.focus()} disabled={busy}>
+                {t('case.endCall')}
+              </button>
+            ) : view.canReturnChat && (
+              <button type="button" className="btn btn--secondary" disabled={busy}
+                onClick={async () => setChatReturned(await onReturnChat())}>
                 {t('case.return')}
               </button>
-            )}
+            ))}
           </div>
         </div>
+        {chatReturned && view.handledBy === 'assistant' && <p role="status">{t('case.returned')}</p>}
         {error && (
           <p className="field-hint is-urgent" role="alert">
             {errorText(t, error)}
@@ -267,7 +265,7 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
         </div>
 
         <div className="case-main">
-          <CaseConversation view={view} lang={lang} busy={busy} onMessage={onMessage}
+          <CaseConversation view={view} lang={lang} busy={busy} example={!!demo} onTakeover={canTake ? onTakeover : undefined} onMessage={onMessage}
             draft={draft} setDraft={setDraft} composer={composer} composerSend={composerSend} />
           <section className="panel" aria-labelledby="timeline-title">
             <h2 id="timeline-title" className="panel__title">
@@ -434,8 +432,9 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
   )
 }
 
-function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, composer, composerSend }: {
-  view: StaffCaseView; lang: Lang; busy: boolean; onMessage: (text: string) => Promise<boolean>
+function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, draft, setDraft, composer, composerSend }: {
+  view: StaffCaseView; lang: Lang; busy: boolean; example: boolean; onTakeover?: () => void
+  onMessage: (text: string, requestId: string) => Promise<boolean>
   draft: string; setDraft: Dispatch<SetStateAction<string>>; composer: RefObject<HTMLInputElement | null>
   composerSend: RefObject<CallComposerSend | null>
 }) {
@@ -452,23 +451,35 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
   }, [lastId])
 
   const pending = useRef<{ key: string; target: CallComposerSend } | null>(null)
+  const chatRequest = useRef<{ key: string; text: string } | null>(null)
   const submitting = useRef(false)
   const [sending, setSending] = useState(false)
   const [callError, setCallError] = useState(false)
+  const [chatStatus, setChatStatus] = useState<'idle' | 'saved' | 'unconfirmed'>('idle')
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const text = draft.trim()
-    if (busy || submitting.current || !text) return
+    if (example || busy || submitting.current || !text) return
+    if (!pending.current && !composerSend.current && (onTakeover || view.staffControl === 'other')) return
     submitting.current = true
     setSending(true)
+    setChatStatus('idle')
     try {
       // A retry after a lost receipt belongs to the original call, even if the desk has since changed modes.
-      if (!pending.current && composerSend.current) pending.current = { key: crypto.randomUUID(), target: composerSend.current }
+      if (!pending.current && !chatRequest.current && composerSend.current) pending.current = { key: crypto.randomUUID(), target: composerSend.current }
       const turn = pending.current
-      const sent = turn ? await turn.target.deliver(text, turn.key) : await onMessage(text)
+      let sent: boolean
+      if (turn) {
+        sent = await turn.target.deliver(text, turn.key)
+      } else {
+        if (chatRequest.current?.text !== text) chatRequest.current = { key: crypto.randomUUID(), text }
+        sent = await onMessage(text, chatRequest.current.key)
+        setChatStatus(sent ? 'saved' : 'unconfirmed')
+      }
       setCallError(!!turn && !sent)
       if (sent) {
         pending.current = null
+        chatRequest.current = null
         setDraft(current => current === draft ? '' : current)
       }
     } finally {
@@ -505,16 +516,23 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
           </li>
         ))}
       </ol>
+      {example ? <Link to="/staff/tickets?view=cases" className="link">{t('case.chooseCurrent')}</Link> :
       <form className="inline-form" onSubmit={(event) => void submit(event)}>
         <label className="visually-hidden" htmlFor="staff-message">
           {t('case.messagePlaceholder')}
         </label>
         <input id="staff-message" ref={composer} className="input" value={draft} readOnly={!!pending.current}
-          onChange={(event) => setDraft(event.target.value)} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
-        <button type="submit" className="btn btn--secondary" disabled={busy || sending || !draft.trim()}>
-          {t(callError ? 'common.retry' : 'common.send')}
-        </button>
-      </form>
+          onChange={(event) => { setDraft(event.target.value); setChatStatus('idle') }} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
+        {onTakeover && !pending.current ? <button type="button" className="btn btn--secondary" disabled={busy || sending} onClick={onTakeover}>
+          {t('case.takeToReply')}
+        </button> : <button type="submit" className="btn btn--secondary" disabled={busy || sending || !draft.trim() || (view.staffControl === 'other' && !pending.current)}>
+          {t(callError ? 'common.retry' : chatStatus === 'unconfirmed' ? 'case.retrySend' : 'common.send')}
+        </button>}
+      </form>}
+      {chatStatus !== 'idle' && <p role={chatStatus === 'saved' ? 'status' : 'alert'} className="quiet">
+        {t(chatStatus === 'saved' ? 'case.messageSaved' : 'case.messageUnconfirmed')}
+      </p>}
+      {!example && view.staffControl === 'other' && <p className="quiet" role="status">{t('case.handledElsewhere')}</p>}
       {callError && <div>
         <p role="alert">{lang === 'de' ? 'Die Nachricht kann bereits angekommen sein. Prüfe den Verlauf. Du kannst den Versand erneut versuchen oder den lokalen Entwurf verwerfen.' : 'The message may already have arrived. Check the conversation, then retry or discard the local draft.'}</p>
         <button type="button" className="btn btn--secondary" disabled={sending} onClick={() => {

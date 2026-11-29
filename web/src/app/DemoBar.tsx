@@ -25,6 +25,7 @@ export function DemoBar({ name }: { name: string }) {
           </Link>
         )}
         <Link to="/demo">{t('demo.title')}</Link>
+        {fixture?.kind.startsWith('staff') && <Link to={fixture.kind === 'staffInbox' ? '/staff' : '/staff/tickets'}>{t('demo.openWorkspace')}</Link>}
       </span>
     </div>
   )

@@ -1,14 +1,18 @@
+import { createHash } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { asId, isoTime } from '@core/contracts'
 import type {
   Analytics,
   CaseId,
+  CaseState,
   EventPayload,
   HttpDeps,
   KnowledgeId,
   KnowledgeScope,
+  MessageId,
   OkResponse,
+  StaffCaseView,
   StaffId,
   StaffMeResponse,
   TimeWindow,
@@ -23,6 +27,8 @@ import { conflict, fail, rateLimited } from './respond'
 import { on, type Handler } from './route'
 import * as schema from './schemas'
 import { createStreamSlots, viewStream } from './sse'
+import { callLifecycle } from '../voice-handover/coordinator'
+import { latestReview } from '../voice-handover/proposal'
 
 /** A dictated answer is a few seconds of speech. */
 const MAX_DICTATION_BYTES = 8 * 1024 * 1024
@@ -46,9 +52,15 @@ function staffOnly(deps: HttpDeps, handler: StaffHandler): Handler {
   }
 }
 
-async function submitOk(c: Context<AppEnv>, deps: HttpDeps, staffId: StaffId, payload: EventPayload): Promise<Response> {
-  await deps.engine.submit([{ actor: { kind: 'staff', staffId }, payload }])
-  return c.json<OkResponse>({ ok: true })
+async function submitOk(c: Context<AppEnv>, deps: HttpDeps, staffId: StaffId, payload: EventPayload, when?: (world: WorldState) => boolean): Promise<Response> {
+  const saved = await deps.engine.submit([{ actor: { kind: 'staff', staffId }, payload }], when)
+  return saved.length ? c.json<OkResponse>({ ok: true }) : conflict(c)
+}
+
+function caseControl(deps: HttpDeps, owner: CaseState['owner'], viewer: StaffId): NonNullable<StaffCaseView['staffControl']> {
+  if (owner.kind === 'agent') return 'available'
+  if (owner.staffId === viewer) return 'mine'
+  return deps.tokens.hasActiveStaffSession?.(owner.staffId) === false ? 'available' : 'other'
 }
 
 function scopeFits(deps: HttpDeps, scope: KnowledgeScope | { level: 'case' }): boolean {
@@ -141,11 +153,15 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
     })
   }))
 
-  on(app, 'staffCase', staffOnly(deps, (c) => {
+  on(app, 'staffCase', staffOnly(deps, (c, _staffId, ownerId) => {
     const caseId = schema.parseId(schema.ids.case, c.req.param('caseId'))
     const world = deps.engine.world()
-    if (caseId === undefined || own(world.cases, caseId) === undefined) return fail(c, 'not_found')
-    return c.json(deps.core.visibility.staffCase(world, caseId, deps.engine.eventsOfCase(caseId), viewDeps(deps)))
+    const item = own(world.cases, caseId)
+    if (caseId === undefined || !item) return fail(c, 'not_found')
+    const events = deps.engine.eventsOfCase(caseId)
+    const view = deps.core.visibility.staffCase(world, caseId, events, viewDeps(deps))
+    const staffControl = caseControl(deps, item.owner, ownerId)
+    return c.json<StaffCaseView>({ ...view, staffControl, ...(staffControl === 'mine' && callLifecycle(events).deskChat && { canReturnChat: true }) })
   }))
 
   on(app, 'staffKnowledgeList', staffOnly(deps, (c) => c.json(deps.core.knowledge.list(deps.engine.world(), deps.directory))))
@@ -228,7 +244,7 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
       ...(value === undefined ? {} : { value }),
       ...(decision === undefined ? {} : { decision }),
       ...(amount === undefined ? {} : { amount }),
-    })
+    }, world => own(world.questions, questionId)?.status === 'open')
   }))
 }
 
@@ -239,23 +255,36 @@ function registerCaseActions(app: Hono<AppEnv>, ctx: RouteContext): void {
     return own(deps.engine.world().cases, caseId) === undefined ? undefined : caseId
   }
 
-  async function submitOwned(c: Context<AppEnv>, id: CaseId, staffId: StaffId, ownerId: StaffId, payload: EventPayload) {
+  async function submitOwned(c: Context<AppEnv>, id: CaseId, staffId: StaffId, ownerId: StaffId, payload: EventPayload, chatReturn = false) {
+    let alreadySaved = false
     const permitted = (world: WorldState) => {
-      const owner = own(world.cases, id)?.owner
-      if (!owner) return false
-      if (owner.kind === 'staff' && owner.staffId === ownerId) return true
-      return payload.type === 'case.taken_over' && (owner.kind === 'agent' || deps.tokens.hasActiveStaffSession?.(owner.staffId) === false)
+      const item = own(world.cases, id)
+      if (!item) return false
+      if (payload.type === 'staff.message_sent') {
+        const existing = item.transcript.find(message => message.id === payload.messageId)
+        if (existing) {
+          alreadySaved = existing.from === 'staff' && existing.text === payload.text
+          return false
+        }
+      }
+      const control = caseControl(deps, item.owner, ownerId)
+      if (chatReturn && !callLifecycle(deps.engine.eventsOfCase(id)).deskChat) return false
+      if (payload.type === 'case.taken_over' && payload.via === 'chat') {
+        const events = deps.engine.eventsOfCase(id)
+        if (!callLifecycle(events).callId && latestReview(events)?.status === 'review') return false
+      }
+      return control === 'mine' || (payload.type === 'case.taken_over' && control === 'available')
     }
     const saved = await deps.engine.submit([{ actor: {kind: 'staff', staffId}, payload }], permitted)
-    return saved.length ? c.json<OkResponse>({ok:true}) : conflict(c)
+    return saved.length || alreadySaved ? c.json<OkResponse>({ok:true}) : conflict(c)
   }
 
   on(app, 'staffTakeover', staffOnly(deps, async (c, staffId, owner) => {
     const caseId = caseOf(c)
     if (caseId === undefined) return fail(c, 'not_found')
-    const body = await readJson(c, schema.empty)
+    const body = await readJson(c, schema.staffTakeover)
     if (!body.ok) return body.response
-    return submitOwned(c, caseId, staffId, owner, { type: 'case.taken_over', caseId, staffId: owner })
+    return submitOwned(c, caseId, staffId, owner, { type: 'case.taken_over', caseId, staffId: owner, ...body.data })
   }))
 
   on(app, 'staffReturn', staffOnly(deps, async (c, staffId, owner) => {
@@ -264,7 +293,7 @@ function registerCaseActions(app: Hono<AppEnv>, ctx: RouteContext): void {
     const body = await readJson(c, schema.staffReturn)
     if (!body.ok) return body.response
     const note = body.data.note
-    return submitOwned(c, caseId, staffId, owner, note === undefined || note === '' ? { type: 'case.returned_to_agent', caseId, staffId } : { type: 'case.returned_to_agent', caseId, staffId, note })
+    return submitOwned(c, caseId, staffId, owner, { type: 'case.returned_to_agent', caseId, staffId, ...(note && { note }) }, body.data.via === 'chat')
   }))
 
   on(app, 'staffMessage', staffOnly(deps, async (c, staffId, owner) => {
@@ -272,7 +301,11 @@ function registerCaseActions(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (caseId === undefined) return fail(c, 'not_found')
     const body = await readJson(c, schema.staffMessage)
     if (!body.ok) return body.response
-    return submitOwned(c, caseId, staffId, owner, { type: 'staff.message_sent', caseId, staffId, messageId: deps.ids.next('message'), text: body.data.text })
+    const { requestId, text } = body.data
+    const messageId = requestId
+      ? asId<MessageId>('msg_' + createHash('sha256').update(JSON.stringify([caseId, owner, requestId])).digest('hex'))
+      : deps.ids.next('message')
+    return submitOwned(c, caseId, staffId, owner, { type: 'staff.message_sent', caseId, staffId, messageId, text })
   }))
 }
 

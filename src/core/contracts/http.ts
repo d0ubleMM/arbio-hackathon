@@ -72,7 +72,7 @@ export const ROUTES = {
   staffDictation: { method: 'POST', path: '/api/staff/dictation' },
   /** StaffAnswerRequest -> OkResponse. Appends question.answered. */
   staffQuestionAnswer: { method: 'POST', path: '/api/staff/questions/:questionId/answer' },
-  /** -> OkResponse. Appends case.taken_over. */
+  /** StaffTakeoverRequest -> OkResponse. Appends case.taken_over. */
   staffTakeover: { method: 'POST', path: '/api/staff/cases/:caseId/takeover' },
   /** StaffReturnRequest -> OkResponse. Appends case.returned_to_agent. */
   staffReturn: { method: 'POST', path: '/api/staff/cases/:caseId/return' },
@@ -200,12 +200,20 @@ export interface StaffAnswerRequest {
   store: { as: 'fact' | 'precedent' | 'none'; scope: KnowledgeScope | { level: 'case' } }
 }
 
+export interface StaffTakeoverRequest {
+  via?: 'chat'
+}
+
 export interface StaffReturnRequest {
   note?: string
+  /** Only return if the same case is still a plain desk chat. */
+  via?: 'chat'
 }
 
 export interface StaffMessageRequest {
   text: string
+  /** Reuse for a retry of the same message after a lost response. */
+  requestId?: string
 }
 
 export interface StaffKnowledgeAddRequest {

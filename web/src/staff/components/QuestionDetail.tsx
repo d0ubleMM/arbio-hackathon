@@ -48,7 +48,7 @@ function typingInField(target: EventTarget | null): boolean {
 export function QuestionDetail({ question, now, caseHref, demo, onInterpret, onAnswer }: Props) {
   const { t, lang } = useI18n()
   const mediaUrl = useMediaUrl()
-  const transcribe = demo ? api.devDictation : api.staffDictation
+  const transcribe = api.staffDictation
   const [mode, setMode] = useState<Mode>('idle')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [text, setText] = useState('')
@@ -170,8 +170,8 @@ export function QuestionDetail({ question, now, caseHref, demo, onInterpret, onA
     }
     const result = await onAnswer(request)
     submitting.current = false
-    if (!result.ok || !result.data.ok) {
-      setError(result.ok ? (result.data.reason ?? t('err.invalid_request')) : errorText(t, result.error))
+    if (!result.ok || result.data?.ok !== true) {
+      setError(result.ok ? (result.data?.reason ?? t('err.unavailable')) : errorText(t, result.error))
       setMode(draft ? 'draft' : 'idle')
     }
   }
@@ -273,7 +273,7 @@ export function QuestionDetail({ question, now, caseHref, demo, onInterpret, onA
           <p className="proposal__basis">
             <span>{t('staff.basis')}:</span> {question.proposal.basis}
           </p>
-          {directProposal && (mode === 'idle' || directSaving) && (
+          {!demo && directProposal && (mode === 'idle' || directSaving) && (
             <label className="proposal__scope">
               {t('staff.scope')}
               <select value={scope} disabled={directSaving} onChange={event => setScope(event.target.value as ScopeChoice)}>
@@ -284,7 +284,8 @@ export function QuestionDetail({ question, now, caseHref, demo, onInterpret, onA
         </section>
       )}
 
-      {(mode === 'idle' || mode === 'transcribing' || mode === 'interpreting' || directSaving) && (
+      {demo && <Link to="/staff" className="btn btn--primary">{lang === 'de' ? 'Aktuellen Posteingang öffnen' : 'Open current inbox'}</Link>}
+      {!demo && (mode === 'idle' || mode === 'transcribing' || mode === 'interpreting' || directSaving) && (
         <div className="answer">
           {question.options && question.options.length > 0 && (
             <div className="answer__options" role="group" aria-label={t('staff.options')}>
@@ -410,7 +411,7 @@ export function QuestionDetail({ question, now, caseHref, demo, onInterpret, onA
             </Link>
           ))}
         </span>
-        <span className="quiet detail__keys">{t('staff.keys')}</span>
+        {!demo && <span className="quiet detail__keys">{t('staff.keys')}</span>}
       </footer>
     </article>
   )
