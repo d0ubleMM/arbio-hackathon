@@ -265,6 +265,19 @@ export function createBrowserCalls({
     return !!row && !!db.prepare(`UPDATE phone_web_sessions SET state='unrecorded'
       WHERE id=? AND bridge=0 AND state='waiting' AND guest_ok IS NULL AND staff_id IS NULL`).run(row.id).changes
   }
+  async function requestReception(id: CaseId, reason: HandoverReason, allowed: () => boolean) {
+    const cs = own(deps.engine.world().cases, id)
+    if (!cs || !allowed()) return
+    const isGerman = cs.language.startsWith('de')
+    const summary = reason === 'safety'
+      ? (isGerman ? 'Sicherheitsproblem im laufenden WhatsApp-Anruf gemeldet.' : 'Safety issue reported on the WhatsApp call.')
+      : (isGerman ? 'Audiogespräch über WhatsApp angefragt.' : 'Audio call requested from WhatsApp.')
+    await deps.engine.submit([{
+      actor: { kind: 'agent', component: 'signals' },
+      payload: { type: 'case.handed_over', caseId: id, reason, summary: [summary] },
+    }], () => allowed() && !callLifecycle(deps.engine.eventsOfCase(id)).callId &&
+      deps.engine.world().cases[id]?.status !== 'resolved', { atomic: true })
+  }
   async function openSession(id: CaseId, sender: string, nativeRoom?: string, allowed?: () => boolean, reason: HandoverReason = 'guest_requested') {
     const ownsNativeLeg = () => !nativeRoom || (bridgeActive?.(nativeRoom) === true && allowed?.() !== false)
     if (!ownsNativeLeg() || (!nativeRoom && caseReserved?.(id))) return
@@ -293,27 +306,8 @@ export function createBrowserCalls({
     let state = callLifecycle(deps.engine.eventsOfCase(id))
     if (nativeRoom && row.call_id && row.call_id !== state.callId) return
     if (!state.callId) {
-      await deps.engine.submit(
-        [
-          {
-            actor: { kind: 'agent', component: 'signals' },
-            payload: {
-              type: 'case.handed_over',
-              caseId: id,
-              reason,
-              summary: [
-                c.language.startsWith('de')
-                  ? 'Audiogespräch über WhatsApp angefragt.'
-                  : 'Audio call requested from WhatsApp.',
-              ],
-            },
-          },
-        ],
-        () =>
-          ownsNativeLeg() && (!nativeRoom || (current(id)?.id === nativeRoom && available(current(id)))) &&
-          !callLifecycle(deps.engine.eventsOfCase(id)).callId && deps.engine.world().cases[id]?.status !== 'resolved',
-        { atomic: true },
-      )
+      await requestReception(id, reason, () => ownsNativeLeg() &&
+        (!nativeRoom || (current(id)?.id === nativeRoom && available(current(id)))))
       state = callLifecycle(deps.engine.eventsOfCase(id))
     }
     if (!state.callId || !ownsNativeLeg() || !available(current(id)) || current(id)?.id !== row.id) return
@@ -529,6 +523,7 @@ export function createBrowserCalls({
     openSession,
     guestToken: (id: string) => id + '.' + mac('web', id),
     captureGranted: granted,
+    requestReception,
     canStartBridge,
     retireUnopenedInvite,
     captureRevision,

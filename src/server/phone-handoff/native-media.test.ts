@@ -197,6 +197,48 @@ describe('Vonage native voice socket', () => {
     },
   )
 
+  it('paces a thirteen-second closing message through its final partial frame before releasing the call', async () => {
+    const h = await rig()
+    const { client, media } = await h.start()
+    const fullFrames = 650
+    const tail = Buffer.from([0x34, 0x12, 0x78, 0x56])
+    let count = 0
+    let last: Buffer | undefined
+    let marker: unknown
+    client.on('message', (value, binary) => {
+      if (!Buffer.isBuffer(value)) return
+      if (binary) {
+        count++
+        last = value
+      } else {
+        const command = JSON.parse(value.toString())
+        if (command.action === 'notify') marker = command.payload
+      }
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      media.write(Buffer.concat([Buffer.alloc(fullFrames * 640, 23), tail]), 16_000)
+      const done = media.flushPlayback!()
+      const released = vi.fn()
+      void done.then(released)
+      await vi.advanceTimersByTimeAsync(8500)
+      expect(count).toBeGreaterThan(400)
+      expect(count).toBeLessThan(fullFrames)
+      expect(released).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(5000)
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(count).toBe(fullFrames + 1)
+      expect(last).toEqual(Buffer.concat([tail, Buffer.alloc(640 - tail.length)]))
+      expect(marker).toBeDefined()
+      expect(released).not.toHaveBeenCalled()
+      client.send(event({ event: 'websocket:notify', payload: marker }))
+      await done
+      expect(released).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('releases a normal end if the provider never acknowledges playback', async () => {
     const h = await rig()
     const { client, media } = await h.start()
@@ -207,8 +249,8 @@ describe('Vonage native voice socket', () => {
     media.write(Buffer.alloc(640), 16000)
     const drain = media.flushPlayback!()
     await vi.waitFor(() => expect(commands).toContain('notify'))
-    // Advance the monotonic deadline without holding a test socket for eight seconds.
-    const jump = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 8001)
+    // An empty local queue gets only the acknowledgement window.
+    const jump = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 2100)
     try {
       await drain
       await vi.waitFor(() => expect(commands).toContain('clear'))

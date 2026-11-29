@@ -188,7 +188,8 @@ export function createCasePhoneHandoff({
         caseId: call.caseId, engine: deps.engine, service: nativeLive, media, active, onHandoff: handoff, onEnd: end,
       }),
       startHuman: ({ call, ...input }) => startNativeHuman({ ...input, caseId: call.caseId, sender: call.sender, browser }),
-      revokeNotes: ref => browser.setGuestConsent(ref, false),
+      setNotes: (ref, granted) => browser.setGuestConsent(ref, granted),
+      alert: (call, reason) => browser.requestReception(call.caseId, reason, () => call.permitted(true)),
     })
   }
   const incoming = nativeCalling && resolveWhatsAppCase && createWhatsAppIncoming({

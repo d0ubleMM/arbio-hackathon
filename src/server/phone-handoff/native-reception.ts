@@ -36,6 +36,7 @@ type Session = {
   opening?: Promise<void>
   cleanup?: Cleanup
   closing?: Promise<void>
+  afterAgent?: Promise<Actions | undefined>
   choices: Map<string, { digit: string; actions: Actions }>
 }
 interface Options {
@@ -59,7 +60,8 @@ interface Options {
     onNoAnswer: () => void
     confirmHangup: () => Promise<boolean>
   }): Promise<Cleanup>
-  revokeNotes(ref: string): void
+  setNotes(ref: string, granted: boolean): void
+  alert(call: NativeCaller, reason: HandoverReason): Promise<void>
 }
 const choice = z.object({
   uuid: z.string().optional(),
@@ -115,13 +117,14 @@ export function createNativeReception(options: Options) {
       input(s, 'choice'),
     ]
   }
+  const urgent = (s: Session) => s.handoverReason === 'safety' || s.handoverReason === 'guest_distress'
   function notesPrompt(s: Session) {
     return [
       {
         ...talk(
           s,
-          'Ich hole die Rezeption dazu. Dürfen wir das Gespräch für vereinbarte Aufträge mitschreiben, wenn auch das Team zustimmt? Eins für ja, zwei für ein Gespräch ohne Mitschrift. Mit der Raute kannst du die Mitschrift jederzeit stoppen.',
-          'I will get reception. If the team also agrees, may we transcribe your conversation to file the work you agree? Press one for yes or two for no notes. Press the hash key at any time to stop taking notes.',
+          'Du bleibst in diesem Anruf. Ich verbinde dich mit der Rezeption. Dürfen wir das Gespräch für vereinbarte Aufträge mitschreiben, wenn auch das Team zustimmt? Eins für ja, zwei für ein Gespräch ohne Mitschrift. Mit der Raute kannst du die Mitschrift jederzeit stoppen.',
+          'Stay on this call while I connect you to reception. If the team also agrees, may we transcribe your conversation to file the work you agree? Press one for yes or two for no notes. Press the hash key at any time to stop taking notes.',
         ),
         bargeIn: true,
       },
@@ -148,15 +151,6 @@ export function createNativeReception(options: Options) {
     s.deadline = now() + controlTtl
     const after = mode === 'agent' ? 'after-agent' : 'after-staff'
     return [
-      ...(mode === 'staff'
-        ? [
-            talk(
-              s,
-              'Du bleibst in diesem Anruf. Die Rezeption wird benachrichtigt.',
-              'Please stay in this call while reception is notified.',
-            ),
-          ]
-        : []),
       {
         action: 'connect',
         timeout: 20,
@@ -242,6 +236,26 @@ export function createNativeReception(options: Options) {
     calls.set(bound.guestLeg, s)
     return welcome(s)
   }
+  async function afterAgent(s: Session): Promise<Actions> {
+    revoke(s)
+    if (s.agentCompleted) {
+      await end(s)
+      return bye(s)
+    }
+    s.stage = 'notes'
+    s.deadline = now() + controlTtl
+    await stopMedia(s)
+    if (!live(s)) return bye(s)
+    if (!urgent(s)) return notesPrompt(s)
+    return [
+      talk(
+        s,
+        'Ich verbinde dich mit der Rezeption. Für eine freiwillige Mitschrift drücke im Gespräch die Eins, zum Stoppen die Raute.',
+        'Connecting you to reception now. During the call, press one to allow notes or hash to stop them.',
+      ),
+      ...connect(s, 'staff'),
+    ]
+  }
   async function control(
     leg: string,
     action: string,
@@ -273,17 +287,10 @@ export function createNativeReception(options: Options) {
         await end(s)
         return closing
       }
-      if (s.stage === 'notes') return notesPrompt(s)
+      if (s.afterAgent) return s.afterAgent
       if (s.stage !== 'agent') return
-      revoke(s)
-      if (s.agentCompleted) {
-        await end(s)
-        return bye(s)
-      }
-      s.stage = 'notes'
-      s.deadline = now() + controlTtl
-      await stopMedia(s)
-      return live(s) ? notesPrompt(s) : bye(s)
+      s.afterAgent = afterAgent(s)
+      return s.afterAgent
     }
     const p = choice.safeParse(body)
     if (
@@ -338,6 +345,7 @@ export function createNativeReception(options: Options) {
       const handoff = (reason: HandoverReason) => {
         if (active()) {
           s.handoverReason = reason
+          if (urgent(s)) void options.alert(s.bound, reason).catch(() => {})
           media.clear()
           media.close()
         }
@@ -351,9 +359,9 @@ export function createNativeReception(options: Options) {
       media.onDigit((digit) => {
         if (!active()) return
         if (mode === 'agent' && digit === '0') handoff('guest_requested')
-        if (mode === 'staff' && digit === '#') {
-          s.notes = false
-          options.revokeNotes(s.ref)
+        if (mode === 'staff' && (digit === '#' || (urgent(s) && digit === '1'))) {
+          s.notes = digit === '1'
+          options.setNotes(s.ref, s.notes)
         }
       })
       s.opening = Promise.resolve()

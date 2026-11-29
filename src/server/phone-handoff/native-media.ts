@@ -9,6 +9,7 @@ const rate = 16_000
 const frameMs = 20
 const frameBytes = ((rate * frameMs) / 1000) * 2
 const maxFrames = 30_000 / frameMs
+const playbackAckMs = 2000
 
 export interface NativeMedia {
   write(pcm16le: Uint8Array, rate: number): void
@@ -43,6 +44,7 @@ function receive(socket: Socket, activate: Activate) {
         done: Promise<void>
         resolve(): void
         authorized?: () => boolean
+        latestEnd: number
         deadline: number
         marker?: string
       }
@@ -54,6 +56,12 @@ function receive(socket: Socket, activate: Activate) {
     const waiting = drain
     drain = undefined
     waiting?.resolve()
+  }
+
+  function drainDeadline(now: number, latestEnd: number) {
+    // At most one partial frame remains in the framer. Include scheduled playback, then allow
+    // a short response window for the provider. Late writes never extend the overall queue limit.
+    return Math.min(latestEnd, now + (frames.length + 1) * frameMs + playbackAckMs)
   }
 
   function canDrain() {
@@ -130,6 +138,7 @@ function receive(socket: Socket, activate: Activate) {
       // Vonage echoes this payload after the preceding audio has actually played to the caller.
       if (!drain.marker) {
         drain.marker = randomUUID()
+        drain.deadline = Math.min(drain.latestEnd, now + playbackAckMs)
         socket.send(JSON.stringify({ action: 'notify', payload: { playback: drain.marker } }), (error) => {
           if (error) stop(1011)
         })
@@ -160,7 +169,10 @@ function receive(socket: Socket, activate: Activate) {
       }
       if (frames.length > maxFrames) return stop(1013)
       hasPlayback = true
-      if (drain) drain.marker = undefined // A late write needs a new acknowledgement after that frame.
+      if (drain) {
+        drain.marker = undefined // A late write needs a new acknowledgement after that frame.
+        drain.deadline = drainDeadline(lastWrite, drain.latestEnd)
+      }
       lastWrite = performance.now()
       schedule()
     },
@@ -171,7 +183,9 @@ function receive(socket: Socket, activate: Activate) {
       const done = new Promise<void>((end) => {
         resolve = end
       })
-      drain = { done, resolve, authorized: stillAuthorized, deadline: performance.now() + 8000 }
+      const now = performance.now()
+      const latestEnd = now + maxFrames * frameMs + playbackAckMs
+      drain = { done, resolve, authorized: stillAuthorized, latestEnd, deadline: drainDeadline(now, latestEnd) }
       if (!canDrain()) media.clear()
       else schedule()
       return done

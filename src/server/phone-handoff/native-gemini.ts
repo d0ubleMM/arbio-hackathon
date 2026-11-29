@@ -8,6 +8,7 @@ import type {
   LiveSocket,
 } from '@core/contracts'
 import { classifyGuestTurn } from '../../shared/human-call-intent'
+import { negation, normalize } from '../../shared/speech-clauses'
 import type { NativeMedia } from './native-media'
 
 type Callback = () => void | Promise<void>
@@ -22,12 +23,15 @@ type Input = {
 }
 
 function needsHandoff(text: string): HandoverReason | undefined {
-  const clauses = text.toLowerCase().split(/[,.!?;\n]+|\b(?:but|aber|sondern)\b/u)
+  // A fresh subject starts a separate assertion. Keep coordinated objects together
+  // so "I don't see smoke in the hall or smell gas" stays negated throughout.
+  const statements = /\b(?:but|aber|sondern|because|weil|denn)\b|\b(?:and|und)\s+(?=(?:i|we|it|there|the|ich|wir|es|der|die|das|no|kein\w*|cannot|can't|don't|do not|weiß nicht|weiss nicht)\b)/u
+  const clauses = text.split(/[,.!?;\n]+/u).flatMap((part) => normalize(part).split(statements))
   const hazard =
-    /\b(?:notfall|emergency|gasgeruch|feuer ausgebrochen|es brennt|(?:smell|smells of) gas|riecht (?:es )?nach gas|rieche gas|rauch (?:in|aus)|smoke (?:in|coming from)|(?:there is |there's |on )fire|water (?:near|in) (?:the )?(?:socket|outlet)|wasser (?:in|an) der steckdose)\b/u
-  const denied = /\b(?:kein\w*|nicht|no|not|never|don't|doesn't)\b/u
-  if (clauses.some((clause) => hazard.test(clause) && !denied.test(clause))) return 'safety'
-  if (clauses.some((clause) => /\b(?:urgent|dringend)\b/u.test(clause) && !denied.test(clause)))
+    /\b(?:notfall|emergency|gasgeruch|feuer ausgebrochen|es brennt|smells? (?:of )?gas|riecht (?:es )?nach gas|rieche gas|rauch (?:in|aus)|smoke (?:in|coming from)|(?:there is |there's |on )fire|water (?:near|in) (?:the )?(?:socket|outlet)|wasser (?:in|an) der steckdose)\b/u
+  const affirmed = clauses.filter((clause) => !negation.test(clause) && !/\bcannot\b/u.test(clause))
+  if (affirmed.some((clause) => hazard.test(clause))) return 'safety'
+  if (affirmed.some((clause) => /\b(?:urgent|dringend)\b/u.test(clause)))
     return 'always_human'
   const intent = classifyGuestTurn(text)
   if (intent === 'human_requested') return 'guest_requested'

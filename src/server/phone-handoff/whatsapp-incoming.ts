@@ -426,6 +426,7 @@ export function createWhatsAppIncoming({
           : 'ringing'
     return {
       state,
+      ...(call.agent_flow && { agentReception: true as const }),
       startedAt: new Date(call.started).toISOString(),
       updatedAt: new Date(call.updated).toISOString(),
     } as const

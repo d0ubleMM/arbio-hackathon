@@ -247,6 +247,37 @@ describe('native telephone reception', () => {
     expect(f.onEnd).not.toHaveBeenCalled()
   })
 
+  it.each([
+    'Es brennt und ich komme nicht raus.',
+    'I smell gas and I don’t know what to do.',
+    "I smell gas and I don't know what to do.",
+    'Ich kann die Tür nicht öffnen und es brennt.',
+    'There is no smoke in the hall, but I smell gas in the kitchen.',
+    'Ich rieche Gas und weiß nicht, woher der Geruch kommt.',
+    'There is a strong smell of gas and no smoke in the hallway.',
+  ])('transfers an affirmative hazard with surrounding context: %s', async (text) => {
+    const f = fixture()
+    await f.open()
+    f.send({ type: 'caption', speaker: 'guest', final: true, text })
+    await flush()
+    expect(f.onHandoff).toHaveBeenCalledExactlyOnceWith('safety')
+  })
+
+  it.each([
+    'No smoke and no fire.',
+    'I don’t smell gas and there is no smoke in the hall.',
+    'Es brennt nicht und es riecht nicht nach Gas.',
+    "I don't see smoke in the hall or smell gas.",
+  ])('keeps listening when the guest denies a hazard: %s', async (text) => {
+    const f = fixture()
+    const cleanup = await f.open()
+    f.send({ type: 'caption', speaker: 'guest', final: true, text })
+    await flush()
+    expect(f.onHandoff).not.toHaveBeenCalled()
+    expect(f.media.close).not.toHaveBeenCalled()
+    await cleanup()
+  })
+
   it('does not transfer a normal completion or a withdrawn authorization; a delayed start is released after hangup', async () => {
     const normal = fixture()
     await normal.open()

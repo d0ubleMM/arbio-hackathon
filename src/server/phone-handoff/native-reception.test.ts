@@ -28,7 +28,8 @@ function setup() {
     now: () => now,
     startAgent: vi.fn(async () => () => {}),
     startHuman: vi.fn(async () => () => {}),
-    revokeNotes: vi.fn(),
+    setNotes: vi.fn(),
+    alert: vi.fn(async () => {}),
   })
   cleanups.push(service.close)
   expect(service.offer(call, false)?.[0]).toMatchObject({ action: 'talk' })
