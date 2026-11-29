@@ -1,7 +1,7 @@
 import { isTicketArtworkMotif, type TicketArtworkMotif } from '../../shared/ticket-artwork'
 
 // Only these dictionary keys can leave the desk. Matched fragments and surrounding text stay local.
-const vocabulary = {
+const objects = {
   'balcony awning': /markise|awning|canopy/iu,
   'crank': /kurbel|crank/iu,
   'folding arm': /gelenkarm|klapparm|fold[- ]?(?:out|ing) arm/iu,
@@ -10,8 +10,6 @@ const vocabulary = {
   'entry latch': /türriegel|türfalle|(?:door|entry) latch/iu,
   'window latch': /fensterriegel|fensterverschluss|window latch/iu,
   'strike plate': /schließblech|strike plate/iu,
-  'building management': /(?:building[ _]management|hausverwaltung)/iu,
-  'on-call service': /on[ _-]call|bereitschaftsdienst/iu,
   'hinge': /scharnier|hinge/iu,
   'oven door': /ofentür|backofentür|oven door/iu,
   'oven': /backofen|herd|\boven\b/iu,
@@ -34,6 +32,12 @@ const vocabulary = {
   'smoke alarm': /rauchmelder|smoke (?:alarm|detector)/iu,
   'linen': /bettwäsche|handtuch|\blinen\b|\btowels?\b/iu,
   'cleaning': /reinigung(?!spartner)|reinigen|reinigt|\bclean(?:ing)?\b(?! partner)/iu,
+} as const
+
+const vocabulary = {
+  ...objects,
+  'building management': /building[ _]management|hausverwaltung/iu,
+  'on-call service': /on[ _-]call|bereitschaftsdienst/iu,
   'jammed': /klemmt|verklemmt|blockiert|jammed|stuck/iu,
   'torn': /gerissen|zerrissen|torn/iu,
   'broken': /defekt|kaputt|gebrochen|broken|snapped|failed/iu,
@@ -53,6 +57,10 @@ export interface ArtworkBrief {
   stage?: TicketArtworkMotif
 }
 const terms = Object.keys(vocabulary) as VisualTerm[]
+export function hasVisualSubject(values: VisualTerm[]): boolean {
+  return values.some(term => Object.hasOwn(objects, term))
+}
+
 export function visualTerms(text: string | undefined): VisualTerm[] {
   return text ? terms.filter(term => vocabulary[term].test(text)).slice(0, 6) : []
 }

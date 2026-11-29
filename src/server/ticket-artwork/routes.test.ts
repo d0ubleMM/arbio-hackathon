@@ -210,6 +210,29 @@ it('redacts vacant-unit credentials, other guests in scope and the selected cont
   expect(artworkDescription(provider.mock.calls[1]![0])).not.toContain('VACANT-SAGE-CODE')
 })
 
+it('keeps unknown objects with only a fault or generic instruction local', async () => {
+  const provider = vi.fn<ArtworkProvider>(async () => IMAGE)
+  const take = vi.fn().mockReturnValue({ ok: true })
+  const h = await fixture({ provider, budget: { take } })
+  const app = h.app()
+  const id = asId<TicketId>('unknown-object')
+  await h.engine.submit([event(ticket(id, h.caseId, 'Tür klemmt', 'Bitte prüfen und reparieren.')),
+    event(question(id, h.caseId, 'q-repair', 'Approve a repair quote?'))])
+  expect(await (await fetchArtwork(app, id, h.cookie)).json()).toEqual({ kind: 'unavailable' })
+  expect((await fetchCachedImage(app, id, h.cookie)).status).toBe(204)
+  expect(take).not.toHaveBeenCalled()
+  expect(provider).not.toHaveBeenCalled()
+
+  const known = asId<TicketId>('known-object')
+  await h.engine.submit([event(ticket(known, h.caseId, 'Radiator failed', ''))])
+  expect((await fetchArtwork(app, known, h.cookie)).status).toBe(200)
+  const [brief] = provider.mock.calls[0]!
+  expect(brief.subject).toEqual(['radiator', 'broken'])
+  // Even with other rasters cached, a vanished card leaves a quietly empty thumbnail.
+  expect((await fetchCachedImage(app, asId('missing'), h.cookie)).status).toBe(204)
+  expect((await fetchImage(app, asId('missing'), h.cookie, 'a'.repeat(64))).status).toBe(404)
+})
+
 it('coalesces identical misses, caps concurrent work, and rechecks the card and session after generation', async () => {
   let resolve!: (image: typeof IMAGE) => void
   const promise = new Promise<typeof IMAGE>(done => { resolve = done })

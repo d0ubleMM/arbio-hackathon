@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from 'react'
 import type { TicketPriority, TicketRow } from '@core/contracts'
-import { heatingMotif } from '../../../../src/shared/ticket-artwork'
+import { thermalWorkMotif } from '../../../../src/shared/ticket-artwork'
 import { useDemoName } from '../../app/context'
 
 type MainGlyph = 'lock' | 'boiler' | 'building' | 'wifi' | 'water' | 'cleaning' | 'smoke' | 'washer' | 'euro' | 'bed' | 'wrench'
@@ -74,7 +74,8 @@ export function classifyTicketSymbol(ticket: Pick<TicketRow, 'title' | 'priority
   if (/wlan|wi-?fi|internet|router|netzwerk/i.test(text)) {
     return { main: 'wifi', badge: 'cross', accent }
   }
-  const thermal = heatingMotif(text)
+  const thermal = thermalWorkMotif(text)
+  if (thermal === 'cleanliness') return { main: 'cleaning', badge: 'clock', accent }
   if (thermal === 'hot_water') return { main: 'water', badge: 'cross', accent }
   if (thermal === 'heating') {
     const building = ticket.scope.level === 'building' || /zentral|vorderhaus|gebäude|building|des hauses/i.test(text)

@@ -20,10 +20,14 @@ export function isTicketArtworkMotif(value: unknown): value is TicketArtworkMoti
   return typeof value === 'string' && motifs.has(value)
 }
 
-/** The named utility takes precedence over an incidental reporter such as a cleaning partner. */
-export function heatingMotif(title: string): 'heating' | 'hot_water' | undefined {
-  if (/warm[ -]?wasser|heißwasser|heisswasser|hot[ -]?water|(?:dusche|shower).{0,18}(?:kalt|cold)|(?:kalt|cold).{0,18}(?:dusche|shower)/iu.test(title)) return 'hot_water'
-  if (/heiz(?:ung|körper|kessel)|therme|radiator|heating|boiler|raum.{0,8}kalt|cold room/iu.test(title)) return 'heating'
+/** A cleaning partner can report an outage or receive an order to clean the fixture itself. */
+export function thermalWorkMotif(title: string): 'heating' | 'hot_water' | 'cleanliness' | undefined {
+  const hotWater = /warm[ -]?wasser|heißwasser|heisswasser|hot[ -]?water|(?:dusche|shower).{0,18}(?:kalt|cold)|(?:kalt|cold).{0,18}(?:dusche|shower)/iu.test(title)
+  if (!hotWater && !/heiz(?:ung|körper|kessel)|therme|radiator|heating|boiler|raum.{0,8}kalt|cold room/iu.test(title)) return
+  const cleaningTask = /\b(?:reinigen|säubern|putzen|descale|scrub)\b|\breinigung (?:der|des|von)\b|\bclean (?:the |a )?(?:radiator|boiler|hot[ -]water)|(?:radiator|boiler) cleaning\b/iu.test(title)
+  const fault = /ausfall|ausgefallen|defekt|störung|funktioniert nicht|kein(?:e|en)? (?:heizung|warmwasser)|outage|failed|no (?:heating|hot water)|not working/iu.test(title)
+  if (cleaningTask && !fault) return 'cleanliness'
+  return hotWater ? 'hot_water' : 'heating'
 }
 
 /** Convert a ticket category to a sheet motif; broad categories yield to a concrete heating fault. */
@@ -31,8 +35,8 @@ export function ticketArtworkCategory(category: string | undefined, title: strin
   if (category === 'compensation_claim') return 'payment'
   if (category === 'key_handover') return 'access'
   if (!category || category === 'other' || category === 'cleanliness' || category === 'heating' || category === 'hot_water') {
-    const heating = heatingMotif(title)
-    if (heating) return heating
+    const subject = thermalWorkMotif(title)
+    if (subject) return subject
   }
   return isTicketArtworkMotif(category) ? category : undefined
 }
