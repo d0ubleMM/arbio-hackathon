@@ -57,6 +57,9 @@ describe('current guest emergencies', () => {
     ['We need the police here now.', 'police', 'en'],
     ['Do I need police registration? Someone is attacking me!', 'police', 'en'],
     ["Someone's breaking in", 'police', 'en'],
+    ["They're breaking in", 'police', 'en'], ["My son's not breathing", 'medical', 'en'],
+    ["Can't put out the fire", 'fire', 'en'],
+    ['The light in the bedroom is on fire.', 'fire', 'en'], ['Fire, please help!', 'fire', 'en'],
   ]
   it.each(reports)('recognizes %s', (text, kind, lang) => {
     expect(detectGuestEmergency(text)).toEqual({ kind, language: lang })
@@ -72,6 +75,10 @@ describe('current guest emergencies', () => {
     'Who do I call in case of a gas leak?', 'is there a gas leak detector', 'We have a gas leak detector in the kitchen.',
     'Mein Vater hat einen Herzinfarkt gehabt.', "He’s not breathing loudly.", "She’s not unconscious.",
     'The gas leak was repaired.', 'Im Bad brennt eine Kerze.',
+    'In der Küche brennt es nicht.', 'Im Bad brennt es nicht mehr.',
+    'Im Flur brennt seit gestern das Licht.', 'Im Flur brennt auch das Licht.', 'Im Flur brennt tagsüber das Licht.',
+    'The light in the bedroom is burning.', 'Fire, police or ambulance?', 'Feuer, Polizei oder Rettungsdienst?',
+    'The gas leak has been fixed.', 'Do I need police for registration?',
     'I need the police report number for my insurance.', 'The fire is out.', 'Bei uns brennt es nicht.',
     'If the bedroom is on fire, call the police immediately.',
     'Gestern sagte sie mir, mein Vater ist bewusstlos.', 'The lamp in the bedroom is on.',
