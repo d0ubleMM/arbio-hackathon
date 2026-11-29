@@ -108,6 +108,7 @@ export interface GuestCaseView {
 }
 
 export interface GuestHomeView {
+  whatsappAvailable?: true
   unitLabel: string
   buildingName: string
   checkIn: IsoTime

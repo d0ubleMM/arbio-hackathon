@@ -6,10 +6,11 @@ import { join } from 'node:path'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { asId, type ContractorId, type HttpDeps, type StaffId } from '@core/contracts'
-import { decisionApi } from '@core/decision'
-import { visibilityApi } from '@core/visibility'
+import { createGeminiDecisionModel, createGeminiPerception } from '@adapters/gemini'
+import { coreModules } from '../src/server/engine/core-modules'
+import { createGuestVoiceRoutes } from '../src/server/voice'
 import { createEngine, createIdGenerator } from '../src/server/engine'
-import { fakeCore, testDeps } from '../src/server/engine/test-support'
+import { testDeps } from '../src/server/engine/test-support'
 import { createApp } from '../src/server/http/app'
 import { createHarness } from '../src/server/http/test-support'
 import { createSqliteEventStore } from '../src/server/store'
@@ -24,19 +25,22 @@ const origin = 'http://127.0.0.1:' + port
 const dir = mkdtempSync(join(tmpdir(), 'arbio-visit-training-'))
 const ids = createIdGenerator()
 const store = createSqliteEventStore({ path: join(dir, 'events.sqlite'), ids })
-const core = {
-  ...fakeCore({
-    decisionReact: (world, event, deps) =>
-      event.payload.type === 'ticket.work_reported' ? decisionApi.react(world, event, deps) : [],
-  }),
-  visibility: visibilityApi,
-}
+const core = coreModules()
+const harness = createHarness({ demo: false, env: {
+  DATA_DIR: dir, PUBLIC_BASE_URL: origin, FEATURE_VOICE_CALL: '1', FEATURE_LIVE_INSPECTION: '0',
+  ...(process.env.GEMINI_API_KEY ? { GEMINI_API_KEY: process.env.GEMINI_API_KEY } : {}),
+} }).deps
 const { deps, clock } = testDeps({ core, store })
 deps.ids = ids
+deps.config.publicBaseUrl = origin
 delete deps.sinks.tickets
+if (harness.config.gemini) {
+  const modelDeps = { clock, logger: deps.logger }
+  deps.models.perception = createGeminiPerception(harness.config.gemini, modelDeps)
+  deps.models.decision = createGeminiDecisionModel(harness.config.gemini, modelDeps)
+}
 const engine = createEngine(deps)
 await engine.start()
-const harness = createHarness({ demo: false, env: { DATA_DIR: dir, PUBLIC_BASE_URL: origin } }).deps
 const http: HttpDeps = {
   ...harness,
   engine,
@@ -45,7 +49,7 @@ const http: HttpDeps = {
   directory: deps.directory,
   tokens: deps.security.tokens,
   redactor: deps.security.redactor,
-  core: { knowledge: core.knowledge, visibility: visibilityApi },
+  core,
 }
 const stay = deps.directory
   .listReservations()
@@ -82,7 +86,12 @@ const channel = openWhatsApp(
     },
   },
 )
-const native = createApp({ ...http, mount: [{ path: '/api/staff/whatsapp', app: channel.app }] })
+const voice = createGuestVoiceRoutes(http, deps.security.redactor)
+const native = createApp({ ...http, mount: [
+  { path: '/api/staff/whatsapp', app: channel.app },
+  { path: '/api/g/:token/cases/:caseId/call', app: voice },
+  { path: '/api/staff/cases/:caseId/call', app: voice },
+] })
 const operator = asId<StaffId>('training-guest-service')
 const staffCookie = () => 'arbio_staff=' + http.tokens.issueStaffSession(operator).sessionId
 const since = Date.now(),
@@ -111,7 +120,7 @@ async function inbound(handset: Handset, text: string, quoted?: string) {
   await channel.flush()
 }
 await inbound('guest', 'Hallo, die Heizung in meiner Ferienwohnung bleibt kalt. Wann kann jemand vorbeikommen?')
-const cs = Object.values(engine.world().cases)[0]!,
+const cs = Object.values(engine.world().cases).find(c => c.channel === 'whatsapp' && c.reservationId === stay.id)!,
   ticketId = cs.ticketIds[0]!
 const assigned = deps.directory.listContractors({ team: 'maintenance', buildingId: cs.buildingId })[0]!
 crewPhones.set(crewNumber, assigned.id)
@@ -198,6 +207,15 @@ app.post('/training/crew', async (c) => {
   c.header('Set-Cookie', login.headers.get('set-cookie')!)
   return c.redirect('/crew/maintenance', 303)
 })
+app.get('/gast', c => {
+  const token = http.tokens.issueGuestToken(stay.id).token
+  return c.redirect('/c/' + encodeURIComponent(token))
+})
+app.post('/training/guest', c => {
+  const token = http.tokens.issueGuestToken(stay.id).token
+  const guestCase = '/c/' + encodeURIComponent(token) + '/case/' + encodeURIComponent(cs.id)
+  return c.redirect(guestCase + (c.req.query('call') === '1' ? '#team-call' : ''), 303)
+})
 app.post('/training/staff', (c) => {
   c.header('Set-Cookie', staffCookie() + '; Path=/; HttpOnly; SameSite=Strict')
   return c.redirect('/staff', 303)
@@ -211,7 +229,7 @@ app.get('/api/crew/repairs', async (c) => {
 })
 // The exercise uses no external field-service, phone or provider proxy.
 app.all('*', (c) =>
-  /^(?:\/crew(?:\/|$)|\/staff(?:\/|$)|\/api\/(?:crew|staff)(?:\/|$)|\/assets\/|\/crew-sw\.js$|\/manifest|\/favicon)/.test(
+  /^(?:\/c\/|\/crew(?:\/|$)|\/staff(?:\/|$)|\/api\/(?:g|crew|staff)(?:\/|$)|\/assets\/|\/crew-sw\.js$|\/manifest|\/favicon)/.test(
     c.req.path,
   )
     ? native.fetch(c.req.raw)
