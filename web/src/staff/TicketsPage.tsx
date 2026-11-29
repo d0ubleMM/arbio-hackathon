@@ -473,6 +473,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
         select={selectDesk}
         onConfirmedClose={() => setUnavailable(entry => entry === location.key ? null : entry)}
         cases={cases}
+        callQuestions={inbox.view.questions.filter(q => q.contactCall)}
         refresh={inbox.reload}
         now={now}
         caseHref={caseHref}

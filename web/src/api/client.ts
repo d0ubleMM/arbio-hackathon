@@ -1,5 +1,6 @@
 import {
   ROUTES,
+  type ContactCallView,
   type ContractorPunctualityRow,
   type CoverageGapRow,
   type DevContractorReplyRequest,
@@ -116,6 +117,10 @@ function isStaffPath(path: string): boolean {
 async function send<T, N extends RouteName>(name: N, params: ParamsOf<Route<N>['path']>, options: SendOptions = {}): Promise<ApiResult<T>> {
   const route: { method: string; path: string } = ROUTES[name]
   const url = buildPath(route.path, params as never, options.query)
+  return sendPath<T>(url, route.method, options)
+}
+
+async function sendPath<T>(url: string, method: string, options: SendOptions): Promise<ApiResult<T>> {
   const headers = new Headers(options.headers)
   headers.set('accept', 'application/json')
   let body: BodyInit | undefined
@@ -126,11 +131,11 @@ async function send<T, N extends RouteName>(name: N, params: ParamsOf<Route<N>['
     body = JSON.stringify(options.json)
     headers.set('content-type', 'application/json')
   }
-  if (route.method !== 'GET' && isStaffPath(route.path)) headers.set('x-requested-with', 'backoffice')
+  if (method !== 'GET' && isStaffPath(url)) headers.set('x-requested-with', 'backoffice')
   let response: Response
   try {
     response = await fetch(url, {
-      method: route.method,
+      method,
       headers,
       body,
       credentials: 'same-origin',
@@ -156,6 +161,11 @@ async function send<T, N extends RouteName>(name: N, params: ParamsOf<Route<N>['
     return { ok: false, error: { status: response.status, code: 'internal', message: '' } }
   }
   return { ok: true, data: data as T }
+}
+
+export function contactCallRequest<T = ContactCallView>(question: string, action = '', payload?: unknown, signal?: AbortSignal) {
+  const url = '/api/staff/contact-calls/' + encodeURIComponent(question) + action
+  return sendPath<T>(url, action ? 'POST' : 'GET', payload instanceof Blob ? {raw:payload, signal} : {json:payload, signal})
 }
 
 const NO_PARAMS = {} as Record<string, never>

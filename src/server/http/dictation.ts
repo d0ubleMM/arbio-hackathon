@@ -1,4 +1,4 @@
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import type { HttpDeps } from '@core/contracts'
 import { isGradiumError } from '../../adapters/gradium/errors'
 import { transcribeLocally } from '../../adapters/gradium/local-stt'
@@ -22,15 +22,19 @@ function hasVoiceLevel(pcm: Buffer): boolean {
 }
 
 /** Transcription only. No question, events or retained audio. Share the local decoder budget across both routes. */
-export function registerDictation(app: Hono<AppEnv>, deps: HttpDeps) {
+type Decode = (c: Context<AppEnv>, lang: string | undefined, receive?: (text: string) => Response) => Promise<Response>
+const decoders = new WeakMap<HttpDeps['config'], Decode>()
+
+export function dictationDecoder(deps: HttpDeps): Decode {
+  const existing = decoders.get(deps.config)
+  if (existing) return existing
   const maxInputBytes = Math.min(8 * 1024 * 1024, deps.policyRules.media.maxUploadBytes)
   const stt = deps.config.localWhisper && createLocalSpeechToText(deps.config.localWhisper, { logger: deps.logger }, {
     maxInputBytes, maxAudioSeconds: 125,
     transcribe: (config, pcm, lang) => hasVoiceLevel(pcm) ? transcribeLocally(config, pcm, lang) : Promise.resolve(''),
   })
   let busy = 0
-  const transcribe: Handler = async c => {
-    const lang = c.req.query('lang')
+  const decode: Decode = async (c, lang, receive) => {
     if (lang !== 'de' && lang !== 'en') return fail(c, 'invalid_request')
     if (!stt) return fail(c, 'unavailable')
     if (busy >= (c.req.query('preview') === '1' ? 1 : 2)) return rateLimited(c, 1)
@@ -45,7 +49,8 @@ export function registerDictation(app: Hono<AppEnv>, deps: HttpDeps) {
       const { text } = await stt.transcribe({ audio: body.bytes, mime: checked.mime, languageHint: lang })
       // A noise annotation, such as [BLANK_AUDIO], is not a staff answer.
       const words = text.replace(/\[[^\]]*\]|\([^)]*\)/gu, '')
-      return c.json({ text: /[\p{L}\p{N}]/u.test(words) ? text : '' })
+      const speech = /[\p{L}\p{N}]/u.test(words) ? text : ''
+      return receive ? receive(speech) : c.json({ text: speech })
     } catch (error) {
       if (isGradiumError(error) && error.kind === 'too_large') return fail(c, 'too_large')
       return fail(c, 'unavailable')
@@ -53,6 +58,13 @@ export function registerDictation(app: Hono<AppEnv>, deps: HttpDeps) {
       busy--
     }
   }
+  decoders.set(deps.config, decode)
+  return decode
+}
+
+export function registerDictation(app: Hono<AppEnv>, deps: HttpDeps) {
+  const decode = dictationDecoder(deps)
+  const transcribe: Handler = c => decode(c, c.req.query('lang'))
   on(app, 'staffDictation', c => {
     const grant = staffGrant(c, deps, { mutating: true })
     return grant.ok ? transcribe(c) : grant.response

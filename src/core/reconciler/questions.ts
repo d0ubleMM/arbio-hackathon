@@ -5,6 +5,8 @@ import type {
   Contractor,
   ContractorId,
   CoreDeps,
+  ContactCallTask,
+  Directory,
   Money,
   NewEvent,
   PolicyVerdict,
@@ -368,20 +370,31 @@ export function buildingSystemPhase(world: WorldState, deps: CoreDeps): NewEvent
   return events
 }
 
-function buildingManagementNames(world: WorldState, ticket: TicketState, deps: CoreDeps): string[] {
+function partiesForWork(world: WorldState, ticket: TicketState, directory: Directory) {
   const unitId =
     unitOf(ticket.scope) ??
     ticket.caseIds.map((id) => world.cases[id]?.unitId).find((id) => id !== undefined) ??
-    deps.directory.listUnitsInBuilding(ticket.scope.buildingId)[0]?.id
-  if (unitId === undefined) return []
-  return deps.directory
-    .partiesForUnit(unitId)
-    .filter((p) => p.role === 'building_management')
-    .map((p) => p.name)
+    directory.listUnitsInBuilding(ticket.scope.buildingId)[0]?.id
+  return unitId === undefined ? [] : directory.partiesForUnit(unitId)
+}
+
+/** Match the persisted ticket-scoped bundle as older questions predate the call interface. */
+export function contactCallTask(world: WorldState, question: QuestionState, directory: Directory, keys: BundleDeps): ContactCallTask | undefined {
+  const ticket = question.ticketId && world.tickets[question.ticketId]
+  if (!ticket || question.kind !== 'exception' || question.subject.kind !== 'free') return
+  if (question.bundleKey === bundle(keys, ticket, 'exception', 'building_management_call')) {
+    const contacts = partiesForWork(world, ticket, directory).filter(p => p.role === 'building_management')
+    return { kind: 'building_management', work: shortTitle(ticket.title), contacts: contacts.map(({ id, name }) => ({ id, name })) }
+  }
+  if (!isOnCallAlert(question, ticket, keys)) return
+  const holder = ticket.contractorId && directory.getContractor(ticket.contractorId)
+  const contacts = holder ? [{ id: holder.id, name: holder.name }]
+    : partiesForWork(world, ticket, directory).filter(p => p.role === 'staff' && p.team === ticket.team).map(({ id, name }) => ({ id, name }))
+  return { kind: 'on_call', work: shortTitle(ticket.title), contacts }
 }
 
 function buildingManagementQuestion(world: WorldState, ticket: TicketState, deps: CoreDeps): NewEvent {
-  const names = buildingManagementNames(world, ticket, deps)
+  const names = partiesForWork(world, ticket, deps.directory).filter(p => p.role === 'building_management').map(p => p.name)
   const who = names.length === 0 ? '' : ` (${names.join(', ')})`
   return ask(ticket, deps, {
     kind: 'exception',
@@ -423,7 +436,7 @@ function needsOnCallAlert(ticket: TicketState): boolean {
   return ticket.team === 'local_ops' && ticket.priority === 'emergency' && !isBuildingSystemWork(ticket) && isOpenTicket(ticket) && ticket.status !== 'done_unconfirmed'
 }
 
-export function isOnCallAlert(question: QuestionState, ticket: TicketState, deps: CoreDeps): boolean {
+export function isOnCallAlert(question: QuestionState, ticket: TicketState, deps: BundleDeps): boolean {
   return question.bundleKey === bundle(deps, ticket, 'exception', 'on_call_alert')
 }
 

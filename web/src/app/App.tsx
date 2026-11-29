@@ -1,3 +1,4 @@
+import { ContactCallActivity } from '../staff/ContactCallActivity'
 import { CrewLanding } from '../crew/CrewLanding'
 import { lazy, Suspense } from 'react'
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router'
@@ -111,7 +112,7 @@ function NotFound() {
 
 export function App() {
   return (
-    <Routes>
+    <><ContactCallActivity/><Routes>
       <Route path="/" element={<RoleHome />} />
       <Route path="/phone/:grant" element={<Suspense fallback={null}><GuestPhone /></Suspense>} />
       <Route path="/crew" element={<CrewLanding />} />
@@ -150,6 +151,6 @@ export function App() {
         }
       />
       <Route path="*" element={<NotFound />} />
-    </Routes>
+    </Routes></>
   )
 }

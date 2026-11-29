@@ -1,0 +1,120 @@
+.inbox-layout .contact-question {
+  gap: 16px;
+}
+.contact-question .call-subject {
+  margin: -8px 0 0;
+  color: var(--ink-2);
+  font-size: 1.05rem;
+  line-height: 1.4;
+}
+.contact-question .call-location {
+  margin: -12px 0 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.ticket-call {
+  display: grid;
+  align-items: start;
+  gap: 14px;
+  min-width: 0;
+  padding: clamp(15px, 3%, 23px);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-2);
+}
+.ticket-call__header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.ticket-call__header h3 {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 640;
+}
+.ticket-call__header .quiet {
+  font-size: 0.86rem;
+}
+.ticket-call__icon {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--surface-3);
+}
+.ticket-call p,
+.ticket-call h4,
+.ticket-call blockquote {
+  margin: 0;
+}
+.ticket-call > p,
+.ticket-call blockquote,
+.ticket-call__consent {
+  font-size: 0.91rem;
+  line-height: 1.5;
+}
+.ticket-call__consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+}
+.ticket-call__consent input {
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.ticket-call .btn,
+.ticket-call .link-button {
+  justify-self: start;
+}
+.ticket-call__captions {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 11em;
+  overflow: auto;
+  padding: 10px 13px;
+  background: var(--surface);
+  border-radius: 8px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.ticket-call__captions p + p {
+  margin-top: 5px;
+}
+.ticket-call p.call-solution {
+  font-size: 1.12rem;
+  line-height: 1.45;
+  font-weight: 560;
+}
+.ticket-call blockquote {
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: 11px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.ticket-call .answer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.call-contact {
+  display: grid;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+.contact-activity {
+  position: fixed;
+  z-index: 80;
+  inset: auto 18px max(18px, env(safe-area-inset-bottom)) auto;
+  box-shadow: 0 3px 16px #0003;
+}
+body:has(.tw-drawer[open]) .contact-activity {
+  display: none;
+}

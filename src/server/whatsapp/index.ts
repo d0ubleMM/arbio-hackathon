@@ -46,6 +46,7 @@ export function openWhatsApp(
   events: EventStore,
   cfg: WhatsAppConfig,
   opts: {
+    onContactPermission?: (body: unknown) => boolean | 'retry'
     crewInterpret?:CrewInterpreter
     crewMediaRequest?:typeof fetch
     crewSpeechToText?:SpeechToText
@@ -96,6 +97,8 @@ export function openWhatsApp(
       if (parsed.data.from === cfg.whatsappNumber)
         db.receipt(parsed.data.message_uuid, parsed.data.client_ref, parsed.data.to, parsed.data.status, parsed.data.timestamp ? Date.parse(parsed.data.timestamp) : +deps.clock.now())
     } else {
+      const callPermission = opts.onContactPermission?.(body)
+      if (callPermission) return c.body(null, callPermission === 'retry' ? 503 : 200)
       const parsed = inbound.safeParse(body)
       if (!parsed.success) return c.body(null, 400)
       if (parsed.data.to === cfg.whatsappNumber) {

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import type { OkResponse, QuestionCard, StaffAnswerDraft, StaffAnswerRequest, StaffInterpretRequest, Team } from '@core/contracts'
-import { api, type ApiResult } from '../api/client'
+import { api, contactCallRequest, type ApiResult } from '../api/client'
 import { NowProvider, useDemoName, useNow } from '../app/context'
 import { formatTime } from '../app/format'
 import { IconArrowLeft, IconChevron, IconSpark } from '../app/icons'
@@ -53,7 +53,7 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const [mobileDetail, setMobileDetail] = useState(Boolean(urlId))
   const [answering, setAnswering] = useState<QuestionCard | null>(null)
   const [answeredIds, setAnsweredIds] = useState<ReadonlySet<string>>(() => new Set())
-  const [handoff, setHandoff] = useState<string | null>(null)
+  const [handoff, setHandoff] = useState<{scope:string; call:boolean} | null>(null)
   const selectionRevision = useRef(0)
   const detailPanel = useRef<HTMLDivElement>(null)
   const focusAfterSelection = useRef<'card' | 'detail' | 'list' | 'handoff' | null>(null)
@@ -159,13 +159,13 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     return api.staffQuestionInterpret(selected.questionId, input)
   }
 
-  const onAnswer = async (request: StaffAnswerRequest): Promise<ApiResult<OkResponse>> => {
+  const complete = async (send: (id: string) => Promise<ApiResult<OkResponse>>): Promise<ApiResult<OkResponse>> => {
     if (!selected || inbox.demo) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
     const id = selected.questionId
     const revision = selectionRevision.current
     const locationAtSubmit = new URL(window.location.href)
     setAnswering(selected)
-    const result = await api.staffQuestionAnswer(id, request)
+    const result = await send(id)
     // The browser can already be on another route while React commits the navigation.
     if (!mounted.current || window.location.pathname !== locationAtSubmit.pathname ||
         new URLSearchParams(window.location.search).get('demo') !== locationAtSubmit.searchParams.get('demo')) return result
@@ -174,7 +174,7 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
       setAnsweredIds(current => new Set(current).add(id))
       if (selectionRevision.current === revision && window.location.href === locationAtSubmit.href) {
         selectQuestion(null)
-        setHandoff(selected.scopeLabel || selected.text)
+        setHandoff({scope:selected.scopeLabel || selected.text,call:!!selected.contactCall})
         setMobileDetail(false)
         focusAfterSelection.current = 'handoff'
       }
@@ -235,13 +235,14 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
             <IconArrowLeft size={16} /> {lang === 'de' ? 'Zur Fragenliste' : 'Back to questions'}
           </button>}
           {selected ? (
-            <QuestionDetail key={selected.questionId} question={selected} now={now} caseHref={caseHref} demo={!!inbox.demo} onInterpret={onInterpret} onAnswer={onAnswer} />
+            <QuestionDetail key={selected.questionId} question={selected} now={now} caseHref={caseHref} demo={!!inbox.demo} onInterpret={onInterpret} onAnswer={(request: StaffAnswerRequest) => complete(id => api.staffQuestionAnswer(id, request))}
+              onCallAccept={call => complete(id => contactCallRequest<OkResponse>(id, '/' + call + '/accept', {}))} />
           ) : handoff !== null ? (
             <section className="inbox-handoff" aria-labelledby="inbox-handoff-title">
               <span className="inbox-handoff__icon"><IconSpark size={22} /></span>
               <div role="status">
-                <h2 id="inbox-handoff-title" tabIndex={-1}>{t('staff.answerHandoff')}</h2>
-                <p>{t('staff.taskClosed')} · {handoff}</p>
+                <h2 id="inbox-handoff-title" tabIndex={-1}>{handoff.call ? (lang === 'de' ? 'Der Agent übernimmt den nächsten Schritt' : 'The agent takes the next step') : t('staff.answerHandoff')}</h2>
+                <p>{t('staff.taskClosed')} · {handoff.scope}</p>
               </div>
               {visible[0] && <button type="button" className="btn btn--secondary" onClick={() => {
                 focusAfterSelection.current = 'detail'

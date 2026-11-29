@@ -136,6 +136,7 @@ export interface QuestionCard {
   proposal?: { answer: string; basis: string }
   options?: string[]
   afterHoursCallOut?: true
+  contactCall?: ContactCallTask
   amount?: Money
   /** Number of guests currently blocked by this question. */
   waitingGuests: number
@@ -146,6 +147,34 @@ export interface QuestionCard {
   scopeLabel: string
   /** For cleanliness and damage questions: the reference picture and the guest's picture side by side. */
   media?: { referenceMediaId?: MediaId; guestMediaId?: MediaId; box?: NormalizedBox; label?: string }
+}
+
+/** A call to an operational contact on this specific ticket, separate from guest conversations. */
+export interface ContactCallTask {
+  kind: 'building_management' | 'on_call'
+  contacts: { id: string; name: string }[]
+  work: string
+}
+
+export interface ContactCallReview {
+  evidence: string[]
+  nextStep: string
+}
+
+export interface ContactCallView {
+  nativeContacts: { id: string; permission: 'required' | 'pending' | 'unconfirmed' | 'declined' | 'granted' }[]
+  canListen: boolean
+  call?: {
+    id: string
+    mode: 'whatsapp' | 'speaker'
+    state: 'dialing' | 'ringing' | 'connected' | 'listening' | 'processing' | 'review' | 'missed' | 'no_audio' | 'failed' | 'cancelled' | 'accepted'
+    mine: boolean
+    contactId?: string
+    deskConsent?: 'code' | 'unconfirmed' | 'declined'
+    captions?: string[]
+    segments?: number
+    review?: ContactCallReview
+  }
 }
 
 export interface StaffCaseRow {

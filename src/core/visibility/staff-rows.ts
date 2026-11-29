@@ -1,6 +1,6 @@
 import { compareTicketUrgency, guestAttention } from '../ticket-urgency'
 import { bundleKey } from '../knowledge/bundle'
-import { isCallOutQuestion } from '../reconciler/questions'
+import { contactCallTask, isCallOutQuestion } from '../reconciler/questions'
 import { deskRevision } from '../ticket-desk'
 import { WIFI_CHECK } from '../wifi'
 import type {
@@ -119,6 +119,7 @@ function sideBySide(c: CaseState, directory: Directory): QuestionCard['media'] {
 export function questionCard(world: WorldState, q: QuestionState, directory: Directory): QuestionCard {
   const first = q.caseIds.map((id) => lookup(world.cases, id)).find((c): c is CaseState => c !== undefined)
   const ticket = q.ticketId && lookup(world.tickets, q.ticketId)
+  const contactCall = contactCallTask(world, q, directory, { knowledge: { bundleKey } })
   // One question per card: the first one is asked, the others of a multi-part text follow as context lines.
   const [asked = q.text, ...followUps] = questionParts(q.text)
   const context = [...followUps.map(followUpLine), ...(first === undefined ? [] : caseContext(first, directory))]
@@ -132,11 +133,13 @@ export function questionCard(world: WorldState, q: QuestionState, directory: Dir
     kind: q.kind,
     team: q.team,
     urgency: q.urgency,
-    text: asked,
+    text: contactCall ? (contactCall.kind === 'building_management' ? 'Hausverwaltung anrufen' : 'Bereitschaft anrufen') +
+      (contactCall.contacts.length === 1 ? ' · ' + contactCall.contacts[0]!.name : '') : asked,
     why: q.why,
-    context,
+    context: contactCall ? [contactCall.work, ...context] : context,
+    ...(contactCall && { contactCall }),
     ...(q.proposal === undefined ? {} : { proposal: { ...q.proposal } }),
-    ...(options === undefined ? {} : { options: [...options] }),
+    ...(options === undefined || contactCall ? {} : { options: [...options] }),
     ...(ticket && q.subject.kind === 'contractor_cost' && isCallOutQuestion(q,ticket,{knowledge:{bundleKey}}) ? {afterHoursCallOut:true as const} : {}),
     ...(q.amount === undefined ? {} : { amount: { ...q.amount } }),
     waitingGuests: waitingGuests(world, q),

@@ -124,7 +124,7 @@ describe('G: every exception question can be answered by a tap, in German, witho
     confirmPlan(log, sarah, { 'heating.status': 'all_cold', 'heating.restored': false })
     const [call] = ofType(reconcilerApi.reconcile(log.world, deps), 'question.asked').filter((q) => q.subject.kind === 'free')
     expectTappable(call)
-    expect(call?.text).toMatch(/^Bitte ruf den Notdienst der Hausverwaltung .* an und notiere die Antwort hier\.$/)
+    expect(call?.text).toMatch(/^Bitte ruf den Notdienst der Hausverwaltung .* an\.$/)
     expect(call?.options).toEqual(['Erreicht, Reparatur ist beauftragt', 'Erreicht, noch kein Termin', 'Niemand erreicht'])
   })
 

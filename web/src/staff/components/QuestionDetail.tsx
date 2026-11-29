@@ -14,6 +14,7 @@ import { previewDictation } from '../../capture/previewDictation'
 import type { OnRecordingStart } from '../../capture/usePushToTalk'
 import { FindingImage } from '../../guest/components/FindingImage'
 import { approvalAmount, scopeChoices, storeFor, suggestedScope, type ScopeChoice } from '../logic'
+import { ContactCallPanel } from './ContactCallPanel'
 import { TeamChip } from './Chips'
 import { waitingText } from './QuestionQueue'
 
@@ -22,6 +23,7 @@ interface Props {
   now: Date
   caseHref: (caseId: string) => string
   demo: boolean
+  onCallAccept?: (call: string) => Promise<ApiResult<OkResponse>>
   onInterpret: (input: StaffInterpretRequest) => Promise<ApiResult<StaffAnswerDraft>>
   onAnswer: (request: StaffAnswerRequest) => Promise<ApiResult<OkResponse>>
 }
@@ -45,7 +47,15 @@ function typingInField(target: EventTarget | null): boolean {
 }
 
 /** Centre column: the question in one sentence, why, context, the proposal, and the answer flow. */
-export function QuestionDetail({ question, now, caseHref, demo, onInterpret, onAnswer }: Props) {
+export function QuestionDetail(props: Props) {
+  const {question, now, demo, caseHref, onCallAccept} = props
+  if (question.contactCall && !demo && onCallAccept) return (
+    <ContactCallPanel question={question} task={question.contactCall} now={now} caseHref={caseHref} onAccept={onCallAccept}/>
+  )
+  return <StandardQuestionDetail {...props}/>
+}
+
+function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, onAnswer }: Props) {
   const { t, lang } = useI18n()
   const mediaUrl = useMediaUrl()
   const transcribe = api.staffDictation

@@ -285,13 +285,13 @@ const TEXTS = {
     de: 'Gebraucht für: {{work}}. Die Antwort wird für die Wohnung gespeichert, damit niemand noch einmal fragen muss.',
   },
   qBuildingText: {
-    en: 'Please call the building management’s emergency line{{who}} about "{{work}}" in {{place}} and note the answer here.',
-    de: 'Bitte ruf den Notdienst der Hausverwaltung{{who}} wegen „{{work}}“ in {{place}} an und notiere die Antwort hier.',
+    en: 'Please call the building management’s emergency line{{who}} about "{{work}}" in {{place}}.',
+    de: 'Bitte ruf den Notdienst der Hausverwaltung{{who}} wegen „{{work}}“ in {{place}} an.',
   },
   // The on-call alert (questions.ts, onCallAlertPhase): urgent work of Property Management is also phoned through.
   qOnCallText: {
-    en: '{{night}}Please call {{who}} now and note the answer here: "{{work}}" in {{place}}.',
-    de: '{{night}}Bitte ruf sofort {{who}} an und notiere die Antwort hier: „{{work}}“ in {{place}}.',
+    en: '{{night}}Please call {{who}} now about "{{work}}" in {{place}}.',
+    de: '{{night}}Bitte ruf sofort {{who}} wegen „{{work}}“ in {{place}} an.',
   },
   qOnCallNight: { en: 'Night phone{{name}}: ', de: 'Nachtdienst{{name}}: ' },
   onCallPerson: { en: '{{name}} (on call for Property Management)', de: '{{name}} (Rufbereitschaft Property Management)' },

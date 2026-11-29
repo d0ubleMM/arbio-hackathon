@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { StaffCaseRow, TicketRow } from '@core/contracts'
+import { Link } from 'react-router'
+import type { QuestionCard, StaffCaseRow, TicketRow } from '@core/contracts'
 import { DESK_PRIORITIES, DESK_TEAMS, REFUND_REVIEW_TEAMS } from '../../../../src/core/ticket-desk'
 import { useI18n } from '../../app/i18n'
 import { TicketDetails, TicketDrawer, TicketIcon, TicketPriority } from './TicketPresentation'
 import { WhatsAppInvite } from './WhatsAppInvite'
+import { ContactCallReturn } from '../ContactCallActivity'
 
 type Booking = {id:string;unit:string;checkIn:string;checkOut:string}
 export type DeskMode = 'new' | 'guest' | 'archive' | TicketRow
@@ -27,6 +29,7 @@ interface DeskProps {
   mode: DeskMode | null
   select: (value: DeskMode | null) => void
   cases: StaffCaseRow[]
+  callQuestions?: QuestionCard[]
   refresh: () => void
   now: Date
   caseHref: (id: string) => string
@@ -50,7 +53,7 @@ export function TicketDesk(props: DeskProps) {
   </>
 }
 
-function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onNotice,onConfirmedClose}: DeskProps & {mode: DeskMode; onNotice: (message: string) => void}) {
+function DeskForm({mode,select,cases,callQuestions,refresh,now,caseHref,readOnly,onNotice,onConfirmedClose}: DeskProps & {mode: DeskMode; onNotice: (message: string) => void}) {
   const {t,lang} = useI18n()
   const l = (de:string,en:string) => lang === 'de' ? de : en
   const [data,setData] = useState<DeskData>()
@@ -150,6 +153,9 @@ function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onNotice,onCo
   const title = mode === 'new' ? l('Ticket anlegen','New ticket') : mode === 'guest' ? l('Gast einladen','Invite a guest')
     : mode === 'archive' ? l('Geschlossene Tickets','Closed tickets') : shown?.title ?? mode.title
   return <TicketDrawer title={title} label={shown ? l('Ticketdetails','Ticket details') : undefined} busy={busy} onDismiss={() => select(null)}>
+      {!readOnly && <ContactCallReturn />}
+      {shown && !readOnly && callQuestions?.filter(q => q.ticketId === shown.ticketId).map(q =>
+        <Link key={q.questionId} className="btn btn--secondary" to={'/staff?question=' + encodeURIComponent(q.questionId)}>{q.text}</Link>)}
       {shown && <TicketDetails ticket={shown} cases={cases} now={now} caseHref={caseHref}/>}
       {editing && !readOnly && !editOpen && <button type="button" className="tw-primary tw-edit-trigger" disabled={!currentRecord} onClick={() => setEditOpen(true)}>{l('Ticket bearbeiten','Manage ticket')}<TicketIcon name="arrow" size={15}/></button>}
       {error && <p className="banner banner--wait" role="alert">{error} {conflict ? <button className="link-button" type="button" onClick={()=>{
