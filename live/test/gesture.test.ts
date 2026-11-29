@@ -58,9 +58,11 @@ test('classifyHandGesture distinguishes index pointing, pinch, open palm, and fi
   )
   assert.equal(openPalm.gesture, 'none')
 
-  // Closed fist should NOT trigger pointing
+  // Closed fist should NOT trigger pointing or pinch (even if thumb rests near curled index tip)
   const fist = classifyHandGesture(makeHand({ 8: { x: 0.45, y: 0.63 } }))
   assert.equal(fist.gesture, 'none')
+  const fistThumbNearIndex = classifyHandGesture(makeHand({ 4: { x: 0.44, y: 0.62 }, 8: { x: 0.45, y: 0.62 } }))
+  assert.equal(fistThumbNearIndex.gesture, 'none')
 
   // Pinch (thumb tip near index tip) triggers pinch air-pen
   const pinch = classifyHandGesture(makeHand({ 4: { x: 0.46, y: 0.47 }, 8: { x: 0.47, y: 0.46 } }))

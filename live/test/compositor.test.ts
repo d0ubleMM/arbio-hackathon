@@ -61,6 +61,14 @@ test('pickLoupePlacement places the magnifier away from the pinned point inside 
   assert.ok(rightTarget.x < 390 / 2)
   assert.ok(leftTarget.y >= 110 + 48)
   assert.ok(leftTarget.y <= 540 - 48)
+
+  // Top-left pin with bottom-right PiP avoids overlapping the PiP rectangle
+  const layout = computeStreamLayout(390, 720, { hasPip: true })
+  const pip = layout.pipRect!
+  const avoidPip = pickLoupePlacement({ x: 0.15, y: 0.18 }, rect, 48, { minY: 110, maxY: layout.promptCard.y - 10 }, pip)
+  const nx = Math.max(pip.x, Math.min(avoidPip.x, pip.x + pip.w))
+  const ny = Math.max(pip.y, Math.min(avoidPip.y, pip.y + pip.h))
+  assert.ok(Math.hypot(avoidPip.x - nx, avoidPip.y - ny) >= 48)
 })
 
 test('highlightAnchor computes centered pin coordinates and deriveProgressSegments maps steps and evidence', () => {

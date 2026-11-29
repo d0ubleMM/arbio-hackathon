@@ -53,6 +53,10 @@ export function render(s) {
   const frozen = $('frozen')
   if (hl && hl.frozenUrl && s.cameraOn) {
     if (frozen.src !== hl.frozenUrl) frozen.src = hl.frozenUrl
+    frozen.dataset.active = '1'
+  } else if (frozen) {
+    delete frozen.dataset.active
+    if (frozen.hasAttribute('src')) frozen.removeAttribute('src')
   }
 
   show($('camera-request'), !!srv?.cameraRequested && !s.cameraOn)

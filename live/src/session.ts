@@ -736,13 +736,7 @@ export class LiveSession {
           (this.cleaning.busy || (!this.deps.audioOnly && reviewWork && this.brief.category === 'cleanliness' &&
             !this.cleaning.verifiedVisitSince(this.cleaningSceneChangedAt)))) return false
         if (this.brief.category === 'cleanliness' && decision.call.tool === 'report_fact' && decision.call.key === 'cleanliness.media_verdict') return false
-        // Only walk the validated, bounded tool shape. Mask identifying content in labels, observations,
-        // summaries and lists of facts before the action can update either the screen or the case.
-        const cleaned = JSON.parse(JSON.stringify(decision.call, (key, value: unknown) => {
-          if (typeof value === 'string') return this.redactGuest(value)
-          if (key === 'value' && typeof value === 'number' && this.redactGuest(String(value)) !== String(value)) return null
-          return value
-        }))
+        const cleaned = this.redactToolCall(decision.call)
         const safe = checkToolCall(cleaned, scope)
         if (!safe.ok) return false
         await this.apply(safe.call, { frameTs })
@@ -923,7 +917,7 @@ export class LiveSession {
             : null
         try {
           raw = await this.deps.brain.decide(event, ctx, this.brainAbort.signal, (late) => {
-            if (!visual || (epoch === this.visualEpoch && this.state.cameraOn && !this.listenOnly)) void this.applyLate(late, frameTs)
+            if (epoch === this.visualEpoch && this.state.cameraOn && !this.listenOnly) void this.applyLate(late, frameTs)
           })
           if (visual && epoch !== this.visualEpoch) continue
           this.brainFailures = 0
@@ -967,7 +961,7 @@ export class LiveSession {
             this.send({ type: 'audio_flush' })
             supersedesSpeech = false
           }
-          await this.apply(check.call, { frameTs, visual })
+          await this.apply(this.redactToolCall(check.call), { frameTs, visual })
         }
       }
     } finally {
@@ -977,6 +971,15 @@ export class LiveSession {
         if (this.changedViewPending) this.observeCamera()
       }
     }
+  }
+
+  /** Walk a validated, bounded tool call and mask guest PII before updating the screen or the case. */
+  private redactToolCall<T>(call: T): T {
+    return JSON.parse(JSON.stringify(call, (key, value: unknown) => {
+      if (typeof value === 'string') return this.redactGuest(value)
+      if (key === 'value' && typeof value === 'number' && this.redactGuest(String(value)) !== String(value)) return null
+      return value
+    }))
   }
 
   /** Tool calls a brain delivers after decide() returned (e.g. a highlight box from a second model call). */
@@ -989,7 +992,7 @@ export class LiveSession {
         continue
       }
       if (check.call.tool === 'finish') continue // only the main loop may end a session
-      await this.apply(check.call, { frameTs })
+      await this.apply(this.redactToolCall(check.call), { frameTs })
     }
   }
 
@@ -1466,7 +1469,7 @@ export class LiveSession {
     if (this.visualTimer) clearTimeout(this.visualTimer)
     this.visualTimer = null
     this.interruptVisualSpeech()
-    this.events = this.events.filter(event => event.kind !== 'observe')
+    this.events = this.events.filter(event => event.kind !== 'observe' && event.kind !== 'point')
     if (this.activeVisualTurn) this.brainAbort?.abort()
   }
 

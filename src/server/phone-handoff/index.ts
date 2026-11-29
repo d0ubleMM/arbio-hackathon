@@ -852,7 +852,7 @@ export function createCasePhoneHandoff({
       return c.json(stop)
     return c.json([
       talk(
-        'Welcome to Arbio. Please enter the seven digit case code from WhatsApp. Bitte geben Sie den siebenstelligen Fallcode aus WhatsApp ein.',
+        'Welcome to Arbio. Please enter the seven digit case code from WhatsApp. Bitte gib den siebenstelligen Fallcode aus WhatsApp ein.',
       ),
       input(config!.origin + providerBase + '/identify', 7),
     ])
@@ -883,7 +883,7 @@ export function createCasePhoneHandoff({
     return [
       talk(
         de
-          ? 'Für die Aufzeichnung und Transkription zum Erstellen vereinbarter Aufträge drücken Sie eins. Für ein Gespräch ohne Aufzeichnung drücken Sie zwei.'
+          ? 'Für die Aufzeichnung und Transkription zum Erstellen vereinbarter Aufträge drücke eins. Für ein Gespräch ohne Aufzeichnung drücke zwei.'
           : 'Press one to allow recording and transcription so the assistant can file agreed work. Press two to speak without recording.',
         de,
       ),
@@ -898,7 +898,7 @@ export function createCasePhoneHandoff({
       return [
         talk(
           de
-            ? 'Wir warten auf das Serviceteam. Sie können auflegen und uns auf WhatsApp weiterschreiben.'
+            ? 'Wir warten auf das Serviceteam. Du kannst auflegen und uns auf WhatsApp weiterschreiben.'
             : 'Please hold for the service team. You can also hang up and continue on WhatsApp.',
           de,
         ),
@@ -953,7 +953,7 @@ export function createCasePhoneHandoff({
       },
       talk(
         de
-          ? 'Das Telefonat ist beendet. Ihr WhatsApp-Fall bleibt erreichbar.'
+          ? 'Das Telefonat ist beendet. Dein WhatsApp-Fall bleibt erreichbar.'
           : 'Your call has ended. You can continue in the same WhatsApp conversation.',
         de,
       ),
