@@ -113,6 +113,20 @@ main.crew:not(.staff .crew) { max-width: none; min-height: 100dvh; padding: 24px
 .crew .crew-job, .crew .crew-empty, .crew .crew-repair-detail { background: var(--surface); padding: clamp(18px,3vw,28px); border: 1px solid var(--line); border-radius: var(--radius-card); }
 .crew .crew-meta { color: var(--muted); }
 .crew button { border-radius: 10px; }
+/* Partner access inside the Service Desk: the desk's page width, title, card and pill button. */
+.workspace-content > main.crew { width: 100%; max-width: 1450px; margin: 0 auto; padding: clamp(24px,3vw,46px); }
+.workspace-content > main.crew > h1 { margin: 0 0 20px; font-size: clamp(30px,3vw,43px); font-weight: 580; line-height: 1.16; letter-spacing: -.045em; }
+.workspace-content > main.crew > .crew-form { max-width: 34rem; margin: 0; padding: clamp(17px,1.8vw,25px); gap: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.workspace-content > main.crew > .crew-form label { gap: 5px; color: var(--ink-2); font-size: 12px; }
+.workspace-content > main.crew > .crew-form select { min-height: 42px; padding: 9px 12px; border-radius: 9px; font-size: 14px; font-weight: 400; }
+.workspace-content > main.crew > .crew-form button { min-height: 37px; padding: 8px 15px; border-radius: 999px; font-size: 13px; font-weight: 560; }
+.workspace-content > main.crew > .crew-job { max-width: 34rem; margin: 14px 0 0; border-radius: 16px; }
+@media (max-width: 1120px) { .workspace-content > main.crew { padding: 25px 22px; } }
+@media (max-width: 670px) {
+  .workspace-content > main.crew { padding: 19px 14px 30px; }
+  .workspace-content > main.crew > .crew-form select { font-size: 16px; }
+  .workspace-content > main.crew > .crew-form button { min-height: 44px; }
+}
 @media (max-width: 760px) {
   .workspace-layout { grid-template-columns: minmax(0,1fr); align-content: start; }
   .workspace-rail { position: sticky; height: auto; max-height: 85dvh; border-inline: 0; border-bottom: 1px solid var(--line); }

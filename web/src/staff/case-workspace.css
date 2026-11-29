@@ -192,6 +192,9 @@
 .inbox-layout .inbox-list-back { display: none; }
 .inbox-layout :is(.detail, .running, .qcard),
 .case-workspace :is(.case-head, .panel) { overflow-wrap: anywhere; }
+/* Tags and scope labels hold one word ("Reservierung"): they move to the next line whole instead of breaking inside. */
+.inbox-layout :is(.detail, .running, .qcard) :is(.tag, .chip-scope__level),
+.case-workspace :is(.case-head, .panel) :is(.tag, .chip-scope__level) { overflow-wrap: normal; }
 
 .case-workspace .case-head { margin-bottom: 18px; gap: 16px; }
 .case-workspace .case-head__row { align-items: center; }

@@ -40,9 +40,9 @@ function AutomaticCallTickets({ filing, ...props }: PanelProps & { filing: CallT
           : review ? l('Bitte prüfe, welche Aufgabe im Gespräch vereinbart wurde.', 'Please check what work was agreed during the call.')
           : l('Nach dem Gespräch werden die bestätigten Aufgaben automatisch erfasst.', 'Agreed work will be recorded automatically after the call.')}
       </p>
-      {filing.ticketIds.length > 0 && <ul>{filing.ticketIds.map(id => {
+      {filing.ticketIds.length > 0 && <ul className="call-ticket__filed">{filing.ticketIds.map(id => {
         const row = props.view.tickets.find(ticket => ticket.ticketId === id)
-        return <li key={id}>{row && <strong>{row.title} </strong>}<span className="quiet">{id}</span></li>
+        return <li key={id}>{row && <strong>{row.title}</strong>}<span className="quiet num">{id}</span></li>
       })}</ul>}
       {!additional && props.view.status !== 'resolved' &&
         <button type="button" className="btn btn--secondary" onClick={() => setAdditional(true)}>
@@ -309,7 +309,7 @@ export function CallTicketView(props: CallTicketViewProps) {
               {l('Seit dem Entwurf gibt es Neues im Gespräch.', 'The conversation has moved on since the draft.')}
             </p>
           )}
-          <button type="button" className={offer === 'current' ? 'link-button' : offer === 'refresh' ? 'btn btn--live btn--wide' : 'btn btn--secondary btn--wide'}
+          <button type="button" className={offer === 'current' ? 'link-button' : offer === 'refresh' ? 'btn btn--live' : 'btn btn--secondary'}
             disabled={locked} onClick={props.onDraft}>
             {draftLabel}
           </button>
@@ -471,7 +471,7 @@ export function CallTicketView(props: CallTicketViewProps) {
                   ) : mic.phase === 'opening' ? l('Mikrofon wird geöffnet …', 'Opening the microphone…')
                     : mic.phase === 'sending' ? l('Aufnahme wird gesendet …', 'Sending the recording…') : (
                     <>
-                      <IconMic size={18} />
+                      <IconMic size={15} />
                       <span>{l('Sprechen', 'Speak')}</span>
                     </>
                   )}
@@ -483,7 +483,7 @@ export function CallTicketView(props: CallTicketViewProps) {
               </button>
             </div>
             {state.capabilities.speech && props.canRecord && (mic.phase === 'recording' ? (
-              <p className="field-hint is-urgent call-ticket__line" role="status">
+              <p className="field-hint call-ticket__line" role="status">
                 <span>
                   {l(`Aufnahme läuft. Ein zweiter Klick oder die Esc-Taste beendet und sendet sie. Nach ${MIC_MAX_SECONDS} Sekunden endet sie von selbst.`,
                     `Recording. A second click or the Esc key stops and sends it. It ends by itself after ${MIC_MAX_SECONDS} seconds.`)}
@@ -520,7 +520,7 @@ export function CallTicketView(props: CallTicketViewProps) {
               {l('Der Fall ist abgeschlossen. Hier lässt sich kein neues Ticket mehr anlegen.', 'The case is closed. No new ticket can be created here.')}
             </p>
           )}
-          <button type="button" className="btn btn--primary btn--wide" disabled={locked || props.resolved} onClick={props.onCreate}>
+          <button type="button" className="btn btn--primary" disabled={locked || props.resolved} onClick={props.onCreate}>
             {busy === 'create' ? l('Ticket wird angelegt …', 'Creating the ticket…') : l('Ticket anlegen', 'Create ticket')}
           </button>
         </div>

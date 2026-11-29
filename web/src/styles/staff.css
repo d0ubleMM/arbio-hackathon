@@ -958,8 +958,34 @@
 
 .reports {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(480px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
   gap: 16px;
+}
+
+/* A report wider than its card scrolls inside the card instead of pushing the page sideways. */
+.report-table {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+/* The desk's compact table text, so five columns fit a half-width card: headers may wrap, numbers stay whole. */
+.report-table .table {
+  font-size: 13px;
+}
+
+.report-table .table :is(th, td) {
+  padding: 9px 8px;
+}
+
+.report-table .table thead th {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+.report-table .share__bar {
+  width: 40px;
 }
 
 .share {
