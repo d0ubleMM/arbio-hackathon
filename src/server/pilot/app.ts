@@ -58,6 +58,8 @@ export interface PilotConfig {
   repairFrameScreen?: FrameScreen
   origin: string
   localPractice?: boolean
+  /** Public business contact only. Pilot reservations do not prove ownership of a main WhatsApp case. */
+  guestWhatsAppNumber?: string
   /** Public main application origin when the pilot is mounted behind the main proxy. */
   shareBaseUrl?: string
   mainOwnsReservation?: MainCaseOwnership
@@ -105,6 +107,14 @@ export function createPilotApp(config: PilotConfig) {
   const shared = config.shareBaseUrl ? pilotOrigin(config.shareBaseUrl, 'PILOT_SHARE_BASE_URL') : undefined
   const shareOrigin = shared?.origin ?? url.origin
   const integrated = shareOrigin !== url.origin
+  const localCameraPractice = config.localPractice === true && !shared && !config.mainOwnsReservation &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  const practiceGuestPrefix = '/api/local-practice/g/'
+  const allowCameraStart = (request: Request) => localCameraPractice && new URL(request.url).pathname.startsWith(practiceGuestPrefix)
+  const cameraEntry = localCameraPractice ? { kind: 'practice' as const }
+    : config.guestWhatsAppNumber && /^[1-9]\d{6,14}$/.test(config.guestWhatsAppNumber)
+      ? { kind: 'whatsapp' as const, url: 'https://wa.me/' + config.guestWhatsAppNumber }
+      : { kind: 'unavailable' as const }
   if (config.loginProxyKey && config.loginProxyKey.length < 32) throw Error('Use at least 32 characters for PILOT_LOGIN_PROXY_KEY')
   store.tokens.revokeStaffSubject(asId<StaffId>(config.staffId ?? 'pilot-operator'))
   if (config.passcode.length < 12) throw new Error('The operator password must be at least 12 characters')
@@ -208,6 +218,8 @@ export function createPilotApp(config: PilotConfig) {
       payload.type === 'guest.message_received' || payload.type === 'agent.message_sent' || payload.type === 'staff.message_sent'
         ? [[payload.messageId, seq] as const] : []))
     const summary = {
+      cameraEntry,
+      aiAudioAvailable: Boolean(config.realtime) && assistantCanReply,
       language: c.language,
       handedToMain: Boolean(mainCaseFor(c)),
       ...(assistantCanReply && legacyHeatingComplaint(c) && {resumeHeatingVideo: true}),
@@ -282,6 +294,8 @@ export function createPilotApp(config: PilotConfig) {
       // Both public namespaces reach the same token checks, upload limits and call coordinator.
       // Rewrite only route matching; the original request body, headers and origin are preserved.
       const path = getPath(request)
+      if (localCameraPractice && /^\/api\/local-practice\/g\/[^/]+\/cases\/[^/]+\/pilot\/(?:realtime|inspection)\/start$/.test(path))
+        return '/api/g/' + path.slice(practiceGuestPrefix.length)
       if (path.startsWith('/api/pilot/g/')) return '/api/g/' + path.slice('/api/pilot/g/'.length)
       return path.replace(/^\/api\/pilot\/cases\/([^/]+)\/call(?=\/|$)/, '/api/staff/cases/$1/call')
     },
@@ -779,9 +793,9 @@ export function createPilotApp(config: PilotConfig) {
       }
       return guestReply(c)
     })
-  app.route('/', createRealtimeRoutes({store, origin:url.origin, redactor, realtime:config.realtime,
+  app.route('/', createRealtimeRoutes({store, origin:url.origin, allowCameraStart, redactor, realtime:config.realtime,
     getUnit:directory.getUnit, refreshOwnership:id=>mainYield.refresh(id,true)}))
-  app.route('/', createPilotInspectionRoutes({ store, origin: url.origin, rateLimiter }))
+  app.route('/', createPilotInspectionRoutes({ store, origin: url.origin, rateLimiter, allowCameraStart }))
   app.route(
     '/',
     createPilotMediaRoutes({

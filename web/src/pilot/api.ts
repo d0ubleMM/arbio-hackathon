@@ -138,6 +138,8 @@ export interface GuestAttachment {
   durationSeconds?: number
 }
 export interface GuestCase {
+  aiAudioAvailable?: boolean
+  cameraEntry?: { kind: 'practice' } | { kind: 'whatsapp'; url: string } | { kind: 'unavailable' }
   resumeHeatingVideo?: true
   attachments?: GuestAttachment[]
   ownershipUnavailable?: boolean
@@ -168,7 +170,7 @@ export async function request<T>(url: string, init: RequestInit = {}): Promise<T
     redirect: 'error',
     cache: 'no-store',
     ...init,
-    credentials: url.startsWith('/api/pilot/g/') ? 'omit' : init.credentials ?? 'same-origin',
+    credentials: (url.startsWith('/api/pilot/g/') || url.startsWith('/api/local-practice/g/')) ? 'omit' : init.credentials ?? 'same-origin',
   })
   if (!response.ok) {
     const body = response.headers.get('content-type')?.includes('application/json')

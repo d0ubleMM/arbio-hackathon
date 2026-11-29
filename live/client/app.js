@@ -2,6 +2,7 @@
 import { createStore, initialState } from './store.js'
 import { render } from './view.js'
 import { applyStatic, pickLang, strings } from './i18n.js'
+import { liveAccess, LiveAccessError } from './access.js'
 import { Connection } from './connection.js'
 import { Camera, ClipRecorder, PcmPlayer, startMic } from './media.js'
 import { joinGuestRoom } from './room.js'
@@ -16,6 +17,18 @@ import {
 import { HandTracker } from './hand.js'
 import { ReturnStreamCompositor } from './compositor.js'
 
+// Scrub access material before initializing media, and before rendering a start action.
+let access
+try {
+  const inheritedTab = window.opener !== null
+  if (inheritedTab) window.opener = null
+  access = liveAccess({
+    url: new URL(location.href), replace: (path) => history.replaceState(null, '', path),
+    storage: sessionStorage, inheritedTab, dev: document.documentElement.dataset.dev === '1',
+  })
+} catch {
+  history.replaceState(null, '', location.pathname + (location.search ? '?lang=' + pickLang(new URLSearchParams(location.search).get('lang')) : ''))
+}
 const params = new URLSearchParams(location.search)
 const lang = pickLang(params.get('lang'))
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -140,27 +153,9 @@ function roomVideoTrack() {
   return compositor.captureStream(30)?.getVideoTracks()[0] ?? camera.stream?.getVideoTracks()[0] ?? null
 }
 
-/** Set only by the dev harness (createLiveAssets({ dev: true })): address tokens and /dev/session are dev-only. */
-const devPage = document.documentElement.dataset.dev === '1'
-
-async function getToken() {
-  // The guest web app hands the token over through sessionStorage, never through the address.
-  const saved = sessionStorage.getItem('live-token')
-  if (saved) return saved
-  if (!devPage) throw new Error('no session')
-  if (params.get('token')) return params.get('token')
-  // Dev harness behind a tunnel: the operator's passcode comes in the fragment (#pass=...), which is never sent.
-  const pass = new URLSearchParams(location.hash.slice(1)).get('pass')
-  if (pass) {
-    sessionStorage.setItem('dev-pass', pass)
-    history.replaceState(null, '', location.pathname + location.search)
-  }
-  const scenario = params.get('scenario') ? `&scenario=${encodeURIComponent(params.get('scenario'))}` : ''
-  const res = await fetch(`/dev/session?lang=${lang}${scenario}`, { method: 'POST', headers: { 'x-dev-passcode': sessionStorage.getItem('dev-pass') ?? '' } })
-  if (!res.ok) throw new Error('no session')
-  const body = await res.json()
-  return body.sessionToken
-}
+let pendingStart = null
+if (!access?.available) store.set({screen: 'unavailable', entryMessage: 'inviteNeeded'})
+else $('start').disabled = false
 
 function onMicChunk(buffer, level) {
   const s = store.get()
@@ -245,6 +240,11 @@ function leaveRoom() {
 }
 
 function onJson(m) {
+  if (store.get().screen !== 'call') return
+  if (!store.get().mediaAuthorized && ['state', 'audio_format', 'room'].includes(m.type)) {
+    store.set({mediaAuthorized: true})
+    startMicrophone()
+  }
   const t = strings(lang)
   const now = Date.now()
   switch (m.type) {
@@ -302,8 +302,8 @@ function onJson(m) {
       console.warn('server error', m.code)
       if (m.code === 'room_unavailable') leaveRoom() // back to audio over the socket
       if (m.code === 'invalid_token' || m.code === 'token_expired' || m.code === 'consent_required') {
-        sessionStorage.removeItem('live-token')
         finish('error')
+        if (m.code !== 'consent_required') store.set({screen: 'unavailable', entryMessage: 'inviteNeeded'})
       }
       break
   }
@@ -314,9 +314,11 @@ function closePlayback() {
   if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {})
 }
 
-function finish(reason, playLastSentence = false) {
+function finish(reason, playLastSentence = false, allowResume = false) {
   if (store.get().screen === 'ended') return
-  sessionStorage.removeItem('live-token')
+  if (!allowResume) {
+    try { access?.clear() } catch { /* Device teardown also runs if the browser revoked storage. */ }
+  }
   if (speakInBrowser) speechSynthesis.cancel()
   mic?.stop()
   stopGestures()
@@ -373,25 +375,34 @@ function onHandLandmarks(landmarks, now) {
 }
 
 async function start() {
-  if ($('start').disabled) return
+  if ($('start').disabled || !access?.available || store.get().screen !== 'consent') return
   $('start').disabled = true
   const consent = $('consent-rec').checked
   const micMode = $('opt-open-mic').checked ? 'open' : 'ptt'
   store.set({ micMode, error: '' })
+  const controller = new AbortController()
+  pendingStart = controller
   let token
   try {
     ctx = new AudioContext()
     await ctx.resume()
     player = new PcmPlayer(ctx)
-    token = await getToken()
-  } catch {
-    $('start').disabled = false
-    if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {})
-    store.set({ error: 'Session could not be created.' })
+    controller.signal.throwIfAborted()
+    token = await access.start(controller.signal)
+  } catch (error) {
+    closePlayback()
+    if (controller.signal.aborted) return
+    const reason = error instanceof LiveAccessError ? error.message : 'startRetry'
+    if (reason === 'inviteNeeded' || reason === 'inviteUsed') store.set({screen: 'unavailable', entryMessage: reason})
+    else {
+      $('start').disabled = false
+      store.set({error: strings(lang).startRetry})
+    }
     return
+  } finally {
+    pendingStart = null
   }
-  if (store.get().screen !== 'consent') return
-  sessionStorage.setItem('live-token', token)
+  if (controller.signal.aborted || store.get().screen !== 'consent') return
   camera = new Camera($('preview'), (f) => conn?.sendJson({ type: 'frame', ...f }))
   conn = new Connection({
     token,
@@ -406,6 +417,11 @@ async function start() {
         player.flush()
         if (speakInBrowser) speechSynthesis.cancel()
       }
+      if ((status === 'unauthorized' || status === 'superseded') && store.get().screen === 'call') {
+        finish('error')
+        store.set({screen: 'unavailable', entryMessage: status === 'superseded' ? 'inviteUsed' : 'inviteNeeded'})
+        return
+      }
       if (status === 'gave_up' || (status === 'closed' && store.get().screen === 'call')) return finish('error')
       store.set({ conn: status })
       // The camera does not survive a dropped connection on the server side; tell it again on resume.
@@ -413,7 +429,11 @@ async function start() {
     },
   })
   store.set({ screen: 'call' })
-  // Room audio can start while permission is pending. Publish this one track when the guest grants it.
+  conn.open()
+}
+
+function startMicrophone() {
+  // A connected socket has been authorized by the server before it can emit any session state.
   microphoneTrack = startMic(ctx, onMicChunk).then(input => {
     if (store.get().screen !== 'call') {
       input.stop()
@@ -425,11 +445,10 @@ async function start() {
     if (store.get().screen === 'call') store.set({ typing: true, toast: { text: strings(lang).micDenied, until: Date.now() + 5000 } })
     return null
   })
-  conn.open()
 }
 
 async function toggleCamera() {
-  if (!camera || cameraStarting) return
+  if (!camera || !store.get().mediaAuthorized || cameraStarting) return
   if (camera.on) {
     if (clip.active) await clip.stop()
     stopGestures()
@@ -477,7 +496,24 @@ function endCall(reason) {
   finish(reason)
 }
 function hangUp() { endCall('guest_ended') }
-window.addEventListener('pagehide', hangUp)
+function leavePage() {
+  pendingStart?.abort()
+  if (store.get().screen === 'call') finish('guest_ended', false, true)
+  else closePlayback()
+}
+window.addEventListener('pagehide', leavePage)
+window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload() })
+window.addEventListener('hashchange', () => {
+  const incoming = new URLSearchParams(location.hash.slice(1)).getAll('invite')
+  if (!incoming.length) return
+  if (incoming.length === 1 && incoming[0] === access?.invite) {
+    history.replaceState(null, '', location.pathname + location.search)
+    return
+  }
+  if (store.get().screen === 'call') conn?.sendJson({type: 'end'})
+  leavePage()
+  location.reload()
+})
 $('btn-type').addEventListener('click', () => store.set((s) => ({ typing: !s.typing })))
 $('type-form').addEventListener('submit', (e) => {
   e.preventDefault()

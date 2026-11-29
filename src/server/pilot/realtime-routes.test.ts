@@ -23,7 +23,7 @@ async function fixture(over: Partial<PilotRealtimeOptions> = {}, refreshOwnershi
   const connection={close:vi.fn(),frame:vi.fn(),selectedFrame:vi.fn(),resumeAfterSilence:vi.fn(),text:vi.fn()}
   const open=vi.fn<PilotRealtimeOptions['open']>(async cfg=>{emit=cfg.onEvent;return connection})
   const screenFrame=vi.fn(async()=>true), options={open,screenFrame,...over}
-  const app=createRealtimeRoutes({store,origin,redactor,realtime:options,getUnit:()=>undefined,refreshOwnership})
+  const app=createRealtimeRoutes({store,origin,redactor,realtime:options,allowCameraStart:()=>true,getUnit:()=>undefined,refreshOwnership})
   const post=(op:string,body:unknown,t=token,source=origin)=>app.request(origin+'/api/g/'+t+'/cases/'+id+'/pilot/realtime/'+op,
     {method:'POST',headers:{origin:source,'content-type':'application/json'},body:JSON.stringify(body)})
   const key=randomUUID()
@@ -50,6 +50,31 @@ test('a consented guest opens one provider session, bound to the exact case gran
   expect(s1.target).toBeTruthy()
   expect((await f.post('send',{sessionId:s1.sessionId,kind:'text',text:'hi'},f.second)).status).toBe(410)
   expect((await f.post('start',{key:randomUUID(),consent:true})).status).toBe(409)
+})
+
+test('audio-only guests can talk, type and request a person, and their call cannot accept either kind of picture',async()=>{
+  const f = await fixture({transcribe: async () => 'The heating is cold.'})
+  const request = {consent:true,key:f.key,mode:'audio'}
+  const opened = await f.post('start',request)
+  const {sessionId} = await opened.json() as {sessionId:string}
+  expect(opened.status).toBe(200)
+  expect(typeof sessionId).toBe('string')
+  try {
+    expect(await (await f.post('start',request)).json()).toEqual({sessionId})
+    expect((await f.post('start',{...request,mode:'camera'})).status).toBe(409)
+    expect(f.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({context:expect.stringContaining('audio-only')}))
+    expect((await f.post('send',{sessionId,kind:'frame',data:Buffer.from(SAMPLE_JPEG).toString('base64')})).status).toBe(403)
+    expect((await f.still(randomUUID(),Buffer.from(SAMPLE_JPEG),{call:sessionId})).status).toBe(403)
+    expect(f.screenFrame).not.toHaveBeenCalled()
+    expect(f.connection.frame).not.toHaveBeenCalled()
+    expect(f.connection.selectedFrame).not.toHaveBeenCalled()
+    const wave=Buffer.alloc(48);wave.write('RIFF');wave.write('WAVE',8)
+    expect((await f.post('send',{sessionId,kind:'audio',data:wave.toString('base64')})).status).toBe(204)
+    expect((await f.post('send',{sessionId,kind:'text',text:'The thermostat says 18.'})).status).toBe(204)
+    expect(f.connection.text.mock.calls.flat()).toEqual(['The heating is cold.', 'The thermostat says 18.'])
+    expect((await f.post('send',{sessionId,kind:'handoff'})).status).toBe(204)
+    expect(f.store.engine.world().cases[f.id].status).toBe('handed_over')
+  } finally { await f.post('end',{sessionId}) }
 })
 
 test('locally transcribes before sending redacted text, streams audio, saves whole redacted assistant sentences',async()=>{

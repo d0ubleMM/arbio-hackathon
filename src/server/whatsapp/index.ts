@@ -3,6 +3,8 @@ import type {CrewInterpreter} from './crew-language'
 import {crewTicketRef} from './crew'
 import {crewSpeechReader} from './crew-speech'
 import { Hono } from 'hono'
+import { openVideoInvites } from './video-invites'
+import { guestVideo, guestVideoStart } from './guest-video'
 import { guestOwnsCase } from '@core/guest-access'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -54,9 +56,12 @@ export function openWhatsApp(
 ) {
   if (!deps.redactor) throw Error('WhatsApp requires case redaction')
   const db = openWhatsAppStore(join(deps.config.dataDir, 'whatsapp.sqlite'))
+  const invites = openVideoInvites(join(deps.config.dataDir, 'whatsapp-video-invites.sqlite'), deps.config.secrets.app, () => +deps.clock.now())
+  const video = guestVideo(deps, db, cfg, invites)
   const provider = createWhatsAppProvider(cfg, deps.logger)
   const channel = createGuestWhatsApp(deps, events, db, cfg, opts.send ?? provider.send, {
     ...opts,
+    video,
     crewTools:{
       transcribe:opts.crewSpeechToText ? crewSpeechReader(deps,cfg,opts.crewSpeechToText,opts.crewMediaRequest) : undefined,
       interpret:opts.crewInterpret,
@@ -65,6 +70,8 @@ export function openWhatsApp(
     attach: createWhatsAppMedia(deps, cfg),
   })
   const app = new Hono<AppEnv>()
+  let closing = false
+  app.route('/', guestVideoStart(deps, invites, binding => !closing && video.valid(binding)))
   let timer: ReturnType<typeof setInterval> | undefined
   const wake = () => {
     if (!timer) return
@@ -113,7 +120,11 @@ export function openWhatsApp(
   function stayInvite(id: ReservationId, selfService = false) {
     const stay = deps.directory.getReservation(id)
     if (!stay || !channel.valid(id, stay.guestId)) return
-    if (selfService && db.pairedStay(id,stay.guestId)) return 'https://wa.me/' + cfg.whatsappNumber
+    if (selfService) {
+      const paired = db.pairedStay(id, stay.guestId)
+      if (paired && (!cfg.sandbox || paired === cfg.testPhone)) return 'https://wa.me/' + cfg.whatsappNumber
+      if (cfg.sandbox && cfg.joinPhrase) return chatLink(cfg.joinPhrase)
+    }
     return chatLink('START ' + db.invite(id, stay.guestId, +deps.clock.now(), selfService))
   }
   function guestAvailable(id: ReservationId) {
@@ -142,10 +153,13 @@ export function openWhatsApp(
     flush: channel.flush,
     guestWhatsApp: {
       available: guestAvailable,
+      videoEntry(id: ReservationId, caseId: CaseId) {
+        const stay = deps.directory.getReservation(id), cs = deps.engine.world().cases[caseId]
+        return stay && cs && guestAvailable(id) ? video.request(stay, cs) : undefined
+      },
       invite(id: ReservationId) {
         if (!guestAvailable(id)) return
-        // The sandbox joins the designated handset first and pairs it to the configured stay on its first message.
-        return cfg.sandbox && cfg.joinPhrase ? chatLink(cfg.joinPhrase) : stayInvite(id, true)
+        return stayInvite(id, true)
       },
     },
     caseForIncomingCall(phone: string) {
@@ -173,8 +187,10 @@ export function openWhatsApp(
         : undefined
     },
     async stop() {
+      closing = true
       clearInterval(timer)
       await channel.stop()
+      invites.close()
       db.close()
     },
   }

@@ -4,7 +4,7 @@ A guest can report an apartment problem by voice or text, bring a person into th
 
 ## WhatsApp ticket desk
 
-Run `npm run build:web` and `npm run tickets` to open the persistent service desk on port 8827. Guests can send a WhatsApp report, start a live visual inspection with `VIDEO`, or request an audio call with `ANRUF`. Operators and crews work on the same cases and tickets. The setup guide covers the sender, secure webhooks, consent and a handset test. [Ticket desk setup](docs/TICKET-DESK.md)
+Run `npm run build:web` and `npm run tickets` to open the persistent service desk on port 8827. Guests can report a problem in WhatsApp. Sending `VIDEO` returns a private invitation for guided camera help on their phone. The guest taps Start and chooses when to share the camera. For an audio call, send `ANRUF`. Operators and crews work on the same cases and tickets. The setup guide covers the sender, secure webhooks, consent and a handset test. [Ticket desk setup](docs/TICKET-DESK.md)
 
 ## Standalone field workspace
 
@@ -17,7 +17,9 @@ npm run pilot
 
 Open [the operator inbox](http://127.0.0.1:8801). The first run writes the local login code to `var/pilot/staff-passcode`. Select a reservation, open a case and use its guest link in a second browser to try both sides of the conversation.
 
-For a live device check on a phone, open the guest link over HTTPS, select **Anrufen**, then **Videoanruf starten**. The assistant follows the existing case and reacts to visible changes while the camera is open. On the pilot host, set `GEMINI_API_KEY`, install `whisper-cli` with a multilingual `LOCAL_WHISPER_MODEL`, and on macOS run `npm run pilot:build-vision` before starting. The local Vision helper checks frames for faces, barcodes and text outside device labels. If the check cannot clear a frame, the call asks the guest to reframe. Only sanitized speech transcripts and cleared device images go to the live model. The conversation keeps the same case on handoff.
+For guided video on a guest phone, send `VIDEO` in the paired Arbio WhatsApp chat and open its reply. The web booking page can prepare that message for a particular case. The separate Pilot guest page opens the configured Arbio chat and lets the guest describe the issue. Its human and AI voice calls remain available in the browser. Guests can also attach a photo or a repair clip to the chat.
+
+Local Pilot camera practice uses its loopback training entry. For that exercise, set `GEMINI_API_KEY`, install `whisper-cli` with a multilingual `LOCAL_WHISPER_MODEL`, and on macOS run `npm run pilot:build-vision` before starting. The local Vision helper checks frames for faces, barcodes and text outside device labels. If the check cannot clear a frame, the call asks the guest to reframe.
 
 Arbio’s sample provides the bookings and existing work schedule. Arbio's built-in field queues accept actual staff and crew updates. To run the separate timing simulation, explicitly set `PILOT_SIMULATED_JOBS=1`. The guest confirms the outcome. A configured external connector can send approved work to an existing system.
 

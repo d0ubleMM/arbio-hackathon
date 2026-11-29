@@ -19,6 +19,7 @@ import { Composer } from './components/Composer'
 import { Conversation } from './components/Conversation'
 import { GuestHeader } from './components/GuestHeader'
 import { ReleasedCode } from './components/ReleasedCode'
+import { VideoRequest } from './components/VideoRequest'
 import { YourTurn } from './components/YourTurn'
 import { useGuestCase, type GuestCaseData } from './useGuestCase'
 
@@ -41,7 +42,7 @@ export function GuestCasePage() {
       <NowProvider frozen={data.now}>
         <MediaProvider resolve={resolveMedia}>
           {data.demo && <DemoBar name={data.demo} />}
-          <GuestCaseScreen key={JSON.stringify([token, caseId, data.demo])} token={token} data={data} lang={lang} place={place} />
+          <GuestCaseScreen key={JSON.stringify([token, caseId, data.demo])} token={token} data={data} place={place} />
         </MediaProvider>
       </NowProvider>
     </LanguageScope>
@@ -69,7 +70,7 @@ function usePlace(token: string, demo: string | null): string | undefined {
   return state.scope === scope ? state.place : undefined
 }
 
-function GuestCaseScreen({ token, data, lang, place }: { token: string; data: GuestCaseData; lang: Lang; place?: string }) {
+function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCaseData; place?: string }) {
   const { t } = useI18n()
   const now = useNow()
   const [params, setParams] = useSearchParams()
@@ -124,16 +125,18 @@ function GuestCaseScreen({ token, data, lang, place }: { token: string; data: Gu
     )
   }
 
-  const startLive = () => void actions.startLive(lang)
+  const requestVideo = () => void actions.requestVideo()
 
   const leaveInvite = () => {
+    actions.leaveVideoSetup()
+    if (!askedForVideo) return
     const next = new URLSearchParams(params)
     next.delete('live')
     setParams(next, { replace: true })
   }
   const openTeamCall = async () => {
     setCallFailed(false)
-    if (askedForVideo) leaveInvite()
+    if (askedForVideo || data.videoSetup) leaveInvite()
     if (!withTeam && !(await actions.human())) {
       setCallFailed(true)
       return
@@ -144,21 +147,21 @@ function GuestCaseScreen({ token, data, lang, place }: { token: string; data: Gu
   const header = <GuestHeader homeHref={homeHref} place={place} callBusy={data.busy} inTeamCall={withTeam}
     onCall={!view.resolved && (view.canRequestHuman || withTeam) ? () => void openTeamCall() : undefined} />
 
-  if (askedForVideo && !callLink && view.canStartLiveSession && !view.resolved) {
+  if (data.videoSetup || (askedForVideo && !callLink)) {
     return (
       <>
         {header}
         <main className="guest guest--case">
           <section className="case-card live-invite" aria-labelledby="live-invite-heading">
-            <h1 id="live-invite-heading">{lang === 'de' ? 'Das Problem live zeigen' : 'Show us the problem live'}</h1>
-            <p>{lang === 'de' ? 'Der Sprachassistent kann sehen, was du zeigst, und direkt antworten. Im nächsten Schritt entscheidest du über Kamera und Aufnahme.' : 'The voice assistant can see what you show and respond. On the next screen, you choose whether to turn on the camera and allow recording.'}</p>
-            <button className="btn btn--live" type="button" onClick={startLive} disabled={data.liveState === 'starting'}>
-              {data.liveState === 'starting' ? t('guest.liveStarting') : lang === 'de' ? 'Zum Videoanruf' : 'Continue to video call'}
-            </button>
-            {data.liveState === 'unavailable' && <p role="status">{t('guest.liveUnavailable')}</p>}
-            <button className="link-button" type="button" onClick={leaveInvite}>
-              {lang === 'de' ? 'Im Chat bleiben' : 'Stay in chat'}
-            </button>
+            <h1 id="live-invite-heading">{t(view.resolved ? 'guest.resolved' : 'guest.liveInviteTitle')}</h1>
+            {view.resolved
+              ? <p>{t('guest.liveInviteClosed')}</p>
+              : data.videoSetup ? <>
+                <p>{t('guest.videoJoinInstructions')}</p>
+                <a className="btn btn--live" href={data.videoSetup.sandboxJoinUrl} target="_blank" rel="noopener noreferrer">{t('guest.videoJoinSandbox')}</a>
+                <a className="btn btn--secondary" href={data.videoSetup.url} target="_blank" rel="noopener noreferrer">{t('guest.videoSendRequest')}</a>
+              </> : <VideoRequest state={data.liveState} onRequest={requestVideo} />}
+            <button className="link-button" type="button" onClick={leaveInvite}>{t('guest.liveStayInChat')}</button>
           </section>
         </main>
       </>
@@ -201,8 +204,7 @@ function GuestCaseScreen({ token, data, lang, place }: { token: string; data: Gu
           humanAsked={data.humanAsked}
           onHuman={() => void openTeamCall()}
           liveState={data.liveState}
-          onLive={startLive}
-          onVideo={() => setCapture({ mode: 'video', maxVideoSeconds })}
+          onLive={requestVideo}
         />
         {view.pendingAsk && (
           <YourTurn
@@ -216,7 +218,7 @@ function GuestCaseScreen({ token, data, lang, place }: { token: string; data: Gu
             onAnswer={(request) => void actions.answer(request)}
             onFinding={actions.answer}
             onCapture={(mode, maxVideoSeconds) => setCapture({ mode, maxVideoSeconds })}
-            onLive={startLive}
+            onLive={requestVideo}
             onPlanConfirm={(answers) => void actions.confirmPlan(answers)}
             onPlanCorrect={(text) => void actions.correctPlan(text)}
             onVerificationStart={actions.verificationStart}
@@ -233,7 +235,7 @@ function GuestCaseScreen({ token, data, lang, place }: { token: string; data: Gu
           onVoice={(result) => void actions.upload(result)}
           onPhoto={() => setCapture({ mode: 'photo', maxVideoSeconds })}
           onVideo={() => setCapture({ mode: 'video', maxVideoSeconds })}
-          onLive={liveEntryShown(view) ? startLive : undefined}
+          onLive={liveEntryShown(view) ? requestVideo : undefined}
           liveState={data.liveState}
           maxVideoSeconds={maxVideoSeconds}
         />

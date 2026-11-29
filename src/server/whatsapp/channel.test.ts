@@ -14,6 +14,8 @@ import {
   isoTime,
   type CaseId,
   type HttpDeps,
+  type GuestVideoEntry,
+  type LiveInspectionService,
   type MessageId,
   type MockVerificationService,
   type VerificationPurpose,
@@ -56,6 +58,7 @@ async function service(
   realDispatch=false,
   transport:Parameters<typeof openWhatsApp>[3]={},
   fullDecision=false,
+  live?:LiveInspectionService,
 ) {
   const dir = existing ?? mkdtempSync(join(tmpdir(), 'arbio-whatsapp-'))
   if (!existing) cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -69,7 +72,7 @@ async function service(
     visibility: visibilityApi,
     ...(realDispatch ? {reconciler:reconcilerApi,knowledge:knowledgeApi} : {}),
   }
-  const { deps, clock } = testDeps({ core, store })
+  const { deps, clock } = testDeps({ core, store, live, liveFeature:!!live })
   deps.ids = ids
   const harness = createHarness({ demo: false, env: { DATA_DIR: dir, PUBLIC_BASE_URL: 'https://arbio.test' } })
   if(realDispatch) deps.channels.contractor=selectAdapters(harness.deps.config,{clock,logger:deps.logger},{ticketDesk:true}).contractor
@@ -116,6 +119,7 @@ async function service(
     guestWhatsApp: channel.guestWhatsApp,
     mount: [
       { path: '/webhooks/whatsapp', app: channel.app },
+      { path: '/api/guest-video/whatsapp', app: channel.app },
       { path: '/api/staff/whatsapp', app: channel.app },
     ],
   },{crewJobLink:channel.crewJobLink})
@@ -239,9 +243,10 @@ it('files WhatsApp directly into the desk, de-duplicates simultaneous deliveries
   await h.channel.flush()
   expect(h.sent.map((s) => s.text)).toContain('Unser Team bringt die Decke.')
   expect(h.sent.map((s) => s.text)).not.toContain('PRIVATE CALL UTTERANCE')
-  const video = h.sent.find((s) => s.text.includes('?live=1'))!
+  const video = h.sent.find((s) => s.text.includes('#invite='))!
   const url = new URL(video.text.slice(video.text.indexOf('https://')))
-  expect(url.pathname.endsWith('/case/' + cs!.id)).toBe(true)
+  expect(url.pathname).toBe('/live/')
+  expect(url.hash).toMatch(/^#invite=[A-Za-z0-9_-]{43}$/)
   const ack = h.sent[0]!
   await h.callback('status', {
     channel: 'whatsapp',
@@ -975,13 +980,13 @@ it.each([
   const [cs] = Object.values(h.engine.world().cases)
   expect(cs?.language).toBe(language)
   expect(Object.values(h.engine.world().tickets)[0]?.title).toBe(language === 'de' ? 'Live-Kamera angefragt' : 'Live camera requested')
-  const links = h.sent.filter(s => s.text.includes('?live=1'))
+  const links = h.sent.filter(s => s.text.includes('#invite='))
   expect(links).toHaveLength(1)
   const url = new URL(links[0]!.text.split(' ').at(-1)!)
   expect(url.origin).toBe('https://arbio.test')
-  const token = url.pathname.split('/')[2]!
-  expect(h.http.tokens.verifyGuestToken(token)?.reservationId).toBe(h.stay.id)
-  expect(url.pathname).toBe('/c/' + token + '/case/' + cs!.id)
+  expect(url.pathname).toBe('/live/')
+  expect(url.searchParams.get('lang')).toBe(language)
+  expect(url.hash).toMatch(/^#invite=[A-Za-z0-9_-]{43}$/)
   expect(h.engine.eventsOfCase(cs!.id).some(e => e.payload.type === 'live.session_started')).toBe(false)
   expect(h.phone).not.toHaveBeenCalled()
 })
@@ -995,9 +1000,22 @@ it.each(['Das Display ist nicht lesbar.', 'Ich möchte einen Videochat.'])('deli
     payload: { type: 'live.session_offered', caseId: cs.id, reason: 'agent_suggested', openPoints: [] },
   }])
   await h.channel.flush()
-  const links = h.sent.filter(s => s.text.endsWith('/case/' + cs.id + '?live=1'))
+  const links = h.sent.filter(s => s.text.includes('#invite='))
   expect(links).toHaveLength(1)
   expect(links[0]!.phone).toBe(handset)
+})
+
+it('opens the existing sandbox chat from the booking once the designated handset is paired', async () => {
+  const h = await service(undefined, { joinPhrase: 'join fixture' })
+  const { token } = h.http.tokens.issueGuestToken(h.stay.id)
+  async function chatUrl() {
+    const res = await h.app.request('/api/g/' + token + '/whatsapp', { method: 'POST' })
+    expect(res.status).toBe(200)
+    return new URL((await res.json() as { url: string }).url)
+  }
+  expect((await chatUrl()).searchParams.get('text')).toBe('join fixture')
+  await h.callback('inbound', h.incoming('Die Wohnung ist kalt.'))
+  expect((await chatUrl()).href).toBe('https://wa.me/' + sender)
 })
 
 it.each(['open', 'resolved', 'checkout'] as const)('rechecks a legacy outbound camera invitation when its booking or case is %s', async status => {
@@ -1014,11 +1032,72 @@ it.each(['open', 'resolved', 'checkout'] as const)('rechecks a legacy outbound c
     const old = 'Live-Kamera öffnen: https://old.example/c/expired-link/case/' + cs.id + '?live=1'
     db.prepare('INSERT INTO outbound(ref,phone,stay,body,caseId,attempt) VALUES(?,?,?,?,?,1)').run('legacy-live-test', handset, h.stay.id, old, cs.id)
     await h.channel.flush()
-    const links = h.sent.filter(s => s.text.includes('?live=1'))
+    const links = h.sent.filter(s => s.text.includes('#invite='))
     expect(links).toHaveLength(status === 'open' ? 1 : 0)
-    if (status === 'open') expect(links[0]!.text).toMatch(/^Live-Kamera öffnen: https:\/\/arbio\.test\/c\//)
+    if (status === 'open') expect(links[0]!.text).toMatch(/^Live-Kamera öffnen: https:\/\/arbio\.test\/live\//)
     expect(db.prepare('SELECT state FROM outbound WHERE ref=?').get('legacy-live-test')?.state).toBe(status === 'open' ? 'submitted' : 'cancelled')
   } finally { db.close() }
+})
+
+it('starts only the chosen web case after its paired handset sends the prepared WhatsApp message', async () => {
+  const create = vi.fn(async () => ({
+    sessionId: 'room-one',
+    sessionToken: 'private-session',
+    expiresAt: '2040-01-01T00:00:00Z',
+  }))
+  const h = await service(undefined, { joinPhrase: 'join fixture' }, undefined, false, {}, true, {
+    create,
+    attach: () => false,
+    end: async () => {},
+    hasSession: () => true,
+  })
+  const first = await h.engine.openCase({ reservationId: h.stay.id, channel: 'web' })
+  const second = await h.engine.openCase({ reservationId: h.stay.id, channel: 'web' })
+  const { token } = h.http.tokens.issueGuestToken(h.stay.id)
+  const post = (path: string, body: unknown) =>
+    h.app.request(path, {
+      method: 'POST',
+      headers: {
+        origin: 'https://arbio.test',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+  const webPath = '/api/g/' + token + '/cases/' + first + '/live'
+  const web = await post(webPath, {})
+  expect(web.status).toBe(200)
+  const entry = (await web.json()) as GuestVideoEntry
+  expect(entry.step).toBe('pair')
+  expect(new URL(entry.sandboxJoinUrl!).searchParams.get('text')).toBe('join fixture')
+  expect(entry).not.toHaveProperty('sessionToken')
+  const prepared = new URL(entry.url).searchParams.get('text')!
+  expect(prepared).toMatch(/^START /)
+  expect(create).not.toHaveBeenCalled()
+  expect(h.sent).toHaveLength(0)
+  await h.callback('inbound', h.incoming(prepared))
+  const delivered = h.sent.filter((s) => s.text.includes('#invite='))
+  expect(delivered).toHaveLength(1)
+  const u = new URL(delivered[0]!.text.split(' ').at(-1)!)
+  const invite = new URLSearchParams(u.hash.slice(1)).get('invite')!
+  const attempt = randomUUID(),
+    start = '/api/guest-video/whatsapp/start'
+  expect(h.http.tokens.verifyGuestToken(invite)).toBeUndefined()
+  expect(create).not.toHaveBeenCalled()
+  const started = await post(start, { invite, attempt })
+  expect(started.status).toBe(200)
+  expect(await started.json()).toEqual({ ok: true, sessionToken: 'private-session' })
+  expect(await (await post(start, { invite, attempt })).json()).toEqual({
+    ok: true,
+    sessionToken: 'private-session',
+  })
+  expect((await post(start, { invite, attempt: randomUUID() })).status).toBe(403)
+  expect(h.engine.world().cases[first]?.liveSession?.sessionId).toBe('room-one')
+  expect(h.engine.world().cases[second]?.liveSession).toBeUndefined()
+  const next = (await (await post(webPath, {})).json()) as GuestVideoEntry
+  expect(next.step).toBe('request')
+  expect(next.sandboxJoinUrl).toBeUndefined()
+  expect(new URL(next.url).searchParams.get('text')).not.toMatch(/^START /)
+  expect(create).toHaveBeenCalledTimes(1)
 })
 
 async function openHeatingVisit(attempt?: Parameters<typeof service>[2],crewPhones?:Map<string,ContractorId>,transport?:Parameters<typeof openWhatsApp>[3]) {
@@ -2448,3 +2527,94 @@ it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
     expect(h.engine.world().tickets[h.id]?.reports).toHaveLength(0)
   },
 )
+
+it('chooses a case entirely in WhatsApp, then renews the exact camera link across later conversations and lost delivery', async () => {
+  const h = await service(undefined, {testLanguage:'de'})
+  const first = await h.engine.openCase({reservationId:h.stay.id,channel:'web'})
+  const second = await h.engine.openCase({reservationId:h.stay.id,channel:'web'})
+  for (const [caseId, text] of [[first,'Die Heizung bleibt kalt.'],[second,'Der Backofen zeigt einen Fehler.']] as const) {
+    await h.engine.submit([{actor:{kind:'guest',reservationId:h.stay.id}, payload:{type:'guest.message_received',
+      caseId,messageId:h.http.ids.next('message'),text,via:'chat',mediaIds:[]}}])
+  }
+  const receive = async (text:string, quote?:string) => {
+    const message = h.incoming(text,randomUUID(),quote ? {context:{message_uuid:quote}} : {})
+    expect((await h.callback('inbound',message)).status).toBe(200)
+    return message
+  }
+  const sentLinks = () => h.sent.filter(m => m.text.includes('#invite='))
+  const lastMenu = () => h.sent.findLast(m => m.text.includes('https://wa.me/'))!.text
+  const db = new DatabaseSync(join(h.dir,'whatsapp.sqlite'))
+  try {
+    // No prior camera link to quote. The signed handset can select either open web case in the chat.
+    await receive('Bitte sende mir einen Kameralink.')
+    expect(sentLinks()).toHaveLength(0)
+    const menu = lastMenu().match(/https:\/\/wa\.me\/[^\s]+/g)!
+    expect(menu).toHaveLength(2)
+    expect(lastMenu()).toContain('Die Heizung bleibt kalt.')
+    expect(lastMenu()).toContain('Der Backofen zeigt einen Fehler.')
+    const select = (url:string) => new URL(url).searchParams.get('text')!
+    const caseOf = (ref:string) => db.prepare('SELECT caseId FROM outbound WHERE ref=?').get(ref)?.caseId
+    await receive(select(menu[0]!))
+    const firstLink = sentLinks().at(-1)!
+    expect(caseOf(firstLink.ref)).toBe(first)
+    // A later unrelated WhatsApp case and staff note replace the latest generic prompt.
+    await receive('Der Wasserhahn im Badezimmer tropft.')
+    const unrelated = Object.values(h.engine.world().cases).find(c => c.channel==='whatsapp')!
+    await h.staff(unrelated.id,'Wir prüfen den Wasserhahn.')
+    await h.channel.flush()
+    await h.callback('status',{channel:'whatsapp',from:sender,to:handset,message_uuid:firstLink.id,
+      timestamp:h.clock.now().toISOString(),status:'rejected'})
+    expect(db.prepare('SELECT state FROM outbound WHERE ref=?').get(firstLink.ref)?.state).toBe('failed')
+    const before = sentLinks().length
+    const retry = await receive('Ich habe den Videolink nicht bekommen.')
+    await h.callback('inbound',retry)
+    expect(sentLinks()).toHaveLength(before+1)
+    expect(caseOf(sentLinks().at(-1)!.ref)).toBe(first)
+
+    // After an offer for another case, an explicit older quote still picks the original issue.
+    await receive(select(menu[1]!))
+    const secondLink=sentLinks().at(-1)!
+    expect(caseOf(secondLink.ref)).toBe(second)
+    await receive('Could I have a new video link?', firstLink.id)
+    expect(caseOf(sentLinks().at(-1)!.ref)).toBe(first)
+    await receive('Send it again please.',secondLink.id)
+    expect(caseOf(sentLinks().at(-1)!.ref)).toBe(second)
+    const count=sentLinks().length
+    await receive('Bitte schickt mir einen neuen Video-Link.')
+    expect(sentLinks()).toHaveLength(count)
+    expect(lastMenu()).toContain(menu[1]!)
+    await receive('Video',randomUUID())
+    expect(sentLinks()).toHaveLength(count)
+    expect(Object.keys(h.engine.world().cases)).toHaveLength(3)
+    await h.engine.submit([{actor:{kind:'staff',staffId:asId<StaffId>('staff-test')},
+      payload:{type:'case.resolved',caseId:first,confirmedBy:'staff'}}])
+    await receive('Video',firstLink.id)
+    expect(sentLinks()).toHaveLength(count)
+    expect(lastMenu()).not.toContain(menu[0]!)
+    expect(lastMenu()).toContain(menu[1]!)
+    await receive(select(menu[1]!))
+    expect(caseOf(sentLinks().at(-1)!.ref)).toBe(second)
+  } finally { db.close() }
+})
+
+it('keeps each WhatsApp menu page and each complete case selection below the provider limit', async () => {
+  const h = await service()
+  const cases: CaseId[] = []
+  for (let index=0; index<19; index++) {
+    cases.push(await h.engine.openCase({reservationId:h.stay.id,channel:'web'}))
+  }
+  const request = h.incoming('Could I have a new video link?')
+  await h.callback('inbound', request)
+  await h.callback('inbound', request)
+  const pages = h.sent.filter(message => message.text.includes('https://wa.me/'))
+  expect(pages).toHaveLength(3)
+  const links = pages.flatMap(message => {
+    expect(message.text.length).toBeLessThanOrEqual(3990)
+    return message.text.match(/https:\/\/wa\.me\/[^\s]+/g) ?? []
+  })
+  expect(new Set(links).size).toBe(cases.length)
+  const last = new URL(links.at(-1)!).searchParams.get('text')!
+  expect(last).toMatch(/\(Arbio [A-Za-z0-9_-]{16}\)$/)
+  await h.callback('inbound', h.incoming(last))
+  expect(h.sent.filter(message => message.text.includes('#invite='))).toHaveLength(1)
+})

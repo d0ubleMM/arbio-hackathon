@@ -9,7 +9,7 @@ import {
   type GuestAnswerRequest,
   type GuestCaseView,
   type GuestHomeView,
-  type GuestLiveStartResponse,
+  type GuestVideoEntry,
   type GuestMediaResponse,
   type GuestMessageRequest,
   type GuestOpenCaseRequest,
@@ -187,8 +187,8 @@ export const api = {
     send<OkResponse, 'guestVerificationCheck'>('guestVerificationCheck', { token, caseId }, { json: body }),
   guestReveal: (token:string, caseId:string, effectId:string) =>
     send<{value:string;ssid?:string}, 'guestReveal'>('guestReveal', {token,caseId,effectId}, {json:{},headers:{'x-requested-with':'guest'}}),
-  guestLiveStart: (token: string, caseId: string) =>
-    send<GuestLiveStartResponse, 'guestLiveStart'>('guestLiveStart', { token, caseId }, { json: {} }),
+  guestLiveStart: (token: string, caseId: string, signal: AbortSignal) =>
+    send<GuestVideoEntry, 'guestLiveStart'>('guestLiveStart', { token, caseId }, { json: {}, signal }),
 
   // ---- back office ----
   staffLogin: (body: StaffLoginRequest) => send<OkResponse, 'staffLogin'>('staffLogin', NO_PARAMS, { json: body }),

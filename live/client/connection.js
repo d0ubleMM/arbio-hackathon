@@ -21,6 +21,7 @@ export class Connection {
     ws.binaryType = 'arraybuffer'
     this.ws = ws
     ws.onopen = () => {
+      if (this.ended || this.ws !== ws) return
       this.attempt = 0
       this.lostAt = 0
       this.sendJson({
@@ -49,7 +50,9 @@ export class Connection {
     ws.onclose = (e) => {
       if (this.ws !== ws) return
       // 4401 invalid token, 4410 already ended: no point in retrying
-      if (this.ended || e.code === 4401 || e.code === 4410) return this.onStatus('closed')
+      if (!this.ended && (e.code === 4401 || e.code === 4410)) return this.onStatus('unauthorized')
+      if (!this.ended && e.code === 4000) return this.onStatus('superseded')
+      if (this.ended || e.code === 4410) return this.onStatus('closed')
       if (!this.lostAt) this.lostAt = Date.now()
       if (Date.now() - this.lostAt > this.graceMs) {
         // Give up: the page leaves the room and stops camera and microphone (app.js).

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { whatsAppChatUrl } from '../logic'
 import { api } from '../../api/client'
 import { useI18n } from '../../app/i18n'
 
@@ -18,11 +19,9 @@ export function GuestWhatsAppLink({ token }: { token: string }) {
     try {
       const result = await api.guestWhatsApp(token, AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]))
       if (!result.ok) throw new Error('Unavailable')
-      const data: unknown = result.data
-      if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string') throw new Error('Invalid link')
-      const url = new URL(data.url)
-      if (url.origin !== 'https://wa.me' || url.username || url.password) throw new Error('Invalid link')
-      if (!controller.signal.aborted) window.location.assign(url.href)
+      const url = whatsAppChatUrl(result.data?.url)
+      if (!url) throw new Error('Invalid link')
+      if (!controller.signal.aborted) window.location.assign(url)
     } catch {
       if (!controller.signal.aborted) setFailed(true)
     } finally {

@@ -4,6 +4,7 @@ import { publicWifiReports } from '../src/server/wifi/public-reports'
 import { configuredWifiProbe } from '../src/server/wifi/probe'
 import { createTavilyLookup } from '../src/adapters/tavily'
 import { createLogger } from '../src/server/security'
+import { deskWhatsAppConfig } from '../src/server/whatsapp/provider'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -110,6 +111,7 @@ const frameScreen = localFrameScreen(env.PILOT_VISION_GUARD_BIN?.trim() || join(
 const pilot = createPilotApp({
   repairFrameScreen: env.CREW_REPAIR_VISUAL_ENABLED === '0' ? undefined : frameScreen,
   localPractice,
+  guestWhatsAppNumber: deskWhatsAppConfig(env, createLogger({level:'warn'}))?.whatsappNumber,
   realtime: realtimeKey && env.PILOT_REALTIME_ENABLED !== '0' ? {
     open: options => openRealtimeProvider({ ...options, apiKey: realtimeKey, model: env.GEMINI_MODEL_REALTIME?.trim() || undefined }),
     screenFrame: frameScreen,

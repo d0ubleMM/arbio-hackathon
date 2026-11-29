@@ -1,11 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { GuestCaseView } from '@core/contracts'
 import type { StreamStatus } from '../../api/useEventStream'
 import { formatTime } from '../../app/format'
 import { useI18n } from '../../app/i18n'
-import { IconLive, IconPerson, IconSpark, IconVideo } from '../../app/icons'
-import { liveEntryInCard, statusSubline, whoLine } from '../logic'
-import type { LiveState } from '../useGuestCase'
+import { IconPerson, IconSpark } from '../../app/icons'
+import { liveEntryInCard, statusSubline, whoLine, type LiveState } from '../logic'
+import { VideoRequest } from './VideoRequest'
 import { StepTrack } from './StepTrack'
 
 interface Props {
@@ -17,12 +17,10 @@ interface Props {
   onHuman: () => void
   liveState: LiveState
   onLive: () => void
-  /** The fallback when live is not possible: a short video. */
-  onVideo: () => void
 }
 
 /** The object the guest holds: what is happening, who is on it, and the steps. */
-export function CaseCard({ view, now, stream, humanBusy, humanAsked, onHuman, liveState, onLive, onVideo }: Props) {
+export function CaseCard({ view, now, stream, humanBusy, humanAsked, onHuman, liveState, onLive }: Props) {
   const { t, lang } = useI18n()
   const sub = statusSubline(view, now, lang)
   const previous = useRef(view.headline)
@@ -74,7 +72,7 @@ export function CaseCard({ view, now, stream, humanBusy, humanAsked, onHuman, li
 
       {(showLive || (view.canRequestHuman && !view.resolved)) && (
         <div className="case-card__human">
-          {showLive && <LiveEntry state={liveState} onLive={onLive} onVideo={onVideo} />}
+          {showLive && <VideoRequest state={liveState} onRequest={onLive} />}
           {view.canRequestHuman &&
             !view.resolved &&
             (humanAsked ? (
@@ -90,34 +88,5 @@ export function CaseCard({ view, now, stream, humanBusy, humanAsked, onHuman, li
         </div>
       )}
     </section>
-  )
-}
-
-/** "Live zeigen (Videoanruf)": the guest shows the problem with the camera while the assistant looks along. */
-export function LiveEntry({ state, onLive, onVideo }: { state: LiveState; onLive: () => void; onVideo: () => void }) {
-  const { t } = useI18n()
-  const subId = useId()
-  return (
-    <div className="live-entry">
-      <button type="button" className="btn btn--live btn--wide live-entry__button" onClick={onLive} disabled={state === 'starting'} aria-describedby={subId}>
-        <span className="live-mark" aria-hidden="true">
-          <IconLive />
-        </span>
-        {state === 'starting' ? t('guest.liveStarting') : t('guest.liveCall')}
-      </button>
-      {state === 'unavailable' ? (
-        <p className="field-hint live-entry__sub" role="status" id={subId}>
-          {t('guest.liveUnavailable')}{' '}
-          <button type="button" className="link-button link-button--small live-entry__video" onClick={onVideo}>
-            <IconVideo size={16} />
-            {t('cap.titleVideo')}
-          </button>
-        </p>
-      ) : (
-        <p className="quiet live-entry__sub" id={subId}>
-          {t('guest.liveCallSub')}
-        </p>
-      )}
-    </div>
   )
 }

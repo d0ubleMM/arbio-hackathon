@@ -29,6 +29,16 @@ const requestCall = [
   /^ich (?:möchte|will) (?:(?:euch|die rezeption) anrufen|(?:mit euch |mit dem team )?telefonieren)$/,
   /^(?:can i|how (?:do|can) i|i(?:'d like| want) to) (?:call|phone) (?:you|the team|reception|the front desk)$/,
 ]
+const requestVideoLink = [
+  /^(?:(?:schick(?:e|t)?|send(?:e|et)?) (?:mir |uns )?(?:bitte )?|ich (?:brauche|möchte|hätte gern) )?(?:noch ?mal |erneut )?(?:(?:einen|den) )?(?:neuen? )?(?:video|kamera)[ -]?link(?: (?:erneut|noch ?mal))?$/,
+  /^(?:kannst du|könnt ihr|können sie) (?:mir |uns )?(?:bitte )?(?:noch ?mal |erneut )?(?:einen|den) (?:neuen )?(?:video|kamera)[ -]?link (?:senden|schicken)$/,
+  /^(?:(?:could|can|may) i (?:have|get)|i (?:need|would like)|(?:could you |can you )?(?:please )?(?:send|resend)(?: me| us)?) (?:a|the|another) (?:new )?(?:video|camera)[ -]?link(?: again)?$/,
+  /^(?:a |the |another )?(?:new )?(?:camera|video)[ -]?link(?: again)?$/,
+  /^(?:der|mein) (?:video|kamera)[ -]?link (?:ist abgelaufen|funktioniert nicht(?: mehr)?)$/,
+  /^ich habe (?:den (?:video|kamera)[ -]?link nicht|keinen (?:video|kamera)[ -]?link) (?:bekommen|erhalten)$/,
+  /^(?:the|my) (?:video|camera)[ -]?link (?:expired|has expired|doesn't work|no longer works)$/,
+  /^i (?:haven't received|didn't (?:receive|get)) (?:a|the) (?:video|camera)[ -]?link$/,
+]
 const requestVideo = [
   /^(?:video|kamera|camera|live[- ]?(?:video|check)|video[- ]?(?:anruf|chat|call)(?: starten)?)$/,
   /^(?:ich (?:möchte|will|würde gerne?)|(?:können|könnten) wir|lass uns) (?:kurz |bitte )?(?:einen |den )?video[- ]?(?:chat|anruf)(?: (?:starten|machen|beginnen))?$/,
@@ -48,7 +58,7 @@ export function callbackCode(text: string) {
   if (current) return { digits: current[1]!, legacy: false }
 }
 
-export function guestContact(text: string): 'callback' | 'call' | 'video' | 'cancel_callback' | undefined {
+export function guestContact(text: string): 'callback' | 'call' | 'video' | 'video_link' | 'resend' | 'cancel_callback' | undefined {
   const input = text.normalize('NFKC').trim().toLowerCase().replace(/[’‘]/g, "'")
     .replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim()
   // A quoted, conditional or third-party call is a conversation turn, not an invitation to call the handset.
@@ -57,5 +67,8 @@ export function guestContact(text: string): 'callback' | 'call' | 'video' | 'can
   if (cancelCallback.some(pattern => pattern.test(cancelText))) return 'cancel_callback'
   if (input === 'bitte anrufen' || input === 'bitte mich anrufen' || requestCallback.some(pattern => pattern.test(request))) return 'callback'
   if (requestCall.some(pattern => pattern.test(request))) return 'call'
+  if (requestVideoLink.some(pattern => pattern.test(request))) return 'video_link'
   if (requestVideo.some(pattern => pattern.test(request))) return 'video'
+  // Ambiguous on its own. The channel acts on this only when a signed reply quotes an actual camera offer.
+  if (/^(?:(?:den link )?(?:noch ?mal|noch einmal|erneut)|(?:den link )?(?:bitte )?erneut senden|(?:please )?(?:send (?:it|the link) again|resend(?: it| the link)?))$/.test(request)) return 'resend'
 }

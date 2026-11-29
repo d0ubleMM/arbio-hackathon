@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#FAF8F5">
   <title>Arbio · Live Check</title>
   <link rel="icon" href="data:,">
@@ -11,6 +12,15 @@
 </head>
 <body>
   <!-- Pre-session welcome & explicit recording consent (Arbio x Persona) -->
+  <section id="unavailable" class="screen sheet-screen" hidden>
+    <div class="sheet-card">
+      <div class="brand-row"><span class="brand-mark">arbio</span></div>
+      <div class="hero-copy">
+        <h1 class="editorial" data-t="consentTitle"></h1>
+        <p class="lead" id="entry-message" role="status"></p>
+      </div>
+    </div>
+  </section>
   <section id="consent" class="screen sheet-screen">
     <div class="sheet-card">
       <div class="brand-row">
@@ -42,8 +52,8 @@
         </label>
       </div>
 
-      <button id="start" class="primary-pill" data-t="start"></button>
-      <p class="small error" id="consent-error" hidden></p>
+      <button id="start" disabled class="primary-pill" data-t="start"></button>
+      <p class="small error" id="consent-error" role="alert" hidden></p>
     </div>
   </section>
 

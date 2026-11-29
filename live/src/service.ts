@@ -31,6 +31,7 @@ interface Entry {
   session: LiveSession
   tokenHash: string
   expiresAt: number
+  endHandled?: boolean
 }
 
 /** Session manager implementing the contract's LiveInspectionService. */
@@ -106,6 +107,13 @@ export class LiveInspectionManager implements LiveInspectionService {
     return true
   }
 
+  hasSession(sessionId: LiveSessionId, includeFinishing = false): boolean {
+    const entry = this.sessions.get(sessionId)
+    if (!entry) return false
+    const usable = !entry.session.isEnded && (entry.session.hasStarted || Date.now() < entry.expiresAt) && entry.session.checkAccess()
+    return usable || (includeFinishing && entry.session.isEnded && !entry.endHandled)
+  }
+
   async end(sessionId: LiveSessionId, reason: LiveEndReason): Promise<void> {
     await this.sessions.get(sessionId)?.session.end(reason)
   }
@@ -127,6 +135,8 @@ export class LiveInspectionManager implements LiveInspectionService {
   }
 
   private scheduleRemoval(id: LiveSessionId): void {
+    const entry = this.sessions.get(id)
+    if (entry) entry.endHandled = true
     // Keep ended sessions briefly so a late reconnect gets a clean "ended" instead of "unknown token".
     setTimeout(() => this.remove(id), 5 * 60_000).unref?.()
   }

@@ -3,8 +3,8 @@ import { IconVideo } from '../app/icons'
 import { GuestAttachmentBubble } from './GuestChatAttachment'
 import type { GuestCase, Text } from './api'
 
-export function GuestChatThread({ data, api, t, language, recordVideo, callLive, children }: {
-  data: GuestCase; api: string; t: Text; language: string; recordVideo?: () => void; callLive?: () => void; children: ReactNode
+export function GuestChatThread({ data, api, t, language, practiceCamera, recordVideo, callLive, children }: {
+  data: GuestCase; api: string; t: Text; language: string; practiceCamera: boolean; recordVideo?: () => void; callLive?: () => void; children: ReactNode
 }) {
   const rows = [
     ...data.messages.map(message => ({ id: message.id, seq: message.seq, at: message.at, message, attachment: undefined })),
@@ -42,7 +42,8 @@ export function GuestChatThread({ data, api, t, language, recordVideo, callLive,
             {message && <p>{message.text}</p>}
             {attachment && <GuestAttachmentBubble api={api} attachment={attachment} t={t} />}
             {needsVideo && latestRequest?.id === row.id && callLive && <button className="gc-video-cta rt-invite" onClick={callLive}>
-              <IconVideo size={21}/><span><strong>{t('Gemeinsam live ansehen', 'Look together live')}</strong><small>{t('Videoanruf mit dem Assistenten', 'Video call with the assistant')}</small></span>
+              <IconVideo size={21}/><span><strong>{practiceCamera ? t('Gemeinsam live ansehen', 'Look together live') : t('Video über WhatsApp anfragen', 'Request video on WhatsApp')}</strong>
+                <small>{practiceCamera ? t('Videoanruf mit dem Assistenten', 'Video call with the assistant') : t('Im Arbio-Chat deiner Buchung', 'In the Arbio chat for your booking')}</small></span>
             </button>}
             {needsVideo && latestRequest?.id === row.id && recordVideo && <button className="gc-video-cta" onClick={recordVideo}>
               <IconVideo size={21}/><span><strong>{t('Video aufnehmen', 'Record video')}</strong><small>{t('Mit Ton · bis zu 30 Sek.', 'With sound · up to 30 sec')}</small></span>
