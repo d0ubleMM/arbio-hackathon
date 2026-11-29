@@ -32,7 +32,7 @@ function CaseTicketForms(props: PanelProps) {
   const managed = !!filing && filing.status !== 'operator'
   return <>
     {managed && <AutomaticCallTickets {...props} filing={filing} showAdditional={!additional} onAdditional={() => setAdditional(true)} />}
-    <CallTicketForm {...props} managed={managed} />
+    <CallTicketForm {...props} managed={managed} suppressSuggestion={additional} />
     {filing?.status === 'operator' && !additional && props.view.status !== 'resolved' &&
       <button type="button" className="link-button" onClick={() => setAdditional(true)}>
         {lang === 'de' ? 'Zusätzlichen Auftrag anlegen' : 'Create a separate ticket'}
@@ -68,7 +68,7 @@ function AutomaticCallTickets({ filing, showAdditional, onAdditional, ...props }
   )
 }
 
-function CallTicketForm({ view, demo = false, onCreated, independent = false, managed = false }: PanelProps & { independent?: boolean; managed?: boolean }) {
+function CallTicketForm({ view, demo = false, onCreated, independent = false, managed = false, suppressSuggestion = false }: PanelProps & { independent?: boolean; managed?: boolean; suppressSuggestion?: boolean }) {
   const created = useRef(onCreated)
   created.current = onCreated
   const { lang } = useI18n()
@@ -111,6 +111,12 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
     store.viewLoaded(conversationMark(view))
   }, [store, view])
 
+  const suggest = view.callTicketFiling?.draftReady && view.status !== 'resolved' && !paused && !independent && !suppressSuggestion
+  useEffect(() => {
+    if (suggest && ref && state.capabilities?.draft && micState.phase === 'idle')
+      void store.suggestFromCall(ref, mark)
+  }, [suggest, ref, mark, state.capabilities?.draft, micState.phase, store])
+
   // Escape ends a running recording like the second click, wherever the focus is.
   const listening = micState.phase === 'recording' || micState.phase === 'opening'
   useEffect(() => {
@@ -132,6 +138,7 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
       paused={paused && hasWork}
       approved={alreadyFiled || view.callTicketFiling?.status === 'approved'}
       onDiscardStale={() => store.bindConversation(ref, true)}
+      onDiscardSuggestion={suggest && state.basis === 'call' && !state.awaitingReceipt ? () => store.bindConversation(ref, true) : undefined}
       mic={micState}
       offer={draftOffer(state, mark)}
       resolved={view.status === 'resolved'}
@@ -206,6 +213,7 @@ export interface CallTicketViewProps {
   paused?: boolean
   approved?: boolean
   onDiscardStale?: () => void
+  onDiscardSuggestion?: () => void
   state: PanelState
   mic: MicState
   offer: DraftOffer
@@ -382,6 +390,9 @@ export function CallTicketView(props: CallTicketViewProps) {
               {l('Änderung zurücknehmen', 'Undo the change')}
             </button>
           )}
+          {props.onDiscardSuggestion && <button type="button" className="link-button link-button--small" disabled={locked} onClick={props.onDiscardSuggestion}>
+            {l('Vorschlag verwerfen', 'Discard suggestion')}
+          </button>}
         </p>
       )}
       {heldFields.length > 0 && (

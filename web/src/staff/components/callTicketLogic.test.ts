@@ -258,6 +258,38 @@ describe('ticket by hand (plan step 1)', () => {
 })
 
 describe('draft from the call and correction in words (plan step 3)', () => {
+  it('opens a suggestion once for the bound room and keeps a discarded suggestion empty on later polls', async () => {
+    const net = fakeFetch({ status: 200, body: heating })
+    const { store, ready } = makeStore(net)
+    store.bindConversation('room')
+    await ready()
+    await store.suggestFromCall('different-room', 'mark')
+    await Promise.all([store.suggestFromCall('room', 'mark'), store.suggestFromCall('room', 'mark')])
+    expect(net.calls.map(call => [call.url, call.json])).toEqual([[DRAFT_URL, { automatic:true, conversation:{ref:'room'} }]])
+    expect(store.getState().form.title).toBe('Heizung prüfen')
+    store.bindConversation('room', true)
+    await store.suggestFromCall('room', 'later')
+    expect(store.getState().form).toEqual(emptyForm())
+    expect(net.calls).toHaveLength(1)
+  })
+
+  it('leaves a manually started form alone and allows an explicit retry after a failed suggestion', async () => {
+    const net = fakeFetch({status:503}, {status:200, body:heating})
+    const { store, ready } = makeStore(net)
+    await ready()
+    store.bindConversation('first')
+    store.edit('title','Eigener Auftrag')
+    await store.suggestFromCall('first', 'mark')
+    expect(net.calls).toHaveLength(0)
+    expect(store.getState().form.title).toBe('Eigener Auftrag')
+    store.bindConversation('next', true)
+    await store.suggestFromCall('next', 'mark')
+    await store.suggestFromCall('next', 'mark')
+    expect(net.calls).toHaveLength(1)
+    await store.draftFromCall('mark')
+    expect(net.calls[1]?.json).toEqual({conversation:{ref:'next'}})
+    expect(store.getState().form.title).toBe('Heizung prüfen')
+  })
   it('reads the capabilities with the back-office header', async () => {
     const net = fakeFetch({ status: 200, body: { draft: true, speech: false } })
     const { store } = makeStore(net)

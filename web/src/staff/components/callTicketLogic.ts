@@ -329,6 +329,7 @@ export function createCallTicketStore(options: StoreOptions) {
   const base = '/api/staff/cases/' + encodeURIComponent(options.caseId) + '/ticket-draft'
   const listeners = new Set<() => void>()
   let attached = true
+  const suggestedRooms = new Set<string>()
   let state: PanelState = {
     conversation: options.conversation,
     form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '', instruction: '',
@@ -390,7 +391,7 @@ export function createCallTicketStore(options: StoreOptions) {
     if (step === 'draft' && answer.basis !== 'empty') options.onDrafted?.()
   }
 
-  async function requestDraft(step: Step, body: { current?: DraftFields; instruction?: string }, mode: 'respect' | 'replace', mark: string | null) {
+  async function requestDraft(step: Step, body: { current?: DraftFields; instruction?: string; automatic?: true }, mode: 'respect' | 'replace', mark: string | null) {
     const reply = await postJson(options.fetch, base, { ...body, conversation: state.conversation }, spoken())
     if (reply.status !== 200) {
       if (reply.status === 409) options.onCreated()
@@ -457,6 +458,13 @@ export function createCallTicketStore(options: StoreOptions) {
     async draftFromCall(mark: string) {
       if (!state.capabilities?.draft || !begin('draft')) return
       await requestDraft('draft', {}, 'respect', mark)
+    },
+
+    async suggestFromCall(ref: string, mark: string) {
+      if (state.conversation?.ref !== ref || !state.capabilities?.draft || options.independent || options.demo || suggestedRooms.has(ref)) return
+      suggestedRooms.add(ref)
+      if (hasPanelWork(state) || state.touched.length || state.error || state.outcome || state.notice || state.awaitingReceipt || !begin('draft')) return
+      await requestDraft('draft', { automatic: true }, 'respect', mark)
     },
 
     /** "Was soll anders sein?": current form plus the instruction; the answer replaces the draft. */

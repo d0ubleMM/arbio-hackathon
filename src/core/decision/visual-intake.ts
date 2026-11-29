@@ -7,12 +7,12 @@ export const visualCallStep = 'whatsapp_visual_inspection'
 
 const prompts = {
   heating: {
-    de: 'Zeig mir im Videoanruf bitte das Thermostat oder die Anzeige der Heizung und erzähl mir, was du siehst. Ich helfe dir beim Hinschauen. Du kannst mir die Anzeige auch hier beschreiben.',
-    en: 'Could you show me the thermostat or heating display on a video call and tell me what you see? I can guide you as you move the camera. You can also describe the display here.',
+    de: 'Kannst du mir das Thermostat oder die Anzeige der Heizung zeigen? Du kannst hier ein Foto schicken, die Anzeige beschreiben oder den Videochat öffnen.',
+    en: 'Could you show me the thermostat or the heating display? You can send a photo here, describe the display, or open the video chat.',
   },
   cleanliness: {
-    de: 'Kannst du mir die betroffene Stelle im Videoanruf zeigen? Zeig mir zuerst, wo sie im Raum liegt, und dann die Stelle aus der Nähe. Du kannst sie mir auch hier beschreiben.',
-    en: 'Could you show me the affected spot on a video call? First show me where it is in the room, then bring the camera closer. You can also describe it here.',
+    de: 'Kannst du mir die betroffene Stelle zeigen? Du kannst hier im Chat ein Foto schicken oder sie mir im Videochat zeigen. Du kannst sie auch beschreiben.',
+    en: 'Could you show me the affected spot? You can send a photo here in the chat, show me in the video chat, or describe it.',
   },
 } satisfies Record<string, LocalizedText>
 

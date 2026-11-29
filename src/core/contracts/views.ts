@@ -297,6 +297,8 @@ export interface CallTicketFiling {
   ref: string
   status: 'operator' | 'approved' | 'automatic' | 'filed' | 'review'
   ticketIds: string[]
+  /** A completed WhatsApp handover has both speakers' consented turns available for an editable proposal. */
+  draftReady?: true
 }
 
 export interface StaffCaseView {

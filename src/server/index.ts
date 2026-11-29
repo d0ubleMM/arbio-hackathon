@@ -310,7 +310,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const runtime: Runtime & { generated: string[] } = { contactCalls, guestLinks, wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
   if (wa) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
-      operatorFiling: process.env.ARBIO_WHATSAPP_CALL_TICKETS === 'operator',
+      operatorFiling: wa.operatorFiling,
       nativeLive: live?.nativeVoice,
       nativeCalling: wa.nativeCalling, agentCalling: live?.geminiCaller === true,
       resolveWhatsAppCase: phone => runtime.whatsapp?.caseForIncomingCall(phone),
