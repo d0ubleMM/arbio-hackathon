@@ -19,6 +19,8 @@ import {
   type CrewInterpreter,
   type Command,
 } from './crew-language'
+import { crewVisitEvidenceTurn, visitMediaHelp } from './crew-visit-media'
+import { currentCrewVisit } from '../crew/visit-evidence'
 import { crewVideoReport, type CrewMediaReader } from './crew-video'
 import type { WhatsAppMediaMessage } from './media'
 
@@ -40,7 +42,7 @@ const visible = (t: TicketState) => !t.mergedInto && (acceptsUpdates(t) || t.sta
 const selectCommand = /^(?:(?:auftrag|job)\s+#?|#)([a-f0-9]{8})$/iu
 const stale = 'Dieser Auftrag oder die Einsatzzeit hat sich geändert. Frag mich nach deinen aktuellen Aufträgen.'
 const help =
-  'Schreib mir, ob du den Einsatz übernehmen kannst, wann du ankommst oder wie die Arbeit ausgegangen ist. Du kannst hier auch dein Reparaturvideo schicken oder dem Einsatzteam eine Frage stellen.'
+  'Schreib mir, ob du den Einsatz übernehmen kannst, wann du ankommst oder wie die Arbeit ausgegangen ist. Du kannst hier auch dein Reparaturvideo schicken oder dem Einsatzteam eine Frage stellen. ' + visitMediaHelp
 const states: Record<string, string> = {
   dispatching: 'angeboten',
   dispatched: 'angeboten',
@@ -147,6 +149,7 @@ export function createCrewChat(
           : undefined
     if (!job) return base
     const scope = scopeFor(job, id, Date.parse(m.timestamp))
+    if (selected && selected.ticket === scope.ticket && selected.assignment === scope.assignment) scope.evidenceSelected = true
     if (agreement.test(m.text?.trim() ?? '')) {
       const last = db.crew.recentVoicePrompt(m.from, Date.parse(m.timestamp))
       if (last && sameCrewJob(last, scope)) return last
@@ -175,6 +178,7 @@ export function createCrewChat(
       ticket: job.id,
       assignment: epoch.id,
       caseIds: [...job.caseIds],
+      evidenceVisitId: job.caseIds.length === 1 ? currentCrewVisit(deps, id, job.id, job.caseIds[0]!, undefined, at)?.visitId : undefined,
       visit: visitEvent?.id,
       revision: revision ?? null,
       ...(origin && Date.parse(origin.at) > at ? { predatesRevision: true } : {}),
@@ -185,7 +189,9 @@ export function createCrewChat(
     const at = Date.parse(m.timestamp),
       key = 'crew:' + s.member + ':' + m.message_uuid,
       base = { member: s.member }
-    const reply = (text: string, scope: CrewScope = base) => db.enqueueCrew(key, m.from, text, scope, at + 86_400_000)
+    // A new reply must deliberately reference a photo; unrelated follow-ups cannot become photo prompts.
+    const reply = (text: string, scope: CrewScope = base) =>
+      db.enqueueCrew(key, m.from, text, { ...scope, voicePhoto: undefined, beforePhotoId: undefined }, at + 86_400_000)
     if (now() >= at + 86_400_000 || db.hasReply(key)) return
     const text = m.message_type === 'text' ? (m.text?.trim() ?? '') : ''
     const all = jobs(deps.engine.world(), s.member)
@@ -254,6 +260,18 @@ export function createCrewChat(
     const status = () => reply('Auftrag #' + ref(t) + ' · ' + states[t.status] + '.', s)
     if (!acceptsUpdates(t) || asksStatus(text)) return status()
     if (selecting) return reply('Auftrag #' + ref(t) + ' ist ausgewählt. ' + help, s)
+    const selectionCurrent = () => {
+      if (!current()) return false
+      if (m.context?.message_uuid) return true
+      if (!s.evidenceSelected) return false
+      const selection = db.crew.selected(m.from, s.member)
+      return !!selection && selection.ticket === s.ticket && selection.assignment === s.assignment && selection.selectedAt <= at &&
+        (selection.roster ? roster(jobs(deps.engine.world(), s.member)) === selection.roster : all.length === 1)
+    }
+    const evidence = await crewVisitEvidenceTurn(deps, db, tools.readMedia, m, s, t, selectionCurrent)
+    if (evidence) return evidence.scope
+      ? db.enqueueCrew(key, m.from, evidence.text, evidence.scope, at + 86_400_000)
+      : reply(evidence.text, s)
     const legacyConfirm = /^(?:bestätigen|bestaetigen|confirm)\s+([A-F0-9]{8})$/iu.exec(text)
     const token = legacyConfirm?.[1]?.toUpperCase() ?? (agreement.test(text) ? s.draftToken : undefined)
     let command: Command | undefined

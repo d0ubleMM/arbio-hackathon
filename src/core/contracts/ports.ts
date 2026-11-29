@@ -120,6 +120,7 @@ export interface PerceptionModel {
   /** Photos or one short video, compared with reference pictures of the same apartment where available. */
   analyzeMedia(input: {
     purpose: MediaPurpose
+    workPhase?: import('./crew-evidence').CrewEvidencePhase
     submitted: MediaInput[]
     reference: MediaInput[]
     narration?: RedactedText

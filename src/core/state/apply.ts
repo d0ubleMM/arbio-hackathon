@@ -23,6 +23,10 @@ function touch(cases: WorldState['cases'], caseIds: readonly CaseId[], seq: numb
 /** The fold step without the safety net of apply: throws on a malformed event. Exported for the tests. */
 export function reduce(world: WorldState, event: EventEnvelope): WorldState {
   if (!isKnownEventType(event.payload.type)) return { ...world, seq: event.seq }
+  if (event.payload.type === 'contractor.message_received' && event.payload.visitEvidence &&
+    (event.actor.kind !== 'contractor' || event.actor.contractorId !== event.payload.contractorId)) {
+    return { ...world, seq: event.seq }
+  }
   const changed = handle(event.payload.type, world, event.payload, event.at, event.id)
   // Refs are taken from the world after the event, where a ticket created or merged by it is already linked.
   const touched = collectRefs(event.payload, changed).caseIds

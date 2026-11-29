@@ -346,6 +346,12 @@ button {
 .pill.team {
   background: rgba(45, 90, 69, 0.92);
 }
+.team-action {
+  pointer-events: auto;
+  min-height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+}
 
 .timer {
   color: rgba(250, 248, 245, 0.85);

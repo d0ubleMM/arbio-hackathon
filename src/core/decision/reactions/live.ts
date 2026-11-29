@@ -26,6 +26,7 @@ import { caseOf, LIVE_ACTOR, nowIso, playbookOf } from './context'
 import { clampConfidence, hasValue, LIVE_RESERVED_SPECS, looksPersonal, validValue } from './facts'
 import { BRIEF_LIMITS, REDACTION_HEADROOM, briefLanguage, briefValue, clampInt, clip, isBriefId } from './live-limits'
 import { local } from './messages'
+import { heatingInspectionBrief, inspectionHeatingScope } from './live-heating'
 
 /**
  * The hand-off to and from a live session. The brief tells the live engine what to find out and what the guest
@@ -176,7 +177,7 @@ export function liveBrief(world: WorldState, caseId: CaseId, deps: CoreDeps): Li
   const playbook = playbookOf(c, deps)
   const analysis = latestAnalysis(c)
   const clarify = analysis?.verdict === 'unclear'
-  return {
+  return heatingInspectionBrief(inspectionHeatingScope(c, world, deps), {
     caseRef: c.id,
     language: briefLanguage(c.language),
     category: category(c, playbook),
@@ -192,7 +193,7 @@ export function liveBrief(world: WorldState, caseId: CaseId, deps: CoreDeps): Li
       maxStills: clampInt(LIVE_MAX_STILLS, BRIEF_LIMITS.stills),
       maxClipSeconds: clampInt(deps.policyRules.media.maxVideoSeconds, BRIEF_LIMITS.clipSeconds),
     },
-  }
+  })
 }
 
 // ---------------------------------------------------------------------------------------------------

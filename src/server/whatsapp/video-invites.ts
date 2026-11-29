@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import type { CaseId, GuestId, ReservationId, UnitId } from '@core/contracts'
 import { PrivateSqliteDatabase } from '../../shared/private-sqlite-file'
@@ -29,6 +29,7 @@ type Row = VideoInviteBinding & {
   sealedToken: string | null
 }
 const lifetime = 15 * 60_000
+const handoffLifetime = 2 * 60 * 60_000
 const tokenFormat = /^[A-Za-z0-9_-]{43}$/
 const attemptFormat = /^[A-Za-z0-9_-]{16,128}$/
 const fields = ['caseId', 'reservationId', 'guestId', 'unitId', 'phoneHash'] as const
@@ -49,7 +50,10 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
       phoneHash TEXT NOT NULL, expires INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'ready',
       attempt TEXT, sessionId TEXT, sealedToken TEXT);
     CREATE UNIQUE INDEX IF NOT EXISTS starting_video_per_case ON video_invites(caseId) WHERE state='starting';
-    CREATE INDEX IF NOT EXISTS video_invite_expiry ON video_invites(expires) WHERE state<>'expired';`)
+    CREATE INDEX IF NOT EXISTS video_invite_expiry ON video_invites(expires) WHERE state<>'expired';
+    CREATE TABLE IF NOT EXISTS video_audio_handoffs(
+      lookupHash TEXT PRIMARY KEY, attempt TEXT NOT NULL, sessionId TEXT NOT NULL, ref TEXT UNIQUE NOT NULL,
+      binding TEXT NOT NULL, expires INTEGER NOT NULL);`)
   const mac = (purpose: string, input: string) =>
     createHmac('sha256', appSecret)
       .update('arbio/whatsapp/video-invite/v1/' + purpose + '\0' + input)
@@ -60,7 +64,28 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
   const expire = db.prepare(`UPDATE video_invites SET state='expired', nonce='', caseId='', reservationId='',
     guestId='', unitId='', phoneHash='', attempt=NULL, sessionId=NULL, sealedToken=NULL
     WHERE state<>'expired' AND expires<=?`)
+  if (!db.prepare('PRAGMA table_info(video_audio_handoffs)').all().some(column => column.name === 'audioSelection'))
+    db.exec('ALTER TABLE video_audio_handoffs ADD COLUMN audioSelection TEXT')
+  const saveHandoff = db.prepare(`INSERT OR IGNORE INTO video_audio_handoffs
+    (lookupHash,attempt,sessionId,ref,binding,expires,audioSelection) VALUES(?,?,?,?,?,?,?)`)
+  const pruneHandoffs = db.prepare('DELETE FROM video_audio_handoffs WHERE expires<=?')
+  // Calls already started before this upgrade can outlive the original invitation.
+  for (const row of db
+    .prepare("SELECT * FROM video_invites WHERE state='started' AND expires+?>?")
+    .all(handoffLifetime, now()) as unknown as (Row & { lookupHash: string })[]) {
+    if (row.attempt && row.sessionId)
+      saveHandoff.run(
+        row.lookupHash,
+        row.attempt,
+        row.sessionId,
+        randomUUID(),
+        JSON.stringify(bindingOf(row)),
+        row.expires + handoffLifetime,
+        null,
+      )
+  }
   expire.run(now())
+  pruneHandoffs.run(now())
   const mask = (outboxRef: string, phone: string | undefined) => {
     const digits = phone?.replace(/^\+/, '')
     return digits && /^[1-9]\d{6,14}$/.test(digits) ? mac('peer', outboxRef + '\0' + digits) : undefined
@@ -92,6 +117,7 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
       const at = now()
       // Keep a minimal tombstone. A delayed outbox retry must never mint a fresh invitation.
       expire.run(at)
+      pruneHandoffs.run(at)
       const row = byRef.get(ids.outboxRef) as Row | undefined
       if (row) {
         if (row.expires > at && row.state !== 'failed' && fields.every((k) => row[k] === binding[k]))
@@ -146,7 +172,7 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
       return { kind: 'start', binding }
     })
   }
-  function settle(token: string, browserAttempt: string, session: Session) {
+  function settle(token: string, browserAttempt: string, session: Session, audioSelection?: string | null) {
     if (
       !tokenFormat.test(token) ||
       !attemptFormat.test(browserAttempt) ||
@@ -172,6 +198,8 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
         spool.seal(session.sessionToken, aad),
         hash,
       )
+      saveHandoff.run(hash, attempt, session.sessionId, randomUUID(), JSON.stringify(bindingOf(row)), now() + handoffLifetime,
+        audioSelection === undefined ? null : JSON.stringify(audioSelection))
       return true
     })
   }
@@ -184,6 +212,20 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
     inspect(token: string, valid: Validator) {
       const row = live(token, valid)
       return row && bindingOf(row)
+    },
+    handoff(token: string, attempt: string, valid: Validator) {
+      if (!db.isOpen || !tokenFormat.test(token) || !attemptFormat.test(attempt)) return
+      const row = db
+        .prepare(
+          'SELECT binding,sessionId,ref,audioSelection FROM video_audio_handoffs WHERE lookupHash=? AND attempt=? AND expires>?',
+        )
+        .get(mac('lookup', token), mac('attempt', attempt), now())
+      if (!row) return
+      const binding = JSON.parse(String(row.binding)) as VideoInviteBinding
+      if (valid(binding)) return {
+        binding, sessionId: String(row.sessionId), ref: String(row.ref),
+        audioSelection: typeof row.audioSelection === 'string' ? JSON.parse(row.audioSelection) as string | null : undefined,
+      }
     },
     fail(token: string, browserAttempt: string) {
       if (!db.isOpen || !tokenFormat.test(token) || !attemptFormat.test(browserAttempt)) return

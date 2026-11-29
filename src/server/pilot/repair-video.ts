@@ -232,6 +232,8 @@ async function transcribePcm(pcm: Uint8Array, language: string | undefined, sign
 }
 
 interface RepairVideoInput {
+  /** Only a scoped work-visit submission retains a reservation-redacted speech description. */
+  onTranscript?(text: string): void
   bytes: Uint8Array
   mime: string
   language?: string
@@ -257,6 +259,7 @@ async function analyzeNarration(input: RepairVideoInput, durationSeconds: number
     if (!decoded.hasAudioTrack || !pcm.length || !pcm.some(sample => sample !== 0)) return { narration: 'no_audio', draft: emptyDraft() }
     const text = await transcribePcm(durationSeconds > 30 ? shortenDigitalSilence(pcm) : pcm, input.language, signal)
     checkAbort(signal)
+    input.onTranscript?.(text)
     const draft = extractRepairDraft(text, input.language)
     const recognized = draft.result !== 'unknown' || Boolean(draft.workPerformed || draft.failureReason || draft.part || draft.nextAction)
     return { narration: recognized ? 'extracted' : 'unrecognized', draft }

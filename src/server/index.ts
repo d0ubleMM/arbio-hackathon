@@ -1,4 +1,4 @@
-import { createGeminiRepairVisualReader } from './pilot/repair-visual'
+import { createCrewVisitAnalysis } from './crew/visit-analysis'
 import { localFrameScreen } from './pilot/realtime-privacy'
 import { checkArrivalDeadlines } from './crew/arrival'
 import { createCasePhoneHandoff, phoneConfigFromEnv } from './phone-handoff'
@@ -275,6 +275,9 @@ async function build(): Promise<Runtime & { generated: string[] }> {
 
   const httpDeps: Omit<HttpDeps, 'mount'> = {
     redactor, secrets,
+    crewVisitAnalysis: createCrewVisitAnalysis(process.env.CREW_REPAIR_VISUAL_ENABLED !== '0' ? config.gemini : undefined,
+      {logger,clock},localFrameScreen(process.env.PILOT_VISION_GUARD_BIN?.trim() || resolve('var/pilot-realtime-vision')),
+      config.localWhisper || config.gradium ? adapters.speechToText : undefined),
     engine: created,
     core: { visibility: core.visibility, knowledge: core.knowledge },
     directory,
@@ -301,8 +304,9 @@ async function build(): Promise<Runtime & { generated: string[] }> {
       nativeLive: live?.nativeVoice,
       nativeCalling: wa.nativeCalling, agentCalling: live?.geminiCaller === true,
       resolveWhatsAppCase: phone => runtime.whatsapp?.caseForIncomingCall(phone),
+      resolveVideoSender: caseId => runtime.whatsapp?.videoSender(caseId),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
-    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
+    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,videoTeamAudio:runtime.phone.openVideoAudio,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
   if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
   if (settable !== undefined) {
@@ -437,8 +441,7 @@ async function main(): Promise<void> {
     mount: mounts(runtime),
     ...(runtime.simDeps === undefined ? {} : { demo: demoHelpers(runtime, runtime.simDeps) }),
   }
-  const repairVisual = config.gemini && process.env.CREW_REPAIR_VISUAL_ENABLED !== '0' ? createGeminiRepairVisualReader(config.gemini, { logger, clock: httpDeps.clock },
-    localFrameScreen(process.env.PILOT_VISION_GUARD_BIN?.trim() || resolve('var/pilot-realtime-vision'))) : undefined
+  const repairVisual = httpDeps.crewVisitAnalysis?.video
   const app = createApp(httpDeps, { repairVisual, crewJobLink: runtime.whatsapp?.crewJobLink })
   // Loopback unless HOST says otherwise: the tunnel and the dev proxy connect from this machine, and nothing
   // else should reach the server over plain HTTP.
