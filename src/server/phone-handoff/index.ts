@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { asId, type CaseId, type CaseState, type StaffId, type HttpDeps } from '@core/contracts'
+import { asId, type CallTicketFiling, type CaseId, type CaseState, type StaffId, type HttpDeps } from '@core/contracts'
 import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
 import { phoneDigits } from '../../adapters/vonage/phone'
 import { staffGrant, own } from '../http/guards'
@@ -20,6 +20,7 @@ import { createAgentRooms } from './agent-room'
 import { createWhatsAppIncoming } from './whatsapp-incoming'
 import { fileMissedWhatsAppCall } from './whatsapp-follow-up'
 import { filePhoneAgreements } from './filing'
+import { latestCall } from '../ticketing/call-filing'
 import {
   CallbackRejected,
   fileUrl,
@@ -53,6 +54,7 @@ type Call = {
   file: string | null
   tickets: string | null
   started: number
+  ticket_generation: string | null
   recording_time: number | null
   retry: number
 }
@@ -140,6 +142,7 @@ export function createCasePhoneHandoff({
       .prepare('PRAGMA table_info(phone_calls)')
       .all()
       .map((c) => c.name)
+    if (!columns.includes('ticket_generation')) db.exec('ALTER TABLE phone_calls ADD COLUMN ticket_generation TEXT')
     if (!columns.includes('callback'))
       db.exec('ALTER TABLE phone_calls ADD COLUMN callback INTEGER NOT NULL DEFAULT 0')
     if (!columns.includes('callback_confirmed'))
@@ -214,6 +217,21 @@ export function createCasePhoneHandoff({
         ?.prepare('SELECT * FROM phone_calls WHERE case_id=? ORDER BY started DESC,rowid DESC LIMIT 1')
         .get(caseId),
     )
+  const ticketGeneration = (id: CaseId) => latestCall(deps.engine.eventsOfCase(id)).generation ?? ''
+  function ticketFiling(id: CaseId, generation: string | null, since: number): CallTicketFiling | undefined {
+    const web = browser.ticketFiling(id, generation)
+    const call = latest(id)
+    // Rows from before the generation column use their start time. A later handover owns its own panel.
+    const sameGeneration = call && (call.ticket_generation === null ? call.started >= since : call.ticket_generation === (generation ?? ''))
+    if (call && sameGeneration && (!web || call.started > web.started ||
+      (call.started === web.started && web.status !== 'operator' && web.status !== 'automatic'))) {
+      return { ref: call.id, status: call.state === 'filed' ? 'filed' :
+        terminal.has(call.state) ? 'review' : 'automatic', ticketIds: call.tickets ? JSON.parse(call.tickets) : [] }
+    }
+    if (web) return { ref: web.ref, status: web.status, ticketIds: [] }
+    // A delayed carrier transcript from a previous handover must not claim this conversation.
+    if (call && generation && !sameGeneration) return { ref: generation, status: 'operator', ticketIds: [] }
+  }
   // A delayed first exchange must respect a newer selection, even when the clock did not tick.
   function audioSelection(id: CaseId): string | null {
     const web = browser.videoSelection(id), phone = latest(id)
@@ -299,8 +317,8 @@ export function createCasePhoneHandoff({
           db.prepare("UPDATE phone_calls SET state='expired' WHERE id=?").run(prev.id)
         const id = randomUUID()
         db.prepare(
-          'INSERT INTO phone_calls(id,case_id,sender,expires,state,started,callback) VALUES(?,?,?,?,?,?,?)',
-        ).run(id, caseId, guestId(sender), now() + 30 * 60000, 'requested', now(), Number(!!callback))
+          'INSERT INTO phone_calls(id,case_id,sender,expires,state,started,callback,ticket_generation) VALUES(?,?,?,?,?,?,?,?)',
+        ).run(id, caseId, guestId(sender), now() + 30 * 60000, 'requested', now(), Number(!!callback), ticketGeneration(caseId))
         active = row(id)!
         if (browser.hasVideo(caseId, true)) browser.retireUnopenedInvite(caseId)
       }
@@ -647,9 +665,9 @@ export function createCasePhoneHandoff({
         return c.body(null, 409)
       const reserved = db
         .prepare(
-          "UPDATE phone_calls SET state='dialing_guest',callback_requested_at=?,staff_id=?,staff_consent=? WHERE id=? AND state='requested' AND callback_confirmed=1 AND callback_requested_at IS NULL",
+          "UPDATE phone_calls SET state='dialing_guest',callback_requested_at=?,staff_id=?,staff_consent=?,ticket_generation=? WHERE id=? AND state='requested' AND callback_confirmed=1 AND callback_requested_at IS NULL",
         )
-        .run(now(), actor, Number(body.data.transcription), call.id)
+        .run(now(), actor, Number(body.data.transcription), ticketGeneration(call.case_id), call.id)
       if (!reserved.changes) return c.body(null, 409)
       try {
         const leg = await transport!.dialGuest(number, call.id)
@@ -672,10 +690,10 @@ export function createCasePhoneHandoff({
       } while (pin(next, 'staff') === pin(call, 'staff'))
     const changed = db
       .prepare(
-        `UPDATE phone_calls SET staff_id=?,staff_consent=?,staff_pin_salt=? WHERE id=? AND staff_id IS ?
+        `UPDATE phone_calls SET staff_id=?,staff_consent=?,staff_pin_salt=?,ticket_generation=? WHERE id=? AND staff_id IS ?
       AND state IN ('waiting','requested') AND desk_verified=0`,
       )
-      .run(actor, Number(body.data.transcription), next.staff_pin_salt, call.id, call.staff_id)
+      .run(actor, Number(body.data.transcription), next.staff_pin_salt, ticketGeneration(call.case_id), call.id, call.staff_id)
     return changed.changes ? c.json({ staffCode: pin(next, 'staff') }) : c.body(null, 409)
   })
   function callbackOwned(caseId: CaseId, actor: StaffId) {
@@ -1158,6 +1176,7 @@ export function createCasePhoneHandoff({
     app,
     agentRooms,
     nativeReception: reception,
+    ticketFiling,
     isNativeBridge: (id: CaseId) => browser.isNativeBridge(id) || browser.hasVideo(id, true) || agentRooms.reserved(id) || reception?.busy(id) === true,
     openVideoAudio: {
       available: (id: CaseId) => browser.videoAvailable(id) && !pendingPhone(id),

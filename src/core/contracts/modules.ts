@@ -171,6 +171,7 @@ export interface EngineDeps {
 }
 
 export interface HttpDeps {
+  phoneTicketFiling?: (caseId: CaseId, generation: string | null, since: number) => import('./views').CallTicketFiling | undefined
   crewVisitAnalysis?: import('./crew-visit-processing').CrewVisitProcessing
   guestWhatsApp?: {
     available(stay: ReservationId): boolean

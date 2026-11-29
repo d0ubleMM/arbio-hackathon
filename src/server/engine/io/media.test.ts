@@ -1,6 +1,6 @@
-import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
+import { CLEAN_TINY_JPEG as JPEG, SAMPLE_JPEG } from '@adapters/gemini/media-samples'
 import { execFileSync } from 'node:child_process'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { asId } from '@core/contracts'
 import type { CaseId, EventPayload, GuestMediaReceived, MediaAnalysis, MediaKind, NewEvent, PerceptionModel } from '@core/contracts'
 import { createMockPerception } from '@adapters/mock'
@@ -50,6 +50,29 @@ describe('perceive: guest media', () => {
     expect(facts?.source).toBe('media_analysis')
     expect(facts?.assertions.find(assertion => assertion.key === 'heating.error_code')).toMatchObject({ value: 'F.28', provenance: 'inferred' })
     expect(harness.tools.calls).toEqual([])
+  })
+
+  it('sends only regular references to ordinary upload analysis and keeps live comparison baselines private', async () => {
+    const base = createMockPerception()
+    const analyzeMedia = vi.fn(base.analyzeMedia.bind(base))
+    const { harness, log, io } = setup({ ...base, ref: base.ref, analyzeMedia })
+    const { media, directory } = harness.deps
+    const privatePhoto = await media.put({ kind: 'photo', origin: 'reference', mime: 'image/jpeg', bytes: SAMPLE_JPEG, capturedLive: false })
+    const standardPhoto = await media.put({ kind: 'photo', origin: 'reference', mime: 'image/jpeg', bytes: JPEG, capturedLive: false })
+    const unit = directory.getUnit(S01.unitId)!
+    vi.spyOn(directory, 'getUnit').mockReturnValue({ ...unit, referenceMedia: [
+      { mediaId: privatePhoto.id, room: 'kitchen', source: 'cleaning', takenAt: privatePhoto.createdAt, cleaningComparisonApproved: true },
+      { mediaId: standardPhoto.id, room: 'heating', source: 'inspection', takenAt: standardPhoto.createdAt },
+    ] })
+    const read = vi.spyOn(media, 'read')
+    const event = log.add(await received(harness, 'photo', JPEG, 'image/jpeg', 'boiler F.28'))
+    const result = await io.perceive(event, log.world)
+    expect(analyzeMedia).toHaveBeenCalledTimes(1)
+    const references = analyzeMedia.mock.calls[0]![0].reference
+    expect(references.map(ref => ref.mediaId)).toEqual([standardPhoto.id])
+    expect(references[0]?.bytes).toEqual(JPEG)
+    expect(read).not.toHaveBeenCalledWith(privatePhoto.id)
+    expect(ofType(result, 'media.analyzed')[0]?.comparedWith).toEqual([standardPhoto.id])
   })
 
   it('turns the narration of a video into a guest message and analyses the video without its sound', async () => {

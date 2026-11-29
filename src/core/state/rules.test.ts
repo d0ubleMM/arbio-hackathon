@@ -460,12 +460,13 @@ describe('live session', () => {
     expect(afterOffer.cases[C1]).toMatchObject({ status: 'waiting_guest', liveSession: { status: 'offered', openPoints: ['type plate'], missingEvidence: [] } })
 
     const afterStart = after(afterOffer, started)
-    expect(afterStart.cases[C1].liveSession).toStrictEqual({ status: 'started', sessionId: 'live_7', openPoints: ['type plate'], missingEvidence: [] })
+    expect(afterStart.cases[C1].liveSession).toStrictEqual({ status: 'started', startedAt: time(3), sessionId: 'live_7', openPoints: ['type plate'], missingEvidence: [] })
     expect(afterStart.cases[C1].status).toBe('waiting_guest')
 
     const afterEnd = after(afterStart, completed)
     expect(afterEnd.cases[C1].liveSession).toStrictEqual({
       status: 'completed',
+      startedAt: time(3),
       sessionId: 'live_7',
       openPoints: ['type plate'],
       endReason: 'cannot_see',
@@ -494,6 +495,7 @@ describe('live session', () => {
     expect(after(ended, { ...offered, openPoints: [] }).cases[C1].liveSession).toStrictEqual({ status: 'offered', openPoints: [], missingEvidence: [] })
     expect(after(ended, { ...started, sessionId: 'live_8' }).cases[C1].liveSession).toStrictEqual({
       status: 'started',
+      startedAt: time(5),
       sessionId: 'live_8',
       openPoints: ['type plate'],
       missingEvidence: [],

@@ -452,6 +452,10 @@ export interface LiveSessionStarted {
 }
 
 export interface LiveSessionCompleted {
+  /** Validated comparison with the case's own reference. Separate current evidence can survive an inconclusive comparison. */
+  cleanlinessComparison?: import('./live').LiveCleanlinessComparison & {
+    room?: string
+  }
   type: 'live.session_completed'
   caseId: CaseId
   sessionId: string

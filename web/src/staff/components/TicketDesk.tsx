@@ -120,7 +120,7 @@ function DeskForm({mode,select,cases,callQuestions,refresh,now,caseHref,readOnly
         const result = await request<{url:string}>(base+'/guest-link',{reservationId:str('reservation')})
         setGuestLink(result.url)
       } else if (mode === 'new') {
-        await request(base,{requestId,caseId:str('caseId'),title:str('title'),brief:str('brief'),team:str('team'),priority:str('priority'),
+        await request(base,{requestId,source:{kind:'manual'},caseId:str('caseId'),title:str('title'),brief:str('brief'),team:str('team'),priority:str('priority'),
           scope:str('scope'),purpose,needsAccess:f.has('access'),...(due ? {dueBy:due} : {})})
         if (mounted.current) select(null)
         refresh();onNotice(l('Ticket angelegt.','Ticket created.'))

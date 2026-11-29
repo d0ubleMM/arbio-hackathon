@@ -300,7 +300,7 @@ export const briefSchema = z.strictObject({
     )
     .max(12),
   reference: z
-    .array(z.strictObject({ mediaRef: z.string().max(200), room: z.string().max(60).optional(), label: z.string().max(120).optional() }))
+    .array(z.strictObject({ mediaRef: z.string().max(200), room: z.string().max(60).optional(), label: z.string().max(120).optional(), cleaningComparisonApproved: z.literal(true).optional() }))
     .max(12),
   limits: z.strictObject({
     maxSeconds: z.number().int().min(30).max(3600),

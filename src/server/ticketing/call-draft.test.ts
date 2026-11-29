@@ -4,6 +4,7 @@ import type { CaseId, MessageId, NewEvent, ReservationId, StaffId } from '@core/
 import type { TicketDraftInput, TicketDraftResult, TicketDrafter } from '@adapters/gemini/ticket-draft'
 import { buildTinyReference } from '@server/directory/test-support'
 import { createRedactor, createSecretResolver } from '@server/security'
+import { deferred } from '../engine/test-support'
 import { createApp } from '../http/app'
 import { createHarness, json } from '../http/test-support'
 import { createTicketDraftRoutes, splitSpeech, type DraftCapabilities, type DraftResponse, type SpeechResponse, type TicketDraftOptions } from './call-draft'
@@ -430,4 +431,24 @@ describe('spoken times on the wall clock of the building', () => {
     expect(spokenDue('am Montag um neun', new Date('2026-10-24T13:00:00.000Z'), 'Europe/Berlin')).toBe('2026-10-26T08:00:00.000Z')
     expect(spokenDue('morgen um neun', now, 'Not/AZone')).toBeUndefined()
   })
+})
+
+it('checks the conversation before drafting, and drops an operator draft if the call changes while the model answers', async () => {
+  const started = deferred(), finish = deferred()
+  const { drafter, inputs } = recording(async () => {
+    started.resolve()
+    await finish.promise
+    return { fields: { title: 'Cleaning' } }
+  })
+  const h = await desk({ drafter })
+  let ref = 'operator-room'
+  h.http.deps.phoneTicketFiling = () => ({ref,status:ref === 'operator-room' ? 'operator' : 'automatic',ticketIds:[]})
+  expect((await h.draft({conversation:{ref:'stale-room'},instruction:'Reinigung'})).status).toBe(409)
+  const draft = h.draft({conversation:{ref},instruction:'Reinigung'})
+  await started.promise
+  ref = 'automatic-room'
+  finish.resolve()
+  expect((await draft).status).toBe(409)
+  expect((await h.draft({conversation:{ref},instruction:'Reinigung'})).status).toBe(409)
+  expect(inputs).toHaveLength(1)
 })

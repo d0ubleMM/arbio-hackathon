@@ -90,6 +90,8 @@ async function referenceMedia(ctx: IoContext, caseState: CaseState): Promise<Med
   const inputs: MediaInput[] = []
   for (const reference of unit?.referenceMedia ?? []) {
     if (inputs.length >= MAX_REFERENCE) break
+    // Curated live baselines pass their own case-bound image screening before a model may receive them.
+    if (reference.cleaningComparisonApproved === true) continue
     const meta = await ctx.deps.media.getMeta(reference.mediaId).catch(() => undefined)
     const bytes = meta === undefined ? undefined : await ctx.deps.media.read(reference.mediaId).catch(() => undefined)
     if (meta === undefined || bytes === undefined || meta.kind !== 'photo') continue

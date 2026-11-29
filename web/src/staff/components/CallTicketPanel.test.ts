@@ -247,3 +247,26 @@ describe('texts and mounting', () => {
     expect(page.match(/<CallTicketPanel/g)).toHaveLength(1)
   })
 })
+
+
+it('shows the persisted automatic receipt and requires a separate action before manual entry', () => {
+  const one = staffCaseHeating.tickets[0]!
+  const renderCase = (status: 'automatic' | 'filed' | 'review' | 'operator', ticketIds: string[] = []) =>
+    renderToStaticMarkup(createElement(CallTicketPanel, {
+      view: { ...staffCaseHeating, callTicketFiling: { ref: 'room', status, ticketIds } }, onCreated: nothing,
+    }))
+  const pending = renderCase('automatic')
+  expect(pending).toContain('automatisch erfasst')
+  expect(pending).not.toContain('<form')
+  const filed = renderCase('filed', [one.ticketId, 'archived-ticket'])
+  expect(filed).toContain(one.title)
+  expect(filed).toContain(one.ticketId)
+  expect(filed).toContain('archived-ticket')
+  expect(filed).not.toContain('<form')
+  expect(button(filed, 'Zusätzlichen Auftrag anlegen')).not.toContain('disabled')
+  expect(renderCase('review')).toContain('Auftrag manuell erfassen')
+  expect(renderCase('operator')).toContain('<form')
+  const manual = render({}, { independent: true })
+  expect(manual).toContain('Manueller Auftrag')
+  expect(manual).not.toContain('Entwurf aus dem Gespräch')
+})

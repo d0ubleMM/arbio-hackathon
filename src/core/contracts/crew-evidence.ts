@@ -10,6 +10,12 @@ export interface CrewVisitScope {
 
 export type CrewEvidencePhase = 'before' | 'progress' | 'after'
 
+export const crewReviewRooms = ['kitchen', 'bathroom', 'bedroom', 'living_room', 'dining_room', 'hallway', 'balcony'] as const
+export type CrewReviewRoom = (typeof crewReviewRooms)[number]
+export function isCrewReviewRoom(value: unknown): value is CrewReviewRoom {
+  return typeof value === 'string' && crewReviewRooms.some(room => room === value)
+}
+
 export interface CrewVisitComparison {
   referenceMediaId: MediaId
   referencePurpose: 'before_work'
@@ -20,6 +26,8 @@ export interface CrewVisitComparison {
 }
 
 export interface CrewVisitEvidence extends CrewVisitScope {
+  /** The assigned crew explicitly released this before photo for a live inspection of this room on the same case. */
+  guestReviewRoom?: CrewReviewRoom
   comparison?: CrewVisitComparison
   mediaId: MediaId
   kind: 'photo' | 'video'

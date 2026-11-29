@@ -1,3 +1,4 @@
+import { cleaningVisitStep, liveCleaningJob, ownCleaningWork } from '../live-cleanliness'
 import { isConversationTurn, isGuestTurn } from '../guest-turns'
 import { fieldWorkComplete, guestInputCount, sameCompletedWork, selfHelpMayResolve } from '../ticket-desk'
 import { currentCompensationEntry, guestRequestedCompensation, outstandingCompensation } from '../compensation-request'
@@ -53,6 +54,15 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   const playbook = view.playbook
   if (playbook === null) return noPlaybookMenu(view)
   const facts = effectiveFacts(view)
+  const cleaningVisits = ticketsOf(view).filter(t => ownCleaningWork(view.case, t) && liveCleaningJob(t) && t.status === 'open')
+  if (cleaningVisits.length && view.case.transcript.at(-1)?.relatesTo?.mediaPurpose === 'cleanliness') {
+    // A camera finding creates work, never a guest's permission. Keep existing guest decisions first.
+    if (view.case.plan?.status === 'proposed' || view.case.verifications.some(v => v.status === 'requested') ||
+        view.case.compensation.some(v => v.status === 'proposed' && currentCompensationEntry(view.case, v))) return []
+    if (cleaningVisits.some(t => !view.case.plan?.steps.some(s => s.workRuleId === cleaningVisitStep(t)))) {
+      return [entry(view, { type: 'propose_plan' })]
+    }
+  }
   if (view.case.facts['building.heating_notice']?.provenance === 'system' && heatingNotice(view.case, deps)) {
     const ongoing = [...resolutionMoves(view), ...compensationMoves(view, playbook, facts), { type: 'wait', on: 'staff' } as const]
     return ongoing.map(action => entry(view, action))

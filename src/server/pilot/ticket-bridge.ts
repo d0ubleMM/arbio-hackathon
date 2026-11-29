@@ -1,4 +1,5 @@
 import { createFieldJobs } from './field-jobs'
+import { reviewCleaningSchedule } from '../crew/cleaning-schedule'
 import { localWifiKey } from './wifi'
 import { WIFI_CHECK } from '../../core/wifi'
 import { createHash } from 'node:crypto'
@@ -227,7 +228,9 @@ export function createPilotTicketBridge({ store, directory, mode = 'operational'
     }
     if (r.status === 'scheduled') {
       const window = { from: isoTime(new Date(r.window.from)), to: isoTime(new Date(r.window.to)) }
-      if (t.status === 'scheduled' && t.window?.from === window.from && t.window.to === window.to) return []
+      const review = reviewCleaningSchedule(world, t, store.clock.now(), window, store.ids)
+      if (!review.allowed) return review.events
+      if (t.status === 'scheduled' && t.window?.from === window.from && t.window.to === window.to) return review.events
       const changed = t.window && (t.window.from !== window.from || t.window.to !== window.to)
       const minutes = Math.ceil((Date.parse(window.from) - store.clock.now().valueOf()) / 60_000)
       const updates = guestUpdates(t, world, (de, team) => {
@@ -242,7 +245,7 @@ export function createPilotTicketBridge({ store, directory, mode = 'operational'
       })
       const events: NewEvent[] = []
       if (!t.acceptedAt) events.push({ actor, payload: { type: 'ticket.accepted', ticketId, contractorId } })
-      events.push({ actor, payload: { type: 'ticket.scheduled', ticketId, window, source: 'contractor' } }, ...updates)
+      events.push(...review.events, { actor, payload: { type: 'ticket.scheduled', ticketId, window, source: 'contractor' } }, ...updates)
       return events
     }
     if (t.status === 'awaiting_follow_up' && t.reports.at(-1)?.outcome === r.status) return []

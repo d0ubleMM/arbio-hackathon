@@ -62,9 +62,10 @@ it('records two authenticated crew photos against the selected visit and compare
     }
     const scope = (await jobs()).find(j => j.id === ticketId)!.visitMedia[0]!
     expect(scope.caseId).toBe(caseId)
-    const upload = (auth:string, phase:string,requestId:string, beforeId?:string,visitId=scope.visitId,source?:{data:Uint8Array;mime:string}) => {
+    const upload = (auth:string, phase:string,requestId:string, beforeId?:string,visitId=scope.visitId,source?:{data:Uint8Array;mime:string},reviewRoom?:string) => {
       const form = new FormData()
       for (const [key,value] of Object.entries({caseId,visitId,subject:'Sink basin',phase,requestId,text:'Inspection note'})) form.set(key,value)
+      if (reviewRoom) form.set('guestReviewRoom',reviewRoom)
       if (beforeId) form.set('beforeMediaId',beforeId)
       const png = readFileSync(new URL('../../../web/public/crew-icon-'+(phase==='before'?192:512)+'.png',import.meta.url))
       form.set('photo',new Blob([source ? new Uint8Array(source.data) : png],{type:source?.mime ?? 'image/png'}),'fixture')
@@ -74,10 +75,13 @@ it('records two authenticated crew photos against the selected visit and compare
     expect((await upload(foreign,'before',randomUUID())).status).toBe(404)
     expect((await upload(cookie,'before',randomUUID(),undefined,'old-visit')).status).toBe(409)
     const key = randomUUID()
-    const before = await evidence(await upload(cookie,'before',key))
+    const before = await evidence(await upload(cookie,'before',key,undefined,scope.visitId,undefined,'bathroom'))
+    expect(before.evidence.guestReviewRoom).toBe('bathroom')
+    expect((await upload(cookie,'before',key)).status).toBe(409)
+    expect((await upload(cookie,'progress',randomUUID(),undefined,scope.visitId,undefined,'bathroom')).status).toBe(400)
     expect(before).toMatchObject({ok:true,evidence:{subject:'Sink basin',phase:'before',description:'Inspection note',visualSummary:'Visible surface',caseId,ticketId,contractorId:crew.id,visitId:scope.visitId}})
     expect(before.ok).toBe(true)
-    const replay = await evidence(await upload(cookie,'before',key))
+    const replay = await evidence(await upload(cookie,'before',key,undefined,scope.visitId,undefined,'bathroom'))
     expect(replay.evidence.mediaId).toBe(before.evidence.mediaId)
     expect(photoReader).toHaveBeenCalledTimes(1)
     expect(photoReader).toHaveBeenCalledWith(expect.objectContaining({phase:'before',narration:'Sink basin\nInspection note'}))
@@ -98,7 +102,7 @@ it('records two authenticated crew photos against the selected visit and compare
     // One further charge from the same engine/crew key exhausts the six-slot preview/upload budget.
     expect(crewAnalysisBudget(engine).take(crew.id).ok).toBe(true)
     expect((await upload(cookie,'progress',randomUUID())).status).toBe(429)
-    expect((await evidence(await upload(cookie,'before',key))).evidence.mediaId).toBe(before.evidence.mediaId)
+    expect((await evidence(await upload(cookie,'before',key,undefined,scope.visitId,undefined,'bathroom'))).evidence.mediaId).toBe(before.evidence.mediaId)
     await app.request('/api/crew/logout',{method:'POST',headers:{cookie,'x-requested-with':'crew'}})
     expect((await upload(cookie,'before',key)).status).toBe(401)
   } finally { await engine.stop(); rmSync(dir,{recursive:true,force:true}) }

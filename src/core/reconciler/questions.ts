@@ -40,6 +40,26 @@ export function questionsOfTicket(world: WorldState, ticket: TicketState, kind?:
   return Object.values(world.questions).filter((q) => q.ticketId === ticket.id && (kind === undefined || q.subject.kind === kind))
 }
 
+/** A staff answer alone cannot extend permission to enter the flat. */
+export function clarifyCleaningWindow(world: WorldState, ticket: TicketState, deps: CoreDeps): NewEvent[] {
+  const confirmation = primaryCase(world, ticket)?.plan?.confirmationEventId
+  if (!confirmation) return []
+  const key = bundle(deps, ticket, 'exception', 'cleaning_access') + '|' + confirmation
+  if (questionsOfTicket(world, ticket).some(q => q.bundleKey === key && q.status !== 'withdrawn')) return []
+  return [...withdrawCleaningWindowQuestions(world, ticket, deps), ask(ticket, deps, {
+    kind: 'exception', subject: { kind: 'free' }, team: 'local_ops', urgency: urgencyFor(ticket.priority), bundleKey: key,
+    text: 'Bitte stimme mit dem Gast und dem Reinigungsteam einen passenden Besuchstermin ab.',
+    why: 'Für das vom Gast bestätigte Zutrittsfenster gibt es keinen passenden Besuchstermin.',
+  })]
+}
+
+export function withdrawCleaningWindowQuestions(world: WorldState, ticket: TicketState, deps: CoreDeps): NewEvent[] {
+  const prefix = bundle(deps, ticket, 'exception', 'cleaning_access') + '|'
+  return questionsOfTicket(world, ticket, 'free')
+    .filter(q => q.status === 'open' && q.bundleKey.startsWith(prefix))
+    .map(q => ({ actor: RECONCILER, payload: { type: 'question.withdrawn', questionId: q.id, reason: 'no_longer_needed' } }))
+}
+
 export function hasOpenQuestion(world: WorldState, ticket: TicketState, kinds: readonly SubjectKind[]): boolean {
   return questionsOfTicket(world, ticket).some((q) => q.status === 'open' && kinds.includes(q.subject.kind))
 }

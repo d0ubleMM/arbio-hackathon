@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { asId, isoTime } from '@core/contracts'
+import { caseCallFiling } from '../ticketing/call-filing'
 import type {
   Analytics,
   CaseId,
@@ -161,7 +162,7 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
     const events = deps.engine.eventsOfCase(caseId)
     const view = deps.core.visibility.staffCase(world, caseId, events, viewDeps(deps))
     const staffControl = caseControl(deps, item.owner, ownerId)
-    return c.json<StaffCaseView>({ ...view, staffControl, ...(staffControl === 'mine' && callLifecycle(events).deskChat && { canReturnChat: true }) })
+    return c.json<StaffCaseView>({ ...view, callTicketFiling: caseCallFiling(deps, caseId, events), staffControl, ...(staffControl === 'mine' && callLifecycle(events).deskChat && { canReturnChat: true }) })
   }))
 
   on(app, 'staffKnowledgeList', staffOnly(deps, (c) => c.json(deps.core.knowledge.list(deps.engine.world(), deps.directory))))
