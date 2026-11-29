@@ -388,7 +388,10 @@ export const de = {
 
   // staff: board, knowledge, analytics
   'board.title': 'Wer ist dran',
-  'board.caseHandling': 'Fallbearbeitung',
+  'board.caseHandling': 'Betreuung des Gästefalls',
+  'board.questionTeam': 'Rückfrage bei',
+  'board.callOut': 'Notdienstpauschale freigeben?',
+  'board.callOutWithFee': 'Notdienstpauschale von {fee} freigeben?',
   'board.nextOwner': 'Nächster Schritt bei',
   'board.agent': 'Arbio-Agent',
   'board.teamHasCase': 'Vom Team übernommen',
@@ -835,7 +838,10 @@ export const en: Record<MsgKey, string> = {
   'note.issue': 'Noticed',
 
   'board.title': 'Who acts next',
-  'board.caseHandling': 'Handling the case',
+  'board.caseHandling': 'Guest case handling',
+  'board.questionTeam': 'Question for',
+  'board.callOut': 'Approve the call-out fee?',
+  'board.callOutWithFee': 'Approve the {fee} call-out fee?',
   'board.nextOwner': 'Next to act',
   'board.agent': 'Arbio agent',
   'board.teamHasCase': 'Taken over by the team',

@@ -41,7 +41,6 @@ export const MODEL_DEFAULTS = {
   fast: 'gemini-3.5-flash-lite',
   strong: 'gemini-4-hydrogen',
   decision: 'gemini-decision-1',
-  image: 'gemini-3.1-flash-lite-image',
 } as const
 
 export const DEFAULT_PORT = 8787

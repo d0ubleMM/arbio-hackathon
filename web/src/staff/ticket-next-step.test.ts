@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { TicketRow } from '@core/contracts'
+import type { QuestionCard, TicketRow } from '@core/contracts'
 import { staffInbox } from '../fixtures/staff'
-import { ticketNextStep } from './ticket-next-step'
+import { currentTicketQuestion, ticketDecision, ticketNextStep } from './ticket-next-step'
 
 const sample = staffInbox.tickets[0]!
 const staff: TicketRow = {
@@ -13,6 +13,26 @@ const staff: TicketRow = {
 }
 
 describe('staff ticket instructions', () => {
+  const question: QuestionCard = {
+    ...staffInbox.questions[0]!, ticketId: staff.ticketId, team: 'maintenance', text: 'Can this wait until morning?',
+  }
+
+  it('shows only the active projected question when several are attached to the ticket', () => {
+    const other = { ...question, questionId: 'another' as QuestionCard['questionId'] }
+    expect(currentTicketQuestion({ ...staff, nextQuestionId: other.questionId }, [question, other])).toBe(other)
+    expect(currentTicketQuestion(staff, [question, other])).toBeUndefined()
+    expect(currentTicketQuestion(staff, [question])).toBe(question)
+    expect(currentTicketQuestion({ ...staff, owner: 'guest' }, [question])).toBeUndefined()
+  })
+
+  it('summarizes an overnight fee in the staff language and preserves a contact call instruction', () => {
+    const approval: QuestionCard = { ...question, afterHoursCallOut: true, amount: { amountMinor: 5910, currency: 'EUR' } }
+    expect(ticketDecision(approval, 'de')).toMatch(/^Notdienstpauschale von 59,10\s€ freigeben\?$/)
+    expect(ticketDecision(approval, 'en')).toBe('Approve the €59.10 call-out fee?')
+    expect(ticketDecision({ ...question, contactCall: { kind: 'building_management', contacts: [], work: 'Check the main boiler' } }, 'en'))
+      .toBe('Call the building management emergency line')
+  })
+
   it('uses the active language for a generated staff action', () => {
     expect(ticketNextStep(staff, 'de')).toBe('Guest Communication übernimmt den nächsten Schritt.')
     expect(ticketNextStep(staff, 'en')).toBe(staff.nextStep)

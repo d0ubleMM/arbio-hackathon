@@ -22,28 +22,32 @@ function sampleTicket(overrides: Partial<TicketRow> = {}): TicketRow {
 }
 
 describe('TicketSymbol', () => {
-  it('builds a stable authenticated image URL that ignores status changes and updates on situation edits', () => {
+  it('builds a cache-only image URL that follows the live situation', () => {
     const base = sampleTicket()
     const dispatched = sampleTicket({ status: 'scheduled', nextStep: 'Techniker unterwegs' })
     const escalated = sampleTicket({ priority: 'emergency' })
     const renamed = sampleTicket({ title: 'Zentralheizung Vorderhaus aus' })
 
-    expect(ticketSymbolVersion(base)).toBe(ticketSymbolVersion(dispatched))
+    expect(ticketSymbolVersion(base)).not.toBe(ticketSymbolVersion(dispatched))
     expect(ticketSymbolVersion(base)).not.toBe(ticketSymbolVersion(escalated))
     expect(ticketSymbolVersion(base)).not.toBe(ticketSymbolVersion(renamed))
-    expect(ticketSymbolUrl(base)).toBe(`/api/staff/tickets/tkt-lock-11/symbol?v=${ticketSymbolVersion(base)}`)
+    expect(ticketSymbolUrl(base)).toBe(`/api/staff/ticket-artwork/tkt-lock-11/image?cached=1&v=${ticketSymbolVersion(base)}`)
   })
 
-  it('renders the Gemini symbol endpoint in live mode and the fallback composite SVG in demo fixture mode', () => {
+  it('renders a local pictogram alongside the cache-only image for live tickets', () => {
     const ticket = sampleTicket()
     const liveHtml = renderToStaticMarkup(createElement(TicketSymbol, { ticket, size: 'sm' }))
     expect(liveHtml).toContain('<img')
+    expect(liveHtml).toContain('<svg')
     expect(liveHtml).toContain('ticket__symbol--sm')
-    expect(liveHtml).toContain(`/api/staff/tickets/tkt-lock-11/symbol?v=${ticketSymbolVersion(ticket)}`)
+    expect(liveHtml).toContain(`/api/staff/ticket-artwork/tkt-lock-11/image?cached=1&amp;v=${ticketSymbolVersion(ticket)}`)
 
     const demoHtml = renderToStaticMarkup(createElement(ExampleContext.Provider, { value: 'morning' }, createElement(TicketSymbol, { ticket })))
     expect(demoHtml).toContain('<svg')
     expect(demoHtml).not.toContain('<img')
+    const archived = renderToStaticMarkup(createElement(TicketSymbol, { ticket: sampleTicket({ status: 'closed' }) }))
+    expect(archived).toContain('<svg')
+    expect(archived).not.toContain('<img')
   })
 
   it('maps key Arbio operational situations cleanly without false lock or cleaning matches', () => {

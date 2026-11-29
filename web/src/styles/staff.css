@@ -575,15 +575,6 @@
   border-radius: 15px;
 }
 
-.ticket__symbol.is-loading::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(110deg, transparent 25%, rgba(255, 255, 255, 0.7) 50%, transparent 75%);
-  background-size: 200% 100%;
-  animation: ticket-symbol-shimmer 1.4s ease-in-out infinite;
-}
-
 .ticket__symbol-img,
 .ticket__symbol-svg {
   display: block;
@@ -593,35 +584,11 @@
 }
 
 .ticket__symbol-img {
-  transform: scale(1.12);
+  position: absolute;
+  inset: 0;
+  background: #182936;
 }
 
-.ticket__symbol.is-loading .ticket__symbol-img {
-  opacity: 0;
-}
-
-.ticket__symbol.is-loaded .ticket__symbol-img {
-  opacity: 1;
-  transition: opacity 160ms var(--ease);
-}
-
-@keyframes ticket-symbol-shimmer {
-  from {
-    background-position: 180% 0;
-  }
-  to {
-    background-position: -80% 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ticket__symbol.is-loading::after {
-    display: none;
-  }
-  .ticket__symbol.is-loaded .ticket__symbol-img {
-    transition: none;
-  }
-}
 
 .ticket__title {
   font-size: 15px;

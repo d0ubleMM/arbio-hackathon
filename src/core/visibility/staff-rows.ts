@@ -268,6 +268,7 @@ export function compareCaseRows(a: StaffCaseRow, b: StaffCaseRow): number {
 interface NextStep {
   owner: TicketRow['owner']
   actionTeam?: TicketRow['team']
+  questionId?: QuestionCard['questionId']
   nextCall?: TicketRow['nextCall']
   text: string
 }
@@ -279,7 +280,7 @@ function nextStep(world: WorldState, t: TicketState, directory: Directory, rules
     const contactName = call?.contacts.length === 1 ? call.contacts[0]!.name : undefined
     const instruction = call ? contactCallLabel(call.kind, L, contactName) : officeInstruction(question, directory)
     return {
-      owner: 'staff', actionTeam: question.team, text: `${teamLabel(question.team, L)}: ${oneLine(instruction, 120)}`,
+      owner: 'staff', actionTeam: question.team, questionId: question.id, text: `${teamLabel(question.team, L)}: ${oneLine(instruction, 120)}`,
       ...(call && { nextCall: { kind: call.kind, ...(contactName && { contactName }) } }),
     }
   }
@@ -393,6 +394,7 @@ export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, eve
   })
   return {
     ticketId: t.id,
+    category: t.category,
     ...(attention ? {attention} : {}),
     revision:deskRevision(world,t),
     ...(t.caseIds.some(id=>world.cases[id]?.channel==='whatsapp') ? {sourceChannel:'whatsapp' as const} : {}),
@@ -405,6 +407,7 @@ export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, eve
     priority: t.priority,
     status: t.status,
     nextStep: step.text,
+    ...(step.questionId && { nextQuestionId: step.questionId }),
     ...(step.nextCall && { nextCall: step.nextCall }),
     owner: step.owner,
     ...(step.actionTeam && { actionTeam: step.actionTeam }),

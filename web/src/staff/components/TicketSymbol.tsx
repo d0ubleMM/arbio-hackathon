@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { TicketPriority, TicketRow } from '@core/contracts'
 import { useDemoName } from '../../app/context'
 
@@ -20,17 +20,6 @@ const SIZE_PX: Record<TicketSymbolSize, number> = {
   lg: 68,
 }
 
-/** Tracks symbol URLs already decoded during this browser session so tab switches render without a loading flash. */
-const seenSymbols = new Set<string>()
-const MAX_SEEN_SYMBOLS = 256
-function markSeen(url: string): void {
-  if (seenSymbols.size >= MAX_SEEN_SYMBOLS) {
-    const oldest = seenSymbols.values().next().value
-    if (oldest !== undefined) seenSymbols.delete(oldest)
-  }
-  seenSymbols.add(url)
-}
-
 const PRIORITY_ACCENT: Record<TicketPriority, string> = {
   emergency: '#D92D20',
   high: '#E0561B',
@@ -38,9 +27,12 @@ const PRIORITY_ACCENT: Record<TicketPriority, string> = {
   low: '#67636C',
 }
 
-/** Stable 8-char hash of the ticket's situation fields (excludes status so progress updates do not reload the icon). */
-export function ticketSymbolVersion(ticket: Pick<TicketRow, 'title' | 'priority' | 'scope' | 'team'>): string {
-  const key = `${ticket.title}|${ticket.priority}|${ticket.scope.level}|${ticket.team}`
+/** Refresh a cached thumbnail when a live update changes the situation or its current action. */
+export function ticketSymbolVersion(ticket: TicketRow): string {
+  const key = JSON.stringify([
+    ticket.title, ticket.category, ticket.priority, ticket.status, ticket.scope.level, ticket.team,
+    ticket.owner, ticket.nextStep, ticket.nextQuestionId, ticket.revision,
+  ])
   let hash = 0x811c9dc5
   for (let i = 0; i < key.length; i += 1) {
     hash ^= key.charCodeAt(i)
@@ -49,8 +41,8 @@ export function ticketSymbolVersion(ticket: Pick<TicketRow, 'title' | 'priority'
   return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
-export function ticketSymbolUrl(ticket: Pick<TicketRow, 'ticketId' | 'title' | 'priority' | 'scope' | 'team'>): string {
-  return `/api/staff/tickets/${encodeURIComponent(ticket.ticketId)}/symbol?v=${ticketSymbolVersion(ticket)}`
+export function ticketSymbolUrl(ticket: TicketRow): string {
+  return `/api/staff/ticket-artwork/${encodeURIComponent(ticket.ticketId)}/image?cached=1&v=${ticketSymbolVersion(ticket)}`
 }
 
 /** Deterministic 2-icon fallback used in static fixture mode or whenever Gemini image generation is unavailable. */
@@ -255,66 +247,32 @@ interface TicketSymbolProps {
   className?: string
 }
 
-function TicketSymbolInner({ ticket, demo, size = 'md', className }: Omit<TicketSymbolProps, 'demo'> & { demo: boolean }) {
+/** Show a local pictogram immediately and reuse a previously generated raster when available. */
+export function TicketSymbol({ ticket, demo, size = 'md', className }: TicketSymbolProps) {
+  const demoName = useDemoName()
   const px = SIZE_PX[size]
-  const src = ticketSymbolUrl(ticket)
-  const imgRef = useRef<HTMLImageElement>(null)
-  const initialState = seenSymbols.has(src) ? 'loaded' : 'loading'
-  const [status, setStatus] = useState<{ url: string; state: 'loading' | 'loaded' | 'error' }>({ url: src, state: initialState })
-  const state = status.url === src ? status.state : initialState
-
-  useEffect(() => {
-    if (demo) return
-    const img = imgRef.current
-    if (img && img.complete) {
-      if (img.naturalWidth > 0) {
-        markSeen(src)
-        setStatus({ url: src, state: 'loaded' })
-      } else {
-        seenSymbols.delete(src)
-        setStatus({ url: src, state: 'error' })
-      }
-    } else {
-      setStatus({ url: src, state: seenSymbols.has(src) ? 'loaded' : 'loading' })
-    }
-  }, [demo, src])
-
-  const classes = ['ticket__symbol', `ticket__symbol--${size}`, className].filter(Boolean)
-
-  if (demo || state === 'error') {
-    return (
-      <span className={[...classes, 'is-fallback'].join(' ')} aria-hidden="true">
-        <FallbackSymbol ticket={ticket} px={px} />
-      </span>
-    )
-  }
-
+  const src = (demo ?? demoName !== null) || ticket.status === 'closed' ? undefined : ticketSymbolUrl(ticket)
+  const [loaded, setLoaded] = useState<string>()
+  const [failed, setFailed] = useState<string>()
+  const classes = ['ticket__symbol', `ticket__symbol--${size}`, className].filter(Boolean).join(' ')
   return (
-    <span className={[...classes, state === 'loaded' ? 'is-loaded' : 'is-loading'].join(' ')} aria-hidden="true">
-      <img
-        key={src}
-        ref={imgRef}
-        className="ticket__symbol-img"
-        src={src}
-        alt=""
-        width={px}
-        height={px}
-        decoding="async"
-        onLoad={() => {
-          markSeen(src)
-          setStatus({ url: src, state: 'loaded' })
-        }}
-        onError={() => {
-          seenSymbols.delete(src)
-          setStatus({ url: src, state: 'error' })
-        }}
-      />
+    <span className={classes} aria-hidden="true">
+      <FallbackSymbol ticket={ticket} px={px} />
+      {src && failed !== src && (
+        <img
+          key={src}
+          className="ticket__symbol-img"
+          src={src}
+          alt=""
+          width={px}
+          height={px}
+          loading="lazy"
+          decoding="async"
+          style={loaded === src ? undefined : { visibility: 'hidden' }}
+          onLoad={() => setLoaded(src)}
+          onError={() => setFailed(src)}
+        />
+      )}
     </span>
   )
-}
-
-/** At-a-glance Gemini-generated composite pictogram for a ticket (with automatic fallback in demo or offline mode). */
-export function TicketSymbol({ demo, ...rest }: TicketSymbolProps) {
-  const demoName = useDemoName()
-  return <TicketSymbolInner {...rest} demo={demo ?? demoName !== null} />
 }

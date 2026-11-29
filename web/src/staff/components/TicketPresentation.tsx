@@ -108,7 +108,7 @@ export function caseHandler(row: CaseHandling | undefined, resolved: boolean, t:
   return t(row.status === 'handed_over' ? 'board.handoverPending' : 'board.agent')
 }
 
-export function TicketResponsibility({ ticket, cases }: { ticket: TicketRow; cases: StaffCaseRow[] }) {
+export function TicketResponsibility({ ticket, cases, questionTeam }: { ticket: TicketRow; cases: StaffCaseRow[]; questionTeam?: TicketRow['team'] }) {
   const { t } = useI18n()
   const ownerLabel = useOwnerLabel()
   const names = [...new Set(ticket.caseIds.map(id => caseHandler(
@@ -124,8 +124,8 @@ export function TicketResponsibility({ ticket, cases }: { ticket: TicketRow; cas
         <dd>{names.slice(0, 2).join(' · ')}{names.length > 2 && ` +${names.length - 2}`}</dd>
       </div>}
       <div>
-        <dt>{t('board.nextOwner')}</dt>
-        <dd>{nextOwner}</dd>
+        <dt>{t(questionTeam ? 'board.questionTeam' : 'board.nextOwner')}</dt>
+        <dd>{questionTeam ? t(`team.${questionTeam}`) : nextOwner}</dd>
       </div>
     </dl>
   )
