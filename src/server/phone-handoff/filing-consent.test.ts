@@ -40,16 +40,17 @@ it.each([
       const { callId, token } = session!
       const staff = '/api/staff/cases/' + id + '/phone/browser'
       const guest = '/api/phone/web/' + token
-      const headers = { cookie: await h.staffCookie(), 'x-requested-with': 'backoffice' }
+      const headers:Record<string,string> = { cookie: await h.staffCookie(), 'x-requested-with': 'backoffice' }
       const staffPost = async (path: string, body: unknown) => browser.app.fetch(json('POST', staff + path, body, headers))
       browser.setGuestConsent(ref, true)
       expect((await staffPost('/consent', { transcription: true })).status).toBe(200)
       expect((await staffPost('/call/join', { callId })).status).toBe(200)
+      headers['x-transcription-revision'] = browser.captureRevision(id)!
       const offer = { callId, key: randomUUID(), text: 'I will send the cleaning team.' }
       expect((await staffPost('/call/turn', offer)).status).toBe(200)
       const answer = await browser.app.request(guest + '/call/turn', {
         method: 'POST',
-        headers: { 'content-type': 'audio/wav', 'x-call-id': callId, 'x-turn-id': randomUUID() },
+        headers: { 'content-type': 'audio/wav', 'x-call-id': callId, 'x-turn-id': randomUUID(), 'x-transcription-revision': headers['x-transcription-revision'] },
         body: new Uint8Array([0, 0]),
       })
       expect(answer.status).toBe(200)

@@ -39,7 +39,7 @@ type Hooks = {
   crewTools?:CrewTools
   phone?: (id: CaseId, sender: string, callback?: {requestId:string}) => Promise<string | undefined>
   phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
-  agentRooms?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>['agentRooms'], 'offer' | 'invitation' | 'consent' | 'waitForLink' | 'deliverReady'>
+  agentRooms?: import('../phone-handoff/agent-room').WhatsAppAgentCalls
   attach?: (
     id: CaseId,
     message: Inbound,
@@ -104,6 +104,7 @@ export function createGuestWhatsApp(
     // A guest request and a decision-engine offer on the same turn share one invitation.
     const native = hooks.agentRooms?.offer(cs.id,phone,'video')
     if (native) {
+      if (hooks.agentRooms?.isWaiting?.(cs.id,'video')) return true
       db.enqueue('agent-invite:'+native+':'+turnId,phone,cs.reservationId,'',cs.id,null,undefined,'agent-room/'+native)
       return true
     }
@@ -312,6 +313,13 @@ export function createGuestWhatsApp(
         : (directory.getGuest(stay.guestId)?.language ?? 'en'))
     const de = language.startsWith('de')
     const roomPrompt = lastPrompt?.askKey?.startsWith('agent-room/') && m.context?.message_uuid && lastPrompt.delivered
+    if (roomPrompt && contact === 'resend' && prompted) {
+      const ref = lastPrompt.askKey!.slice(11)
+      if (hooks.agentRooms?.invitation(prompted.id,from,ref))
+        db.enqueue('agent-invite:'+ref+':'+reception,from,peer.stay,'',prompted.id,null,undefined,'agent-room/'+ref)
+      else reply(de ? 'Diese Anrufeinladung ist abgelaufen. Frag hier nach einem neuen Anruf.' : 'That call invitation has expired. Ask for a new call here.',peer)
+      return
+    }
     if (roomPrompt && /^(ja|nein|yes|no)[.! ]*$/iu.test(receivedText)) {
       const accepted = !!prompted && hooks.agentRooms?.consent(prompted.id,from,lastPrompt.askKey!.slice(11),/^(ja|yes)/iu.test(receivedText), ts)
       reply(accepted ? (de ? 'Deine Auswahl zur Mitschrift ist gespeichert.' : 'Your transcription choice has been saved.') :
@@ -328,7 +336,9 @@ export function createGuestWhatsApp(
       const target = quoted ? prompted : open.length===1 ? open[0] : undefined
       if (target) {
         const ref=hooks.agentRooms?.offer(target.id,from,roomLink?.mode??'voice',roomLink?.url)
-        if (ref) { db.enqueue('agent-invite:'+ref+':'+reception,from,peer.stay,'',target.id,null,undefined,'agent-room/'+ref); return }
+        if (ref) {
+          if (hooks.agentRooms.isWaiting?.(target.id,roomLink?.mode ?? 'voice')) return
+          db.enqueue('agent-invite:'+ref+':'+reception,from,peer.stay,'',target.id,null,undefined,'agent-room/'+ref); return }
         if (!roomLink && hooks.agentRooms?.waitForLink(target.id,from,'voice')){
           reply(de ? 'Ich bereite den KI-Anruf vor. Du bekommst den WhatsApp-Anruflink hier.' : 'We’re setting up your AI call. Your WhatsApp call link will appear here.',peer,target.id)
           return

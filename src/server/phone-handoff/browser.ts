@@ -25,6 +25,7 @@ type Row = {
   state: string
   call_id: string | null
   bridge: number
+  consent_after: number
   consent_revision: number
   incomplete: number
 }
@@ -48,6 +49,7 @@ export function createBrowserCalls({
   if (!columns.includes('bridge')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN bridge INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('incomplete')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_revision INTEGER NOT NULL DEFAULT 0')
+  if (!columns.includes('consent_after')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_after INTEGER NOT NULL DEFAULT 0')
   const relay = createCallAudioRelay()
   const callTranscriber = transcribe ?? localCallTranscriber(deps.config.localWhisper)
   type Closing = {
@@ -60,6 +62,7 @@ export function createBrowserCalls({
     finished: Promise<void>
   }
   const closing = new Map<CaseId, Closing>()
+  const connectedBridges = new Set<string>()
   let transfers = 0
   const unsubscribe = deps.engine.subscribe((events) => {
     for (const { payload } of events) {
@@ -95,15 +98,15 @@ export function createBrowserCalls({
     if (r.state === 'waiting') return current(r.case_id)?.id === r.id ? r : undefined
     return receipt ? r : undefined
   }
-  function setGuestConsent(ref: string, yes: boolean) {
+  function setGuestConsent(ref: string, yes: boolean, sentAt?: number) {
     db.prepare(`UPDATE phone_web_sessions SET
       consent_revision=consent_revision+1,
       incomplete=CASE WHEN bridge=1 AND guest_ok=1 AND staff_ok=1 AND ?=0 THEN 1 ELSE incomplete END,
-      guest_ok=? WHERE id=? AND state='waiting' AND guest_ok IS NOT ?`).run(Number(yes), Number(yes), ref, Number(yes))
+      guest_ok=? WHERE id=? AND state='waiting' AND guest_ok IS NOT ? AND (?=0 OR ? IS NULL OR ?>consent_after)`).run(Number(yes), Number(yes), ref, Number(yes), Number(yes), sentAt ?? null, sentAt ?? null)
   }
   function captureRevision(id: CaseId) {
     const row = current(id)
-    return row?.bridge ? row.id + '/' + row.consent_revision : undefined
+    return row && row.id + '/' + row.consent_revision
   }
   function granted(id: CaseId, staffId?: StaffId) {
     const r = current(id)
@@ -130,7 +133,7 @@ export function createBrowserCalls({
     }
     const peer = relay.connection(id, row.id, guestHangup ? 'staff' : 'guest')
     if (!peer || row.guest_ok !== 1 || row.staff_ok !== 1)
-      return complete(id, who, expected, guestHangup, true)
+      return complete(id, who, expected, guestHangup, !row.bridge || !connectedBridges.has(row.id) || !!peer)
     let acknowledge!: (ok: boolean) => void
     const gate = new Promise<boolean>((resolve) => {
       acknowledge = resolve
@@ -220,6 +223,7 @@ export function createBrowserCalls({
       )
     }
     db.prepare("UPDATE phone_web_sessions SET state=? WHERE id=? AND state='waiting'").run(result.state, r.id)
+    connectedBridges.delete(r.id)
   }
   const rooms =
     deps.redactor &&
@@ -241,6 +245,7 @@ export function createBrowserCalls({
       {
         captureAllowed: granted,
         captureRevision,
+        requireCaptureRevision: id => !!current(id)?.bridge,
         turnNamespace: (id) => 'call-web-' + current(id)!.id + '-',
         finishCall: finish,
         transcribe: callTranscriber ?? null,
@@ -375,10 +380,11 @@ export function createBrowserCalls({
         `UPDATE phone_web_sessions SET
         consent_revision=consent_revision+CASE WHEN staff_id IS NOT ? OR staff_ok IS NOT ? THEN 1 ELSE 0 END,
         incomplete=CASE WHEN bridge=1 AND guest_ok=1 AND staff_ok=1 AND (? OR ?=0) THEN 1 ELSE incomplete END,
+        consent_after=CASE WHEN ? THEN ? ELSE consent_after END,
         staff_id=?, staff_ok=?, guest_ok=CASE WHEN ? THEN NULL ELSE guest_ok END
       WHERE id=? AND state='waiting' AND staff_id IS ?`,
       )
-      .run(who, Number(p.data.transcription), Number(replacing), Number(p.data.transcription), who, Number(p.data.transcription), Number(replacing), r.id, r.staff_id)
+      .run(who, Number(p.data.transcription), Number(replacing), Number(p.data.transcription), Number(replacing), now(), who, Number(p.data.transcription), Number(replacing), r.id, r.staff_id)
     if (changed.changes && replacing) {
       relay.clear(r.case_id)
       closing.get(r.case_id)?.acknowledge(false)
@@ -466,7 +472,7 @@ export function createBrowserCalls({
           relay.clear(r.case_id)
           return c.body(null, 401)
         }
-        return relay.exchange(
+        const result = relay.exchange(
           r.case_id,
           r.id,
           side,
@@ -475,6 +481,8 @@ export function createBrowserCalls({
           c.req.query('leave') === '1',
           r.bridge ? ()=>{const row=authorize();return !!row && ownsCall(row)} : undefined,
         )
+        if (r.bridge && result.headers.get('x-audio-peer') === '1') connectedBridges.add(r.id)
+        return result
       } finally {
         transfers--
       }
@@ -506,6 +514,9 @@ export function createBrowserCalls({
     captureGranted: granted,
     captureRevision,
     setGuestConsent,
+    markBridgeIncomplete(ref: string) {
+      db.prepare("UPDATE phone_web_sessions SET incomplete=1 WHERE id=? AND bridge=1 AND state='waiting'").run(ref)
+    },
     async disconnectBridge(ref:string) {
       const r=db.prepare("SELECT * FROM phone_web_sessions WHERE id=? AND bridge=1 AND state='waiting'").get(ref) as Row|undefined
       if(!r)return

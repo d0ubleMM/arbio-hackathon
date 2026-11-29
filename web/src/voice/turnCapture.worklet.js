@@ -5,11 +5,21 @@ class CallMicrophoneProcessor extends AudioWorkletProcessor {
     this.frame = new Float32Array(Math.round(sampleRate * 0.04))
     this.offset = 0
     this.ending = false
-    this.port.onmessage = () => {
+    this.revision = undefined
+    this.port.onmessage = ({data}) => {
+      if (data && data.type === 'consent') {
+        this.offset = 0
+        this.revision = data.revision
+        return
+      }
+      if (data !== 'flush') return
       this.ending = true
-      if (this.offset) this.port.postMessage(this.frame.slice(0, this.offset))
+      if (this.offset) this.sendFrame(this.frame.slice(0, this.offset))
       this.port.postMessage('flushed')
     }
+  }
+  sendFrame(frame) {
+    this.port.postMessage(this.revision === undefined ? frame : {frame, revision: this.revision}, [frame.buffer])
   }
   process(inputs) {
     if (this.ending) return false
@@ -22,7 +32,7 @@ class CallMicrophoneProcessor extends AudioWorkletProcessor {
       this.offset += count
       start += count
       if (this.offset === this.frame.length) {
-        this.port.postMessage(this.frame, [this.frame.buffer])
+        this.sendFrame(this.frame)
         this.frame = new Float32Array(Math.round(sampleRate * 0.04))
         this.offset = 0
       }

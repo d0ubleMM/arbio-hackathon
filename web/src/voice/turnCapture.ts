@@ -121,6 +121,7 @@ export async function openCallMicrophone(
       if (current !== revision) {
         segments.discard()
         revision = current
+        node?.port.postMessage({type: 'consent', revision: current ?? null})
       }
       return captureAllowed()
     }
@@ -130,13 +131,16 @@ export async function openCallMicrophone(
     silent.gain.value = 0
     source.connect(node).connect(silent).connect(context.destination)
     const worklet = node
+    if (revision) worklet.port.postMessage({type: 'consent', revision})
     let done: (() => void) | undefined
     let stopping: Promise<void> | undefined
     let accepting = true
     worklet.port.onmessage = event => {
       if (event.data === 'flushed') done?.()
-      else if (accepting && event.data instanceof Float32Array) {
-        if (mayCapture()) segments.push(event.data)
+      else if (accepting) {
+        const frame = event.data instanceof Float32Array ? event.data : event.data?.frame
+        if (frame instanceof Float32Array && mayCapture() && (event.data?.revision ?? undefined) === revision)
+          segments.push(frame)
         else segments.discard()
       }
     }

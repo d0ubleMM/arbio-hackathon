@@ -49,7 +49,7 @@ export function whatsAppCallMedia(o: Options) {
     pending = 0
   let transfer: Promise<void> | undefined,
     finishing: Promise<void> | undefined,
-    stopping = false
+    stopping = false, announced = false
   const headers = { 'x-bridge-attempt': o.attempt, 'x-requested-with': 'backoffice' }
   const segments = new VoiceSegments((blob) => {
     if (!notes || !revision || !connected || sig.aborted) return
@@ -169,12 +169,13 @@ export function whatsAppCallMedia(o: Options) {
     flushModel()
     o.status('Das Serviceteam wird zum laufenden WhatsApp-Anruf gerufen.')
     transfer = (async () => {
+      if (ctx.state !== 'running') await ctx.resume()
       const r = await post(o.base + '/handover', { attempt: o.attempt }, sig)
       if (!r.ok) throw Error('Die Übergabe konnte nicht verbunden werden.')
       sig.throwIfAborted()
       const url = o.base + '/guest/signal'
       phase = 'team'
-      if (!stopping) o.output('handover')
+      if (!stopping && !announced) { announced = true; o.output('handover') }
       const status = async () => {
         const f = await fetch(o.base + '/guest/state', { headers, cache: 'no-store', signal: sig })
         if (!f.ok) throw Error()
@@ -183,8 +184,12 @@ export function whatsAppCallMedia(o: Options) {
           release()
           return
         }
-        if (revision !== data.consentRevision || !data.notes) segments.discard()
-        revision = data.consentRevision
+        const next = data.notes ? data.consentRevision : undefined
+        if (revision !== next) {
+          segments.discard()
+          input?.port.postMessage({type: 'consent', revision: next ?? null})
+        }
+        revision = next
         notes = data.notes === true && typeof revision === 'string'
       }
       let checking = false
@@ -248,11 +253,12 @@ export function whatsAppCallMedia(o: Options) {
       await ctx.audioWorklet.addModule(new URL('./turnCapture.worklet.js?no-inline', import.meta.url).href)
       await ctx.audioWorklet.addModule('/live/mic-worklet.js')
       sig.throwIfAborted()
+      if (stopping) return
       input = new AudioWorkletNode(ctx, 'arbio-call-microphone')
       source.connect(input).connect(silent)
       input.port.onmessage = (e) => {
-        if (!stopping && phase === 'team' && notes && connected && e.data instanceof Float32Array)
-          segments.push(e.data)
+        if (!stopping && phase === 'team' && notes && connected && e.data?.revision === revision && e.data?.frame instanceof Float32Array)
+          segments.push(e.data.frame)
       }
       modelMic = new AudioWorkletNode(ctx, 'mic-processor')
       source.connect(modelMic).connect(silent)

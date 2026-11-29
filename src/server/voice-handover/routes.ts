@@ -28,6 +28,7 @@ interface Options {
   finishCall?: (caseId:CaseId,owner:StaffId,callId:string)=>Promise<void>
   captureAllowed?: (caseId:CaseId, staffId?:StaffId)=>boolean
   captureRevision?: (caseId:CaseId)=>string | undefined
+  requireCaptureRevision?: (caseId:CaseId)=>boolean
   separateCall?: (caseId:CaseId)=>boolean
   ticketActor?: Actor
   callPresence?: Parameters<typeof createVoiceHandover>[0]['callPresence']
@@ -192,7 +193,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const auth = ctx.get('callAuth')
       const phaseRevision = current(auth).phaseRevision
       const consent = options.captureRevision?.(auth.caseId)
-      if (consent && ctx.req.header('x-transcription-revision') !== consent)
+      const stamped = ctx.req.header('x-transcription-revision')
+      if (consent && (stamped !== undefined || options.requireCaptureRevision?.(auth.caseId)) && stamped !== consent)
         return ctx.json({ error: 'transcription_disabled' }, 403)
       const canCapture = () => consent === options.captureRevision?.(auth.caseId) &&
         (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))

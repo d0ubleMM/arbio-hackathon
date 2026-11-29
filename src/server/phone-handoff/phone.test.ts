@@ -983,6 +983,11 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
       expect(await f.svc().invite(f.id, phone)).toBeUndefined()
       const h = { ...f.staff, 'x-bridge-attempt': attempt }
       expect(await f.parse(f.get(input + '/state', h))).toMatchObject({ notes: false })
+      const decisions = f.svc().agentRooms
+      decisions.consent(f.id, phone, ref, true, 3)
+      decisions.consent(f.id, phone, ref, false, 6)
+      decisions.consent(f.id, phone, ref, true, 5)
+      decisions.consent(f.id, phone, ref, true, 6)
       const staff = desk + '/browser'
       await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
       await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
@@ -1001,11 +1006,6 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
           body: Buffer.from(text),
         })
       }
-      const decisions = f.svc().agentRooms
-      decisions.consent(f.id, phone, ref, true, 3)
-      decisions.consent(f.id, phone, ref, false, 6)
-      decisions.consent(f.id, phone, ref, true, 5)
-      decisions.consent(f.id, phone, ref, true, 6)
       expect(await f.parse(f.get(input + '/state', h))).toMatchObject({ notes: false })
       expect((await say(input + '/turn', 'unconsented words', false)).status).toBe(403)
       expect(f.svc().agentRooms.consent(f.id, '491555559111', ref, true, 10)).toBe(false)

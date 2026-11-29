@@ -2628,6 +2628,7 @@ it('delivers a private native call when the desk prepares it after the signed Wh
       invitation: (...args) => rooms.invitation(...args),
       consent: (...args) => rooms.consent(...args),
       waitForLink: (...args) => rooms.waitForLink(...args),
+      isWaiting: (...args) => rooms.isWaiting(...args),
       deliverReady: (...args) => rooms.deliverReady(...args),
     },
   })
@@ -2665,8 +2666,13 @@ it('delivers a private native call when the desk prepares it after the signed Wh
     await h.callback('inbound', repeat)
     await h.callback('inbound', repeat)
     expect(h.sent.filter((m) => m.text.includes(url))).toHaveLength(2)
+    const quotedRepeat=h.incoming('nochmal',randomUUID(),{context:{message_uuid:offer!.id}})
+    await h.callback('inbound',quotedRepeat)
+    await h.callback('inbound',quotedRepeat)
+    expect(h.sent.filter(m=>m.text.includes(url))).toHaveLength(3)
     // A genuine guest-supplied private link can contain a run of digits.
     const video = 'https://call.whatsapp.com/video/A1234567BcDeFghIJKLmnOp'
+    await h.callback('inbound', h.incoming('Ich möchte einen Videochat starten'))
     await h.callback('inbound', h.incoming(video))
     expect(h.sent.filter((m) => m.text.includes(video))).toHaveLength(1)
     await h.callback('inbound', h.incoming('Die Heizung bleibt kalt. Mein Link ist ' + video))

@@ -22,7 +22,7 @@ type Dependencies = {
   redactor: Redactor
   hasActiveStaffSession?: (who: StaffId) => boolean
   callPresence?: { present(id: CaseId, callId: string, who: StaffId): boolean; heartbeat(id: CaseId, callId: string, who: StaffId): void }
-  submitStaffCall?: (id: CaseId, lastSeq: number, events: NewEvent[], claiming?: { callId: string; from: StaffId }) => Promise<unknown>
+  submitStaffCall?: (id: CaseId, lastSeq: number, events: NewEvent[], claiming?: { callId: string; from: StaffId }, authorized?: () => boolean) => Promise<unknown>
 }
 
 export class CallConflict extends Error {}
@@ -93,10 +93,10 @@ export function createVoiceHandover(deps: Dependencies) {
     return { c, world, ledger, ...callLifecycle(ledger), redact: deps.redactor.forReservation(c.reservationId) }
   }
 
-  async function staffWrite(id: CaseId, ledger: EventEnvelope[], events: NewEvent[], claiming?: { callId: string; from: StaffId }) {
+  async function staffWrite(id: CaseId, ledger: EventEnvelope[], events: NewEvent[], claiming?: { callId: string; from: StaffId }, authorized?: () => boolean) {
     const last = ledger.at(-1)?.seq ?? 0
-    if (deps.submitStaffCall) return deps.submitStaffCall(id, last, events, claiming)
-    const saved = await engine.submit(events, () => (engine.eventsOfCase(id).at(-1)?.seq ?? 0) === last &&
+    if (deps.submitStaffCall) return deps.submitStaffCall(id, last, events, claiming, authorized)
+    const saved = await engine.submit(events, () => (!authorized || authorized()) && (engine.eventsOfCase(id).at(-1)?.seq ?? 0) === last &&
       events.every(e => e.actor.kind !== 'staff' || deps.hasActiveStaffSession?.(e.actor.staffId) !== false), {atomic:true})
     if (!saved.length) throw new CallConflict()
     return saved
@@ -263,12 +263,12 @@ export function createVoiceHandover(deps: Dependencies) {
         if (!steps.length || steps.some(x => x.action.kind !== 'task')) throw new CallConflict()
         await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'question.answered', questionId: question.id,
           staffId, via: 'voice', answerText: text, understoodAs: text, store: { as: 'none', scope: { level: 'case' } } } },
-          ...actions(c, steps, question.bundleKey, ledger)])
+          ...actions(c, steps, question.bundleKey, ledger)], undefined, authorized)
         return
       }
       if (input.callId !== callId || (staffId && (phase !== 'staff' || owner !== staffId))) throw new CallConflict()
       if (staffId) {
-        await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'staff.message_sent', caseId: id, staffId, messageId, text } }])
+        await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'staff.message_sent', caseId: id, staffId, messageId, text } }], undefined, authorized)
       } else {
         const actor = { kind: 'guest', reservationId: c.reservationId } as const
         const events: NewEvent[] = []

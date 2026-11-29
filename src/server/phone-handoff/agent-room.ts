@@ -38,6 +38,9 @@ type Row = {
   call_id: string | null
 }
 type Browser = ReturnType<typeof createBrowserCalls>
+export type WhatsAppAgentCalls = Pick<ReturnType<typeof createAgentRooms>,
+  'offer' | 'invitation' | 'consent' | 'waitForLink' | 'deliverReady'> &
+  Partial<Pick<ReturnType<typeof createAgentRooms>, 'isWaiting'>>
 const input = z.strictObject({ link: z.string().max(230) })
 const choice = z.strictObject({ attempt: z.uuid(), consent: z.literal(true) })
 const requestId = z.strictObject({ attempt: z.uuid() })
@@ -234,7 +237,7 @@ export function createAgentRooms(
         WHERE id=? AND (guest_notes_at<? OR (guest_notes_at=? AND (guest_notes=1 OR ?=0)))`,
         )
         .run(Number(yes), sentAt, ref, sentAt, sentAt, Number(yes))
-      if (change.changes) browser.setGuestConsent(ref, yes)
+      if (change.changes) browser.setGuestConsent(ref, yes, sentAt)
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
@@ -510,6 +513,7 @@ export function createAgentRooms(
     view,
     active,
     waitForLink,
+    isWaiting: (id: CaseId, mode: Mode) => waiting(id).includes(mode),
     deliverReady,
     close: () => {
       clearInterval(timer)
