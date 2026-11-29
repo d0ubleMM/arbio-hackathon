@@ -14,7 +14,7 @@ const finalSilenceFrames = 33
 const minimumSpeechFrames = 7
 const onsetFrames = 14
 const preOnsetGapFrames = 6
-const steadyToneFrames = 32
+const heldToneFrames = 75 // Keep up to 1.5 seconds of a stationary pitched candidate.
 const minimumPower = 220 ** 2
 const quietFloor = minimumPower / 4
 const maxWorkers = 2
@@ -89,6 +89,8 @@ export function createLocalVoiceIn(
       let chunks: Buffer[] = []
       let running: AbortController | undefined
 
+      const onlyLongTone = () => toneFrames === speech && toneFrames > heldToneFrames
+
       function resetTurn() {
         chunks = []
         speech = silence = 0
@@ -137,8 +139,7 @@ export function createLocalVoiceIn(
 
       function endTurn(explicit = false) {
         const audio = chunks
-        const onlySteadyTone = toneFrames === speech && toneFrames >= steadyToneFrames
-        const heard = speech >= minimumSpeechFrames && (explicit || !onlySteadyTone)
+        const heard = speech >= minimumSpeechFrames && (explicit || !onlyLongTone())
         const announced = started || explicit
         const announce = explicit && !started
         resetTurn()
@@ -181,6 +182,11 @@ export function createLocalVoiceIn(
           if (toneLag !== undefined && Math.abs(lag - toneLag) <= 1 && power >= tonePower / 3 && power <= tonePower * 3) {
             toneFrames++
           } else {
+            if (onlyLongTone()) {
+              // Preserve the recent audio without letting an old machine tone count toward a new onset.
+              speech = 0
+              onsetLag = undefined
+            }
             toneLag = lag
             tonePower = power
             toneFrames = 1
@@ -199,11 +205,13 @@ export function createLocalVoiceIn(
         }
         if (closed || speech === 0) return
         chunks.push(Buffer.from(pcm))
+        if (onlyLongTone() && chunks.length > heldToneFrames) chunks.shift()
         if (silence >= finalSilenceFrames || chunks.length >= maximumFrames) endTurn()
       }
 
       return {
-        isSpeaking: () => started || running !== undefined || queue.some(turn => turn.owner === owner),
+        isSpeaking: () => !closed && (speech >= minimumSpeechFrames && !onlyLongTone() ||
+          running !== undefined || queue.some(turn => turn.owner === owner)),
         push(pcm) {
           if ((!config && !recognize) || closed || !pcm.length || pcm.length > 16_000 || pcm.length % 2) return
           let offset = 0
