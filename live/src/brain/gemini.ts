@@ -42,6 +42,9 @@ export function systemInstruction(brief: LiveSessionBrief, nativeAudio = false):
       `- Speak ${lang}. Use \`say\` for everything you want to say: short, warm, plain sentences, at most two per call. You are a machine; never pretend to be a person.`,
     ]),
     ...(brief.language.startsWith('de') ? ['- Address the guest with "du", as the app does.'] : []),
+    ...(brief.category === 'heating' && brief.knownFacts.some(f => f.key === 'heating.scope' && f.value === 'building') ? [
+      '- This heating system is operated centrally by the building. For a camera check use only the room thermostat or a radiator the guest can reach in the apartment. Identify a visible room-temperature reading and distinguish it from the setpoint. Leave the central plant to the building team. Never ask the guest to find a boiler or its display, pressure gauge or type plate, enter the plant room, or perform a reset.',
+    ] : []),
     '- Greet only once, in your first reply. Never greet again later (for example when the camera turns on).',
     '- Write plain sentences without dashes; the guest also reads them as captions.',
     '- Lead the conversation: after the guest answered, say what comes next. Do not go silent unless you wait for something to become visible.',

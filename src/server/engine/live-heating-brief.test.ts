@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest'
+import { asId, type CaseId } from '@core/contracts'
+import { briefForProvider } from '@server/engine/live-brief'
+import { liveBrief } from '@core/decision/reactions/live'
+import { Harness, S01, fact, openCase } from '@core/decision/reactions/test-support'
+
+const caseId = asId<CaseId>('case-heating')
+
+function providerBrief(scope: 'unit' | 'building', staleUnitScope = false) {
+  const h = new Harness()
+  const stay = h.deps.directory.listReservations().find(r => h.deps.directory.getUnit(r.unitId)?.attributes['heating.scope'] === scope)!
+  const unit = h.deps.directory.getUnit(scope === 'unit' ? S01.unitId : stay.unitId)!
+  expect(unit.attributes['heating.scope']).toBe(scope)
+  h.given(...openCase({ caseId, unitId: unit.id, buildingId: unit.buildingId, reservationId: scope === 'unit' ? S01.reservationId : stay.id,
+    playbookId: 'heating', language: 'de' }, [
+    fact('heating.status', 'all_cold'), fact('heating.room_temperature_c', 16.5, 'guest_confirmed'),
+    fact('heating.error_code', 'F.28'), fact('heating.reset_tried_today', false),
+    ...(staleUnitScope ? [fact('heating.scope', 'unit', 'system')] : []),
+  ]),
+  { type: 'live.session_offered', caseId, reason: 'media_unclear', openPoints: ['Zeig das Typenschild der Therme.'] })
+  return briefForProvider(liveBrief(h.world, caseId, h.deps), caseId, text => text)
+}
+
+describe('equipment accessible during the guest heating call', () => {
+  it.each([false, true])('uses building data even with an earlier private-system fact (%s)', stale => {
+    const b = providerBrief('building', stale)
+    expect(b.knownFacts.filter(f => f.key === 'heating.scope')).toEqual([{ key: 'heating.scope', value: 'building' }])
+    expect(b.knownFacts).toContainEqual({ key: 'heating.room_temperature_c', value: 16.5 })
+    expect(b.wantedEvidence.map(e => e.id)).toEqual(['radiator_valve'])
+    expect(b.openPoints).not.toContain('Zeig das Typenschild der Therme.')
+    expect([...b.knownFacts, ...b.wantedFacts].map(f => f.key)).not.toContain('heating.error_code')
+    expect(b.wantedFacts.map(f => f.key)).not.toContain('heating.boiler_display')
+    expect(b.wantedFacts.map(f => f.key)).not.toContain('heating.reset_tried_today')
+    expect(b.selfHelp.map(s => s.id)).not.toContain('reset_boiler_once')
+  })
+
+  it('keeps the private S01 boiler, including an available single reset and its own evidence', () => {
+    const b = providerBrief('unit')
+    expect(b.knownFacts.filter(f => f.key === 'heating.scope')).toEqual([{ key: 'heating.scope', value: 'unit' }])
+    expect(b.knownFacts).toContainEqual({ key: 'heating.error_code', value: 'F.28' })
+    expect(b.wantedEvidence.map(e => e.id)).toEqual(expect.arrayContaining(['boiler_display', 'pressure_gauge', 'boiler_type_plate']))
+    expect(b.openPoints).toContain('Zeig das Typenschild der Therme.')
+    expect(b.selfHelp.map(s => s.id)).toContain('reset_boiler_once')
+  })
+})
