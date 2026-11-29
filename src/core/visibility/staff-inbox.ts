@@ -203,7 +203,7 @@ export function staffInbox(world: WorldState, deps: ViewDeps, events: readonly E
   const open = Object.values(world.cases).filter((c) => c.status !== 'resolved')
   const questions = Object.values(world.questions)
     .filter((q) => q.status === 'open')
-    .map((q) => questionCard(world, q, deps.directory))
+    .map((q) => questionCard(world, q, deps.directory, now.getTime()))
     .sort(compareQuestionCards)
   const cases = open.map((c) => caseRow(world, c, deps)).sort(compareCaseRows)
   const tickets = Object.values(world.tickets)

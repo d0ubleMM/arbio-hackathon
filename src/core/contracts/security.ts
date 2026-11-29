@@ -29,6 +29,8 @@ export interface Redactor {
    * applies the generic patterns.
    */
   forReservation(reservationId: ReservationId): (text: string) => RedactedText
+  /** Redact across a set of reservations with one combined dictionary when supported. */
+  forReservations?(reservationIds: Iterable<ReservationId>): (text: string) => RedactedText
   /** Pattern-based only (phones, e-mails, IBANs, card numbers, code-like digit runs). */
   generic(text: string): RedactedText
 }

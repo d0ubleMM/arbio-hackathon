@@ -1,12 +1,14 @@
 import type { ContractorQuote, CoreDeps, ExternalMessageInterpreted, LanguageTag, Money, NewEvent, QuestionAnswered, QuestionState, TicketState, WorldState } from '@core/contracts'
 import { localParts } from '../decision/time'
+import { quoteWindowAvailable } from '../quote-window'
 import { operatingLanguage, ticketCleaner } from './brief'
 import { namedContractor, timeZoneOf } from './contractors'
 import { policyVerdict, ruleOf, withoutUnreachable } from './dispatch'
 import { dispatchEvents } from './dispatch-events'
 import { knowledgeScopeOf, RECONCILER, urgencyFor } from './keys'
-import { isCallOutQuestion, questionsOfTicket } from './questions'
+import { isCallOutQuestion, isNobodyQuestion, questionsOfTicket } from './questions'
 import { BACK_OFFICE_LANGUAGE, say, type TextKey } from './texts'
+import { isCurrentQuoteEnquiry } from './quote-enquiry'
 import { formatClock, formatLocal, formatMoney, formatWindow } from './time'
 
 const L = BACK_OFFICE_LANGUAGE
@@ -25,11 +27,6 @@ export function currentContractorQuote(world: WorldState, ticket: TicketState): 
 
 function validMoney(money: Money): boolean {
   return money.currency === 'EUR' && Number.isSafeInteger(money.amountMinor) && money.amountMinor >= 0
-}
-
-function available(option: Pick<Option, 'window'>, now: number): boolean {
-  const start = Date.parse(option.window.from)
-  return start > now && Date.parse(option.window.to) >= start
 }
 
 function offeredDay(part: string, startsAt: string, receivedAt: string, zone: string): boolean {
@@ -118,6 +115,7 @@ export function receiveContractorQuote(world: WorldState, message: ExternalMessa
   const effect = world.effects[enquiry.effectId]
   if (!ticket || (ticket.status !== 'open' && ticket.status !== 'declined') || !effect || effect.status !== 'delivered') return []
   const request = effect.request
+  if (!isCurrentQuoteEnquiry(world, ticket, effect)) return []
   if (request.purpose !== 'availability_enquiry' || request.relatesTo.ticketId !== ticket.id || request.to.kind !== 'contractor' ||
       request.to.contractorId !== enquiry.contractorId || (ticket.dispatchedAt && effect.requestedAt < ticket.dispatchedAt)) return []
   const contractor = namedContractor(withoutUnreachable(world, ticket), enquiry.contractorId, deps)
@@ -136,7 +134,7 @@ export function receiveContractorQuote(world: WorldState, message: ExternalMessa
   const source = clean(receipt.text.replace(/^(?:phone|email|web|review|other): /, ''))
   const options: Option[] = []
   for (const offered of message.options) {
-    if (!offered.window || !available({ window: offered.window }, deps.clock.now().getTime()) || (offered.cost !== undefined && !validMoney(offered.cost))) continue
+    if (!offered.window || !quoteWindowAvailable(offered.window, deps.clock.now().getTime()) || (offered.cost !== undefined && !validMoney(offered.cost))) continue
     if (!sourceSupports(source, { window: offered.window, ...(offered.cost ? { cost: offered.cost } : {}) }, zone, receipt.at)) continue
     const note = offered.note && clean(offered.note.trim())
     const terms = { ...(offered.cost === undefined ? {} : { cost: offered.cost }), ...(note ? { note } : {}) }
@@ -147,7 +145,7 @@ export function receiveContractorQuote(world: WorldState, message: ExternalMessa
   }
   const quote = { enquiryEffectId: enquiry.effectId, messageId: message.messageId, receivedAt: receipt.at, source, options }
   const withdraw: NewEvent[] = questionsOfTicket(world, ticket).filter((q) => q.status === 'open' &&
-    (q.subject.kind === 'external_contractor' || q.subject.kind === 'no_contractor' || isCallOutQuestion(q, ticket, deps)))
+    (q.subject.kind === 'external_contractor' || isNobodyQuestion(q, ticket, deps) || isCallOutQuestion(q, ticket, deps)))
     .map((q) => ({ actor: RECONCILER, payload: { type: 'question.withdrawn', questionId: q.id, reason: 'no_longer_needed' } }))
   return [...withdraw, ask(ticket, quote, contractor.id, deps, 'Der Betrieb hat auf die Terminanfrage geantwortet. Gewählt wird genau ein angebotener Termin mit den genannten Konditionen.')]
 }
@@ -163,7 +161,7 @@ export function approveContractorQuote(world: WorldState, ticket: TicketState, q
     return [{ actor: RECONCILER, payload: { type: 'ticket.updated', ticketId: ticket.id, changes: { deskProgress: 'working' }, reason: say('reasonTakenByOffice', L, { said }) } }]
   }
   const contractor = namedContractor(withoutUnreachable(world, ticket), contractorId, deps)
-  const current = quote.options.filter((o) => available(o, deps.clock.now().getTime()))
+  const current = quote.options.filter((o) => quoteWindowAvailable(o.window, deps.clock.now().getTime()))
   const choice = current.find((o) => o.label === answer.answerText.trim())
   const amountMatches = answer.amount === undefined || (answer.amount.currency === choice?.cost?.currency && answer.amount.amountMinor === choice?.cost?.amountMinor)
   if (!contractor || !choice || answer.decision !== 'approve' || !amountMatches) {

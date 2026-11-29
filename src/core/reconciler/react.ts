@@ -21,6 +21,7 @@ import {
   isBuildingSystemWork,
   isCallOutQuestion,
   isOnCallAlert,
+  isNobodyQuestion,
   isReferralQuestion,
   pinnedContractorId,
   questionsOfTicket,
@@ -28,6 +29,7 @@ import {
   referralTeams,
   refusedEstimateQuestion,
 } from './questions'
+import { awaitsQuote, latestQuoteEnquiry, newQuoteEnquiry, quoteEnquiryTarget } from './quote-enquiry'
 import { isSilentQuestion, onSilentAnswer } from './reassign'
 import { BACK_OFFICE_LANGUAGE, say, shortTitle, teamName } from './texts'
 import { formatMoney } from './time'
@@ -53,6 +55,13 @@ function reactTo(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewEv
       return onWorkReported(world, payload, deps)
     case 'resolution.reported':
       return payload.worked ? [] : reopenDoneTickets(world, payload, deps)
+    case 'question.quote_requested': {
+      const question = world.questions[payload.questionId]
+      if (event.actor.kind !== 'staff' || event.actor.staffId !== payload.staffId || question?.status !== 'open') return []
+      const target = quoteEnquiryTarget(world, question, deps.directory, deps.clock.now().getTime())
+      return target && !target.outstanding
+        ? [newQuoteEnquiry(target.ticket, target.contractorId, question.id, deps, RECONCILER)] : []
+    }
     case 'question.answered':
       return onAnswer(world, payload, deps)
     default:
@@ -160,11 +169,22 @@ function onAnswer(world: WorldState, payload: PayloadOf<'question.answered'>, de
   if (question.status !== 'answered' || question.answer?.staffId !== payload.staffId || question.answer.answerText !== payload.answerText ||
       question.answer.decision !== payload.decision) return []
   const quote = currentContractorQuote(world, ticket)
-  if (quote && (question.subject.kind === 'external_contractor' || question.subject.kind === 'no_contractor' || isCallOutQuestion(question, ticket, deps))) {
-    return quote.id === question.id ? approveContractorQuote(world, ticket, question, payload, deps) : []
+  if (question.subject.kind === 'external_contractor' && question.subject.quote) {
+    if (quote?.id !== question.id) return []
+    const enquiry = latestQuoteEnquiry(world, ticket)
+    const source = enquiry?.id === question.subject.quote.enquiryEffectId
+    if (payload.decision === 'reject' && (source || enquiry?.request.relatesTo.questionId === question.id)) {
+      const explanation = ticketCleaner(world, ticket, deps, L)(payload.understoodAs.trim() || payload.answerText.trim())
+      return [updated(ticket, {}, say('reasonExternalRejected', L, { said: explanation }))]
+    }
+    return source ? approveContractorQuote(world, ticket, question, payload, deps) : []
   }
-  if (question.subject.kind === 'contractor_cost' && question.subject.awaitingOffer) {
-    return [updated(ticket, {}, 'Rückmeldung aus dem Backoffice erfasst. Ein konkretes Angebot des Betriebs steht noch aus.')]
+  if (quote && (question.subject.kind === 'external_contractor' ||
+      isNobodyQuestion(question, ticket, deps) || isCallOutQuestion(question, ticket, deps))) return []
+  if (awaitsQuote(world, question, deps.directory, deps.clock.now().getTime())) {
+    return [updated(ticket, {}, payload.decision === 'reject'
+      ? 'Das Backoffice hat die Beauftragung abgelehnt.'
+      : 'Rückmeldung aus dem Backoffice erfasst. Ein konkretes Angebot des Betriebs steht noch aus.')]
   }
   // The answer is quoted in the ticket's timeline: free text, so it passes the cleaner first.
   const said = ticketCleaner(world, ticket, deps, L)(payload.understoodAs.trim() === '' ? payload.answerText.trim() : payload.understoodAs.trim())

@@ -544,6 +544,7 @@ export const SAMPLES: { [T in EventType]: PayloadOf<T> } = {
     options: ['approve', 'reject'],
   }),
   'question.case_added': { type: 'question.case_added', questionId: Q1, caseId: C2 },
+  'question.quote_requested': { type: 'question.quote_requested', questionId: Q1, staffId: S1 },
   'question.answered': {
     type: 'question.answered',
     questionId: Q1,

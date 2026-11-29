@@ -107,6 +107,18 @@ export function emailRules(email: string | undefined): Rule[] {
 
 const MIN_PHONE_DIGITS = 7
 const MIN_NATIONAL_DIGITS = 6
+const PHONE_DIGIT_WORDS = [...SPOKEN_DIGITS].map(([digit, words]) => ({
+  digit,
+  pattern: new RegExp(`^(?:${words})$`, 'i'),
+}))
+const PHONE_DIGIT_SOURCE = new RegExp(`[0-9]|${[...SPOKEN_DIGITS.values()].join('|')}`, 'gi')
+
+/** Every supported phone spelling contains its last digits in order, including when dictated. */
+function phoneSuffixPresent(suffix: string, text: string): boolean {
+  const tokens = matchForm(text).match(PHONE_DIGIT_SOURCE)
+  return tokens?.map((token) => PHONE_DIGIT_WORDS.find(({ pattern }) => pattern.test(token))?.digit ?? token)
+    .join('').includes(suffix) === true
+}
 
 /**
  * A number stored as +4915112345678 is written as "+49 151 123 456 78", "0049 (0)151 ...", "0151/12345678"
@@ -130,6 +142,7 @@ export function phoneRules(phone: string | undefined): Rule[] {
       return [`(?:\\(?0${SEPARATORS})?${spaced(local)}`, `${BEFORE_TOKEN}${dictated('0' + local)}${AFTER_TOKEN}`, `${BEFORE_TOKEN}${dictated(local)}${AFTER_TOKEN}`]
     })
   return ruleFor([`(?:\\(?(?:\\+|00)${SEPARATORS})?${international}`, spaced(digits), dictated(digits), ...national], PLACEHOLDER.phone)
+    .map((rule) => ({ ...rule, canMatch: (text) => phoneSuffixPresent(digits.slice(-MIN_NATIONAL_DIGITS), text) }))
 }
 
 // ---------------------------------------------------------------------------------------------------

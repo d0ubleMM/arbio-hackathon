@@ -1,3 +1,4 @@
+import { decodeStaffVoiceTotpSecret } from './staff-voice-nav/totp'
 import { randomBytes, randomInt } from 'node:crypto'
 import { verifyCredentials } from './verify-credentials'
 import type {
@@ -298,6 +299,15 @@ export function loadConfigWithReport(env: Env): ConfigReport {
     tavily: tavily(env),
     localModel: localModel(env),
     localWhisper: localWhisper(env),
+  }
+  const staffVoiceTotp = read(env, 'STAFF_VOICE_TOTP_SECRET')
+  if (staffVoiceTotp) {
+    try {
+      decodeStaffVoiceTotpSecret(staffVoiceTotp)
+    } catch (error) {
+      throw new ConfigError(error instanceof Error ? error.message : 'Invalid STAFF_VOICE_TOTP_SECRET.')
+    }
+    config.secrets.staffVoiceTotp = staffVoiceTotp
   }
   const guestLine = read(env, 'GUEST_HELP_PHONE')
   if (guestLine && !/^\+[1-9]\d{6,14}$/.test(guestLine)) throw new ConfigError('GUEST_HELP_PHONE must use E.164 format.')

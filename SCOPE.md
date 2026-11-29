@@ -12,6 +12,7 @@
 | Voice call handover | `src/server/voice-handover/`, `web/src/voice/`, `scripts/voice-handover-demo.ts`. Human-led guest call, authenticated speaker turns, private live coaching, reviewed post-call work and targeted staff questions; routes mounted by the existing guest voice router. |
 | Integrated operating prototype | `src/server/pilot/`, `web/src/pilot/` and `scripts/arbio-pilot.ts` connect the existing contracts, state, voice, directory, evidence and external job adapter for a real, persisted case. The shared core and live-inspection subproject keep their owners. |
 | Visit coordination and unattended entry | The pilot matches contractor visit options to guest call turns, confirms an existing job and uses the shared Vonage Verify adapter for that visit's entry permission. The main session owns general contractor-offer interpretation, dispatch and surcharge approval. |
+| Staff voice navigator | Authenticated API, staff layout and engine integration in `src/server/staff-voice-nav/`, `web/src/staff-voice-nav/` and `tests/staff-voice-nav/`. Shared contracts cover quote requests and staff handoff guidance. See the [staff voice setup](src/server/staff-voice-nav/README.md). |
 
 ## From a fresh checkout
 

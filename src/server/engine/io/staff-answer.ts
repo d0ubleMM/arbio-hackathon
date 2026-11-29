@@ -1,7 +1,7 @@
 import type { FactValue, LanguageTag, QuestionId, QuestionState, StaffAnswerDraft, WorldState } from '@core/contracts'
 import { attempt, type IoContext } from './context'
 import { operatingLanguageOf } from './lookup'
-import { redactOutside, staysOfCases } from './redact'
+import { redactOutside, replacePeople, staysOfCases } from './redact'
 import { checkMoney, cleanText, oneOf } from './validate'
 
 /**
@@ -34,9 +34,13 @@ function checkValue(value: unknown, options: string[] | undefined): FactValue | 
   return undefined
 }
 
-function checkDraft(raw: StaffAnswerDraft, answerText: string, question: QuestionState): StaffAnswerDraft {
+function checkDraft(raw: StaffAnswerDraft, answerText: string, question: QuestionState, redactedOptions?: string[]): StaffAnswerDraft {
   const understoodAs = cleanText(raw.understoodAs, 300) ?? cleanText(answerText, 300) ?? ''
-  const value = checkValue(raw.value, question.options)
+  const redactedMatches = typeof raw.value === 'string' ? redactedOptions?.flatMap((label, index) =>
+    label === raw.value ? [index] : []) : undefined
+  const selectedValue = redactedMatches?.length === 1 ? question.options?.[redactedMatches[0]] :
+    redactedMatches?.length ? undefined : raw.value
+  const value = checkValue(selectedValue, question.options)
   const approval = question.kind === 'approval'
   const decision = approval ? oneOf(raw.decision, ['approve', 'reject'] as const) : undefined
   const amount = approval ? checkMoney(raw.amount) : undefined
@@ -60,9 +64,11 @@ function languageOf(ctx: IoContext, question: QuestionState, world: WorldState):
 }
 
 async function spokenText(ctx: IoContext, questionId: QuestionId, audio: { bytes: Uint8Array; mime: string }, language: LanguageTag): Promise<string | undefined> {
+  const local = ctx.deps.models.localSpeechToText
+  if (!local) return undefined
   const checked = ctx.deps.security.uploadValidator.validate({ bytes: audio.bytes, declaredMime: audio.mime, kind: 'audio' })
   if (!checked.ok) return undefined
-  const transcript = await attempt(ctx, 'staff transcription', { questionId }, () => ctx.deps.models.speechToText.transcribe({ audio: audio.bytes, mime: checked.mime, languageHint: language }), undefined)
+  const transcript = await attempt(ctx, 'staff transcription', { questionId }, () => local.transcribe({ audio: audio.bytes, mime: checked.mime, languageHint: language }), undefined)
   return cleanText(transcript?.text, MAX_ANSWER)
 }
 
@@ -79,8 +85,12 @@ export async function interpretStaffAnswer(
   const answerText = typed ?? (input.audio === undefined ? undefined : await spokenText(ctx, input.questionId, input.audio, language))
   if (answerText === undefined) return fallbackDraft('', question)
   // A question can bundle cases of several stays: the answer may name any of their guests.
-  const stays = staysOfCases(world, question.caseIds)
-  const redact = (text: string) => redactOutside(text, { directory: deps.directory, redactor: deps.security.redactor }, stays)
+  const stays = [...new Set([...staysOfCases(world, question.caseIds), ...deps.directory.listReservations().map(({ id }) => id)])]
+  const combined = deps.security.redactor.forReservations?.(stays)
+  const redact = (text: string) => combined
+    ? combined(replacePeople(text, deps.directory))
+    : redactOutside(text, { directory: deps.directory, redactor: deps.security.redactor }, stays)
+  const redactedOptions = question.options?.map(redact)
   const draft = await attempt(
     ctx,
     'staff answer restatement',
@@ -90,10 +100,10 @@ export async function interpretStaffAnswer(
         question: redact(question.text),
         answer: redact(answerText),
         kind: question.kind,
-        ...(question.options === undefined ? {} : { options: question.options }),
+        ...(redactedOptions === undefined ? {} : { options: redactedOptions }),
         language,
       }),
     undefined,
   )
-  return draft === undefined ? fallbackDraft(answerText, question) : checkDraft(draft, answerText, question)
+  return draft === undefined ? fallbackDraft(answerText, question) : checkDraft(draft, answerText, question, redactedOptions)
 }

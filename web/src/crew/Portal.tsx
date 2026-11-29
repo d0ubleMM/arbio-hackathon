@@ -3,7 +3,7 @@ import { WorkspaceBrand } from '../app/WorkspaceBrand'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrivalForm, type Arrival } from './Arrival'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
-import { StaffPage } from '../staff/StaffPage'
+import { useStaffWorkspace } from '../staff/StaffPage'
 import { enableCrewPush, disableCrewPush, getCrewPushState, type CrewPushState } from './push-client'
 import { RepairInbox, crewJobStates, type RepairListing } from './RepairInbox'
 import { CrewReportForm } from './CrewReportForm'
@@ -315,11 +315,18 @@ export function CrewPortal(){
   return <main className="crew"><header><Link className="crew-home-link" to="/"><WorkspaceBrand /></Link>{desk&&<button className="crew-link" onClick={async()=>{try{await request('/api/crew/logout',{});currentRequest.current++;boundCrew.current=undefined;needsIdentityCheck.current=false;setChecking(false);setDesk(null);setSnapshot(undefined);setError('')}catch(e){setError((e as Error).message)}}}>Abmelden</button>}</header>
   <h1>{desk?'Meine Aufträge':roles[role]}</h1>{checking&&<p role="status">Anmeldung wird geprüft …</p>}<div hidden={checking} inert={checking}>{!loaded?<p>Lädt …</p>:!desk?<form className="crew-form" onSubmit={login}><label>Persönlicher Einladungscode<input name="code" autoComplete="one-time-code" required/></label><p>Den Code erhältst du vom Arbio-Backoffice.</p><button>Anmelden</button></form>:<><div className="crew-meta"><span>{desk.name} · {roles[role]}</span><CrewPushButton key={crewIdentity(desk)} publicKey={desk.pushKey}/></div><CrewWorkspace key={crewIdentity(desk)} desk={desk} refresh={refresh} rebind={rebind} confirmed={snapshot}/></>}</div>{error&&<p role="alert">{error}</p>}</main>
 }
-function Invitations(){
+function Invitations({onSignedOut}:{onSignedOut:()=>void}){
   const selection = useRef(0)
   const [team,setTeam]=useState<{id:string;name:string;role:Role}[]>([]),[invitation,setInvitation]=useState(''),[error,setError]=useState('')
-  useEffect(()=>{void request<typeof team>('/api/staff/crew',undefined,true).then(setTeam).catch(e=>setError(e.message))},[])
-  async function create(e:FormEvent<HTMLFormElement>){e.preventDefault();setInvitation('');const id=String(new FormData(e.currentTarget).get('partner'));const revision=++selection.current;try{const r=await request<{code:string;role:Role}>('/api/staff/crew/'+encodeURIComponent(id)+'/invite',{},true);if(revision===selection.current)setInvitation(r.code)}catch(e){setError((e as Error).message)}}
+  const onError = (e: Error & {status?: number}) => {
+    if (e.status === 401 || e.status === 403) onSignedOut()
+    else setError(e.message)
+  }
+  useEffect(()=>{void request<typeof team>('/api/staff/crew',undefined,true).then(setTeam).catch(onError)},[onSignedOut])
+  async function create(e:FormEvent<HTMLFormElement>){e.preventDefault();setInvitation('');const id=String(new FormData(e.currentTarget).get('partner'));const revision=++selection.current;try{const r=await request<{code:string;role:Role}>('/api/staff/crew/'+encodeURIComponent(id)+'/invite',{},true);if(revision===selection.current)setInvitation(r.code)}catch(e){onError(e as Error)}}
   return <main className="crew"><h1>Partnerzugang</h1><form className="crew-form" onSubmit={create}><label>Person oder Betrieb<select required name="partner" defaultValue="" onChange={()=>{selection.current++;setInvitation('')}}><option value="" disabled>Bitte wählen</option>{team.map(p=><option key={p.id} value={p.id}>{p.name} · {roles[p.role]}</option>)}</select></label><button>Einladungscode erstellen</button></form>{invitation&&<section className="crew-job"><h2>Persönlicher Einladungscode</h2><code>{invitation}</code><p>15 Minuten gültig. Der Code lässt sich einmal einlösen.</p></section>}{error&&<p role="alert">{error}</p>}</main>
 }
-export function CrewInvites(){return <StaffPage demo={null}>{signedIn=>signedIn?<Invitations/>:null}</StaffPage>}
+export function CrewInvites(){
+  const { demo, signedOut } = useStaffWorkspace()
+  return demo ? null : <Invitations onSignedOut={signedOut}/>
+}

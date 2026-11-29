@@ -2,6 +2,7 @@ import { isoTime } from '@core/contracts'
 import type {
   Building,
   Directory,
+  Guest,
   IsoTime,
   Party,
   PartyRole,
@@ -17,7 +18,7 @@ import type {
 import { addressRules, emailRules, looksLikeCompany, nameRules, phoneRules, secretRules } from './dictionary'
 import { applyRules, EMAIL_RULES, GENERIC_RULES, matchForm, NUMBER_RULES, PLACEHOLDER } from './patterns'
 import type { Rule } from './patterns'
-import { secretValuesForRedaction } from './secrets'
+import { hasCompleteSecretValues, secretValuesForRedaction } from './secrets'
 
 /**
  * The redactor: the only way to obtain RedactedText, i.e. text that may be sent to a model provider.
@@ -184,11 +185,60 @@ function reservationRules(options: RedactorOptions, reservationId: ReservationId
   ]
 }
 
+function combinedRules(options: RedactorOptions, stays: readonly Stay[], records: readonly (Guest | undefined)[]): Rule[] {
+  const buildings = new Map<Building['id'], Building>()
+  const secretValues = new Set<string>()
+  for (const stay of stays) {
+    if (stay.building) buildings.set(stay.building.id, stay.building)
+    for (const secret of secretValuesOf(options, stay)) secretValues.add(secret)
+  }
+  const names = [...new Set(records.map((guest) => guest?.displayName))]
+  const people: Rule[] = []
+  const secrets: Rule[] = []
+  const values = [...secretValues].sort((a, b) => b.length - a.length)
+  for (let offset = 0; offset < values.length; offset += 5) secrets.push(...secretRules(values.slice(offset, offset + 5)))
+  // Keep each alternation small enough for the regular expression engine, even on a large portfolio.
+  for (let offset = 0; offset < names.length; offset += 5) {
+    people.push(...nameRules(names.slice(offset, offset + 5), PLACEHOLDER.guestName))
+  }
+  return [
+    ...secrets,
+    ...[...new Set(records.map((guest) => guest?.email))].flatMap(emailRules),
+    ...EMAIL_RULES,
+    ...[...new Set(records.map((guest) => guest?.phoneE164))].flatMap(phoneRules),
+    ...[...buildings.values()].flatMap((building) => addressRules(building.address)),
+    ...people,
+    ...peopleRules(options.directory),
+    ...NUMBER_RULES,
+  ]
+}
+
 export function createRedactor(options: RedactorOptions): Redactor {
+  const cacheable = hasCompleteSecretValues(options.secrets)
+  let combined: { references: readonly unknown[]; scrub: (text: string) => RedactedText } | undefined
   return {
     forReservation(reservationId: ReservationId): (text: string) => RedactedText {
       const rules = reservationRules(options, reservationId)
       return (text) => seal(text, rules)
+    },
+    forReservations(reservationIds) {
+      const { directory } = options
+      const stays = [...new Set(reservationIds)].sort()
+        .map((id) => stayOf(directory, id)).filter((stay) => stay !== undefined)
+      const records = stays.map((stay) => directory.getGuest(stay.reservation.guestId))
+      // The live directory replaces edited records with new frozen objects.
+      const units = new Map(stays.map((stay) => [stay.reservation.unitId, stay]))
+      const devices = [...units.values()].map((stay) => JSON.stringify(deviceIdsOf(directory, stay).sort()))
+      const references = [
+        ...stays.flatMap((stay, index) => [stay.reservation, stay.unit, stay.building, records[index]]),
+        ...devices,
+      ]
+      if (combined?.references.length === references.length &&
+          combined.references.every((entry, index) => entry === references[index])) return combined.scrub
+      const rules = combinedRules(options, stays, records)
+      const scrub = (text: string) => seal(text, rules)
+      if (cacheable) combined = { references, scrub }
+      return scrub
     },
     generic: (text) => seal(text, GENERIC_RULES),
   }

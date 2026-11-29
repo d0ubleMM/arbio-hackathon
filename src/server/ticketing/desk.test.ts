@@ -200,6 +200,6 @@ it('marks only the native after-hours cost question for tariff selection in the 
   const {log,deps} = s01()
   log.addAll(reconcilerApi.reconcile(log.world,{...deps,knowledge:knowledgeApi}))
   const approval = Object.values(log.world.questions).find(q => q.subject.kind === 'contractor_cost' && q.amount)!
-  expect(questionCard(log.world,approval,deps.directory)).toMatchObject({afterHoursCallOut:true,amount:approval.amount,options:approval.options})
-  expect(questionCard(log.world,{...approval,bundleKey:'estimate'},deps.directory).afterHoursCallOut).toBeUndefined()
+  expect(questionCard(log.world,approval,deps.directory,deps.clock.now().getTime())).toMatchObject({afterHoursCallOut:true,amount:approval.amount,options:approval.options})
+  expect(questionCard(log.world,{...approval,bundleKey:'estimate'},deps.directory,deps.clock.now().getTime()).afterHoursCallOut).toBeUndefined()
 })

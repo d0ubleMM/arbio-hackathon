@@ -144,7 +144,7 @@ test('a local transcriber receives private PCM on stdin, without a network reque
     const executable = join(dir, 'whisper-cli')
     await writeFile(executable, [
       '#!/usr/bin/env node',
-      "const args = process.argv.slice(2); if (!args.includes('-otxt') || args[args.indexOf('-of') + 1] !== '-') process.exit(1);",
+      "const args = process.argv.slice(2); if (args.includes('-otxt') || args[args.indexOf('-of') + 1] !== 'speech' || args[args.indexOf('-f') + 1] !== '-' || !args.includes('-nt')) process.exit(1);",
       "const chunks = []; process.stdin.on('data', c => chunks.push(c));",
       "process.stdin.on('end', () => { const b = Buffer.concat(chunks); if (b.toString('ascii',0,4) !== 'RIFF' || b.readUInt32LE(24) !== 24000 || b.length !== 48) process.exit(1); console.log('Privater Test.'); });",
     ].join('\n'), { mode: 0o700 })

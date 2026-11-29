@@ -94,7 +94,7 @@ function cardContext(deps: HttpDeps, redactor: Redactor, ticketId: TicketId) {
   if (!ticket || !isActiveTicket(ticket)) return
   const row = ticketRow(world, ticket, viewDeps(deps))
   const question = own(world.questions, row.nextQuestionId)
-  const decision = question && questionCard(world, question, deps.directory)
+  const decision = question && questionCard(world, question, deps.directory, deps.clock.now().getTime())
   const cases = [...new Set([...ticket.caseIds, ...(question?.caseIds ?? [])])].flatMap(id => {
     const linked = own(world.cases, id)
     return linked ? [linked] : []

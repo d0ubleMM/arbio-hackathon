@@ -1,6 +1,7 @@
 import { compareTicketUrgency, guestAttention } from '../ticket-urgency'
 import { bundleKey } from '../knowledge/bundle'
 import { contactCallTask, isCallOutQuestion } from '../reconciler/questions'
+import { awaitsQuote, quoteEnquiryTarget } from '../reconciler/quote-enquiry'
 import { equipmentLabel } from '../reconciler/brief'
 import { say as reconcilerText } from '../reconciler/texts'
 import { knowledgeQuestion, OFFICE_TEXT, say as decisionText } from '../decision/messages'
@@ -142,7 +143,7 @@ function callReason(q: QuestionState, call: QuestionCard['contactCall']): string
   return q.why
 }
 
-export function questionCard(world: WorldState, q: QuestionState, directory: Directory): QuestionCard {
+export function questionCard(world: WorldState, q: QuestionState, directory: Directory, now: number): QuestionCard {
   const first = q.caseIds.map((id) => lookup(world.cases, id)).find((c): c is CaseState => c !== undefined)
   const ticket = q.ticketId && lookup(world.tickets, q.ticketId)
   const contactCall = contactCallTask(world, q, directory, { knowledge: { bundleKey } })
@@ -155,6 +156,7 @@ export function questionCard(world: WorldState, q: QuestionState, directory: Dir
   const media = first === undefined ? undefined : sideBySide(first, directory)
   // Every exception can be answered by a tap: the question's own options, else fixed ones (question-card.ts).
   const options = q.options !== undefined && q.options.length > 0 ? q.options : (defaultOptions(q, asked) ?? q.options)
+  const enquiry = quoteEnquiryTarget(world, q, directory, now)
   return {
     ...(media === undefined ? {} : { media }),
     questionId: q.id,
@@ -169,6 +171,10 @@ export function questionCard(world: WorldState, q: QuestionState, directory: Dir
     ...(options === undefined || contactCall ? {} : { options: [...options] }),
     ...(ticket && q.subject.kind === 'contractor_cost' && isCallOutQuestion(q,ticket,{knowledge:{bundleKey}}) ? {afterHoursCallOut:true as const} : {}),
     ...(q.amount === undefined ? {} : { amount: { ...q.amount } }),
+    ...(q.subject.kind === 'external_contractor' && q.subject.quote
+      ? { quoteOptions: q.subject.quote.options.map(({ label, window, cost }) => ({ label, window: { ...window }, ...(cost ? { cost: { ...cost } } : {}) })) } : {}),
+    ...(enquiry && !enquiry.outstanding ? { canRequestQuote: true } : {}),
+    ...(awaitsQuote(world, q, directory, now) ? { awaitingOffer: true } : {}),
     waitingGuests: waitingGuests(world, q),
     waitingSince: q.askedAt,
     caseIds: [...q.caseIds],
