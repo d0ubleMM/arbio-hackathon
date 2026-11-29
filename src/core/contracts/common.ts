@@ -11,7 +11,7 @@ export interface LocalizedText {
 }
 
 /** A confirmed remedy for a failed service covered by the booking. */
-export type ReplacementRemedy = 'accommodation' | 'parking'
+export type ReplacementRemedy = 'accommodation' | 'parking' | 'cleaning'
 
 /** Money in minor units (cents). Never use floating point amounts. */
 export interface Money {
