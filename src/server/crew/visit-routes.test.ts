@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { asId, type CrewVisitEvidence, type MediaInput, type TicketId } from '@core/contracts'
+import { SAMPLE_HEIC } from '../../adapters/gemini/media-samples'
+import { crewAnalysisBudget } from './analysis-budget'
 import { visibilityApi } from '../../core/visibility'
 import { createEngine } from '../engine/create-engine'
 import { someReservation, testDeps } from '../engine/test-support'
@@ -60,12 +62,12 @@ it('records two authenticated crew photos against the selected visit and compare
     }
     const scope = (await jobs()).find(j => j.id === ticketId)!.visitMedia[0]!
     expect(scope.caseId).toBe(caseId)
-    const upload = (auth:string, phase:string,requestId:string, beforeId?:string,visitId=scope.visitId) => {
+    const upload = (auth:string, phase:string,requestId:string, beforeId?:string,visitId=scope.visitId,source?:{data:Uint8Array;mime:string}) => {
       const form = new FormData()
       for (const [key,value] of Object.entries({caseId,visitId,subject:'Sink basin',phase,requestId,text:'Inspection note'})) form.set(key,value)
       if (beforeId) form.set('beforeMediaId',beforeId)
       const png = readFileSync(new URL('../../../web/public/crew-icon-'+(phase==='before'?192:512)+'.png',import.meta.url))
-      form.set('photo',new Blob([png],{type:'image/png'}),'fixture.png')
+      form.set('photo',new Blob([source ? new Uint8Array(source.data) : png],{type:source?.mime ?? 'image/png'}),'fixture')
       return app.request('/api/crew/jobs/'+ticketId+'/visit-media',{method:'POST',body:form,headers:{cookie:auth,'x-requested-with':'crew'}})
     }
     expect((await upload('', 'before',randomUUID())).status).toBe(401)
@@ -86,6 +88,17 @@ it('records two authenticated crew photos against the selected visit and compare
     expect(engine.world().tickets[ticketId].status).toBe('accepted')
     expect(engine.world().tickets[ticketId].visitEvidence).toHaveLength(2)
     expect((await jobs()).find(j => j.id === ticketId)!.visitMedia[0]!.before).toEqual([{mediaId:before.evidence.mediaId,subject:'Sink basin'}])
+    for (const mime of ['image/heic','application/octet-stream']) {
+      const iphone = await evidence(await upload(cookie,'progress',randomUUID(),undefined,scope.visitId,{data:SAMPLE_HEIC,mime}))
+      expect(iphone.evidence.mime).toBe('image/jpeg')
+      expect(Array.from((await deps.media.read(iphone.evidence.mediaId))!.slice(0,3))).toEqual([255,216,255])
+    }
+    const broken = await upload(cookie,'progress',randomUUID(),undefined,scope.visitId,{data:SAMPLE_HEIC.slice(0,64),mime:'image/heic'})
+    expect(broken.status).toBe(415)
+    // One further charge from the same engine/crew key exhausts the six-slot preview/upload budget.
+    expect(crewAnalysisBudget(engine).take(crew.id).ok).toBe(true)
+    expect((await upload(cookie,'progress',randomUUID())).status).toBe(429)
+    expect((await evidence(await upload(cookie,'before',key))).evidence.mediaId).toBe(before.evidence.mediaId)
     await app.request('/api/crew/logout',{method:'POST',headers:{cookie,'x-requested-with':'crew'}})
     expect((await upload(cookie,'before',key)).status).toBe(401)
   } finally { await engine.stop(); rmSync(dir,{recursive:true,force:true}) }

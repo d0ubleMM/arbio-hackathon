@@ -2,6 +2,7 @@ import type { HttpDeps, TicketState } from '@core/contracts'
 import { currentCrewVisit, listCrewVisitEvidence } from '../crew/visit-evidence'
 import { submitCrewVisitUpload } from '../crew/visit-upload'
 import { InvalidMedia } from '../pilot/media'
+import { PhotoPreparationBusy } from '../engine/io/photo-capacity'
 import { MediaPreparationError } from '../pilot/media-sanitize'
 import { RepairVideoError } from '../pilot/repair-video'
 import type { CrewMessage } from './crew'
@@ -128,6 +129,8 @@ export async function crewVisitEvidenceTurn(
       scope: confirmation,
     }
   } catch (error) {
+    if (error instanceof PhotoPreparationBusy || (error instanceof MediaPreparationError && error.status === 429))
+      return {text:'Die Medienverarbeitung ist gerade ausgelastet. Bitte warte kurz und sende den Beleg erneut.'}
     if (
       (error instanceof MediaPreparationError || error instanceof RepairVideoError || error instanceof InvalidMedia) &&
       [400, 413, 415, 422].includes(error.status)

@@ -1,3 +1,4 @@
+import { crewAnalysisBudget } from '../crew/analysis-budget'
 import { signedWebhookFixture, TEST_SIGNATURE_SECRET } from '@adapters/vonage/testing'
 import {execFileSync,spawnSync} from 'node:child_process'
 import {crewTicketRef} from './crew'
@@ -2824,6 +2825,12 @@ it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
     expect(audioTrack).toBe('audio')
     expect(h.engine.world().tickets[h.id]?.status).toBe('accepted')
     expect(h.engine.world().tickets[h.id]?.reports).toHaveLength(0)
+
+    // Four uploads spent four tokens. Other work for this member shares the two remaining slots.
+    expect(crewAnalysisBudget(h.engine).take(baseline.contractorId,2).ok).toBe(true)
+    await h.callback('inbound',sendMedia('image',attachment(blue,'image/png','Verlauf: Ventil')))
+    expect(h.sent.at(-1)?.text).toMatch(/warte kurz/)
+    expect(records()).toHaveLength(4)
 
     // A signed reply to an earlier visit cannot download its photo for a new appointment.
     h.clock.set(new Date(+h.clock.now() + 60_000))
