@@ -191,3 +191,66 @@ test('telephone profile uses direct duplex PCM with a configured room, an audio-
   assert.deepEqual(result.missingEvidence,[])
   assert.deepEqual(sink.media,[])
 })
+
+test('a silent scene change waits for speech and cue cooldown and uses the newest frame once', async t => {
+  const { EventEmitter } = await import('node:events')
+  const { WebSocket } = await import('ws')
+  const { geminiConversation } = await import('../src/brain/conversation.ts')
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const cues: number[] = []
+  const provider = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN, bufferedAmount: 0, close() {},
+    send(raw: string) {
+      const prompt = JSON.parse(raw).clientContent?.turns?.[0].parts[0].text ?? ''
+      const cue = /^Look at frame (\d+)/.exec(prompt)
+      if (cue) cues.push(Number(cue[1]))
+    },
+  })
+  const openConversation = geminiConversation({ apiKey: 'unused', model: 'fixture' }, () => provider as unknown as InstanceType<typeof WebSocket>)
+  const { manager } = makeManager({ openConversation })
+  t.after(() => manager.close())
+  const { sessionToken } = await manager.create(drippingTapBrief())
+  const guest = new FakeSocket()
+  manager.attach(sessionToken, guest)
+  guest.deliver({ type:'hello', sessionToken, consent:{recording:false, geminiLive:true}, capabilities:{microphone:true, camera:true} })
+  provider.emit('open')
+  const message = (data: unknown) => provider.emit('message', JSON.stringify(data))
+  message({ setupComplete: {} })
+  guest.deliver({ type: 'camera', on: true })
+  const frame = (sceneChanged: boolean) => guest.deliver({
+    type:'frame', width:80, height:80, ts:Date.now(), jpegBase64:TINY_JPEG_B64, sceneChanged,
+  })
+  message({ serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]}} })
+  frame(true)
+  t.mock.timers.tick(1000)
+  frame(false)
+  assert.deepEqual(cues, [])
+  message({ serverContent:{turnComplete:true} })
+  t.mock.timers.tick(700)
+  assert.deepEqual(cues, [2])
+
+  t.mock.timers.tick(1000)
+  frame(true)
+  t.mock.timers.tick(2500)
+  message({ serverContent:{inputTranscription:{text:'one question'}} })
+  frame(false)
+  t.mock.timers.tick(1000)
+  assert.deepEqual(cues, [2])
+  t.mock.timers.tick(1000)
+  assert.deepEqual(cues, [2, 4])
+
+  message({ serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]}} })
+  frame(true)
+  t.mock.timers.tick(5500)
+  message({ serverContent:{turnComplete:true} })
+  t.mock.timers.tick(800)
+  assert.deepEqual(cues, [2, 4])
+  frame(false)
+  t.mock.timers.tick(800)
+  assert.deepEqual(cues, [2, 4, 6])
+
+  frame(true)
+  guest.deliver({type:'camera', on:false})
+  t.mock.timers.tick(5000)
+  assert.deepEqual(cues, [2, 4, 6])
+})
