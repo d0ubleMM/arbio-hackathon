@@ -184,6 +184,11 @@ export function createCasePhoneHandoff({
         ?.prepare('SELECT * FROM phone_calls WHERE case_id=? ORDER BY started DESC,rowid DESC LIMIT 1')
         .get(caseId),
     )
+  // A delayed first exchange must respect a newer selection, even when the clock did not tick.
+  function audioSelection(id: CaseId): string | null {
+    const web = browser.videoSelection(id), phone = latest(id)
+    return web || phone ? JSON.stringify([web, phone?.id ?? null]) : null
+  }
   function pendingPhone(id: CaseId) {
     const call = latest(id)
     return !!call && !terminal.has(call.state) &&
@@ -1113,8 +1118,10 @@ export function createCasePhoneHandoff({
     isNativeBridge: (id:CaseId) => browser.isNativeBridge(id) || browser.hasVideo(id, true) || agentRooms.reserved(id),
     openVideoAudio: {
       available: (id: CaseId) => browser.videoAvailable(id) && !pendingPhone(id),
-      open: (id: CaseId, ref: string, authorized: () => boolean) =>
-        browser.openVideo(id, ref, () => authorized() && !pendingPhone(id)),
+      selection: audioSelection,
+      open: (id: CaseId, ref: string, selection: string | null, authorized: () => boolean) =>
+        browser.openVideo(id, ref, () => authorized() && !pendingPhone(id) &&
+          (browser.isVideoRoom(id, ref) || audioSelection(id) === selection)),
     },
     invite,
     callbackControl,

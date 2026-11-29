@@ -112,7 +112,8 @@ export function guestVideo(
 const input = z.strictObject({ invite: z.string().regex(/^[A-Za-z0-9_-]{43}$/), attempt: z.uuid() })
 export interface VideoTeamAudio {
   available(caseId: CaseId): boolean
-  open(caseId: CaseId, ref: string, authorized: () => boolean): Promise<string | undefined>
+  selection(caseId: CaseId): string | null
+  open(caseId: CaseId, ref: string, selection: string | null, authorized: () => boolean): Promise<string | undefined>
 }
 export function guestVideoStart(
   deps: HttpDeps,
@@ -136,7 +137,7 @@ export function guestVideoStart(
     if (!teamAudio) return c.json({ ok: false }, 503)
     const { invite, attempt } = body.data
     const grant = invites.handoff(invite, attempt, valid)
-    if (!grant) return c.json({ ok: false }, 403)
+    if (!grant || grant.audioSelection === undefined) return c.json({ ok: false }, 403)
     const { caseId, reservationId } = grant.binding
     const limited = limit(c, deps, 'guest:' + reservationId, 1)
     if (limited) return limited
@@ -155,7 +156,7 @@ export function guestVideoStart(
       )
     }
     if (!authorized()) return c.json({ ok: false }, 409)
-    const token = await teamAudio.open(caseId, grant.ref, authorized)
+    const token = await teamAudio.open(caseId, grant.ref, grant.audioSelection, authorized)
     return token && authorized() ? c.json({ ok: true, token }) : c.json({ ok: false }, 409)
   })
   app.post(base + '/start', async (c) => {
@@ -173,17 +174,23 @@ export function guestVideoStart(
     if (claim.kind === 'replay') {
       if (!deps.engine.isLiveSessionActive?.(binding.caseId, claim.session.sessionId))
         return c.json({ ok: false }, 409)
-      return c.json({ ok: true, sessionToken: claim.session.sessionToken, ...(teamAudio?.available(binding.caseId) && { teamAudio: true }) })
+      const receipt = invites.handoff(invite, attempt, valid)
+      return c.json({ ok: true, sessionToken: claim.session.sessionToken,
+        ...(receipt?.audioSelection !== undefined && teamAudio?.available(binding.caseId) &&
+          teamAudio.selection(binding.caseId) === receipt.audioSelection && { teamAudio: true }) })
     }
     let result: Awaited<ReturnType<typeof deps.engine.startLiveSession>>
+    const audioSelection = teamAudio?.available(binding.caseId) ? teamAudio.selection(binding.caseId) : undefined
+    const mayOfferAudio = () => audioSelection !== undefined && teamAudio?.available(binding.caseId) === true &&
+      teamAudio.selection(binding.caseId) === audioSelection
     try {
       result = await deps.engine.startLiveSession({
         caseId: binding.caseId,
         onlyIfIdle: true,
-        requestsTeamAudio: teamAudio ? requestsHumanCall : undefined,
+        requestsTeamAudio: audioSelection === undefined ? undefined : text => requestsHumanCall(text) && mayOfferAudio(),
         authorized: () => valid(binding),
         shouldStart: () => !!invites.inspect(invite, valid),
-        finalizeStart: (session) => invites.settle(invite, attempt, session),
+        finalizeStart: (session) => invites.settle(invite, attempt, session, audioSelection),
       })
     } catch {
       // An uncertain provider result must not create a second session on retry.
@@ -193,7 +200,8 @@ export function guestVideoStart(
       invites.fail(invite, attempt)
       return c.json({ ok: false }, result.reason === 'already_active' ? 409 : 403)
     }
-    return c.json({ ok: true, sessionToken: result.sessionToken, ...(teamAudio?.available(binding.caseId) && { teamAudio: true }) })
+    return c.json({ ok: true, sessionToken: result.sessionToken,
+      ...(mayOfferAudio() && { teamAudio: true }) })
   })
   return app
 }

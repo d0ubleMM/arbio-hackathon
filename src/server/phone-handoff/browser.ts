@@ -86,6 +86,16 @@ export function createBrowserCalls({
         payload.type === 'case.resolved' ||
         payload.type === 'case.taken_over'
       ) {
+        if (payload.type === 'case.taken_over') {
+          // A new member of staff has not chosen how their conversation may be transcribed.
+          db.prepare(`UPDATE phone_web_sessions SET
+            incomplete=CASE WHEN guest_ok=1 AND staff_ok=1 THEN 1 ELSE incomplete END,
+            staff_id=?, staff_ok=NULL, guest_ok=NULL, consent_revision=consent_revision+1
+            WHERE case_id=? AND video_scope IS NOT NULL AND state='waiting' AND call_id=?
+              AND staff_id IS NOT NULL AND staff_id<>?`).run(
+            payload.staffId, payload.caseId, callLifecycle(deps.engine.eventsOfCase(payload.caseId)).callId ?? null, payload.staffId,
+          )
+        }
         relay.clear(payload.caseId)
         closing.get(payload.caseId)?.acknowledge(false)
       }
@@ -104,6 +114,8 @@ export function createBrowserCalls({
   const videoScope = (c:CaseState) => JSON.stringify([c.reservationId, c.guestId, c.unitId])
   function available(r: Row | undefined): r is Row {
     if (r?.video_scope) {
+      if (r.call_id && r.state === 'waiting' && callLifecycle(deps.engine.eventsOfCase(r.case_id)).callId !== r.call_id)
+        return false
       const c = own(deps.engine.world().cases, r.case_id)
       if (!c || !liveCaseAccessible(c, deps.directory, deps.clock.now()) || r.video_scope !== videoScope(c)) return false
     }
@@ -605,6 +617,14 @@ export function createBrowserCalls({
   return {
     invite,
     openSession,
+    videoSelection(id: CaseId) {
+      const row = current(id)
+      return row ? [row.id, row.state, row.consent_revision] : null
+    },
+    isVideoRoom(id: CaseId, ref: string) {
+      const row = current(id)
+      return row?.id === ref && !!row.video_scope && row.state === 'waiting' && available(row)
+    },
     videoAvailable(id: CaseId) {
       return !!rooms && !!videoSender?.(id) && !caseReserved?.(id) && canStartBridge(id)
     },
