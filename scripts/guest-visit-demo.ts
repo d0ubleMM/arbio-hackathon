@@ -1,5 +1,7 @@
 import { signedWebhookFixture } from '@adapters/vonage/testing'
 import { randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,15 +28,16 @@ const dir = mkdtempSync(join(tmpdir(), 'arbio-visit-training-'))
 const ids = createIdGenerator()
 const store = createSqliteEventStore({ path: join(dir, 'events.sqlite'), ids })
 const core = coreModules()
+const useGemini = process.env.VISIT_DEMO_GEMINI === '1' && !!process.env.GEMINI_API_KEY?.trim()
 const harness = createHarness({ demo: false, env: {
   DATA_DIR: dir, PUBLIC_BASE_URL: origin, FEATURE_VOICE_CALL: '1', FEATURE_LIVE_INSPECTION: '0',
-  ...(process.env.GEMINI_API_KEY ? { GEMINI_API_KEY: process.env.GEMINI_API_KEY } : {}),
+  ...(useGemini ? { GEMINI_API_KEY: process.env.GEMINI_API_KEY } : {}),
 } }).deps
 const { deps, clock } = testDeps({ core, store })
 deps.ids = ids
 deps.config.publicBaseUrl = origin
 delete deps.sinks.tickets
-if (harness.config.gemini) {
+if (useGemini && harness.config.gemini) {
   const modelDeps = { clock, logger: deps.logger }
   deps.models.perception = createGeminiPerception(harness.config.gemini, modelDeps)
   deps.models.decision = createGeminiDecisionModel(harness.config.gemini, modelDeps)
@@ -62,6 +65,49 @@ const guestNumber = '447700900091',
   crewNumber = '447700900093',
   businessNumber = '447700900092',
   signatureSecret = randomUUID()
+// The fixture has a provider-shaped media URL, but only this in-memory transport can read it.
+const sampleUrl = 'https://api-eu.nexmo.com/v3/media/' + randomUUID()
+let sample: Promise<Buffer> | undefined
+function sampleVideo() {
+  if (!sample)
+    sample = promisify(execFile)(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=gray:s=192x128:d=1',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=f=350:d=1',
+        '-vf',
+        'drawbox=x=82:y=42:w=28:h=28:color=green:t=fill',
+        '-c:v',
+        'libx264',
+        '-threads',
+        '1',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-movflags',
+        'frag_keyframe+empty_moov',
+        '-f',
+        'mp4',
+        'pipe:1',
+      ],
+      { encoding: 'buffer', maxBuffer: 1024 * 1024, timeout: 10_000 },
+    )
+      .then((r) => r.stdout)
+      .catch((error) => {
+        sample = undefined
+        throw error
+      })
+  return sample
+}
 const channel = openWhatsApp(
   http,
   store,
@@ -78,6 +124,12 @@ const channel = openWhatsApp(
     privateKeyPath: '',
   },
   {
+    crewInterpret: useGemini ? input=>deps.models.perception.interpretContractorMessage(input) : undefined,
+    crewMediaRequest: async (input) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url !== sampleUrl) return new Response(null,{status:404})
+      return new Response(new Uint8Array(await sampleVideo()),{headers:{'content-type':'video/mp4'}})
+    },
     send: async (number, text) => {
       if (number !== guestNumber && number !== crewNumber) throw Error('Unknown training handset')
       const id = randomUUID()
@@ -98,7 +150,7 @@ const since = Date.now(),
   start = +clock.now()
 let fastForward = 0
 const syncClock = () => clock.set(new Date(start + Date.now() - since + fastForward))
-async function inbound(handset: Handset, text: string, quoted?: string) {
+async function inbound(handset: Handset, text: string, quoted?: string, video=false) {
   syncClock()
   const id = randomUUID(),
     at = clock.now().toISOString()
@@ -109,14 +161,13 @@ async function inbound(handset: Handset, text: string, quoted?: string) {
       from: handset === 'guest' ? guestNumber : crewNumber,
       to: businessNumber,
       message_uuid: id,
-      message_type: 'text',
       timestamp: at,
-      text,
+      ...(video ? {message_type:'video',video:{url:sampleUrl,...(text ? {caption:text} : {})}} : {message_type:'text',text}),
       ...(quoted ? { context: { message_uuid: quoted } } : {}),
     }, { secret: signatureSecret }),
   )
   if (!r.ok) throw Error('Local handset rejected')
-  chats[handset].push({ from: handset, text, at, id })
+  chats[handset].push({ from: handset, text:video ? ['Reparaturvideo · 1 Sek.',text].filter(Boolean).join(' · ') : text, at, id })
   await channel.flush()
 }
 await inbound('guest', 'Hallo, die Heizung in meiner Ferienwohnung bleibt kalt. Wann kann jemand vorbeikommen?')
@@ -181,12 +232,13 @@ app.on('POST', chatPaths, async (c) => {
   if (
     !data ||
     typeof data.text !== 'string' ||
-    !data.text.trim() ||
+    (!data.text.trim() && data.video!==true) ||
+    (data.video!==undefined && (handset!=='crew' || data.video!==true)) ||
     data.text.length > 2000 ||
     (data.quote && !chats[handset].some((m) => m.from === 'team' && m.id === data.quote))
   )
     return c.body(null, 400)
-  await inbound(handset, data.text.trim(), data.quote)
+  await inbound(handset, data.text.trim(), data.quote, data.video===true)
   return c.json({ ok: true })
 })
 app.post('/training/advance', async (c) => {
