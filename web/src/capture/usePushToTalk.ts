@@ -3,6 +3,7 @@ import { hasGetUserMedia, hasMediaRecorder, openStream, stopStream, type Capture
 import { baseMime, chooseAudioMime, type CameraErrorKind } from './mime'
 
 export type PushToTalkState = 'idle' | 'opening' | 'recording' | 'too_short' | 'error' | 'unsupported'
+export type OnRecordingStart = (signal: AbortSignal, source?: MediaStreamAudioSourceNode) => void
 
 const MIN_SECONDS = 0.6
 const MAX_SECONDS = 120
@@ -11,7 +12,7 @@ const MAX_SECONDS = 120
  * Hold to talk: the microphone is opened on press and closed on release, so nothing stays open between
  * takes. Exposes a 0..1 voice level for the meter while recording.
  */
-export function usePushToTalk(onRecorded: (result: CaptureResult) => void) {
+export function usePushToTalk(onRecorded: (result: CaptureResult) => void, onRecordingStart?: OnRecordingStart) {
   const [state, setState] = useState<PushToTalkState>(() => (hasGetUserMedia() && hasMediaRecorder() ? 'idle' : 'unsupported'))
   const [error, setError] = useState<CameraErrorKind | null>(null)
   const [level, setLevel] = useState(0)
@@ -21,12 +22,15 @@ export function usePushToTalk(onRecorded: (result: CaptureResult) => void) {
   const startedRef = useRef(0)
   const releasedRef = useRef(false)
   const discardRef = useRef(false)
+  const session = useRef<AbortController | null>(null)
   const meterRef = useRef<{ context?: AudioContext; frame?: number }>({})
   const capRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const callback = useRef(onRecorded)
-  callback.current = onRecorded
+  const callbacks = useRef({ onRecorded, onRecordingStart })
+  callbacks.current = { onRecorded, onRecordingStart }
 
   const teardown = useCallback(() => {
+    session.current?.abort()
+    session.current = null
     clearTimeout(capRef.current)
     if (meterRef.current.frame) cancelAnimationFrame(meterRef.current.frame)
     void meterRef.current.context?.close().catch(() => {})
@@ -40,7 +44,11 @@ export function usePushToTalk(onRecorded: (result: CaptureResult) => void) {
     releasedRef.current = true
     const recorder = recorderRef.current
     if (recorder && recorder.state !== 'inactive') recorder.stop()
-  }, [])
+    if (!recorder && session.current) {
+      teardown()
+      setState('too_short')
+    }
+  }, [teardown])
 
   const cancel = useCallback(() => {
     discardRef.current = true
@@ -54,13 +62,28 @@ export function usePushToTalk(onRecorded: (result: CaptureResult) => void) {
       setState('unsupported')
       return
     }
-    if (recorderRef.current) return
+    if (recorderRef.current || session.current) return
+    const take = new AbortController()
+    session.current = take
     releasedRef.current = false
     discardRef.current = false
     setError(null)
     setState('opening')
+    // Resume from the original gesture so Safari can supply live frames when permission resolves.
+    if (callbacks.current.onRecordingStart) {
+      try {
+        const context = new AudioContext()
+        meterRef.current = { context }
+        void context.resume().catch(() => {})
+      } catch { /* The complete MediaRecorder take also works without a live meter. */ }
+    }
     const opened = await openStream({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false })
+    if (take.signal.aborted) {
+      if ('stream' in opened) stopStream(opened.stream)
+      return
+    }
     if ('error' in opened) {
+      teardown()
       setError(opened.error)
       setState('error')
       return
@@ -102,17 +125,19 @@ export function usePushToTalk(onRecorded: (result: CaptureResult) => void) {
         return
       }
       setState('idle')
-      callback.current({ blob: new Blob(chunks, { type: baseMime(recorder.mimeType || mimeType || 'audio/webm') }), kind: 'audio', capturedLive: true, durationSeconds: seconds })
+      callbacks.current.onRecorded({ blob: new Blob(chunks, { type: baseMime(recorder.mimeType || mimeType || 'audio/webm') }), kind: 'audio', capturedLive: true, durationSeconds: seconds })
     }
 
-    // Voice level for the meter.
+    let source: MediaStreamAudioSourceNode | undefined
     try {
       const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
       if (AudioCtx) {
-        const context = new AudioCtx()
+        const context = meterRef.current.context ?? new AudioCtx()
+        meterRef.current.context = context
         const analyser = context.createAnalyser()
         analyser.fftSize = 512
-        context.createMediaStreamSource(stream).connect(analyser)
+        source = context.createMediaStreamSource(stream)
+        source.connect(analyser)
         const data = new Uint8Array(analyser.fftSize)
         const tick = () => {
           analyser.getByteTimeDomainData(data)
@@ -128,8 +153,16 @@ export function usePushToTalk(onRecorded: (result: CaptureResult) => void) {
     }
 
     startedRef.current = performance.now()
-    recorder.start(1000)
+    try {
+      recorder.start(1000)
+    } catch {
+      recorderRef.current = null
+      teardown()
+      setState('error')
+      return
+    }
     setState('recording')
+    callbacks.current.onRecordingStart?.(take.signal, source)
     capRef.current = setTimeout(() => release(), MAX_SECONDS * 1000)
   }, [release, teardown])
 

@@ -1,12 +1,14 @@
-import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { useI18n } from '../app/i18n'
 import { IconMic } from '../app/icons'
 import type { CaptureResult } from './devices'
-import { usePushToTalk } from './usePushToTalk'
+import { usePushToTalk, type OnRecordingStart } from './usePushToTalk'
 
 interface Props {
   onRecorded: (result: CaptureResult) => void
+  onRecordingStart?: OnRecordingStart
   label: string
+  releaseLabel?: string
   /** Render style: a round icon button (composer) or a wide button with text (back office). */
   variant?: 'icon' | 'wide'
   /** A letter key that also works as push-to-talk while held, e.g. "v". Ignored while typing in a field. */
@@ -32,11 +34,21 @@ export function shortcutTargetVisible(element: HTMLElement | null): boolean {
   return hit !== null && element.contains(hit)
 }
 
-export function PushToTalkButton({ onRecorded, label, variant = 'icon', holdKey, disabled, children, className }: Props) {
+export function PushToTalkButton({ onRecorded, onRecordingStart, label, releaseLabel, variant = 'icon', holdKey, disabled, children, className }: Props) {
   const { t } = useI18n()
-  const ptt = usePushToTalk(onRecorded)
+  const ptt = usePushToTalk(onRecorded, onRecordingStart)
   const holding = useRef(false)
   const button = useRef<HTMLButtonElement>(null)
+
+  const cancelHold = useCallback(() => {
+    if (!holding.current) return
+    holding.current = false
+    ptt.cancel()
+  }, [ptt.cancel])
+  useEffect(() => {
+    window.addEventListener('blur', cancelHold)
+    return () => window.removeEventListener('blur', cancelHold)
+  }, [cancelHold])
 
   useEffect(() => {
     if (!holdKey || disabled) return
@@ -85,7 +97,7 @@ export function PushToTalkButton({ onRecorded, label, variant = 'icon', holdKey,
 
   const recording = ptt.state === 'recording'
   const status =
-    ptt.state === 'recording' ? t('cap.pttRelease') : ptt.state === 'too_short' ? t('cap.pttTooShort') : ptt.state === 'error' ? t('cap.micDenied') : ''
+    ptt.state === 'recording' ? releaseLabel ?? t('cap.pttRelease') : ptt.state === 'too_short' ? t('cap.pttTooShort') : ptt.state === 'error' ? t('cap.micDenied') : ''
   if (ptt.state === 'unsupported') return null
 
   return (
@@ -99,7 +111,9 @@ export function PushToTalkButton({ onRecorded, label, variant = 'icon', holdKey,
         disabled={disabled}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
+        onPointerCancel={cancelHold}
+        onLostPointerCapture={cancelHold}
+        onBlur={cancelHold}
         onKeyDown={onKeyDown}
         onKeyUp={onKeyUp}
         onContextMenu={(event) => event.preventDefault()}

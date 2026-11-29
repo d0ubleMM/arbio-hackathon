@@ -159,6 +159,13 @@ async function send<T, N extends RouteName>(name: N, params: ParamsOf<Route<N>['
 
 const NO_PARAMS = {} as Record<string, never>
 
+function dictation(name: 'devDictation' | 'staffDictation') {
+  return (raw: Blob, lang: 'de' | 'en', preview: boolean, signal: AbortSignal) =>
+    send<{ text: string }, typeof name>(name, NO_PARAMS, {
+      raw, query: { lang, preview: preview ? '1' : undefined }, headers: { 'x-requested-with': 'backoffice' }, signal,
+    })
+}
+
 /** One function per route of the HTTP contract (provider webhooks excluded: only providers call them). */
 export const api = {
   health: () => send<OkResponse, 'health'>('health', NO_PARAMS),
@@ -194,6 +201,8 @@ export const api = {
   staffMe: () => send<StaffMeResponse, 'staffMe'>('staffMe', NO_PARAMS),
   staffInbox: (signal?: AbortSignal) => send<StaffInboxView, 'staffInbox'>('staffInbox', NO_PARAMS, signal ? {signal} : {}),
   staffCase: (caseId: string) => send<StaffCaseView, 'staffCase'>('staffCase', { caseId }),
+  staffDictation: dictation('staffDictation'),
+  devDictation: dictation('devDictation'),
   staffQuestionInterpret: (questionId: string, input: StaffInterpretRequest | Blob) =>
     send<StaffAnswerDraft, 'staffQuestionInterpret'>(
       'staffQuestionInterpret',

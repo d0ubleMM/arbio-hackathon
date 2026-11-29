@@ -153,10 +153,10 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [visible, selected?.questionId, urlId])
 
-  const onInterpret = async (input: StaffInterpretRequest | Blob): Promise<ApiResult<StaffAnswerDraft>> => {
+  const onInterpret = async (input: StaffInterpretRequest): Promise<ApiResult<StaffAnswerDraft>> => {
     if (!selected) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
     if (inbox.demo) {
-      const text = input instanceof Blob ? selected.proposal?.answer ?? '…' : input.text
+      const text = input.text
       return { ok: true, data: { answerText: text, understoodAs: text, suggestedStore: { as: selected.kind === 'knowledge' ? 'fact' : 'precedent', scopeLevel: selected.scopeHint.level } } }
     }
     return api.staffQuestionInterpret(selected.questionId, input)
@@ -238,7 +238,7 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
             <IconArrowLeft size={16} /> {lang === 'de' ? 'Zur Fragenliste' : 'Back to questions'}
           </button>}
           {selected ? (
-            <QuestionDetail key={selected.questionId} question={selected} now={now} caseHref={caseHref} onInterpret={onInterpret} onAnswer={onAnswer} />
+            <QuestionDetail key={selected.questionId} question={selected} now={now} caseHref={caseHref} demo={!!inbox.demo} onInterpret={onInterpret} onAnswer={onAnswer} />
           ) : handoff !== null ? (
             <section className="inbox-handoff" aria-labelledby="inbox-handoff-title">
               <span className="inbox-handoff__icon"><IconSpark size={22} /></span>

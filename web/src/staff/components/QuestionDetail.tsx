@@ -2,7 +2,7 @@ import { declinesApproval } from '../../../../src/core/call-out-choice'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import type { FactValue, Money, OkResponse, QuestionCard, StaffAnswerDraft, StaffAnswerRequest, StaffInterpretRequest } from '@core/contracts'
-import type { ApiResult } from '../../api/client'
+import { api, type ApiResult } from '../../api/client'
 import { mediaOf } from '../../api/extensions'
 import { useMediaUrl } from '../../app/context'
 import { formatMoney, formatSince, questionContextLine } from '../../app/format'
@@ -10,6 +10,8 @@ import { errorText, useI18n } from '../../app/i18n'
 import { IconCheck } from '../../app/icons'
 import type { CaptureResult } from '../../capture/devices'
 import { PushToTalkButton, shortcutTargetVisible } from '../../capture/PushToTalkButton'
+import { previewDictation } from '../../capture/previewDictation'
+import type { OnRecordingStart } from '../../capture/usePushToTalk'
 import { FindingImage } from '../../guest/components/FindingImage'
 import { approvalAmount, scopeChoices, storeFor, suggestedScope, type ScopeChoice } from '../logic'
 import { TeamChip } from './Chips'
@@ -19,7 +21,8 @@ interface Props {
   question: QuestionCard
   now: Date
   caseHref: (caseId: string) => string
-  onInterpret: (input: StaffInterpretRequest | Blob) => Promise<ApiResult<StaffAnswerDraft>>
+  demo: boolean
+  onInterpret: (input: StaffInterpretRequest) => Promise<ApiResult<StaffAnswerDraft>>
   onAnswer: (request: StaffAnswerRequest) => Promise<ApiResult<OkResponse>>
 }
 
@@ -33,7 +36,8 @@ interface Draft {
   suggestedAs?: 'fact' | 'precedent' | 'none'
 }
 
-type Mode = 'idle' | 'typing' | 'interpreting' | 'draft' | 'saving'
+type Mode = 'idle' | 'typing' | 'transcribing' | 'transcript' | 'interpreting' | 'draft' | 'saving'
+const MAX_DICTATION_CHARS = 2000
 
 function typingInField(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null
@@ -41,12 +45,18 @@ function typingInField(target: EventTarget | null): boolean {
 }
 
 /** Centre column: the question in one sentence, why, context, the proposal, and the answer flow. */
-export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer }: Props) {
+export function QuestionDetail({ question, now, caseHref, demo, onInterpret, onAnswer }: Props) {
   const { t, lang } = useI18n()
   const mediaUrl = useMediaUrl()
+  const transcribe = demo ? api.devDictation : api.staffDictation
   const [mode, setMode] = useState<Mode>('idle')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [text, setText] = useState('')
+  const [listening, setListening] = useState(false)
+  const [partial, setPartial] = useState('')
+  const finalPass = useRef<AbortController | null>(null)
+  const transcriptLabel = useRef<HTMLSpanElement>(null)
+  const caption = useRef<HTMLParagraphElement>(null)
   const choices = scopeChoices(question.scopeHint)
   const [scope, setScope] = useState<ScopeChoice>(choices[0]!)
   const [error, setError] = useState<string | null>(null)
@@ -76,29 +86,76 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
     setMode('draft')
   }
 
-  const interpret = async (input: StaffInterpretRequest | Blob, via: Draft['via']) => {
+  const interpret = async (input: StaffInterpretRequest, via: Draft['via']) => {
     setMode('interpreting')
     setError(null)
     const result = await onInterpret(input)
     if (!result.ok) {
       setError(t('staff.interpretFailed'))
-      setMode(via === 'voice' ? 'idle' : 'typing')
+      setMode(via === 'voice' ? 'transcript' : 'typing')
       return
     }
     const d = result.data
-    setDraft({ via, answerText: d.answerText, understoodAs: d.understoodAs, value: d.value, decision: d.decision ?? (approval ? 'approve' : undefined), amount: d.amount ?? question.amount, suggestedAs: d.suggestedStore.as })
+    setDraft({ via, answerText: d.answerText, understoodAs: d.understoodAs, value: d.value, decision: d.decision ?? (approval && via !== 'voice' ? 'approve' : undefined), amount: d.amount ?? question.amount, suggestedAs: d.suggestedStore.as })
     setMode('draft')
   }
 
-  const onVoice = (capture: CaptureResult) => void interpret(capture.blob, 'voice')
+  const onRecordingStart: OnRecordingStart = (signal, source) => {
+    setPartial('')
+    setError(null)
+    setListening(true)
+    signal.addEventListener('abort', () => setListening(false), { once: true })
+    if (source) void previewDictation(source, signal, async blob => {
+      const result = await transcribe(blob, lang, true, signal)
+      if (!signal.aborted && result.ok && result.data.text) {
+        setPartial(previous => [previous, result.data.text].filter(Boolean).join(' '))
+      }
+    }).catch(() => { /* The complete take is available on release. */ })
+  }
+
+  const onVoice = async ({ blob }: CaptureResult) => {
+    const take = new AbortController()
+    finalPass.current = take
+    setMode('transcribing')
+    try {
+      const result = await transcribe(blob, lang, false, take.signal)
+      if (take.signal.aborted) return
+      if (!result.ok || !result.data.text.trim()) {
+        setError(t(result.ok ? 'staff.noSpeech' : 'staff.transcriptionFailed'))
+        setMode('idle')
+        return
+      }
+      setText(result.data.text.trim())
+      setMode('transcript')
+    } catch {
+      if (!take.signal.aborted) {
+        setError(t('staff.transcriptionFailed'))
+        setMode('idle')
+      }
+    } finally {
+      if (finalPass.current === take) finalPass.current = null
+    }
+  }
+
+  useEffect(() => () => finalPass.current?.abort(), [])
+  useEffect(() => {
+    if (!listening || !caption.current) return
+    caption.current.parentElement?.scrollIntoView({ block: 'nearest' })
+    caption.current.scrollTop = caption.current.scrollHeight
+  }, [listening, partial])
+  useEffect(() => {
+    if (mode === 'transcript') transcriptLabel.current?.focus()
+  }, [mode])
 
   const submitTyping = (event: FormEvent) => {
     event.preventDefault()
-    if (text.trim()) void interpret({ text: text.trim() }, 'text')
+    if (text.trim() && (mode !== 'transcript' || text.length <= MAX_DICTATION_CHARS)) {
+      void interpret({ text: text.trim() }, mode === 'transcript' ? 'voice' : 'text')
+    }
   }
 
   const confirm = async (answer: Draft) => {
-    if (submitting.current) return
+    if (submitting.current || (approval && !answer.decision)) return
     submitting.current = true
     setMode('saving')
     setError(null)
@@ -123,7 +180,8 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!article.current?.getClientRects().length) return
-      if (event.metaKey || event.ctrlKey || event.altKey || typingInField(event.target)) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return
+      if (typingInField(event.target) && event.key !== 'Escape') return
       const target = event.target as HTMLElement | null
       if (!target || (target !== document.body && !article.current.contains(target) && !target.closest('.qcard.is-selected'))) return
       if (event.key === 'Enter') {
@@ -146,9 +204,9 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
         if (!shortcutTargetVisible(control)) return
         event.preventDefault()
         control.click()
-      } else if (event.key === 'Escape' && (mode === 'draft' || mode === 'typing')) {
+      } else if (event.key === 'Escape' && (mode === 'draft' || mode === 'typing' || mode === 'transcript')) {
         event.preventDefault()
-        setMode('idle')
+        setMode(mode === 'draft' && draft?.via === 'voice' ? 'transcript' : 'idle')
         setDraft(null)
         setError(null)
       }
@@ -226,12 +284,12 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
         </section>
       )}
 
-      {(mode === 'idle' || mode === 'interpreting' || directSaving) && (
+      {(mode === 'idle' || mode === 'transcribing' || mode === 'interpreting' || directSaving) && (
         <div className="answer">
           {question.options && question.options.length > 0 && (
             <div className="answer__options" role="group" aria-label={t('staff.options')}>
               {question.options.map((option) => (
-                <button key={option} type="button" className="btn btn--secondary" onClick={() => take(option)} disabled={mode !== 'idle'}>
+                <button key={option} type="button" className="btn btn--secondary" onClick={() => take(option)} disabled={mode !== 'idle' || listening}>
                   {option}
                 </button>
               ))}
@@ -243,19 +301,26 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
                 const answer = question.proposal!.answer
                 if (directProposal) void confirm(fromProposal(answer))
                 else take(answer)
-              }} disabled={mode !== 'idle'}>
+              }} disabled={mode !== 'idle' || listening}>
                 {directProposal && <IconCheck />}
                 {directSaving ? t('staff.handingOff') : directProposal ? t('staff.take') : t('staff.reviewProposal')}
                 <kbd>Enter</kbd>
               </button>
             )}
-            <PushToTalkButton variant="wide" holdKey="v" label={t('staff.dictate')} onRecorded={onVoice} disabled={mode !== 'idle'}>
+            <PushToTalkButton variant="wide" holdKey="v" label={t('staff.dictate')} releaseLabel={t('staff.dictating')} onRecordingStart={onRecordingStart} onRecorded={onVoice} disabled={mode !== 'idle'}>
               {t('staff.dictate')}
             </PushToTalkButton>
-            <button type="button" className="btn btn--secondary" onClick={() => setMode('typing')} disabled={mode !== 'idle'}>
+            <button type="button" className="btn btn--secondary" onClick={() => { setText(''); setMode('typing') }} disabled={mode !== 'idle' || listening}>
               {t('staff.type')}
             </button>
           </div>
+          {(listening || mode === 'transcribing') && (
+            <section className="dictation-preview" aria-label={t('staff.transcript')}>
+              <h3 className="detail__label"><span className="dictation-dot" aria-hidden="true" />{t('staff.transcript')}</h3>
+              <p ref={caption} role="status">{partial || t(mode === 'transcribing' ? 'staff.finishingTranscript' : 'staff.listening')}</p>
+              {partial && mode === 'transcribing' && <small className="quiet">{t('staff.finishingTranscript')}</small>}
+            </section>
+          )}
           {mode === 'interpreting' && (
             <p className="quiet" role="status">
               {t('common.loading')}
@@ -264,17 +329,18 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
         </div>
       )}
 
-      {mode === 'typing' && (
+      {(mode === 'typing' || mode === 'transcript') && (
         <form className="answer answer--typing" onSubmit={submitTyping}>
           <label className="field">
-            <span className="field__label">{t('staff.typeLabel')}</span>
-            <textarea className="input input--area" rows={2} value={text} onChange={(event) => setText(event.target.value)} autoFocus maxLength={1000} />
+            <span className="field__label" ref={transcriptLabel} tabIndex={mode === 'transcript' ? -1 : undefined}>{t(mode === 'transcript' ? 'staff.transcript' : 'staff.typeLabel')}</span>
+            <textarea className="input input--area" rows={mode === 'transcript' ? 3 : 2} value={text} onChange={(event) => setText(event.target.value)} autoFocus={mode === 'typing'} maxLength={mode === 'transcript' ? MAX_DICTATION_CHARS : 1000} aria-describedby={mode === 'transcript' ? 'transcript-hint' : undefined} />
           </label>
+          {mode === 'transcript' && <p id="transcript-hint" className="field-hint">{t(text.length > MAX_DICTATION_CHARS ? 'staff.transcriptTooLong' : 'staff.checkTranscript')}</p>}
           <div className="answer__actions">
-            <button type="submit" className="btn btn--primary" disabled={!text.trim()}>
-              {t('staff.typeContinue')}
+            <button type="submit" className="btn btn--primary" disabled={!text.trim() || (mode === 'transcript' && text.length > MAX_DICTATION_CHARS)}>
+              {t(mode === 'transcript' ? 'staff.reviewAnswer' : 'staff.typeContinue')}
             </button>
-            <button type="button" className="btn btn--secondary" onClick={() => setMode('idle')}>
+            <button type="button" className="btn btn--secondary" onClick={() => { setMode('idle'); setError(null) }}>
               {t('common.cancel')} <kbd>Esc</kbd>
             </button>
           </div>
@@ -311,7 +377,7 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
             ))}
           </fieldset>
           <div className="answer__actions">
-            <button ref={confirmRef} type="button" className="btn btn--primary btn--large" onClick={() => void confirm(draft)} disabled={mode === 'saving'}>
+            <button ref={confirmRef} type="button" className="btn btn--primary btn--large" onClick={() => void confirm(draft)} disabled={mode === 'saving' || (approval && !draft.decision)}>
               <IconCheck /> {t(mode === 'saving' ? 'staff.handingOff' : 'staff.confirm')}
               <kbd>Enter</kbd>
             </button>
@@ -319,12 +385,12 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
               type="button"
               className="btn btn--secondary"
               onClick={() => {
-                setMode('idle')
+                setMode(draft.via === 'voice' ? 'transcript' : 'idle')
                 setDraft(null)
               }}
               disabled={mode === 'saving'}
             >
-              {t('common.back')} <kbd>Esc</kbd>
+              {t(draft.via === 'voice' ? 'staff.editTranscript' : 'common.back')} <kbd>Esc</kbd>
             </button>
           </div>
         </section>

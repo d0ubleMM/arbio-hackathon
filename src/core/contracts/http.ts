@@ -67,6 +67,7 @@ export const ROUTES = {
    * -> StaffAnswerDraft. Stores nothing.
    */
   staffQuestionInterpret: { method: 'POST', path: '/api/staff/questions/:questionId/interpret' },
+  staffDictation: { method: 'POST', path: '/api/staff/dictation' },
   /** StaffAnswerRequest -> OkResponse. Appends question.answered. */
   staffQuestionAnswer: { method: 'POST', path: '/api/staff/questions/:questionId/answer' },
   /** -> OkResponse. Appends case.taken_over. */
@@ -96,6 +97,7 @@ export const ROUTES = {
   // ---- demo helpers, only mounted when demoMode is true -------------------------------------------
   /** -> DevLinksResponse: guest links for the seeded reservations. */
   devLinks: { method: 'GET', path: '/api/dev/links' },
+  devDictation: { method: 'POST', path: '/api/dev/dictation' },
   /** Clears the event log and media and reloads the seed. */
   devReset: { method: 'POST', path: '/api/dev/reset' },
   /** DevContractorReplyRequest: simulates a contractor message as if it came through the webhook. */

@@ -450,6 +450,14 @@ An independent Codex review found a receipt hidden behind the mobile header and 
 
 Claude review is pending after the usage limit interrupted the request. On `design/arbio-ticket-workspace`, review `git diff 044cdfd3 HEAD -- web/src/app/strings.ts web/src/staff`. Check the scope of a direct knowledge answer, a failed submission, changing questions during a pending response, and the receipt after a streamed update on desktop and mobile.
 
+### Staff inbox microphone on November 29
+
+Holding the inbox microphone shows interim phrases from local Whisper. Releasing it transcribes the complete take into an editable field. Reviewing the edited text creates a draft. Explicit confirmation hands it to the agent. The signed-in route requires a staff session, and fixture dictation uses the direct local demo guard.
+
+The independent Codex review found that tabbing away from a held microphone could leave it recording and that Escape did not close the focused transcript editor. The owner fixed both. Re-review verified track shutdown, discarded takes, late responses, IME composition, and the explicit choice for an uncertain spoken approval. Chrome and WebKit showed interim German phrases during capture and the editable result after release. A signed-in production-build browser test verified exactly one corrected voice answer persisted on confirmation. Both TypeScript checks, 88 web tests and 6,696 root tests passed, with six conditional skips.
+
+Claude's independent review request is pending due to its usage limit. The ticket workspace owner requested review of `git diff 566d36e HEAD -- src web` at source patch SHA-256 `dc034af9e877502e9ebe38492a00bfb4afa2f7603b81ccb99d0b3111111afaf2`. Review the dictation route guards and decoder budget, microphone cancellation, interim-to-final ordering and the editable transcript before handoff.
+
 ### Operational ticket desk and guest WhatsApp on November 28
 
 This checkout runs the native desk, crew and field service with `npm run tickets`. The guest channel commits inbound messages to SQLite before acknowledging Vonage. The application links a conversation to its verified reservation and guest, creates the first service ticket, forwards guest-visible replies and records provider delivery receipts. The same case grants access to a camera visit or an audio handoff. Follow-up work, schedules, ownership, guest confirmation and explicit refund requests use the case ledger. [Operational setup and test sequence](TICKET-DESK.md)

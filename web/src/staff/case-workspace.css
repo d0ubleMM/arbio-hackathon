@@ -146,6 +146,10 @@
 .inbox-layout .detail__context li { font-size: 14px; line-height: 1.5; }
 .inbox-layout .detail__label { font-size: 13px; font-weight: 600; }
 .inbox-layout .proposal { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.dictation-preview { display: grid; gap: 6px; padding: 12px 16px; scroll-margin-block-end: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.dictation-preview h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.dictation-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.dictation-preview p { max-height: 4.5em; margin: 0; overflow: auto; color: var(--ink); line-height: 1.5; overflow-wrap: anywhere; }
 .proposal__scope { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; color: var(--muted); font-size: 13px; }
 .proposal__scope select { max-width: 100%; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; }
 .inbox-handoff { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; padding: clamp(18px, 2vw, 30px); scroll-margin-block-start: calc(var(--inbox-sticky-top, 12px) + 12px); }
