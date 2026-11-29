@@ -39,8 +39,8 @@ async function startWifiCase(language: 'de' | 'en', configure?: (h: ReturnType<t
   return { engine, id, say, submit, c, jobs, otherTickets, lastAgent }
 }
 
-async function wifiCase(language: 'de' | 'en' = 'de') {
-  const test = await startWifiCase(language)
+async function wifiCase(language: 'de' | 'en' = 'de', configure?: Parameters<typeof startWifiCase>[1]) {
+  const test = await startWifiCase(language, configure)
   await test.say(language === 'de' ? 'Das WLAN funktioniert nicht.' : 'The Wi-Fi is not working.')
   expect(test.c().selfHelp).toMatchObject([{ stepId: 'reconnect_device' }])
   return test
@@ -135,7 +135,10 @@ describe('everyday wording after the first Wi-Fi step', () => {
   it.each([
     ['de', 'Ne, jetzt geht es wieder'],
     ['de', 'Nein, jetzt läuft es wieder, danke'],
+    ['de', 'Nein, WLAN ist wieder da'],
+    ['de', 'Nein, jetzt klappt es wieder, vielen Dank für die schnelle Hilfe!'],
     ['en', 'No, it works again'],
+    ['en', "No, it's back up and running"],
     ['en', 'No problem, it works again now'],
   ] as const)('%s "%s": read as restored, never as a failed step', async (language, answer) => {
     const { engine, say, c, jobs, otherTickets, lastAgent } = await wifiCase(language)
@@ -199,7 +202,14 @@ describe('while the remote Wi-Fi check is open', () => {
   })
 
   it('a working connection closes the remote check but leaves the guest’s independent desk job open', async () => {
-    const { engine, id, say, c, jobs } = await wifiCase()
+    const relapse = 'Jetzt ist das WLAN wieder weg, das Internet funktioniert nicht.'
+    const { engine, id, say, c, jobs } = await wifiCase('de', h => {
+      const model = h.deps.models.perception
+      h.deps.models.perception = { ...model, extractFacts: async input => {
+        const result = await model.extractFacts(input)
+        return input.text === relapse ? { ...result, facts: [{ key: 'wifi.restored', value: false, confidence: 1 }] } : result
+      } }
+    })
     try {
       await say('Nein')
       const event = engine.eventsOfCase(id).find(event => event.payload.type === 'ticket.created')
@@ -213,6 +223,12 @@ describe('while the remote Wi-Fi check is open', () => {
       await say('Jetzt geht es wieder, danke dir!')
       expect(c().facts['wifi.restored']?.value).toBe(true)
       expect(jobs()[0]?.status).toBe('closed')
+      expect(engine.world().tickets[ticketId]?.status).not.toBe('closed')
+      expect(c().status).not.toBe('resolved')
+      await say(relapse)
+      expect(c().facts['wifi.restored']?.value).toBe(false)
+      expect(c().selfHelp).toMatchObject([{ stepId: 'reconnect_device' }])
+      expect(c().selfHelp[0]?.worked).toBeUndefined()
       expect(engine.world().tickets[ticketId]?.status).not.toBe('closed')
       expect(c().status).not.toBe('resolved')
     } finally { await engine.stop() }
@@ -348,6 +364,8 @@ describe('reading a reply about the Wi-Fi', () => {
     expect(wifiReply('Nö, alles gut, funktioniert wieder')).toBe('restored')
     // Left to perception: "works again" with a restriction, or a bare "geht" after the no.
     expect(wifiReply('Nein, es geht nur am Handy wieder')).toBeUndefined()
+    expect(wifiReply('Nein danke, kein Techniker nötig, ist wieder da.')).toBeUndefined()
+    expect(wifiReply('No, it is back online. Could you bring more towels?')).toBeUndefined()
     expect(wifiReply('Nein, geht')).toBeUndefined()
     expect(wifiReply('Ne Sekunde, ich probiere es')).toBeUndefined()
     // Still a failure.
