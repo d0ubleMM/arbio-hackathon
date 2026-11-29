@@ -18,6 +18,7 @@ import type {
   StaffInboxView,
 } from '@core/contracts'
 import { stateApi } from '@core/state'
+import { ticketCreated } from '@core/state/fixtures'
 import { playbookApi } from '@core/playbook'
 import { policyApi } from '@core/policy'
 import { decisionApi } from '@core/decision'
@@ -117,6 +118,69 @@ function expectNoPersonalLeak(json: string): void {
 }
 
 describe('Arbio situations through the HTTP layer', () => {
+  it.each(['message', 'photo'] as const)('renews a work check interrupted by a %s and only accepts the fresh answer', async interruption => {
+    const { app, engine, tokens } = await rig()
+    try {
+      const reservationId = asId<ReservationId>(S01_RESERVATION)
+      const caseId = await engine.openCase({ reservationId, channel: 'web', language: interruption === 'photo' ? 'de' : 'en' })
+      const path = '/api/g/' + tokens.issueGuestToken(reservationId).token + '/cases/' + caseId
+      const { unitId, buildingId } = engine.world().cases[caseId]
+      const ticket = ticketCreated(asId('guest-check-job'), [caseId], { scope: { level: 'unit', unitId, buildingId } })
+      const actor = { kind: 'system', component: 'fixture' } as const
+      await engine.submit([
+        { actor, payload: ticket },
+        { actor, payload: { type: 'ticket.work_reported', ticketId: ticket.ticketId, contractorId: asId('worker'),
+          outcome: 'done', details: {}, sourceMessageId: asId('work-note'), confidence: 1 } },
+      ])
+      const view = async () => (await app.fetch(request('GET', path))).json() as Promise<GuestCaseView>
+      const send = (text: string, checkId?: string) => app.fetch(request('POST', path + '/messages', { body: { text, checkId } }))
+      const answer = (checkId: string) => app.fetch(request('POST', path + '/answer', { body: { kind: 'resolution', checkId, worked: true } }))
+      const original = (await view()).pendingAsk
+      if (original?.kind !== 'resolution' || !original.checkId) throw new Error('missing initial work check')
+      const interrupt = interruption === 'message' ? await send('Thank you, I will check later.') :
+        await app.fetch(new Request('http://localhost' + path + '/media', { method: 'POST',
+          headers: { 'content-type': 'image/jpeg', 'x-media-kind': 'photo' }, body: JPEG }))
+      expect(interrupt.status).toBe(200)
+      const interrupted = await view()
+      expect(interrupted.pendingAsk?.kind).not.toBe('resolution')
+      expect(interrupted.renewWorkCheckText).toBe(interruption === 'photo' ? 'Abschlussfrage erneut stellen' : 'Ask the completion question again')
+      expect((await answer(original.checkId)).status).toBe(409)
+      expect((await send('Ja, funktioniert wieder.', original.checkId)).status).toBe(409)
+      expect((await send(interrupted.renewWorkCheckText!)).status).toBe(200)
+      const renewed = await view()
+      const current = renewed.pendingAsk
+      if (current?.kind !== 'resolution' || !current.checkId) throw new Error('missing renewed work check')
+      expect(current.checkId).not.toBe(original.checkId)
+      expect(renewed.renewWorkCheckText).toBeUndefined()
+      expect(renewed.resolved).toBe(false)
+      expect(engine.world().cases[caseId].ticketIds).toEqual([ticket.ticketId])
+      // Another tab can repeat the command with a different message id.
+      expect((await send(interrupted.renewWorkCheckText!)).status).toBe(200)
+      expect((await view()).pendingAsk).toEqual(current)
+      const positive = await send('Ja, funktioniert wieder.', original.checkId)
+      expect(positive.status).toBe(409)
+      expect(await positive.json()).toMatchObject({ error: { code: 'completion_changed' } })
+      const lateText = 'Nein, funktioniert immer noch nicht.'
+      const late = await Promise.all([send(lateText, original.checkId), send(lateText, original.checkId)])
+      expect(late.map(response => response.status)).toEqual([200, 200])
+      const feedback = engine.eventsOfCase(caseId).filter(({payload}) => payload.type === 'guest.message_received' && payload.supersededWorkCheck)
+      expect(feedback.map(event => event.payload)).toMatchObject([{ text: lateText, supersededWorkCheck: 'resolution/' + original.checkId }])
+      expect(engine.eventsOfCase(caseId).some(({payload}) => payload.type === 'resolution.reported')).toBe(false)
+      expect((await view()).pendingAsk).toEqual(current)
+      expect(engine.world().tickets[ticket.ticketId].status).toBe('done_unconfirmed')
+      expect((await answer(original.checkId)).status).toBe(409)
+      const confirmed = interruption === 'photo' ? await send('Ja, funktioniert wieder.', current.checkId) : await answer(current.checkId)
+      expect(confirmed.status).toBe(200)
+      if (interruption === 'photo') expect(engine.world().cases[caseId].transcript.at(-2)?.text).toBe('Ja, funktioniert wieder.')
+      const staleRequest = await send(interrupted.renewWorkCheckText!)
+      expect(staleRequest.status).toBe(409)
+      expect(await staleRequest.json()).toMatchObject({ error: { code: 'completion_unavailable' } })
+      expect((await view()).resolved).toBe(true)
+    } finally {
+      await engine.stop()
+    }
+  })
+
   it('opens one human call on the guest’s case from the first or a later chat message', async () => {
     const { app, engine, tokens, voice } = await rig()
     try {

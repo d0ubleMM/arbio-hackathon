@@ -12,7 +12,8 @@ import type {
   TicketWorkReported,
   TimeWindow,
 } from '@core/contracts'
-import { fieldWorkComplete } from '@core/ticket-desk'
+import { GUEST_TEXT, say as guestText } from '../messages'
+import { fieldWorkComplete, sameCompletedWork } from '@core/ticket-desk'
 import { agentMaySpeak, alreadySaid, caseOf, emit, guestMessage, nowOf, timeZoneOf, type ReactionInput } from './context'
 import { asLead, local, say, type MessageKey } from './messages'
 import { describeDeadline, describeWindow, isValidWindow, replyBy, type OutOfHours } from './time'
@@ -125,9 +126,9 @@ export function onTicketWorkReported(input: ReactionInput<TicketWorkReported>): 
       if (c.channel!=='whatsapp' || agentMaySpeak(c)) continue
       const de=c.language.startsWith('de')
       if (fieldWorkComplete(input.world,c)) {
-        if (c.resolution.checkSentAt && c.resolution.reportedWorked===undefined) continue
+        if (sameCompletedWork(input.world, c) && c.resolution.reportedWorked === undefined) continue
         payloads.push({type:'resolution.check_sent',caseId:c.id,ticketIds:c.ticketIds.filter(id=>input.world.tickets[id]?.status==='done_unconfirmed')},
-          guestMessage(input.deps,c,'check',de?'Das Team meldet die Arbeiten als erledigt. Ist das Problem bei dir behoben?':'The team has finished the work. Has that fixed the problem for you?',{ticketId:ticket.id}))
+          guestMessage(input.deps,c,'check',guestText(GUEST_TEXT.checkAfterWork, c.language),{ticketId:ticket.id}))
       } else {
         const line=de?'Ein Auftrag ist erledigt. Das Team kümmert sich weiter um die offenen Punkte.':'The team has finished one job and is following up on the remaining work.'
         if (!alreadySaid(c,line,ticket.id)) payloads.push(guestMessage(input.deps,c,'status',line,{ticketId:ticket.id}))

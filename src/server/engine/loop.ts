@@ -1,4 +1,5 @@
 import { endedArrivalEvents } from '@core/arrival-ended'
+import { workCheckReference } from '@core/guest-turns'
 import { isDeepStrictEqual } from 'node:util'
 import { EventStoreRecoveryError, isoTime } from '@core/contracts'
 import type { CaseId, CoreDeps, EngineDeps, EngineIo, EventEnvelope, EventId, GuestId, NewEvent, ReservationId, WorldState } from '@core/contracts'
@@ -24,11 +25,11 @@ const NOT_A_REASON_TO_STEP: ReadonlySet<string> = new Set(['decision.recorded', 
  * case.history_imported); a turn on the bare case would ask "what is the problem?" before that arrives and
  * leave the case waiting for an answer the guest already gave. Only a proactive case starts with the agent.
  */
-function givesReasonToStep(event: EventEnvelope): boolean {
+function givesReasonToStep(event: EventEnvelope, before: WorldState): boolean {
   const { actor, payload } = event
   if (actor.kind === 'agent' && actor.component === 'decision') return false
   if ((actor.kind === 'system' && actor.component === 'visit-coordination') ||
-      (payload.type === 'guest.message_received' && payload.arrivalReply) ||
+      (payload.type === 'guest.message_received' && (payload.arrivalReply || workCheckReference(before.cases[payload.caseId], payload))) ||
       (payload.type === 'ticket.updated' && payload.changes.arrival) ||
       (payload.type === 'ticket.accepted' && payload.includesArrival)) return false
   if (NOT_A_REASON_TO_STEP.has(payload.type)) return false
@@ -209,7 +210,7 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
       run.stored.push(event)
       if (isEffectRequest(event)) unperformed.push(event)
       if (!fromMirror) unmirrored.push(event)
-      const reason = givesReasonToStep(event)
+      const reason = givesReasonToStep(event, before)
       for (const caseId of caseIds) {
         batchCases.add(caseId)
         run.touched.add(caseId)

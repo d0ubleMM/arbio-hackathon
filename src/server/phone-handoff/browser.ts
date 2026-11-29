@@ -4,7 +4,7 @@ import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { asId, isoTime, type CaseId, type CaseState, type HttpDeps, type StaffId } from '@core/contracts'
+import { asId, isoTime, type CaseId, type CaseState, type HandoverReason, type HttpDeps, type StaffId } from '@core/contracts'
 import { liveCaseAccessible } from '../../core/live-access'
 import { phoneDigits } from '../../adapters/vonage/phone'
 import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from './audio-relay'
@@ -318,11 +318,25 @@ export function createBrowserCalls({
         .run(row.id).changes
     )
   }
+  async function requestReception(id: CaseId, reason: HandoverReason, allowed: () => boolean) {
+    const cs = own(deps.engine.world().cases, id)
+    if (!cs || !allowed()) return
+    const isGerman = cs.language.startsWith('de')
+    const summary = reason === 'safety'
+      ? (isGerman ? 'Sicherheitsproblem im laufenden WhatsApp-Anruf gemeldet.' : 'Safety issue reported on the WhatsApp call.')
+      : (isGerman ? 'Audiogespräch über WhatsApp angefragt.' : 'Audio call requested from WhatsApp.')
+    await deps.engine.submit([{
+      actor: { kind: 'agent', component: 'signals' },
+      payload: { type: 'case.handed_over', caseId: id, reason, summary: [summary] },
+    }], () => allowed() && !callLifecycle(deps.engine.eventsOfCase(id)).callId &&
+      deps.engine.world().cases[id]?.status !== 'resolved', { atomic: true })
+  }
   async function openSession(
     id: CaseId,
     sender: string,
     nativeRoom?: string,
     allowed?: () => boolean,
+    reason: HandoverReason = 'guest_requested',
     videoRef?: string,
   ) {
     const authorized = () =>
@@ -372,29 +386,8 @@ export function createBrowserCalls({
     let state = callLifecycle(deps.engine.eventsOfCase(id))
     if (ref && row.call_id && row.call_id !== state.callId) return
     if (!state.callId) {
-      await deps.engine.submit(
-        [
-          {
-            actor: { kind: 'agent', component: 'signals' },
-            payload: {
-              type: 'case.handed_over',
-              caseId: id,
-              reason: 'guest_requested',
-              summary: [
-                c.language.startsWith('de')
-                  ? 'Audiogespräch über WhatsApp angefragt.'
-                  : 'Audio call requested from WhatsApp.',
-              ],
-            },
-          },
-        ],
-        () =>
-          authorized() &&
-          (!ref || (current(id)?.id === ref && available(current(id)))) &&
-          !callLifecycle(deps.engine.eventsOfCase(id)).callId &&
-          deps.engine.world().cases[id]?.status !== 'resolved',
-        { atomic: true },
-      )
+      await requestReception(id, reason, () =>
+        authorized() && (!ref || (current(id)?.id === ref && available(current(id)))))
       state = callLifecycle(deps.engine.eventsOfCase(id))
     }
     if (!state.callId || !authorized() || !available(current(id)) || current(id)?.id !== row.id) {
@@ -630,7 +623,7 @@ export function createBrowserCalls({
     },
     async openVideo(id: CaseId, ref: string, authorized: () => boolean) {
       const phone = videoSender?.(id)
-      return phone ? (await openSession(id, phone, undefined, authorized, ref))?.token : undefined
+      return phone ? (await openSession(id, phone, undefined, authorized, 'guest_requested', ref))?.token : undefined
     },
     videoStartedAt(id: CaseId) {
       const row = current(id)
@@ -642,6 +635,7 @@ export function createBrowserCalls({
     },
     guestToken: (id: string) => id + '.' + mac('web', id),
     captureGranted: granted,
+    requestReception,
     canStartBridge,
     retireUnopenedInvite,
     captureRevision,

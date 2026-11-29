@@ -98,12 +98,15 @@ function staffAuthors(events: readonly EventEnvelope[]): Map<string, StaffId> {
 
 function messages(c: CaseState, events: readonly EventEnvelope[], deps: ViewDeps): StaffCaseView['messages'] {
   const authors = staffAuthors(events)
+  const feedback = new Set(events.flatMap(({ payload }) =>
+    payload.type === 'guest.message_received' && payload.supersededWorkCheck ? [payload.messageId] : []))
   return c.transcript.map((entry) => {
     const author = authors.get(entry.id)
     const sentBy = entry.sentBy ?? (author === undefined ? undefined : staffName(deps.directory, author))
     return {
       id: entry.id,
       from: entry.from,
+      ...(feedback.has(entry.id) && { earlierWorkCheckFeedback: true }),
       ...(sentBy === undefined ? {} : { sentBy }),
       ...(entry.historical === true ? { historical: true } : {}),
       text: entry.text,
