@@ -270,9 +270,10 @@ test('completed cleaning runs one comparison on a fresh view and relays its obse
   } }))
   const caption = await call.guest.waitFor('caption', msg => msg.speaker === 'assistant')
   assert.equal(caption.text, observation)
+  await call.guest.waitFor('state', message => message.state.phase === 'speaking')
   assert.ok(call.guest.sent.some(item => item instanceof Uint8Array && Buffer.from(item).toString('base64') === 'AwAEAA=='))
-  // If the provider subsequently calls the tool for the same scene, reuse the result.
-  assert.equal((await call.tool('compare_cleanliness', {})).verdict, 'dirty')
+  // The guest already received this finding. A late tool call gets a receipt only.
+  assert.deepEqual(await call.tool('compare_cleanliness', {}), { accepted: true, alreadyPresented: true })
   assert.equal(comparisons, 1)
 })
 
