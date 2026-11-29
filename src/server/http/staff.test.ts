@@ -1,8 +1,8 @@
 import { jpegWithMetadata, marksIn } from '@adapters/gemini/media-samples'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
-import { asId } from '@core/contracts'
-import type { CaseId, EventPayload, IsoTime, KnowledgeId, NewEvent, QuestionId, ReservationId, RuleProposalId } from '@core/contracts'
+import { asId, isoTime } from '@core/contracts'
+import type { CaseId, EventPayload, IsoTime, KnowledgeId, NewEvent, QuestionId, QuestionSubject, ReservationId, RuleProposalId } from '@core/contracts'
 import type { StaffAnswerDraft, StaffCaseView, StaffInboxView } from '@core/contracts'
 import { createRateLimiter } from '@server/security'
 import { testClock } from '@server/security/test-support'
@@ -202,6 +202,9 @@ describe('staff session', () => {
     const before = h.engine.events.length
     const response = await h.app.fetch(json('POST', `/api/staff/cases/${caseId}/takeover`, {}, { cookie }))
     expect(response.status).toBe(403)
+    const quoteRequest = '/api/staff/questions/q_waiting/request-quote'
+    expect((await h.app.fetch(json('POST', quoteRequest, {}, { cookie }))).status).toBe(403)
+    expect((await h.app.fetch(json('POST', quoteRequest, {}, BACKOFFICE))).status).toBe(401)
     expect(h.engine.events.length).toBe(before)
   })
 })
@@ -240,6 +243,54 @@ describe('staff routes append the documented events', () => {
     expect(lastPayload(h)).toEqual({ type: 'question.answered', questionId, staffId: 's_1', ...answer })
     expect((await staff(h, 'POST', `/api/staff/questions/${questionId}/answer`, answer)).status).toBe(409)
     expect((await staff(h, 'POST', '/api/staff/questions/q_unknown/answer', answer)).status).toBe(404)
+  })
+
+  it.each([
+    { kind: 'contractor_cost', ticketId: asId('t_quote'), awaitingOffer: true },
+    {
+      kind: 'external_contractor', ticketId: asId('t_quote'),
+      quote: {
+        enquiryEffectId: asId('e_quote'), messageId: asId('msg_quote'),
+        receivedAt: isoTime(new Date('2026-11-28T10:00:00Z')),
+        source: 'Thursday at 15:00 for 65 EUR.',
+        options: [{
+          label: 'Thursday',
+          window: {
+            from: isoTime(new Date('2026-12-03T15:00:00Z')),
+            to: isoTime(new Date('2026-12-03T16:00:00Z')),
+          },
+          cost: { currency: 'EUR', amountMinor: 6500 },
+        }],
+      },
+    },
+  ] satisfies QuestionSubject[])('keeps a $kind quote decision scoped to its case', async (subject) => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const questionId = asId<QuestionId>('q_quote_decision')
+    await h.engine.submit([system({
+      type: 'question.asked',
+      questionId,
+      caseIds: [caseId],
+      kind: 'approval',
+      subject,
+      team: 'local_ops',
+      urgency: 'now',
+      text: 'Approve this contractor?',
+      why: 'The desk is handling this availability request.',
+      bundleKey: 'quote-decision',
+      scopeHint: { level: 'building', buildingId: asId('b_north') },
+    })])
+    const path = `/api/staff/questions/${questionId}/answer`
+    const answer = { via: 'tap', answerText: 'Decline this request', understoodAs: 'Decline this request', decision: 'reject' }
+    const building = { level: 'building', buildingId: 'b_north' }
+    const originalCount = h.engine.events.length
+    expect((await staff(h, 'POST', path, { ...answer, store: { as: 'precedent', scope: building } })).status).toBe(409)
+    expect((await staff(h, 'POST', path, { ...answer, store: { as: 'none', scope: building } })).status).toBe(409)
+    expect(h.engine.events).toHaveLength(originalCount)
+
+    const store = { as: 'none', scope: { level: 'case' } }
+    expect((await staff(h, 'POST', path, { ...answer, store })).status).toBe(200)
+    expect(lastPayload(h)).toMatchObject({ type: 'question.answered', questionId, decision: 'reject', store })
   })
 
   it('refuses an answer scope whose unit is not in the building', async () => {

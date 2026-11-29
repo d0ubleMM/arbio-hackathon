@@ -69,6 +69,8 @@ import { createEngine, createIdGenerator, createLiveSink, createRetentionSweep, 
 import type { EngineHandle, ResettableClock } from '@server/engine'
 import { createSimRoutes, importSnapshot } from '@server/sim'
 import { createGuestVoiceRoutes } from '@server/voice'
+import { createStaffVoiceNavRoutes } from './staff-voice-nav/routes'
+import { createStaffVoiceTotpVerifier, decodeStaffVoiceTotpSecret } from './staff-voice-nav/totp'
 import { clickHouseStreamKey, createClickHouseEventStore } from '@adapters/clickhouse'
 import { checkpointPathForStream } from '@adapters/clickhouse/checkpoint'
 import type { VonageVideoRoom } from '@adapters/vonage-video'
@@ -264,7 +266,13 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     clock,
     ids,
     core,
-    models: { perception: adapters.perception, decision: adapters.decision, speechToText: adapters.speechToText, textToSpeech: adapters.textToSpeech },
+    models: {
+      perception: adapters.perception,
+      decision: adapters.decision,
+      speechToText: adapters.speechToText,
+      localSpeechToText: adapters.localSpeechToText,
+      textToSpeech: adapters.textToSpeech,
+    },
     channels: { contractor: adapters.contractor, verification: adapters.verification },
     sinks: { analytics: adapters.analyticsSink },
     security: { redactor, secrets, pseudonymizer: createPseudonymizer(config.secrets.pseudonym), uploadValidator, tokens },
@@ -441,6 +449,14 @@ function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   } catch (error) {
     runtime.logger.warn('start.voice_routes_unavailable', { reason: error instanceof Error ? error.name : 'unknown' })
   }
+  const totpSecret = runtime.config.secrets.staffVoiceTotp
+  list.push({
+    path: '/api/staff/voice-nav',
+    app: createStaffVoiceNavRoutes(runtime.httpDeps, runtime.redactor, {
+      securityClock: systemClock,
+      ...(totpSecret ? { verifySecondFactor: createStaffVoiceTotpVerifier(decodeStaffVoiceTotpSecret(totpSecret), systemClock) } : {}),
+    }),
+  })
   if (runtime.live !== undefined) {
     const csp = livePageCsp(runtime.config.publicBaseUrl, runtime.live.room !== undefined)
     list.push({ path: LIVE_BASE, app: liveAssetsApp(runtime.live.assets, csp) })

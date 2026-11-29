@@ -19,6 +19,7 @@ describe('adapter selection', () => {
     expect(adapters.report.map((choice) => [choice.port, choice.real])).toEqual([
       ['perception', false],
       ['decision', false],
+      ['local_speech_input', false],
       ['speech', false],
       ['messaging', true],
       ['verification', false],

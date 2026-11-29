@@ -34,6 +34,8 @@ export interface Rule {
   replacement: string | ((match: string) => string)
   /** true: dates, amounts of money and UUIDs are left alone by this rule. */
   shielded?: boolean
+  /** A cheap necessary condition used before expensive directory patterns. */
+  canMatch?: (text: string) => boolean
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -150,6 +152,7 @@ function replaceIn(segment: string, rule: Rule): string {
 
 /** Applies the rule to everything between the protected spans (placeholders, and shields for shielded rules). */
 function applyRule(text: string, rule: Rule): string {
+  if (rule.canMatch?.(text) === false) return text
   const protectedSpans = rule.shielded === true ? PLACEHOLDERS_AND_SHIELDS : PLACEHOLDERS_ONLY
   let result = ''
   let last = 0

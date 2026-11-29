@@ -51,7 +51,7 @@ async function fixture() {
   await h.engine.submit(log.events)
   const q = Object.values(log.world.questions).find((q) => q.subject.kind === 'free')!
   const ticket = log.world.tickets[q.ticketId!]!
-  const card = questionCard(log.world, { ...q, text: 'Bitte den Notdienst erst um 18 Uhr anrufen.' }, d.directory)
+  const card = questionCard(log.world, { ...q, text: 'Bitte den Notdienst erst um 18 Uhr anrufen.' }, d.directory, d.clock.now().getTime())
   expect(card.options).toBeUndefined()
   const contact = card.contactCall!.contacts[0]!.id
   const deps = {

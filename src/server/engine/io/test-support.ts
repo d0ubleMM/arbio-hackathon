@@ -236,7 +236,8 @@ export function createHarness(options: { now?: string; view?: ViewOverride; maxU
     clock,
     ids,
     core,
-    models: { perception: createMockPerception(), decision: createRuleBasedDecisionModel(), speechToText: createMockSpeechToText() },
+    models: { perception: createMockPerception(), decision: createRuleBasedDecisionModel(), speechToText: createMockSpeechToText(),
+      localSpeechToText: createMockSpeechToText() },
     channels: { contractor: messaging, verification },
     sinks: { analytics, tickets },
     security: {

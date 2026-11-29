@@ -29,7 +29,9 @@ export function transcribeLocally(config: LocalWhisperConfig, pcm: Buffer, langu
   const language = lang && /^[a-z]{2,3}$/.test(lang) ? lang : 'auto'
   return new Promise((resolve, reject) => {
     const child = execFile(config.executable ?? 'whisper-cli', [
-      '-m', config.modelPath, '-l', language, '-np', '-nt', '-otxt', '-of', '-', '-f', '-',
+      // A regular output basename keeps the stdout segment callback active on piped input.
+      // Output files are disabled by leaving all output-format switches unset.
+      '-m', config.modelPath, '-l', language, '-np', '-nt', '-of', 'speech', '-f', '-',
     ], { timeout: 120_000, killSignal: 'SIGKILL', maxBuffer: 512_000 }, (error, stdout) => {
       if (error) reject(new Error('Local speech transcription failed'))
       else resolve(stdout.trim())

@@ -672,6 +672,12 @@ export interface QuestionCaseAdded {
   caseId: CaseId
 }
 
+export interface QuestionQuoteRequested {
+  type: 'question.quote_requested'
+  questionId: QuestionId
+  staffId: StaffId
+}
+
 export interface QuestionAnswered {
   type: 'question.answered'
   questionId: QuestionId
@@ -1051,6 +1057,7 @@ export type EventPayload =
   | TicketExternalSynced
   | QuestionAsked
   | QuestionCaseAdded
+  | QuestionQuoteRequested
   | QuestionAnswered
   | QuestionWithdrawn
   | KnowledgeStored

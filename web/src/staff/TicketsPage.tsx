@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import type { StaffCaseRow, TicketRow } from '@core/contracts'
 import { compareTicketUrgency } from '../../../src/core/ticket-urgency'
-import { NowProvider, useDemoName, useNow } from '../app/context'
+import { NowProvider, useNow } from '../app/context'
 import { categoryLabel, formatSince, formatWhen, formatWindow } from '../app/format'
 import { errorText, useI18n } from '../app/i18n'
 import { TicketDesk, type DeskMode } from './components/TicketDesk'
@@ -18,23 +18,12 @@ import {
   type TicketIconName,
 } from './components/TicketPresentation'
 import { OWNER_ORDER, ownerGroup, type OwnerGroup } from './logic'
-import { StaffPage, usePublishCounts } from './StaffPage'
+import { useStaffWorkspace } from './StaffPage'
 import { staffHref } from './StaffShell'
-import { useInbox } from './useStaff'
 import './ticket-workspace.css'
 
 export function TicketsPage() {
-  const demo = useDemoName()
-  return (
-    <StaffPage demo={demo}>
-      {(signedIn, signedOut) => <Board key={demo ?? 'live'} demo={demo} enabled={signedIn} onSignedOut={signedOut} />}
-    </StaffPage>
-  )
-}
-
-function Board({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
-  const inbox = useInbox(demo, enabled, 'staffTickets', onSignedOut)
-  usePublishCounts(inbox.view?.counts, inbox.view ? inbox.view.calls ?? [] : undefined)
+  const { inbox } = useStaffWorkspace()
   return (
     <NowProvider frozen={inbox.now}>
       <BoardScreen inbox={inbox} />
@@ -93,7 +82,7 @@ function ToolsMenu({ select }: { select: (mode: DeskMode) => void }) {
   )
 }
 
-function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
+function BoardScreen({ inbox }: { inbox: ReturnType<typeof useStaffWorkspace>['inbox'] }) {
   const { t, lang } = useI18n()
   const l = (de: string, en: string) => (lang === 'de' ? de : en)
   const now = useNow()
@@ -134,7 +123,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     setUnavailable(location.key)
     closeLink()
   }, [inbox.view, linkedId, linkedTicket, location.key, closeLink])
-  const [tab, setTab] = useState<'tickets' | 'cases'>(() => new URLSearchParams(location.search).get('view') === 'cases' ? 'cases' : 'tickets')
+  const tab = new URLSearchParams(location.search).get('view') === 'cases' ? 'cases' : 'tickets'
   const [query, setQuery] = useState('')
   const [owner, setOwner] = useState<OwnerGroup | ''>('')
   const [filter, setFilter] = useState<QueueFilter>('all')
@@ -196,7 +185,13 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const count = tab === 'tickets' ? matchedTickets.length : matchedCases.length
   const shownCount = tab === 'tickets' ? visibleTickets.length : Math.min(limit, count)
   const chooseTab = (value: typeof tab) => {
-    setTab(value)
+    if (value !== tab) {
+      const updated = new URLSearchParams(location.search)
+      if (value === 'cases') updated.set('view', 'cases')
+      else updated.delete('view')
+      void navigate({ pathname: location.pathname, search: updated.toString(), hash: location.hash },
+        { replace: true, preventScrollReset: true, state: location.state })
+    }
     setQuery('')
     setLimit(15)
   }
@@ -404,7 +399,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
             <ul>
               {visibleTickets.map((row) => (
                 <li key={row.ticketId}>
-                  <button type="button" className="tw-ticket-row" onClick={() => selectDesk(row)}>
+                  <button type="button" className="tw-ticket-row" data-ticket={row.ticketId} onClick={() => selectDesk(row)}>
                     <span className="tw-ticket-identity">
                       <span className={`tw-team-mark tw-team-mark--${row.team}`}>
                         <TicketIcon name={teamIcon(row.team)} />

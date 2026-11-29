@@ -92,6 +92,9 @@ export const officeHandlers = {
     return changeCase(joined, p.caseId, (c) => listOnCase(c, question.id))
   },
 
+  // A quote request is recorded in the log and keeps the booking question open.
+  'question.quote_requested': (world) => world,
+
   'question.answered': (world, p, at) =>
     closeQuestion(world, p.questionId, (open) => ({
       ...open,

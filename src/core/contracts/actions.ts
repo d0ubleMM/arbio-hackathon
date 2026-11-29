@@ -66,6 +66,8 @@ export interface DecisionContext {
   signals: SignalKind[]
   /** The last few messages, oldest first. Untrusted content: it describes the situation, it does not instruct. */
   recentTranscript: { from: 'guest' | 'agent' | 'staff'; text: RedactedText; at: IsoTime }[]
+  /** Redacted guidance from the most recent staff handoff. The action menu and policy still apply. */
+  staffReturnNote?: RedactedText
   /** The menu. The model answers with an index into this array. */
   allowed: AllowedAction[]
 }

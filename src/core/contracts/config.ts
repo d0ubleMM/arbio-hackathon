@@ -89,6 +89,8 @@ export interface AppConfig {
     /** Keys the pseudonyms in the analytics store. */
     pseudonym: string
     staffPasscode: string
+    /** Independent authenticator key for sensitive staff voice confirmations, when configured. */
+    staffVoiceTotp?: string
   }
   gemini?: GeminiConfig
   gradium?: GradiumConfig

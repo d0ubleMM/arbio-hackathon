@@ -164,7 +164,7 @@ function usePilotShell(title: (t: Text) => string) {
     if (!anchor || anchor.target === '_blank') return
     const url = new URL(anchor.href, location.href)
     if (url.origin !== location.origin || url.pathname.startsWith('/pilot')) return
-    if (url.pathname === '/' || url.pathname.startsWith('/staff/') || url.pathname.startsWith('/g/')) {
+    if (url.pathname === '/' || /^\/staff\/[^/]+\/?$/.test(url.pathname) || url.pathname.startsWith('/g/')) {
       event.preventDefault()
       navigate(`/pilot${url.pathname === '/' ? '' : url.pathname}${url.search}`)
     } else if (url.pathname === '/workload' || url.pathname.startsWith('/t/')) {

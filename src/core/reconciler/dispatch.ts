@@ -14,7 +14,6 @@ import type {
   WorkRule,
   WorldState,
 } from '@core/contracts'
-import { operatingLanguage } from './brief'
 import { contractorPool, earliestContractor, namedContractor, nextWorkingSlot, pickContractor, timeZoneOf, windowInTime } from './contractors'
 import { dispatchEvents, primaryCase } from './dispatch-events'
 import { byAge, CREW_TEAMS, isFieldWork, RECONCILER } from './keys'
@@ -35,6 +34,7 @@ import {
   questionsOfTicket,
   ruleLabels,
 } from './questions'
+import { newQuoteEnquiry, outstandingQuoteEnquiry } from './quote-enquiry'
 import { formatMoney, formatWindow } from './time'
 import { BACK_OFFICE_LANGUAGE, say, teamWord } from './texts'
 
@@ -95,6 +95,13 @@ function dispatchTicket(world: WorldState, ticket: TicketState, deps: CoreDeps):
     if (c && window && cleaningVisitConfirmed(c, ticket) && Date.parse(window.to) <= now.getTime()) return clarifyCleaningWindow(world, ticket, deps)
     return []
   }
+  const enquiry = outstandingQuoteEnquiry(world, ticket)
+  const sourceQuestionId = enquiry?.request.relatesTo.questionId
+  const sourceQuestion = sourceQuestionId === undefined ? undefined : world.questions[sourceQuestionId]
+  // A legacy unpinned approval may need a replacement question while the firm is still checking.
+  const unpinned = sourceQuestion?.status === 'answered' && sourceQuestion.subject.kind === 'contractor_cost' &&
+    sourceQuestion.subject.contractorId === undefined
+  if (enquiry && !unpinned) return []
   const visitDecisions = [...questionsOfTicket(world, ticket, 'external_contractor'), ...questionsOfTicket(world, ticket, 'contractor_cost')]
     .filter(q => q.status !== 'withdrawn' && (!ticket.dispatchedAt || q.askedAt >= ticket.dispatchedAt))
   if (visitDecisions.some(q => q.subject.kind === 'external_contractor' && q.subject.quote ||
@@ -189,17 +196,9 @@ function afterHours(world: WorldState, ticket: TicketState, contractor: Contract
     if (!contractor.external || approval.payload.type !== 'question.asked') return [approval]
     if (approval.payload.subject.kind !== 'contractor_cost') return [approval]
     approval.payload.subject = { ...approval.payload.subject, awaitingOffer: true }
-    const earlier = Object.values(world.effects).some(e => e.request.purpose === 'availability_enquiry' &&
-      e.request.relatesTo.ticketId === ticket.id && e.request.to.kind === 'contractor' && e.request.to.contractorId === contractor.id &&
-      (!ticket.dispatchedAt || e.requestedAt >= ticket.dispatchedAt))
-    if (earlier) return [approval]
-    const enquiry: NewEvent = { actor: RECONCILER, payload: {
-      type: 'outbound.requested', effectId: deps.ids.next('effect'), purpose: 'availability_enquiry',
-      to: { kind: 'contractor', contractorId: contractor.id }, channel: 'web',
-      content: { kind: 'text', text: say('availabilityEnquiry', operatingLanguage(ticket.scope, deps)) },
-      relatesTo: { ticketId: ticket.id, questionId: approval.payload.questionId },
-    } }
-    return [enquiry, approval]
+    const enquiry = outstandingQuoteEnquiry(world, ticket)
+    if (enquiry?.request.to.kind === 'contractor' && enquiry.request.to.contractorId === contractor.id) return [approval]
+    return [newQuoteEnquiry(ticket, contractor.id, approval.payload.questionId, deps, RECONCILER), approval]
   }
   if (verdict.outcome === 'allow' || verdict.outcome === 'allow_clipped') return viaDispatchPolicy(world, ticket, contractor, undefined, deps)
   return onceNoContractor(world, ticket, undefined, say('whyFeeDenied', L, { rules: ruleLabels(verdict, deps) }), deps)

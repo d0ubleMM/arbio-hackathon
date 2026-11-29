@@ -13,22 +13,21 @@ const DEMO_ME: StaffMeResponse = { staffId: 'stf-demo', name: 'Lena Hartmann' }
 export function useStaffSession(demo: string | null) {
   const [state, setState] = useState<SessionState>(demo ? { status: 'signed_in', me: DEMO_ME } : { status: 'checking' })
   const [attempt, setAttempt] = useState(0)
+  const sessionRevision = useRef(0)
 
   useEffect(() => {
     if (demo) {
       setState({ status: 'signed_in', me: DEMO_ME })
       return
     }
-    let cancelled = false
+    const revision = ++sessionRevision.current
     void api.staffMe().then((result) => {
-      if (cancelled) return
+      if (revision !== sessionRevision.current) return
       if (result.ok) setState({ status: 'signed_in', me: result.data })
       else if (result.error.code === 'unauthorized' || result.error.code === 'forbidden') setState({ status: 'signed_out' })
       else setState({ status: 'error', error: result.error })
     })
-    return () => {
-      cancelled = true
-    }
+    return () => { sessionRevision.current++ }
   }, [demo, attempt])
 
   const login = useCallback(async (passcode: string): Promise<ApiError | null> => {
@@ -41,13 +40,18 @@ export function useStaffSession(demo: string | null) {
 
   const logout = useCallback(async () => {
     if (demo) return
-    await api.staffLogout()
-    setState({ status: 'signed_out' })
+    const revision = ++sessionRevision.current
+    setState({ status: 'checking' })
+    const result = await api.staffLogout()
+    if (revision !== sessionRevision.current) return
+    if (result.ok || isSessionLost(result.error)) setState({ status: 'signed_out' })
+    else setState({ status: 'error', error: result.error })
   }, [demo])
 
   /** A page got 401 or 403 for a request that needs the session: show the sign-in instead of the page. */
   const expired = useCallback(() => {
     if (demo) return
+    sessionRevision.current++
     setState({ status: 'signed_out' })
   }, [demo])
 
@@ -105,7 +109,7 @@ export function useInbox(demo: string | null, enabled: boolean, kind: 'staffInbo
   return { view, error, stream: fixture ? ('live' as const) : stream, now: fixture?.now, demo: fixture?.name ?? null, reload: () => setAttempt((n) => n + 1) }
 }
 
-export function useStaffCase(caseId: string, demo: string | null, enabled: boolean, onSignedOut?: () => void) {
+export function useStaffCase(caseId: string, demo: string | null, enabled: boolean, onSignedOut?: () => void, mutationVersion = 0) {
   const fixture = demo ? fixtureFor(demo, 'staffCase') : null
   // The case view belongs to this case id: opening another case never shows the previous guest's details.
   const scope = scopeOf(caseId, fixture?.name)
@@ -146,7 +150,7 @@ export function useStaffCase(caseId: string, demo: string | null, enabled: boole
       cancelled = true
       clearInterval(timer)
     }
-  }, [caseId, fixture?.name, enabled, attempt])
+  }, [caseId, fixture?.name, enabled, attempt, mutationVersion])
 
   return { view, error, now: fixture?.now, demo: fixture?.name ?? null, reload: () => setAttempt((n) => n + 1) }
 }

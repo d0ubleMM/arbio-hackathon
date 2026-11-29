@@ -115,6 +115,7 @@ export function collectRefs(payload: EventPayload, world: WorldState): EventRefs
       return ofQuestion(world, payload.questionId, payload.caseIds, [payload.ticketId, subjectTicket(payload.subject)])
     case 'question.case_added':
       return ofQuestion(world, payload.questionId, [payload.caseId])
+    case 'question.quote_requested':
     case 'question.answered':
     case 'question.withdrawn':
       return ofQuestion(world, payload.questionId)
