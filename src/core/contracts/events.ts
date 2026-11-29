@@ -187,6 +187,8 @@ export interface CallCaptureWindow {
 }
 
 export interface GuestMessageReceived {
+  /** This feedback answers an earlier completion question and cannot answer another guest prompt. */
+  supersededWorkCheck?: string
   captureWindow?: CallCaptureWindow
   arrivalReply?: TicketId
   type: 'guest.message_received'

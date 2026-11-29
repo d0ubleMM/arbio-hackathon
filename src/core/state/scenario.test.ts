@@ -207,8 +207,12 @@ describe('a dripping tap, end to end', () => {
       systemActions: [],
       verifications: [],
       signals: [],
-      resolution: { reopenCount: 0, checkSentAt: time(26), reportedWorked: true, resolvedAt: time(30), confirmedBy: 'guest' },
+      resolution: {
+        reopenCount: 0, checkSentAt: time(26), reportedWorked: true, resolvedAt: time(30), confirmedBy: 'guest',
+        workCheck: { id: 'event_26', jobs: [{ ticketId: T1, reportCount: 1 }], guestInputCount: 2 },
+      },
       guestContactCount: 1,
+      guestInputsAtDecision: 2,
       lastDecision: { decisionId: D1, chosen: { type: 'instruct_guest', stepId: 'close_fully' }, executed: true, at: time(5) },
       openedAt: time(1),
       lastGuestActivityAt: time(28),

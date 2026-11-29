@@ -1,5 +1,8 @@
-import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation } from '../compensation-request'
-import type { CaseState, FactSpec, GuestAsk, LanguageTag, Playbook, PolicyRules, TranscriptEntry } from '@core/contracts'
+import { isGuestTurn, RENEW_WORK_CHECK } from '../guest-turns'
+import { guestInputCount, sameCompletedWork, selfHelpMayResolve } from '../ticket-desk'
+import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation, outstandingCompensation } from '../compensation-request'
+import type { CaseState, FactSpec, GuestAsk, LanguageTag, Playbook, PolicyRules, TranscriptEntry, WorldState } from '@core/contracts'
+import { RESERVED_FACTS } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import { text } from './labels'
 import { factIsKnown, handedToTeam, moneyText } from './shared'
@@ -14,6 +17,7 @@ import { isAfter } from './time'
 type AskFinder = (c: CaseState, context: AskContext) => GuestAsk | undefined
 
 interface AskContext {
+  world: WorldState
   language: LanguageTag
   playbook: Playbook | undefined
   rules: PolicyRules
@@ -51,16 +55,19 @@ const selfHelpAsk: AskFinder = (c, { language, playbook }) => {
   const latest = c.selfHelp.at(-1)
   if (latest === undefined || latest.worked !== undefined) return undefined
   // Once the team asks about a completed visit, an earlier DIY step no longer owns the guest's reply.
-  if (handedToTeam(c) && c.resolution.checkSentAt && !isAfter(latest.at, c.resolution.checkSentAt)) return undefined
+  if ((handedToTeam(c) || c.resolution.workCheck) && c.resolution.checkSentAt && !isAfter(latest.at, c.resolution.checkSentAt)) return undefined
   const check = playbook?.selfHelp.find((s) => s.id === latest.stepId)?.successCheck
   const question = check === undefined ? text('ask.selfHelp', language) : text('ask.selfHelpCheck', language, { check: pick(check, language) })
   return { kind: 'self_help_result', stepId: latest.stepId, question }
 }
 
-const resolutionAsk: AskFinder = (c, { language }) =>
-  c.resolution.checkSentAt !== undefined && c.resolution.reportedWorked === undefined
-    ? { kind: 'resolution', question: text('ask.resolution', language) }
-    : undefined
+const resolutionAsk: AskFinder = (c, { language, world }) => {
+  if (!c.resolution.checkSentAt || c.resolution.reportedWorked !== undefined) return undefined
+  const check = c.resolution.workCheck
+  if (!check && !selfHelpMayResolve(world, c)) return undefined
+  if (check && (check.guestInputCount !== guestInputCount(c) || !sameCompletedWork(world, c))) return undefined
+  return { kind: 'resolution', question: text('ask.resolution', language), ...(check && { checkId: check.id }) }
+}
 
 function lastAgentMessage(c: CaseState): TranscriptEntry | undefined {
   return c.transcript.findLast((entry) => entry.from === 'agent' && entry.historical !== true)
@@ -96,19 +103,33 @@ const answerAsk: AskFinder = (c, { language, playbook }) => {
   const factKey = question?.relatesTo?.factKey
   if (question === undefined || question.kind !== 'question' || factKey === undefined) return undefined
   if (factIsKnown(c.facts, factKey)) return undefined
-  const guestRepliedSince = c.transcript.some((entry) => entry.from === 'guest' && isAfter(entry.at, question.at))
+  const guestRepliedSince = c.transcript.slice(c.transcript.indexOf(question) + 1).some(isGuestTurn)
   if (guestRepliedSince) return undefined
   const options = optionsOf(playbook?.facts.find((f) => f.key === factKey), language)
   return { kind: 'answer', factKey, question: question.text, ...(options === undefined ? {} : { options }) }
 }
 
-/** In order of priority. */
+const GUEST_DECISIONS: AskFinder[] = [verificationAsk, planAsk, compensationAsk, humanAsk, liveAsk]
+
+/** An outstanding consent or offer takes precedence over asking whether a repair worked. */
+export function hasPendingGuestDecision(c: CaseState, context: AskContext): boolean {
+  return GUEST_DECISIONS.some(find => find(c, context) !== undefined)
+}
+
+export function renewWorkCheckText(c: CaseState, context: AskContext): string | undefined {
+  const check = c.resolution.workCheck
+  if (!check || c.status === 'resolved' || handedToTeam(c) || c.wantsHuman || c.humanOffer?.accepted ||
+      context.playbook?.safety.alwaysHuman || context.rules.alwaysHumanCategories.some(category => category === (c.category ?? context.playbook?.category)) || c.resolution.reportedWorked !== undefined ||
+      check.guestInputCount === guestInputCount(c) || !sameCompletedWork(context.world, c)) return undefined
+  if (outstandingCompensation(c) || c.liveSession?.status === 'started') return undefined
+  // Guests can return to the finished visit from an optional photo or the general "what is the problem?" prompt.
+  const ask = pendingAsk(c, context)
+  if (ask && ask.kind !== 'media' && !(ask.kind === 'answer' && ask.factKey === RESERVED_FACTS.problem)) return undefined
+  return pick(RENEW_WORK_CHECK, context.language)
+}
+
 const FINDERS: AskFinder[] = [
-  verificationAsk,
-  planAsk,
-  compensationAsk,
-  humanAsk,
-  liveAsk,
+  ...GUEST_DECISIONS,
   selfHelpAsk,
   resolutionAsk,
   mediaAsk,

@@ -1,3 +1,4 @@
+import { WORK_CHECK_UNAVAILABLE } from '@core/guest-turns'
 import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { ErrorResponse } from '@core/contracts'
@@ -14,6 +15,9 @@ const MESSAGES: Record<ErrorCode, { en: string; de: string }> = {
   not_found: { en: 'We could not find this.', de: 'Das haben wir nicht gefunden.' },
   unauthorized: { en: 'This link or sign-in is not valid any more.', de: 'Dieser Link oder diese Anmeldung gilt nicht mehr.' },
   forbidden: { en: 'This is not allowed.', de: 'Das ist nicht erlaubt.' },
+  completion_unavailable: WORK_CHECK_UNAVAILABLE,
+  completion_changed: { en: 'That completion question has expired. Please check the current question before answering again.',
+    de: 'Diese Abschlussfrage ist abgelaufen. Bitte prüfe die aktuelle Frage, bevor du erneut antwortest.' },
   invalid_request: { en: 'Something in this request is not right. Please try again.', de: 'Etwas an dieser Anfrage stimmt nicht. Bitte versuch es noch einmal.' },
   rate_limited: { en: 'Too many requests. Please wait a moment.', de: 'Zu viele Anfragen. Bitte warte einen Moment.' },
   too_large: { en: 'This file is too large.', de: 'Diese Datei ist zu groß.' },
@@ -26,6 +30,8 @@ const STATUS: Record<ErrorCode, ContentfulStatusCode> = {
   unauthorized: 401,
   forbidden: 403,
   invalid_request: 400,
+  completion_unavailable: 409,
+  completion_changed: 409,
   rate_limited: 429,
   too_large: 413,
   unavailable: 503,

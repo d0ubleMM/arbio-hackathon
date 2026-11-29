@@ -1,5 +1,6 @@
 import { detectGuestEmergency } from '@core/guest-emergency'
 import { RESERVED_FACTS } from '@core/contracts'
+import { isConversationTurn, workCheckReference } from '@core/guest-turns'
 import type {
   CaseClassified,
   CaseHistoryImported,
@@ -153,7 +154,8 @@ const SPEAKER_OF: Record<TranscriptEntry['from'], ExtractionContext['conversatio
 /** The transcript before the entry that is being read; all of it if the text is not a transcript entry. */
 function linesBefore(caseState: CaseState, messageId: MessageId | undefined): TranscriptEntry[] {
   const index = messageId === undefined ? -1 : caseState.transcript.findIndex(entry => entry.id === messageId)
-  return index === -1 ? caseState.transcript : caseState.transcript.slice(0, index)
+  const before = index === -1 ? caseState.transcript : caseState.transcript.slice(0, index)
+  return before.filter(isConversationTurn)
 }
 
 /**
@@ -204,7 +206,18 @@ async function extract(ctx: IoContext, reading: Reading, playbook: Playbook | un
   const input: ExtractInput & { context: ExtractionContext } = { text: reading.text, language: caseState.language, specs, known: knownFor(specs, caseState, redact), context }
   const result = await attempt(ctx, 'fact extraction', fields, () => deps.models.perception.extractFacts(input), undefined)
   if (result === undefined) return false
-  const checked = checkFacts(result.facts, specs, caseState.facts)
+  // A recovered connection can fail again while a different job keeps this case open.
+  // Only the new guest report may supersede the already confirmed connection.
+  let known = caseState.facts
+  if (reading.origin === 'guest_message' && playbook?.id === 'wifi' && caseState.owner.kind === 'agent' &&
+      caseState.status !== 'resolved' && caseState.status !== 'handed_over' && caseState.resolution.reportedWorked !== true &&
+      known['wifi.restored']?.value === true && Array.isArray(result.facts) &&
+      result.facts.some(fact => fact?.key === 'wifi.restored' && fact.value === false && fact.confidence >= 0.8) &&
+      !result.facts.some(fact => fact?.key === 'wifi.recovery_only' && fact.value === true)) {
+    known = { ...known }
+    delete known['wifi.restored']
+  }
+  const checked = checkFacts(result.facts, specs, known)
   for (const reason of checked.rejected) events.push(flag('model_output_rejected', reason, caseState.id, reading.cause))
   const at = ctx.now()
   const assertions: FactAssertion[] = onlyNews(checked.facts, caseState.facts).map(fact => ({
@@ -313,7 +326,7 @@ async function structuredAnswer(ctx: IoContext, caseState: CaseState, event: Eve
 
 export async function perceiveGuestMessage(ctx: IoContext, event: EventEnvelope<GuestMessageReceived>, world: WorldState): Promise<NewEvent[]> {
   const caseState = world.cases[event.payload.caseId]
-  if (caseState === undefined || detectGuestEmergency(event.payload.text)) return []
+  if (caseState === undefined || detectGuestEmergency(event.payload.text) || workCheckReference(caseState, event.payload)) return []
   if (event.payload.structured !== undefined) return structuredAnswer(ctx, caseState, event)
   // The web guest already explicitly requested the desk in this batch. A pure contact command
   // needs no provider round trip. A combined message about the incident still yields case facts.

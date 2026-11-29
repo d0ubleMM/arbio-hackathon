@@ -420,6 +420,8 @@ function closeIfDone(world: WorldState, ticket: TicketState, deps: CoreDeps): Ne
   const unresolved = linked.filter((c) => c.status !== 'resolved')
   if (ticket.derivedFrom.playbookId === DESK_PLAYBOOK && ticket.scope.level !== 'reservation' && !workReportedDone(ticket)) return []
   if (unresolved.length === 0) {
+    // A historical timeout is no guest confirmation of a reported visit.
+    if (ticket.status === 'done_unconfirmed' && linked.some(c => c.resolution.confirmedBy === 'timeout')) return []
     const closable = ticket.scope.level === 'reservation' || workReportedDone(ticket) || OFFICE_TEAMS.has(ticket.team)
     return closable ? [close(ticket, 'guest_confirmed')] : []
   }

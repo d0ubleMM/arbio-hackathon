@@ -1,3 +1,4 @@
+import { isConversationTurn } from '../guest-turns'
 import type {
   AgentMessageKind,
   CaseState,
@@ -85,7 +86,7 @@ function isAnswer(entry: TranscriptEntry, previous: TranscriptEntry | undefined,
 export function countNewContacts(c: CaseState): { count: number; since: string } {
   const base = baseline(c)
   const prompts = promptsOutsideTranscript(c)
-  const live = c.transcript.filter((e) => e.historical !== true)
+  const live = c.transcript.filter(e => e.historical !== true && isConversationTurn(e))
   let count = 0
   live.forEach((entry, index) => {
     if (entry.from !== 'guest') return

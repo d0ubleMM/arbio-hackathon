@@ -230,9 +230,12 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
     expect(c.transcript).toStrictEqual(before.cases[C1].transcript)
   },
 
-  'resolution.check_sent': ({ before, next, at }) => {
+  'resolution.check_sent': ({ before, next, at, eventId }) => {
     const c = next.cases[C1]
-    expect(c.resolution).toStrictEqual({ reopenCount: 0, checkSentAt: at })
+    expect(c.resolution).toStrictEqual({
+      reopenCount: 0, checkSentAt: at,
+      workCheck: { id: eventId, jobs: [{ ticketId: T1, reportCount: 0 }], guestInputCount: 2 },
+    })
     expect(c.lastAgentActivityAt).toBe(at)
     expect(c.status).toBe(before.cases[C1].status)
   },
