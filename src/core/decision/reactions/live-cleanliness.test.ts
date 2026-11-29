@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asId, isoTime } from '@core/contracts'
-import type { CaseId, LiveCleanlinessComparison, LiveInspectionResult, MediaId, TicketCreated, TicketId } from '@core/contracts'
+import type { CaseId, ContractorId, LiveCleanlinessComparison, LiveInspectionResult, MediaId, TicketCreated, TicketId } from '@core/contracts'
 import { ticketPhase } from '../../reconciler/tickets'
 import { absorbLiveResult } from './live'
 import { Harness, openCase, S01, testDeps } from './test-support'
@@ -29,7 +29,8 @@ function fixture() {
       endedAt: deps.clock.now().toISOString(), endReason: 'complete', facts: [], transcript: [], selfHelp: [],
       stills: [], clips: [], missingEvidence: [], summary: [], cleanlinessComparison: comparison }
     const events = absorbLiveResult(h.world, id, result, { stills: [], clips: [] }, deps)
-    return h.submit(...events.map(e => e.payload))
+    const payloads = events.map(e => e.payload)
+    return [...payloads, ...h.submit(...payloads)]
   }
   const jobs = () => Object.values(h.world.tickets)
   const finish = (ticketId: TicketId) => h.given({ type: 'ticket.work_reported', ticketId,
@@ -87,6 +88,56 @@ describe('live comparison into cleaning work', () => {
     const after = inspect(clean)
     expect(after).toContainEqual(expect.objectContaining({ type: 'resolution.check_sent', ticketIds: jobs().map(t => t.id) }))
     expect(after.some(e => e.type === 'resolution.reported' || e.type === 'case.resolved')).toBe(false)
+  })
+
+  it('matches phase, job, stay and incarnation for a maintenance crew’s before photo', () => {
+    const { inspect, jobs, h, finish } = fixture()
+    const sample = inspect(dirty).find((e): e is TicketCreated => e.type === 'ticket.created')!
+    const sourceId = asId<TicketId>('maintenance-job')
+    const tech = asId<ContractorId>('crew-test')
+    h.given({ ...sample, ticketId: sourceId, team: 'maintenance', category: 'heating',
+      scope: { level: 'unit', unitId: S01.unitId, buildingId: S01.buildingId },
+      derivedFrom: { playbookId: 'heating', playbookVersion: 1, workRuleId: 'heater_visit' } })
+    h.given({ type: 'ticket.accepted', ticketId: sourceId, contractorId: tech })
+    const evidence = { caseId: id, ticketId: sourceId, contractorId: tech, visitId: 'visit-2', subject: 'Heizkörper',
+      kind: 'photo', phase: 'before', mediaId: 'before-this-visit', recordedAt: '2026-11-28T09:05:00.000Z' }
+    Object.assign(h.world.tickets[sourceId], { visitEvidence: [
+      { ...evidence, mediaId: 'old-before', visitId: 'visit-1' }, evidence,
+      { ...evidence, mediaId: 'after-this-visit', phase: 'after' },
+    ] })
+    finish(sourceId)
+    h.at('2026-11-28T11:00:00Z')
+    for (const ref of ['old-before', 'after-this-visit', 'not-on-the-job']) {
+      const observed = inspect({ ...dirty, referencePurpose: 'before_work', sourceTicketId: sourceId, referenceMediaId: ref })
+      expect(observed).toContainEqual(expect.objectContaining({ type: 'live.session_completed',
+        cleanlinessComparison: expect.objectContaining({ verdict: 'unclear' }) }))
+      expect(jobs()).toHaveLength(2)
+    }
+    const stillDirty = { ...clean, referencePurpose: 'before_work' as const, sourceTicketId: sourceId,
+      referenceMediaId: evidence.mediaId, currentDirt: { area: 'Heizkörper', observation: 'Der Schmutz ist noch sichtbar.' } }
+    inspect(stillDirty)
+    inspect(stillDirty)
+    expect(jobs()).toHaveLength(3)
+    expect(jobs().filter(t => t.team === 'cleaning')).toHaveLength(2)
+    expect(h.world.tickets[sourceId].status).toBe('done_unconfirmed')
+  })
+
+  it('uses the active cleaning job when its own before photograph was shown', () => {
+    const { inspect, jobs, h } = fixture()
+    inspect(dirty)
+    const job = jobs()[0]
+    const tech = asId<ContractorId>('crew-test')
+    h.given({ type: 'ticket.accepted', ticketId: job.id, contractorId: tech })
+    Object.assign(h.world.tickets[job.id], { visitEvidence: [{ caseId: id, ticketId: job.id, contractorId: tech,
+      visitId: 'first', subject: current.area, kind: 'photo', phase: 'before', mediaId: 'before-this-visit', recordedAt: '2026-11-28T09:05:00.000Z' }] })
+    inspect({ ...dirty, referencePurpose: 'before_work', sourceTicketId: job.id, referenceMediaId: 'before-this-visit' })
+    expect(jobs()).toHaveLength(1)
+    const kitchen = { ...dirty, verdict: 'unclear' as const, sameArea: false, referencePurpose: 'before_work' as const,
+      sourceTicketId: job.id, referenceMediaId: 'before-this-visit', currentDirt: { area: 'Küchenboden', observation: 'Essensreste am Boden.' } }
+    inspect(kitchen)
+    inspect(kitchen)
+    expect(jobs()).toHaveLength(2)
+    expect(jobs()[1].brief.problem).toEqual(['Küchenboden', 'Essensreste am Boden.'])
   })
 
   it('keeps a different case or unit ticket outside the comparison', () => {

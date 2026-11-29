@@ -1,3 +1,4 @@
+import { cleaningOutcome } from './live-cleanliness'
 import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
 import type {
   CaseId,
@@ -311,5 +312,6 @@ export function absorbLiveResult(
   ]
   // Evaluate an inspection after this call’s guest transcript and consent-related events are folded.
   if (comparison) payloads.push(completion)
-  return payloads.map((payload) => ({ actor: LIVE_ACTOR, payload }))
+  const events = payloads.map(payload => ({ actor: LIVE_ACTOR, payload }))
+  return comparison ? [...events, ...cleaningOutcome(world, completion, deps)] : events
 }

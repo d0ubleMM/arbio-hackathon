@@ -441,7 +441,7 @@ export const caseHandlers = {
     liveSession: {
       status: 'completed',
       ...(c.liveSession?.startedAt ? { startedAt: c.liveSession.startedAt } : {}),
-      ...(p.cleanlinessComparison ? { cleanlinessComparison: p.cleanlinessComparison } : {}),
+      ...(p.cleanlinessComparison ? { cleanlinessComparison: p.cleanlinessComparison, comparisonGuestInputCount: c.guestContactCount } : {}),
       sessionId: p.sessionId,
       openPoints: c.liveSession?.openPoints ?? [],
       endReason: p.endReason,

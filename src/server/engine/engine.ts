@@ -413,7 +413,8 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
       const events = await guarded(logger, 'decision.absorbLiveResult', () => core.decision.absorbLiveResult(loop.world(), caseId, feedback, mediaIds, coreDeps), {
         caseId,
       })
-      await loop.run(events)
+      // The receipt, ticket and guest response must survive a restart together. A retry observes all of them or none.
+      await loop.run(events, { atomic: result.cleanlinessComparison !== undefined })
     })
   }
 

@@ -209,6 +209,7 @@ export interface CaseState {
     status: 'offered' | 'started' | 'completed'
     startedAt?: IsoTime
     cleanlinessComparison?: import('./events').LiveSessionCompleted['cleanlinessComparison']
+    comparisonGuestInputCount?: number
     sessionId?: string
     openPoints: string[]
     endReason?: LiveEndReasonCode

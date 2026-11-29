@@ -8,7 +8,7 @@ const ARRIVAL_RULES = new Set(['cleaning_partner_decides', 'quick_clean', 'clean
 
 /** Once the inspection has its own job, do not propose a second arrival clean or internal review for it. */
 export function newArrivalCleaning(c: CaseState, rule: WorkRule, world: WorldState): boolean {
-  return c.playbookId === 'cleanliness' && !!c.liveSession?.cleanlinessComparison && ARRIVAL_RULES.has(rule.id) &&
+  return c.playbookId === 'cleanliness' && !!c.liveSession?.cleanlinessComparison && c.liveSession.comparisonGuestInputCount === c.guestContactCount && ARRIVAL_RULES.has(rule.id) &&
     !c.plan?.steps.some(s => s.workRuleId === rule.id) && !c.ticketIds.some(id => world.tickets[id]?.derivedFrom.workRuleId === rule.id)
 }
 
@@ -34,7 +34,7 @@ export function cleaningVisitConfirmed(c: CaseState, ticket: TicketState): boole
 /** A source job may never introduce evidence from a different stay or a shared building job. */
 export function ownCleaningWork(c: CaseState, t: TicketState | undefined): t is TicketState {
   return !!t && t.caseIds.length === 1 && t.caseIds[0] === c.id && c.ticketIds.includes(t.id) &&
-    t.scope.level === 'reservation' && scopeCovers(t.scope, c)
+    t.scope.level !== 'building' && scopeCovers(t.scope, c)
 }
 
 export function liveCleaningJob(t: Pick<TicketState, 'derivedFrom'>): boolean {
@@ -51,13 +51,15 @@ interface VisitPhoto {
   kind: string
   mediaId: string
   subject: string
+  recordedAt: string
 }
 
 function beforePhoto(c: CaseState, job: TicketState & { visitEvidence?: readonly VisitPhoto[] }, mediaId?: string) {
   const visit = job.visitEvidence?.at(-1)
   if (!visit || visit.contractorId !== job.contractorId) return undefined
   return job.visitEvidence?.find(photo => photo.mediaId === mediaId && photo.phase === 'before' && photo.kind === 'photo' &&
-    photo.caseId === c.id && photo.ticketId === job.id && photo.visitId === visit.visitId && photo.contractorId === job.contractorId)
+    photo.caseId === c.id && photo.ticketId === job.id && photo.visitId === visit.visitId && photo.contractorId === job.contractorId &&
+    (!job.acceptedAt || photo.recordedAt >= job.acceptedAt) && (!job.dispatchedAt || photo.recordedAt >= job.dispatchedAt))
 }
 
 /** The comparison adapter supplies structured observations. Text, transcripts and generic inferred facts cannot authorize work. */
@@ -83,8 +85,8 @@ export function checkedCleanliness(world: WorldState, c: CaseState, result: Live
   return {
     verdict, sameArea: !!matched, observation, nextView: line(raw.nextView),
     ...(matched && raw.referenceMediaId ? { referenceMediaId: raw.referenceMediaId, referencePurpose: raw.referencePurpose } : {}),
-    ...(before && source ? { sourceTicketId: source.id } : {}),
-    ...(before ? { room: line(before.subject) } : directoryPhoto && matched ? { room: line(directoryPhoto.room) } : {}),
+    ...(matched && before && source ? { sourceTicketId: source.id } : {}),
+    ...(matched && before ? { room: line(before.subject) } : matched && directoryPhoto ? { room: line(directoryPhoto.room) } : {}),
     ...(currentArea && currentObservation ? { currentDirt: { area: currentArea, observation: currentObservation } } : {}),
   } as const
 }
