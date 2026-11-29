@@ -18,6 +18,10 @@ import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
 import { COST, guestCaseGrant, guestGrant, limit, own, viewDeps } from './guards'
 import { guestOwnsCase } from '@core/guest-access'
+import { requestsHumanCall } from '@shared/human-call-intent'
+import { handedToTeam } from '@core/visibility/shared'
+import { callLifecycle } from '../voice-handover/coordinator'
+import { latestReview } from '../voice-handover/proposal'
 import { caseReleases } from '@core/visibility/guest-releases'
 import { grantRelease, registerGuestRelease } from './guest-release'
 import { serveMedia } from './media'
@@ -51,6 +55,11 @@ function guestCaseJson(c: Context<AppEnv>, deps: HttpDeps, caseId: CaseId): Resp
   return c.json(deps.core.visibility.guestCase(deps.engine.world(), caseId, viewDeps(deps)))
 }
 
+function currentCaseAccessError(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId): Response | undefined {
+  if (!guestOwnsCase(own(deps.engine.world().cases, caseId), deps.directory.getReservation(reservationId))) return fail(c, 'not_found')
+  if (deps.tokens.verifyGuestToken(c.req.param('token') ?? '')?.reservationId !== reservationId) return fail(c, 'unauthorized')
+}
+
 /** Appends the guest's events and answers with the guest's view of the case after the loop went quiet. */
 async function submitAndView(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, payloads: EventPayload[], when?: (world: WorldState) => boolean): Promise<Response> {
   const actor = guestActor(reservationId)
@@ -58,11 +67,33 @@ async function submitAndView(c: Context<AppEnv>, deps: HttpDeps, reservationId: 
   const token = c.req.param('token') ?? ''
   const current = (world:WorldState) => deps.tokens.verifyGuestToken(token)?.reservationId === reservationId &&
     guestOwnsCase(own(world.cases,caseId),deps.directory.getReservation(reservationId)) && (!when || when(world))
-  const written = await deps.engine.submit(events,current)
-  if (!guestOwnsCase(own(deps.engine.world().cases,caseId),deps.directory.getReservation(reservationId))) return fail(c,'not_found')
-  if (deps.tokens.verifyGuestToken(token)?.reservationId !== reservationId) return fail(c,'unauthorized')
+  const written = await deps.engine.submit(events, current, { atomic: events.length > 1 })
+  const refused = currentCaseAccessError(c, deps, reservationId, caseId)
+  if (refused) return refused
   if (written.length === 0) return conflict(c)
   return guestCaseJson(c, deps, caseId)
+}
+
+/** Only a new request made during the same assistant-owned episode may ring the desk. */
+function callRequestRevision(deps: HttpDeps, world: WorldState, caseId: CaseId): number | undefined {
+  const current = own(world.cases, caseId)
+  if (!current || current.status === 'resolved' || handedToTeam(current)) return undefined
+  const history = deps.engine.eventsOfCase(caseId)
+  const call = callLifecycle(history)
+  if (call.phase === 'assistant' && latestReview(history)?.status !== 'review') return call.phaseRevision
+}
+
+async function submitGuestText(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, text: string) {
+  const message: EventPayload = { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text, via: 'chat', mediaIds: [] }
+  const revision = requestsHumanCall(text) ? callRequestRevision(deps, deps.engine.world(), caseId) : undefined
+  if (revision !== undefined) {
+    const stillEligible = (world: WorldState) => callRequestRevision(deps, world, caseId) === revision
+    // Request first: schedule the handover before any secondary inference from this message.
+    const result = await submitAndView(c, deps, reservationId, caseId, [{ type: 'human.requested', caseId }, message], stillEligible)
+    if (result.status !== 409 || stillEligible(deps.engine.world())) return result
+    // Ownership changed while queued. Retain the original chat line without ringing the desk twice.
+  }
+  return submitAndView(c, deps, reservationId, caseId, [message])
 }
 
 /** Fact keys the agent asked this guest about: the open ask and every earlier question in the chat. */
@@ -167,9 +198,7 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     })
     if (!caseId || deps.tokens.verifyGuestToken(token)?.reservationId !== grant.reservationId) return fail(c,'unauthorized')
     if (body.data.text === undefined) return guestCaseJson(c, deps, caseId)
-    return submitAndView(c, deps, grant.reservationId, caseId, [
-      { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text: body.data.text, via: 'chat', mediaIds: [] },
-    ])
+    return submitGuestText(c, deps, grant.reservationId, caseId, body.data.text)
   })
 
   on(app, 'guestCase', (c) => {
@@ -209,9 +238,7 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!grant.ok) return grant.response
     const body = await readJson(c, schema.guestMessage)
     if (!body.ok) return body.response
-    return submitAndView(c, deps, grant.reservationId, grant.caseId, [
-      { type: 'guest.message_received', caseId: grant.caseId, messageId: deps.ids.next('message'), text: body.data.text, via: 'chat', mediaIds: [] },
-    ])
+    return submitGuestText(c, deps, grant.reservationId, grant.caseId, body.data.text)
   })
 
   on(app, 'guestAnswer', async (c) => {
@@ -263,7 +290,14 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!grant.ok) return grant.response
     const body = await readJson(c, schema.empty)
     if (!body.ok) return body.response
-    return submitAndView(c, deps, grant.reservationId, grant.caseId, [{ type: 'human.requested', caseId: grant.caseId }])
+    const { caseId, reservationId } = grant
+    const revision = callRequestRevision(deps, deps.engine.world(), caseId)
+    const currentView = () => currentCaseAccessError(c, deps, reservationId, caseId) ?? guestCaseJson(c, deps, caseId)
+    if (revision === undefined) return currentView()
+    const stillEligible = (world: WorldState) => callRequestRevision(deps, world, caseId) === revision
+    const response = await submitAndView(c, deps, reservationId, caseId, [{ type: 'human.requested', caseId }], stillEligible)
+    if (response.status === 409 && !stillEligible(deps.engine.world())) return currentView()
+    return response
   })
 }
 

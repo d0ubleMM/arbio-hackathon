@@ -33,6 +33,52 @@ function fixture(origin = local) {
   return { store, app, legacy, post, login, advance }
 }
 
+it.each([
+  { api:'/api/pilot/g/', text:'Können wir kurz telefonieren?' },
+  { api:'/api/g/', text:'I would like to speak to a person.' },
+])('delivers the first chat call request from $api to the desk exactly once', async ({api,text}) => {
+  const { app, store, login, post } = fixture()
+  const staff = await login()
+  const desk = () => app.request(local + '/api/pilot/desk', { headers:{ cookie:staff } })
+  const { reservations } = await (await desk()).json() as {reservations:{id:string}[]}
+  const opened = await post('/api/pilot/cases', { reservationId:reservations[0].id, language:'de' }, staff)
+  const { caseId,guestUrl } = await opened.json() as {caseId:CaseId;guestUrl:string}
+  const guest = api + new URL(guestUrl).pathname.split('/').at(-2) + '/cases/' + caseId + '/call'
+  const turn = {key:randomUUID(),text}
+  const first = await post(guest + '/turn', turn)
+  expect(first.status).toBe(200)
+  const {callId,phase} = await first.json() as {callId:string;phase:string}
+  expect(phase).toBe('waiting')
+  expect(callId).toBeTruthy()
+  expect(await (await post(guest + '/turn', turn)).json()).toMatchObject({callId,phase:'waiting'})
+  const ledger = store.engine.eventsOfCase(caseId)
+  const messages = ledger.filter(e => e.payload.type === 'guest.message_received')
+  expect(messages.map(e => e.payload)).toEqual([expect.objectContaining({text,via:'chat'})])
+  expect(ledger.filter(e => e.payload.type === 'human.requested')).toHaveLength(1)
+  expect(ledger.filter(e => e.payload.type === 'case.handed_over')).toHaveLength(1)
+  const waiting = await (await desk()).json() as {cases:{id:string;phase:string}[]}
+  expect(waiting.cases).toContainEqual(expect.objectContaining({id:caseId,phase:'waiting'}))
+  const joined = await post('/api/pilot/cases/' + caseId + '/call/join',{callId},staff)
+  expect(await joined.json()).toMatchObject({callId,phase:'staff',ownsCall:true})
+  expect(await (await app.request(local + guest)).json()).toMatchObject({callId,phase:'staff'})
+  const staffCall = '/api/pilot/cases/' + caseId + '/call'
+  const ended = await post(staffCall + '/return',{callId},staff)
+  const {proposal} = await ended.json() as {proposal:{revision:string}}
+  const review = await (await app.request(local + guest)).json()
+  expect(review).toMatchObject({phase:'assistant',teamCallOnHold:true})
+  expect(review).not.toHaveProperty('callId')
+  const duringReview = await post(guest + '/turn',{key:randomUUID(),text:'Please call me back.'})
+  expect(await duringReview.json()).toMatchObject({teamCallOnHold:true})
+  expect(store.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'case.handed_over')).toHaveLength(1)
+  expect((await post(staffCall + '/decline',{callId,revision:proposal.revision},staff)).status).toBe(200)
+  expect(await (await app.request(local + guest)).json()).not.toHaveProperty('teamCallOnHold')
+  const redial = await post(guest + '/turn',{key:randomUUID(),text})
+  const next = await redial.json() as {callId:string;phase:string}
+  expect(next.phase).toBe('waiting')
+  expect(next.callId).toBeTruthy()
+  expect(next.callId).not.toBe(callId)
+})
+
 it('binds a call and its review to the winning staff session and permits an explicit claim after logout', async () => {
   const { app, store, legacy, login, post } = fixture()
   const [one, two] = await Promise.all([login(), login()])

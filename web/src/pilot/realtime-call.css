@@ -1,5 +1,10 @@
 .gc-live-start { margin-left:auto; display:inline-flex; align-items:center; gap:7px; padding:8px 12px; min-height:44px; border-radius:22px; border:1px solid #819e8d; background:transparent; color:#fffdf4; font:inherit; font-size:.86rem; font-weight:600; cursor:pointer; }
-.gc-live-start + .gc-details { margin-left:0; }
+.gc-call-actions { margin-inline-start:auto; display:flex; align-items:center; gap:6px; }
+.gc-call-actions + .gc-details { margin-inline-start:0; }
+.gc-call-actions .gc-live-start { justify-content:center; min-width:44px; }
+.gc-phone { background:#e2edcf; color:#19483a; border-color:#e2edcf; }
+.gc-call-actions .gc-phone:hover { background:#cee1b9; }
+.gc-call-actions .gc-live-start:disabled { opacity:.6; cursor:default; }
 .gc-live-start:hover { background:#345846; }
 .rt-call { box-sizing:border-box; width:min(410px,calc(100vw - 24px)); max-height:90dvh; overflow:auto; color:#193b31; border:1px solid #bac8b9; background:#fffef8; border-radius:20px; box-shadow:0 20px 80px #102b2340; padding:0 20px 20px; font:450 16px/1.5 Inter,system-ui,sans-serif; overscroll-behavior:contain; }
 .rt-call::backdrop { background:#132c25a8; }

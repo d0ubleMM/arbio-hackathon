@@ -309,6 +309,7 @@ export interface GuestHomeData {
   now: string | undefined
   caseHref: (caseId: string) => string
   openCase: (text: string, lang: Lang) => Promise<ApiError | null>
+  callTeam: (existing: GuestCaseView | undefined, text: string, lang: Lang) => Promise<ApiError | null>
   /** Opens a case without text and attaches a dictated description. */
   openCaseWithVoice: (capture: CaptureResult, lang: Lang) => Promise<ApiError | null>
   busy: boolean
@@ -317,6 +318,11 @@ export interface GuestHomeData {
 
 export function useGuestHome(token: string, demoName: string | null): GuestHomeData {
   const navigate = useNavigate()
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const fixture = demoName ? fixtureFor(demoName, 'guestHome') : null
   // The stay, the flat and the cases belong to this link: another link never shows them, not even briefly.
   const scope = scopeOf(token, fixture?.name)
@@ -360,10 +366,29 @@ export function useGuestHome(token: string, demoName: string | null): GuestHomeD
     const from = scopeRef.current
     setBusy(true)
     const result = await api.guestOpenCase(token, { text, language: lang })
-    if (scopeRef.current !== from) return null
+    if (!mounted.current || scopeRef.current !== from) return null
     setBusy(false)
     if (!result.ok) return result.error
     navigate(`/c/${encodeURIComponent(token)}/case/${encodeURIComponent(result.data.caseId)}`)
+    return null
+  }
+
+  const callTeam: GuestHomeData['callTeam'] = async (existing, text, lang) => {
+    if (fixture) {
+      const waiting = findFixture('guest-handed-over-waiting')
+      if (waiting) navigate(fixturePath(waiting))
+      return null
+    }
+    if (!existing) return openCase(text, lang)
+    if (existing.handledBy !== 'team' && existing.canRequestHuman && !existing.resolved) {
+      const from = scopeRef.current
+      setBusy(true)
+      const requested = await api.guestHuman(token, existing.caseId)
+      if (!mounted.current || scopeRef.current !== from) return null
+      setBusy(false)
+      if (!requested.ok) return requested.error
+    }
+    navigate(caseHref(existing.caseId))
     return null
   }
 
@@ -372,18 +397,18 @@ export function useGuestHome(token: string, demoName: string | null): GuestHomeD
     const from = scopeRef.current
     setBusy(true)
     const opened = await api.guestOpenCase(token, { language: lang })
-    if (scopeRef.current !== from) return null
+    if (!mounted.current || scopeRef.current !== from) return null
     if (!opened.ok) {
       setBusy(false)
       return opened.error
     }
     const caseId = opened.data.caseId
     const uploaded = await api.guestMedia(token, caseId, capture.blob, { kind: 'audio', capturedLive: true, durationSeconds: capture.durationSeconds })
-    if (scopeRef.current !== from) return null
+    if (!mounted.current || scopeRef.current !== from) return null
     setBusy(false)
     navigate(`/c/${encodeURIComponent(token)}/case/${encodeURIComponent(caseId)}`)
     return uploaded.ok ? null : uploaded.error
   }
 
-  return { view, loadError, demo: fixture?.name ?? null, now: fixture?.now, caseHref, openCase, openCaseWithVoice, busy, reload: () => setAttempt((n) => n + 1) }
+  return { view, loadError, demo: fixture?.name ?? null, now: fixture?.now, caseHref, openCase, callTeam, openCaseWithVoice, busy, reload: () => setAttempt((n) => n + 1) }
 }

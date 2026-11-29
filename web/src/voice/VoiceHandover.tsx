@@ -1,3 +1,4 @@
+import { guestCallRequest } from '../../../src/shared/human-call-entry'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref, type RefObject } from 'react'
 import './handover.css'
 import { GuestChatComposer } from '../pilot/GuestChatComposer'
@@ -17,8 +18,9 @@ export interface VoiceHandoverProps {
   returnFormId?: string
   returnFormRef?: Ref<HTMLFormElement>
   onCallChange?: () => void
-  guestChat?: { attach: () => void; attachmentOpen: boolean; delivered: () => void }
+  guestChat?: { phoneSlot?: HTMLElement | null; attach: () => void; attachmentOpen: boolean; delivered: () => void }
   compact?: boolean
+  guestCaseHandler?: 'assistant' | 'team'
   transcriptionAllowed?: boolean
   automaticFollowUp?: boolean
   onGuestHangup?: () => Promise<void>
@@ -32,6 +34,7 @@ interface CallView {
   audio?: { transcription: boolean; transport: 'direct' | 'turn' | 'https' | null }
   iceServers?: RTCIceServer[]
   phase: Phase
+  teamCallOnHold?: true
   callId?: string
   ownerId?: string
   mayJoin?: boolean
@@ -51,6 +54,8 @@ class TranscriptionDisabled extends Error {}
 
 const strings = {
   de: {
+    caseWithTeam: 'Dein Anliegen ist beim Team.',
+    audioUnavailable: 'Ein Audiogespräch ist gerade nicht möglich. Du kannst hier im Chat mit dem Team schreiben.',
     capturePaused: 'Die Mitschrift ist unterbrochen.', resumeCapture: 'Mitschrift fortsetzen',
     discardAndEnd: 'Ungesendete Beiträge verwerfen und auflegen',
     staffSession: 'Teamsitzung', claimReview: 'Prüfung übernehmen', reviewElsewhere: 'Eine andere Teamsitzung prüft diesen Vorschlag.',
@@ -77,6 +82,8 @@ const strings = {
     maintenance: 'Haustechnik', cleaning: 'Reinigung', local_ops: 'Team vor Ort', guest_comms: 'Gästeservice', finance: 'Finanzen',
   },
   en: {
+    caseWithTeam: 'The team has your request.',
+    audioUnavailable: 'Audio calling is currently unavailable. You can continue chatting with the team here.',
     capturePaused: 'Transcription paused.', resumeCapture: 'Resume transcription',
     discardAndEnd: 'Discard unsent contributions and end call',
     staffSession: 'Staff session', claimReview: 'Take over review', reviewElsewhere: 'Another staff session is reviewing this proposal.',
@@ -128,7 +135,7 @@ export function VoiceHandover(props: VoiceHandoverProps) {
     onInsert={props.onInsert} canInsert={props.canInsert} returnFormId={props.returnFormId}
     returnFormRef={props.returnFormRef} onCallChange={props.onCallChange} compact={props.compact} language={props.language} onPhaseChange={props.onPhaseChange}
     transcriptionAllowed={props.transcriptionAllowed} automaticFollowUp={props.automaticFollowUp} composerSendRef={props.composerSendRef}
-    onGuestHangup={props.onGuestHangup} />
+    onGuestHangup={props.onGuestHangup} guestCaseHandler={props.guestCaseHandler} />
 }
 
 type CallControlsProps = Omit<VoiceHandoverProps, 'caseId' | 'token' | 'basePath'> & {
@@ -138,7 +145,7 @@ type CallControlsProps = Omit<VoiceHandoverProps, 'caseId' | 'token' | 'basePath
 
 function CallControls({
   base, role, compact, language, onPhaseChange, guestChat, onGuestHangup, onInsert, canInsert = true, returnFormId, returnFormRef, onCallChange,
-  transcriptionAllowed = true, automaticFollowUp = false, composerSendRef,
+  transcriptionAllowed = true, automaticFollowUp = false, composerSendRef, guestCaseHandler,
 }: CallControlsProps) {
   const t = language.toLowerCase().startsWith('de') ? strings.de : strings.en
   const [view, setView] = useState<CallView>()
@@ -157,6 +164,7 @@ function CallControls({
   const micOpening = useRef<AbortController | undefined>(undefined)
   const micStopping = useRef<Promise<void> | undefined>(undefined)
   const [stream, setStream] = useState<MediaStream>()
+  const microphoneCall = useRef<string | undefined>(undefined)
   const [captureInterrupted, setCaptureInterrupted] = useState(false)
   const [opening, setOpening] = useState(false)
   const [micError, setMicError] = useState(false)
@@ -389,8 +397,11 @@ function CallControls({
   const canConnect = httpsAudio || ((transport === 'turn' || transport === 'direct') && typeof RTCPeerConnection === 'function')
   const enterRoom = canConnect && !!callId && (role === 'guest' ? view?.phase !== 'assistant' : maySpeak)
 
+  const explicitTeamAudio = guestCaseHandler !== undefined
   const teamCall = !!callId && (phase === 'waiting' || phase === 'staff')
-  const canUseMic = maySpeak && (!guestChat || teamCall) && (canTranscribe || enterRoom)
+  const caseWithTeam = guestCaseHandler === 'team'
+  const mainTeamCall = explicitTeamAudio && (teamCall || caseWithTeam)
+  const canUseMic = maySpeak && (!guestChat || teamCall) && (mainTeamCall ? enterRoom : canTranscribe || enterRoom)
     && typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof AudioContext === 'function' && typeof AudioWorkletNode === 'function'
   const micAction = enterRoom ? t.joinAudio : t.dictate
   const micHint = enterRoom
@@ -400,9 +411,10 @@ function CallControls({
   async function startMic() {
     if (mic.current || !canUseMic || pending.current.length >= 6) return
     const attempt = ++micGeneration.current
+    microphoneCall.current = callId
     const controller = new AbortController()
     micOpening.current = controller
-    const captureCurrent = () => audioCaptureEnabled.current && (!guestChat ||
+    const captureCurrent = () => audioCaptureEnabled.current && (!explicitTeamAudio || latest.current?.callId === callId) && (!guestChat ||
       (latest.current?.callId === callId && latest.current?.phase !== 'assistant'))
     setOpening(true); setMicError(false); setQueuePaused(false)
     try {
@@ -410,7 +422,7 @@ function CallControls({
         if (!active.current || attempt !== micGeneration.current) return
         setMicError(true); void stopMic()
       }, undefined, captureCurrent, controller.signal)
-      if (!active.current || attempt !== micGeneration.current) { await device.stop(false); return }
+      if (!active.current || attempt !== micGeneration.current || (explicitTeamAudio && latest.current?.callId !== callId)) { await device.stop(false); return }
       mic.current = device; setStream(device.stream)
     } catch {
       if (active.current && attempt === micGeneration.current) setMicError(true)
@@ -455,13 +467,13 @@ function CallControls({
   }, [stream])
 
   useEffect(() => {
-    if (!canUseMic) {
+    if (!canUseMic || (explicitTeamAudio && microphoneCall.current !== callId)) {
       void stopMic(false)
     }
-  }, [canUseMic, callId])
+  }, [canUseMic, callId, explicitTeamAudio])
 
   useEffect(() => {
-    if (!enterRoom || !stream || !callId) { setPeerState(undefined); return }
+    if (!enterRoom || !stream || !callId || (explicitTeamAudio && microphoneCall.current !== callId)) { setPeerState(undefined); return }
     let current = true
     const controller = new AbortController()
     const el = audio.current
@@ -538,17 +550,22 @@ function CallControls({
   const title = role === 'staff' ? t.staffTitle : t.guestTitle
   const responsible = view?.ownerId ?? (view?.proposal?.status === 'review' ? view.proposal.reviewerId : undefined)
   const staffSession = role === 'staff' && responsible?.startsWith('session-') ? t.staffSession + ' ' + responsible.slice(8, 16) : undefined
-  const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && t[view.phase]
+  const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && (caseWithTeam && !teamCall ? t.caseWithTeam : t[view.phase])
   const chat = role === 'guest' ? guestChat : undefined
   const endingDropsTurns = count > 0 && (sendError || pending.current.some(turn => turn.composer === 'retry'))
   return <section className={chat ? 'gc-controls' : 'voice-handover'} aria-label={title}>
     {chat ? <GuestChatComposer humanCall={view?.phase === 'waiting' || view?.phase === 'staff' ? view.phase : undefined} t={(de, en) => t === strings.de ? de : en}
       message={message} change={setMessage} send={e => sendText(e)} attach={chat.attach}
+      phoneSlot={chat.phoneSlot} teamCallOnHold={view?.teamCallOnHold} ringDisabled={!view || busy || count > 0 || statusError} ring={() => {
+        if (latest.current?.phase === 'assistant' && !latest.current.teamCallOnHold && !pending.current.length && !busyRef.current)
+          enqueue(t === strings.de ? guestCallRequest.de : guestCallRequest.en)
+      }}
       disabled={!view || busy || count >= 6} microphone={!!stream} opening={opening}
       micAction={canUseMic ? micAction : undefined} micHint={captureInterrupted && canTranscribe ? t.capturePaused : micHint}
       suspend={chat.attachmentOpen} start={() => void startMic()} stop={() => void stopMic()} /> : <>
     <h2>{title}</h2>
     {status && <p role="status">{status}{staffSession && <small title={responsible}> · {staffSession}</small>}</p>}</>}
+    {mainTeamCall && view && !canUseMic && <p role="status">{t.audioUnavailable}</p>}
     {statusError && <p role="alert">{t.getFailed} <button type="button" onClick={() => void refresh()}>{t.retry}</button></p>}
     {commandError && <p role="alert">{t.updateFailed}</p>}
     {role === 'staff' && view?.proposal && <section className="call-work-plan" aria-label={t.proposal}>

@@ -42,6 +42,25 @@ function message(text: string, over: Partial<Extract<EventPayload, { type: 'gues
 }
 
 describe('perceive: guest messages', () => {
+  it('skips model calls for a standalone direct call request and reads a combined incident report', async () => {
+    const perception = recording()
+    const { log, io } = setup(perception)
+    log.add({ type: 'human.requested', caseId: CASE })
+    const request = log.add(message('Bitte ruf mich an.'))
+    expect(await io.perceive(request, log.world)).toEqual([])
+    expect(perception.texts).toHaveLength(0)
+    const details = log.add(message('Die Heizung ist kalt. Bitte ruf mich an.', { messageId: asId('msg_2') }))
+    await io.perceive(details, log.world)
+    expect(perception.texts.length).toBeGreaterThan(0)
+  })
+
+  it('does not turn a model callback guess about a future call into an immediate request', async () => {
+    const perception = recording({ extractFacts: async () => ({ facts: [], guestSummary: [], tone: 'calm', wantsHuman: true, suspectedInjection: false }) })
+    const { log, io } = setup(perception)
+    const event = log.add(message('Can I call reception tomorrow?'))
+    expect(ofType(await io.perceive(event, log.world), 'facts.asserted')[0]?.wantsHuman).toBe(false)
+  })
+
   it('asserts a tapped answer as guest_confirmed without asking a model', async () => {
     const perception = recording()
     const { log, io } = setup(perception)

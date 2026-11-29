@@ -311,6 +311,10 @@ it('files a confirmed typed desk turn once while ordinary case messages stay out
     const turns = f.deps.engine.eventsOfCase(f.id).filter(e => e.payload.type === 'staff.message_sent')
     expect(turns.filter(e => e.payload.type === 'staff.message_sent' && e.payload.messageId.startsWith('call-web-'))).toHaveLength(1)
     await f.parse(f.post(guest + '/call/turn', {callId,key:randomUUID(),text:'Yes, please.'}))
+    const guestTurn = f.deps.engine.eventsOfCase(f.id).findLast(e => e.payload.type === 'guest.message_received')
+    expect(guestTurn?.payload).toMatchObject({
+      via: 'chat', text: 'Yes, please.', messageId: expect.stringContaining('call-web-' + token.split('.')[0] + '-'),
+    })
     await f.parse(f.post(phoneCall + '/call/return', {callId}, f.staff))
     expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id], team:'cleaning'}])
   } finally {
