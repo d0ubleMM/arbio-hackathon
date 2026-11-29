@@ -229,12 +229,8 @@ export default function WhatsAppAgentDesk() {
         <a href={'/staff/case/' + encodeURIComponent(caseId)}>Zurück zum Fall</a>
       </p>
       <h1>WhatsApp-Anruf mit KI</h1>
-      {waiting.length > 0 && (
-        <p role="status">
-          Der Gast wartet in WhatsApp auf den Link für{' '}
-          {waiting.includes('voice') ? 'einen Sprachanruf' : 'einen Videoanruf'}.
-        </p>
-      )}
+      <p>Der Gast erhält den Link zur KI-Kamera direkt im WhatsApp-Chat.</p>
+      {waiting.includes('voice') && <p role="status">Der Gast wartet in WhatsApp auf den Link für den Sprachanruf.</p>}
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -242,13 +238,14 @@ export default function WhatsAppAgentDesk() {
         }}
       >
         <label>
-          Privater WhatsApp-Anruflink für diesen Fall{' '}
+          Privater WhatsApp-Sprachanruflink für diesen Fall{' '}
           <input
             type="url"
             autoComplete="off"
             value={link}
             onChange={(e) => setLink(e.target.value)}
-            placeholder="https://call.whatsapp.com/…"
+            placeholder="https://call.whatsapp.com/voice/…"
+            pattern="https://call\.whatsapp\.com/voice/[A-Za-z0-9_\-]+/?"
             required
             disabled={picking || captured || running}
           />

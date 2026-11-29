@@ -4,6 +4,8 @@ import type { HttpDeps } from '@core/contracts'
 import { createVonageAuth } from '../../adapters/vonage/auth'
 import { phoneDigits } from '../../adapters/vonage/phone'
 
+export const NATIVE_MEDIA_PATH = '/voice/whatsapp/media'
+
 export interface PhoneConfig {
   origin: string
   number: string

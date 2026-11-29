@@ -1,4 +1,6 @@
 import type { EvalCase } from '@core/contracts'
+import { applianceFactCases } from './appliance'
+import { arrivalFactCases } from './arrival'
 import { conversationClassificationCases, conversationFactCases } from './conversations'
 import { craftsmanCases } from './craftsmen'
 import { injectionCases } from './injection'
@@ -22,8 +24,8 @@ export const packEvalCases: EvalCase[] = [
   ...processCases,
 ]
 
-/** Handwritten cases: injection attempts and harmless messages that only sound bossy. */
-export const handwrittenEvalCases: EvalCase[] = [...injectionCases]
+/** Synthetic cases for guest language and injection detection. */
+export const handwrittenEvalCases: EvalCase[] = [...applianceFactCases, ...arrivalFactCases, ...injectionCases]
 
 /** Everything, for runners that look for one list (scripts/evals/run.ts reads `evalCases`). */
 export const evalCases: EvalCase[] = [...packEvalCases, ...handwrittenEvalCases]

@@ -93,6 +93,14 @@ async function perceiveAndStore(run: Setup, event: EventEnvelope): Promise<NewEv
   return events
 }
 
+it('keeps a current emergency out of model classification and fact extraction', async () => {
+  const { perception, api } = gemini()
+  const run = setup(perception)
+  const event = run.log.add(message('es brennt in der wohnung'))
+  expect(await run.io.perceive(event, run.log.world)).toEqual([])
+  expect(api.interactions).toHaveLength(0)
+})
+
 describe('G8 (models-1): a typed answer is redacted before it becomes a fact', () => {
   it('asserts the typed text without the name, the phone number and the door code of the stay', async () => {
     const run = setup(scripted(), 'late_checkout')

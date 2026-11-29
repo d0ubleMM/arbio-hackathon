@@ -79,6 +79,7 @@ export const TECHNICAL_FACTS = {
   'wifi.router_light': { type: 'enum', meaning: 'Router lights: internet_light_off, internet_light_red, all_normal, no_lights.' },
   'wifi.router_restarted': { type: 'boolean', meaning: 'The guest already restarted the router.' },
   'wifi.restored': { type: 'boolean', meaning: 'The internet works properly again.' },
+  'wifi.recovery_only': { type: 'boolean', meaning: 'The guest reports recovery without another problem or request in the same message.' },
   'wifi.router_model': { type: 'text', meaning: 'Unit data equipment.router.model: the router actually installed, never from an article.' },
   'wifi.info_mismatch': { type: 'boolean', meaning: 'The router, network name or instructions we gave do not match the apartment.' },
   'wifi.area_outage': { type: 'boolean', meaning: 'Provider status page, provider or back office reports an outage in the area.' },

@@ -1,3 +1,4 @@
+import { isGuestTurn } from '../../guest-turns'
 import type { CaseNote, CaseState, CoreDeps, ExternalMessageInterpreted, FactAssertion, FactsAsserted, HeatingNotice, NewEvent, QuestionAsked } from '@core/contracts'
 import { addMinutes, clock, describeDeadline } from './time'
 import { agentMaySpeak, emit, guestMessage, type ReactionInput } from './context'
@@ -23,7 +24,7 @@ export function noticeFacts(c: CaseState, deps: CoreDeps, at: FactAssertion['at'
   if (!notice) return []
   const facts: FactAssertion[] = []
   if (c.facts[KEY]?.value !== notice.id) facts.push({ key: KEY, value: notice.id, provenance: 'system', at, sourceEventId })
-  const report = c.transcript.findLast(turn => turn.from === 'guest')
+  const report = c.transcript.findLast(isGuestTurn)
   if (!c.facts[OVERRUN]?.value && report && Date.parse(report.at) > Date.parse(notice.end) &&
     /\b(?:still cold|still no (?:hot water|heating)|new notice|no hot water|no heating|weiterhin kalt|neue[rns]? aushang|immer noch kalt|kein warmwasser)\b/i.test(report.text)) {
     facts.push({ key: OVERRUN, value: true, provenance: 'system', at, sourceEventId })

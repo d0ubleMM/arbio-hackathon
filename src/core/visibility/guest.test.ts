@@ -72,11 +72,38 @@ describe('S01 guest view, stage by stage (Lindenhof Loft 31, boiler F.28)', () =
 
   it('S01 work reported: the guest is asked whether it works, the repair step is done', () => {
     const view = viewAt('check', '2026-11-28T15:50:00.000Z')
-    expect(view.pendingAsk).toEqual({ kind: 'resolution', question: 'Does everything work again?' })
+    expect(view.pendingAsk).toEqual({ kind: 'resolution', checkId: 'event_15', question: 'Does everything work again?' })
     expect(view.headline).toBe('Does everything work again?')
     expect(stepStates(view)).toMatchObject({ understood: 'done', solved: 'current' })
     expect(view.steps.find((s) => s.id.startsWith('ticket:'))?.state).toBe('done')
     expect(view.messages.at(-1)).toMatchObject({ from: 'assistant', text: 'The technician says the boiler works again. Are the radiators warm?' })
+  })
+
+  it('only accepts a check for the current visit to the same job, even when timestamps match', () => {
+    const { story, ids: { caseId, ticketId } } = s01Until('check')
+    const ask = () => visibilityApi.guestCase(story.world(), caseId, viewDeps()).pendingAsk
+    const previous = ask()
+    const at = '2026-11-28T15:46:00.000Z'
+    story.add(at, { type: 'ticket.reopened', ticketId, reason: 'Follow-up visit' })
+    expect(ask()).toBeUndefined()
+    story.add(at, { type: 'ticket.work_reported', ticketId, contractorId: asId('crew'), outcome: 'done',
+      details: {}, sourceMessageId: asId('follow-up-report'), confidence: 1 })
+    expect(ask()).toBeUndefined()
+    story.add(at, { type: 'resolution.check_sent', caseId, ticketIds: [ticketId] })
+    expect(ask()).toMatchObject({ kind: 'resolution' })
+    expect(ask()).not.toEqual(previous)
+    story.add(at, { type: 'guest.media_received', caseId, mediaId: asId('new-concern'), kind: 'photo', origin: 'guest',
+      mime: 'image/jpeg', bytes: 1000, sha256: 'fixture', capturedLive: false })
+    expect(ask()).toBeUndefined()
+    const renewal = () => visibilityApi.guestCase(story.world(), caseId, viewDeps()).renewWorkCheckText
+    expect(renewal()).toBe('Ask the completion question again')
+    story.add(at, { type: 'human.offered', caseId, reason: 'agent_choice' })
+    expect(ask()?.kind).toBe('human_offer')
+    expect(renewal()).toBeUndefined()
+    story.add(at, { type: 'human.offer_answered', caseId, accepted: false })
+    expect(renewal()).toBeDefined()
+    story.add(at, { type: 'ticket.reopened', ticketId, reason: 'Another visit required' })
+    expect(renewal()).toBeUndefined()
   })
 
   it('S01 resolved: done only once the guest confirmed the fix', () => {
