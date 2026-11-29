@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest'
 import { asId, isoTime, RESERVED_FACTS } from '@core/contracts'
-import type { LiveInspectionResult, LiveInspectionService } from '@core/contracts'
+import type { EventId, LiveInspectionResult, LiveInspectionService } from '@core/contracts'
 import { decisionApi } from '@core/decision'
 import { viewOf } from '@core/decision/case-view'
 import { proposePlan } from '@core/decision/plan'
+import { dispatchEvents } from '@core/reconciler/dispatch-events'
 import { reconcilerApi } from '@core/reconciler'
 import { createEngineWithIo } from './engine'
 import { fakeCore, fakeIo, inHouseReservation, testDeps } from './test-support'
@@ -45,6 +46,9 @@ it('processes the live completion once across retransmission, then waits for acc
     expect(job).toMatchObject({ team: 'cleaning', status: 'open', needsAccess: true, brief: { access: { mode: 'unknown' } } })
     const coreDeps = { ...deps, ...core, rules: deps.policyRules }
     const view = viewOf(engine.world(), id, coreDeps)!
+    const cleaner = deps.directory.listContractors({ team: 'cleaning', buildingId: job.scope.buildingId })[0]
+    expect(cleaner).toBeDefined()
+    expect(dispatchEvents(engine.world(), job, cleaner, coreDeps)).toEqual([])
     expect(decisionApi.allowedActions(engine.world(), id, coreDeps).map(m => m.action.type)).toEqual(['propose_plan'])
     await engine.submit(proposePlan(view))
     const plan = engine.world().cases[id].plan!
@@ -55,5 +59,8 @@ it('processes the live completion once across retransmission, then waits for acc
       caseId: id, planId: plan.planId, version: plan.version, answers: { access: 'guest_present', presence_window: plan.asks.find(ask => ask.kind === 'presence_window')!.options![0].id } } }])
     expect(jobs()).toHaveLength(1)
     expect(jobs()[0].brief.access.mode).toBe('guest_present')
+    const confirmed = engine.world()
+    const oldPlan = { ...confirmed.cases[id], plan: { ...confirmed.cases[id].plan!, confirmationEventId: asId<EventId>('superseded-confirmation') } }
+    expect(dispatchEvents({ ...confirmed, cases: { ...confirmed.cases, [id]: oldPlan } }, jobs()[0], cleaner, coreDeps)).toEqual([])
   } finally { await engine.stop() }
 })

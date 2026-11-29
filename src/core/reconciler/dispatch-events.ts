@@ -1,3 +1,4 @@
+import { mayDispatchCleaning } from '../live-cleanliness'
 import type {
   CaseId,
   CaseState,
@@ -121,6 +122,7 @@ export function dispatchEvents(
   deps: CoreDeps,
   options: { window?: TimeWindow; windowReason?: string; callOutFee?: Money; quoteTerms?: string } = {},
 ): NewEvent[] {
+  if (!mayDispatchCleaning(world, ticket, deps.clock.now())) return []
   const language = operatingLanguage(ticket.scope, deps)
   const events: NewEvent[] = []
   if (options.window !== undefined) {

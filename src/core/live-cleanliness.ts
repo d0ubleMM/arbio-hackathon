@@ -12,9 +12,13 @@ export function newArrivalCleaning(c: CaseState, rule: WorkRule, world: WorldSta
     !c.plan?.steps.some(s => s.workRuleId === rule.id) && !c.ticketIds.some(id => world.tickets[id]?.derivedFrom.workRuleId === rule.id)
 }
 
+export function cleaningVisitStep(ticket: TicketState): string {
+  return LIVE_CLEANING_RULE + '_' + ticket.id
+}
+
 export function cleaningVisitRule(ticket: TicketState): WorkRule {
   return {
-    id: LIVE_CLEANING_RULE + '_' + ticket.id, when: { always: true }, team: 'cleaning', skill: 'cleaning',
+    id: cleaningVisitStep(ticket), when: { always: true }, team: 'cleaning', skill: 'cleaning',
     scopeLevel: 'reservation', title: { de: 'Gezeigte Stelle nachreinigen', en: 'Clean the spot shown by the guest' },
     guestLabel: { de: 'Reinigung der gezeigten Stelle', en: 'Cleaning the spot you showed' }, priority: 'normal',
     due: { kind: 'within_hours', hours: 2 }, needsAccess: true, actFirst: false, equipment: [], blockOnMissingEquipment: false, evidence: [],
@@ -25,11 +29,21 @@ export function cleaningVisitConfirmed(c: CaseState, ticket: TicketState): boole
   const plan = c.plan
   const access = c.facts[RESERVED_FACTS.accessMode]
   return plan?.status === 'confirmed' && !!plan.confirmationEventId &&
-    plan.steps.some(s => s.workRuleId === cleaningVisitRule(ticket).id) &&
+    plan.steps.some(s => s.workRuleId === cleaningVisitStep(ticket)) &&
     access?.provenance === 'guest_confirmed' && access.sourceEventId === plan.confirmationEventId &&
     (access.value === 'guest_present' || access.value === 'entry_consented')
 }
 
+
+/** All dispatch routes, including a later staff approval, use the current guest decision for this visit. */
+export function mayDispatchCleaning(world: WorldState, ticket: TicketState, now: Date): boolean {
+  if (!liveCleaningJob(ticket)) return true
+  const c = world.cases[ticket.caseIds[0]]
+  const access = ticket.brief.access
+  return !!c && ownCleaningWork(c, ticket) && cleaningVisitConfirmed(c, ticket) &&
+    access.mode !== 'unknown' && access.mode === c.facts[RESERVED_FACTS.accessMode]?.value &&
+    (!access.window || Date.parse(access.window.to) > now.getTime())
+}
 
 /** A source job may never introduce evidence from a different stay or a shared building job. */
 export function ownCleaningWork(c: CaseState, t: TicketState | undefined): t is TicketState {

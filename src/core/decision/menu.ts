@@ -1,4 +1,4 @@
-import { cleaningVisitRule, liveCleaningJob, ownCleaningWork } from '../live-cleanliness'
+import { cleaningVisitStep, liveCleaningJob, ownCleaningWork } from '../live-cleanliness'
 import { currentCompensationEntry, guestRequestedCompensation } from '../compensation-request'
 import { failedWifiCheck, wifiInfoOnly, reportsWifiFault, WIFI_CHECK, WIFI_FIRST_STEP } from '../wifi'
 import { RESERVED_FACTS, isoTime } from '@core/contracts'
@@ -40,7 +40,7 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
     // A camera finding creates work, never a guest's permission. Keep existing guest decisions first.
     if (view.case.plan?.status === 'proposed' || view.case.verifications.some(v => v.status === 'requested') ||
         view.case.compensation.some(v => v.status === 'proposed' && currentCompensationEntry(view.case, v))) return []
-    if (cleaningVisits.some(t => !view.case.plan?.steps.some(s => s.workRuleId === cleaningVisitRule(t).id))) {
+    if (cleaningVisits.some(t => !view.case.plan?.steps.some(s => s.workRuleId === cleaningVisitStep(t)))) {
       return [entry(view, { type: 'propose_plan' })]
     }
   }
