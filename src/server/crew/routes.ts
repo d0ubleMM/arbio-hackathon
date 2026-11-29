@@ -14,6 +14,7 @@ import { arrivalCommand, crewArrival, reportArrival } from './arrival'
 import { requiresCompletionVideo } from '../../core/ticket-desk'
 import { pilotRepairs } from './repair-bridge'
 import { availabilityNotice, registerAvailabilityReply, type CrewNotice } from './availability'
+import { crewVisitChoices, registerCrewVisitUploads } from './visit-routes'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -75,6 +76,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:Rep
     return next()
   })
   registerAvailabilityReply(app,deps,contractor)
+  registerCrewVisitUploads(app,deps,contractor,videoUploads)
   app.get('/api/staff/crew',c=>{
     const auth=staffGrant(c,deps,{mutating:false})
     if(!auth.ok) return auth.response
@@ -118,7 +120,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:Rep
         const cs=own(world.cases,id)
         return cs && deps.redactor ? String(deps.redactor.forReservation(cs.reservationId)(text)) : ''
       },line)
-      return {id:t.id,title:scrub(v.title),unit:v.unitLabel,street:v.address.street,priority:t.priority,status:t.status,
+      return {id:t.id,visitMedia:crewVisitChoices(deps,member,t),title:scrub(v.title),unit:v.unitLabel,street:v.address.street,priority:t.priority,status:t.status,
         whatsappUrl:crewJobLink?.(member.id,t.id),arrival:crewArrival(deps,world,t),allowVideo:t.caseIds.length===1,requireCompletionVideo:requiresCompletionVideo(t),details:v.brief.problem.map(scrub).filter(Boolean),access:v.brief.access.mode,accessWindow:v.brief.access.window,asOf:deps.clock.now().toISOString(),window:v.window,dueBy:v.dueBy}
     })
     const notices = Object.values(world.effects).reverse().flatMap<CrewNotice>(effect => {

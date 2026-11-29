@@ -36,6 +36,7 @@ import { timelineEntry } from './timeline'
 /** Whether a stored event concerns this case (the caller may pass more than the case's own events). */
 function touchesCase(event: EventEnvelope, c: CaseState, world: WorldState): boolean {
   const p: EventPayload = event.payload
+  if (p.type === 'contractor.message_received' && p.visitEvidence) return p.visitEvidence.caseId === c.id
   const tickets = new Set<string>(c.ticketIds)
   const questions = new Set<string>(c.questionIds)
   if ('caseId' in p && p.caseId === c.id) return true

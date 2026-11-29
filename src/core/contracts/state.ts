@@ -1,4 +1,5 @@
 import type { VisitArrival } from './arrival'
+import type { CrewVisitEvidence } from './crew-evidence'
 import type {
   BuildingId,
   CaseId,
@@ -252,6 +253,8 @@ export type TicketStatus =
  *   ticket.merged -> every merged ticket becomes closed with mergedInto set; the survivor keeps its status.
  */
 export interface TicketState {
+  /** Private crew observations, scoped to a case and a single assignment/visit incarnation. */
+  visitEvidence?: CrewVisitEvidence[]
   arrival?: VisitArrival
   deskProgress?: 'working' | 'blocked' | 'queued'
   deskPriority?: TicketPriority

@@ -171,6 +171,7 @@ export interface EngineDeps {
 }
 
 export interface HttpDeps {
+  crewVisitAnalysis?: import('./crew-visit-processing').CrewVisitProcessing
   guestWhatsApp?: {
     available(stay: ReservationId): boolean
     invite(stay: ReservationId): string | undefined
