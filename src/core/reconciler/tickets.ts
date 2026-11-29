@@ -1,3 +1,4 @@
+import { cleaningVisitConfirmed, liveCleaningJob } from '../live-cleanliness'
 import { DESK_PLAYBOOK, validDeskRefund } from '../ticket-desk'
 import { isCompensationWork } from '../compensation-request'
 import type {
@@ -16,7 +17,7 @@ import type {
   WorldState,
 } from '@core/contracts'
 import { pick } from '@shared/i18n'
-import { buildBrief, evidenceIdentity, isMarkedConfirmed, operatingLanguage } from './brief'
+import { accessOf, buildBrief, evidenceIdentity, isMarkedConfirmed, operatingLanguage } from './brief'
 import { timeZoneOf } from './contractors'
 import { cancelJob, entryWithdrawnNote } from './dispatch-events'
 import { desiredWork, dueFor, playbookOf, withLookups, type DesiredItem } from './desired'
@@ -225,7 +226,7 @@ function desiredRulesByCase(groups: readonly Group[]): Map<CaseId, Set<string>> 
 
 function isPredecessorOf(ticket: TicketState, group: Group, rulesByCase: Map<CaseId, Set<string>>, deps: CoreDeps): boolean {
   const item = first(group)
-  if (ticket.derivedFrom.playbookId === DESK_PLAYBOOK || ticket.derivedFrom.playbookId === 'staff_voice_follow_up' || isReferral(ticket) || ticket.category !== item.playbook.category) return false
+  if (liveCleaningJob(ticket) || ticket.derivedFrom.playbookId === DESK_PLAYBOOK || ticket.derivedFrom.playbookId === 'staff_voice_follow_up' || isReferral(ticket) || ticket.category !== item.playbook.category) return false
   // A staff transfer changes who handles the job. Its originating rule still identifies successor work.
   const rule = deps.playbooks.byId[ticket.derivedFrom.playbookId]?.work.find(r => r.id === ticket.derivedFrom.workRuleId)
   if ((rule?.team ?? ticket.team) !== item.rule.team) return false
@@ -423,6 +424,16 @@ function closeIfDone(world: WorldState, ticket: TicketState, deps: CoreDeps): Ne
     if (ticket.status === 'done_unconfirmed' && linked.some(c => c.resolution.confirmedBy === 'timeout')) return []
     const closable = ticket.scope.level === 'reservation' || workReportedDone(ticket) || OFFICE_TEAMS.has(ticket.team)
     return closable ? [close(ticket, 'guest_confirmed')] : []
+  }
+  if (liveCleaningJob(ticket)) {
+    const c = unresolved[0]
+    const access = c && cleaningVisitConfirmed(c, ticket) ? accessOf([c], ticket.scope) : { mode: 'unknown' as const }
+    if (JSON.stringify(access) === JSON.stringify(ticket.brief.access)) return []
+    return [
+      { actor: RECONCILER, payload: { type: 'ticket.updated', ticketId: ticket.id,
+        changes: { brief: { ...ticket.brief, access } }, reason: 'Guest access for this cleaning visit changed.' } },
+      ...entryWithdrawnNote(world, ticket, access, deps),
+    ]
   }
   // Operator-approved call follow-ups stay open until the assigned team or guest completes them.
   if (ticket.derivedFrom.playbookId === DESK_PLAYBOOK || ticket.derivedFrom.playbookId === 'staff_voice_follow_up' || isReferral(ticket) || ticket.status === 'done_unconfirmed') return []
