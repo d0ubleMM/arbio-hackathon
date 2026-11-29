@@ -187,7 +187,20 @@ export function createBrowserCalls({
           })
         : []
     relay.clear(id)
-    const result = await fileAgreedTurns(deps, id, who, r.id, turns)
+    const sameCall = () => {
+      const latest = current(id)
+      const lifecycle = callLifecycle(deps.engine.eventsOfCase(id))
+      return available(latest) && latest.id === r.id && latest.state === 'waiting' &&
+        latest.call_id === expected && latest.staff_id === who &&
+        lifecycle.callId === expected && lifecycle.owner === who
+    }
+    const result = await fileAgreedTurns(deps, id, who, r.id, turns, false, {
+      sameCall,
+      mayFile: () => {
+        const latest = current(id)
+        return !!latest && !latest.incomplete && latest.consent_revision === r.consent_revision && granted(id, who)
+      },
+    })
     const recent = callLifecycle(deps.engine.eventsOfCase(id))
     if (recent.callId === expected && recent.owner === who) {
       await deps.engine.submit(
@@ -201,7 +214,7 @@ export function createBrowserCalls({
         ],
         () => {
           const s = callLifecycle(deps.engine.eventsOfCase(id))
-          return s.owner === who && s.callId === expected
+          return s.owner === who && s.callId === expected && current(id)?.id === r.id
         },
         { atomic: true },
       )

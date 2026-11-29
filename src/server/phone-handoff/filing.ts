@@ -81,7 +81,8 @@ export async function fileAgreedTurns(
   call: string,
   turns: CallTurn[],
   providerTranscript = false,
-) {
+  guards: { sameCall?: () => boolean; mayFile?: () => boolean } = {},
+): Promise<{ state: 'filed' | 'review'; tickets: string[] }> {
   const w = deps.engine.world(),
     c = w.cases[caseId],
     ledger = deps.engine.eventsOfCase(caseId)
@@ -285,21 +286,27 @@ export async function fileAgreedTurns(
     },
   })
   const after = ledger.at(-1)?.seq
+  let evidenceExpired = false
   const saved = await deps.engine.submit(
     events,
-    (latest) =>
-      latest.cases[caseId]?.status !== 'resolved' &&
-      !latest.cases[caseId].facts[seenKey] &&
-      deps.engine.eventsOfCase(caseId).at(-1)?.seq === after,
+    (latest) => {
+      const current = latest.cases[caseId]
+      if (!current || current.status === 'resolved' || current.facts[seenKey] || guards.sameCall?.() === false)
+        return false
+      evidenceExpired = state === 'filed' && guards.mayFile?.() === false
+      return !evidenceExpired && deps.engine.eventsOfCase(caseId).at(-1)?.seq === after
+    },
     { atomic: true },
   )
   if (!saved.length) {
     const committed = deps.engine.world().cases[caseId]?.facts[seenKey]?.value
-    if (!Array.isArray(committed)) throw Error('Call follow-up changed concurrently')
-    return {
+    if (Array.isArray(committed)) return {
       state: committed[0] === 'filed' ? ('filed' as const) : ('review' as const),
       tickets: committed.slice(1),
     }
+    // A call with withdrawn consent can still ask staff to review, without using its transcript.
+    if (evidenceExpired) return fileAgreedTurns(deps, caseId, staffId, call, [], false, { sameCall: guards.sameCall })
+    throw Error('Call follow-up changed concurrently')
   }
   return { state, tickets: result }
 }
