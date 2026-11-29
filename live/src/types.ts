@@ -120,6 +120,8 @@ export interface VoiceInHandlers {
 }
 
 export interface VoiceInSession {
+  /** A local utterance is in progress or is still being transcribed. */
+  isSpeaking?(): boolean
   /** 16 kHz, 16-bit little-endian mono PCM. */
   push(pcm: Uint8Array): void
   /** The guest's turn is over (push-to-talk released): finalise what was heard. */

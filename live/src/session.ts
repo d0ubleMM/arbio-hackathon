@@ -698,6 +698,7 @@ export class LiveSession {
       context: () => this.brainContext(),
       redact: text => this.redactGuest(text),
       cameraOn: () => this.state.cameraOn,
+      guestSpeaking: () => this.voiceIn?.isSpeaking?.() === true,
       active: current,
       ready: () => { if (current()) { this.conversationReady = true; this.pushState() } },
       audio: pcm => {

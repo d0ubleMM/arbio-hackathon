@@ -84,6 +84,7 @@ export function createLocalVoiceIn(
           })
       }
       return {
+        isSpeaking: () => started || running !== undefined,
         push(pcm) {
           if ((!config && !recognize) || closed || !pcm.length || pcm.length > 16_000 || pcm.length % 2) return
           const power = powerOf(pcm)
