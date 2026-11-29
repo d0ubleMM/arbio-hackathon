@@ -197,6 +197,7 @@ export function createLocalVoiceIn(
       }
 
       return {
+        isSpeaking: () => started || running !== undefined || queue.some(turn => turn.owner === owner),
         push(pcm) {
           if ((!config && !recognize) || closed || !pcm.length || pcm.length > 16_000 || pcm.length % 2) return
           let offset = 0

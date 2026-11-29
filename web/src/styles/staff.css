@@ -545,10 +545,15 @@
   height: 62px;
   border-radius: 13px;
   border: 1px solid var(--line);
-  background: #f6f4f0;
+  --symbol-paper: var(--bg);
+  background: var(--symbol-paper);
   overflow: hidden;
   display: grid;
   place-items: center;
+}
+
+@media (prefers-color-scheme: dark) {
+  .ticket__symbol { --symbol-paper: var(--surface-3); }
 }
 
 .ticket__symbol--xs {

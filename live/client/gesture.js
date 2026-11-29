@@ -107,9 +107,9 @@ export function classifyHandGesture(landmarks) {
   const isExtended = (tip, pip, mcp) => tipDist(tip) > tipDist(pip) * 1.12 && dist(landmarks[mcp], landmarks[tip]) > palm * 0.45
   const isCurled = (tip, pip) => tipDist(tip) < tipDist(pip) * 1.08
 
-  // Pinch: thumb tip (4) close to index tip (8), not tucked into a tight fist.
+  // Pinch: thumb tip (4) close to index tip (8), index not curled behind PIP into a fist.
   const pinchGap = dist(landmarks[4], landmarks[8])
-  if (pinchGap < palm * 0.36 && tipDist(8) > palm * 0.85) {
+  if (pinchGap < palm * 0.36 && tipDist(8) > palm * 0.85 && !isCurled(8, 6)) {
     return {
       gesture: 'pinch',
       tip: { x: clamp01((landmarks[4].x + landmarks[8].x) / 2), y: clamp01((landmarks[4].y + landmarks[8].y) / 2) },

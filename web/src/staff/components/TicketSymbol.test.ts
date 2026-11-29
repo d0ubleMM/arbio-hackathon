@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { TicketRow } from '@core/contracts'
 import { ExampleContext } from '../../app/context'
+import { TicketArtwork } from './TicketArtwork'
 import { classifyTicketSymbol, TicketSymbol, ticketSymbolUrl, ticketSymbolVersion } from './TicketSymbol'
 
 function sampleTicket(overrides: Partial<TicketRow> = {}): TicketRow {
@@ -50,6 +51,18 @@ describe('TicketSymbol', () => {
     expect(archived).not.toContain('<img')
   })
 
+  it.each([
+    ['Heizkörper reinigen', 'cleanliness', 'cleaning'],
+    ['Clean the hot water tap', 'cleanliness', 'cleaning'],
+    ['Reinigungspartner meldet: kein Warmwasser', 'hot_water', 'water'],
+    ['Cleaning partner reports a heating outage', 'heating', 'boiler'],
+  ])('shows the same work on the focus card and queue for %s', (title, motif, glyph) => {
+    const ticket = sampleTicket({ title, team: 'cleaning' })
+    const card = renderToStaticMarkup(createElement(TicketArtwork, { ticket, category: 'cleanliness', live: false }))
+    expect(card).toContain('data-motif="' + motif + '"')
+    expect(classifyTicketSymbol(ticket).main).toBe(glyph)
+  })
+
   it('maps key Arbio operational situations cleanly without false lock or cleaning matches', () => {
     expect(classifyTicketSymbol(sampleTicket())).toMatchObject({ main: 'lock', badge: 'battery', accent: '#E0561B' })
     expect(classifyTicketSymbol(sampleTicket({ title: 'Schlossbatterie schwach' }))).toMatchObject({ main: 'lock', badge: 'battery' })
@@ -59,6 +72,9 @@ describe('TicketSymbol', () => {
     expect(classifyTicketSymbol(sampleTicket({ title: 'Zentralheizung Vorderhaus aus', scope: { level: 'building', buildingId: 'b-1' as never }, priority: 'emergency' }))).toMatchObject({ main: 'building', badge: 'cross', accent: '#D92D20' })
     expect(classifyTicketSymbol(sampleTicket({ title: 'WLAN ausgefallen', priority: 'normal' }))).toMatchObject({ main: 'wifi', badge: 'cross', accent: '#D08A14' })
     expect(classifyTicketSymbol(sampleTicket({ title: 'Abreisereinigung Top 7', team: 'cleaning' }))).toMatchObject({ main: 'cleaning', badge: 'clock' })
+    expect(classifyTicketSymbol(sampleTicket({ title: 'Reinigungspartner meldet: kein Warmwasser', team: 'cleaning' }))).toMatchObject({ main: 'water', badge: 'cross' })
+    expect(classifyTicketSymbol(sampleTicket({ title: 'Heating outage reported by cleaning partner', team: 'central_ops' }))).toMatchObject({ main: 'boiler', badge: 'cross' })
+    expect(classifyTicketSymbol(sampleTicket({ title: 'Rückfrage klären', team: 'central_ops' }))).toMatchObject({ main: 'wrench' })
     expect(classifyTicketSymbol(sampleTicket({ title: 'Rauchmelder piept' }))).toMatchObject({ main: 'smoke', badge: 'wave' })
     expect(classifyTicketSymbol(sampleTicket({ title: 'Erstattung prüfen', team: 'guest_experience' }))).toMatchObject({ main: 'euro', badge: 'check' })
   })

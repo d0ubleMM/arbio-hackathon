@@ -1163,7 +1163,7 @@ export function createGuestWhatsApp(
                 continue
               }
               if (view.pendingAsk?.kind === 'plan') body = prompt(view, cs) ?? body
-            } else if (/^(?:Öffnen Sie diesen privaten Link für das Audiogespräch|Open this private link for an audio call)/u.test(body)) {
+            } else if (/^(?:Öffne(?:n Sie)? diesen privaten Link für das Audiogespräch|Open this private link for an audio call)/u.test(body)) {
               body = cs.language.startsWith('de')
                 ? 'Wenn du jetzt telefonieren möchtest, sag uns hier Bescheid.'
                 : 'Let us know here if you would like to call the service team now.'

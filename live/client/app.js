@@ -389,7 +389,7 @@ async function commitGesture(event, allowFrozen) {
   committedMark = { ...event, at: performance.now(), duration: 1500 }
   const frozenEl = allowFrozen ? $('frozen') : null
   const snap = await camera.captureMarkedFrame(event, drawGestureMark, frozenEl)
-  if (!snap || !conn) return
+  if (!snap || !conn || !camera?.on) return
   conn.sendJson({
     type: 'point',
     mode: event.mode,

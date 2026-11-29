@@ -460,3 +460,42 @@ test('the host redactor runs before captions, transcript and the brain; a failin
   const r = await sink.done
   assert.ok(!JSON.stringify(r.transcript).includes('Anna'))
 })
+
+test('composed brain tool outputs are redacted and queued point events drop on camera-off', async (t) => {
+  let releaseFirst!: () => void
+  const firstBlocked = new Promise<void>((resolve) => { releaseFirst = resolve })
+  const seenEvents: string[] = []
+  const { manager, sink } = makeManager({
+    brainFactory: () => ({
+      name: 'probe-redact-and-cancel',
+      async decide(ev) {
+        seenEvents.push(ev.kind)
+        if (ev.kind === 'start') {
+          await firstBlocked
+          return [{ tool: 'say', text: 'Ich sehe Anna Zieli\u0144ska und Code 4711 am Display.' }]
+        }
+        return []
+      },
+    }),
+  })
+  t.after(() => manager.close())
+  const redact = (text: string) => text.replace(/Anna Zieli\u0144ska/g, '[Name]').replace(/4711/g, '[Code]')
+  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'), { redact })
+  const sock = new FakeSocket()
+  manager.attach(sessionToken, sock.asContract())
+  sock.deliver(hello(sessionToken, false))
+  await sleep(20)
+  sock.deliver({ type: 'camera', on: true })
+  sock.deliver({ type: 'point', mode: 'point', source: 'pointer', x: 0.4, y: 0.5, ts: 123, width: 80, height: 80, jpegBase64: TINY_JPEG_B64 })
+  sock.deliver({ type: 'camera', on: false })
+  releaseFirst()
+  await sock.waitFor('caption', (m) => m.speaker === 'assistant')
+  await sleep(40)
+  const assistantCaption = sock.json().find((m) => m.type === 'caption' && m.speaker === 'assistant') as { text: string }
+  assert.ok(!/Anna|4711/.test(assistantCaption.text), assistantCaption.text)
+  assert.ok(!seenEvents.includes('point'), `queued point should have been dropped on camera-off: ${seenEvents.join(',')}`)
+  await manager.end(sessionId, 'guest_ended')
+  const r = await sink.done
+  assert.ok(!JSON.stringify(r.transcript).includes('Anna'))
+  assert.ok(!JSON.stringify(r.transcript).includes('4711'))
+})

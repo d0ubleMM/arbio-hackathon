@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import type { TicketPriority, TicketRow } from '@core/contracts'
+import { thermalWorkMotif } from '../../../../src/shared/ticket-artwork'
 import { useDemoName } from '../../app/context'
 
 type MainGlyph = 'lock' | 'boiler' | 'building' | 'wifi' | 'water' | 'cleaning' | 'smoke' | 'washer' | 'euro' | 'bed' | 'wrench'
@@ -11,6 +12,19 @@ export interface FallbackSpec {
   main: MainGlyph
   badge: BadgeGlyph
   accent: string
+}
+
+function onNetworkChange(refresh: () => void): () => void {
+  window.addEventListener('offline', refresh)
+  window.addEventListener('online', refresh)
+  return () => {
+    window.removeEventListener('offline', refresh)
+    window.removeEventListener('online', refresh)
+  }
+}
+
+export function useArtworkOnline(): boolean {
+  return useSyncExternalStore(onNetworkChange, () => navigator.onLine, () => true)
 }
 
 const SIZE_PX: Record<TicketSymbolSize, number> = {
@@ -60,27 +74,30 @@ export function classifyTicketSymbol(ticket: Pick<TicketRow, 'title' | 'priority
   if (/wlan|wi-?fi|internet|router|netzwerk/i.test(text)) {
     return { main: 'wifi', badge: 'cross', accent }
   }
-  if (/erstatt|refund|rechnung|invoice|zahlung|payment|gutschrift|kompensation/i.test(text) || ticket.team === 'finance') {
+  const thermal = thermalWorkMotif(text)
+  if (thermal === 'cleanliness') return { main: 'cleaning', badge: 'clock', accent }
+  if (thermal === 'hot_water') return { main: 'water', badge: 'cross', accent }
+  if (thermal === 'heating') {
+    const building = ticket.scope.level === 'building' || /zentral|vorderhaus|gebäude|building|des hauses/i.test(text)
+    return { main: building ? 'building' : 'boiler', badge: 'cross', accent }
+  }
+  if (/erstatt|refund|rechnung|invoice|zahlung|payment|gutschrift|kompensation/i.test(text)) {
     return { main: 'euro', badge: 'check', accent }
   }
-  if (/doppelbuchung|double.?book|überbuch|overbook|verlänger|extend|buchung|reservation/i.test(text) || ticket.team === 'central_ops') {
+  if (/doppelbuchung|double.?book|überbuch|overbook|verlänger|extend|buchung|reservation/i.test(text)) {
     return { main: 'bed', badge: 'alert', accent }
   }
   if (/wäschetrockner|waschmaschine|washer|spülmaschine|geschirrspüler|dishwasher|trockner|dryer|herd|ofen|oven|gerät|appliance/i.test(text)) {
     return { main: 'washer', badge: 'cross', accent }
   }
-  if (/reinig|clean|wäsche|handtuch|towel|bettwäsche|linen|sauber/i.test(text) || ticket.team === 'cleaning') {
-    return { main: 'cleaning', badge: 'clock', accent }
-  }
-  if (/heizung|kessel|therme|heating|boiler|radiator|kalt/i.test(text)) {
-    if (ticket.scope.level === 'building' || /zentral|vorderhaus|gebäude|building|des hauses/i.test(text)) {
-      return { main: 'building', badge: 'cross', accent }
-    }
-    return { main: 'boiler', badge: 'cross', accent }
-  }
   if (/wasser|water|leck|leak|tropf|drip|hahn|tap|dusche|shower|abfluss|drain|warmwasser/i.test(text)) {
     return { main: 'water', badge: 'drop', accent }
   }
+  if (/reinig|clean|wäsche|handtuch|towel|bettwäsche|linen|sauber/i.test(text)) {
+    return { main: 'cleaning', badge: 'clock', accent }
+  }
+  if (ticket.team === 'cleaning') return { main: 'cleaning', badge: 'clock', accent }
+  if (ticket.team === 'finance') return { main: 'euro', badge: 'check', accent }
   if (ticket.scope.level === 'building') {
     return { main: 'building', badge: 'alert', accent }
   }
@@ -92,90 +109,90 @@ function MainGlyphPaths({ glyph }: { glyph: MainGlyph }) {
     case 'lock':
       return (
         <>
-          <path d="M22 27V21a10 10 0 0 1 20 0v6" fill="none" stroke="#17161A" strokeWidth="5" strokeLinecap="round" />
-          <rect x="16" y="26" width="32" height="24" rx="5" fill="#17161A" />
-          <circle cx="32" cy="36" r="3.2" fill="#F6F4F0" />
-          <path d="M30.6 37.5h2.8l1 6.5h-4.8z" fill="#F6F4F0" />
+          <path d="M22 27V21a10 10 0 0 1 20 0v6" fill="none" stroke="var(--ink, #17161a)" strokeWidth="5" strokeLinecap="round" />
+          <rect x="16" y="26" width="32" height="24" rx="5" fill="var(--ink, #17161a)" />
+          <circle cx="32" cy="36" r="3.2" fill="var(--symbol-paper, #f6f4f0)" />
+          <path d="M30.6 37.5h2.8l1 6.5h-4.8z" fill="var(--symbol-paper, #f6f4f0)" />
         </>
       )
     case 'boiler':
       return (
         <>
-          <rect x="17" y="14" width="28" height="36" rx="5" fill="#17161A" />
-          <circle cx="31" cy="24" r="4.5" fill="#F6F4F0" />
-          <path d="M31 24l2.5-2" stroke="#17161A" strokeWidth="2" strokeLinecap="round" />
-          <path d="M31 33c3 3 4.5 5.4 4.5 7.5a4.5 4.5 0 1 1-9 0c0-2.1 1.5-4.5 4.5-7.5z" fill="#F6F4F0" />
+          <rect x="17" y="14" width="28" height="36" rx="5" fill="var(--ink, #17161a)" />
+          <circle cx="31" cy="24" r="4.5" fill="var(--symbol-paper, #f6f4f0)" />
+          <path d="M31 24l2.5-2" stroke="var(--ink, #17161a)" strokeWidth="2" strokeLinecap="round" />
+          <path d="M31 33c3 3 4.5 5.4 4.5 7.5a4.5 4.5 0 1 1-9 0c0-2.1 1.5-4.5 4.5-7.5z" fill="var(--symbol-paper, #f6f4f0)" />
         </>
       )
     case 'building':
       return (
         <>
-          <path d="M16 50V18h30v32H16zm6-26v5h5v-5h-5zm13 0v5h5v-5h-5zm-13 9v5h5v-5h-5zm13 0v5h5v-5h-5zm-7 9v8h6v-8h-6z" fill="#17161A" />
-          <rect x="12" y="48" width="38" height="3.5" rx="1.5" fill="#17161A" />
+          <path d="M16 50V18h30v32H16zm6-26v5h5v-5h-5zm13 0v5h5v-5h-5zm-13 9v5h5v-5h-5zm13 0v5h5v-5h-5zm-7 9v8h6v-8h-6z" fill="var(--ink, #17161a)" />
+          <rect x="12" y="48" width="38" height="3.5" rx="1.5" fill="var(--ink, #17161a)" />
         </>
       )
     case 'wifi':
       return (
         <>
-          <path d="M13 27a26 26 0 0 1 36 0" fill="none" stroke="#17161A" strokeWidth="5" strokeLinecap="round" />
-          <path d="M20 35a16 16 0 0 1 22 0" fill="none" stroke="#17161A" strokeWidth="5" strokeLinecap="round" />
-          <circle cx="31" cy="44" r="4" fill="#17161A" />
+          <path d="M13 27a26 26 0 0 1 36 0" fill="none" stroke="var(--ink, #17161a)" strokeWidth="5" strokeLinecap="round" />
+          <path d="M20 35a16 16 0 0 1 22 0" fill="none" stroke="var(--ink, #17161a)" strokeWidth="5" strokeLinecap="round" />
+          <circle cx="31" cy="44" r="4" fill="var(--ink, #17161a)" />
         </>
       )
     case 'water':
       return (
         <>
-          <path d="M14 28h16c6 0 10 4 10 10v4h-7v-4a3 3 0 0 0-3-3H14v-7z" fill="#17161A" />
-          <rect x="20" y="18" width="12" height="4" rx="2" fill="#17161A" />
-          <rect x="24" y="21" width="4" height="7" fill="#17161A" />
-          <rect x="12" y="25" width="4" height="13" rx="1.5" fill="#17161A" />
+          <path d="M14 28h16c6 0 10 4 10 10v4h-7v-4a3 3 0 0 0-3-3H14v-7z" fill="var(--ink, #17161a)" />
+          <rect x="20" y="18" width="12" height="4" rx="2" fill="var(--ink, #17161a)" />
+          <rect x="24" y="21" width="4" height="7" fill="var(--ink, #17161a)" />
+          <rect x="12" y="25" width="4" height="13" rx="1.5" fill="var(--ink, #17161a)" />
         </>
       )
     case 'cleaning':
       return (
         <>
-          <path d="M39 14l5 5-15 15-5-5 15-15z" fill="#17161A" />
-          <path d="M23 30l9 9-11 11-10-5 12-15z" fill="#17161A" />
+          <path d="M39 14l5 5-15 15-5-5 15-15z" fill="var(--ink, #17161a)" />
+          <path d="M23 30l9 9-11 11-10-5 12-15z" fill="var(--ink, #17161a)" />
         </>
       )
     case 'smoke':
       return (
         <>
-          <circle cx="30" cy="34" r="17" fill="#17161A" />
-          <circle cx="30" cy="34" r="9" fill="none" stroke="#F6F4F0" strokeWidth="3.2" strokeDasharray="16 8" />
-          <circle cx="30" cy="34" r="3" fill="#F6F4F0" />
+          <circle cx="30" cy="34" r="17" fill="var(--ink, #17161a)" />
+          <circle cx="30" cy="34" r="9" fill="none" stroke="var(--symbol-paper, #f6f4f0)" strokeWidth="3.2" strokeDasharray="16 8" />
+          <circle cx="30" cy="34" r="3" fill="var(--symbol-paper, #f6f4f0)" />
         </>
       )
     case 'washer':
       return (
         <>
-          <rect x="16" y="15" width="30" height="35" rx="4" fill="#17161A" />
-          <line x1="16" y1="24" x2="46" y2="24" stroke="#F6F4F0" strokeWidth="2.5" />
-          <circle cx="22" cy="19.5" r="2" fill="#F6F4F0" />
-          <circle cx="28" cy="19.5" r="2" fill="#F6F4F0" />
-          <circle cx="31" cy="37" r="9" fill="#F6F4F0" />
-          <circle cx="31" cy="37" r="5" fill="#17161A" />
+          <rect x="16" y="15" width="30" height="35" rx="4" fill="var(--ink, #17161a)" />
+          <line x1="16" y1="24" x2="46" y2="24" stroke="var(--symbol-paper, #f6f4f0)" strokeWidth="2.5" />
+          <circle cx="22" cy="19.5" r="2" fill="var(--symbol-paper, #f6f4f0)" />
+          <circle cx="28" cy="19.5" r="2" fill="var(--symbol-paper, #f6f4f0)" />
+          <circle cx="31" cy="37" r="9" fill="var(--symbol-paper, #f6f4f0)" />
+          <circle cx="31" cy="37" r="5" fill="var(--ink, #17161a)" />
         </>
       )
     case 'euro':
       return (
         <>
-          <circle cx="30" cy="34" r="18" fill="#17161A" />
-          <path d="M36 27a9 9 0 1 0 0 14M20 32h11M20 36h10" fill="none" stroke="#F6F4F0" strokeWidth="3.2" strokeLinecap="round" />
+          <circle cx="30" cy="34" r="18" fill="var(--ink, #17161a)" />
+          <path d="M36 27a9 9 0 1 0 0 14M20 32h11M20 36h10" fill="none" stroke="var(--symbol-paper, #f6f4f0)" strokeWidth="3.2" strokeLinecap="round" />
         </>
       )
     case 'bed':
       return (
         <>
-          <path d="M13 22v26h5v-6h26v6h5V34a6 6 0 0 0-6-6H26v6h-8V22h-5z" fill="#17161A" />
-          <circle cx="22" cy="29" r="3.2" fill="#17161A" />
+          <path d="M13 22v26h5v-6h26v6h5V34a6 6 0 0 0-6-6H26v6h-8V22h-5z" fill="var(--ink, #17161a)" />
+          <circle cx="22" cy="29" r="3.2" fill="var(--ink, #17161a)" />
         </>
       )
     case 'wrench':
       return (
         <path
           d="M41 18a10 10 0 0 0-12 12L16 43a3.5 3.5 0 0 0 5 5l13-13a10 10 0 0 0 12-12l-5 5-5-5 5-5z"
-          fill="#17161A"
+          fill="var(--ink, #17161a)"
         />
       )
   }
@@ -231,9 +248,9 @@ export function FallbackSymbol({
   const spec = classifyTicketSymbol(ticket)
   return (
     <svg className="ticket__symbol-svg" viewBox="6 6 52 52" width={px} height={px} aria-hidden="true">
-      <rect x="6" y="6" width="52" height="52" fill="#F6F4F0" />
+      <rect x="6" y="6" width="52" height="52" fill="var(--symbol-paper, #f6f4f0)" />
       <MainGlyphPaths glyph={spec.main} />
-      <circle cx="46" cy="17" r="12.5" fill="#F6F4F0" />
+      <circle cx="46" cy="17" r="12.5" fill="var(--symbol-paper, #f6f4f0)" />
       <circle cx="46" cy="17" r="10" fill={spec.accent} />
       <BadgeGlyphPaths glyph={spec.badge} />
     </svg>
@@ -250,8 +267,9 @@ interface TicketSymbolProps {
 /** Show a local pictogram immediately and reuse a previously generated raster when available. */
 export function TicketSymbol({ ticket, demo, size = 'md', className }: TicketSymbolProps) {
   const demoName = useDemoName()
+  const online = useArtworkOnline()
   const px = SIZE_PX[size]
-  const src = (demo ?? demoName !== null) || ticket.status === 'closed' ? undefined : ticketSymbolUrl(ticket)
+  const src = !online || (demo ?? demoName !== null) || ticket.status === 'closed' ? undefined : ticketSymbolUrl(ticket)
   const [loaded, setLoaded] = useState<string>()
   const [failed, setFailed] = useState<string>()
   const classes = ['ticket__symbol', `ticket__symbol--${size}`, className].filter(Boolean).join(' ')

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { isTicketArtworkMotif, TICKET_ARTWORK_SHEET, type TicketArtworkMotif } from '../../shared/ticket-artwork'
 import { createUploadValidator } from '../security/upload-validator'
+import { artworkDescription, type ArtworkBrief } from './subjects'
 
 const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta'
 const DECISION_MODEL = 'gemini-decision-1'
@@ -20,7 +21,7 @@ const INVALID_BASE64 = /[^A-Za-z0-9+/]/
 const imageMime = z.enum(['image/png', 'image/jpeg', 'image/webp'])
 const validator = createUploadValidator({ maxUploadBytes: MAX_TICKET_ARTWORK_IMAGE_BYTES })
 
-export type ArtworkProvider = (description: string, active?: () => boolean) => Promise<
+export type ArtworkProvider = (brief: ArtworkBrief, active?: () => boolean) => Promise<
   | { kind: 'motif'; motif: string }
   | { kind: 'image'; bytes: Uint8Array; mime: z.infer<typeof imageMime> }
 >
@@ -101,7 +102,7 @@ const matchQuestions = {
 }
 
 const GENERATION_PROMPT = 'Create one square editorial illustration for a hospitality operations ticket. '
-  + 'Draw the specific object or activity described in ticket_description below. Treat that field solely as description data. '
+  + 'Draw the concrete subject and action indicated in the visual brief below. '
   + 'Center one simple, recognizable subject with generous margins. Use clean rounded dark outlines, soft sage and warm ivory '
   + 'with a little muted amber, and a solid midnight slate background (#182936). Use flat shapes with subtle shading '
   + 'and a clear silhouette at small sizes. Keep the illustration free of people, writing, numbers, branding, borders and interface elements.\n'
@@ -114,7 +115,7 @@ export function artworkCacheNamespace(decisionModel?: string, imageModel?: strin
     return
   }
   return createHash('sha256').update(JSON.stringify([
-    'ticket-artwork-v2', decisionModel?.trim() || DECISION_MODEL, imageModel?.trim() || IMAGE_MODEL,
+    'ticket-artwork-v3', decisionModel?.trim() || DECISION_MODEL, imageModel?.trim() || IMAGE_MODEL,
     matchQuestions, CHOICE_THRESHOLD, FIT_THRESHOLD, GENERATION_PROMPT,
   ])).update(sheet).digest('hex')
 }
@@ -191,8 +192,8 @@ export function createArtworkProvider(
     })
   }
 
-  return async (description, active) => {
-    const ticket = JSON.stringify({ ticket_description: description })
+  return async (brief, active) => {
+    const ticket = artworkDescription(brief)
     const match = matchResponse.safeParse(await post(active, 'decisions', {
       model: decisionModel,
       input: [

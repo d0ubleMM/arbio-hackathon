@@ -6,6 +6,12 @@ A guest can report an apartment problem by voice or text, bring a person into th
 
 Run `npm run build:web` and `npm run tickets` to open the persistent service desk on port 8827. Guests can report a problem in WhatsApp. Sending `VIDEO` returns a private invitation for guided camera help on their phone. The guest taps Start and chooses when to share the camera. For an audio call, send `ANRUF`. Operators and crews work on the same cases and tickets. The setup guide covers the sender, secure webhooks, consent and a handset test. [Ticket desk setup](docs/TICKET-DESK.md)
 
+### Ticket artwork
+
+The Desk shows local ticket illustrations immediately, including when the browser is offline. On a configured server, opening the highlighted ticket can ask Gemini to match an illustration or draw the repair. Only recognized drawing terms from the current ticket and decision go into either request. For example, a jammed awning crank and a repair quote can be depicted together. An unrecognized subject keeps its local fallback. Set `GEMINI_TICKET_ARTWORK_API_KEY` for a separate artwork key or use the configured `GEMINI_API_KEY`.
+
+The Desk reuses images from its private SQLite cache. A browser may keep a raster and must revalidate it with a current staff session and ticket before reuse. Queue thumbnails only read existing artwork.
+
 ## Standalone field workspace
 
 With Node.js 24 or later, run the following from the repository root.

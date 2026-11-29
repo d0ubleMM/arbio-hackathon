@@ -1,37 +1,57 @@
 """Fetch the pinned, acted CREMA-D subset used by the acoustic model."""
 
 import concurrent.futures
+from contextlib import closing
+from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
-import socket
+import re
 import sys
+from tempfile import TemporaryDirectory
 import time
-from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
 
 REVISION = "1658cd342dff90010aa843eaeebd53610a08b1dc"
-SOURCE = f"https://media.githubusercontent.com/media/CheyneyComputerScience/CREMA-D/{REVISION}/AudioWAV"
+SOURCE_PATH = f"/media/CheyneyComputerScience/CREMA-D/{REVISION}/AudioWAV"
 SENTENCES = ("DFA", "IOM", "ITH", "ITS", "IWL", "MTI", "TAI", "TIE")
 CLASSES = ("ANG", "DIS", "FEA", "HAP", "NEU", "SAD")
+RECORDING_NAME = re.compile(r"[0-9]{4}_[A-Z]{3}_(?:ANG|DIS|FEA|HAP|NEU|SAD)_(?:XX|LO|MD|HI)\.wav")
+MAX_WAV_BYTES = 300_000
+
+
+def complete_wave(header, size):
+    return (44 <= size <= MAX_WAV_BYTES and header[:4] == b"RIFF" and header[8:12] == b"WAVE"
+            and int.from_bytes(header[4:8], "little") + 8 == size)
 
 
 def fetch(folder, filename):
+    if not RECORDING_NAME.fullmatch(filename):
+        raise ValueError(f"Invalid CREMA-D recording name: {filename!r}")
     target = folder / filename
-    if target.exists():
-        return True
+    if target.is_file() and not target.is_symlink():
+        with target.open("rb") as cached:
+            header = cached.read(12)
+            if complete_wave(header, cached.seek(0, 2)):
+                return True
     for attempt in range(4):
         try:
-            with urlopen(f"{SOURCE}/{filename}", timeout=15) as response:
-                audio = response.read(300_000)
-            if audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+            with closing(HTTPSConnection("media.githubusercontent.com", timeout=15)) as connection:
+                connection.request("GET", f"{SOURCE_PATH}/{filename}")
+                with connection.getresponse() as response:
+                    if response.status == 404:
+                        return False
+                    if response.status != 200:
+                        raise HTTPException(f"CREMA-D returned HTTP {response.status}")
+                    expected = response.length
+                    audio = response.read(MAX_WAV_BYTES + 1)
+                    if expected is not None and len(audio) < expected:
+                        raise HTTPException(f"Incomplete recording: {filename}")
+            if not complete_wave(audio[:12], len(audio)):
                 raise ValueError(f"Invalid WAV: {filename}")
-            target.write_bytes(audio)
+            with TemporaryDirectory(dir=folder) as staging:
+                staged = Path(staging) / filename
+                staged.write_bytes(audio)
+                staged.replace(target)
             return True
-        except HTTPError as error:
-            if error.code == 404:
-                return False
-            if attempt == 3:
-                raise
-        except (URLError, socket.timeout):
+        except (OSError, HTTPException):
             if attempt == 3:
                 raise
         time.sleep(1 + attempt)

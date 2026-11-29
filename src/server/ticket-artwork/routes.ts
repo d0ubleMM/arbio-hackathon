@@ -1,15 +1,15 @@
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Hono, type Context } from 'hono'
 import { getCookie } from 'hono/cookie'
-import { CASE_CATEGORIES, type HttpApp, type HttpDeps, type RateLimiter, type Redactor, type ReservationId, type TicketId } from '@core/contracts'
+import type { HttpApp, HttpDeps, RateLimiter, Redactor, ReservationId, TicketId } from '@core/contracts'
 import { DESK_PLAYBOOK } from '@core/ticket-desk'
 import { isActiveTicket } from '@core/visibility/shared'
 import { questionCard, ticketRow } from '@core/visibility/staff-rows'
 import { createRateLimiter, createUploadValidator } from '@server/security'
 import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
-import { isTicketArtworkMotif } from '@shared/ticket-artwork'
+import { isTicketArtworkMotif, ticketActionMotif, ticketArtworkCategory } from '@shared/ticket-artwork'
 import { redactOutside } from '../engine/io/redact'
 import { own, STAFF_COOKIE, staffGrant, viewDeps } from '../http/guards'
 import { fail, rateLimited } from '../http/respond'
@@ -19,11 +19,11 @@ import { addressRules, nameRules, secretRules } from '../security/dictionary'
 import { applyRules, LOG_RULES, matchForm } from '../security/patterns'
 import { secretValuesForRedaction } from '../security/secrets'
 import { artworkCacheNamespace, ArtworkProviderError, createArtworkProvider, MAX_TICKET_ARTWORK_IMAGE_BYTES, type ArtworkProvider } from './provider'
+import { artworkDescription, hasVisualSubject, visualTerms, type ArtworkBrief } from './subjects'
 
 export const TICKET_ARTWORK_PATH = '/api/staff/ticket-artwork'
 const CARD_PATH = `${TICKET_ARTWORK_PATH}/:ticketId`
 const CURRENT_VERSION = /^[a-f0-9]{64}$/
-const CATEGORIES: ReadonlySet<string> = new Set([...CASE_CATEGORIES, 'booking', 'key_handover'])
 const MAX_REDACTION_STAYS = 16
 const CACHE_ENTRIES = 48
 const COOLDOWN_SECONDS = 30
@@ -58,7 +58,8 @@ function openArtworkCache(path: string | undefined, maxEntries: number) {
       bytes BLOB
     ) STRICT;
   `)
-  const select = db.prepare('SELECT motif, mime, bytes FROM artwork WHERE digest = ?')
+  const select = db.prepare(`SELECT motif, mime, bytes FROM artwork WHERE digest = ?
+    AND ((motif IS NOT NULL AND bytes IS NULL) OR (motif IS NULL AND length(bytes) BETWEEN 1 AND ?))`)
   const findRaster = db.prepare('SELECT 1 FROM artwork WHERE bytes IS NOT NULL LIMIT 1')
   const insert = db.prepare('INSERT OR REPLACE INTO artwork (digest, motif, mime, bytes) VALUES (?, ?, ?, ?)')
   const prune = db.prepare('DELETE FROM artwork WHERE position IN (SELECT position FROM artwork ORDER BY position DESC LIMIT -1 OFFSET ?)')
@@ -66,7 +67,7 @@ function openArtworkCache(path: string | undefined, maxEntries: number) {
     hasRaster: () => findRaster.get() !== undefined,
     close: () => db.close(),
     get(digest: string): Artwork | undefined {
-      const row = select.get(digest)
+      const row = select.get(digest, MAX_TICKET_ARTWORK_IMAGE_BYTES)
       if (isTicketArtworkMotif(row?.motif)) return { kind: 'motif', motif: row.motif }
       if (typeof row?.mime !== 'string' || !(row.bytes instanceof Uint8Array)) return
       const image = { kind: 'image', mime: row.mime as ImageArtwork['mime'], bytes: row.bytes } as const
@@ -160,24 +161,16 @@ function cardContext(deps: HttpDeps, redactor: Redactor, ticketId: TicketId, cac
     ? ticket.brief.problem[0] : undefined
   const contactCall = decision?.contactCall?.kind
   const instruction = contactCall ?? decision?.text ?? row.nextStep.replace(/ \(window passed, no report yet\)$/, '')
-  const responseStage = decision?.afterHoursCallOut ? 'after_hours_approval' : undefined
-  const category = CATEGORIES.has(ticket.category) ? ticket.category : 'other'
   const title = safe(ticket.title, 160)
-  const workDescription = safe(work, 180)
-  const action = safe(instruction, 180)
-  if (category === 'other' && !title && !workDescription && !(decision && action)) return null
-  const description = JSON.stringify({
-    category,
-    title,
-    work: workDescription,
-    action,
-    status: row.status,
-    owner: row.owner,
-    decision: decision?.kind,
-    decisionSubject: question?.subject.kind,
-    responseStage,
-  })
-  const digest = createHmac('sha256', deps.config.secrets.app).update(cacheNamespace).update('\0').update(description).digest('hex')
+  const category = ticketArtworkCategory(ticket.category, title ?? '')
+  const subject = visualTerms(title)
+  const workTerms = visualTerms(safe(work, 180))
+  const action = visualTerms(safe(instruction, 180))
+  if (!category && !hasVisualSubject(subject) && !hasVisualSubject(workTerms) && !(decision && hasVisualSubject(action))) return null
+  const stage = ticketActionMotif(row, decision)
+  const brief: ArtworkBrief = { subject, work: workTerms, action, ...(category && { category }), ...(stage && { stage }) }
+  const digest = createHmac('sha256', deps.config.secrets.app)
+    .update(cacheNamespace).update('\0').update(artworkDescription(brief)).digest('hex')
   const version = createHmac('sha256', deps.config.secrets.app)
     .update('ticket-artwork-card-v1\0')
     .update(JSON.stringify([
@@ -185,7 +178,7 @@ function cardContext(deps: HttpDeps, redactor: Redactor, ticketId: TicketId, cac
       question?.id, question?.subject, question?.amount, digest,
     ]))
     .digest('hex')
-  return { description, digest, version }
+  return { brief, digest, version }
 }
 
 interface ArtworkOptions {
@@ -201,7 +194,7 @@ export function createTicketArtworkRoutes(deps: HttpDeps, redactor: Redactor, op
   const app = new Hono<AppEnv>()
   const { provider } = options
   const maxEntries = options.maxCacheEntries ?? CACHE_ENTRIES
-  const cacheNamespace = options.cacheNamespace ?? 'ticket-artwork-v2'
+  const cacheNamespace = options.cacheNamespace ?? 'ticket-artwork-v3'
   let cache: ReturnType<typeof openArtworkCache> | undefined
   if (provider) {
     try {
@@ -282,7 +275,7 @@ export function createTicketArtworkRoutes(deps: HttpDeps, redactor: Redactor, op
           if (!allowance.ok) return rateLimited(c, allowance.retryAfterSeconds)
           const waiters = new Set([active])
           const result = Promise.resolve().then(async () => {
-            const result = await provider(card.description, () => [...waiters].some(stillActive => stillActive()))
+            const result = await provider(card.brief, () => [...waiters].some(stillActive => stillActive()))
             if (!validArtwork(result)) throw Error('Invalid ticket artwork')
             try {
               cache!.put(card.digest, result)
@@ -319,13 +312,23 @@ export function createTicketArtworkRoutes(deps: HttpDeps, redactor: Redactor, op
     const id = parseId(ids.ticket, c.req.param('ticketId'))
     const version = c.req.query('version')
     const cachedOnly = c.req.query('cached') === '1' && version === undefined
-    if (!cache || !id || (!cachedOnly && (!version || !CURRENT_VERSION.test(version)))) return fail(c, 'not_found')
+    if (!id || (!cachedOnly && (!version || !CURRENT_VERSION.test(version)))) return fail(c, 'not_found')
+    // Cache-only callers already show the local pictogram. Empty representations require no lookup.
+    if (!cache) return cachedOnly ? c.body(null, 204) : fail(c, 'not_found')
     try {
-      if (cachedOnly && !cache.hasRaster()) return fail(c, 'not_found')
+      if (cachedOnly && !cache.hasRaster()) return c.body(null, 204)
       const card = cardContext(deps, redactor, id, cacheNamespace)
+      if (!card && cachedOnly) return c.body(null, 204)
       if (!card || (!cachedOnly && card.version !== version)) return fail(c, 'not_found')
       const art = cache.get(card.digest)
-      if (art?.kind !== 'image') return fail(c, 'not_found')
+      if (art?.kind !== 'image') return cachedOnly ? c.body(null, 204) : fail(c, 'not_found')
+      // The strong validator changes with the card and exact bytes, even after eviction/regeneration.
+      const etag = '"' + createHash('sha256').update(card.version).update(art.bytes).digest('hex') + '"'
+      c.header('Cache-Control', 'private, no-cache')
+      c.header('Vary', 'Cookie')
+      c.header('ETag', etag)
+      const validators = c.req.header('if-none-match')?.split(',').map(tag => tag.trim().replace(/^W\//, ''))
+      if (validators?.includes('*') || validators?.includes(etag)) return c.body(null, 304)
       c.header('Content-Type', art.mime)
       c.header('Content-Length', String(art.bytes.byteLength))
       c.header('Content-Security-Policy', "default-src 'none'; sandbox")

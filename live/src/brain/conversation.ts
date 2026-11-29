@@ -269,6 +269,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     socket.on('open', () => write({ setup: {
       model: 'models/' + config.model.replace(/^models\//, ''), generationConfig: { responseModalities: ['AUDIO'] },
       ...(!audioOnly && {realtimeInputConfig:{turnCoverage:silentWait ? 'TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO' : 'TURN_INCLUDES_ALL_INPUT'}}),
+      contextWindowCompression: { slidingWindow: {} },
       systemInstruction: { parts: [{ text: instructions.join('\n') }] },
       outputAudioTranscription: {}, tools: [{ functionDeclarations: declarations }],
     } }))
