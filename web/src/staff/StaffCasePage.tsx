@@ -9,6 +9,7 @@ import { errorText, useI18n, type Translate } from '../app/i18n'
 import { IconArrowLeft } from '../app/icons'
 import { StaffPhone } from '../voice/PhoneHandoff'
 import type { CallComposerSend } from '../voice/VoiceHandover'
+import { CallTicketPanel } from './components/CallTicketPanel'
 import { PolicyChip, ProvenanceChip } from './components/Chips'
 import { TicketItem } from './components/Running'
 import { waitingText } from './components/QuestionQueue'
@@ -288,6 +289,7 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
             {demo ? <p className="quiet">{t('case.callDemo')}</p> : <StaffPhone caseId={view.caseId} language={lang} onInsert={insertSuggestion} canInsert={canInsert} composerSendRef={composerSend}
               returnFormId={returnFormId} returnFormRef={setReturnForm} onCallChange={onCallChange} />}
           </section>
+          <CallTicketPanel view={view} demo={!!demo} onCreated={onCallChange} />
 
           {view.questions.length > 0 && (
             <section className="panel" aria-labelledby="q-title">
