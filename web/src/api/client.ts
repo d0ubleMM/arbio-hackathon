@@ -165,7 +165,8 @@ export const api = {
 
   // ---- guest ----
   guestHome: (token: string) => send<GuestHomeView, 'guestHome'>('guestHome', { token }),
-  guestWhatsApp: (token: string) => send<{ url: string }, 'guestWhatsApp'>('guestWhatsApp', { token }, { json: {} }),
+  guestWhatsApp: (token: string, signal?: AbortSignal) =>
+    send<{ url: string }, 'guestWhatsApp'>('guestWhatsApp', { token }, { json: {}, signal }),
   guestOpenCase: (token: string, body: GuestOpenCaseRequest) =>
     send<GuestCaseView, 'guestOpenCase'>('guestOpenCase', { token }, { json: body }),
   guestCase: (token: string, caseId: string, signal?: AbortSignal) => send<GuestCaseView, 'guestCase'>('guestCase', { token, caseId }, signal ? {signal} : {}),
