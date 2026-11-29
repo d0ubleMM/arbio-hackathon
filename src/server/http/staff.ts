@@ -93,10 +93,10 @@ export function callJoinPath(caseId: CaseId, kind: StaffCallRow['kind']): string
 
 /** Adds the calls of open cases to the inbox view. Reading them changes no call. */
 function withCalls(deps: HttpDeps, world: WorldState, view: StaffInboxView): StaffInboxView {
-  if (!deps.phoneCallsWaiting) return view
+  if (!deps.phoneCallsWaiting && !deps.deskCallsWaiting) return view
   let signals: StaffCallSignal[]
   try {
-    signals = deps.phoneCallsWaiting()
+    signals = [...(deps.phoneCallsWaiting?.() ?? []), ...(deps.deskCallsWaiting?.() ?? [])]
   } catch {
     deps.logger.warn('http.staff_calls_unavailable')
     return view
