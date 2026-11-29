@@ -151,9 +151,27 @@ async function fixture(confirmHangup?: () => Promise<boolean>) {
     await vi.waitFor(() => expect(stream).not.toBe(''))
     await sleep(100)
   }
+  // Only known continuous positive cases opt in. All intentional outages stay on the real clock.
+  let addSamples: ((samples: number) => void) | undefined
+  let restoreClock: (() => void) | undefined
+  function useContinuousHandset() {
+    const wallBase = Date.now(),
+      monotonicBase = performance.now()
+    let mediaMs = 0
+    const wallClock = vi.spyOn(Date, 'now').mockImplementation(() => wallBase + mediaMs)
+    const monotonicClock = vi.spyOn(performance, 'now').mockImplementation(() => monotonicBase + mediaMs)
+    addSamples = (samples) => {
+      mediaMs += samples / 16
+    }
+    restoreClock = () => {
+      wallClock.mockRestore()
+      monotonicClock.mockRestore()
+    }
+  }
   const waveform = (value: number, samples = 320) => {
     const frame = Buffer.alloc(samples * 2)
     for (let i = 0; i < frame.length; i += 2) frame.writeInt16LE(value, i)
+    addSamples?.(samples)
     onAudio?.(frame)
   }
   async function talk(frames: number, value: number) {
@@ -164,10 +182,14 @@ async function fixture(confirmHangup?: () => Promise<boolean>) {
     }
   }
   async function close() {
-    if (cleanup) await cleanup()
-    clearInterval(timer)
-    await browser.close()
-    db.close()
+    try {
+      if (cleanup) await cleanup()
+      clearInterval(timer)
+      await browser.close()
+      db.close()
+    } finally {
+      restoreClock?.()
+    }
   }
   return {
     browser,
@@ -185,6 +207,7 @@ async function fixture(confirmHangup?: () => Promise<boolean>) {
     transcribe,
     requests,
     waveform,
+    useContinuousHandset,
     talk,
     connectAudio,
     leaveAudio: async () => {
@@ -247,6 +270,7 @@ it('files an explicitly agreed staff action only from consented speech after joi
     await f.join()
     // Missed, unconsented audio before opt-in cannot invalidate the later confirmed work.
     await sleep(300)
+    f.useContinuousHandset()
     f.notes(true)
     const offer = await f.staffCommand('/call/turn', {
       key: randomUUID(),
@@ -300,6 +324,7 @@ it.each(['confirmed-before-close', 'closed-before-confirmed', 'unconfirmed-close
     const waitForHangup = vi.fn(() => signal)
     const f = await fixture(waitForHangup)
     try {
+      if (order === 'confirmed-before-close') f.useContinuousHandset()
       f.notes(true)
       await f.start()
       await f.join()

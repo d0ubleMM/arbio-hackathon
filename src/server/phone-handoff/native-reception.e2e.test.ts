@@ -274,6 +274,11 @@ async function fixture() {
     input,
     socket,
     connect,
+    handset(socket: Peer) {
+      const active = [...ws.clients].filter((client) => client.readyState === client.OPEN)
+      expect(active).toHaveLength(1)
+      return streamingHandset(socket, active[0]!)
+    },
     transcribe,
     ai: () => aiSocket!,
     call: () => ok<Action[]>(signed('/api/phone/answer', leg)),
@@ -340,27 +345,86 @@ async function joinReception(f: Awaited<ReturnType<typeof fixture>>) {
   return { callId, revision, exchange, inboundFromGuest }
 }
 
-/** Continuous gateway ingress, including handset silence during staff pickup and transcription. */
-function streamingHandset(socket: Peer) {
-  let amplitude = 0
+interface HandsetSegment {
+  from: number
+  until: number
+  amplitude: number
+  resolve: () => void
+  reject: (reason: Error) => void
+}
+
+/** This scenario specifies an uninterrupted carrier stream. Advance the fixture's media clock
+ * on actual binary delivery, before the gateway reads the packet. Host scheduling controls
+ * test duration; the simulated utterance, silence and capture windows follow the sample count. */
+function streamingHandset(socket: Peer, gateway: Peer) {
+  const frameMs = 20,
+    samplesPerFrame = 320
+  const wallBase = Date.now(),
+    monotonicBase = performance.now()
+  let receivedFrames = 0,
+    sentFrames = 0
+  let segment: HandsetSegment | undefined
+  const wall = vi.spyOn(Date, 'now').mockImplementation(() => wallBase + receivedFrames * frameMs)
+  const monotonic = vi
+    .spyOn(performance, 'now')
+    .mockImplementation(() => monotonicBase + receivedFrames * frameMs)
+  const observed = (bytes: Buffer, binary: boolean) => {
+    if (!binary) return
+    receivedFrames += bytes.byteLength / (samplesPerFrame * 2)
+    if (segment && receivedFrames >= segment.until) {
+      segment.resolve()
+      segment = undefined
+    }
+  }
+  gateway.prependListener('message', observed)
   const microphone = setInterval(() => {
-    if (socket.readyState === socket.OPEN) socket.send(pcm(320, amplitude))
-  }, 20)
-  socket.once('close', () => clearInterval(microphone))
-  return async (duration: number) => {
-    amplitude = 1800
-    await sleep(duration)
-    amplitude = 0
+    if (socket.readyState !== socket.OPEN || sentFrames - receivedFrames >= 4) return
+    const frames = []
+    for (let i = 0; i < 2; i++) {
+      const amplitude =
+        segment && sentFrames >= segment.from && sentFrames < segment.until ? segment.amplitude : 0
+      frames.push(pcm(samplesPerFrame, amplitude))
+      sentFrames++
+    }
+    socket.send(Buffer.concat(frames))
+  }, 45) // Two complete 20ms frames per packet; no unbounded queue if the reader is paused.
+  let closed = false
+  const stop = () => {
+    if (closed) return
+    closed = true
+    clearInterval(microphone)
+    segment?.reject(new Error('Handset disconnected before the expected fixture audio arrived'))
+    segment = undefined
+    gateway.removeListener('message', observed)
+    wall.mockRestore()
+    monotonic.mockRestore()
+  }
+  socket.once('close', stop)
+  cleanup.push(async () => {
+    stop()
+  })
+  return (duration: number, amplitude = 0) => {
+    if (segment || closed) throw Error('The test handset is busy or disconnected')
+    return new Promise<void>((resolve, reject) => {
+      segment = {
+        from: sentFrames,
+        until: sentFrames + Math.ceil(duration / frameMs),
+        amplitude,
+        resolve,
+        reject,
+      }
+    })
   }
 }
 
 async function postStaffOffer(
   f: Awaited<ReturnType<typeof fixture>>,
   seat: Awaited<ReturnType<typeof joinReception>>,
+  handset: ReturnType<typeof streamingHandset>,
 ) {
   const from = Date.now()
   for (let i = 0; i < 5; i++) {
-    await sleep(40)
+    await handset(40)
     await seat.exchange(false, pcm(960, 7000).swap16())
   }
   const until = Date.now()
@@ -433,14 +497,14 @@ it.each(['user', 'platform', 'user after media loss'] as const)(
     expect(f.transcribe).not.toHaveBeenCalled()
     const staffMedia = await f.connect(team)
     staffMedia.send(JSON.stringify({event:'websocket:dtmf',digit:'1',duration:180}))
-    const speak = streamingHandset(staffMedia)
+    const handset = f.handset(staffMedia)
     const seat = await joinReception(f)
     const { exchange } = seat
-    await postStaffOffer(f, seat)
-    await sleep(480) // A separate guest utterance after the staff offer finishes.
-    await speak(200)
+    await postStaffOffer(f, seat, handset)
+    await handset(480) // A separate guest utterance after the staff offer finishes.
+    await handset(200, 1800)
     for (let n = 0; n < 10; n++) {
-      await sleep(80)
+      await handset(80)
       await exchange()
     }
     await vi.waitFor(() =>
@@ -448,6 +512,12 @@ it.each(['user', 'platform', 'user after media loss'] as const)(
         expect.objectContaining({ type: 'guest.message_received', via: 'voice', text: accepted }),
       ),
     )
+    const staffTurn = f.events().find((e) => e.type === 'staff.message_sent' && e.text === offered)
+    const guestTurn = f.events().find((e) => e.type === 'guest.message_received' && e.text === accepted)
+    expect(staffTurn).toMatchObject({ captureWindow: { until: expect.any(Number) } })
+    expect(guestTurn).toMatchObject({ captureWindow: { from: expect.any(Number) } })
+    if (staffTurn?.type === 'staff.message_sent' && guestTurn?.type === 'guest.message_received')
+      expect(guestTurn.captureWindow!.from).toBeGreaterThan(staffTurn.captureWindow!.until)
     expect(f.events()).toContainEqual(expect.objectContaining({ type: 'case.handed_over', reason: 'safety' }))
     expect(f.transcribe).toHaveBeenCalledTimes(2)
     expect(f.events().filter((e) => e.type === 'ticket.created')).toHaveLength(0)
@@ -538,7 +608,7 @@ it('keeps an older yes out of a later cleaning offer across the actual carrier s
   const notes = await ok<Action[]>(f.input(welcome, '2'))
   const human = await ok<Action[]>(f.input(notes, '1'))
   const socket = await f.connect(human),
-    speak = streamingHandset(socket)
+    handset = f.handset(socket)
   const seat = await joinReception(f)
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
@@ -549,10 +619,10 @@ it('keeps an older yes out of a later cleaning offer across the actual carrier s
     return accepted
   })
   try {
-    await speak(200)
+    await handset(200, 1800)
     await vi.waitFor(() => expect(f.transcribe).toHaveBeenCalledOnce(), { timeout: 1800 })
     // The entire guest WAV has reached STT. Only now does reception make the offer.
-    await postStaffOffer(f, seat)
+    await postStaffOffer(f, seat, handset)
     expect(f.events().filter((e) => e.type === 'guest.message_received')).toHaveLength(0)
     release()
     await vi.waitFor(() =>
