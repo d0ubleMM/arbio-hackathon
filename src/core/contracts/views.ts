@@ -297,6 +297,11 @@ export interface CallTicketFiling {
   ref: string
   status: 'operator' | 'approved' | 'automatic' | 'filed' | 'review'
   ticketIds: string[]
+  /**
+   * Only for operator filing: true once the conversation is over (the phone room is in operator review or no
+   * longer active). The back office then proposes the next ticket by itself; nothing is created without a click.
+   */
+  ended?: boolean
 }
 
 export interface StaffCaseView {

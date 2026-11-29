@@ -1133,6 +1133,8 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       }
       const answer = scenario === 'operator unclear' ? 'Can you hear me?' : 'Yes, please.'
       expect((await say(input + '/turn', answer, false)).status).toBe(200)
+      // While the operator still talks to the guest, the panel waits for the end of the call.
+      if (manual) expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[]})
       expect((await f.post(input + '/end', {}, h)).status).toBe(204)
       const expected = scenario === 'confirmed' ? 1 : 0
       if (expected)
@@ -1144,11 +1146,11 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       expect(f.stt).toHaveBeenCalledTimes(withdrew ? 3 : 2)
       if (manual) {
         expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'operator_review', ticketFiling: 'operator' })
-        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[]})
+        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[],ended:true})
         f.advance(1000)
         const invitation = await f.svc().invite(f.id,phone)
         expect(invitation).toMatch(withCarrier ? /\b\d{7}\b/ : /\/phone\//)
-        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[]})
+        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[],ended:true})
         if (!withCarrier) {
           const token = invitation!.match(/\/phone\/([\w.-]+)/)![1]!
           await f.parse(f.post('/api/phone/web/'+token+'/consent',{transcription:false}))
@@ -1162,7 +1164,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
         const [primary] = Object.values(f.deps.engine.world().tickets)
         expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id],team:'cleaning'}])
         await f.restart()
-        expect((await panelView(other)).callTicketFiling).toEqual({ref,status:'approved',ticketIds:[primary!.id]})
+        expect((await panelView(other)).callTicketFiling).toEqual({ref,status:'approved',ticketIds:[primary!.id],ended:true})
         const legacy = f.deps.engine.eventsOfCase(f.id).map(event => {
           const p = event.payload
           if (p.type !== 'ticket.updated' || !p.deskRequest?.primaryCall) return event

@@ -669,7 +669,9 @@ export function createBrowserCalls({
         !(newCallback && row.state === 'operator_review' && previousGeneration(id, generation) === row.call_id)) return
       const status = row.operator_filing ? 'operator' : row.state === 'waiting' && row.expires > now() ? 'automatic' :
         row.state === 'filed' ? 'filed' : 'review'
-      return { ref: row.id, status, started: row.expires - roomLifetime } as const
+      // Operator filing: the conversation is over once the room left 'waiting' (operator review) or expired.
+      const ended = !!row.operator_filing && (row.state !== 'waiting' || row.expires <= now())
+      return { ref: row.id, status, started: row.expires - roomLifetime, ended } as const
     },
     videoSelection(id: CaseId) {
       const row = current(id)
