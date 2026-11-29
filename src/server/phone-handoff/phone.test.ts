@@ -10,7 +10,7 @@ import { callLifecycle } from '../voice-handover/coordinator'
 import { createCasePhoneHandoff } from './index'
 import { CallbackRejected, phoneProvider, type PhoneConfig } from './provider'
 import { testKeys } from '@adapters/vonage/testing'
-import { filePhoneAgreements } from './filing'
+import { fileAgreedTurns, filePhoneAgreements, type CallTurn } from './filing'
 
 const origin = 'https://test.arbio.invalid'
 const cfg: PhoneConfig = {
@@ -431,6 +431,116 @@ it.each(['room', 'ordinary chat', 'previous room', 'different reservation'] as c
     }
   },
 )
+
+const offer = 'I will send the cleaning team.'
+const staffTurn = (text: string, reliable = true) => ({ speaker: 'staff' as const, text, reliable })
+const guestTurn = (text: string, reliable = true) => ({ speaker: 'guest' as const, text, reliable })
+const yesTurn = guestTurn('Yes.')
+it.each<{
+  example: string
+  turns: Omit<CallTurn, 'at'>[]
+  tickets: number
+}>([
+  {
+    example: 'an unrelated staff question',
+    turns: [staffTurn(offer), staffTurn('Can you hear me?'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'an unrelated question in the same turn',
+    turns: [staffTurn(offer + ' Is the window open?'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'a transcribed question with a full stop',
+    turns: [staffTurn('Ich schicke die Reinigung, ist das Fenster offen.'), guestTurn('Ja.')],
+    tickets: 0,
+  },
+  {
+    example: 'a confirmation prompt after a comma-separated question',
+    turns: [staffTurn('I will send the cleaner, is the door open, is that okay?'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'a question transcribed without punctuation',
+    turns: [staffTurn('Ich schicke die Reinigung ist das Fenster offen'), guestTurn('Ja.')],
+    tickets: 0,
+  },
+  {
+    example: 'a visit availability question after a commitment',
+    turns: [staffTurn('I will send the cleaner. Will you be home.'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'the guest changing subject',
+    turns: [staffTurn(offer), guestTurn('When is checkout?'), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'an unreliable intervening turn',
+    turns: [staffTurn(offer), guestTurn('Yes.', false), yesTurn],
+    tickets: 0,
+  },
+  {
+    example: 'a confirmation prompt following a different question',
+    turns: [staffTurn(offer), staffTurn('Ist das Fenster offen'), staffTurn('Passt das für dich?'), guestTurn('Ja.')],
+    tickets: 0,
+  },
+  {
+    example: 'two questions in one turn',
+    turns: [staffTurn(offer + ' Is the window open? Is that okay?'), yesTurn],
+    tickets: 0,
+  },
+  { example: 'direct agreement', turns: [staffTurn(offer), yesTurn], tickets: 1 },
+  {
+    example: 'a commitment including the time',
+    turns: [staffTurn('I will send the cleaner at 2 p.m. tomorrow.'), yesTurn],
+    tickets: 1,
+  },
+  {
+    example: 'a separate confirmation prompt',
+    turns: [staffTurn('Ich schicke die Reinigung.'), staffTurn('Passt das für dich?'), guestTurn('Ja, bitte.')],
+    tickets: 1,
+  },
+  {
+    example: 'a confirmation prompt in the same turn',
+    turns: [staffTurn(offer + ' Does that work for you?'), yesTurn],
+    tickets: 1,
+  },
+  {
+    example: 'a confirmed offer involving two teams',
+    turns: [staffTurn('I will send the cleaning team and contact maintenance. Is that okay?'), yesTurn],
+    tickets: 2,
+  },
+])('checks what the guest agreed to in the case of $example', async ({ turns, tickets }) => {
+  const f = await fixture(false)
+  try {
+    const call = randomUUID()
+    const ordered = turns.map((turn, at) => ({ ...turn, at }))
+    const file = () => fileAgreedTurns(f.deps, f.id, asId('operator'), call, ordered)
+    const result = await file()
+    expect(result.state).toBe(tickets ? 'filed' : 'review')
+    expect(await file()).toEqual(result)
+    const ledger = f.deps.engine.eventsOfCase(f.id).map(event => event.payload)
+    expect(ledger.filter(event => event.type === 'ticket.created')).toHaveLength(tickets)
+    expect(ledger.filter(event => event.type === 'question.asked' && event.bundleKey === 'phone-review/' + call))
+      .toHaveLength(tickets ? 0 : 1)
+  } finally {
+    await f.close()
+  }
+})
+
+it('respects an intervening staff question when combining the two provider transcript channels', async () => {
+  const f = await fixture()
+  try {
+    const raw = transcript(offer, 'Yes.')
+    raw.channels[1].transcript.push({ sentence: 'Can you hear me?', timestamp: 150, words: [{ confidence: 1 }] })
+    expect(await filePhoneAgreements(f.deps, f.id, asId('operator'), randomUUID(), raw))
+      .toEqual({ state: 'review', tickets: [] })
+  } finally {
+    await f.close()
+  }
+})
 
 it('a second phone agreement for the same work preserves one job, while a different scope reaches staff', async () => {
   const f = await fixture()
