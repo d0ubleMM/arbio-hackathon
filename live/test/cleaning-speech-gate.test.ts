@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { test, type TestContext } from 'node:test'
 import { setImmediate, setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
+import { guestEmergencyGuidance } from '../../src/core/guest-emergency.ts'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
 import { geminiConversation } from '../src/brain/conversation.ts'
 import type { ComparisonReply } from '../src/cleanliness-comparison.ts'
@@ -29,7 +30,9 @@ const clean: ComparisonReply = { accepted: true, sameArea: true, verdict: 'clean
 function cameraCall(t: TestContext, result: ComparisonReply, options: {
   category?: 'cleanliness' | 'heating'
   language?: string
-  onRead?: (text: string, signal: AbortSignal) => Promise<void>
+  reader?: boolean
+  greetingBoundary?: boolean
+  onRead?: (text: string, signal: AbortSignal) => Promise<void | boolean>
 } = {}) {
   const socket = new LocalProvider()
   const brief = { ...drippingTapBrief(), category: options.category ?? 'cleanliness', language: options.language ?? 'en' }
@@ -41,24 +44,38 @@ function cameraCall(t: TestContext, result: ComparisonReply, options: {
   const heard = new Map<number, string>()
   const captions: string[] = []
   const played: string[] = []
+  const verifiedAudio: string[] = []
+  const handoffs: { captions: string[]; played: string[] }[] = []
+  const firstCaption = deferred<string>()
   const comparedFrames: string[] = []
   const comparisonStarted = deferred<void>()
   const conversation = geminiConversation({ apiKey: 'fixture', model: 'gemini-3.8-live' },
-    () => socket as unknown as WebSocket, async pcm => heard.get(pcm.readUInt16LE()) ?? '')(brief, {
+    () => socket as unknown as WebSocket, async pcm => {
+      const text = heard.get(pcm.readUInt16LE()) ?? ''
+      verifiedAudio.push(text)
+      return text
+    })(brief, {
     reviewWork: brief.category === 'cleanliness',
     context: () => context, cameraOn: () => true, active: () => true,
     redact: text => text.replaceAll('FixtureName', '[guest]'),
     ready() {}, interrupt() {}, turnComplete() {},
     failed() { assert.fail('Unexpected provider failure') },
-    tool: async () => false,
-    transcript(role, text) { if (role === 'assistant') captions.push(text) },
-    audio(pcm) { played.push(heard.get(Buffer.from(pcm).readUInt16LE())!) },
-    async readCheckedReply(text, signal) {
-      await options.onRead?.(text, signal)
-      if (signal.aborted) return false
-      played.push(text)
+    async tool(call) {
+      if (typeof call !== 'object' || call === null || !('tool' in call) || call.tool !== 'finish' ||
+          !('reason' in call) || call.reason !== 'needs_human') return false
+      handoffs.push({ captions: [...captions], played: [...played] })
       return true
     },
+    transcript(role, text) {
+      if (role === 'assistant') { captions.push(text); firstCaption.resolve(text) }
+    },
+    audio(pcm) { played.push(heard.get(Buffer.from(pcm).readUInt16LE())!) },
+    ...(options.reader !== false && { async readCheckedReply(text: string, signal: AbortSignal) {
+      const success = await options.onRead?.(text, signal)
+      if (success === false || signal.aborted) return false
+      played.push(text)
+      return true
+    } }),
     async compareCleanliness(_slot, frame) {
       assert.ok(frame)
       comparedFrames.push(frame.jpegBase64)
@@ -70,7 +87,7 @@ function cameraCall(t: TestContext, result: ComparisonReply, options: {
   socket.emit('open')
   socket.receive({ setupComplete: {} })
   const boundary = () => socket.receive({ serverContent: { turnComplete: true } })
-  boundary() // The provider finished its greeting.
+  if (options.greetingBoundary !== false) boundary()
   function show(index: number) {
     const jpeg = Buffer.from([255, 216, 255, 224, index, 255, 217]).toString('base64')
     conversation.frame(jpeg, index, true)
@@ -90,7 +107,15 @@ function cameraCall(t: TestContext, result: ComparisonReply, options: {
     await setImmediate()
     assert.ok(socket.sent.some(packet => packet.includes('"id":"late-request"')), 'provider gets a response to its tool request')
   }
-  return { captions, played, comparedFrames, comparisonStarted, show, say, askForComparison }
+  function reportGasAndAskForHandoff() {
+    conversation.event({ kind: 'utterance', text: 'I smell gas.' })
+    // First model action after the guest turn: a tool call with no caption, audio or turn boundary.
+    socket.receive({ toolCall: { functionCalls: [{ id: 'emergency', name: 'finish', args: {
+      reason: 'needs_human', summary: ['Guest reported a gas smell.'],
+    } }] } })
+  }
+  return { captions, firstCaption, played, verifiedAudio, handoffs, comparedFrames, comparisonStarted,
+    show, say, askForComparison, reportGasAndAskForHandoff }
 }
 
 test('a provider cleanliness claim before visual comparison never reaches the guest', async t => {
@@ -160,3 +185,38 @@ test('a changed scene cancels synthesis of a verified observation before its aud
     assert.deepEqual(call.played, [])
   } finally { release.resolve() }
 })
+
+test('a silent provider that never closes its opening turn cannot withhold the verified caption', { timeout: 5000 }, async t => {
+  const call = cameraCall(t, dirty, { greetingBoundary: false, reader: false })
+  call.show(1)
+  await call.comparisonStarted.promise
+  assert.equal(await call.firstCaption.promise, dirty.observation)
+  assert.deepEqual(call.captions, [dirty.observation])
+  assert.deepEqual(call.played, [])
+})
+
+test('a configured reader that plays no audio leaves the exact verified provider response available once', { timeout: 5000 }, async t => {
+  let attempts = 0
+  const call = cameraCall(t, dirty, { async onRead() { attempts++; return false } })
+  call.show(1)
+  await call.comparisonStarted.promise
+  await setImmediate()
+  assert.ok(attempts > 0)
+  assert.deepEqual(call.played, [])
+  await call.say(dirty.observation!)
+  await call.say(dirty.observation!)
+  assert.deepEqual(call.verifiedAudio, [dirty.observation])
+  assert.deepEqual(call.played, [dirty.observation])
+  assert.deepEqual(call.captions, [dirty.observation])
+})
+
+for (const reader of [true, false]) {
+  test('a tool-only emergency handoff delivers the gas instruction first ' + (reader ? 'with speech' : 'as a caption'), async t => {
+    const call = cameraCall(t, dirty, { reader })
+    const guidance = guestEmergencyGuidance('gas', 'en')
+    call.reportGasAndAskForHandoff()
+    await setImmediate()
+    assert.deepEqual(call.handoffs, [{ captions: [guidance], played: reader ? [guidance] : [] }])
+    assert.equal(call.comparedFrames.length, 0)
+  })
+}
