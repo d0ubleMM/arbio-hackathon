@@ -14,20 +14,26 @@ type Phase = 'before' | 'progress' | 'after'
 type Kind = 'photo' | 'video'
 type Evidence = { mediaId: string; phase: Phase; subject: string; description?: string; transcript?: string; visualSummary?: string }
 const phases: Record<Phase, string> = { before: 'Vor Beginn', progress: 'Im Verlauf', after: 'Nachher' }
-const photoAccept = 'image/jpeg,image/png,.jpg,.jpeg,.png'
+const photoTypes = ['image/jpeg', 'image/png', 'image/heic', 'image/heif']
+const photoAccept = [...photoTypes, '.jpg', '.jpeg', '.png', '.heic', '.heif'].join(',')
+export function acceptsVisitPhoto(file: Pick<File, 'type' | 'name'>) {
+  const mime = file.type.toLowerCase()
+  if (!mime || mime === 'application/octet-stream') return /\.(jpe?g|png|heic|heif)$/i.test(file.name)
+  return photoTypes.includes(mime)
+}
 const audioAccept = 'audio/webm,audio/mp4,audio/ogg,audio/wav,.webm,.m4a,.ogg,.wav'
 const photoLimit = 10 * 1024 * 1024
 const voiceLimit = 3 * 1024 * 1024
 
 function usePreview(blob?: Blob) {
-  const [url, setUrl] = useState<string>()
+  const [preview, setPreview] = useState<{ blob: Blob; url: string }>()
   useEffect(() => {
-    if (!blob) { setUrl(undefined); return }
+    if (!blob) { setPreview(undefined); return }
     const next = URL.createObjectURL(blob)
-    setUrl(next)
+    setPreview({ blob, url: next })
     return () => URL.revokeObjectURL(next)
   }, [blob])
-  return url
+  return preview?.blob === blob ? preview?.url : undefined
 }
 
 function uploadError(error: unknown) {
@@ -63,6 +69,7 @@ function VisitForm({ jobId, scope, cleaning, refresh, close }: {
   const [text, setText] = useState('')
   const [file, setFile] = useState<File>()
   const [voice, setVoice] = useState<Blob>()
+  const [unpreviewable, setUnpreviewable] = useState<string>()
   const [saved, setSaved] = useState<Evidence>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -113,6 +120,11 @@ function VisitForm({ jobId, scope, cleaning, refresh, close }: {
   }
   function choose(file: File) {
     edited()
+    if (kind === 'photo' && !acceptsVisitPhoto(file)) {
+      setFile(undefined)
+      setError('Wähle ein JPG-, PNG-, HEIC- oder HEIF-Foto.')
+      return
+    }
     if (file.size > (kind === 'photo' ? photoLimit : repairImportMaxBytes)) {
       setFile(undefined)
       setError(kind === 'photo' ? 'Wähle ein Foto bis 10 MB.' : 'Wähle ein Video bis 64 MB und höchstens 3 Minuten.')
@@ -206,8 +218,12 @@ function VisitForm({ jobId, scope, cleaning, refresh, close }: {
         <FilePick label={photo ? 'Foto aufnehmen' : 'Video aufnehmen'} accept={photo ? photoAccept : repairImportAccept} capture select={choose}/>
         <FilePick label="Datei auswählen" accept={photo ? photoAccept : repairImportAccept} select={choose}/>
       </div>
-      <small>{photo ? 'JPG oder PNG · bis 10 MB' : 'MP4, MOV oder WebM · bis 3 Min. und 64 MB'}</small>
-      {preview && (photo ? <img className="crew-visit-preview" src={preview} alt="Ausgewähltes Einsatzfoto"/> : <video className="crew-visit-preview" src={preview} playsInline controls preload="metadata" aria-label="Ausgewähltes Video mit Originalton"/>)}
+      <small>{photo ? 'JPG, PNG oder HEIC/HEIF · bis 10 MB' : 'MP4, MOV oder WebM · bis 3 Min. und 64 MB'}</small>
+      {file && preview && (photo
+        ? unpreviewable === preview
+          ? <p role="status">{file.name} · ausgewählt. Dieses Gerät kann keine Vorschau anzeigen.</p>
+          : <img className="crew-visit-preview" src={preview} alt="Ausgewähltes Einsatzfoto" onError={() => setUnpreviewable(preview)}/>
+        : <video className="crew-visit-preview" src={preview} playsInline controls preload="metadata" aria-label="Ausgewähltes Video mit Originalton"/>)}
     </fieldset>
     <label>Beschreibung (optional)
       <textarea rows={2} maxLength={1500} disabled={busy || recording} value={text} onChange={event => { edited(); setText(event.target.value) }}/>

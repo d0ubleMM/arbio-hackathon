@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { CrewVisitMedia, type VisitMediaScope } from './CrewVisitMedia'
+import { acceptsVisitPhoto, CrewVisitMedia, type VisitMediaScope } from './CrewVisitMedia'
 
 const scope: VisitMediaScope = { caseId: 'case-a', visitId: 'visit-a', caseLabel: 'Waschbecken', before: [] }
 function render(scopes: VisitMediaScope[], cleaning = true) {
@@ -22,9 +22,16 @@ it('offers initial photo and original-sound video for a single case and requires
   expect(view.match(/<input[^>]*>Nachher/)?.[0]).toContain('disabled=""')
   expect(view).toContain('Video mit Originalton')
   expect(view).toContain('capture="environment"')
+  expect(view).toContain('image/heic,image/heif')
   expect(view).toContain('Audiodatei wählen')
   expect(view).not.toContain('src="')
   const joined = render([{ ...scope, before: [{ mediaId: 'm1', subject: 'Waschbecken' }] }], false)
   expect(joined).toMatch(/name="phase" checked=""\/>Im Verlauf/)
   expect(joined.match(/<input[^>]*>Nachher/)?.[0]).not.toContain('disabled=""')
+})
+
+it('recognizes iPhone photos by MIME or a generic file chooser label', () => {
+  expect(acceptsVisitPhoto({name:'IMG_2042.HEIC',type:''})).toBe(true)
+  expect(acceptsVisitPhoto({name:'capture',type:'image/heif'})).toBe(true)
+  expect(acceptsVisitPhoto({name:'other.HEIC',type:'video/mp4'})).toBe(false)
 })

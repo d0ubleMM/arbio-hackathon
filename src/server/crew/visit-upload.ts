@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { asId, type CrewEvidencePhase, type CrewVisitScope, type HttpDeps, type MediaId } from '@core/contracts'
 import type { CrewVisitProcessing } from '../../core/contracts/crew-visit-processing'
 import { createFfmpegTools } from '../engine/io/media-tools'
+import { prepareStoredPhoto } from '../engine/io/photo-metadata'
 import { MediaPreparationError, sanitizePilotMedia } from '../pilot/media-sanitize'
 import { prepareRepairImport, repairImportMaxBytes } from '../pilot/repair-import'
 import { processRepairVideo } from '../pilot/repair-video'
@@ -68,9 +69,13 @@ export async function submitCrewVisitUpload(
   let preparedVoice: Attachment | undefined
   let prepared: Attachment & {kind: 'photo' | 'video'; durationSeconds?: number}
   if (media.kind === 'photo') {
-    const mime = validated(media,'photo')
-    if (mime !== 'image/jpeg' && mime !== 'image/png') throw new MediaPreparationError(415)
-    const bytes = await sanitizePilotMedia(Buffer.from(media.bytes),mime,signal)
+    const detected = validated(media,'photo')
+    const source = detected === 'image/heic' || detected === 'image/heif'
+      ? await prepareStoredPhoto(media.bytes,detected) : {mime:detected,bytes:media.bytes}
+    if (!source || (source.mime !== 'image/jpeg' && source.mime !== 'image/png')) throw new MediaPreparationError(415)
+    if (!active()) return forbidden
+    const mime = source.mime
+    const bytes = await sanitizePilotMedia(Buffer.from(source.bytes),mime,signal)
     if (!active()) return forbidden
     prepared = {kind:'photo',bytes,mime}
     if (voice) {

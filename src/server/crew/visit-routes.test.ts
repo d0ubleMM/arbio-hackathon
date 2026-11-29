@@ -3,12 +3,12 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { asId, type MediaInput, type TicketId } from '@core/contracts'
+import { asId, type CrewVisitEvidence, type MediaInput, type TicketId } from '@core/contracts'
 import { visibilityApi } from '../../core/visibility'
 import { createEngine } from '../engine/create-engine'
 import { someReservation, testDeps } from '../engine/test-support'
 import { createApp } from '../http/app'
-import { createHarness, json } from '../http/test-support'
+import { body as readResponse, createHarness, json } from '../http/test-support'
 
 it('records two authenticated crew photos against the selected visit and compares only the chosen before photo', async () => {
   const dir = mkdtempSync(join(tmpdir(),'crew-visit-http-'))
@@ -48,8 +48,17 @@ it('records two authenticated crew photos against the selected visit and compare
     }
     const cookie = await login(crew.id)
     const foreign = await login(other.id)
-    const jobs = async () => { const res = await app.request('/api/crew/jobs',{headers:{cookie}}); const body=await res.json(); expect(res.status, JSON.stringify(body.error)).toBe(200); return body.jobs }
-    const scope = (await jobs()).find((j:{id:string}) => j.id===ticketId).visitMedia[0]
+    type Scope = {caseId:string;visitId:string;before:{mediaId:string;subject:string}[]}
+    const jobs = async () => {
+      const res = await app.request('/api/crew/jobs',{headers:{cookie}})
+      expect(res.status).toBe(200)
+      return (await readResponse<{jobs:{id:string;visitMedia:Scope[]}[]}>(res)).jobs
+    }
+    async function evidence(res: Response) {
+      expect(res.status).toBe(200)
+      return readResponse<{ok:true;evidence:CrewVisitEvidence}>(res)
+    }
+    const scope = (await jobs()).find(j => j.id === ticketId)!.visitMedia[0]!
     expect(scope.caseId).toBe(caseId)
     const upload = (auth:string, phase:string,requestId:string, beforeId?:string,visitId=scope.visitId) => {
       const form = new FormData()
@@ -63,19 +72,19 @@ it('records two authenticated crew photos against the selected visit and compare
     expect((await upload(foreign,'before',randomUUID())).status).toBe(404)
     expect((await upload(cookie,'before',randomUUID(),undefined,'old-visit')).status).toBe(409)
     const key = randomUUID()
-    const before = await (await upload(cookie,'before',key)).json()
+    const before = await evidence(await upload(cookie,'before',key))
     expect(before).toMatchObject({ok:true,evidence:{subject:'Sink basin',phase:'before',description:'Inspection note',visualSummary:'Visible surface',caseId,ticketId,contractorId:crew.id,visitId:scope.visitId}})
     expect(before.ok).toBe(true)
-    const replay = await (await upload(cookie,'before',key)).json()
+    const replay = await evidence(await upload(cookie,'before',key))
     expect(replay.evidence.mediaId).toBe(before.evidence.mediaId)
     expect(photoReader).toHaveBeenCalledTimes(1)
     expect((await upload(cookie,'after',randomUUID(),'unknown-image')).status).toBe(409)
-    const after = await (await upload(cookie,'after',randomUUID(),before.evidence.mediaId)).json()
+    const after = await evidence(await upload(cookie,'after',randomUUID(),before.evidence.mediaId))
     expect(after.evidence.comparison).toMatchObject({referenceMediaId:before.evidence.mediaId,referencePurpose:'before_work',verdict:'unclear'})
     expect(compare).toHaveBeenCalledTimes(1)
     expect(engine.world().tickets[ticketId].status).toBe('accepted')
     expect(engine.world().tickets[ticketId].visitEvidence).toHaveLength(2)
-    expect((await jobs()).find((j:{id:string})=>j.id===ticketId).visitMedia[0].before).toEqual([{mediaId:before.evidence.mediaId,subject:'Sink basin'}])
+    expect((await jobs()).find(j => j.id === ticketId)!.visitMedia[0]!.before).toEqual([{mediaId:before.evidence.mediaId,subject:'Sink basin'}])
     await app.request('/api/crew/logout',{method:'POST',headers:{cookie,'x-requested-with':'crew'}})
     expect((await upload(cookie,'before',key)).status).toBe(401)
   } finally { await engine.stop(); rmSync(dir,{recursive:true,force:true}) }
