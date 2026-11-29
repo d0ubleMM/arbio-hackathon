@@ -179,6 +179,8 @@ export interface HttpDeps {
   localSpeechAvailable?: boolean
   /** Read only: calls on open cases that wait for the team or run with someone from it. Never changes call state. */
   phoneCallsWaiting?: () => import('./views').StaffCallSignal[]
+  /** Desk calls (guest "Team anrufen" in the browser) with the guest connected; read-only. */
+  deskCallsWaiting?: () => import('./views').StaffCallSignal[]
   phoneTicketFiling?: (caseId: CaseId, generation: string | null, since: number) => import('./views').CallTicketFiling | undefined
   crewVisitAnalysis?: import('./crew-visit-processing').CrewVisitProcessing
   guestBrowserVideo?: (token: string, caseId: CaseId) => import('./http').GuestVideoEntry | undefined
