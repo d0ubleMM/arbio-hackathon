@@ -72,6 +72,46 @@ test('Web and linked WhatsApp calls require consent before starting the case pro
   } finally { await manager.close() }
 })
 
+test('only a host-enabled handoff follows an immediate guest request from Gemini or typed chat', async () => {
+  for (const mode of ['spoken', 'typed', 'ordinary'] as const) {
+    let callbacks!: Parameters<OpenConversation>[1]
+    const { manager, sink } = makeManager({
+      openConversation: (_brief, c) => {
+        callbacks = c
+        queueMicrotask(c.ready)
+        return { audio() {}, frame() {}, endAudio() {}, event() {}, close() {} }
+      },
+    })
+    try {
+      const request = 'Ich möchte jetzt mit einem Mitarbeiter sprechen.'
+      const matcher = (text: string) => text === request || text === 'I want to speak to a person.'
+      const { sessionToken } = await manager.create(drippingTapBrief(), {
+        requestsTeamAudio: mode === 'ordinary' ? undefined : matcher,
+      })
+      const guest = new FakeSocket()
+      assert.equal(manager.attach(sessionToken, guest), true)
+      guest.deliver({
+        type: 'hello',
+        sessionToken,
+        consent: { recording: false, geminiLive: true },
+        capabilities: { microphone: true, camera: true },
+      })
+      callbacks.transcript('assistant', request)
+      callbacks.transcript('guest', 'Ich möchte nicht mit einem Mitarbeiter sprechen.')
+      assert.ok(!guest.json().some((m) => m.type === 'ended'))
+      if (mode === 'typed') guest.deliver({ type: 'text', text: 'I want to speak to a person.' })
+      else callbacks.transcript('guest', request)
+      if (mode === 'ordinary') {
+        assert.ok(!guest.json().some((m) => m.type === 'ended'))
+        guest.deliver({ type: 'end' })
+      }
+      assert.equal((await sink.done).endReason, mode === 'ordinary' ? 'guest_ended' : 'needs_human')
+    } finally {
+      await manager.close()
+    }
+  }
+})
+
 test('a configured case call uses the native Gemini audio model without a second speech provider', () => {
   const defaults = configFromEnv({GEMINI_API_KEY:'fixture'})
   assert.equal(defaults.realtime?.model, 'gemini-3.8-live')

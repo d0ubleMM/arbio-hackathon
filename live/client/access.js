@@ -60,6 +60,37 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
   return {
     get available() { return !!(entry || token || (dev && !invites.length && !misplaced)) },
     get invite() { return entry?.invite },
+    get teamAudio() { return entry?.teamAudio === true && validToken(entry.sessionToken) },
+    get transferring() { return entry?.transferring === true && this.teamAudio },
+    beginTransfer() {
+      if (!this.teamAudio || storage.getItem(key) !== JSON.stringify(entry)) return false
+      entry = {...entry, transferring:true}
+      storage.setItem(key, JSON.stringify(entry))
+      return true
+    },
+    async teamPath(signal) {
+      if (!this.transferring) throw new LiveAccessError('teamUnavailable')
+      const sent = JSON.stringify(entry)
+      const {invite, attempt} = entry
+      const check = () => {
+        signal.throwIfAborted()
+        if (storage.getItem(key) !== sent) throw new LiveAccessError('teamUnavailable')
+      }
+      check()
+      const response = await request('/api/guest-video/whatsapp/team', {
+        method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
+        headers:{'Content-Type':'application/json'}, body:JSON.stringify({invite, attempt}), signal,
+      })
+      check()
+      if (response.status === 202) return null
+      if (response.status === 403 || response.status === 409) throw new LiveAccessError('teamUnavailable')
+      if (!response.ok) throw new LiveAccessError('teamRetry')
+      const result = await response.json()
+      check()
+      if (result?.ok !== true || typeof result.token !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.[\w-]{43}$/i.test(result.token))
+        throw new LiveAccessError('teamUnavailable')
+      return '/phone/' + encodeURIComponent(result.token)
+    },
     clear,
     async start(signal) {
       if (entry) {
@@ -85,7 +116,7 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
         const body = await response.json()
         stillCurrent()
         if (body?.ok !== true || !validToken(body.sessionToken)) throw new LiveAccessError('startRetry')
-        entry = {invite, attempt, sessionToken: body.sessionToken}
+        entry = {invite, attempt, sessionToken: body.sessionToken, ...(body.teamAudio === true && {teamAudio:true})}
         storage.setItem(key, JSON.stringify(entry))
         return entry.sessionToken
       }
