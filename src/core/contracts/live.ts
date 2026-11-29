@@ -232,6 +232,8 @@ export interface LiveCleanlinessComparison {
   referenceMediaId?: string
   referencePurpose?: 'clean_reference' | 'before_work'
   sourceTicketId?: string
+  /** Independent current-image finding, restricted to a previously established complaint area. */
+  currentDirt?: { area: string; observation: string }
 }
 
 /** What the live engine returns to the case engine when a session ends. */
