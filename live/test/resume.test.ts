@@ -103,11 +103,13 @@ test('briefs with personal data are refused', async () => {
 test('generated web and WhatsApp keys may contain a digit run while personal data in the brief is still refused', async t => {
   const { manager } = makeManager()
   t.after(() => manager.close())
-  for (const caseRef of ['case-wa-' + '12345678' + 'a'.repeat(22), 'cas_' + '12345678' + 'F'.repeat(14)]) {
+  for (const caseRef of ['case-wa-' + '12345678' + 'a'.repeat(22), 'cas_' + '12345678' + 'F'.repeat(13) + 'Q']) {
     const brief = { ...drippingTapBrief('en'), caseRef }
     const {sessionId} = await manager.create(brief)
     assert.equal(manager.get(sessionId)?.result().caseRef, caseRef)
     await assert.rejects(() => manager.create({...brief, openPoints:['Call +49 170 1234567']}), /personal data/)
   }
-  await assert.rejects(() => manager.create({...drippingTapBrief('en'), caseRef:'case-wa-12345678'}), /personal data/)
+  for (const caseRef of ['case-wa-12345678', 'cas_' + '12345678' + 'F'.repeat(14)]) {
+    await assert.rejects(() => manager.create({...drippingTapBrief('en'), caseRef}), /personal data/)
+  }
 })
