@@ -3,10 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { asId, type RedactedText, type ReservationId } from '@core/contracts'
+import { asId, type RedactedText, type ReservationId, type StaffCaseView } from '@core/contracts'
 import { createHarness, json } from '../http/test-support'
 import { createApp } from '../http/app'
-import { deferred } from '../engine/test-support'
+import { deferred, testDeps } from '../engine/test-support'
+import { createEngine } from '../engine'
+import { createSqliteEventStore } from '../store'
+import { createCallTicketStore } from '../../../web/src/staff/components/callTicketLogic'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { createCasePhoneHandoff } from './index'
 import { CallbackRejected, phoneProvider, type PhoneConfig } from './provider'
@@ -31,16 +34,26 @@ const transcript = (staff = 'I will send the cleaning team.', guest = 'Yes, plea
     { transcript: [{ sentence: staff, timestamp: 100, words: [{ confidence }] }] },
   ],
 })
-async function fixture(pstn = true, native = false, agentCalling = false, operatorFiling = false) {
+async function fixture(pstn = true, native = false, agentCalling = false, operatorFiling = false, persistent = false) {
   const h = createHarness({ env: { PUBLIC_BASE_URL: origin } }),
     deps = h.deps
   deps.redactor = { generic: (s) => s as RedactedText, forReservation: () => (s) => s as RedactedText }
+  const dir = mkdtempSync(join(tmpdir(), 'arbio-phone-test-'))
+  const real = persistent ? testDeps({ store: createSqliteEventStore({path:join(dir,'events.sqlite'), ids:deps.ids}) }).deps : undefined
+  if (real) {
+    Object.assign(real,{directory:deps.directory, clock:deps.clock, ids:deps.ids})
+    delete real.sinks.tickets
+  }
+  const engine = real && createEngine(real)
+  if (engine) {
+    await engine.start()
+    deps.engine = engine
+  }
   const id = await deps.engine.openCase({
     reservationId: asId<ReservationId>('r_now'),
     channel: 'whatsapp',
     language: 'en',
   })
-  const dir = mkdtempSync(join(tmpdir(), 'arbio-phone-test-'))
   const provider = {
     transcript: vi.fn(async () => transcript()),
     hangup: vi.fn(async () => {}),
@@ -62,6 +75,7 @@ async function fixture(pstn = true, native = false, agentCalling = false, operat
       transcribe: stt,
     })
   let svc = start()
+  deps.phoneTicketFiling = (...args) => svc.ticketFiling(...args)
   const staff = { cookie: await h.staffCookie(), 'x-requested-with': 'backoffice' }
   function sign(raw: string) {
     const head = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
@@ -122,10 +136,26 @@ async function fixture(pstn = true, native = false, agentCalling = false, operat
     },
     close: async () => {
       await svc.close()
+      await engine?.stop()
       rmSync(dir, { recursive: true, force: true })
     },
   }
 }
+async function panelView(f: Awaited<ReturnType<typeof fixture>>) {
+  return f.parse<StaffCaseView>(f.mainApp.fetch(new Request(origin + '/api/staff/cases/' + f.id, {headers:f.staff})))
+}
+
+function fillPanel(f: Awaited<ReturnType<typeof fixture>>, ref: string | null, independent = false, title = 'Send cleaning', brief = 'I will send the cleaning team.') {
+  const panel = createCallTicketStore({
+    caseId:f.id, conversation:{ref}, independent, uuid:randomUUID, onCreated:() => {},
+    fetch:async (path,init) => f.mainApp.fetch(new Request(new URL(path,origin),{...init,headers:{...init?.headers,...f.staff}})),
+  })
+  panel.edit('title', title)
+  panel.edit('brief', brief)
+  panel.edit('team','cleaning')
+  return panel
+}
+
 type Action = {
   action: string
   text?: string
@@ -235,6 +265,12 @@ it('authenticates both phones, rings the selected extension and files an agreed 
     expect(await f.parse(f.get(f.desk, f.staff))).toMatchObject({ state: 'filed' })
     expect((await f.signed(path, update)).status).toBe(204)
     const jobs = Object.values(f.deps.engine.world().tickets)
+    const view = (await panelView(f)).callTicketFiling!
+    expect(view).toMatchObject({status:'filed',ticketIds:[jobs[0]!.id]})
+    const repeat = fillPanel(f, view.ref)
+    await repeat.create()
+    expect(repeat.getState().notice).toBe('filed')
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(1)
     expect(jobs).toHaveLength(1)
     expect(jobs[0]).toMatchObject({ caseIds: [f.id], team: 'cleaning' })
     expect(f.provider.hangup).not.toHaveBeenCalled()
@@ -277,7 +313,7 @@ it.each([
   }
 })
 it('uses a case-scoped audio link with independent opt-in, two authenticated audio turns and automatic filing when staff hangs up', async () => {
-  const f = await fixture(false)
+  const f = await fixture(false, false, false, false, true)
   try {
     const message = await f.svc().invite(f.id, phone)
     const token = message!.match(/\/phone\/([\w.-]+)/)![1]
@@ -314,10 +350,38 @@ it('uses a case-scoped audio link with independent opt-in, two authenticated aud
     expect((await join(staff, peerB, f.staff)).status).toBe(200)
     expect((await turn(staff, 'I will send the cleaning team.', f.staff)).status).toBe(200)
     expect((await turn(guest, 'Yes, please.')).status).toBe(200)
-    await f.parse(f.post(staff + '/call/return', { callId }, f.staff))
+    const ref = token.split('.')[0]!
+    expect(ref).not.toBe(callId)
+    expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'automatic',ticketIds:[]})
+    const panel = fillPanel(f, ref)
+    await panel.create()
+    expect(panel.getState().error?.kind).toBe('conflict')
+    expect(Object.keys(f.deps.engine.world().tickets)).toHaveLength(0)
+    await Promise.all([f.parse(f.post(staff + '/call/return', { callId }, f.staff)), panel.create()])
     expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([
       { caseIds: [f.id], team: 'cleaning' },
     ])
+    const [first] = Object.values(f.deps.engine.world().tickets)
+    expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'filed',ticketIds:[first!.id]})
+    const replay = fillPanel(f, ref, false, first!.title, first!.brief.problem[0])
+    await replay.create()
+    expect(replay.getState().notice).toBe('filed')
+    const stale = fillPanel(f, callId!)
+    await stale.create()
+    expect(stale.getState().error?.kind).toBe('conflict')
+    expect(Object.keys(f.deps.engine.world().tickets)).toHaveLength(1)
+    // A separate task for the same team is allowed, including while this call's receipt is visible.
+    const extra = fillPanel(f, ref, true, 'Collect spare linens', 'Pick up the spare linens from storage.')
+    await extra.create()
+    expect(extra.getState().notice).toBe('created')
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(2)
+    expect((await panelView(f)).callTicketFiling?.ticketIds).toEqual([first!.id])
+    const nextToken = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]!
+    expect((await panelView(f)).callTicketFiling).toEqual({ref:nextToken.split('.')[0],status:'automatic',ticketIds:[]})
+    const old = fillPanel(f, ref)
+    await old.create()
+    expect(old.getState().error?.kind).toBe('conflict')
+    expect(Object.keys(f.deps.engine.world().tickets)).toHaveLength(2)
     const receipt = await f.parse<Record<string, unknown>>(f.get(guest))
     expect(receipt).toMatchObject({ state: 'filed' })
     expect(receipt).not.toHaveProperty('tickets')
@@ -953,7 +1017,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
   async (scenario) => {
     const manual = scenario.startsWith('operator')
     const withdrew = scenario.endsWith('withdraws')
-    const f = await fixture(manual, false, true, manual)
+    const f = await fixture(manual, false, true, manual, manual)
     try {
       let older: string | undefined
       if (scenario === 'confirmed') {
@@ -1072,6 +1136,11 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       expect(f.stt).toHaveBeenCalledTimes(withdrew ? 3 : 2)
       if (manual) {
         expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'operator_review', ticketFiling: 'operator' })
+        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[]})
+        const panel = fillPanel(f, ref)
+        await panel.create()
+        expect(panel.getState().notice).toBe('created')
+        expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id],team:'cleaning'}])
         expect(f.deps.engine.eventsOfCase(f.id).some(e => e.payload.type === 'question.asked' && e.payload.bundleKey === 'phone-review/' + ref)).toBe(false)
       }
     } finally {

@@ -254,7 +254,15 @@ export interface DecisionRow {
   executed: boolean
 }
 
+/** The conversation whose work the staff ticket panel is showing. Only staff see this reference. */
+export interface CallTicketFiling {
+  ref: string
+  status: 'operator' | 'automatic' | 'filed' | 'review'
+  ticketIds: string[]
+}
+
 export interface StaffCaseView {
+  callTicketFiling?: CallTicketFiling
   caseId: CaseId
   unitId: UnitId
   buildingId: BuildingId

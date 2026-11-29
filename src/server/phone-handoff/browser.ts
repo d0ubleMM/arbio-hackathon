@@ -653,6 +653,13 @@ export function createBrowserCalls({
   return {
     invite,
     openSession,
+    ticketFiling(id: CaseId, generation: string | null) {
+      const row = current(id)
+      if (!row?.call_id || row.call_id !== generation) return
+      const status = row.operator_filing ? 'operator' : row.state === 'waiting' && row.expires > now() ? 'automatic' :
+        row.state === 'filed' ? 'filed' : 'review'
+      return { ref: row.id, status, started: row.expires - roomLifetime } as const
+    },
     videoSelection(id: CaseId) {
       const row = current(id)
       return row ? [row.id, row.state, row.consent_revision] : null

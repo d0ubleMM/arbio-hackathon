@@ -1,6 +1,7 @@
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { asId, isoTime } from '@core/contracts'
+import { caseCallFiling } from '../ticketing/call-filing'
 import type {
   Analytics,
   CaseId,
@@ -145,7 +146,8 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
     const caseId = schema.parseId(schema.ids.case, c.req.param('caseId'))
     const world = deps.engine.world()
     if (caseId === undefined || own(world.cases, caseId) === undefined) return fail(c, 'not_found')
-    return c.json(deps.core.visibility.staffCase(world, caseId, deps.engine.eventsOfCase(caseId), viewDeps(deps)))
+    const ledger = deps.engine.eventsOfCase(caseId)
+    return c.json({ ...deps.core.visibility.staffCase(world, caseId, ledger, viewDeps(deps)), callTicketFiling: caseCallFiling(deps, caseId, ledger) })
   }))
 
   on(app, 'staffKnowledgeList', staffOnly(deps, (c) => c.json(deps.core.knowledge.list(deps.engine.world(), deps.directory))))

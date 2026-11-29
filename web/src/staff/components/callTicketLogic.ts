@@ -243,7 +243,7 @@ export interface PanelState {
   capabilitiesFailed: boolean
   busy: Step | null
   error: { step: Step; kind: ErrorKind } | null
-  notice: 'created' | 'demo' | null
+  notice: 'created' | 'filed' | 'demo' | null
   requestId: string
   /** conversationMark at the last draft from the call; null before the first one. */
   draftMark: string | null
@@ -268,6 +268,8 @@ export function draftOffer(state: Pick<PanelState, 'capabilities' | 'draftMark' 
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 export interface StoreOptions {
+  conversation?: { ref: string | null }
+  independent?: boolean
   caseId: string
   fetch: FetchLike
   uuid: () => string
@@ -323,7 +325,7 @@ export function createCallTicketStore(options: StoreOptions) {
   let attached = true
   let state: PanelState = {
     form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '', instruction: '',
-    capabilities: options.demo ? { draft: false, speech: false } : null, capabilitiesFailed: false, busy: null, error: null, notice: null,
+    capabilities: options.demo || options.independent ? { draft: false, speech: false } : null, capabilitiesFailed: false, busy: null, error: null, notice: null,
     requestId: options.uuid(), draftMark: null, draftSettling: false, outcome: null,
   }
   const set = (patch: Partial<PanelState>) => {
@@ -381,8 +383,11 @@ export function createCallTicketStore(options: StoreOptions) {
   }
 
   async function requestDraft(step: Step, body: { current?: DraftFields; instruction?: string }, mode: 'respect' | 'replace', mark: string | null) {
-    const reply = await postJson(options.fetch, base, body, spoken())
-    if (reply.status !== 200) return fail(step, failure(reply))
+    const reply = await postJson(options.fetch, base, { ...body, conversation: options.conversation }, spoken())
+    if (reply.status !== 200) {
+      if (reply.status === 409) options.onCreated()
+      return fail(step, failure(reply))
+    }
     const answer = readDraftAnswer(reply.body)
     if (!answer) return fail(step, 'bad_answer')
     apply(answer, mode, step, mark)
@@ -402,7 +407,7 @@ export function createCallTicketStore(options: StoreOptions) {
     },
 
     async loadCapabilities() {
-      if (options.demo) return
+      if (options.demo || options.independent) return
       set({ capabilities: null, capabilitiesFailed: false })
       // Without an answer the panel is the plain form: nothing is offered that might not work.
       if (!(await readCapabilities())) set({ capabilities: { draft: false, speech: false }, capabilitiesFailed: true })
@@ -498,10 +503,11 @@ export function createCallTicketStore(options: StoreOptions) {
       if (problem) return set({ error: { step: 'create', kind: problem }, notice: null })
       if (options.demo) return set({ notice: 'demo', error: null })
       if (!begin('create')) return
-      const reply = await postJson(options.fetch, '/api/staff/ticket-desk', createBody(state.form, options.caseId, state.requestId))
+      const source = options.independent ? { kind: 'manual' } : { kind: 'conversation', ref: options.conversation?.ref ?? null }
+      const reply = await postJson(options.fetch, '/api/staff/ticket-desk', { ...createBody(state.form, options.caseId, state.requestId), source })
       if (reply.status === 200) {
         set({
-          busy: null, notice: 'created', form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '',
+          busy: null, notice: isRecord(reply.body) && reply.body.alreadyFiled === true ? 'filed' : 'created', form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '',
           instruction: '', requestId: options.uuid(), draftMark: null, draftSettling: false, outcome: null,
         })
         options.onCreated()

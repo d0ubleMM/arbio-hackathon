@@ -6,6 +6,7 @@ import { isCompensationWork } from '@core/compensation-request'
 import { scopeFor } from '@core/reconciler/keys'
 import { DESK_PLAYBOOK, DESK_PRIORITIES, DESK_TEAMS, deskRevision, scopeCovers, validDeskRefund } from '@core/ticket-desk'
 import { readJson } from '../http/body'
+import { caseCallFiling } from './call-filing'
 import { own, staffGrant, viewDeps } from '../http/guards'
 import { conflict, fail } from '../http/respond'
 import type { AppEnv } from '../http/types'
@@ -16,7 +17,11 @@ const note = z.string().trim().min(1).max(900)
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
 const create = z.strictObject({requestId:z.uuid(),caseId:id,title:z.string().trim().min(3).max(160),brief:note,
   team:choices.team,priority:choices.priority,scope:z.enum(['reservation','unit','building']),needsAccess:z.boolean(),
-  purpose:z.enum(['service','refund_review']),dueBy:z.iso.datetime().optional()})
+  purpose:z.enum(['service','refund_review']),dueBy:z.iso.datetime().optional(),
+  source:z.discriminatedUnion('kind',[
+    z.strictObject({kind:z.literal('conversation'),ref:id.nullable()}),
+    z.strictObject({kind:z.literal('manual')}),
+  ]).optional()})
 const action = z.discriminatedUnion('kind',[
   z.strictObject({kind:z.literal('transfer'),team:choices.team}),z.strictObject({kind:z.literal('priority'),priority:choices.priority}),
   z.strictObject({kind:z.literal('deadline'),dueBy:z.iso.datetime().nullable()}),z.strictObject({kind:z.literal('link'),caseId:id}),
@@ -89,10 +94,23 @@ export function registerTicketDesk(app:Hono<AppEnv>,deps:HttpDeps) {
       brief:{problem:[clean(input.brief)],tried:[],equipment:[],missingEquipment:[],evidence:[],access:{mode:'unknown'},likelyParts:[]},
       derivedFrom:{playbookId:DESK_PLAYBOOK,playbookVersion:1,workRuleId:ticketId},dedupeKey:ticketId}},
       {actor,payload:{type:'ticket.updated',ticketId,changes:{},reason:'Created by the service desk',deskRequest:receipt}}]
-    await deps.engine.submit(events,w => !own(w.tickets,ticketId) && !!w.cases[cs.id] && w.cases[cs.id].status !== 'resolved' &&
+    const source = input.source
+    const canFile = () => {
+      if (source?.kind === 'manual') return true
+      const filing = caseCallFiling(deps,cs.id)
+      return (!filing || filing.status === 'operator') &&
+        (!source || source.ref === (filing?.ref ?? null))
+    }
+    await deps.engine.submit(events,w => !own(w.tickets,ticketId) && canFile() && !!w.cases[cs.id] && w.cases[cs.id].status !== 'resolved' &&
       (!refund || validDeskRefund({...input,scope},[w.cases[cs.id]])),{atomic:true})
     const saved = own(deps.engine.world().tickets,ticketId)
-    return saved && prior(deps,saved,input.requestId) === receipt.signature ? c.json({ticketId}) : conflict(c)
+    if (saved) return prior(deps,saved,input.requestId) === receipt.signature ? c.json({ticketId}) : conflict(c)
+    if (source?.kind === 'conversation') {
+      const filing = caseCallFiling(deps,cs.id)
+      if (filing?.ref === source.ref && filing.status === 'filed' && filing.ticketIds.length)
+        return c.json({ticketId:filing.ticketIds[0],ticketIds:filing.ticketIds,alreadyFiled:true})
+    }
+    return conflict(c)
   })
   app.post('/api/staff/ticket-desk/:id/actions',async c => {
     const auth = staffGrant(c,deps,{mutating:true})

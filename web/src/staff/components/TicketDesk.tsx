@@ -79,7 +79,7 @@ export function TicketDesk({mode,select,cases,refresh,now,caseHref}:{mode:FormKi
         const result = await request<{url:string}>(base+'/guest-link',{reservationId:str('reservation')})
         setGuestLink(result.url)
       } else if (mode === 'new') {
-        await request(base,{requestId,caseId:str('caseId'),title:str('title'),brief:str('brief'),team:str('team'),priority:str('priority'),
+        await request(base,{requestId,source:{kind:'manual'},caseId:str('caseId'),title:str('title'),brief:str('brief'),team:str('team'),priority:str('priority'),
           scope:str('scope'),purpose,needsAccess:f.has('access'),...(due ? {dueBy:due} : {})})
         select(null);refresh();setNotice(l('Ticket angelegt.','Ticket created.'))
       } else if (ticket) {
