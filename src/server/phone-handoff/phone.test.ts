@@ -401,14 +401,29 @@ it('uses a case-scoped audio link with independent opt-in, two authenticated aud
   }
 })
 
-it('uses the current operator mode when a guest opens an older browser invitation', async () => {
+it.each(['unopened', 'guest only', 'staff only', 'both'] as const)('honors earlier consent choices when moving a browser invitation into operator mode (%s)', async (earlier) => {
   const f = await fixture(false, false, false, false)
   try {
     const invitation = (await f.svc().invite(f.id, phone))!
-    const ref = invitation.match(/\/phone\/([\w-]+)\./)![1]
+    const token = invitation.match(/\/phone\/([\w.-]+)/)![1]
+    const ref = token.split('.')[0]
+    const guest = '/api/phone/web/' + token, staff = '/api/staff/cases/' + f.id + '/phone/browser'
+    const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+    if (earlier === 'guest only' || earlier === 'both') await f.parse(f.post(guest + '/consent', { transcription: true }))
+    if (earlier === 'staff only' || earlier === 'both') await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
     expect((await panelView(f)).callTicketFiling?.status).toBe('automatic')
     await f.restart(true)
     expect((await panelView(f)).callTicketFiling).toEqual({ ref, status: 'operator', ticketIds: [] })
+    await f.parse(f.post(guest + '/consent', { transcription: true }))
+    await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
+    await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+    await f.parse(f.post(staff + '/call/turn', { callId, key: randomUUID(), text: 'I will send housekeeping.' }, f.staff))
+    await f.parse(f.post(guest + '/call/turn', { callId, key: randomUUID(), text: 'Yes, please.' }))
+    expect((await f.post(guest + '/end', {})).status).toBe(204)
+    expect((await panelView(f)).callTicketFiling).toEqual({
+      ref, status: 'operator', ticketIds: [], ...(earlier !== 'both' && { draftReady: true }),
+    })
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
   } finally {
     await f.close()
   }

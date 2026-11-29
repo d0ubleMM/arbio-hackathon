@@ -77,10 +77,11 @@ export function createBrowserCalls({
       THEN 1 ELSE incomplete END, peer_connected=0
     WHERE state='waiting' AND expires>? AND (peer_connected=1 OR peer_connected IS NULL)`).run(+deps.clock.now())
   if (operatorFiling) {
-    // Older browser invitations always stored automatic filing. An open invitation must respect the desk's mode.
-    // A plain room that already accepted notes did not track every missing segment in those versions.
+    // Bring open legacy invitations into operator mode. Plain rooms could accept notes only after staff chose.
+    // A lone first staff choice also predates any recording; a replacement may have cleared an earlier guest choice.
     db.prepare(`UPDATE phone_web_sessions SET operator_filing=1,
-      incomplete=CASE WHEN video_scope IS NULL AND (guest_ok IS NOT NULL OR staff_ok IS NOT NULL) THEN 1 ELSE incomplete END
+      incomplete=CASE WHEN video_scope IS NULL AND staff_ok IS NOT NULL AND (guest_ok IS NOT NULL OR consent_revision<>1)
+        THEN 1 ELSE incomplete END
       WHERE bridge=0 AND operator_filing=0 AND state='waiting' AND expires>?`).run(+deps.clock.now())
   }
   db.exec(`CREATE TABLE IF NOT EXISTS phone_pending_voice_turns (
