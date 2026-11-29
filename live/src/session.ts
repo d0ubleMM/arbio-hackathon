@@ -38,6 +38,7 @@ import type {
 } from './types.ts'
 import { audioPhoneTool, type Conversation, type OpenConversation } from './brain/conversation.ts'
 import { Resampler } from './audio.ts'
+import { CleanlinessComparison } from './cleanliness-comparison.ts'
 import { errorInfo } from './types.ts'
 import { checkToolCall, clientMessageSchema, parseClientMessage } from './validate.ts'
 import { redactPersonalData } from './privacy.ts'
@@ -134,6 +135,8 @@ export class LiveSession {
   private changedViewPending = false
   private lastObservedImage: string | null = null
   private visualEpoch = 0
+  private cleaningSceneChangedAt = -Infinity
+  private cleaning = new CleanlinessComparison()
   private activeVisualTurn = false
   private visualTimer: ReturnType<typeof setTimeout> | null = null
   private guestSpeakingUntil = 0
@@ -371,6 +374,7 @@ export class LiveSession {
         if (!this.state.cameraOn) return
         if (!this.allow('frame')) return
         if (Math.ceil(((m.jpegBase64.length + (m.detail?.jpegBase64.length ?? 0)) * 3) / 4) > this.deps.config.limits.maxFrameBytes) return
+        if (m.sceneChanged !== false && this.frame && this.frame.jpegBase64 !== m.jpegBase64) this.cleaningSceneChangedAt = performance.now()
         this.changedViewPending ||= m.sceneChanged ?? this.frame?.jpegBase64 !== m.jpegBase64
         const detail = m.detail ?? (m.sceneChanged === false && this.changedViewPending ? this.frame?.detail : undefined)
         this.frame = { jpegBase64: m.jpegBase64, ts: m.ts, width: m.width, height: m.height, at: this.now(), changeKnown: m.sceneChanged !== undefined, ...(detail ? { detail } : {}) }
@@ -683,7 +687,9 @@ export class LiveSession {
     let roomOutput = new Resampler(NATIVE_AUDIO_RATE, ROOM_RATE)
     let conversation: Conversation
     const current = () => this.conversation === conversation && !!this.socket && !this.listenOnly && !this.ended && this.checkAccess()
+    const reviewWork = this.deps.sink.canReviewCompletedWork?.(this.brief.caseRef, this.id) === true
     const callbacks: Parameters<OpenConversation>[1] = {
+      reviewWork,
       context: () => this.brainContext(),
       cameraOn: () => this.state.cameraOn,
       active: current,
@@ -711,12 +717,21 @@ export class LiveSession {
         this.send({ type: 'audio_flush' })
         this.pushState()
       },
+      compareCleanliness: (slot, frame) => {
+        const epoch = this.visualEpoch
+        const active = () => current() && this.state.cameraOn && this.visualEpoch === epoch && !this.finishing &&
+          (!frame || frame.at >= this.cleaningSceneChangedAt)
+        return this.cleaning.compare({ brief: this.brief, reviewWork, sessionId: this.id, slot, frame,
+          now: performance.now(), active, sink: this.deps.sink, redact: text => this.redactGuest(text) })
+      },
       tool: async (raw, frameTs) => {
         if (!current() || this.finishing) return false
         const scope = { brief: this.brief, instructedSteps: this.instructed }
         const decision = checkToolCall(raw, scope)
         if (this.deps.audioOnly && decision.ok && !audioPhoneTool(decision.call.tool)) return false
         if (!decision.ok || decision.call.tool === 'say') return false
+        if (this.cleaning.busy && decision.call.tool === 'finish') return false
+        if (this.brief.category === 'cleanliness' && decision.call.tool === 'report_fact' && decision.call.key === 'cleanliness.media_verdict') return false
         // Only walk the validated, bounded tool shape. Mask identifying content in labels, observations,
         // summaries and lists of facts before the action can update either the screen or the case.
         const cleaned = JSON.parse(JSON.stringify(decision.call, (key, value: unknown) => {
@@ -816,6 +831,7 @@ export class LiveSession {
     if (Math.ceil((m.jpegBase64.length * 3) / 4) > this.deps.config.limits.maxFrameBytes) return
     this.watchUntil = this.now() + this.deps.config.watchWindowMs
     if (this.listenOnly) return
+    this.cleaningSceneChangedAt = performance.now()
     const pct = (n: number) => `${Math.round(n * 100)}%`
     const via = m.source === 'hand' ? 'with their hand' : 'on screen'
     const desc = m.mode === 'circle' ? `Guest circled an area around (${pct(m.x)}, ${pct(m.y)}) ${via}.` : `Guest pointed at (${pct(m.x)}, ${pct(m.y)}) ${via}.`
@@ -1565,6 +1581,7 @@ export class LiveSession {
       clips: this.clips.map((c) => ({ ...c })),
       transcript: this.transcript.map((t) => ({ ...t })),
       summary: [...this.summary],
+      ...(this.cleaning.result ? { cleanlinessComparison: { ...this.cleaning.result } } : {}),
       missingEvidence: wanted.filter((id) => !this.evidenceDone.has(id)),
       ...(this.roomRecording?.recordingId && !this.roomRecording.unconfirmed
         ? { roomRecording: { recordingId: this.roomRecording.recordingId, ...(this.roomRecording.durationSeconds !== undefined ? { durationSeconds: this.roomRecording.durationSeconds } : {}) } }

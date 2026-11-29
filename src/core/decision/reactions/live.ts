@@ -145,13 +145,16 @@ function wantedEvidence(c: CaseState, playbook: Playbook | undefined): LiveEvide
 }
 
 function reference(c: CaseState, deps: CoreDeps): LiveSessionBrief['reference'] {
-  return (deps.directory.getUnit(c.unitId)?.referenceMedia ?? [])
+  const available = (deps.directory.getUnit(c.unitId)?.referenceMedia ?? [])
     .filter((m) => m.mediaId.length <= BRIEF_LIMITS.mediaRef)
-    .slice(0, BRIEF_LIMITS.reference)
+  const approved = (m: typeof available[number]) => m.cleaningComparisonApproved === true && (m.source === 'cleaning' || m.source === 'inspection')
+  if (c.playbookId === 'cleanliness') available.sort((a, b) => Number(approved(b)) - Number(approved(a)))
+  return available.slice(0, BRIEF_LIMITS.reference)
     .map((m) => {
       const room = clip(m.room, BRIEF_LIMITS.room)
-      const label = clip(m.source, BRIEF_LIMITS.label)
-      return { mediaRef: m.mediaId, ...(room === '' ? {} : { room }), ...(label === '' ? {} : { label }) }
+      const label = clip(approved(m) ? m.subject ?? m.source : m.source, BRIEF_LIMITS.label)
+      return { mediaRef: m.mediaId, ...(room === '' ? {} : { room }), ...(label === '' ? {} : { label }),
+        ...(approved(m) ? { cleaningComparisonApproved: true as const } : {}) }
     })
 }
 

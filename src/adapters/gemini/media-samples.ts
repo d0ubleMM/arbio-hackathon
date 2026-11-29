@@ -319,19 +319,7 @@ export function marksIn(bytes: Uint8Array): (string | number[])[] {
   return PERSONAL_MARKS.filter((mark) => contains(bytes, mark))
 }
 
-/** Width and height from the frame header of a JPEG, as stored (before any orientation is applied). */
-export function jpegSize(bytes: Uint8Array): { width: number; height: number } | undefined {
-  for (let at = 2; at + 9 < bytes.byteLength; ) {
-    const marker = bytes[at + 1] ?? 0
-    if (bytes[at] !== 0xff) return undefined
-    const length = ((bytes[at + 2] ?? 0) << 8) | (bytes[at + 3] ?? 0)
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      return { height: ((bytes[at + 5] ?? 0) << 8) | (bytes[at + 6] ?? 0), width: ((bytes[at + 7] ?? 0) << 8) | (bytes[at + 8] ?? 0) }
-    }
-    at += 2 + length
-  }
-  return undefined
-}
+export { jpegSize } from './metadata'
 
 /** The markers of the segments of a JPEG up to the first scan, in order. */
 export function jpegMarkers(bytes: Uint8Array): number[] {

@@ -29,6 +29,11 @@ export function briefForProvider(brief: LiveSessionBrief, caseId: CaseId, redact
     caseRef: caseId,
     openPoints: brief.openPoints.map((point) => fitted(point, redact, BRIEF_LIMITS.text)),
     knownFacts: brief.knownFacts.map((fact) => ({ key: fact.key, value: redactValue(fact.value, redact) })),
+    reference: brief.reference.map((item) => ({
+      ...item,
+      ...(item.room === undefined ? {} : { room: fitted(item.room, redact, BRIEF_LIMITS.room) }),
+      ...(item.label === undefined ? {} : { label: fitted(item.label, redact, BRIEF_LIMITS.label) }),
+    })),
     selfHelp: brief.selfHelp.map((step) => ({
       ...step,
       instruction: fitted(step.instruction, redact, BRIEF_LIMITS.instruction),

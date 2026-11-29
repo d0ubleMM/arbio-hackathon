@@ -108,6 +108,15 @@ export interface PerceptionModel {
     specs: FactSpec[]
     known: { key: string; value: FactValue }[]
   }): Promise<FactExtraction>
+  /** Local and remote callers first bind this pair to the same authorized case or job. */
+  compareCleaningPair?(input: {
+    reference?: MediaInput
+    targetArea?: 'kitchen' | 'bathroom' | 'bedding'
+    current: MediaInput
+    referencePurpose: 'clean_reference' | 'before_work'
+    language: LanguageTag
+    active?: () => boolean
+  }): Promise<Pick<import('./live').LiveCleanlinessComparison, 'verdict' | 'sameArea' | 'observation' | 'nextView' | 'currentDirt'>>
   /** Photos or one short video, compared with reference pictures of the same apartment where available. */
   analyzeMedia(input: {
     purpose: MediaPurpose
