@@ -1,7 +1,7 @@
 import { contractorDisplayName, ticketNextStep } from '../ticket-next-step'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import type { StaffCaseRow, TicketRow } from '@core/contracts'
+import type { StaffCaseRow, StaffCaseView, TicketRow } from '@core/contracts'
 import { formatWhen, formatWindow } from '../../app/format'
 import { useI18n, type Translate } from '../../app/i18n'
 import { ownerGroup } from '../logic'
@@ -92,14 +92,16 @@ export function TicketPriority({ priority }: { priority: TicketRow['priority'] }
   )
 }
 
-function caseHandler(row: StaffCaseRow | undefined, resolved: boolean, t: Translate): string {
+type CaseHandling = Pick<StaffCaseRow, 'status' | 'handledBy' | 'staffHandler'> & Pick<StaffCaseView, 'staffControl'>
+
+export function caseHandler(row: CaseHandling | undefined, resolved: boolean, t: Translate): string {
   if (!row) return t(resolved ? 'case.resolved' : 'board.handlerUnknown')
   if (row.status === 'resolved') return t('case.resolved')
   if (row.handledBy === 'team') {
     const handler = row.staffHandler
-    if (handler?.kind === 'self') return t('board.handlerSelf')
-    if (handler?.kind === 'available') return t('board.handlerAvailable')
     if (handler?.kind === 'named' && handler.name.trim()) return handler.name
+    if (handler?.kind === 'self' || row.staffControl === 'mine') return t('board.handlerSelf')
+    if (handler?.kind === 'available' || row.staffControl === 'available') return t('board.handlerAvailable')
     return t('board.teamHasCase')
   }
   return t(row.status === 'handed_over' ? 'board.handoverPending' : 'board.agent')

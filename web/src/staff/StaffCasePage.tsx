@@ -9,7 +9,9 @@ import { errorText, useI18n, type Translate } from '../app/i18n'
 import { IconArrowLeft, IconChevron, IconHome, IconPerson } from '../app/icons'
 import { StaffPhone } from '../voice/PhoneHandoff'
 import type { CallComposerSend } from '../voice/VoiceHandover'
+import { CallTicketPanel } from './components/CallTicketPanel'
 import { PolicyChip, ProvenanceChip } from './components/Chips'
+import { caseHandler } from './components/TicketPresentation'
 import { TicketItem, useOwnerLabel } from './components/Running'
 import { waitingText } from './components/QuestionQueue'
 import { StaffMedia, StaffPage } from './StaffPage'
@@ -159,7 +161,8 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
   const nextTicket = view.tickets.filter(ticket => ticket.status !== 'closed').sort(compareTicketUrgency)[0]
   const status = t(`case.${view.status}`)
   const guestIssue = view.messages.find(message => message.from === 'guest' && !message.historical && message.text.trim())?.text
-  const summary = view.summary.length ? view.summary : guestIssue ? [guestIssue] : []
+  const relatedIssue = guestIssue ?? questions.find(q => q.caseIds.includes(view.caseId) && q.contactCall?.kind === 'building_management')?.contactCall?.work
+  const summary = view.summary.length ? view.summary : relatedIssue ? [relatedIssue] : []
   const questionHref = (id: string) => {
     const params = new URLSearchParams({ question: id })
     if (demo) {
@@ -249,7 +252,7 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
                 <p className="case-next__text">{staffQuestionText(nextQuestion, lang)}</p>
                 <p className="case-next__owner"><IconPerson size={15} /> {t(`team.${nextQuestion.team}`)}</p>
                 <Link className="case-next__link" to={questionHref(nextQuestion.questionId)}>
-                  {lang === 'de' ? 'Frage beantworten' : 'Answer question'} <IconChevron size={15} />
+                  {nextQuestion.contactCall ? (lang === 'de' ? 'Zum Telefonat' : 'Open call') : (lang === 'de' ? 'Frage beantworten' : 'Answer question')} <IconChevron size={15} />
                 </Link>
               </>
             ) : nextTicket ? (
@@ -338,7 +341,7 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
         <aside className="case-side">
           <section className="panel case-ownership">
             <h2 className="panel__title">{lang === 'de' ? 'Fallführung' : 'Case owner'}</h2>
-            <p><IconPerson size={17} /> {t(view.handledBy === 'team' ? 'case.from.staff' : 'case.from.agent')}</p>
+            <p><IconPerson size={17} /> {caseHandler(view, false, t)}</p>
           </section>
           <section className="panel panel--call" aria-labelledby="call-title">
             <h2 id="call-title" className="panel__title" ref={callTitle} tabIndex={-1}>
@@ -347,6 +350,7 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
             {demo ? <p className="quiet">{t('case.callDemo')}</p> : <StaffPhone caseId={view.caseId} language={lang} onInsert={insertSuggestion} canInsert={canInsert} composerSendRef={composerSend}
               returnFormId={returnFormId} returnFormRef={setReturnForm} onCallChange={onCallChange} />}
           </section>
+          <CallTicketPanel view={view} demo={!!demo} onCreated={onCallChange} />
 
           {questions.length > 1 && (
             <section className="panel" aria-labelledby="q-title">
