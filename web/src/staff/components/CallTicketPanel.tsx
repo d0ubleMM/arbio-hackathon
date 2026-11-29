@@ -32,7 +32,7 @@ function CaseTicketForms(props: PanelProps) {
   const managed = !!filing && filing.status !== 'operator'
   return <>
     {managed && <AutomaticCallTickets {...props} filing={filing} showAdditional={!additional} onAdditional={() => setAdditional(true)} />}
-    <CallTicketForm {...props} managed={managed} suppressSuggestion={additional} />
+    <CallTicketForm {...props} managed={managed} />
     {filing?.status === 'operator' && !additional && props.view.status !== 'resolved' &&
       <button type="button" className="link-button" onClick={() => setAdditional(true)}>
         {lang === 'de' ? 'Zusätzlichen Auftrag anlegen' : 'Create a separate ticket'}
@@ -68,7 +68,7 @@ function AutomaticCallTickets({ filing, showAdditional, onAdditional, ...props }
   )
 }
 
-function CallTicketForm({ view, demo = false, onCreated, independent = false, managed = false, suppressSuggestion = false }: PanelProps & { independent?: boolean; managed?: boolean; suppressSuggestion?: boolean }) {
+function CallTicketForm({ view, demo = false, onCreated, independent = false, managed = false }: PanelProps & { independent?: boolean; managed?: boolean }) {
   const created = useRef(onCreated)
   created.current = onCreated
   const { lang } = useI18n()
@@ -94,7 +94,7 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
   }, [changed, hasWork, ref, store])
 
   // The operator's call is over: the proposal for the next ticket appears by itself (once per call, empty form only).
-  const afterCall = !independent && !paused && !suppressSuggestion && callEnded(view)
+  const afterCall = !independent && !paused && callEnded(view)
   useEffect(() => {
     if (afterCall && !hasWork) void store.proposeAfterCall(view)
   }, [afterCall, hasWork, view, state.capabilities, store])
@@ -364,7 +364,9 @@ export function CallTicketView(props: CallTicketViewProps) {
       {props.afterCall && <p className="call-ticket__intro" role="status">
         {props.proposalPhase === 'loading'
           ? l('Das Gespräch ist beendet. Der Vorschlag wird erstellt …', 'The call has ended. Preparing the proposal …')
-          : l('Das Gespräch ist beendet. Möchtest du etwas ändern, bevor du das Ticket anlegst?', 'The call has ended. Do you want to change anything before you create the ticket?')}
+          : props.proposalPhase === 'ready' || hasPanelWork(state)
+            ? l('Das Gespräch ist beendet. Möchtest du etwas ändern, bevor du das Ticket anlegst?', 'The call has ended. Do you want to change anything before you create the ticket?')
+            : l('Das Gespräch ist beendet.', 'The call has ended.')}
       </p>}
       <p className="quiet call-ticket__intro">
         {l('Für diesen Fall. Ein Ticket entsteht erst mit „Ticket anlegen“.', 'For this case. A ticket is only created with "Create ticket".')}

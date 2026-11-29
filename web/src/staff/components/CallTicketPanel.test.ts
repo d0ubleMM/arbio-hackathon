@@ -312,9 +312,10 @@ describe('proposal after the call', () => {
     expect(button(html, 'Ticket anlegen')).not.toContain('disabled')
   })
 
-  it('shows the plain form with the line when no model is available', () => {
+  it('shows the plain form with the end of the call, without asking about changes, when no model is available', () => {
     const html = render({ capabilities: { draft: false, speech: false } }, { afterCall: true, proposalPhase: 'open', focusKey: 'room' })
-    expect(words(html)).toContain(ended)
+    expect(words(html)).toContain('Das Gespräch ist beendet.')
+    expect(words(html)).not.toContain(ended)
     expect(html).not.toContain('Vorschlag für das nächste Ticket')
     expect(html).toContain('von Hand ausfüllen')
     expect(html).not.toContain('Was soll anders sein?')
