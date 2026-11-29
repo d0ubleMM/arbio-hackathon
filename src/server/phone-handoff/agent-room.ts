@@ -48,7 +48,7 @@ export function createAgentRooms(
   db: DatabaseSync,
   sender: (id: CaseId) => string | undefined,
   browser: Browser,
-  enabled = true,
+  enabled = false,
 ) {
   db.exec(`CREATE TABLE IF NOT EXISTS whatsapp_agent_rooms(
     id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, case_id TEXT NOT NULL, binding TEXT NOT NULL,

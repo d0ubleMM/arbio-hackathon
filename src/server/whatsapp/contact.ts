@@ -23,6 +23,12 @@ const requestCallback = [
   /^ruf(?:t|en sie)? mich (?:(?:bitte|kurz|mal|jetzt) )*(?:an|zurück)$/,
   /^(?:(?:could|would|can) (?:you|someone|somebody|someone from (?:your |the )?team) (?:please )?)?(?:give me a call|(?:call|phone) me(?: back)?)$/,
 ]
+const requestAssistant = [
+  /^(?:anruf|anrufen|call|telefonieren|ki[- ]?anruf|ai call)$/,
+  /^(?:(?:wie )?(?:kann|darf) ich|ich (?:will|möchte|würde gern)) (?:dich|die ki|den (?:ki[- ]?)?assistenten) (?:jetzt |kurz )?anrufen$/,
+  /^ich (?:will|möchte|würde gern) mit (?:der ki|dem (?:ki[- ]?)?assistenten|dir) (?:sprechen|telefonieren)$/,
+  /^(?:can i|could i|how (?:do|can) i|i (?:want|would like) to|i'd like to) (?:call|phone|speak to|talk to) (?:you|the ai|the (?:ai )?assistant)$/,
+]
 const requestCall = [
   /^(?:anruf|anrufen|call|telefonieren|backoffice anrufen)$/,
   /^(?:kann|darf|wie kann) ich (?:(?:euch|die rezeption|das team|den gästeservice) (?:bitte )?anrufen|(?:mit euch|mit der rezeption|mit dem team) telefonieren)$/,
@@ -58,7 +64,7 @@ export function callbackCode(text: string) {
   if (current) return { digits: current[1]!, legacy: false }
 }
 
-export function guestContact(text: string): 'callback' | 'call' | 'video' | 'video_link' | 'resend' | 'cancel_callback' | undefined {
+export function guestContact(text: string, assistantAvailable = false): 'callback' | 'call' | 'ai_call' | 'video' | 'video_link' | 'resend' | 'cancel_callback' | undefined {
   const input = text.normalize('NFKC').trim().toLowerCase().replace(/[’‘]/g, "'")
     .replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim()
   // A quoted, conditional or third-party call is a conversation turn, not an invitation to call the handset.
@@ -66,6 +72,7 @@ export function guestContact(text: string): 'callback' | 'call' | 'video' | 'vid
   const cancelText = request.replace(/^[„“"«](.+)[“”"»]$/, '$1').replace(/^(?:bitte|please)[, ]+/, '')
   if (cancelCallback.some(pattern => pattern.test(cancelText))) return 'cancel_callback'
   if (input === 'bitte anrufen' || input === 'bitte mich anrufen' || requestCallback.some(pattern => pattern.test(request))) return 'callback'
+  if (assistantAvailable && requestAssistant.some(pattern => pattern.test(request))) return 'ai_call'
   if (requestCall.some(pattern => pattern.test(request))) return 'call'
   if (requestVideoLink.some(pattern => pattern.test(request))) return 'video_link'
   if (requestVideo.some(pattern => pattern.test(request))) return 'video'

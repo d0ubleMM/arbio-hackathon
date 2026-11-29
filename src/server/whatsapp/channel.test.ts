@@ -2627,7 +2627,7 @@ it('delivers a private native call when the desk prepares it after the signed Wh
     consent:(...args)=>rooms.consent(...args),waitForLink:(...args)=>rooms.waitForLink(...args),
     deliverReady:(...args)=>rooms.deliverReady(...args),
   }})
-  const op=createCasePhoneHandoff({deps:h.http,directory:h.dir,resolveSender:id=>h.channel.senderForCase(id)})
+  const op=createCasePhoneHandoff({deps:h.http,directory:h.dir,agentCalling:true,resolveSender:id=>h.channel.senderForCase(id)})
   rooms=op.agentRooms
   try {
     await h.callback('inbound',h.incoming('Meine Heizung ist ausgefallen.'))

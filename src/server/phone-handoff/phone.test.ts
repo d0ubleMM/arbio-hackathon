@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { asId, type RedactedText, type ReservationId } from '@core/contracts'
 import { createHarness, json } from '../http/test-support'
 import { createApp } from '../http/app'
+import { deferred } from '../engine/test-support'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { createCasePhoneHandoff } from './index'
 import { CallbackRejected, phoneProvider, type PhoneConfig } from './provider'
@@ -30,7 +31,7 @@ const transcript = (staff = 'I will send the cleaning team.', guest = 'Yes, plea
     { transcript: [{ sentence: staff, timestamp: 100, words: [{ confidence }] }] },
   ],
 })
-async function fixture(pstn = true, native = false) {
+async function fixture(pstn = true, native = false, agentCalling = false) {
   const h = createHarness({ env: { PUBLIC_BASE_URL: origin } }),
     deps = h.deps
   deps.redactor = { generic: (s) => s as RedactedText, forReservation: () => (s) => s as RedactedText }
@@ -52,6 +53,7 @@ async function fixture(pstn = true, native = false) {
       deps,
       directory: dir,
       config: pstn ? cfg : undefined,
+      agentCalling,
       nativeCalling: native ? { ...cfg, endpoint: { type: 'sip', uri: 'sip:guestdesk@example.invalid' } } : undefined,
       resolveWhatsAppCase: sender => sender === verified ? deps.engine.world().cases[id] : undefined,
       provider,
@@ -947,7 +949,7 @@ it('uses application JWT authentication and fixed case hooks for Voice API submi
 
 it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
   'keeps a WhatsApp caller on the same call and scopes the ticket to both consents (%s)', async scenario => {
-  const f=await fixture(false)
+  const f=await fixture(false,false,true)
   try {
     const desk='/api/staff/cases/'+f.id+'/phone'
     const base=desk+'/agent',attempt=randomUUID()
@@ -988,7 +990,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
     expect((await f.post(input+'/turn',{key:randomUUID(),text:'Yes.'},h)).status).toBe(415)
     expect((await say(staff+'/call/turn','I will send the cleaning team.',true)).status).toBe(200)
     if (scenario !== 'confirmed') {
-      const started=Promise.withResolvers<void>(), resume=Promise.withResolvers<void>()
+      const started=deferred(), resume=deferred()
       f.stt.mockImplementationOnce(async bytes => {
         started.resolve()
         await resume.promise

@@ -257,7 +257,7 @@ export function createGuestWhatsApp(
     const at = Math.min(ts, acceptedAt)
     const quoted = !!m.context?.message_uuid
     const lastPrompt = db.prompt(from, stay.id, at, m.context?.message_uuid)
-    const contact = guestContact(original)
+    const contact = guestContact(original, Boolean(hooks.agentRooms))
     const quotedResend = contact === 'resend' && m.context?.message_uuid &&
       db.cameraOffers(from, stay.id, at, m.context.message_uuid).length > 0
     const video = contact === 'video' || contact === 'video_link' || !!quotedResend
@@ -303,7 +303,6 @@ export function createGuestWhatsApp(
         ? 'de'
         : (directory.getGuest(stay.guestId)?.language ?? 'en'))
     const de = language.startsWith('de')
-    const aiVoice = /^(?:(?:kann|darf) ich (?:dich|die ki|den (?:ki[- ]?)?assistenten) (?:jetzt )?anrufen|ich (?:will|möchte) (?:dich|die ki|den (?:ki[- ]?)?assistenten) anrufen|ich (?:will|möchte) mit (?:der ki|dem (?:ki[- ]?)?assistenten|dir) (?:sprechen|telefonieren)|(?:ki[- ]?anruf|can i call (?:you|the ai|the assistant)|(?:i want to|i'd like to) (?:call|speak to) (?:the ai|the assistant)))[.!?]*$/iu.test(receivedText)
     const roomPrompt = lastPrompt?.askKey?.startsWith('agent-room/') && m.context?.message_uuid && lastPrompt.delivered
     if (roomPrompt && /^(ja|nein|yes|no)[.! ]*$/iu.test(receivedText)) {
       const accepted = !!prompted && hooks.agentRooms?.consent(prompted.id,from,lastPrompt.askKey!.slice(11),/^(ja|yes)/iu.test(receivedText))
@@ -311,7 +310,7 @@ export function createGuestWhatsApp(
         (de ? 'Diese Anrufeinladung ist abgelaufen.' : 'This call invitation has expired.'),peer)
       return
     }
-    if (roomLink || (aiVoice && hooks.agentRooms)) {
+    if (roomLink || contact === 'ai_call') {
       const open = histories.filter(c=>c.status!=='resolved' && Date.parse(c.openedAt)<=at)
       const target = quoted ? prompted : open.length===1 ? open[0] : undefined
       if (target) {
