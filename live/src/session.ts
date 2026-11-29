@@ -1,4 +1,4 @@
-import { LocalVoiceBusy } from './voice/local.ts'
+import { LocalVoiceBusy, LocalVoiceUnclear } from './voice/local.ts'
 /**
  * One live inspection session: state machine, tool execution, media capture, resume and limits.
  *
@@ -844,10 +844,11 @@ export class LiveSession {
         },
         onError: err => {
           this.log.warn('voice in error', { sessionId: this.id, error: errorInfo(err) })
-          if (err instanceof LocalVoiceBusy) {
-            if (active()) this.enqueue({ kind: 'utterance', text: this.brief.language.startsWith('de')
-              ? 'Die lokale Spracherkennung war beschäftigt. Bitte den Gast kurz bitten, seine Aussage zu wiederholen.'
-              : 'Local speech recognition was busy. Briefly ask the caller to repeat their last turn.' })
+          if (err instanceof LocalVoiceBusy || err instanceof LocalVoiceUnclear) {
+            const prompt = this.brief.language.startsWith('de')
+              ? 'Kannst du bitte den letzten Satz wiederholen?'
+              : 'Could you repeat your last sentence, please?'
+            if (active() && !this.speechQueue.some(item => item.text === prompt)) this.queueSay(prompt)
           } else if (this.deps.audioOnly && active()) void this.end('error')
         },
       },

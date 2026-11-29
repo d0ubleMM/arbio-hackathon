@@ -224,6 +224,7 @@ const FACILITY_EXTRA = word(
 )
 
 const REMEDY_TARGET: Record<ReplacementRemedy, RegExp> = {
+  cleaning: word('(?:extra|additional|corrective|repeat)\\s+cleaning|nachreinigung|zusatzreinigung'),
   accommodation: word('(?:partner\\s+)?hotel\\s+room|hotelzimmer'),
   parking: word('(?:another|alternative|replacement)\\s+(?:parking|garage)\\s+(?:space|spot)|(?:ander(?:er|en|em|e)|alternativ(?:er|en|em|e))\\s+(?:park|stell|garagen)platz|ersatz(?:park|stell|garagen)platz'),
 }
@@ -450,7 +451,8 @@ function clauseOffersPaidExtra(raw: string, remedy?: ReplacementRemedy): boolean
 
   // Rule 3: Inherently commercial hotel extra or stay-time extra pitched to the guest (unless complimentary).
   if ((f.hasHotelExtra || f.hasStayTimeExtra) && f.hasPitch && !f.hasComplimentary) {
-    const remaining = clause.replace(FREE_REMEDIES, ' ')
+    const complimentary = clause.replace(FREE_REMEDIES, ' ')
+    const remaining = remedy === 'cleaning' && !ACQUISITION.test(clause) ? complimentary.replace(REMEDY_TARGET.cleaning, ' ') : complimentary
     if (HOTEL_EXTRA.test(remaining) || STAY_TIME_EXTRA.test(remaining)) return true
   }
 

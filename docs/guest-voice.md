@@ -21,6 +21,6 @@ Render `GuestVoicePlayback` alongside the guest conversation with `token`, `case
 
 The separate `live/` project handles two-way voice during camera inspections.
 
-Guest microphone and voice note transcription uses whisper.cpp on the host. Set `LOCAL_WHISPER_MODEL` and install `whisper-cli` and FFmpeg. A confident speech-language estimate selects the English or German acoustic model, with the case language as a fallback. A strong acoustic indication can request staff help if the configured transcription fails. [Speech adapter setup](../src/adapters/gradium/README.md), [Acoustic model evaluation](../src/adapters/voice-emotion/README.md).
+Guest microphone and voice note transcription uses whisper.cpp on the host. Set `LOCAL_WHISPER_MODEL` and install `whisper-cli` and FFmpeg. A confident speech-language estimate selects the English or German acoustic model, with the case language as a fallback. A strong acoustic indication can request staff help. When the local call decoder is unavailable, callers can still type or use the audio connection without transcription. [Speech adapter setup](../src/adapters/gradium/README.md), [Acoustic model evaluation](../src/adapters/voice-emotion/README.md).
 
 The separate phone callback browser uses its transcription consent for local dictation and call notes. Acoustic analysis is disabled in that fallback.

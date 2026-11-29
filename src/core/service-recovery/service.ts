@@ -6,7 +6,7 @@ import type {
 import { isoTime } from '../contracts/ids'
 import { policyApi } from '../policy'
 import { SERVICE_VOUCHER } from '../contracts/service-recovery'
-import { reportedIssue, serviceBookingAllows } from './state'
+import { hasWithdrawnServiceContact, isServiceFaultReply, reportedIssue, serviceBookingAllows } from './state'
 
 export interface ServiceDeps {
   ids: IdGenerator
@@ -73,7 +73,7 @@ function handleNegativeVoice(world: WorldState, c: CaseState, stay: Reservation,
     const allowed = serviceBookingAllows(c, stay) && entry.amount.amountMinor > 0 && entry.amount.amountMinor <= limit.amountMinor
     if (answer?.decision === 'reject' || answer?.decision === 'approve' && !allowed) {
       events.push({ actor, payload: { type: 'compensation.decided', caseId: c.id, ruleId: SERVICE_VOUCHER,
-        amount: entry.amount, approved: false, by: answer.staffId } })
+        amount: entry.amount, approved: false, by: answer.decision === 'reject' ? answer.staffId : 'policy' } })
     } else if (answer?.decision === 'approve') events.push(...presentVoucher(c, deps, entry.amount))
     return events
   }
@@ -131,9 +131,24 @@ export function hasServiceCallback(world: WorldState, stay: Reservation): boolea
     }))
 }
 
-function followUp(world: WorldState, c: CaseState, stay: Reservation, deps: ServiceDeps): NewEvent[] {
+function followUp(world: WorldState, c: CaseState, stay: Reservation, deps: ServiceDeps, contactWithdrawn: boolean): NewEvent[] {
   const follow = c.serviceFollowUp
-  if (!follow || (c.status !== 'resolved' && follow.phase !== 'callback_offered') || stay.serviceContactAllowed === false) return []
+  if (!follow || (c.status !== 'resolved' && follow.phase !== 'callback_offered')) return []
+  const reply = follow.reply
+  const noCallback = contactWithdrawn || follow.declinedCallback
+  if (noCallback && isServiceFaultReply(reply)) {
+    const key = 'service/fault/' + follow.replyMessageId
+    if (hasQuestion(world, c, key)) return []
+    const fault = question(c, deps, key,
+      localized(c, 'Der Gast meldet bei der Nachbetreuung ein Problem. Bitte die Reparatur prüfen und die Kontaktpräferenz beachten.',
+        'The guest reported a problem during follow-up. Review the repair and respect the guest’s contact preference.'), { team: 'local_ops' })
+    if (c.status === 'resolved') return [
+      { actor, payload: { type: 'case.reopened', caseId: c.id, reason: 'guest_reported_again' } },
+      fault,
+    ]
+    return [fault]
+  }
+  if (contactWithdrawn) return []
   const say = (service: ServiceMessage, de: string, en: string) => message(c, deps, localized(c, de, en), { serviceFollowUp: service })
   if (follow.phase === 'scheduled') {
     const now = deps.clock.now().getTime()
@@ -145,7 +160,6 @@ function followUp(world: WorldState, c: CaseState, stay: Reservation, deps: Serv
       'Bevor dein Aufenthalt endet: Ist nach der Reparatur alles in Ordnung? Bist du mit unserer Hilfe zufrieden?',
       'Checking in at the end of your stay: is everything working after the fix? Are you satisfied with our help?')]
   }
-  const reply = follow.reply
   if (!reply) return []
   if (reply === 'decline' || reply === 'opt_out') return [say({ phase: 'complete', ...(follow.rating && { rating: follow.rating }) }, 'Danke für deine Rückmeldung.', 'Thank you for letting us know.')]
   if (reply === 'needs_review') {
@@ -190,13 +204,11 @@ export function dueServiceWork(world: WorldState, deps: ServiceDeps, eligible?: 
     const stay = deps.directory.getReservation(c.reservationId)
     if (!stay || !guestOwnsCase(c, stay) || stay.status === 'cancelled' || stay.status === 'upcoming' || stay.unitId !== c.unitId) continue
     const inRecoveryWindow = deps.clock.now().getTime() <= Date.parse(stay.checkOut) + 24 * hour
-    const events = inRecoveryWindow ? handleNegativeVoice(world, c, stay, deps) : []
+    const withdrawn = hasWithdrawnServiceContact(world, stay)
+    const events = inRecoveryWindow && !withdrawn ? handleNegativeVoice(world, c, stay, deps) : []
     if (events.length) return events
-    const withdrawn = Object.values(world.cases).some(item => item.serviceContactWithdrawn && item.unitId === stay.unitId && guestOwnsCase(item, stay))
-    if (!withdrawn || c.serviceFollowUp?.reply === 'opt_out') {
-      const next = followUp(world, c, stay, deps)
-      if (next.length) return next
-    }
+    const next = followUp(world, c, stay, deps, withdrawn)
+    if (next.length) return next
   }
   return []
 }

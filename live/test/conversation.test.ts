@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
 import type { OpenConversation } from '../src/brain/conversation.ts'
 import type { VoiceInHandlers } from '../src/types.ts'
@@ -316,7 +317,11 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
       if (message.toolResponse?.functionResponses[0]?.scheduling === 'SILENT') silentAck = true
     },
   })
-  const openConversation = geminiConversation({ apiKey: 'unused', model: 'gemini-3.8-live' }, () => provider as unknown as InstanceType<typeof WebSocket>)
+  let verifyGreeting!: (text: string) => void
+  const greetingCheck = new Promise<string>(resolve => { verifyGreeting = resolve })
+  const greeting = 'The tap is still dripping.'
+  const openConversation = geminiConversation({ apiKey: 'unused', model: 'gemini-3.8-live' },
+    () => provider as unknown as InstanceType<typeof WebSocket>, async () => greetingCheck)
   let voice!: VoiceInHandlers
   const { manager } = makeManager({ openConversation, voiceIn: { name: 'fixture', open(_ctx, handlers) {
     voice = handlers
@@ -339,8 +344,17 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
   frame(false)
   // A pending greeting must keep its turn even before the first PCM packet arrives.
   assert.deepEqual(cues, [])
-  message({ serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]}} })
+  message({ serverContent:{
+    outputTranscription: { text: greeting },
+    modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]},
+  } })
   message({ serverContent:{turnComplete:true} })
+  t.mock.timers.tick(700)
+  assert.deepEqual(cues, [])
+  assert.ok(!guest.sent.some(item => item instanceof Uint8Array))
+  verifyGreeting(greeting)
+  await setImmediate()
+  assert.ok(guest.sent.some(item => item instanceof Uint8Array))
   t.mock.timers.tick(700)
   assert.deepEqual(cues, [2])
   message({ serverContent:{turnComplete:true} })

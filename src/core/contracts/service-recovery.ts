@@ -21,6 +21,8 @@ export interface ServiceFollowUp {
   rating?: number
   reply?: FollowUpReply
   replyMessageId?: MessageId
+  /** The guest reported a fault but declined a callback in the same turn. */
+  declinedCallback?: true
 }
 export interface ServiceReplyContext extends Pick<ServiceFollowUp, 'phase' | 'at'> {
   nativeCallbackPending?: true

@@ -430,8 +430,8 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
           if (text) turn(text, true)
         }
         for (const call of message.toolCall?.functionCalls ?? []) {
-          if (call.name === 'wait' && allowed.has('wait') && !Object.keys(call.args ?? {}).length) {
-                  write({toolResponse:{functionResponses:[{id:call.id, name:call.name, response:{observing:true}, scheduling:'SILENT'}]}})
+          if (!stale && call.name === 'wait' && allowed.has('wait') && !Object.keys(call.args ?? {}).length) {
+            write({toolResponse:{functionResponses:[{id:call.id, name:call.name, response:{observing:true}, scheduling:'SILENT'}]}})
             continue
           }
           if (++pendingTools > 16) return fail()
@@ -459,6 +459,10 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     })
     socket.on('error', fail)
     socket.on('close', fail)
+    function observationBusy() {
+      return providerTurnOpen || replyPending || modelSpeaking || mutedUntilBoundary ||
+        guestSpeaking || cb.guestSpeaking?.() === true || pendingTools > 0 || queued > 0
+    }
     function observeChangedScene() {
       observeTimer = undefined
       if (closed || !cb.active() || !cb.cameraOn() || frameTs === undefined || !transmittedImage) return
@@ -476,7 +480,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
           if (entry !== followUp || entry.providerInformed || !cb.active() || !cb.cameraOn() || safetyNotice) return
           const speaking = guestSpeaking || cb.guestSpeaking?.() || modelSpeaking || mutedUntilBoundary || Date.now() - guestSpokeAt < 2000
           if (!speaking) announceVisit(entry, result)
-          if (speaking || pendingTools || replyPending) {
+          if (speaking || observationBusy()) {
             if (!observeTimer) observeTimer = setTimeout(observeChangedScene, 700)
             return
           }
@@ -488,7 +492,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
         }).catch(fail)
         return
       }
-      const delay = Math.max(lastCue + 4000 - now, guestSpokeAt + 2000 - now, modelSpeaking || guestSpeaking || cb.guestSpeaking?.() || mutedUntilBoundary || pendingTools || replyPending ? 700 : 0)
+      const delay = Math.max(lastCue + 4000 - now, guestSpokeAt + 2000 - now, observationBusy() ? 700 : 0)
       if (delay > 0) {
         observeTimer = setTimeout(observeChangedScene, delay)
         return

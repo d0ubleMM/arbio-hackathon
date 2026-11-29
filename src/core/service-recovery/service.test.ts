@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SERVICE_VOUCHER } from '../contracts/service-recovery'
 import { dueServiceWork } from './service'
-import { serviceReplyContext } from './state'
+import { interpretServiceReply, serviceReplyContext } from './state'
 import { canVerifyCompensation, currentCompensationEntry } from '../compensation-request'
 import { policyApi } from '../policy'
 import { confirmedReplacement, guardIssueOffers } from './guest-offers'
@@ -86,6 +86,14 @@ describe('issue service recovery in the main engine', () => {
     expect(offersPaidExtra('We can offer free extra cleaning tomorrow.')).toBe(false)
     expect(offersPaidExtra('We can offer a free mobile hotspot until the visit.')).toBe(false)
     expect(offersPaidExtra('We can offer free extra cleaning and a breakfast package.')).toBe(true)
+    const cleaningOutcome = { key: 'cleanliness.outcome', value: 'quick_clean', at, provenance: 'contractor_reported' as const }
+    const cleaning = { category: 'cleanliness' as const, facts: { [cleaningOutcome.key]: cleaningOutcome } }
+    expect(confirmedReplacement(cleaning)).toBe('cleaning')
+    expect(confirmedReplacement({ ...cleaning, facts: { [cleaningOutcome.key]: { ...cleaningOutcome, provenance: 'inferred' } } })).toBeUndefined()
+    const cleaningRemedy = confirmedReplacement(cleaning)
+    expect(offersPaidExtra('We can offer extra cleaning tomorrow.', cleaningRemedy)).toBe(false)
+    expect(offersPaidExtra('We can offer extra cleaning tomorrow for €25.', cleaningRemedy)).toBe(true)
+    expect(offersPaidExtra('We can offer extra cleaning tomorrow and a breakfast package.', cleaningRemedy)).toBe(true)
 
     const event = { actor: { kind: 'agent', component: 'decision' } as const, payload: {
       type: 'agent.message_sent' as const, caseId: id, messageId: deps.ids.next('message'), kind: 'offer' as const, text: room,
@@ -140,7 +148,7 @@ describe('issue service recovery in the main engine', () => {
     expect(state().transcript.filter(t => t.text.includes('make this right'))).toHaveLength(1)
     expect(state().compensation).toMatchObject([{ ruleId: SERVICE_VOUCHER, amount: deps.policyRules.money.serviceRecoveryVoucher, status: 'offered' }])
   })
-  it('creates staff delivery and make-right tasks after a guest voice note triggers handover', async () => {
+  it.each(['offer', 'staff rejection', 'policy rejection'] as const)('records staff delivery and make-right after handover with %s', async outcome => {
     const { deps, engine, id, actor, turn, state } = await mainCase(false)
     const mediaId = deps.ids.next('media')
     const note = turn('The display reads 21.', 'upset')
@@ -162,10 +170,21 @@ describe('issue service recovery in the main engine', () => {
     } }
     await engine.submit([answer])
     expect(engine.world().questions[delivery.id].status).toBe('open')
-    await engine.submit([{ ...answer, payload: { ...answer.payload, decision: 'approve' } }])
+    if (outcome === 'policy rejection') deps.policyRules.money.serviceRecoveryVoucher = { currency: 'EUR', amountMinor: 100 }
+    const decision = outcome === 'staff rejection' ? 'reject' : 'approve'
+    await engine.submit([{ ...answer, payload: { ...answer.payload, decision } }])
     await engine.tick()
-    expect(state().compensation).toMatchObject([{ status: 'offered', ruleId: SERVICE_VOUCHER }])
-    expect(engine.eventsOfCase(id).filter(e => e.payload.type === 'compensation.offered')).toHaveLength(1)
+    const ledger = engine.eventsOfCase(id)
+    if (outcome === 'offer') {
+      expect(state().compensation).toMatchObject([{ status: 'offered', ruleId: SERVICE_VOUCHER }])
+      expect(ledger.filter(e => e.payload.type === 'compensation.offered')).toHaveLength(1)
+    } else {
+      expect(state().compensation).toMatchObject([{ status: 'rejected', ruleId: SERVICE_VOUCHER }])
+      expect(ledger.filter(e => e.payload.type === 'compensation.offered')).toHaveLength(0)
+      expect(ledger.findLast(e => e.payload.type === 'compensation.decided')?.payload).toMatchObject({
+        approved: false, by: outcome === 'staff rejection' ? staffId : 'policy',
+      })
+    }
     expect(Object.values(engine.world().questions)).toHaveLength(tasks.length)
   })
   it('keeps ordinary compensation gated on a claim and caps the acoustic voucher itself', async () => {
@@ -343,10 +362,78 @@ describe('end-of-stay service follow-up', () => {
         category: 'tap', playbookId: 'tap', confidence: 1, model: { provider: 'test', model: 'fixture' } } },
       { actor, payload: { type: 'case.resolved', caseId: other, confirmedBy: 'guest' } },
     ])
+    await engine.tick()
     expect(engine.world().cases[other].serviceFollowUp?.phase).toBe('scheduled')
+    expect(engine.eventsOfCase(other).filter(e => e.payload.type === 'agent.message_sent' && e.payload.serviceFollowUp)).toEqual([])
     expect(engine.eventsOfCase(id).filter(e => e.payload.type === 'agent.message_sent' && e.payload.serviceFollowUp?.phase === 'awaiting_response')).toHaveLength(1)
     const replayed = (await import('../state/apply')).replay(engine.eventsOfCase(id))
     expect(replayed.cases[id].serviceContactWithdrawn).toBe(true)
+  })
+
+  it.each([
+    ['The heating is still broken. Do not contact me again.', true],
+    ["The heating is still broken and don't contact me again.", true],
+    ["It's still not working, but please don't phone me.", false],
+    ["The window still doesn't close. No more messages, please.", true],
+  ] as const)('keeps a repair actionable while respecting the contact preference in %s', async (text, withdrawn) => {
+    const { engine, clock, stay, turn, state, resolve, id } = await mainCase()
+    await resolve()
+    clock.set(new Date(stay.checkOut))
+    await engine.tick()
+    await engine.submit([turn(text)])
+    await engine.tick()
+    expect(state().status).not.toBe('resolved')
+    expect(Boolean(state().serviceContactWithdrawn)).toBe(withdrawn)
+    expect(Object.values(engine.world().questions)).toMatchObject([{ team: 'local_ops', urgency: 'now', status: 'open' }])
+    expect(engine.eventsOfCase(id).some(e => e.payload.type === 'agent.message_sent' &&
+      e.payload.serviceFollowUp?.phase === 'callback_offered')).toBe(false)
+    expect(state().transcript.some(t => t.from === 'guest' && t.text === text)).toBe(true)
+  })
+
+  it.each([
+    'Why did you never contact me?',
+    'You never text me back.',
+    'You ignore me and never contact me.',
+    'You promise updates but never contact me.',
+    "You ignore my calls and don't text me.",
+    "You ignore my calls and don't contact me anymore.",
+    'Sie versprechen Neuigkeiten und kontaktieren mich nicht mehr.',
+  ])('retains a factual complaint without treating it as withdrawal: %s', async text => {
+    expect(interpretServiceReply('awaiting_response', { text })).toBeUndefined()
+    const { engine, clock, stay, turn, state, resolve } = await mainCase()
+    await resolve()
+    clock.set(new Date(stay.checkOut))
+    await engine.tick()
+    const reply = turn(text)
+    await engine.submit([{ ...reply, payload: { ...reply.payload, via: 'voice', serviceReply: serviceReplyContext(state()) } }])
+    expect(state().serviceContactWithdrawn).toBeUndefined()
+    expect(state().serviceFollowUp?.reply).toBe('needs_review')
+    expect(Object.values(engine.world().questions)).toMatchObject([{ team: 'guest_comms', status: 'open' }])
+  })
+
+  it.each(['Do not contact me.', 'Please stop.', 'Stop messaging me.', 'No more messages.', 'Bitte kontaktieren Sie mich nicht mehr.'])(
+    'retains %s as an opt-out before a checkout prompt is sent', async text => {
+      const { engine, clock, stay, turn, state, resolve, id } = await mainCase()
+      await resolve()
+      expect(state().serviceFollowUp?.phase).toBe('scheduled')
+      await engine.submit([turn(text)])
+      clock.set(new Date(stay.checkOut))
+      await engine.tick()
+      expect(state()).toMatchObject({ serviceContactWithdrawn: true, status: 'resolved' })
+      expect(engine.eventsOfCase(id).some(e => e.payload.type === 'agent.message_sent' && e.payload.serviceFollowUp)).toBe(false)
+    },
+  )
+
+  it('keeps a spoken low rating even when the guest opts out in the same reply', async () => {
+    const { engine, clock, stay, turn, state, resolve } = await mainCase()
+    await resolve()
+    clock.set(new Date(stay.checkOut))
+    await engine.tick()
+    await engine.submit([turn('I’m satisfied.')])
+    const words = turn('Two stars. Please stop messaging me.')
+    await engine.submit([{ ...words, payload: { ...words.payload, via: 'voice', serviceReply: serviceReplyContext(state()) } }])
+    expect(state()).toMatchObject({ serviceContactWithdrawn: true, serviceFollowUp: { phase: 'complete', rating: 2 } })
+    expect(Object.values(engine.world().questions)).toEqual([])
   })
 
   it('rechecks checkout changes and suppresses outreach after reopening', async () => {
