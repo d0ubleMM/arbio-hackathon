@@ -2,7 +2,7 @@
 
 **BIG BERLIN HACK 2026 · Arbio track.** Guests in furnished apartments run into problems: no heating, locked out, Wi-Fi down, a leaking tap. This system solves what it can without a person, hands the rest to a human with everything they need, and keeps every ticket up to date by itself.
 
-**Live demo:** [arbio.datagi.de/staff](https://arbio.datagi.de/staff) (back office, passcode on request) · [arbio.datagi.de/crew](https://arbio.datagi.de/crew) (partner portal for maintenance and cleaning). Guest links open from a case in the back office.
+**Live demo:** [arbio.datagi.de/staff](https://arbio.datagi.de/staff) (back office, passcode `backoffice`) · [arbio.datagi.de/crew](https://arbio.datagi.de/crew) (partner portal for maintenance and cleaning). The demo runs on sample bookings from Arbio. Guest links open from a case in the back office (⋯ menu, "Gästelink & WhatsApp").
 
 ## Three layers
 
