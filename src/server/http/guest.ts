@@ -114,7 +114,18 @@ async function submitGuestText(c: Context<AppEnv>, deps: HttpDeps, reservationId
       const current = world.cases[caseId]
       return !!current && resolutionAnswerMatches({ kind: 'resolution', checkId, worked }, current, world, deps)
     }
-    return submitAndView(c, deps, reservationId, caseId, [message, { type: 'resolution.reported', caseId, worked }], matches)
+    const answer = await submitAndView(c, deps, reservationId, caseId, [message, { type: 'resolution.reported', caseId, worked }], matches)
+    if (answer.status !== 409 || matches(deps.engine.world())) return answer
+    if (worked) return fail(c, 'completion_changed')
+    const issuedHere = deps.engine.eventsOfCase(caseId).some(event => event.id === checkId &&
+      event.payload.type === 'resolution.check_sent' && event.payload.caseId === caseId && event.payload.ticketIds.length > 0)
+    if (!issuedHere) return fail(c, 'completion_changed')
+    const reference = 'resolution/' + checkId
+    const alreadyRecorded = (world: WorldState) => world.cases[caseId]?.transcript.some(turn =>
+      turn.relatesTo?.workCheckKey === reference && turn.from === 'guest' && turn.text === text)
+    const note = await submitAndView(c, deps, reservationId, caseId, [{ ...message, supersededWorkCheck: reference }],
+      world => !alreadyRecorded(world))
+    return note.status === 409 && alreadyRecorded(deps.engine.world()) ? guestCaseJson(c, deps, caseId) : note
   }
   const revision = requestsHumanCall(text) ? callRequestRevision(deps, deps.engine.world(), caseId) : undefined
   if (revision !== undefined) {

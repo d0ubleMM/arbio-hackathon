@@ -1,3 +1,4 @@
+import { viewDeps } from './guards'
 import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { describe, expect, it, vi } from 'vitest'
 import { asId } from '@core/contracts'
@@ -200,6 +201,39 @@ describe('guest routes append the documented events', () => {
     expect(blocked.status).toBe(409)
     expect(await blocked.json()).toMatchObject({ error: { code: 'completion_unavailable' } })
     expect(h.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'resolution.check_sent')).toHaveLength(1)
+  })
+
+  it('records a late typed rejection against a local work check even if a new assignment opens during submission', async () => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const otherCase = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const [, , old, remote] = await h.engine.submit([
+      system(ticketCreated(ticketId, [caseId])),
+      system({ type: 'ticket.work_reported', ticketId, contractorId: asId('crew'), outcome: 'done',
+        details: {}, sourceMessageId: asId('report'), confidence: 1 }),
+      system({ type: 'resolution.check_sent', caseId, ticketIds: [ticketId] }),
+      system({ type: 'resolution.check_sent', caseId: otherCase, ticketIds: [ticketId] }),
+    ])
+    const post = (checkId: string) => h.app.fetch(json('POST', '/api/g/' + h.guestToken('r_now') + '/cases/' + caseId + '/messages',
+      { text: 'Nein, funktioniert immer noch nicht.', checkId }))
+    for (const foreign of [remote!.id, 'unknown-check']) expect((await post(foreign)).status).toBe(409)
+    const rawSubmit = h.engine.submit.bind(h.engine)
+    const second = h.deps.ids.next('ticket')
+    vi.spyOn(h.engine, 'submit').mockImplementationOnce(async (...args) => {
+      await rawSubmit([system(ticketCreated(second, [caseId]))])
+      return rawSubmit(...args)
+    })
+    expect((await post(old!.id)).status).toBe(200)
+    const events = h.engine.eventsOfCase(caseId)
+    expect(events.filter(e => e.payload.type === 'resolution.reported')).toEqual([])
+    expect(events.filter(e => e.payload.type === 'guest.message_received' && e.payload.supersededWorkCheck).map(e => e.payload))
+      .toMatchObject([{ text: 'Nein, funktioniert immer noch nicht.', supersededWorkCheck: 'resolution/' + old!.id }])
+    const staff = visibilityApi.staffCase(h.engine.world(), caseId, events, viewDeps(h.deps))
+    expect(staff.messages.filter(item => item.earlierWorkCheckFeedback)).toMatchObject([{ text: 'Nein, funktioniert immer noch nicht.' }])
+    expect(h.engine.world().tickets[ticketId]?.status).toBe('done_unconfirmed')
+    expect(h.engine.world().tickets[second]?.status).toBe('open')
   })
 
   it('binds repair answers to the current check and supports the first unambiguous legacy answer', async () => {

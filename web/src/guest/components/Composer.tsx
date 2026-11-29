@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import type { GuestCaseActions } from '../useGuestCase'
 import type { CaptureResult } from '../../capture/devices'
 import { PushToTalkButton } from '../../capture/PushToTalkButton'
 import { useI18n } from '../../app/i18n'
@@ -9,7 +10,7 @@ interface Props {
   busy: boolean
   placeholder?: string
   checkId?: string
-  onSend: (text: string, checkId?: string) => Promise<boolean>
+  onSend: GuestCaseActions['message']
   onVoice: (result: CaptureResult) => void
   onPhoto: () => void
   onVideo: () => void
@@ -55,7 +56,8 @@ export function Composer({ busy, placeholder, checkId, onSend, onVoice, onPhoto,
     event?.preventDefault()
     const value = text.trim()
     if (!value || busy) return
-    if (await onSend(value, draftCheck.current)) setText('')
+    const result = await onSend(value, draftCheck.current)
+    if (result === true || result === 'stale_completion') setText(current => current === text ? '' : current)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

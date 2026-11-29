@@ -157,6 +157,17 @@ describe('Arbio situations through the HTTP layer', () => {
       // Another tab can repeat the command with a different message id.
       expect((await send(interrupted.renewWorkCheckText!)).status).toBe(200)
       expect((await view()).pendingAsk).toEqual(current)
+      const positive = await send('Ja, funktioniert wieder.', original.checkId)
+      expect(positive.status).toBe(409)
+      expect(await positive.json()).toMatchObject({ error: { code: 'completion_changed' } })
+      const lateText = 'Nein, funktioniert immer noch nicht.'
+      const late = await Promise.all([send(lateText, original.checkId), send(lateText, original.checkId)])
+      expect(late.map(response => response.status)).toEqual([200, 200])
+      const feedback = engine.eventsOfCase(caseId).filter(({payload}) => payload.type === 'guest.message_received' && payload.supersededWorkCheck)
+      expect(feedback.map(event => event.payload)).toMatchObject([{ text: lateText, supersededWorkCheck: 'resolution/' + original.checkId }])
+      expect(engine.eventsOfCase(caseId).some(({payload}) => payload.type === 'resolution.reported')).toBe(false)
+      expect((await view()).pendingAsk).toEqual(current)
+      expect(engine.world().tickets[ticket.ticketId].status).toBe('done_unconfirmed')
       expect((await answer(original.checkId)).status).toBe(409)
       const confirmed = interruption === 'photo' ? await send('Ja, funktioniert wieder.', current.checkId) : await answer(current.checkId)
       expect(confirmed.status).toBe(200)

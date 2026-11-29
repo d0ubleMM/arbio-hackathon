@@ -69,7 +69,7 @@ export interface AnalyticsRows {
   resolution: ResolutionTimeRow[]
 }
 
-const ERROR_CODES: readonly ErrorCode[] = ['not_found', 'unauthorized', 'forbidden', 'invalid_request', 'completion_unavailable', 'rate_limited', 'too_large', 'unavailable', 'internal']
+const ERROR_CODES: readonly ErrorCode[] = ['not_found', 'unauthorized', 'forbidden', 'invalid_request', 'completion_unavailable', 'completion_changed', 'rate_limited', 'too_large', 'unavailable', 'internal']
 
 /** Maps an HTTP status to a code when the body is not an ErrorResponse (proxy errors, HTML pages). */
 export function codeForStatus(status: number): ErrorCode {
