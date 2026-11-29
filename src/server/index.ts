@@ -307,7 +307,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   if (wa) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
-    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
+    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
   if (settable !== undefined) {
     runtime.settable = settable

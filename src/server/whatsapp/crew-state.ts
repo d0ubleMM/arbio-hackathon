@@ -9,13 +9,73 @@ export type CrewScope = {
   visit?: string
   revision?: string | null
   predatesRevision?: boolean
+  caseIds?: string[]
+  jobCard?: true
+  draftToken?: string
   listed?: string[]
 }
+export function sameCrewJob(s: CrewScope, other: CrewScope) {
+  return (
+    !!s.ticket &&
+    s.ticket === other.ticket &&
+    s.member === other.member &&
+    !!s.assignment &&
+    s.assignment === other.assignment &&
+    s.visit === other.visit &&
+    s.revision === other.revision &&
+    JSON.stringify(s.caseIds) === JSON.stringify(other.caseIds)
+  )
+}
+type ReportPart =
+  | { kind: 'report'; outcome: import('@core/contracts').ContractorOutcome; note: string }
+  | { kind: 'video'; messageId: string; url: string }
+const reportLifetime = 30 * 60_000
+
 export function crewChatState(db: DatabaseSync | PrivateSqliteDatabase) {
   db.exec(`CREATE TABLE IF NOT EXISTS crew_chat_selected(phone TEXT PRIMARY KEY,member TEXT NOT NULL,ticket TEXT NOT NULL,assignment TEXT NOT NULL,selectedAt INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS crew_chat_questions(bundle TEXT PRIMARY KEY,phone TEXT NOT NULL,scope TEXT NOT NULL,expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS crew_chat_report_parts(phone TEXT NOT NULL,ticket TEXT NOT NULL,scope TEXT NOT NULL,part TEXT NOT NULL,at INTEGER NOT NULL,expires INTEGER NOT NULL, PRIMARY KEY(phone,ticket));
     CREATE TABLE IF NOT EXISTS crew_chat_drafts(phone TEXT PRIMARY KEY, token TEXT NOT NULL, scope TEXT NOT NULL, command TEXT NOT NULL, expires INTEGER NOT NULL);`)
   return {
+    reportPart(phone: string, scope: CrewScope, now: number) {
+      db.prepare('DELETE FROM crew_chat_report_parts WHERE expires<=?').run(now)
+      if (!scope.ticket) return
+      const row = db
+        .prepare('SELECT scope,part,at FROM crew_chat_report_parts WHERE phone=? AND ticket=?')
+        .get(phone, scope.ticket)
+      if (row && sameCrewJob(JSON.parse(String(row.scope)) as CrewScope, scope))
+        return { part: JSON.parse(String(row.part)) as ReportPart, at: Number(row.at) }
+    },
+    stageReportPart(phone: string, scope: CrewScope, part: ReportPart, at: number) {
+      if (!scope.ticket) return
+      db.prepare('DELETE FROM crew_chat_report_parts WHERE expires<=?').run(at)
+      db.prepare(
+        'INSERT INTO crew_chat_report_parts VALUES(?,?,?,?,?,?) ON CONFLICT(phone,ticket) DO UPDATE SET scope=excluded.scope,part=excluded.part,at=excluded.at,expires=excluded.expires WHERE crew_chat_report_parts.at<=excluded.at',
+      ).run(phone, scope.ticket, JSON.stringify(scope), JSON.stringify(part), at, at + reportLifetime)
+    },
+    clearReportPart(phone: string, scope: CrewScope, through: number) {
+      if (scope.ticket)
+        db.prepare('DELETE FROM crew_chat_report_parts WHERE phone=? AND ticket=? AND at<=?').run(
+          phone,
+          scope.ticket,
+          through,
+        )
+    },
+    recentVoicePrompt(phone: string, at: number) {
+      const messages = db
+        .prepare(
+          "SELECT crewScope FROM outbound WHERE phone=? AND crewScope IS NOT NULL AND submittedAt BETWEEN ? AND ? AND state IN ('submitted','delivered','read') ORDER BY rowid DESC LIMIT 2",
+        )
+        .all(phone, at - 300_000, at)
+      const latest = messages[0] && (JSON.parse(String(messages[0].crewScope)) as CrewScope)
+      if (!latest?.draftToken) return
+      const prompts = db
+        .prepare(
+          "SELECT count(*) AS n FROM outbound WHERE phone=? AND submittedAt BETWEEN ? AND ? AND json_extract(crewScope,'$.draftToken') IS NOT NULL AND state IN ('submitted','delivered','read')",
+        )
+        .get(phone, at - 300_000, at)
+      return prompts?.n === 1 ? latest : undefined
+    },
     quoted(phone: string, providerId: string) {
       const row = db
         .prepare(

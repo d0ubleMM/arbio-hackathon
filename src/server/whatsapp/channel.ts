@@ -21,11 +21,11 @@ import { viewDeps } from '../http/guards'
 import { callbackNotice, fingerprint, type Peer, type WhatsAppStore } from './store'
 import { SendError, type WhatsAppConfig } from './provider'
 
-import {createCrewChat,type CrewSpeech} from './crew'
+import {createCrewChat,type CrewTools} from './crew'
 import type {CrewScope} from './crew-state'
 
 type Hooks = {
-  crewSpeech?:CrewSpeech
+  crewTools?:CrewTools
   phone?: (id: CaseId, sender: string, callback?: {requestId:string}) => Promise<string | undefined>
   phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
   attach?: (
@@ -62,7 +62,7 @@ export function createGuestWhatsApp(
   hooks: Hooks = {},
 ) {
   const { directory, engine } = deps
-  const crew=createCrewChat(deps,db,cfg.crewPhones ?? new Map(),hooks.crewSpeech)
+  const crew=createCrewChat(deps,db,cfg.crewPhones ?? new Map(),hooks.crewTools)
   const now = () => +deps.clock.now()
   function valid(id: ReservationId, guest: string, at = now()) {
     const r = directory.getReservation(id)
