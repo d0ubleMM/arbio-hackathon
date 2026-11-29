@@ -16,6 +16,7 @@ import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monito
 import { wifiPublicLookup } from './wifi/public-reports'
 import { configuredWifiProbe } from './wifi/probe'
 import { ticketDraftMount } from './ticketing/call-draft'
+import { ticketSymbolMount, type TicketSymbolMount } from './ticketing/symbols'
 /**
  * Composition root: the executable entry point (npm start). Wires the modules exactly as the manifest in
  * src/core/contracts/modules.ts names them, starts the engine and serves HTTP.
@@ -428,10 +429,11 @@ function voiceMounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   ].map((path) => ({ path, app: voice }))
 }
 
-function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
+function mounts(runtime: Runtime, ticketSymbols: TicketSymbolMount): { path: string; app: HttpApp }[] {
   const list: { path: string; app: HttpApp }[] = [{path:wifiReadingPath,app:runtime.wifi.app}]
   list.push({path:'/api/staff/contact-calls',app:runtime.contactCalls.app},{path:'/api/contact-calls/provider',app:runtime.contactCalls.app})
   list.push(ticketDraftMount(runtime.httpDeps, runtime.redactor))
+  list.push(ticketSymbols)
   if (runtime.phone) list.push({path:'/api/phone',app:runtime.phone.app},{path:'/api/staff/cases/:id/phone',app:runtime.phone.app})
   if (runtime.metaWhatsApp) list.push({path:metaWebhookPath,app:runtime.metaWhatsApp.app})
   if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app},{path:'/api/guest-video/whatsapp',app:runtime.whatsapp.app})
@@ -482,11 +484,18 @@ async function main(): Promise<void> {
     logger.info('start.snapshot_imported', imported)
   }
 
+  const ticketSymbols = ticketSymbolMount(runtime.httpDeps, runtime.redactor)
   const httpDeps: HttpDeps = {
     ...runtime.httpDeps,
-    mount: mounts(runtime),
+    mount: mounts(runtime, ticketSymbols),
     ...(runtime.simDeps === undefined ? {} : { demo: demoHelpers(runtime, runtime.simDeps) }),
   }
+  const unsubscribeSymbols = engine.subscribe((batch, world) => {
+    if (batch.some((e) => e.payload.type === 'ticket.created' || e.payload.type === 'ticket.updated' || e.payload.type === 'ticket.merged')) {
+      ticketSymbols.prewarm(world)
+    }
+  })
+  ticketSymbols.prewarm(engine.world())
   const repairVisual = httpDeps.crewVisitAnalysis?.video
   const app = createApp(httpDeps, { repairVisual, crewJobLink: runtime.whatsapp?.crewJobLink })
   // Loopback unless HOST says otherwise: the tunnel and the dev proxy connect from this machine, and nothing
@@ -544,6 +553,7 @@ async function main(): Promise<void> {
     stopping = true
     logger.info('stop', { signal })
     clearInterval(ticker)
+    unsubscribeSymbols()
     server.close()
     try {
       await runtime.metaWhatsApp?.stop()

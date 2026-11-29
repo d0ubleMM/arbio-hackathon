@@ -18,6 +18,7 @@ export type TaskName =
   | 'contractor_message'
   | 'staff_answer'
   | 'ticket_draft'
+  | 'ticket_symbol'
   | 'external_message'
   | 'decision'
   | 'decision_topic'
@@ -53,7 +54,7 @@ export interface Runtime {
   api: GeminiApi
   logger: Logger
   now: () => Date
-  models: { fast: string; strong: string; decision?: string }
+  models: { fast: string; strong: string; decision?: string; image?: string }
   timeouts: GeminiTimeouts
   retryDelayMs: number
   thinking: { text: ThinkingLevel; media: ThinkingLevel }
@@ -72,7 +73,7 @@ export function createRuntime(config: GeminiConfig, deps: AdapterDeps, overrides
     api: overrides.client ?? createSdkGeminiApi(config.apiKey, overrides.fetch ?? deps.fetch),
     logger: deps.logger,
     now: clock ? () => clock.now() : () => new Date(),
-    models: { fast: config.modelFast, strong: config.modelStrong, decision: config.modelDecision || undefined },
+    models: { fast: config.modelFast, strong: config.modelStrong, decision: config.modelDecision || undefined, image: config.modelImage || undefined },
     timeouts: { ...DEFAULT_TIMEOUTS, ...overrides.timeouts },
     retryDelayMs: overrides.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS,
     // 'low' is the lowest level every current model accepts ('minimal' is rejected by Gemini 4). Media

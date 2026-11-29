@@ -14,9 +14,9 @@ import {
   TicketPriority,
   TicketResponsibility,
   TicketStatus,
-  teamIcon,
   type TicketIconName,
 } from './components/TicketPresentation'
+import { TicketSymbol } from './components/TicketSymbol'
 import { OWNER_ORDER, ownerGroup, type OwnerGroup } from './logic'
 import { StaffPage, usePublishCounts } from './StaffPage'
 import { staffHref } from './StaffShell'
@@ -291,16 +291,19 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
           </h2>
           {next ? (
             <>
-              <div className="tw-context-main">
-                <p className="tw-context-place">
-                  <TicketIcon name="pin" size={13} />
-                  {next.scopeLabel}
-                </p>
-                <h3>{next.title}</h3>
-                <p className="tw-context-step">{ticketNextStep(next, lang)}</p>
-                {next.attention && <p className="tw-context-attention">
-                  <TicketIcon name="flag" size={13} /><TicketAttention ticket={next} />
-                </p>}
+              <div className="tw-context-body">
+                <TicketSymbol ticket={next} size="lg" className="tw-context-symbol" />
+                <div className="tw-context-main">
+                  <p className="tw-context-place">
+                    <TicketIcon name="pin" size={13} />
+                    {next.scopeLabel}
+                  </p>
+                  <h3>{next.title}</h3>
+                  <p className="tw-context-step">{ticketNextStep(next, lang)}</p>
+                  {next.attention && <p className="tw-context-attention">
+                    <TicketIcon name="flag" size={13} /><TicketAttention ticket={next} />
+                  </p>}
+                </div>
               </div>
               <div className="tw-context-foot">
                 <TicketResponsibility ticket={next} cases={cases} />
@@ -406,9 +409,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
                 <li key={row.ticketId}>
                   <button type="button" className="tw-ticket-row" onClick={() => selectDesk(row)}>
                     <span className="tw-ticket-identity">
-                      <span className={`tw-team-mark tw-team-mark--${row.team}`}>
-                        <TicketIcon name={teamIcon(row.team)} />
-                      </span>
+                      <TicketSymbol ticket={row} size="sm" />
                       <span className="tw-ticket-text">
                         <strong>{row.title}</strong>
                         <small>

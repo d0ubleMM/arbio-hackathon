@@ -68,6 +68,27 @@ export interface InteractionResult {
   text?: string
 }
 
+export interface ImageInteractionRequest {
+  model: string
+  input: string
+  response_format: {
+    type: 'image'
+    aspect_ratio?: '1:1'
+    image_size?: '512' | '1K'
+  }
+  /** Always false: the provider does not keep the request or the generated image. */
+  store: false
+}
+
+export interface ImageInteractionResult {
+  /** 'completed' for a full answer; 'incomplete' when the output was cut off. */
+  status?: string
+  image?: {
+    data?: string
+    mimeType?: string
+  }
+}
+
 export interface ChoiceQuestion {
   type: 'choice'
   instructions: string
@@ -107,6 +128,8 @@ export interface UploadOptions extends CallOptions {
 export interface GeminiApi {
   createInteraction(request: InteractionRequest, options: CallOptions): Promise<InteractionResult>
   createDecision(request: DecisionRequest, options: CallOptions): Promise<DecisionResult>
+  /** Optional: native image generation via the Interactions API (Nano Banana models). */
+  createImageInteraction?(request: ImageInteractionRequest, options: CallOptions): Promise<ImageInteractionResult>
   /** Optional: without it large media is sent inline. Resolves once the file can be used in a request. */
   uploadFile?(file: { bytes: Uint8Array; mimeType: string }, options: UploadOptions): Promise<UploadedFile>
   deleteFile?(name: string, options: CallOptions): Promise<void>
@@ -152,6 +175,15 @@ export function createSdkGeminiApi(apiKey: string, fetchImpl: typeof fetch = fet
     async createDecision(request, { signal }) {
       const result = await sdk.decisions.create({ ...request, api_version: DECISIONS_VERSION }, { signal, retries: NO_SDK_RETRY })
       return { answers: result.answers }
+    },
+
+    async createImageInteraction(request, { signal }) {
+      const result = await sdk.interactions.create(request, { signal, retries: NO_SDK_RETRY })
+      const output = result.output_image
+      return {
+        status: result.status,
+        ...(output === undefined ? {} : { image: { data: output.data, mimeType: output.mime_type } }),
+      }
     },
 
     async uploadFile(file, { signal, onCreated }) {

@@ -11,6 +11,8 @@ export interface GeminiConfig {
   modelStrong: string
   /** Model for closed-choice decisions (Decisions API). Falls back to modelFast with a schema if unset. */
   modelDecision?: string
+  /** Fast native image generation model for ticket symbols (Interactions API). */
+  modelImage?: string
 }
 
 export interface GradiumConfig {

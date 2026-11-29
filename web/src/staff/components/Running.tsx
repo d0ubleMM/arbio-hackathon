@@ -8,6 +8,7 @@ import { IconChevron } from '../../app/icons'
 import { ticketNextStep } from '../ticket-next-step'
 import { groupTickets, type OwnerGroup } from '../logic'
 import { PriorityChip, ScopeChip } from './Chips'
+import { TicketSymbol } from './TicketSymbol'
 
 export function useOwnerLabel() {
   const { t } = useI18n()
@@ -35,19 +36,24 @@ export function TicketItem({ ticket, now, caseHref, ticketHref, showContractor =
   const overdue = ticket.dueBy ? Date.parse(ticket.dueBy) < now.getTime() : false
   return (
     <article className={['ticket', `ticket--${ticket.priority}`].join(' ')}>
-      <header className="ticket__head">
-        <h3 className="ticket__title" title={ticketHref ? ticket.title : undefined}>{ticket.title}</h3>
-        <PriorityChip priority={ticket.priority} />
+      <header className="ticket__top">
+        <TicketSymbol ticket={ticket} size="md" />
+        <div className="ticket__meta">
+          <div className="ticket__meta-row">
+            <PriorityChip priority={ticket.priority} />
+            {ticket.sourceChannel === 'whatsapp' && <span className="quiet">WhatsApp</span>}
+          </div>
+          {ticket.window ? (
+            <p className="ticket__due num">{t('staff.window', { window: formatWindow(ticket.window, now, lang) })}</p>
+          ) : ticket.dueBy ? (
+            <p className={['ticket__due', 'num', overdue && 'is-overdue'].filter(Boolean).join(' ')}>{t('staff.due', { time: formatWhen(ticket.dueBy, now, lang) })}</p>
+          ) : null}
+        </div>
       </header>
       <p className="ticket__chips">
-        {ticket.sourceChannel === 'whatsapp' && <span className="quiet">WhatsApp</span>}
         <ScopeChip level={ticket.scope.level} label={ticket.scopeLabel} />
-        {ticket.window ? (
-          <span className="ticket__due num">{t('staff.window', { window: formatWindow(ticket.window, now, lang) })}</span>
-        ) : ticket.dueBy ? (
-          <span className={['ticket__due', 'num', overdue && 'is-overdue'].filter(Boolean).join(' ')}>{t('staff.due', { time: formatWhen(ticket.dueBy, now, lang) })}</span>
-        ) : null}
       </p>
+      <h3 className="ticket__title" title={ticketHref ? ticket.title : undefined}>{ticket.title}</h3>
       {ticket.attention && <p className="ticket__next"><strong>{(lang==='de' ?
         {missed_update:'Rückmeldung überfällig',timing_conflict:'Gast bittet um eine andere Zeit',guest_concern:'Gast zeigt sich besorgt'} :
         {missed_update:'Guest update overdue',timing_conflict:'Guest needs a different time',guest_concern:'Guest expresses concern'})[ticket.attention.reason]}</strong>

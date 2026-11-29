@@ -6,6 +6,7 @@ import { formatWhen, formatWindow } from '../../app/format'
 import { useI18n, type Translate } from '../../app/i18n'
 import { ownerGroup } from '../logic'
 import { useOwnerLabel } from './Running'
+import { TicketSymbol } from './TicketSymbol'
 
 const paths = {
   tickets: 'M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4z M15 7.5v1 M15 11.5v1 M15 15.5v1',
@@ -248,9 +249,12 @@ export function TicketDetails({
   const change = ticket.lastChange
   return (
     <>
-      <div className="tw-detail-pills">
-        <TicketStatus ticket={ticket} />
-        <TicketPriority priority={ticket.priority} />
+      <div className="tw-detail-head">
+        <TicketSymbol ticket={ticket} size="md" />
+        <div className="tw-detail-pills">
+          <TicketStatus ticket={ticket} />
+          <TicketPriority priority={ticket.priority} />
+        </div>
       </div>
       <section className="tw-next">
         <h3>

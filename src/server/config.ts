@@ -41,6 +41,7 @@ export const MODEL_DEFAULTS = {
   fast: 'gemini-3.5-flash-lite',
   strong: 'gemini-4-hydrogen',
   decision: 'gemini-decision-1',
+  image: 'gemini-3.1-flash-lite-image',
 } as const
 
 export const DEFAULT_PORT = 8787
@@ -143,12 +144,15 @@ function secret(
 function gemini(env: Env): GeminiConfig | undefined {
   const apiKey = read(env, 'GEMINI_API_KEY')
   if (apiKey === undefined) return undefined
-  return {
-    apiKey,
-    modelFast: read(env, 'GEMINI_MODEL_FAST') ?? MODEL_DEFAULTS.fast,
-    modelStrong: read(env, 'GEMINI_MODEL_STRONG') ?? MODEL_DEFAULTS.strong,
-    modelDecision: read(env, 'GEMINI_MODEL_DECISION') ?? MODEL_DEFAULTS.decision,
-  }
+  return withOptional<GeminiConfig>(
+    {
+      apiKey,
+      modelFast: read(env, 'GEMINI_MODEL_FAST') ?? MODEL_DEFAULTS.fast,
+      modelStrong: read(env, 'GEMINI_MODEL_STRONG') ?? MODEL_DEFAULTS.strong,
+      modelDecision: read(env, 'GEMINI_MODEL_DECISION') ?? MODEL_DEFAULTS.decision,
+    },
+    { modelImage: read(env, 'GEMINI_MODEL_IMAGE') },
+  )
 }
 
 /** Copies the optional values that are set; leaves the others out (no explicit undefined). */
