@@ -10,6 +10,7 @@ import { demoResetJournal } from './demo-reset'
 import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monitoring'
 import { wifiPublicLookup } from './wifi/public-reports'
 import { configuredWifiProbe } from './wifi/probe'
+import { ticketDraftMount } from './ticketing/call-draft'
 /**
  * Composition root: the executable entry point (npm start). Wires the modules exactly as the manifest in
  * src/core/contracts/modules.ts names them, starts the engine and serves HTTP.
@@ -369,6 +370,7 @@ function voiceMounts(runtime: Runtime): { path: string; app: HttpApp }[] {
 
 function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   const list: { path: string; app: HttpApp }[] = [{path:wifiReadingPath,app:runtime.wifi.app}]
+  list.push(ticketDraftMount(runtime.httpDeps, runtime.redactor))
   if (runtime.phone) list.push({path:'/api/phone',app:runtime.phone.app},{path:'/api/staff/cases/:id/phone',app:runtime.phone.app})
   if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app},{path:'/api/guest-video/whatsapp',app:runtime.whatsapp.app})
   if (runtime.simDeps !== undefined) list.push({ path: '/api/dev/sim', app: createSimRoutes(runtime.simDeps) })
