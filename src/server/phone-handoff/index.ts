@@ -266,7 +266,7 @@ export function createCasePhoneHandoff({
             ' gilt 30 Minuten ab deiner Anfrage. Antworte hier mit den sieben Ziffern, damit das Team dich anrufen kann. Gib denselben Code beim Abheben ein. Falls du es dir vorher anders überlegst, sag uns hier Bescheid.'
         : 'Your case code ' +
             code +
-            ' is valid for 30 minutes from your request. Reply here with those seven digits so the team can call you. Enter the same code when you answer. If you change your mind before we dial, tell us here.'
+            ' is valid for 30 minutes from your request. Reply here with those seven digits to confirm your callback. Enter the same code when you answer. If you change your mind before we dial, tell us here.'
     }
     return c.language.startsWith('de')
       ? 'Für ein Telefonat mit unserem Team ruf ' +
@@ -410,7 +410,7 @@ export function createCasePhoneHandoff({
               messageId,
               text: c.language.startsWith('de')
                 ? 'Wir konnten keine Verbindung bestätigen. Du kannst uns hier weiterschreiben. Sag gern Bescheid, wenn wir es noch einmal versuchen sollen.'
-                : 'We could not confirm a connection. You can keep messaging us here. Let us know if you would like us to try calling again.',
+                : 'We have no confirmed connection for your callback. You can keep messaging us here. Let us know if you would like us to try calling again.',
             },
           },
         ],
