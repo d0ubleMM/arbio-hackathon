@@ -270,7 +270,7 @@ export function createBrowserCalls({
     }
     let nextState = 'operator_review'
     if (!r.operator_filing || r.desk_intake) {
-      const evidence = r.bridge || r.video_scope ? inCaptureOrder(turns) : turns
+      const evidence = r.bridge || r.video_scope || r.desk_intake ? inCaptureOrder(turns) : turns
       const result = await fileAgreedTurns(deps, id, who, r.id, evidence, false, {
         sameCall,
         deskIntake: r.desk_intake === 1,
@@ -328,7 +328,7 @@ export function createBrowserCalls({
         captureRevision,
         requireCaptureRevision: id => {
           const row = current(id)
-          return !!(row?.bridge || row?.video_scope)
+          return !!(row?.bridge || row?.video_scope || row?.desk_intake)
         },
         turnNamespace: (id) => 'call-web-' + current(id)!.id + '-',
         finishCall: finish,
@@ -676,7 +676,7 @@ export function createBrowserCalls({
         if ((r.video_scope || r.operator_filing) && segment === '/turn' && c.req.method === 'POST' &&
             c.req.header('content-type')?.startsWith('audio/') && key && z.uuid().safeParse(key).success &&
             c.req.header('x-call-id') === r.call_id &&
-            (revision === captureRevision(r.case_id) || (!r.bridge && !r.video_scope && revision === undefined)) &&
+            (revision === captureRevision(r.case_id) || (!r.bridge && !r.video_scope && !r.desk_intake && revision === undefined)) &&
             granted(r.case_id)) {
           rememberTurn.run(r.id, side, key, r.id)
           if (!knownTurn.get(r.id, side, key)) markIncomplete.run(r.id)

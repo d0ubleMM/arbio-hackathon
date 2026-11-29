@@ -1113,14 +1113,15 @@ it('uses application JWT authentication and fixed case hooks for Voice API submi
   }
 })
 
-it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed', 'operator unclear', 'operator guest withdraws'] as const)(
+it.each(['confirmed', 'desk confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed', 'operator unclear', 'operator guest withdraws'] as const)(
   'keeps a WhatsApp caller on the same call and scopes the ticket to both consents (%s)',
   async (scenario) => {
     const manual = scenario.startsWith('operator')
+    const deskMode = scenario === 'desk confirmed'
     const withdrew = scenario.endsWith('withdraws')
     const withCarrier = scenario === 'operator confirmed'
     // A confirmed conversation with the default desk settings still requires a staff submission.
-    const f = await fixture(withCarrier, false, true, scenario === 'operator confirmed' ? undefined : manual, manual)
+    const f = await fixture(withCarrier, false, true, scenario === 'operator confirmed' ? undefined : manual, manual || deskMode, deskMode || undefined)
     try {
       let older: string | undefined
       if (scenario === 'confirmed') {
@@ -1231,10 +1232,10 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       expect((await say(input + '/turn', answer, false)).status).toBe(200)
       expect((await panelView(f)).callTicketFiling?.draftReady).toBeUndefined()
       expect((await f.post(input + '/end', {}, h)).status).toBe(204)
-      const expected = scenario === 'confirmed' ? 1 : 0
+      const expected = scenario === 'confirmed' || deskMode ? 1 : 0
       if (expected)
         expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([
-          { caseIds: [f.id], team: 'cleaning' },
+          { caseIds: [f.id], team: deskMode ? 'guest_comms' : 'cleaning', ...(deskMode && {status:'open'}) },
         ])
       await f.post(input + '/end', {}, h)
       expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(expected)
@@ -1492,9 +1493,14 @@ it.each(['automatic', 'desk', 'unclear', 'withdrawn'] as const)(
       await f.parse(f.post(staff + '/consent', {transcription:true}, f.staff))
       await f.parse(f.post(guest + '/consent', {transcription:true}))
       await f.parse(f.post(staff + '/call/join', {callId}, f.staff))
-      await f.parse(f.post(guest + '/call/turn', {callId,key:randomUUID(),text:'There is mud on the bathroom floor.'}))
-      await f.parse(f.post(staff + '/call/turn', {callId,key:randomUUID(),text:'I will send the cleaning team.'}, f.staff))
-      await f.parse(f.post(guest + '/call/turn', {callId,key:randomUUID(),text:mode === 'unclear' ? 'When?' : 'Yes, please.'}))
+      const {audio} = await f.parse<{audio:{consentRevision:string;serverTime?:number}}>(f.get(guest+'/call'))
+      const heard = (offset:number) => {
+        const from = (audio.serverTime ?? Date.now()) - 2400 + offset
+        return {'x-transcription-revision':audio.consentRevision,'x-turn-capture-from':String(from),'x-turn-capture-until':String(from+150)}
+      }
+      await f.parse(f.post(guest + '/call/turn', {callId,key:randomUUID(),text:'There is mud on the bathroom floor.'},heard(0)))
+      await f.parse(f.post(staff + '/call/turn', {callId,key:randomUUID(),text:'I will send the cleaning team.'}, {...f.staff,...heard(400)}))
+      await f.parse(f.post(guest + '/call/turn', {callId,key:randomUUID(),text:mode === 'unclear' ? 'When?' : 'Yes, please.'},heard(800)))
       if (mode === 'withdrawn') await f.parse(f.post(guest + '/consent', {transcription:false}))
       await f.parse(f.post(staff + '/call/return', {callId}, f.staff))
       await f.deps.engine.tick()
