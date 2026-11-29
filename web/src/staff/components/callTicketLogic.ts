@@ -219,11 +219,12 @@ export function conversationMark(view: { messages: readonly { id: string }[]; ha
 }
 
 /**
- * The operator's call with the guest is over and the primary ticket is still open: the panel proposes the next
- * ticket by itself and asks for changes. Nothing is created without "Ticket anlegen".
+ * The operator's call with the guest is over and the server confirmed a usable conversation (draftReady: both sides
+ * consented and spoke, nothing pending, primary ticket still open): the panel proposes the next ticket by itself and
+ * asks for changes. Nothing is created without "Ticket anlegen".
  */
-export function callEnded(view: { callTicketFiling?: { status: string; ended?: boolean }; status: string }): boolean {
-  return view.callTicketFiling?.status === 'operator' && view.callTicketFiling.ended === true && view.status !== 'resolved'
+export function callEnded(view: { callTicketFiling?: { status: string; draftReady?: true }; status: string }): boolean {
+  return view.callTicketFiling?.status === 'operator' && view.callTicketFiling.draftReady === true && view.status !== 'resolved'
 }
 
 // ---- requests and panel state ---------------------------------------------------------------------------
@@ -402,10 +403,12 @@ export function createCallTicketStore(options: StoreOptions) {
     if (step === 'draft' && answer.basis !== 'empty') options.onDrafted?.()
   }
 
-  async function requestDraft(step: Step, body: { current?: DraftFields; instruction?: string }, mode: 'respect' | 'replace', mark: string | null) {
+  async function requestDraft(step: Step, body: { current?: DraftFields; instruction?: string; automatic?: true }, mode: 'respect' | 'replace', mark: string | null) {
     const reply = await postJson(options.fetch, base, { ...body, conversation: state.conversation }, spoken())
     if (reply.status !== 200) {
       if (reply.status === 409) options.onCreated()
+      // The automatic proposal is only an offer: when the server no longer confirms the call, the form stays as it is.
+      if (reply.status === 409 && body.automatic) return set({ busy: null, proposal: null })
       return fail(step, failure(reply))
     }
     const answer = readDraftAnswer(reply.body)
@@ -479,11 +482,13 @@ export function createCallTicketStore(options: StoreOptions) {
     async proposeAfterCall(view: Parameters<typeof callEnded>[0] & Parameters<typeof conversationMark>[0] & { callTicketFiling?: { ref: string } }) {
       const ref = view.callTicketFiling?.ref
       if (options.demo || options.independent || !ref || !callEnded(view) || state.conversation?.ref !== ref) return
-      if (drafted.has(ref) || state.draftMark !== null || hasPanelWork(state) || state.awaitingReceipt || state.notice !== null) return
+      if (drafted.has(ref) || state.draftMark !== null || hasPanelWork(state) || state.touched.length > 0 || state.error !== null ||
+        state.outcome !== null || state.awaitingReceipt || state.notice !== null) return
       if (!state.capabilities?.draft || !begin('draft')) return
       drafted.add(ref)
       set({ proposal: ref })
-      await requestDraft('draft', {}, 'respect', conversationMark(view))
+      // automatic: the server drafts only for a finished call it can vouch for and checks again after the model.
+      await requestDraft('draft', { automatic: true }, 'respect', conversationMark(view))
     },
 
     /** "Was soll anders sein?": current form plus the instruction; the answer replaces the draft. */

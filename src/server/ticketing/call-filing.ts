@@ -12,9 +12,9 @@ export function latestCall(ledger: EventEnvelope[]) {
   return { start, generation }
 }
 
-function receipt(ref: string, value: FactValue | undefined, ended?: boolean): CallTicketFiling | undefined {
+function receipt(ref: string, value: FactValue | undefined): CallTicketFiling | undefined {
   if (Array.isArray(value) && (value[0] === 'filed' || value[0] === 'review'))
-    return { ref, status: value[0], ticketIds: value.slice(1), ...(ended && { ended }) }
+    return { ref, status: value[0], ticketIds: value.slice(1) }
 }
 
 export const deskDigest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
@@ -45,7 +45,7 @@ function withApproval(caseId: CaseId, filing: CallTicketFiling, ledger: EventEnv
     const approved = primary ? primary.caseId === caseId && primary.ref === filing.ref :
       ticket && payload.reason === 'Created by the service desk' &&
       signedLegacyApproval(ticket,actor.staffId,payload.deskRequest,caseId,filing.ref)
-    if (approved) return {ref:filing.ref, status:'approved', ticketIds:[payload.ticketId], ...(filing.ended && {ended:true})}
+    if (approved) return {ref:filing.ref, status:'approved', ticketIds:[payload.ticketId]}
   }
   return filing
 }
@@ -54,7 +54,7 @@ export function caseCallFiling(deps: HttpDeps, caseId: CaseId, ledger = deps.eng
   const { start, generation } = latestCall(ledger)
   const room = deps.phoneTicketFiling?.(caseId, generation, start < 0 ? 0 : Date.parse(ledger[start]!.at))
   // The room ID is distinct from the case's voice lifecycle ID. Its receipt commits with all ticket writes.
-  if (room) return receipt(room.ref, deps.engine.world().cases[caseId]?.facts[prefix + room.ref]?.value, room.ended) ?? withApproval(caseId, room, ledger)
+  if (room) return receipt(room.ref, deps.engine.world().cases[caseId]?.facts[prefix + room.ref]?.value) ?? withApproval(caseId, room, ledger)
   // Archived rooms can outlive the local phone database. Ignore receipts from earlier conversations.
   for (let i = ledger.length - 1; i >= Math.max(start, 0); i--) {
     const event = ledger[i]!

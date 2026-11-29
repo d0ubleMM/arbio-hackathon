@@ -280,14 +280,15 @@ it('shows the persisted automatic receipt and requires a separate action before 
 
 describe('proposal after the call', () => {
   const ended = 'Das Gespräch ist beendet. Möchtest du etwas ändern, bevor du das Ticket anlegst?'
-  const panel = (filing: { ref: string; status: 'operator' | 'approved'; ticketIds: string[]; ended?: boolean }, status = staffCaseHeating.status) =>
+  const panel = (filing: { ref: string; status: 'operator' | 'approved'; ticketIds: string[]; draftReady?: true }, status = staffCaseHeating.status) =>
     renderToStaticMarkup(createElement(CallTicketPanel, { view: { ...staffCaseHeating, status, callTicketFiling: filing }, onCreated: nothing }))
 
-  it('asks for changes at the top once the operator call has ended', () => {
-    const html = panel({ ref: 'room', status: 'operator', ticketIds: [], ended: true })
-    expect(words(html)).toContain('Vorschlag für das nächste Ticket')
-    expect(words(html)).toContain(ended)
-    expect(html.indexOf('Vorschlag für das nächste Ticket')).toBeLessThan(html.indexOf('Ein Ticket entsteht erst mit'))
+  it('says at the top that the proposal is coming once the server confirms the finished call', () => {
+    const html = panel({ ref: 'room', status: 'operator', ticketIds: [], draftReady: true })
+    const loading = 'Das Gespräch ist beendet. Der Vorschlag wird erstellt …'
+    expect(words(html)).toContain(loading)
+    expect(html).not.toContain('Vorschlag für das nächste Ticket')
+    expect(html.indexOf(loading)).toBeLessThan(html.indexOf('Ein Ticket entsteht erst mit'))
     expect(html).toContain('tabindex="-1"')
     expect(ended).not.toMatch(/[–—]| - /)
   })
@@ -295,24 +296,26 @@ describe('proposal after the call', () => {
   it('keeps the usual heading during the call, after approval and for a resolved case', () => {
     for (const html of [
       panel({ ref: 'room', status: 'operator', ticketIds: [] }),
-      panel({ ref: 'room', status: 'operator', ticketIds: [], ended: true }, 'resolved'),
+      panel({ ref: 'room', status: 'operator', ticketIds: [], draftReady: true }, 'resolved'),
     ]) {
       expect(html).toContain('Ticket aus dem Gespräch')
       expect(html).not.toContain('Vorschlag für das nächste Ticket')
     }
-    expect(panel({ ref: 'room', status: 'approved', ticketIds: ['t-1'], ended: true })).not.toContain('Vorschlag für das nächste Ticket')
+    expect(panel({ ref: 'room', status: 'approved', ticketIds: ['t-1'], draftReady: true })).not.toContain('Vorschlag für das nächste Ticket')
   })
 
   it('shows the proposal with the line and an instruction box for the correction, and still needs the click', () => {
-    const html = render({ ...drafted, proposal: 'room' }, { afterCall: true, focusKey: 'room' })
+    const html = render({ ...drafted, proposal: 'room' }, { afterCall: true, proposalPhase: 'ready', focusKey: 'room' })
+    expect(words(html)).toContain('Vorschlag für das nächste Ticket')
     expect(words(html)).toContain(ended)
     expect(html).toContain('Was soll anders sein?')
     expect(button(html, 'Ticket anlegen')).not.toContain('disabled')
   })
 
   it('shows the plain form with the line when no model is available', () => {
-    const html = render({ capabilities: { draft: false, speech: false } }, { afterCall: true, focusKey: 'room' })
+    const html = render({ capabilities: { draft: false, speech: false } }, { afterCall: true, proposalPhase: 'open', focusKey: 'room' })
     expect(words(html)).toContain(ended)
+    expect(html).not.toContain('Vorschlag für das nächste Ticket')
     expect(html).toContain('von Hand ausfüllen')
     expect(html).not.toContain('Was soll anders sein?')
   })

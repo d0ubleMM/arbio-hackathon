@@ -374,6 +374,7 @@ export function createAgentRooms(
       const result = await deps.engine.startLiveSession({
         caseId: row.case_id,
         onlyIfIdle: true,
+        ...(row.mode === 'voice' && { audioOnly: true }),
         authorized,
         finalizeStart: (session) => {
           if (!authorized() || !browser.canStartBridge(row.case_id, row.id)) return false

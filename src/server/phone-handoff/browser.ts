@@ -32,6 +32,7 @@ type Row = {
   call_id: string | null
   bridge: number
   operator_filing: number
+  draft_ready: number
   consent_after: number
   consent_revision: number
   incomplete: number
@@ -62,6 +63,7 @@ export function createBrowserCalls({
   const columns=db.prepare('PRAGMA table_info(phone_web_sessions)').all().map(column=>column.name)
   if (!columns.includes('bridge')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN bridge INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('operator_filing')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN operator_filing INTEGER NOT NULL DEFAULT 0')
+  if (!columns.includes('draft_ready')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN draft_ready INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('incomplete')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_revision INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_after')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_after INTEGER NOT NULL DEFAULT 0')
@@ -215,7 +217,7 @@ export function createBrowserCalls({
     )?.seq
     const reservationId = own(deps.engine.world().cases, id)?.reservationId
     const turns: CapturedTurn[] =
-      !r.operator_filing && completeEvidence && !r.incomplete && !pendingTurn.get(r.id) && r.guest_ok === 1 && r.staff_ok === 1 && joined
+      completeEvidence && !r.incomplete && !pendingTurn.get(r.id) && r.guest_ok === 1 && r.staff_ok === 1 && joined
         ? ledger.flatMap<CapturedTurn>((e) => {
             const p = e.payload
             if (e.seq <= joined || !('messageId' in p) || !p.messageId.startsWith('call-web-' + r.id + '-'))
@@ -276,7 +278,11 @@ export function createBrowserCalls({
         { atomic: true },
       )
     }
-    db.prepare("UPDATE phone_web_sessions SET state=? WHERE id=? AND state='waiting'").run(nextState, r.id)
+    const hasBothSpeakers = turns.some(t => t.speaker === 'guest' && t.text.trim()) && turns.some(t => t.speaker === 'staff' && t.text.trim())
+    db.prepare(`UPDATE phone_web_sessions SET state=?, draft_ready=(
+      ? AND bridge=1 AND operator_filing=1 AND guest_ok=1 AND staff_ok=1 AND incomplete=0
+      AND consent_revision=? AND NOT EXISTS (SELECT 1 FROM phone_pending_voice_turns WHERE room=?)
+    ) WHERE id=? AND state='waiting'`).run(nextState, Number(hasBothSpeakers), r.consent_revision, r.id, r.id)
     db.prepare('DELETE FROM phone_pending_voice_turns WHERE room=?').run(r.id)
     connectedScopedCalls.delete(r.id)
   }
@@ -661,6 +667,7 @@ export function createBrowserCalls({
     openSession,
     ticketFiling(id: CaseId, generation: string | null, newCallback = false) {
       let row = current(id)
+      const currentRef = row?.id
       if (!row?.call_id || !generation) return
       if (row.call_id === generation && row.state === 'waiting' && (row.staff_ok !== 1 || row.guest_ok !== 1)) {
         const prior = db.prepare('SELECT * FROM phone_web_sessions WHERE case_id=? ORDER BY rowid DESC LIMIT 1 OFFSET 1').get(id) as Row | undefined
@@ -669,9 +676,9 @@ export function createBrowserCalls({
         !(newCallback && row.state === 'operator_review' && previousGeneration(id, generation) === row.call_id)) return
       const status = row.operator_filing ? 'operator' : row.state === 'waiting' && row.expires > now() ? 'automatic' :
         row.state === 'filed' ? 'filed' : 'review'
-      // Operator filing: the conversation is over once the room left 'waiting' (operator review) or expired.
-      const ended = !!row.operator_filing && (row.state !== 'waiting' || row.expires <= now())
-      return { ref: row.id, status, started: row.expires - roomLifetime, ended } as const
+      const draftReady = row.draft_ready === 1 && row.state === 'operator_review' && row.id === currentRef &&
+        row.call_id === generation && !caseReserved?.(id)
+      return { ref: row.id, status, started: row.expires - roomLifetime, draftReady } as const
     },
     videoSelection(id: CaseId) {
       const row = current(id)

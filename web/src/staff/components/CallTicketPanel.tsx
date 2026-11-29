@@ -32,7 +32,7 @@ function CaseTicketForms(props: PanelProps) {
   const managed = !!filing && filing.status !== 'operator'
   return <>
     {managed && <AutomaticCallTickets {...props} filing={filing} showAdditional={!additional} onAdditional={() => setAdditional(true)} />}
-    <CallTicketForm {...props} managed={managed} />
+    <CallTicketForm {...props} managed={managed} suppressSuggestion={additional} />
     {filing?.status === 'operator' && !additional && props.view.status !== 'resolved' &&
       <button type="button" className="link-button" onClick={() => setAdditional(true)}>
         {lang === 'de' ? 'Zusätzlichen Auftrag anlegen' : 'Create a separate ticket'}
@@ -68,7 +68,7 @@ function AutomaticCallTickets({ filing, showAdditional, onAdditional, ...props }
   )
 }
 
-function CallTicketForm({ view, demo = false, onCreated, independent = false, managed = false }: PanelProps & { independent?: boolean; managed?: boolean }) {
+function CallTicketForm({ view, demo = false, onCreated, independent = false, managed = false, suppressSuggestion = false }: PanelProps & { independent?: boolean; managed?: boolean; suppressSuggestion?: boolean }) {
   const created = useRef(onCreated)
   created.current = onCreated
   const { lang } = useI18n()
@@ -94,12 +94,16 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
   }, [changed, hasWork, ref, store])
 
   // The operator's call is over: the proposal for the next ticket appears by itself (once per call, empty form only).
-  const afterCall = !independent && !paused && callEnded(view)
+  const afterCall = !independent && !paused && !suppressSuggestion && callEnded(view)
   useEffect(() => {
     if (afterCall && !hasWork) void store.proposeAfterCall(view)
   }, [afterCall, hasWork, view, state.capabilities, store])
   const proposalReady = afterCall && !!state.capabilities &&
     (!state.capabilities.draft || (state.proposal === ref && state.busy === null))
+  // The heading says "Vorschlag" only over a draft the call actually produced; before that the line says it is coming.
+  const proposalPhase: ProposalPhase | undefined = !afterCall ? undefined
+    : !state.capabilities || (state.proposal === ref && state.busy === 'draft') ? 'loading'
+    : state.proposal === ref && state.busy === null && state.basis === 'call' ? 'ready' : 'open'
 
   useEffect(() => {
     store.attach(true)
@@ -139,9 +143,11 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
       independent={independent}
       paused={paused && hasWork}
       afterCall={afterCall}
+      proposalPhase={proposalPhase}
       focusKey={proposalReady ? ref : null}
       approved={alreadyFiled || view.callTicketFiling?.status === 'approved'}
       onDiscardStale={() => store.bindConversation(ref, true)}
+      onDiscardSuggestion={afterCall && state.proposal === ref && state.basis === 'call' && !state.awaitingReceipt ? () => store.bindConversation(ref, true) : undefined}
       mic={micState}
       offer={draftOffer(state, mark)}
       resolved={view.status === 'resolved'}
@@ -211,15 +217,20 @@ async function openRecording(): Promise<Recording | { error: MicError }> {
   }
 }
 
+export type ProposalPhase = 'loading' | 'ready' | 'open'
+
 export interface CallTicketViewProps {
   independent?: boolean
   /** The operator's call has ended: the panel shows its draft as the proposal for the next ticket. */
   afterCall?: boolean
+  /** loading: the proposal is on its way; ready: the form holds it; open: the call ended without one (no model, own entries). */
+  proposalPhase?: ProposalPhase
   /** Changes once per call when the proposal is ready: focus then moves to the box for a correction. */
   focusKey?: string | null
   paused?: boolean
   approved?: boolean
   onDiscardStale?: () => void
+  onDiscardSuggestion?: () => void
   state: PanelState
   mic: MicState
   offer: DraftOffer
@@ -348,10 +359,12 @@ export function CallTicketView(props: CallTicketViewProps) {
     <section ref={sectionRef} className="panel call-ticket" aria-labelledby={`${id}-heading`} tabIndex={props.afterCall ? -1 : undefined}>
       <h2 id={`${id}-heading`} className="panel__title">
         {props.independent ? l('Manueller Auftrag', 'Manual ticket')
-          : props.afterCall ? l('Vorschlag für das nächste Ticket', 'Proposed next ticket') : l('Ticket aus dem Gespräch', 'Ticket from the call')}
+          : props.afterCall && props.proposalPhase === 'ready' ? l('Vorschlag für das nächste Ticket', 'Proposed next ticket') : l('Ticket aus dem Gespräch', 'Ticket from the call')}
       </h2>
       {props.afterCall && <p className="call-ticket__intro" role="status">
-        {l('Das Gespräch ist beendet. Möchtest du etwas ändern, bevor du das Ticket anlegst?', 'The call has ended. Do you want to change anything before you create the ticket?')}
+        {props.proposalPhase === 'loading'
+          ? l('Das Gespräch ist beendet. Der Vorschlag wird erstellt …', 'The call has ended. Preparing the proposal …')
+          : l('Das Gespräch ist beendet. Möchtest du etwas ändern, bevor du das Ticket anlegst?', 'The call has ended. Do you want to change anything before you create the ticket?')}
       </p>}
       <p className="quiet call-ticket__intro">
         {l('Für diesen Fall. Ein Ticket entsteht erst mit „Ticket anlegen“.', 'For this case. A ticket is only created with "Create ticket".')}
@@ -417,6 +430,9 @@ export function CallTicketView(props: CallTicketViewProps) {
               {l('Änderung zurücknehmen', 'Undo the change')}
             </button>
           )}
+          {props.onDiscardSuggestion && <button type="button" className="link-button link-button--small" disabled={locked} onClick={props.onDiscardSuggestion}>
+            {l('Vorschlag verwerfen', 'Discard suggestion')}
+          </button>}
         </p>
       )}
       {heldFields.length > 0 && (

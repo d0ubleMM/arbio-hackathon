@@ -35,7 +35,7 @@ const transcript = (staff = 'I will send the cleaning team.', guest = 'Yes, plea
     { transcript: [{ sentence: staff, timestamp: 100, words: [{ confidence }] }] },
   ],
 })
-async function fixture(pstn = true, native = false, agentCalling = false, operatorFiling = false, persistent = false) {
+async function fixture(pstn = true, native = false, agentCalling = false, operatorFiling?: boolean, persistent = false) {
   const h = createHarness({ env: { PUBLIC_BASE_URL: origin } }),
     deps = h.deps
   deps.redactor = { generic: (s) => s as RedactedText, forReservation: () => (s) => s as RedactedText }
@@ -1019,13 +1019,14 @@ it('uses application JWT authentication and fixed case hooks for Voice API submi
   }
 })
 
-it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed', 'operator unclear'] as const)(
+it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed', 'operator unclear', 'operator guest withdraws'] as const)(
   'keeps a WhatsApp caller on the same call and scopes the ticket to both consents (%s)',
   async (scenario) => {
     const manual = scenario.startsWith('operator')
     const withdrew = scenario.endsWith('withdraws')
     const withCarrier = scenario === 'operator confirmed'
-    const f = await fixture(withCarrier, false, true, manual, manual)
+    // A confirmed conversation with the default desk settings still requires a staff submission.
+    const f = await fixture(withCarrier, false, true, scenario === 'operator confirmed' ? undefined : manual, manual)
     try {
       let older: string | undefined
       if (scenario === 'confirmed') {
@@ -1039,6 +1040,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       const model = vi.spyOn(f.deps.engine, 'startLiveSession').mockImplementation(async (req) => {
         expect(req.authorized?.()).toBe(true)
         expect(req.onlyIfIdle).toBe(true)
+        expect(req.audioOnly).toBe(true)
         expect(req.finalizeStart?.({ sessionId: 'live_test', sessionToken: 'model-fixture' })).toBe(true)
         return { ok: true, sessionId: 'live_test', sessionToken: 'model-fixture' }
       })
@@ -1133,8 +1135,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       }
       const answer = scenario === 'operator unclear' ? 'Can you hear me?' : 'Yes, please.'
       expect((await say(input + '/turn', answer, false)).status).toBe(200)
-      // While the operator still talks to the guest, the panel waits for the end of the call.
-      if (manual) expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[]})
+      expect((await panelView(f)).callTicketFiling?.draftReady).toBeUndefined()
       expect((await f.post(input + '/end', {}, h)).status).toBe(204)
       const expected = scenario === 'confirmed' ? 1 : 0
       if (expected)
@@ -1146,11 +1147,11 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       expect(f.stt).toHaveBeenCalledTimes(withdrew ? 3 : 2)
       if (manual) {
         expect(await f.parse(f.get(desk, f.staff))).toMatchObject({ state: 'operator_review', ticketFiling: 'operator' })
-        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[],ended:true})
+        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[],...(!withdrew && {draftReady:true})})
         f.advance(1000)
         const invitation = await f.svc().invite(f.id,phone)
         expect(invitation).toMatch(withCarrier ? /\b\d{7}\b/ : /\/phone\//)
-        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[],ended:true})
+        expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[]})
         if (!withCarrier) {
           const token = invitation!.match(/\/phone\/([\w.-]+)/)![1]!
           await f.parse(f.post('/api/phone/web/'+token+'/consent',{transcription:false}))
@@ -1164,7 +1165,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
         const [primary] = Object.values(f.deps.engine.world().tickets)
         expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id],team:'cleaning'}])
         await f.restart()
-        expect((await panelView(other)).callTicketFiling).toEqual({ref,status:'approved',ticketIds:[primary!.id],ended:true})
+        expect((await panelView(other)).callTicketFiling).toEqual({ref,status:'approved',ticketIds:[primary!.id]})
         const legacy = f.deps.engine.eventsOfCase(f.id).map(event => {
           const p = event.payload
           if (p.type !== 'ticket.updated' || !p.deskRequest?.primaryCall) return event

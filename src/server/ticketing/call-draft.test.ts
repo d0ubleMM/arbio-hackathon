@@ -453,6 +453,36 @@ it('checks the conversation before drafting, and drops an operator draft if the 
   expect(inputs).toHaveLength(1)
 })
 
+it('suggests only for the ready room with both speakers, and discards a pending answer when readiness changes', async () => {
+  const started = deferred(), finish = deferred()
+  const { drafter, inputs } = recording(async () => {
+    started.resolve()
+    await finish.promise
+    return {fields:{title:'Reinigung anfragen'}}
+  })
+  const h = await desk({ drafter })
+  const ref = 'completed-voice-room'
+  let ready = false
+  h.http.deps.phoneTicketFiling = () => ({ref, status:'operator', ticketIds:[], ...(ready && {draftReady:true})})
+  const body = { conversation:{ref}, automatic:true }
+  await h.takeOver()
+  await h.staffSays(SENTENCE,'call-web-'+ref+'-one')
+  await h.guestSays('Yes, please.','call-web-older-room-two')
+  expect((await h.draft(body)).status).toBe(409)
+  ready = true
+  expect((await h.draft(body)).status).toBe(409)
+  await h.guestSays('Yes, please.','call-web-'+ref+'-two')
+  const pending = h.draft(body)
+  await started.promise
+  ready = false
+  finish.resolve()
+  expect((await pending).status).toBe(409)
+  expect(inputs).toHaveLength(1)
+  ready = true
+  expect((await h.drafted(body)).basis).toBe('call')
+  expect(Object.values(h.http.engine.world().tickets)).toHaveLength(0)
+})
+
 it('keeps an operator conversation after an in-call handover notice and clears it on a genuinely new call', async () => {
   const h = await desk()
   await h.takeOver()
