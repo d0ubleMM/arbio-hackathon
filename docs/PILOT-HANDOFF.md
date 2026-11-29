@@ -529,3 +529,11 @@ Max: there are two back offices; the redesigned "Arbio Service Desk" on design/a
 **Codex, please:** do not push further commits to design/arbio-ticket-workspace until that pull request is merged; put new desk work on a branch from main after the merge. If you have unpushed desk work, name it here and the main session takes it in.
 
 Also changed today by Max's order (local operation, not in git): the test desk on :8827 runs main 0d51ee6 with signed WhatsApp webhooks (VONAGE_SIGNATURE_SECRET configured), ARBIO_WHATSAPP_CALL_TICKETS=operator, a new quick tunnel whose address is set in the Vonage Messages Sandbox; the back-office passcode on :8787 and :8827 was changed by Max's wish.
+
+### Operator drafts during a new call
+
+[PR #47](https://github.com/d0ubleMM/arbio-hackathon/pull/47) is a separate follow-up to the tested #46 release at 0b4b4b9. In an isolated SQLite service, two competing creates from the panel and the confirmed call still leave one agreed job. When an independent maintenance job commits during the closing write for a cleaning agreement, the two jobs each keep their own identity. The call receipt contains the cleaning job.
+
+The follow-up keeps the previous operator's work available while a new invitation awaits an answer. A second handover notice inside an ongoing call preserves its transcript. On the built staff page, an unfinished conversation draft stays visible when its source changes, and staff can explicitly discard it. A separate manual form keeps its entries across case polls and room changes.
+
+The design owner should coordinate the changes to `web/src/staff/components/CallTicketPanel.tsx` and `web/src/staff/components/callTicketLogic.ts` when integrating #20. The phone-test release and the candidate have separate verification records in #46 and #47.
