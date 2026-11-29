@@ -25,8 +25,11 @@ export const STAFF_COOKIE = 'arbio_staff'
  */
 export const LOGIN_COST = { attempt: 2, failure: 1 } as const
 
-export function viewDeps(deps: HttpDeps): ViewDeps {
-  return { directory: deps.directory, playbooks: deps.playbooks, policyRules: deps.policyRules, clock: deps.clock }
+export function viewDeps(deps: HttpDeps, ownerId?: StaffId): ViewDeps {
+  return {
+    directory: deps.directory, playbooks: deps.playbooks, policyRules: deps.policyRules, clock: deps.clock,
+    ...(ownerId && { staffViewer: { ownerId, members: deps.staff, canReclaim: (id: StaffId) => deps.tokens.hasActiveStaffSession?.(id) === false } }),
+  }
 }
 
 /**

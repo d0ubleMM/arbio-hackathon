@@ -14,7 +14,7 @@ interface Props {
   stream: StreamStatus
   humanBusy: boolean
   humanAsked: boolean
-  onHuman: () => void
+  onHuman?: () => void
   liveState: LiveState
   onLive: () => void
 }
@@ -38,6 +38,7 @@ export function CaseCard({ view, now, stream, humanBusy, humanAsked, onHuman, li
   // When something is asked of the guest, the card tightens so the "your turn" card starts on the first screen.
   const compact = !!view.pendingAsk && !view.resolved
   const showLive = liveEntryInCard(view)
+  const canContactTeam = onHuman && view.canRequestHuman && !view.resolved
   return (
     <section className={['case-card', view.resolved && 'is-resolved', compact && 'case-card--compact'].filter(Boolean).join(' ')} aria-labelledby="case-status">
       <div className="case-card__meta">
@@ -70,11 +71,10 @@ export function CaseCard({ view, now, stream, humanBusy, humanAsked, onHuman, li
 
       <StepTrack steps={view.steps} now={now} compact={compact} />
 
-      {(showLive || (view.canRequestHuman && !view.resolved)) && (
+      {(showLive || canContactTeam) && (
         <div className="case-card__human">
           {showLive && <VideoRequest state={liveState} onRequest={onLive} />}
-          {view.canRequestHuman &&
-            !view.resolved &&
+          {canContactTeam &&
             (humanAsked ? (
               <p className="quiet" role="status">
                 {t('guest.humanAsked')}

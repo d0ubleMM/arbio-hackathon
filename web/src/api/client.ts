@@ -1,5 +1,6 @@
 import {
   ROUTES,
+  type ContactCallView,
   type ContractorPunctualityRow,
   type CoverageGapRow,
   type DevContractorReplyRequest,
@@ -34,6 +35,7 @@ import {
   type StaffMeResponse,
   type StaffMessageRequest,
   type StaffReturnRequest,
+  type StaffTakeoverRequest,
   type StaffRuleDecideRequest,
 } from '@core/contracts'
 import { buildPath, type ParamsOf } from './path'
@@ -115,6 +117,10 @@ function isStaffPath(path: string): boolean {
 async function send<T, N extends RouteName>(name: N, params: ParamsOf<Route<N>['path']>, options: SendOptions = {}): Promise<ApiResult<T>> {
   const route: { method: string; path: string } = ROUTES[name]
   const url = buildPath(route.path, params as never, options.query)
+  return sendPath<T>(url, route.method, options)
+}
+
+async function sendPath<T>(url: string, method: string, options: SendOptions): Promise<ApiResult<T>> {
   const headers = new Headers(options.headers)
   headers.set('accept', 'application/json')
   let body: BodyInit | undefined
@@ -125,11 +131,11 @@ async function send<T, N extends RouteName>(name: N, params: ParamsOf<Route<N>['
     body = JSON.stringify(options.json)
     headers.set('content-type', 'application/json')
   }
-  if (route.method !== 'GET' && isStaffPath(route.path)) headers.set('x-requested-with', 'backoffice')
+  if (method !== 'GET' && isStaffPath(url)) headers.set('x-requested-with', 'backoffice')
   let response: Response
   try {
     response = await fetch(url, {
-      method: route.method,
+      method,
       headers,
       body,
       credentials: 'same-origin',
@@ -157,7 +163,19 @@ async function send<T, N extends RouteName>(name: N, params: ParamsOf<Route<N>['
   return { ok: true, data: data as T }
 }
 
+export function contactCallRequest<T = ContactCallView>(question: string, action = '', payload?: unknown, signal?: AbortSignal) {
+  const url = '/api/staff/contact-calls/' + encodeURIComponent(question) + action
+  return sendPath<T>(url, action ? 'POST' : 'GET', payload instanceof Blob ? {raw:payload, signal} : {json:payload, signal})
+}
+
 const NO_PARAMS = {} as Record<string, never>
+
+function dictation(name: 'devDictation' | 'staffDictation') {
+  return (raw: Blob, lang: 'de' | 'en', preview: boolean, signal: AbortSignal) =>
+    send<{ text: string }, typeof name>(name, NO_PARAMS, {
+      raw, query: { lang, preview: preview ? '1' : undefined }, headers: { 'x-requested-with': 'backoffice' }, signal,
+    })
+}
 
 /** One function per route of the HTTP contract (provider webhooks excluded: only providers call them). */
 export const api = {
@@ -196,6 +214,8 @@ export const api = {
   staffMe: () => send<StaffMeResponse, 'staffMe'>('staffMe', NO_PARAMS),
   staffInbox: (signal?: AbortSignal) => send<StaffInboxView, 'staffInbox'>('staffInbox', NO_PARAMS, signal ? {signal} : {}),
   staffCase: (caseId: string) => send<StaffCaseView, 'staffCase'>('staffCase', { caseId }),
+  staffDictation: dictation('staffDictation'),
+  devDictation: dictation('devDictation'),
   staffQuestionInterpret: (questionId: string, input: StaffInterpretRequest | Blob) =>
     send<StaffAnswerDraft, 'staffQuestionInterpret'>(
       'staffQuestionInterpret',
@@ -204,7 +224,7 @@ export const api = {
     ),
   staffQuestionAnswer: (questionId: string, body: StaffAnswerRequest) =>
     send<OkResponse, 'staffQuestionAnswer'>('staffQuestionAnswer', { questionId }, { json: body }),
-  staffTakeover: (caseId: string) => send<OkResponse, 'staffTakeover'>('staffTakeover', { caseId }, { json: {} }),
+  staffTakeover: (caseId: string, body: StaffTakeoverRequest = {}) => send<OkResponse, 'staffTakeover'>('staffTakeover', { caseId }, { json: body }),
   staffReturn: (caseId: string, body: StaffReturnRequest) => send<OkResponse, 'staffReturn'>('staffReturn', { caseId }, { json: body }),
   staffMessage: (caseId: string, body: StaffMessageRequest) => send<OkResponse, 'staffMessage'>('staffMessage', { caseId }, { json: body }),
   staffKnowledgeList: () => send<KnowledgeRow[], 'staffKnowledgeList'>('staffKnowledgeList', NO_PARAMS),

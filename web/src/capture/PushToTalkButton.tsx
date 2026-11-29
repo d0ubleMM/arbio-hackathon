@@ -1,12 +1,14 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { useI18n } from '../app/i18n'
 import { IconMic } from '../app/icons'
 import type { CaptureResult } from './devices'
-import { usePushToTalk } from './usePushToTalk'
+import { usePushToTalk, type OnRecordingStart } from './usePushToTalk'
 
 interface Props {
   onRecorded: (result: CaptureResult) => void
+  onRecordingStart?: OnRecordingStart
   label: string
+  releaseLabel?: string
   /** Render style: a round icon button (composer) or a wide button with text (back office). */
   variant?: 'icon' | 'wide'
   /** A letter key that also starts and stops the recording, e.g. "v" (one press each). Ignored while typing in a field. */
@@ -23,53 +25,75 @@ function typingInField(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable
 }
 
-export function PushToTalkButton({ onRecorded, label, variant = 'icon', holdKey, disabled, children, className }: Props) {
+/** Hit testing includes clipping by a scroll panel as well as controls covered by an overlay. */
+export function shortcutTargetVisible(element: HTMLElement | null): boolean {
+  if (!element) return false
+  const rect = element.getBoundingClientRect()
+  if (!rect.width || !rect.height) return false
+  const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+  return hit !== null && element.contains(hit)
+}
+
+export function PushToTalkButton({ onRecorded, onRecordingStart, label, releaseLabel, variant = 'icon', holdKey, disabled, children, className }: Props) {
   const { t } = useI18n()
-  const ptt = usePushToTalk(onRecorded)
-  // The microphone is a toggle: one click (or key press) starts the recording, the next one stops and sends it.
-  // Nobody has to hold anything. The hook stops by itself at its maximum length.
-  const active = useRef(false)
-  active.current = ptt.state === 'recording' || ptt.state === 'opening'
-  const toggle = useRef<() => void>(() => undefined)
-  toggle.current = () => {
+  const ptt = usePushToTalk(onRecorded, onRecordingStart)
+  const button = useRef<HTMLButtonElement>(null)
+  const active = ptt.state === 'opening' || ptt.state === 'recording'
+  const toggle = useCallback(() => {
     if (disabled) return
-    if (active.current) ptt.release()
-    else void ptt.press()
-  }
+    if (active) ptt.release()
+    else {
+      button.current?.focus({ preventScroll: true })
+      void ptt.press()
+    }
+  }, [disabled, active, ptt.press, ptt.release])
 
   useEffect(() => {
-    if (!holdKey || disabled) return
-    const key = holdKey.toLowerCase()
-    const down = (event: globalThis.KeyboardEvent) => {
-      if (event.key.toLowerCase() !== key || event.repeat || event.metaKey || event.ctrlKey || event.altKey || typingInField(event.target)) return
+    if (!active) return
+    window.addEventListener('blur', ptt.cancel)
+    return () => window.removeEventListener('blur', ptt.cancel)
+  }, [active, ptt.cancel])
+
+  useEffect(() => {
+    if ((!holdKey && !active) || disabled) return
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key === 'Escape' && active) {
+        ptt.cancel()
+        return
+      }
+      if (!holdKey || event.key.toLowerCase() !== holdKey.toLowerCase() || typingInField(event.target)) return
+      if (!active && !shortcutTargetVisible(button.current)) return
       event.preventDefault()
-      toggle.current()
+      toggle()
     }
-    const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && active.current) ptt.release()
-    }
-    window.addEventListener('keydown', down)
-    window.addEventListener('keydown', escape)
-    return () => {
-      window.removeEventListener('keydown', down)
-      window.removeEventListener('keydown', escape)
-    }
-  }, [holdKey, disabled, ptt.release])
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [holdKey, disabled, active, ptt.cancel, toggle])
 
   const recording = ptt.state === 'recording'
   const status =
-    ptt.state === 'recording' ? t('cap.pttRelease') : ptt.state === 'too_short' ? t('cap.pttTooShort') : ptt.state === 'error' ? t('cap.micDenied') : ''
+    ptt.state === 'recording' ? releaseLabel ?? t('cap.pttRelease') : ptt.state === 'too_short' ? t('cap.pttTooShort') : ptt.state === 'error' ? t('cap.micDenied') : ''
   if (ptt.state === 'unsupported') return null
 
   return (
     <span className={['ptt', `ptt--${variant}`, recording && 'is-recording', className].filter(Boolean).join(' ')}>
       <button
+        ref={button}
         type="button"
         className={variant === 'icon' ? 'icon-button' : 'btn btn--secondary btn--wide'}
         aria-label={variant === 'icon' ? label : undefined}
         aria-pressed={recording}
         disabled={disabled}
-        onClick={() => toggle.current()}
+        onMouseDown={(event) => {
+          // WebKit can otherwise blur the focused mic before delivering its second click.
+          if (event.button === 0 && event.currentTarget === document.activeElement) event.preventDefault()
+        }}
+        onClick={toggle}
+        onBlur={active ? ptt.cancel : undefined}
+        onKeyDown={(event) => {
+          if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+        }}
         style={{ '--level': ptt.level.toFixed(3) } as CSSProperties}
       >
         <span className="ptt__meter" aria-hidden="true" />

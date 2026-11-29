@@ -235,11 +235,11 @@ describe('texts and mounting', () => {
     for (const [state, props] of states) expect(words(render(state, props))).not.toMatch(/[–—]| - /)
   })
 
-  it('renders for a case and sends nothing in the demo', () => {
+  it('links from a read-only example to the current cases for creating a ticket', () => {
     const html = renderToStaticMarkup(createElement(CallTicketPanel, { view: staffCaseHeating, demo: true, onCreated: nothing }))
     expect(html).toContain('Ticket aus dem Gespräch')
-    expect(html).toContain('In der Demo gibt es keinen Entwurf aus dem Gespräch.')
-    expect(button(html, 'Ticket anlegen')).not.toContain('disabled')
+    expect(html).toContain('href="/staff/tickets?view=cases"')
+    expect(html).not.toContain('<button')
   })
 
   it('sits on the case page directly after the call panel', () => {

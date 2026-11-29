@@ -285,13 +285,13 @@ const TEXTS = {
     de: 'Gebraucht für: {{work}}. Die Antwort wird für die Wohnung gespeichert, damit niemand noch einmal fragen muss.',
   },
   qBuildingText: {
-    en: 'Please call the building management’s emergency line{{who}} about "{{work}}" in {{place}} and note the answer here.',
-    de: 'Bitte ruf den Notdienst der Hausverwaltung{{who}} wegen „{{work}}“ in {{place}} an und notiere die Antwort hier.',
+    en: 'Please call the building management’s emergency line{{who}} about "{{work}}" in {{place}}.',
+    de: 'Bitte ruf den Notdienst der Hausverwaltung{{who}} wegen „{{work}}“ in {{place}} an.',
   },
   // The on-call alert (questions.ts, onCallAlertPhase): urgent work of Property Management is also phoned through.
   qOnCallText: {
-    en: '{{night}}Please call {{who}} now and note the answer here: "{{work}}" in {{place}}.',
-    de: '{{night}}Bitte ruf sofort {{who}} an und notiere die Antwort hier: „{{work}}“ in {{place}}.',
+    en: '{{night}}Please call {{who}} now about "{{work}}" in {{place}}.',
+    de: '{{night}}Bitte ruf sofort {{who}} wegen „{{work}}“ in {{place}} an.',
   },
   qOnCallNight: { en: 'Night phone{{name}}: ', de: 'Nachtdienst{{name}}: ' },
   onCallPerson: { en: '{{name}} (on call for Property Management)', de: '{{name}} (Rufbereitschaft Property Management)' },
@@ -315,8 +315,8 @@ const TEXTS = {
   partyChildren: { en: '{{party}}, {{children}} of them children', de: '{{party}}, davon {{children}} Kinder' },
   reasonOnCallCalled: { en: 'On-call colleague phoned: {{said}}', de: 'Rufbereitschaft angerufen: {{said}}' },
   qBuildingWhy: {
-    en: 'Only the building management can repair the building’s own systems and say when they work again; nobody from Arbio touches them (HOW_WE_WORK #11). Call again after 15 minutes without a plan; the guests get an update every 30 minutes.',
-    de: 'Nur die Hausverwaltung kann die Anlagen des Hauses reparieren und sagen, wann sie wieder laufen; niemand von Arbio fasst sie an (HOW_WE_WORK #11). Ohne Plan nach 15 Minuten erneut anrufen; die Gäste bekommen alle 30 Minuten ein Update.',
+    en: 'Only building management can repair the system. Call again in 15 minutes if there is no repair plan. Update guests every 30 minutes.',
+    de: 'Nur die Hausverwaltung darf die Anlage reparieren. Ohne Reparaturplan nach 15 Minuten erneut anrufen. Die Gäste erhalten alle 30 Minuten ein Update.',
   },
 
   // The not-accepted question (tick.ts, silentContractor): who is next, as tap options, and what the answer did.

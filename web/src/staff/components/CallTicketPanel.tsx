@@ -56,9 +56,9 @@ function AutomaticCallTickets({ filing, showAdditional, onAdditional, ...props }
           : review ? l('Bitte prüfe, welche Aufgabe im Gespräch vereinbart wurde.', 'Please check what work was agreed during the call.')
           : l('Nach dem Gespräch werden die bestätigten Aufgaben automatisch erfasst.', 'Agreed work will be recorded automatically after the call.')}
       </p>
-      {filing.ticketIds.length > 0 && <ul>{filing.ticketIds.map(id => {
+      {filing.ticketIds.length > 0 && <ul className="call-ticket__filed">{filing.ticketIds.map(id => {
         const row = props.view.tickets.find(ticket => ticket.ticketId === id)
-        return <li key={id}>{row && <strong>{row.title} </strong>}<span className="quiet">{id}</span></li>
+        return <li key={id}>{row && <strong>{row.title}</strong>}<span className="quiet num">{id}</span></li>
       })}</ul>}
       {showAdditional && props.view.status !== 'resolved' &&
         <button type="button" className="btn btn--secondary" onClick={onAdditional}>
@@ -305,6 +305,13 @@ export function CallTicketView(props: CallTicketViewProps) {
     if (!locked && state.instruction.trim()) props.onRevise()
   }
 
+  if (props.demo) return (
+    <section className="panel call-ticket" aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`} className="panel__title">{l('Ticket aus dem Gespräch', 'Ticket from the call')}</h2>
+      <a className="link" href="/staff/tickets?view=cases">{t('case.chooseCurrent')}</a>
+    </section>
+  )
+
   return (
     <section className="panel call-ticket" aria-labelledby={`${id}-heading`}>
       <h2 id={`${id}-heading`} className="panel__title">
@@ -327,8 +334,7 @@ export function CallTicketView(props: CallTicketViewProps) {
       ) : offer === 'unavailable' ? (
         <p className="quiet call-ticket__line">
           <span>
-            {props.demo ? l('In der Demo gibt es keinen Entwurf aus dem Gespräch.', 'The demo has no draft from the call.')
-              : l('Der Entwurf aus dem Gespräch steht hier nicht zur Verfügung. Du kannst das Ticket von Hand ausfüllen.', 'Drafting from the call is not available here. You can fill in the ticket by hand.')}
+            {l('Der Entwurf aus dem Gespräch steht hier nicht zur Verfügung. Du kannst das Ticket von Hand ausfüllen.', 'Drafting from the call is not available here. You can fill in the ticket by hand.')}
           </span>
           {state.capabilitiesFailed && (
             <button type="button" className="link-button link-button--small" onClick={props.onRetryCapabilities}>
@@ -343,7 +349,7 @@ export function CallTicketView(props: CallTicketViewProps) {
               {l('Seit dem Entwurf gibt es Neues im Gespräch.', 'The conversation has moved on since the draft.')}
             </p>
           )}
-          <button type="button" className={offer === 'current' ? 'link-button' : offer === 'refresh' ? 'btn btn--live btn--wide' : 'btn btn--secondary btn--wide'}
+          <button type="button" className={offer === 'current' ? 'link-button' : offer === 'refresh' ? 'btn btn--live' : 'btn btn--secondary'}
             disabled={locked} onClick={props.onDraft}>
             {draftLabel}
           </button>
@@ -505,7 +511,7 @@ export function CallTicketView(props: CallTicketViewProps) {
                   ) : mic.phase === 'opening' ? l('Mikrofon wird geöffnet …', 'Opening the microphone…')
                     : mic.phase === 'sending' ? l('Aufnahme wird gesendet …', 'Sending the recording…') : (
                     <>
-                      <IconMic size={18} />
+                      <IconMic size={15} />
                       <span>{l('Sprechen', 'Speak')}</span>
                     </>
                   )}
@@ -517,7 +523,7 @@ export function CallTicketView(props: CallTicketViewProps) {
               </button>
             </div>
             {state.capabilities.speech && props.canRecord && (mic.phase === 'recording' ? (
-              <p className="field-hint is-urgent call-ticket__line" role="status">
+              <p className="field-hint call-ticket__line" role="status">
                 <span>
                   {l(`Aufnahme läuft. Ein zweiter Klick oder die Esc-Taste beendet und sendet sie. Nach ${MIC_MAX_SECONDS} Sekunden endet sie von selbst.`,
                     `Recording. A second click or the Esc key stops and sends it. It ends by itself after ${MIC_MAX_SECONDS} seconds.`)}
@@ -548,9 +554,9 @@ export function CallTicketView(props: CallTicketViewProps) {
               {createError}
             </p>
           )}
-          {state.notice && (
+          {(state.notice === 'created' || state.notice === 'filed') && (
             <p className="field-hint is-done" role="status">
-              {state.notice === 'demo' ? t('common.demoNotSent') : state.notice === 'filed' ? l('Die Aufgabe ist bereits im Fall erfasst.', 'The work is already recorded in this case.') : l('Ticket angelegt. Es steht jetzt bei den Tickets dieses Falls.', 'Ticket created. It is now listed with this case\'s tickets.')}
+              {state.notice === 'filed' ? l('Die Aufgabe ist bereits im Fall erfasst.', 'The work is already recorded in this case.') : l('Ticket angelegt. Es steht jetzt bei den Tickets dieses Falls.', 'Ticket created. It is now listed with this case\'s tickets.')}
             </p>
           )}
           {props.resolved && (
@@ -558,7 +564,7 @@ export function CallTicketView(props: CallTicketViewProps) {
               {l('Der Fall ist abgeschlossen. Hier lässt sich kein neues Ticket mehr anlegen.', 'The case is closed. No new ticket can be created here.')}
             </p>
           )}
-          <button type="button" className="btn btn--primary btn--wide" disabled={locked || props.resolved} onClick={props.onCreate}>
+          <button type="button" className="btn btn--primary" disabled={locked || props.resolved} onClick={props.onCreate}>
             {busy === 'create' ? l('Ticket wird angelegt …', 'Creating the ticket…') : state.awaitingReceipt ? l('Anlage erneut prüfen', 'Check submission again') : l('Ticket anlegen', 'Create ticket')}
           </button>
         </div>

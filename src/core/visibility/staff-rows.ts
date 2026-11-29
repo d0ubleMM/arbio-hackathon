@@ -1,6 +1,9 @@
 import { compareTicketUrgency, guestAttention } from '../ticket-urgency'
 import { bundleKey } from '../knowledge/bundle'
-import { isCallOutQuestion } from '../reconciler/questions'
+import { contactCallTask, isCallOutQuestion } from '../reconciler/questions'
+import { equipmentLabel } from '../reconciler/brief'
+import { say as reconcilerText } from '../reconciler/texts'
+import { knowledgeQuestion, OFFICE_TEXT, say as decisionText } from '../decision/messages'
 import { deskRevision } from '../ticket-desk'
 import { WIFI_CHECK } from '../wifi'
 import type {
@@ -23,7 +26,7 @@ import type {
   ViewDeps,
   WorldState,
 } from '@core/contracts'
-import { pick } from '@shared/i18n'
+import { contactCallLabel, pick } from '@shared/i18n'
 import { STAFF_LANGUAGE, priorityLabel, teamLabel } from './labels'
 import { defaultOptions, followUpLine, questionParts } from './question-card'
 import {
@@ -37,6 +40,7 @@ import {
   openQuestionsOf,
   playbookOf,
   scopeLabel,
+  staffName,
   unitLabelOf,
 } from './shared'
 import { addMinutes, clockText, dayPrefix, isAfter } from './time'
@@ -115,11 +119,36 @@ function sideBySide(c: CaseState, directory: Directory): QuestionCard['media'] {
   }
 }
 
+/** Use the same instruction in the inbox and ticket. Preserve custom questions and their wording. */
+function officeInstruction(q: QuestionState, directory: Directory): string {
+  if (q.subject.kind !== 'unit_attribute') return q.text
+  const { attributeKey: key, unitId } = q.subject
+  const unit = unitLabelOf(directory, unitId)
+  for (const lang of ['de', 'en'] as const) {
+    const fallback = decisionText(OFFICE_TEXT.knowledgeFallback, lang, { unit, key })
+    const plain = knowledgeQuestion(key, unit, lang)
+    if (plain === fallback) continue
+    if (q.text === fallback || q.text === reconcilerText('qKnowledgeText', lang, { unit, key, label: equipmentLabel(key, lang) })) return plain
+  }
+  return q.text
+}
+
+function callReason(q: QuestionState, call: QuestionCard['contactCall']): string {
+  if (call?.kind === 'building_management') {
+    if (q.why === 'Nur die Hausverwaltung kann die Anlagen des Hauses reparieren und sagen, wann sie wieder laufen; niemand von Arbio fasst sie an (HOW_WE_WORK #11). Ohne Plan nach 15 Minuten erneut anrufen; die Gäste bekommen alle 30 Minuten ein Update.') return reconcilerText('qBuildingWhy', 'de')
+    if (q.why === 'Only the building management can repair the building’s own systems and say when they work again; nobody from Arbio touches them (HOW_WE_WORK #11). Call again after 15 minutes without a plan; the guests get an update every 30 minutes.') return reconcilerText('qBuildingWhy', 'en')
+  }
+  return q.why
+}
+
 export function questionCard(world: WorldState, q: QuestionState, directory: Directory): QuestionCard {
   const first = q.caseIds.map((id) => lookup(world.cases, id)).find((c): c is CaseState => c !== undefined)
   const ticket = q.ticketId && lookup(world.tickets, q.ticketId)
+  const contactCall = contactCallTask(world, q, directory, { knowledge: { bundleKey } })
   // One question per card: the first one is asked, the others of a multi-part text follow as context lines.
-  const [asked = q.text, ...followUps] = questionParts(q.text)
+  const contactName = contactCall?.contacts.length === 1 ? contactCall.contacts[0]!.name : undefined
+  const instruction = contactCall ? contactCallLabel(contactCall.kind, 'de', contactName) : officeInstruction(q, directory)
+  const [asked = instruction, ...followUps] = questionParts(instruction)
   const context = [...followUps.map(followUpLine), ...(first === undefined ? [] : caseContext(first, directory))]
   if (q.caseIds.length > 1) context.push(`${q.caseIds.length} cases share this question`)
   const media = first === undefined ? undefined : sideBySide(first, directory)
@@ -131,11 +160,12 @@ export function questionCard(world: WorldState, q: QuestionState, directory: Dir
     kind: q.kind,
     team: q.team,
     urgency: q.urgency,
-    text: asked,
-    why: q.why,
-    context,
+    text: contactCall ? instruction : asked,
+    why: callReason(q, contactCall),
+    context: contactCall ? [contactCall.work, ...context] : context,
+    ...(contactCall && { contactCall: { ...contactCall, instruction: q.text } }),
     ...(q.proposal === undefined ? {} : { proposal: { ...q.proposal } }),
-    ...(options === undefined ? {} : { options: [...options] }),
+    ...(options === undefined || contactCall ? {} : { options: [...options] }),
     ...(ticket && q.subject.kind === 'contractor_cost' && isCallOutQuestion(q,ticket,{knowledge:{bundleKey}}) ? {afterHoursCallOut:true as const} : {}),
     ...(q.amount === undefined ? {} : { amount: { ...q.amount } }),
     waitingGuests: waitingGuests(world, q),
@@ -185,8 +215,19 @@ export function caseHeadline(c: CaseState, deps: Pick<ViewDeps, 'playbooks'>): s
   return lastGuest === undefined ? 'New case' : oneLine(lastGuest.text, 120)
 }
 
+function staffHandler(owner: CaseState['owner'], deps: ViewDeps): StaffCaseRow['staffHandler'] {
+  if (owner.kind !== 'staff') return
+  const { staffId } = owner
+  const viewer = deps.staffViewer
+  if (viewer?.ownerId === staffId) return { kind: 'self' }
+  const name = viewer?.members.find(person => person.id === staffId)?.name || staffName(deps.directory, staffId)
+  if (name && name !== staffId) return { kind: 'named', name }
+  if (viewer?.canReclaim(staffId)) return { kind: 'available' }
+}
+
 export function caseRow(world: WorldState, c: CaseState, deps: ViewDeps): StaffCaseRow {
   const since = waitingSince(world, c)
+  const handler = staffHandler(c.owner, deps)
   return {
     caseId: c.id,
     unitLabel: unitLabelOf(deps.directory, c.unitId),
@@ -195,6 +236,7 @@ export function caseRow(world: WorldState, c: CaseState, deps: ViewDeps): StaffC
     status: c.status,
     headline: caseHeadline(c, deps),
     handledBy: takenOverByStaff(c) ? 'team' : 'assistant',
+    ...(handler && { staffHandler: handler }),
     signals: [...new Set(c.signals.map((s) => s.kind))],
     openedAt: c.openedAt,
     ...(since === undefined ? {} : { waitingSince: since }),
@@ -216,16 +258,26 @@ export function compareCaseRows(a: StaffCaseRow, b: StaffCaseRow): number {
 
 interface NextStep {
   owner: TicketRow['owner']
+  actionTeam?: TicketRow['team']
+  nextCall?: TicketRow['nextCall']
   text: string
 }
 
 function nextStep(world: WorldState, t: TicketState, directory: Directory, rules: PolicyRules, now: Date): NextStep {
   const question = Object.values(world.questions).find((q) => q.ticketId === t.id && q.status === 'open')
-  if (question !== undefined) return { owner: 'staff', text: `${teamLabel(question.team, L)}: ${oneLine(question.text, 120)}` }
+  if (question !== undefined) {
+    const call = contactCallTask(world, question, directory, { knowledge: { bundleKey } })
+    const contactName = call?.contacts.length === 1 ? call.contacts[0]!.name : undefined
+    const instruction = call ? contactCallLabel(call.kind, L, contactName) : officeInstruction(question, directory)
+    return {
+      owner: 'staff', actionTeam: question.team, text: `${teamLabel(question.team, L)}: ${oneLine(instruction, 120)}`,
+      ...(call && { nextCall: { kind: call.kind, ...(contactName && { contactName }) } }),
+    }
+  }
   if (t.status === 'open' && (t.deskProgress || ['guest_comms','central_ops','guest_experience','finance'].includes(t.team))) {
     const team = teamLabel(t.team,L)
     const next = t.deskProgress === 'working' ? 'is working on this ticket' : t.deskProgress === 'blocked' ? 'is waiting for a follow-up' : 'has the next action'
-    return {owner:'staff',text:team + ' ' + next}
+    return {owner:'staff',actionTeam:t.team,text:team + ' ' + next}
   }
   const who = contractorName(directory, t.contractorId) ?? 'The contractor'
   const tz = directory.getBuilding(t.scope.buildingId)?.timezone ?? rules.backOffice.timezone
@@ -326,6 +378,10 @@ export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, eve
   const attention = guestAttention(world,t,deps.clock.now())
   const name = contractorName(deps.directory, t.contractorId)
   const change = lastChange(world, t, deps, events)
+  const resolvedCases = t.caseIds.flatMap(caseId => {
+    const linked = lookup(world.cases, caseId)
+    return linked?.status === 'resolved' ? [{ caseId, unitLabel: unitLabelOf(deps.directory, linked.unitId) }] : []
+  })
   return {
     ticketId: t.id,
     ...(attention ? {attention} : {}),
@@ -340,12 +396,15 @@ export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, eve
     priority: t.priority,
     status: t.status,
     nextStep: step.text,
+    ...(step.nextCall && { nextCall: step.nextCall }),
     owner: step.owner,
+    ...(step.actionTeam && { actionTeam: step.actionTeam }),
     ...(t.contractorId === undefined ? {} : { contractorId: t.contractorId }),
     ...(name === undefined ? {} : { contractorName: name }),
     ...(t.dueBy === undefined ? {} : { dueBy: t.dueBy }),
     ...(t.window === undefined ? {} : { window: { ...t.window } }),
     caseIds: [...t.caseIds],
+    ...(resolvedCases.length > 0 && { resolvedCases }),
     ...(t.externalId === undefined ? {} : { externalId: t.externalId }),
     ...(change === undefined ? {} : { lastChange: change }),
   }

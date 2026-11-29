@@ -390,7 +390,7 @@ describe('reconcile: S04 front building, central heating', () => {
     expect(call?.team).toBe('guest_comms')
     expect(call?.urgency).toBe('now')
     expect(call?.text).toBe(
-      'Bitte ruf den Notdienst der Hausverwaltung (Petra Brandl) wegen „Zentralheizung des Hauses ausgefallen“ in Lindenhof (Front building) an und notiere die Antwort hier.',
+      'Bitte ruf den Notdienst der Hausverwaltung (Petra Brandl) wegen „Zentralheizung des Hauses ausgefallen“ in Lindenhof (Front building) an.',
     )
     // Nobody from Arbio touches the building's heating: no craftsman is sent.
     expect(ofType(first, 'ticket.dispatch_requested')).toEqual([])

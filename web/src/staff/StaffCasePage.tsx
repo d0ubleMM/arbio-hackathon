@@ -1,21 +1,27 @@
 import { MessageAttachment } from '../app/MessageAttachment'
-import { useId, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
 import { Link, useParams } from 'react-router'
 import type { AgentAction, FactValue, StaffCaseView } from '@core/contracts'
 import { api, type ApiError } from '../api/client'
 import { NowProvider, useDemoName, useMediaUrl, useNow } from '../app/context'
-import { formatDateTime, formatPercent, formatTime, formatWhen, type Lang } from '../app/format'
+import { categoryLabel, formatDateTime, formatPercent, formatTime, formatWhen, staffQuestionText, type Lang } from '../app/format'
 import { errorText, useI18n, type Translate } from '../app/i18n'
-import { IconArrowLeft } from '../app/icons'
+import { IconArrowLeft, IconChevron, IconHome, IconPerson } from '../app/icons'
 import { StaffPhone } from '../voice/PhoneHandoff'
 import type { CallComposerSend } from '../voice/VoiceHandover'
 import { CallTicketPanel } from './components/CallTicketPanel'
 import { PolicyChip, ProvenanceChip } from './components/Chips'
-import { TicketItem } from './components/Running'
+import { caseHandler } from './components/TicketPresentation'
+import { TicketItem, useOwnerLabel } from './components/Running'
 import { waitingText } from './components/QuestionQueue'
 import { StaffMedia, StaffPage } from './StaffPage'
 import { staffHref } from './StaffShell'
 import { useStaffCase } from './useStaff'
+import { ticketNextStep } from './ticket-next-step'
+import { ownerGroup, sortQuestions } from './logic'
+import { compareTicketUrgency } from '../../../src/core/ticket-urgency'
+import { FIXTURES } from '../fixtures'
+import './case-workspace.css'
 
 /** /staff/case/:caseId */
 export function StaffCasePage() {
@@ -27,29 +33,25 @@ export function StaffCasePage() {
 function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; demo: string | null; enabled: boolean; onSignedOut: () => void }) {
   const data = useStaffCase(caseId, demo, enabled, onSignedOut)
   const { t } = useI18n()
-  const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
 
   const act = async (call: () => Promise<{ ok: boolean; error?: ApiError }>) => {
-    if (data.demo) {
-      setNotice(t('common.demoNotSent'))
-      setTimeout(() => setNotice(null), 2400)
-      return true
-    }
+    if (data.demo) return false
     setBusy(true)
     setError(null)
     const result = await call()
     setBusy(false)
     if (!result.ok && result.error) setError(result.error)
-    if (result.ok) data.reload()
+    if (result.ok || result.error?.status === 409) data.reload()
     return result.ok
   }
 
   if (!data.view) {
     return (
       <main className="staff-center" role={data.error ? 'alert' : undefined}>
-        <p className="quiet">{data.error ? errorText(t, data.error) : t('common.loading')}</p>
+        <p className="quiet">{data.error?.code === 'not_found' ? t('case.unavailable') : data.error ? errorText(t, data.error) : t('common.loading')}</p>
+        {data.error && <Link to="/staff/tickets?view=cases" className="link">{t('case.chooseCurrent')}</Link>}
       </main>
     )
   }
@@ -63,12 +65,11 @@ function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; de
           view={data.view}
           demo={data.demo}
           busy={busy}
-          notice={notice}
           error={error}
           onCallChange={data.reload}
-          onTakeover={() => void act(async () => toOk(await api.staffTakeover(id)))}
-          onReturn={() => void act(async () => toOk(await api.staffReturn(id, {})))}
-          onMessage={(text) => act(async () => toOk(await api.staffMessage(id, { text })))}
+          onTakeover={() => void act(async () => toOk(await api.staffTakeover(id, { via: 'chat' })))}
+          onReturnChat={() => act(async () => toOk(await api.staffReturn(id, { via: 'chat' })))}
+          onMessage={(text, requestId) => act(async () => toOk(await api.staffMessage(id, { text, requestId })))}
         />
       </StaffMedia>
     </NowProvider>
@@ -76,7 +77,8 @@ function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; de
 }
 
 function toOk(result: Awaited<ReturnType<typeof api.staffTakeover>>): { ok: boolean; error?: ApiError } {
-  return result.ok ? { ok: result.data.ok } : { ok: false, error: result.error }
+  if (!result.ok) return { ok: false, error: result.error }
+  return result.data?.ok === true ? { ok: true } : { ok: false, error: { status: 0, code: 'unavailable', message: '' } }
 }
 
 export function factValueText(value: FactValue, t: Translate): string {
@@ -113,19 +115,27 @@ function actionText(action: AgentAction, t: Translate): string {
   }
 }
 
+const NEXT_BY_STATUS: Record<StaffCaseView['status'], Record<Lang, string>> = {
+  open: { de: 'Noch kein nächster Schritt erfasst.', en: 'No next step recorded yet.' },
+  waiting_guest: { de: 'Die Antwort des Gasts steht aus.', en: 'Waiting for the guest to reply.' },
+  waiting_staff: { de: 'Die Rückmeldung des Teams steht aus.', en: 'Waiting for the team to respond.' },
+  waiting_contractor: { de: 'Die Rückmeldung des Servicepartners steht aus.', en: 'Waiting for the service partner to respond.' },
+  handed_over: { de: 'Der Fall wurde ans Team übergeben.', en: 'The case has been handed over to the team.' },
+  resolved: { de: 'Fall abgeschlossen.', en: 'Case resolved.' },
+}
+
 interface ScreenProps {
   view: StaffCaseView
   demo: string | null
   busy: boolean
-  notice: string | null
   error: ApiError | null
   onCallChange: () => void
   onTakeover: () => void
-  onReturn: () => void
-  onMessage: (text: string) => Promise<boolean>
+  onReturnChat: () => Promise<boolean>
+  onMessage: (text: string, requestId: string) => Promise<boolean>
 }
 
-function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover, onReturn, onMessage }: ScreenProps) {
+function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onReturnChat, onMessage }: ScreenProps) {
   const { t, lang } = useI18n()
   const now = useNow()
   const mediaUrl = useMediaUrl()
@@ -135,7 +145,9 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
   const callTitle = useRef<HTMLHeadingElement>(null)
   const returnFormId = useId()
   const [returnForm, setReturnForm] = useState<HTMLFormElement | null>(null)
+  const [chatReturned, setChatReturned] = useState(false)
   const canInsert = !busy && !draft.trim()
+  const canTake = view.staffControl === 'available' || (!view.staffControl && view.handledBy === 'assistant')
   function insertSuggestion(text: string) {
     if (!canInsert) return
     setDraft(text)
@@ -143,44 +155,66 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
   }
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, demo)
 
+  const ownerLabel = useOwnerLabel()
+  const questions = sortQuestions(view.questions)
+  const nextQuestion = questions[0]
+  const nextTicket = view.tickets.filter(ticket => ticket.status !== 'closed').sort(compareTicketUrgency)[0]
+  const status = t(`case.${view.status}`)
+  const guestIssue = view.messages.find(message => message.from === 'guest' && !message.historical && message.text.trim())?.text
+  const relatedIssue = guestIssue ?? questions.find(q => q.caseIds.includes(view.caseId) && q.contactCall?.kind === 'building_management')?.contactCall?.work
+  const summary = view.summary.length ? view.summary : relatedIssue ? [relatedIssue] : []
+  const questionHref = (id: string) => {
+    const params = new URLSearchParams({ question: id })
+    if (demo) {
+      const fixture = FIXTURES.find(item => item.kind === 'staffInbox' && item.view.questions.some(question => question.questionId === id))
+      params.set('demo', fixture?.name ?? 'staff-inbox')
+    }
+    return `${demo ? '/demo/staff' : '/staff'}?${params}`
+  }
+
   return (
-    <main className="case-page">
-      {notice && (
-        <p className="toast toast--staff" role="status">
-          {notice}
-        </p>
-      )}
+    <main className="case-page case-workspace">
       <header className="case-head">
-        <Link to={staffHref('/staff', demo)} className="link case-head__back">
-          <IconArrowLeft size={18} /> {t('case.backToInbox')}
+        <Link to={staffHref('/staff', demo)} className="workspace-back">
+          <IconArrowLeft size={15} /> {lang === 'de' ? 'Posteingang' : 'Inbox'}
         </Link>
         <div className="case-head__row">
           <div>
-            <h1 className="page-title">{view.unitLabel}</h1>
+            <div className="case-heading-line">
+              <h1 className="page-title">{view.category ? categoryLabel(view.category, lang) : (lang === 'de' ? 'Gastanliegen' : 'Guest case')}</h1>
+              <span className={['tag', view.status === 'resolved' ? 'tag--done' : view.status.startsWith('waiting') || view.status === 'handed_over' ? 'tag--wait' : 'tag--neutral'].join(' ')}>{status}</span>
+            </div>
             <p className="case-head__meta">
-              <span>{view.buildingName}</span>
-              <span>{view.guestName}</span>
-              <span className="quiet">{view.language.toUpperCase()}</span>
-              <span className={['tag', view.status === 'resolved' ? 'tag--done' : view.status.startsWith('waiting') || view.status === 'handed_over' ? 'tag--wait' : 'tag--neutral'].join(' ')}>{t(`case.${view.status}`)}</span>
-              <span className="tag tag--outline tag--neutral">{view.handledBy === 'team' ? t('case.byTeam') : t('case.byAssistant')}</span>
+              <span><IconHome size={16} />{view.unitLabel}</span>
+              {view.buildingName && <span>{view.buildingName}</span>}
+              <span>
+                {view.guestName && <><IconPerson size={16} />{view.guestName}</>}
+                <span className="case-head__language">{view.language.toUpperCase()}</span>
+              </span>
             </p>
           </div>
           <div className="case-head__actions">
             {!demo && view.handledBy === 'team' && <a className="btn btn--secondary" href="#call-title">
               {t('case.call')}
             </a>}
-            {view.handledBy === 'assistant' ? (
+            {!demo && (canTake ? (
               <button type="button" className="btn btn--secondary" onClick={onTakeover} disabled={busy}>
                 {t('case.takeover')}
               </button>
-            ) : (demo || returnForm) && (
-              <button type={demo ? 'button' : 'submit'} form={demo ? undefined : returnFormId} className="btn btn--secondary"
-                onClick={demo ? onReturn : () => callTitle.current?.focus()} disabled={busy}>
+            ) : returnForm ? (
+              <button type="submit" form={returnFormId} className="btn btn--secondary"
+                onClick={() => callTitle.current?.focus()} disabled={busy}>
+                {t('case.endCall')}
+              </button>
+            ) : view.canReturnChat && (
+              <button type="button" className="btn btn--secondary" disabled={busy}
+                onClick={async () => setChatReturned(await onReturnChat())}>
                 {t('case.return')}
               </button>
-            )}
+            ))}
           </div>
         </div>
+        {chatReturned && view.handledBy === 'assistant' && <p role="status">{t('case.returned')}</p>}
         {error && (
           <p className="field-hint is-urgent" role="alert">
             {errorText(t, error)}
@@ -189,13 +223,14 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
       </header>
 
       <div className="case-grid">
-        <div className="case-main">
-          <section className="panel" aria-labelledby="sum-title">
+        <div className="case-overview">
+          <section className="panel case-problem" aria-labelledby="sum-title">
             <h2 id="sum-title" className="panel__title">
-              {t('case.summary')}
+              {lang === 'de' ? 'Anliegen' : 'Guest issue'}
             </h2>
+            {summary.length === 0 && <p className="quiet">{lang === 'de' ? 'Noch keine Beschreibung.' : 'No description yet.'}</p>}
             <ul className="summary">
-              {view.summary.map((line, index) => (
+              {summary.map((line, index) => (
                 <li key={index}>{line}</li>
               ))}
             </ul>
@@ -210,35 +245,40 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
             )}
           </section>
 
-          <section className="panel" aria-labelledby="facts-title">
-            <h2 id="facts-title" className="panel__title">
-              {t('case.facts')}
-            </h2>
-            <table className="table table--facts">
-              <tbody>
-                {view.facts.map((fact) => (
-                  <tr key={fact.key}>
-                    <th scope="row">{humanKey(fact.key)}</th>
-                    <td>{factValueText(fact.value, t)}</td>
-                    <td>
-                      <ProvenanceChip provenance={fact.provenance} />
-                    </td>
-                    <td className="num quiet">{formatWhen(fact.at, now, lang)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <section className="panel case-next" aria-labelledby="next-title">
+            <h2 id="next-title" className="panel__title">{lang === 'de' ? 'Nächster Schritt' : 'Next step'}</h2>
+            {nextQuestion ? (
+              <>
+                <p className="case-next__text">{staffQuestionText(nextQuestion, lang)}</p>
+                <p className="case-next__owner"><IconPerson size={15} /> {t(`team.${nextQuestion.team}`)}</p>
+                <Link className="case-next__link" to={questionHref(nextQuestion.questionId)}>
+                  {nextQuestion.contactCall ? (lang === 'de' ? 'Zum Telefonat' : 'Open call') : (lang === 'de' ? 'Frage beantworten' : 'Answer question')} <IconChevron size={15} />
+                </Link>
+              </>
+            ) : nextTicket ? (
+              <>
+                <p className="case-next__text">{ticketNextStep(nextTicket, lang) || nextTicket.title}</p>
+                <p className="case-next__owner"><IconPerson size={15} /> {nextTicket.owner === 'contractor' && nextTicket.contractorName ? nextTicket.contractorName : ownerLabel(ownerGroup(nextTicket))}</p>
+                <a href="#t-title" className="case-next__link">{t('case.tickets')} <IconChevron size={15} /></a>
+              </>
+            ) : (
+              <p className="case-next__text">{NEXT_BY_STATUS[view.status][lang]}</p>
+            )}
           </section>
+        </div>
 
+        <div className="case-main">
+          <CaseConversation view={view} lang={lang} busy={busy} example={!!demo} onTakeover={canTake ? onTakeover : undefined} onMessage={onMessage}
+            draft={draft} setDraft={setDraft} composer={composer} composerSend={composerSend} />
           <section className="panel" aria-labelledby="timeline-title">
             <h2 id="timeline-title" className="panel__title">
               {t('case.timeline')}
             </h2>
-            <ol className="timeline">
+            <ol className="timeline" tabIndex={0} aria-labelledby="timeline-title">
               {[...view.timeline].reverse().map((entry) => (
                 <li key={entry.seq} className="timeline__item">
                   <time className="num quiet" dateTime={entry.at}>
-                    {formatTime(entry.at, lang)}
+                    {formatWhen(entry.at, now, lang)}
                   </time>
                   <div>
                     <p className="timeline__text">{entry.text}</p>
@@ -251,6 +291,26 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
                 </li>
               ))}
             </ol>
+          </section>
+
+          <section className="panel" aria-labelledby="facts-title">
+            <h2 id="facts-title" className="panel__title">
+              {t('case.facts')}
+            </h2>
+            <table className="table table--facts">
+              <tbody>
+                {view.facts.map((fact) => (
+                  <tr key={fact.key}>
+                    <th scope="row">{fact.label ?? humanKey(fact.key)}</th>
+                    <td>{factValueText(fact.value, t)}</td>
+                    <td>
+                      <ProvenanceChip provenance={fact.provenance} />
+                    </td>
+                    <td className="num quiet">{formatWhen(fact.at, now, lang)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </section>
 
           <section className="panel" aria-labelledby="decisions-title">
@@ -276,12 +336,13 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
               ))}
             </ol>
           </section>
-
-          <CaseConversation view={view} lang={lang} busy={busy} onMessage={onMessage}
-            draft={draft} setDraft={setDraft} composer={composer} composerSend={composerSend} />
         </div>
 
         <aside className="case-side">
+          <section className="panel case-ownership">
+            <h2 className="panel__title">{lang === 'de' ? 'Fallführung' : 'Case owner'}</h2>
+            <p><IconPerson size={17} /> {caseHandler(view, false, t)}</p>
+          </section>
           <section className="panel panel--call" aria-labelledby="call-title">
             <h2 id="call-title" className="panel__title" ref={callTitle} tabIndex={-1}>
               {t('case.call')}
@@ -291,16 +352,16 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
           </section>
           <CallTicketPanel view={view} demo={!!demo} onCreated={onCallChange} />
 
-          {view.questions.length > 0 && (
+          {questions.length > 1 && (
             <section className="panel" aria-labelledby="q-title">
               <h2 id="q-title" className="panel__title">
-                {t('case.questions')}
+                {lang === 'de' ? 'Weitere offene Fragen' : 'Other open questions'}
               </h2>
               <ul className="side-list">
-                {view.questions.map((question) => (
+                {questions.slice(1).map((question) => (
                   <li key={question.questionId}>
-                    <Link className="link" to={staffHref('/staff', demo)}>
-                      {question.text}
+                    <Link className="link" to={questionHref(question.questionId)}>
+                      {staffQuestionText(question, lang)}
                     </Link>
                     <p className="quiet">{waitingText(t, question.waitingGuests)}</p>
                   </li>
@@ -375,8 +436,9 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
   )
 }
 
-function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, composer, composerSend }: {
-  view: StaffCaseView; lang: Lang; busy: boolean; onMessage: (text: string) => Promise<boolean>
+function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, draft, setDraft, composer, composerSend }: {
+  view: StaffCaseView; lang: Lang; busy: boolean; example: boolean; onTakeover?: () => void
+  onMessage: (text: string, requestId: string) => Promise<boolean>
   draft: string; setDraft: Dispatch<SetStateAction<string>>; composer: RefObject<HTMLInputElement | null>
   composerSend: RefObject<CallComposerSend | null>
 }) {
@@ -384,24 +446,44 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
   const now = useNow()
   const mediaUrl = useMediaUrl()
   const kinds = new Map(view.media.map(item => [item.mediaId, item.kind]))
+  const transcript = useRef<HTMLOListElement>(null)
+  const followingLatest = useRef(true)
+  const lastId = view.messages.at(-1)?.id
+  useLayoutEffect(() => {
+    const list = transcript.current
+    if (list && followingLatest.current) list.scrollTop = list.scrollHeight
+  }, [lastId])
+
   const pending = useRef<{ key: string; target: CallComposerSend } | null>(null)
+  const chatRequest = useRef<{ key: string; text: string } | null>(null)
   const submitting = useRef(false)
   const [sending, setSending] = useState(false)
   const [callError, setCallError] = useState(false)
+  const [chatStatus, setChatStatus] = useState<'idle' | 'saved' | 'unconfirmed'>('idle')
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     const text = draft.trim()
-    if (busy || submitting.current || !text) return
+    if (example || busy || submitting.current || !text) return
+    if (!pending.current && !composerSend.current && (onTakeover || view.staffControl === 'other')) return
     submitting.current = true
     setSending(true)
+    setChatStatus('idle')
     try {
       // A retry after a lost receipt belongs to the original call, even if the desk has since changed modes.
-      if (!pending.current && composerSend.current) pending.current = { key: crypto.randomUUID(), target: composerSend.current }
+      if (!pending.current && !chatRequest.current && composerSend.current) pending.current = { key: crypto.randomUUID(), target: composerSend.current }
       const turn = pending.current
-      const sent = turn ? await turn.target.deliver(text, turn.key) : await onMessage(text)
+      let sent: boolean
+      if (turn) {
+        sent = await turn.target.deliver(text, turn.key)
+      } else {
+        if (chatRequest.current?.text !== text) chatRequest.current = { key: crypto.randomUUID(), text }
+        sent = await onMessage(text, chatRequest.current.key)
+        setChatStatus(sent ? 'saved' : 'unconfirmed')
+      }
       setCallError(!!turn && !sent)
       if (sent) {
         pending.current = null
+        chatRequest.current = null
         setDraft(current => current === draft ? '' : current)
       }
     } finally {
@@ -414,13 +496,16 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
       <h2 id="conv-title" className="panel__title">
         {t('case.conversation')}
       </h2>
-      <ol className="transcript">
+      <ol className="transcript" tabIndex={0} aria-labelledby="conv-title" ref={transcript} onScroll={event => {
+        const list = event.currentTarget
+        followingLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 32
+      }}>
         {view.messages.map((message) => (
           <li key={message.id} className={['transcript__item', `from-${message.from}`, message.historical && 'is-earlier'].filter(Boolean).join(' ')}>
             <p className="transcript__meta">
               <span>{message.sentBy ?? t(`case.from.${message.from}`)}</span>
               {message.earlierWorkCheckFeedback && <span className="quiet">{t('case.earlierWorkCheck')}</span>}
-              {message.historical && <span className="quiet">{t('case.earlier')}</span>}
+              {message.historical && <span className="transcript__earlier">{lang === 'de' ? 'Früherer Kontakt' : 'Earlier contact'}</span>}
               <time className="num quiet">{formatWhen(message.at, now, lang)}</time>
             </p>
             {message.text && <p>{message.text}</p>}
@@ -436,16 +521,23 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
           </li>
         ))}
       </ol>
+      {example ? <Link to="/staff/tickets?view=cases" className="link">{t('case.chooseCurrent')}</Link> :
       <form className="inline-form" onSubmit={(event) => void submit(event)}>
         <label className="visually-hidden" htmlFor="staff-message">
           {t('case.messagePlaceholder')}
         </label>
         <input id="staff-message" ref={composer} className="input" value={draft} readOnly={!!pending.current}
-          onChange={(event) => setDraft(event.target.value)} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
-        <button type="submit" className="btn btn--secondary" disabled={busy || sending || !draft.trim()}>
-          {t(callError ? 'common.retry' : 'common.send')}
-        </button>
-      </form>
+          onChange={(event) => { setDraft(event.target.value); setChatStatus('idle') }} placeholder={t('case.messagePlaceholder')} maxLength={2000} />
+        {onTakeover && !pending.current ? <button type="button" className="btn btn--secondary" disabled={busy || sending} onClick={onTakeover}>
+          {t('case.takeToReply')}
+        </button> : <button type="submit" className="btn btn--secondary" disabled={busy || sending || !draft.trim() || (view.staffControl === 'other' && !pending.current)}>
+          {t(callError ? 'common.retry' : chatStatus === 'unconfirmed' ? 'case.retrySend' : 'common.send')}
+        </button>}
+      </form>}
+      {chatStatus !== 'idle' && <p role={chatStatus === 'saved' ? 'status' : 'alert'} className="quiet">
+        {t(chatStatus === 'saved' ? 'case.messageSaved' : 'case.messageUnconfirmed')}
+      </p>}
+      {!example && view.staffControl === 'other' && <p className="quiet" role="status">{t('case.handledElsewhere')}</p>}
       {callError && <div>
         <p role="alert">{lang === 'de' ? 'Die Nachricht kann bereits angekommen sein. Prüfe den Verlauf. Du kannst den Versand erneut versuchen oder den lokalen Entwurf verwerfen.' : 'The message may already have arrived. Check the conversation, then retry or discard the local draft.'}</p>
         <button type="button" className="btn btn--secondary" disabled={sending} onClick={async () => {

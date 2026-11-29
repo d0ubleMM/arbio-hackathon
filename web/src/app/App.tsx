@@ -1,6 +1,7 @@
+import { ContactCallActivity } from '../staff/ContactCallActivity'
 import { CrewLanding } from '../crew/CrewLanding'
 import { lazy, Suspense } from 'react'
-import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router'
 import { CrewPortal, CrewInvites, RoleHome } from '../crew/Portal'
 import { GuestCasePage } from '../guest/GuestCasePage'
 import { GuestHomePage } from '../guest/GuestHomePage'
@@ -10,6 +11,8 @@ import { KnowledgePage } from '../staff/KnowledgePage'
 import { StaffCasePage } from '../staff/StaffCasePage'
 import { TicketsPage } from '../staff/TicketsPage'
 import { scopeOf } from '../api/scope'
+import { findFixture, fixturePath } from '../fixtures'
+import { ExampleContext } from './context'
 import { DemoIndex } from './DemoIndex'
 import { useI18n } from './i18n'
 
@@ -52,6 +55,51 @@ function StaffCaseRoute() {
   return <StaffCasePage key={scopeOf(caseId)} />
 }
 
+function OperationalWorkspace() {
+  const location = useLocation()
+  const { token } = useParams()
+  const { t } = useI18n()
+  const params = new URLSearchParams(location.search)
+  if (params.has('demo')) {
+    params.delete('demo')
+    return <Navigate replace to={{ pathname: location.pathname, search: params.toString(), hash: location.hash }}
+      state={location.state} />
+  }
+  if (token === 'demo') return <main className="staff-center">
+    <h1 className="column-title">{t('guest.personalLinkNeeded')}</h1>
+    <p>{t('guest.openBookingLink')}</p>
+    <Link className="link" to="/staff/tickets">{t('demo.openWorkspace')}</Link>
+  </main>
+  return <Outlet />
+}
+
+function ExampleWorkspace() {
+  const { pathname, search } = useLocation()
+  const fixture = findFixture(new URLSearchParams(search).get('demo') ?? '')
+  if (!fixture || fixturePath(fixture).split('?')[0] !== pathname.replace(/\/$/, '')) {
+    return <Navigate replace to="/demo" />
+  }
+  return <ExampleContext.Provider value={fixture.name}><Outlet /></ExampleContext.Provider>
+}
+
+function MissingExample() {
+  const { t, lang } = useI18n()
+  return <main className="staff-center">
+    <p>{lang === 'de' ? 'Für diesen Fall gibt es keine Beispielansicht.' : 'There is no example view for this case.'}</p>
+    <Link className="link" to="/demo">{t('demo.title')}</Link>
+  </main>
+}
+
+const workspacePages = <>
+  <Route path="c/:token" element={<GuestHomeRoute />} />
+  <Route path="c/:token/case/:caseId" element={<GuestCaseRoute />} />
+  <Route path="staff" element={<InboxPage />} />
+  <Route path="staff/tickets" element={<TicketsPage />} />
+  <Route path="staff/knowledge" element={<KnowledgePage />} />
+  <Route path="staff/analytics" element={<AnalyticsPage />} />
+  <Route path="staff/case/:caseId" element={<StaffCaseRoute />} />
+</>
+
 /** The pilot's guest links are "/g/:token/:caseId"; they live under /pilot here. */
 function PilotGuestRedirect() {
   const { token = '', id = '' } = useParams()
@@ -71,21 +119,19 @@ function NotFound() {
 
 export function App() {
   return (
-    <Routes>
+    <><ContactCallActivity/><Routes>
       <Route path="/" element={<RoleHome />} />
       <Route path="/phone/:grant" element={<Suspense fallback={null}><GuestPhone /></Suspense>} />
       <Route path="/crew" element={<CrewLanding />} />
       <Route path="/crew/:role" element={<CrewRoleRoute />} />
       <Route path="/staff/crew" element={<CrewInvites />} />
       <Route path="/practice" element={<Suspense fallback={null}><PracticeCall /></Suspense>} />
-      <Route path="/demo" element={<DemoIndex />} />
-      <Route path="/c/:token" element={<GuestHomeRoute />} />
-      <Route path="/c/:token/case/:caseId" element={<GuestCaseRoute />} />
-      <Route path="/staff" element={<InboxPage />} />
-      <Route path="/staff/tickets" element={<TicketsPage />} />
-      <Route path="/staff/knowledge" element={<KnowledgePage />} />
-      <Route path="/staff/analytics" element={<AnalyticsPage />} />
-      <Route path="/staff/case/:caseId" element={<StaffCaseRoute />} />
+      <Route element={<OperationalWorkspace />}>{workspacePages}</Route>
+      <Route path="/demo">
+        <Route index element={<DemoIndex />} />
+        <Route path="unavailable" element={<MissingExample />} />
+        <Route element={<ExampleWorkspace />}>{workspacePages}</Route>
+      </Route>
       <Route path="/staff/case/:caseId/whatsapp-call" element={<WhatsAppCallRoute/>}/>
       <Route path="/whatsapp-call-audio" element={<Suspense fallback={null}><WhatsAppOutput/></Suspense>}/>
       <Route
@@ -114,6 +160,6 @@ export function App() {
         }
       />
       <Route path="*" element={<NotFound />} />
-    </Routes>
+    </Routes></>
   )
 }

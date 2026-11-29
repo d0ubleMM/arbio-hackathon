@@ -135,9 +135,10 @@ export const staffAnswer = z.strictObject({
   }),
 })
 
-export const staffReturn = z.strictObject({ note: z.string().trim().max(1000).optional() })
+export const staffTakeover = z.strictObject({ via: z.literal('chat').optional() })
+export const staffReturn = staffTakeover.extend({ note: z.string().trim().max(1000).optional() })
 
-export const staffMessage = z.strictObject({ text: text(4000) })
+export const staffMessage = z.strictObject({ text: text(4000), requestId: z.uuid().optional() })
 
 export const staffKnowledgeAdd = z.strictObject({
   key: z.string().regex(KEY),

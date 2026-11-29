@@ -1,7 +1,9 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
-import { NavLink } from 'react-router'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Link, NavLink, useLocation } from 'react-router'
 import type { StaffInboxView } from '@core/contracts'
 import type { ApiError } from '../api/client'
+import { EntryPhoto, WorkspaceBrand } from '../app/WorkspaceBrand'
+import { IconArrowLeft, IconChart, IconChevron, IconClose, IconExit, IconHandbook, IconInbox, IconMenu, IconPartners, IconTickets } from '../app/icons'
 import { DemoBar } from '../app/DemoBar'
 import { errorText, LanguageToggle, useI18n } from '../app/i18n'
 import { demoStaffLink } from '../fixtures'
@@ -21,59 +23,88 @@ export function staffHref(path: string, demo: string | null): string {
   return demo ? demoStaffLink(path) : path
 }
 
-/** Top bar, navigation and the passcode gate around every back-office page. */
 export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, children }: ShellProps) {
-  const { t } = useI18n()
-  const nav = [
-    { to: '/staff', label: t('staff.nav.inbox'), count: counts?.questionsOpen, end: true },
-    { to: '/staff/tickets', label: t('staff.nav.tickets'), count: counts?.openTickets },
-    { to: '/staff/knowledge', label: t('staff.nav.knowledge') },
-    { to: '/staff/crew', label: 'Partnerzugang' },
-    { to: '/staff/analytics', label: t('staff.nav.analytics') },
+  const { t, lang } = useI18n()
+  const { pathname } = useLocation()
+  const signedIn = session.status === 'signed_in'
+  const [expanded, setExpanded] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const groups = [
+    { title: t('staff.nav.workspace'), links: [
+      { to: '/staff/tickets', label: t('staff.nav.tickets'), icon: IconTickets, count: counts?.openTickets },
+      { to: '/staff', label: t('staff.nav.inbox'), icon: IconInbox, count: counts?.questionsOpen },
+    ] },
+    { title: t('staff.nav.manage'), links: [
+      { to: '/staff/crew', label: t('staff.nav.team'), icon: IconPartners },
+      { to: '/staff/knowledge', label: t('staff.nav.knowledge'), icon: IconHandbook },
+      { to: '/staff/analytics', label: t('staff.nav.analytics'), icon: IconChart },
+    ] },
   ]
+  const current = groups.flatMap(group => group.links).find(link => (demo ? '/demo' : '') + link.to === pathname)
+  if (session.status === 'checking') {
+    return <main className="workspace-theme workspace-loading" lang={lang} aria-busy="true">
+      <p role="status">{t('common.loading')}</p>
+    </main>
+  }
+  if (session.status === 'error') {
+    return <main className="workspace-theme workspace-loading" lang={lang}>
+      <div className="workspace-load-error">
+        <Link to="/" aria-label={t('staff.nav.choose')}><WorkspaceBrand /></Link>
+        <p role="alert">{errorText(t, session.error)}</p>
+        <button type="button" className="btn btn--secondary" onClick={onRetry}>{t('common.retry')}</button>
+      </div>
+    </main>
+  }
   return (
-    <div className="staff">
+    <div lang={lang} className={'staff workspace-theme' + (signedIn ? ' staff--workspace' : ' staff--entry')}>
       {demo && <DemoBar name={demo} />}
-      <header className="staff-top">
-        <p className="staff-top__brand">
-          <span className="wordmark">arbio</span>
-          <span className="staff-top__product">{t('staff.product')}</span>
-        </p>
-        {session.status === 'signed_in' && (
-          <nav className="staff-nav" aria-label={t('staff.product')}>
-            {nav.map((item) => (
-              <NavLink key={item.to} to={staffHref(item.to, demo)} end={item.end} className={({ isActive }) => ['staff-nav__link', isActive && 'is-active'].filter(Boolean).join(' ')}>
-                {item.label}
-                {item.count !== undefined && item.count > 0 && <span className="staff-nav__count num">{item.count}</span>}
-              </NavLink>
-            ))}
-          </nav>
-        )}
-        <div className="staff-top__end">
-          {counts && session.status === 'signed_in' && <span className="staff-top__waiting num">{t('staff.countWaiting', { n: counts.waitingGuests })}</span>}
-          <LanguageToggle />
-          {session.status === 'signed_in' && (
-            <button type="button" className="link-button link-button--small" onClick={onLogout}>
-              {t('staff.logout')}
-            </button>
-          )}
+      {signedIn ? (
+        <div className="workspace-layout">
+          <aside className="workspace-rail" onKeyDown={event => {
+            if (event.key === 'Escape' && expanded) { setExpanded(false); menuButton.current?.focus() }
+          }}>
+            <div className="rail-mast">
+              <Link to="/" aria-label={t('staff.nav.choose')}><WorkspaceBrand /></Link>
+              <span className="rail-product">Service Desk</span>
+              <button type="button" className="rail-toggle" ref={menuButton} onClick={() => setExpanded(!expanded)}
+                aria-expanded={expanded} aria-controls="workspace-navigation" aria-label={t('staff.nav.menu')}>
+                {expanded ? <IconClose size={19} /> : <IconMenu size={19} />}
+              </button>
+            </div>
+            <div className={'rail-body' + (expanded ? ' rail-body--open' : '')} id="workspace-navigation">
+              <nav aria-label={t('staff.nav.menu')} className="rail-nav">
+                {groups.map(group => <div className="rail-group" key={group.title}>
+                  <p>{group.title}</p>
+                  {group.links.map(item => <NavLink key={item.to} to={staffHref(item.to, demo)} end={item.to === '/staff'}
+                    onClick={() => setExpanded(false)} className={({isActive}) => 'rail-link' + (isActive ? ' is-active' : '')}>
+                    <item.icon size={18}/><span>{item.label}</span>
+                    {'count' in item && typeof item.count === 'number' && item.count > 0 && <span className="rail-count num">{item.count}</span>}
+                  </NavLink>)}
+                </div>)}
+              </nav>
+              <div className="rail-footer">
+                <LanguageToggle />
+                <button className="rail-link" type="button" onClick={onLogout}><IconExit size={17}/>{t('staff.logout')}</button>
+              </div>
+            </div>
+          </aside>
+          <div className="workspace-content">
+            <header className="workspace-crumb">
+              <span>{t('staff.product')}</span><IconChevron size={13}/><strong>{current?.label ?? t('staff.caseLabel')}</strong>
+              {counts && counts.waitingGuests > 0 && <span className="workspace-wait">{t('staff.countWaiting', {n: counts.waitingGuests})}</span>}
+            </header>
+            {children}
+          </div>
         </div>
-      </header>
-      {session.status === 'signed_in' ? (
-        children
-      ) : session.status === 'signed_out' ? (
-        <Login onLogin={onLogin} />
-      ) : session.status === 'error' ? (
-        <main className="staff-center" role="alert">
-          <p>{errorText(t, session.error)}</p>
-          <button type="button" className="btn btn--secondary" onClick={onRetry}>
-            {t('common.retry')}
-          </button>
-        </main>
       ) : (
-        <main className="staff-center" aria-busy="true">
-          <p className="quiet">{t('common.loading')}</p>
-        </main>
+        <div className="entry-layout">
+          <div className="entry-column">
+            <header className="entry-header"><Link to="/" aria-label={t('staff.nav.choose')}><WorkspaceBrand /></Link><LanguageToggle /></header>
+            <Login onLogin={onLogin} />
+            <Link className="entry-return" to="/"><IconArrowLeft size={16}/>{t('staff.nav.choose')}</Link>
+          </div>
+          <div className="entry-visual"><EntryPhoto /></div>
+        </div>
       )}
     </div>
   )
@@ -94,7 +125,7 @@ function Login({ onLogin }: { onLogin: (passcode: string) => Promise<ApiError | 
     if (problem) setPasscode('')
   }
   return (
-    <main className="staff-center">
+    <main className="entry-form-wrap">
       <form className="login" onSubmit={(event) => void submit(event)}>
         <h1 className="login__title">{t('staff.loginTitle')}</h1>
         <p className="quiet">{t('staff.loginIntro')}</p>

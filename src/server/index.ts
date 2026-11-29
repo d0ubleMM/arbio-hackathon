@@ -3,6 +3,8 @@ import { createCrewVisitAnalysis } from './crew/visit-analysis'
 import { localFrameScreen } from './pilot/realtime-privacy'
 import { checkArrivalDeadlines } from './crew/arrival'
 import { createCasePhoneHandoff, phoneConfigFromEnv } from './phone-handoff'
+import { createContactCalls } from './contact-calls'
+import { configuredContacts, createContactTransport } from './contact-calls/provider'
 import { openWhatsApp } from './whatsapp'
 import { deskWhatsAppConfig } from './whatsapp/provider'
 import { openGuestLinks } from './security/guest-links'
@@ -165,6 +167,7 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
 }
 
 interface Runtime {
+  contactCalls: ReturnType<typeof createContactCalls>
   phone?: ReturnType<typeof createCasePhoneHandoff>
   whatsapp?: ReturnType<typeof openWhatsApp>
   guestLinks: ReturnType<typeof openGuestLinks>
@@ -299,8 +302,12 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     config,
   }
 
-  const runtime: Runtime & { generated: string[] } = { guestLinks, wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
   const wa = deskWhatsAppConfig(process.env, logger)
+  const native = wa?.nativeCalling && wa.privateKeyPath ? { ...wa.nativeCalling, privateKeyPath:wa.privateKeyPath } : undefined
+  const contactCalls = createContactCalls(httpDeps, join(config.dataDir, 'contact-calls.sqlite'),
+    input => adapters.perception.interpretExternalMessage(input),
+    native ? {config:native, transport:createContactTransport(native,logger), numbers:configuredContacts(process.env.ARBIO_WHATSAPP_CONTACT_PHONES,logger)} : undefined)
+  const runtime: Runtime & { generated: string[] } = { contactCalls, guestLinks, wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
   if (wa) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
       operatorFiling: process.env.ARBIO_WHATSAPP_CALL_TICKETS === 'operator',
@@ -310,7 +317,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
       resolveVideoSender: caseId => runtime.whatsapp?.videoSender(caseId),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
     httpDeps.phoneTicketFiling = runtime.phone.ticketFiling
-    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,videoTeamAudio:runtime.phone.openVideoAudio,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
+    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{onContactPermission:contactCalls.receivePermission,phone:runtime.phone.invite,phoneControls:runtime.phone,videoTeamAudio:runtime.phone.openVideoAudio,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
   if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
   if (settable !== undefined) {
@@ -392,6 +399,7 @@ function voiceMounts(runtime: Runtime): { path: string; app: HttpApp }[] {
 
 function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   const list: { path: string; app: HttpApp }[] = [{path:wifiReadingPath,app:runtime.wifi.app}]
+  list.push({path:'/api/staff/contact-calls',app:runtime.contactCalls.app},{path:'/api/contact-calls/provider',app:runtime.contactCalls.app})
   list.push(ticketDraftMount(runtime.httpDeps, runtime.redactor))
   if (runtime.phone) list.push({path:'/api/phone',app:runtime.phone.app},{path:'/api/staff/cases/:id/phone',app:runtime.phone.app})
   if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app},{path:'/api/guest-video/whatsapp',app:runtime.whatsapp.app})
@@ -507,6 +515,7 @@ async function main(): Promise<void> {
     try {
       await runtime.whatsapp?.stop()
       await runtime.phone?.close()
+      await runtime.contactCalls.close()
       await stopEngineAfterLive({ live: runtime.live?.service, engine, logger })
       await runtime.live?.room?.closeAll()
       await runtime.adapters.analyticsSink.close()

@@ -418,7 +418,7 @@ describe('G3: work for the local operations team reaches a person', () => {
     const alert = questions[0]
     expect(alert).toMatchObject({ kind: 'exception', subject: { kind: 'free' }, team: 'guest_comms', urgency: 'now', ticketId: created?.ticketId, caseIds: [caseId] })
     expect(alert?.text).toBe(
-      'Nachtdienst Marek Nowak: Bitte ruf sofort Sophie Wendt (Rufbereitschaft Property Management) an und notiere die Antwort hier: „Ein Schloss oder Tastenfeld des Zugangs ist offline oder nicht erreichbar, während ein Gast da ist oder gleich ankommt“ in Lindenhof Studio 11.',
+      'Nachtdienst Marek Nowak: Bitte ruf sofort Sophie Wendt (Rufbereitschaft Property Management) wegen „Ein Schloss oder Tastenfeld des Zugangs ist offline oder nicht erreichbar, während ein Gast da ist oder gleich ankommt“ in Lindenhof Studio 11 an.',
     )
     // What, where, the guest's situation; who has the job already.
     expect(alert?.why).toContain('Es ist außerhalb der Bürozeiten (07:00 bis 23:00)')
@@ -441,7 +441,7 @@ describe('G3: work for the local operations team reaches a person', () => {
     expect(alert?.team).toBe('guest_comms')
     expect(alert?.urgency).toBe('now')
     expect(alert?.text).toBe(
-      'Bitte ruf sofort Sophie Wendt (Rufbereitschaft Property Management) an und notiere die Antwort hier: „Schlossbatterie schwach und der Gast kommt heute Abend“ in Lindenhof Studio 11.',
+      'Bitte ruf sofort Sophie Wendt (Rufbereitschaft Property Management) wegen „Schlossbatterie schwach und der Gast kommt heute Abend“ in Lindenhof Studio 11 an.',
     )
     expect(alert?.why).not.toContain('außerhalb der Bürozeiten')
   })

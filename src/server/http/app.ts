@@ -6,6 +6,7 @@ import { createRateLimiter } from '@server/security'
 import type { AppEnv, AppOptions, RouteContext } from './types'
 import { clientAddress } from './client-address'
 import { registerDevRoutes } from './dev'
+import { registerDictation } from './dictation'
 import { practiceRoutes } from '../practice/routes'
 import { COST, limit, own, staffGrant } from './guards'
 import { registerCrewRoutes } from '../crew/routes'
@@ -151,6 +152,7 @@ export function createApp(deps: HttpDeps, options: AppOptions = {}): HttpApp & H
   app.route('/api/staff/practice',practiceRoutes(() => true))
   registerCrewRoutes(app, ctx, options.repairVisual, options.crewJobLink)
   if (deps.config.demoMode && deps.demo !== undefined) registerDevRoutes(app, ctx, deps.demo)
+  registerDictation(app, deps)
   registerMounts(app, deps.mount ?? [], deps.config.publicBaseUrl)
   // A mounted phone adapter takes precedence. The standard desk call still runs without it.
   app.get('/api/staff/cases/:caseId/phone', c => {

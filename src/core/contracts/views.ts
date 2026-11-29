@@ -138,6 +138,7 @@ export interface QuestionCard {
   proposal?: { answer: string; basis: string }
   options?: string[]
   afterHoursCallOut?: true
+  contactCall?: ContactCallTask
   amount?: Money
   /** Number of guests currently blocked by this question. */
   waitingGuests: number
@@ -150,6 +151,36 @@ export interface QuestionCard {
   media?: { referenceMediaId?: MediaId; guestMediaId?: MediaId; box?: NormalizedBox; label?: string }
 }
 
+/** A call to an operational contact on this specific ticket, separate from guest conversations. */
+export interface ContactCallTask {
+  kind: 'building_management' | 'on_call'
+  /** Additional directions from the question, including any agreed contact time. */
+  instruction?: string
+  contacts: { id: string; name: string }[]
+  work: string
+}
+
+export interface ContactCallReview {
+  evidence: string[]
+  nextStep: string
+}
+
+export interface ContactCallView {
+  nativeContacts: { id: string; permission: 'required' | 'pending' | 'unconfirmed' | 'declined' | 'granted' }[]
+  canListen: boolean
+  call?: {
+    id: string
+    mode: 'whatsapp' | 'speaker'
+    state: 'dialing' | 'ringing' | 'connected' | 'listening' | 'processing' | 'review' | 'missed' | 'no_audio' | 'failed' | 'cancelled' | 'accepted'
+    mine: boolean
+    contactId?: string
+    deskConsent?: 'code' | 'unconfirmed' | 'declined'
+    captions?: string[]
+    segments?: number
+    review?: ContactCallReview
+  }
+}
+
 export interface StaffCaseRow {
   caseId: CaseId
   unitLabel: string
@@ -158,6 +189,8 @@ export interface StaffCaseRow {
   status: CaseStatus
   headline: string
   handledBy: 'assistant' | 'team'
+  /** Additional information available to staff about a personal takeover. */
+  staffHandler?: { kind: 'self' | 'available' } | { kind: 'named'; name: string }
   signals: SignalKind[]
   openedAt: IsoTime
   waitingSince?: IsoTime
@@ -196,7 +229,12 @@ export interface TicketRow {
   status: TicketStatus
   /** Who has to do something next, in one line. */
   nextStep: string
+  nextCall?: { kind: ContactCallTask['kind']; contactName?: string }
   owner: 'agent' | 'contractor' | 'staff' | 'guest'
+  /** Team responsible for a staff action, which may differ from the ticket's service team. */
+  actionTeam?: Team
+  /** Resolved links are absent from the open-case list but can still belong to a shared ticket. */
+  resolvedCases?: { caseId: CaseId; unitLabel: string }[]
   contractorId?: ContractorId
   contractorName?: string
   dueBy?: IsoTime
@@ -273,6 +311,10 @@ export interface StaffCaseView {
   status: CaseStatus
   category: string | null
   handledBy: 'assistant' | 'team'
+  /** Whether this signed-in session owns the case or can take it over. */
+  staffControl?: 'mine' | 'available' | 'other'
+  /** This session can return the chat directly, without ending or reviewing an audio call. */
+  canReturnChat?: true
   summary: string[]
   /** label: plain words for the fact (from the playbook), value already readable. */
   facts: { key: string; label?: string; value: FactValue; provenance: FactProvenance; at: IsoTime }[]

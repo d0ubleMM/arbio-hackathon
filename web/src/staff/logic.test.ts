@@ -31,6 +31,8 @@ describe('tickets by who acts next', () => {
     expect(ownerGroup({ owner: 'contractor', team: 'maintenance' })).toBe('technician')
     expect(ownerGroup({ owner: 'staff', team: 'maintenance' })).toBe('team:local_ops')
     expect(ownerGroup({ owner: 'staff', team: 'guest_experience' })).toBe('team:guest_experience')
+    expect(ownerGroup({ owner: 'staff', team: 'maintenance', actionTeam: 'finance' })).toBe('team:finance')
+    expect(ownerGroup({ owner: 'staff', team: 'local_ops', actionTeam: 'maintenance' })).toBe('technician')
     expect(ownerGroup({ owner: 'agent', team: 'maintenance' })).toBe('agent')
   })
 

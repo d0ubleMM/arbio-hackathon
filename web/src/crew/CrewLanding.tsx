@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { WorkspaceBrand } from '../app/WorkspaceBrand'
 import { Navigate } from 'react-router'
 import { RoleHome } from './Portal'
 
@@ -28,7 +29,7 @@ export function CrewLanding() {
   if (destination === 'maintenance' || destination === 'cleaning') return <Navigate replace to={'/crew/' + destination} />
   if (destination === 'choose') return <RoleHome />
   return <main className="crew" aria-live="polite">
-    <span className="wordmark">arbio</span>
+    <WorkspaceBrand/>
     {destination === 'loading' ? <p>Aufträge werden geladen …</p> : <>
       <h1>Aufträge gerade nicht erreichbar</h1>
       <button onClick={() => { setDestination('loading'); setAttempt(n => n + 1) }}>Erneut versuchen</button>

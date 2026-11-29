@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import type { GuestAnswerRequest, GuestCaseView, GuestHomeView, GuestMessage, GuestVideoEntry, MessageId, VerificationPurpose } from '@core/contracts'
+import type { GuestAnswerRequest, GuestCaseView, GuestHomeView, GuestVideoEntry, VerificationPurpose } from '@core/contracts'
 import { api, urls, type ApiError, type ApiResult } from '../api/client'
 import { applyResult, applyView, emptyScoped, readScoped, scopeOf, type Scope, type ScopedState } from '../api/scope'
 import { newerView, useEventStream, type StreamStatus } from '../api/useEventStream'
@@ -42,14 +42,6 @@ export interface GuestCaseData {
   actions: GuestCaseActions
   reload: () => void
 }
-
-const demoMessage = (text: string, at: string): GuestMessage => ({
-  id: `msg-local-${at}` as MessageId,
-  from: 'guest',
-  text,
-  at: at as GuestMessage['at'],
-  mediaIds: [],
-})
 
 /** Applies a pushed or returned view, unless it was started for another scope or describes another case. */
 export function applyGuestCaseView(state: ScopedState<GuestCaseView>, from: Scope, current: Scope, caseId: string, next: GuestCaseView): ScopedState<GuestCaseView> {
@@ -148,10 +140,10 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
       const go = () => navigate(fixturePath(next))
       if (delayMs) setTimeout(go, delayMs)
       else go()
-    } else {
-      flash('demo')
+      return true
     }
-    return true
+    flash('demo')
+    return false
   }
 
   const run = useCallback(async (call: () => Promise<ApiResult<GuestCaseView>>, onError?: (error: ApiError) => void): Promise<boolean> => {
@@ -197,14 +189,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
       return run(() => api.guestPlanCorrect(token, caseId, { planId: plan.planId, version: plan.version, text }))
     },
     message: async (text, checkId) => {
-      if (fixture) {
-        const at = new Date(Date.parse(fixture.now) + 30_000).toISOString()
-        setState((current) => {
-          const shown = current.scope === scope ? current.view : fixture.view
-          return shown ? { scope, view: { ...shown, messages: [...shown.messages, demoMessage(text, at)] }, error: null } : current
-        })
-        return demoStep('message', 900)
-      }
+      if (fixture) return false
       let stale = false
       const sent = await run(() => api.guestMessage(token, caseId, { text, ...(checkId && { checkId }) }),
         error => { stale = error.code === 'completion_changed' })
@@ -221,9 +206,8 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     },
     human: async () => {
       if (fixture) {
-        setHumanAsked(true)
-        flash('human')
-        return true
+        flash('demo')
+        return false
       }
       const ok = await run(() => api.guestHuman(token, caseId))
       if (ok) {
@@ -370,7 +354,8 @@ export function useGuestHome(token: string, demoName: string | null): GuestHomeD
   const caseHref = (caseId: string) => {
     const base = `/c/${encodeURIComponent(token)}/case/${encodeURIComponent(caseId)}`
     if (!fixture) return base
-    return `${base}?demo=${fixture.caseLinks[caseId] ?? 'guest-on-the-way'}`
+    const example = findFixture(fixture.caseLinks[caseId] ?? '')
+    return example?.kind === 'guestCase' && example.view.caseId === caseId ? fixturePath(example) : '/demo/unavailable'
   }
 
   const openCase = async (text: string, lang: Lang): Promise<ApiError | null> => {
