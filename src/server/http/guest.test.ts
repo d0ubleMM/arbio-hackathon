@@ -102,6 +102,61 @@ describe('guest routes append the documented events', () => {
     expect(view.messages[0]?.text).toBe('No hot water')
   })
 
+  it('rejects a reply to a resolved service callback prompt after the booking withdraws service contact', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const token = h.guestToken('r_now')
+    const getReservation = h.deps.directory.getReservation.bind(h.deps.directory)
+    vi.spyOn(h.deps.directory, 'getReservation').mockImplementation(id => {
+      const booking = getReservation(id)
+      return booking && { ...booking, serviceContactAllowed: false }
+    })
+    await h.engine.submit([
+      system({ type: 'case.resolved', caseId, confirmedBy: 'staff' }),
+      system({ type: 'agent.message_sent', caseId, messageId: asId('m_service_callback'), kind: 'info',
+        text: 'Would you like a callback?', serviceFollowUp: { phase: 'callback_offered' } }),
+    ])
+    const result = await h.app.fetch(json('POST', `/api/g/${token}/cases/${caseId}/messages`, { text: 'Please call me back.' }))
+    expect(result.status).toBe(409)
+    expect(h.engine.events.filter(({ payload }) => payload.type === 'guest.message_received')).toEqual([])
+  })
+
+  it('keeps an ordinary guest contact separate from a service callback prompt that opens in the writer queue', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const submit = h.engine.submit.bind(h.engine)
+    vi.spyOn(h.engine, 'submit').mockImplementationOnce(async (...args) => {
+      await submit([system({ type: 'agent.message_sent', caseId, messageId: asId('m_service_callback'), kind: 'info',
+        text: 'Would you like a callback?', serviceFollowUp: { phase: 'callback_offered' } })])
+      return submit(...args)
+    })
+    const response = await h.app.fetch(json('POST', `/api/g/${h.guestToken('r_now')}/cases/${caseId}/messages`, { text: 'Please call me back.' }))
+    expect(response.status).toBe(200)
+    const state = h.engine.world().cases[caseId]
+    expect(state.serviceFollowUp).toMatchObject({ phase: 'callback_offered' })
+    expect(state.serviceFollowUp?.reply).toBeUndefined()
+    expect(h.engine.events.filter(({ payload }) => payload.type === 'human.requested')).toHaveLength(1)
+    expect(lastPayload(h)).toMatchObject({ type: 'guest.message_received', text: 'Please call me back.', serviceReply: false })
+  })
+
+  it('keeps a repeated web callback request with the existing service desk task', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const sibling = await openCase(h)
+    const cs = h.engine.world().cases[caseId]
+    await h.engine.submit([system({
+      type: 'question.asked', questionId: asId('q_existing_callback'), caseIds: [caseId], kind: 'other',
+      subject: { kind: 'free' }, team: 'guest_comms', urgency: 'now', text: 'Return the guest’s call',
+      why: 'Service callback', bundleKey: 'service/callback/' + cs.reservationId,
+      scopeHint: { level: 'unit', unitId: cs.unitId, buildingId: cs.buildingId },
+    })])
+    const path = `/api/g/${h.guestToken('r_now')}/cases/${sibling}/messages`
+    expect((await h.app.fetch(json('POST', path, { text: 'Please call me back.' }))).status).toBe(200)
+    expect(h.engine.events.filter(({ payload }) => payload.type === 'human.requested' || payload.type === 'guest.message_received')).toEqual([])
+    expect((await h.app.fetch(json('POST', path, { text: 'I want to speak to a person.' }))).status).toBe(200)
+    expect(h.engine.events.filter(({ payload }) => payload.type === 'human.requested')).toHaveLength(1)
+  })
+
   it('appends a guest message and answers with the guest view', async () => {
     const h = createHarness()
     const caseId = await openCase(h)
@@ -110,6 +165,22 @@ describe('guest routes append the documented events', () => {
     expect(lastPayload(h)).toMatchObject({ type: 'guest.message_received', caseId, text: 'Still cold', via: 'chat', mediaIds: [] })
     expect(h.engine.events.at(-1)?.actor).toEqual({ kind: 'guest', reservationId: 'r_now' })
     expect((await bodyOf<GuestCaseView>(response)).headline).toBe(`seq ${h.engine.events.length}`)
+  })
+
+  it('does not accept browser-supplied acoustic evidence on the guest message route', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const response = await h.app.fetch(json('POST', `/api/g/${h.guestToken('r_now')}/cases/${caseId}/messages`, {
+      text: 'I can see the display.', voiceSource: 'call',
+      voiceEmotion: { label: 'upset', confidence: 1, model: 'fixture' },
+    }))
+    expect([200, 400]).toContain(response.status)
+    expect(h.engine.world().cases[caseId].serviceRecovery).toBeUndefined()
+    for (const { payload } of h.engine.eventsOfCase(caseId)) {
+      if (payload.type !== 'guest.message_received') continue
+      expect(payload.voiceSource).toBeUndefined()
+      expect(payload.voiceEmotion).toBeUndefined()
+    }
   })
 
   it('refuses invalid bodies without echoing them', async () => {

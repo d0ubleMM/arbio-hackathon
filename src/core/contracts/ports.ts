@@ -172,6 +172,8 @@ export interface Transcript {
   text: string
   language?: LanguageTag
   durationSeconds?: number
+  /** Actual language estimate from a local recognizer operating in language-detection mode. */
+  detectedLanguage?: { language: LanguageTag; confidence: number }
   /** Timed segments where the provider returns them (corrected for the provider's delay). */
   segments?: { text: string; startSeconds?: number; stopSeconds?: number }[]
 }
@@ -186,7 +188,7 @@ export interface SttStream {
 export interface SpeechToText {
   readonly ref: ModelRef
   /** Transcribes a finished recording (voice note, narration of a video, dictated answer). */
-  transcribe(input: { audio: Uint8Array; mime: string; languageHint?: LanguageTag }): Promise<Transcript>
+  transcribe(input: { audio: Uint8Array; mime: string; languageHint?: LanguageTag; detectLanguage?: boolean }): Promise<Transcript>
   /** Extension: real-time transcription. Absent if the adapter does not support it. */
   openStream?(options: {
     sampleRate: number

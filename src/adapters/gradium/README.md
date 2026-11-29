@@ -1,6 +1,6 @@
 # Transcribing voice notes
 
-Use `createGradiumSpeechToText(config, deps)` for the server's recording adapter. For private voice notes, configure the local whisper.cpp command:
+Private guest recordings and spoken staff answers use the case engine's `createLocalSpeechToText` adapter. Configure local whisper.cpp on the server.
 
 - Set `LOCAL_WHISPER_MODEL` to the path to a local whisper.cpp model.
 - Install `whisper-cli` and `ffmpeg` on the server. Set `LOCAL_WHISPER_BIN` if the CLI is outside the server's executable search path.

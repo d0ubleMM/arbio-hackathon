@@ -36,6 +36,7 @@ import type {
   VerificationRequestStore,
   VerificationService,
 } from './ports'
+import type { VoiceEmotionRecognizer } from './voice-emotion'
 import type {
   Building,
   Contractor,
@@ -142,6 +143,7 @@ export interface EngineDeps {
     speechToText: SpeechToText
     /** Guest recordings and private staff answers use only this on-host transcriber, when installed. */
     localSpeechToText?: SpeechToText
+    voiceEmotion?: VoiceEmotionRecognizer
     textToSpeech?: TextToSpeech
   }
   channels: {
@@ -178,6 +180,7 @@ export interface HttpDeps {
   phoneTicketFiling?: (caseId: CaseId, generation: string | null, since: number) => import('./views').CallTicketFiling | undefined
   crewVisitAnalysis?: import('./crew-visit-processing').CrewVisitProcessing
   guestWhatsApp?: {
+    pendingCallback?(id: ReservationId): boolean
     available(stay: ReservationId): boolean
     invite(stay: ReservationId): string | undefined
     videoEntry?(stay: ReservationId, caseId: CaseId): {step: 'request' | 'pair'; url: string; sandboxJoinUrl?: string} | undefined

@@ -1,6 +1,7 @@
 import { workCheckReference } from '../guest-turns'
 import { compensationRequestTurn, currentCompensationEntry, requestReference } from '../compensation-request'
 import { guestInputCount } from '../ticket-desk'
+import { scheduleAfterResolution } from '../service-recovery/state'
 import { freshWifiEpisode } from '../wifi'
 import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
 import type {
@@ -254,7 +255,7 @@ export const caseHandlers = {
 
   'guest.message_received': onCase((c, p, at) => {
     const workCheckKey = workCheckReference(c, p)
-    const transcript = [...c.transcript, { id: p.messageId, from: 'guest' as const, text: p.text, at, via: p.via, mediaIds: [...p.mediaIds],
+    const transcript = p.voiceEmotion && !p.text.trim() ? c.transcript : [...c.transcript, { id: p.messageId, from: 'guest' as const, text: p.text, at, via: p.via, mediaIds: [...p.mediaIds],
       ...(workCheckKey && { relatesTo: { workCheckKey } }) }]
     if (workCheckKey) return { ...c, transcript }
     return { ...c, transcript, guestContactCount: c.guestContactCount + 1, ...afterGuest(c, 'guest.message_received', at) }
@@ -331,7 +332,9 @@ export const caseHandlers = {
       ...c.transcript,
       { id: p.messageId, from: 'agent', text: p.text, at, kind: p.kind, mediaIds: [], ...optional('relatesTo', p.relatesTo) },
     ],
-    status: caseStatusAfterAgentMessage(c.status, p.kind),
+    status: p.serviceFollowUp || p.makeRightAsk ? c.status : caseStatusAfterAgentMessage(c.status, p.kind),
+    ...(p.serviceFollowUp && { serviceFollowUp: { ...p.serviceFollowUp, at, ...optional('replyMessageId', c.serviceFollowUp?.replyMessageId) } }),
+    ...(p.makeRightAsk && { serviceRecovery: 'asked' as const }),
     lastAgentActivityAt: at,
   })),
 
@@ -401,13 +404,15 @@ export const caseHandlers = {
   'case.resolved': onCase(({ activeStaffReturnNoteId: _note, waitBeforeHandover: _wait, ...c }, p, at) => ({
     ...c,
     resolution: { ...c.resolution, resolvedAt: at, confirmedBy: p.confirmedBy },
+    ...optional('serviceFollowUp', scheduleAfterResolution(c, p.confirmedBy, at)),
     status: caseStatusAfter(c.status, 'case.resolved'),
   })),
 
-  'case.reopened': onCase(({ activeStaffReturnNoteId: _note, waitBeforeHandover: _wait, ...c }) => ({
+  'case.reopened': onCase(({ activeStaffReturnNoteId: _note, waitBeforeHandover: _wait, serviceFollowUp, ...c }, p) => ({
     ...c,
     ...(c.playbookId === 'wifi' ? freshWifiEpisode(c) : {}),
     resolution: { reopenCount: c.resolution.reopenCount + 1 },
+    ...(p.fromServiceFollowUp && serviceFollowUp?.phase === 'callback_offered' && { serviceFollowUp }),
     status: caseStatusAfter(c.status, 'case.reopened'),
   })),
 

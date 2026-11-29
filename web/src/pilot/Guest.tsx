@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { GuidedInspection } from './GuidedInspection'
 import { GuestAppointment } from './Appointment'
 import { GuestEntryConsent } from './EntryConsent'
+import { GuestServiceVoucher } from './ServiceActions'
 import { GuestPlaybackControls } from '../voice/GuestVoicePlayback'
 import { VoiceHandover } from '../voice/VoiceHandover'
 import { GuestChatAttachment } from './GuestChatAttachment'
@@ -179,6 +180,9 @@ function ScopedGuestView({
       <LinkFeedback t={t} error={record.error} retry={refresh}/>
       <Feedback t={t} error={resume.error} retry={() => void resume.run(resumeChat)} />
       {!readOnly && <div className="gc-actions">
+              {data.serviceVoucher && (
+                <GuestServiceVoucher voucher={data.serviceVoucher} api={api} language={language} t={t} refresh={refresh} />
+              )}
               {plan && (
                 <section className="pl-panel callout">
                   <h2>{t('Dein Plan', 'Your plan')}</h2>

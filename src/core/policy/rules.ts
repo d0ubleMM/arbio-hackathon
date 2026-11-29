@@ -53,6 +53,7 @@ const rulesObject = z.strictObject({
     seniorApprovalAbove: money,
     seniorApprovalTeam: team,
     fixFirst: z.boolean(),
+    serviceRecoveryVoucher: money.optional(),
   }),
   // An enum-keyed record is exhaustive: every system action needs an entry, so none is allowed by omission.
   systemActions: z.record(z.enum(SYSTEM_ACTIONS), z.strictObject({ verification: verificationPurpose.optional(), staffApproval: z.boolean() })),

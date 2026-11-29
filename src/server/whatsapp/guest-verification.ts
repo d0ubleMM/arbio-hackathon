@@ -1,5 +1,5 @@
 import { isoTime, type CaseId, type CaseState, type Engine, type GuestAsk, type HttpDeps, type ReservationId, type VerificationPurpose } from '@core/contracts'
-import { guestRequestedCompensation } from '@core/compensation-request'
+import { canVerifyCompensation, currentServiceVoucher, serviceVoucherAcceptance } from '@core/compensation-request'
 import { confirmedEntry } from '@core/decision/reactions/plan'
 import { guestOwnsCase } from '@core/guest-access'
 import { text } from '@core/visibility/labels'
@@ -33,7 +33,10 @@ function lastRequest(engine: Engine, cs: CaseState, purpose: VerificationPurpose
 }
 
 export function currentVerificationAsk(engine: Engine, cs: CaseState, visibleAsk: GuestAsk | undefined): VerificationAsk | undefined {
-  if (cs.status === 'resolved') return
+  if (cs.status === 'resolved') {
+    return visibleAsk?.kind === 'verification' && visibleAsk.purpose === 'accept_compensation' &&
+      currentServiceVoucher(cs, 'accepted') ? visibleAsk : undefined
+  }
   if (visibleAsk?.kind === 'verification') return visibleAsk
   if (handedToTeam(cs) || (visibleAsk && visibleAsk.kind !== 'human_offer') || !cs.verifications.some(v => v.status === 'failed')) return
   // A failed challenge may itself offer a person. Keep any unrelated question or handoff in front.
@@ -48,15 +51,19 @@ export function currentVerificationAsk(engine: Engine, cs: CaseState, visibleAsk
     const prompt = events.findLast(e => e.payload.type === 'agent.message_sent' && ['question', 'instruction', 'offer', 'check'].includes(e.payload.kind))
     if (prompt && prompt.seq > last.seq && prompt.causedBy !== last.id) return
   }
-  if (p.purpose === 'accept_compensation' && !guestRequestedCompensation(cs)) return
+  if (p.purpose === 'accept_compensation' && !canVerifyCompensation(cs)) return
   return {kind: 'verification', purpose: p.purpose, prompt: text(`ask.verification.${p.purpose}`, cs.language)}
 }
 
 export function verificationAskKey(engine: Engine, cs: CaseState, ask: GuestAsk | undefined): string | undefined {
-  if (ask?.kind !== 'verification' || cs.status === 'resolved') return
+  if (ask?.kind !== 'verification') return
   const state = cs.verifications.find(item => item.purpose === ask.purpose)
   const request = lastRequest(engine, cs, ask.purpose)
   if (!state || !request || state.status === 'passed') return
+  if (cs.status === 'resolved') {
+    const cause = ask.purpose === 'accept_compensation' && serviceVoucherAcceptance(cs, engine.eventsOfCase(cs.id))
+    if (!cause || request.causedBy !== cause) return
+  }
   if (state.status === 'requested') return `verification/${ask.purpose}/${request.id}`
   const failed = engine.eventsOfCase(cs.id).findLast(e => e.payload.type === 'verification.completed' && e.payload.purpose === ask.purpose)
   if (failed && failed.seq > request.seq && failed.payload.type === 'verification.completed' && !failed.payload.ok) {
@@ -71,14 +78,14 @@ export async function answerVerification(deps: HttpDeps, input: {
   const scope = () => {
     if (!input.stillAuthorized()) return
     const world = engine.world(), cs = world.cases[input.caseId], stay = directory.getReservation(input.stayId)
-    if (!cs || cs.channel !== 'whatsapp' || cs.status === 'resolved' || !stay || stay.status === 'cancelled' ||
+    if (!cs || cs.channel !== 'whatsapp' || !stay || stay.status === 'cancelled' ||
         cs.unitId !== stay.unitId || !guestOwnsCase(cs, stay) ||
         !(Date.parse(stay.checkOut) + 86_400_000 > +deps.clock.now())) return
     const visible = deps.core.visibility.guestCase(world, cs.id, viewDeps(deps)).pendingAsk
     const ask = currentVerificationAsk(engine, cs, visible)
     if (!ask || verificationAskKey(engine, cs, ask) !== input.expectedKey) return
     const request = lastRequest(engine, cs, ask.purpose)
-    if (!request || (ask.purpose === 'accept_compensation' && !guestRequestedCompensation(cs))) return
+    if (!request || (ask.purpose === 'accept_compensation' && !canVerifyCompensation(cs))) return
     if (ask.purpose === 'entry_consent') {
       const entry = confirmedEntry(cs, isoTime(deps.clock.now()))
       if (!entry || entry.confirmationId !== request.causedBy) return

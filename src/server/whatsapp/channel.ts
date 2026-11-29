@@ -18,21 +18,27 @@ import {
   type NewEvent,
   type Reservation,
   type ReservationId,
+  type ServiceReplyContext,
   type TicketId,
 } from '@core/contracts'
 import { guestOwnsCase } from '@core/guest-access'
 import { firstVisualReport, visualCallStep } from '@core/decision/visual-intake'
 import { pick } from '@shared/i18n'
 import { liveCaseAccessible } from '@core/live-access'
+import { interpretServiceReply, serviceBookingAllows, serviceReplyContext, serviceReplyTo } from '@core/service-recovery/state'
+import { hasServiceCallback } from '@core/service-recovery/service'
 import { DESK_PLAYBOOK, fieldWorkComplete } from '@core/ticket-desk'
-import { compensationRequestTurn, currentCompensationEntry, requestReference } from '@core/compensation-request'
+import { compensationRequestTurn, currentCompensationEntry, currentServiceVoucher, requestReference } from '@core/compensation-request'
 import { arrivalReply, currentArrivalNotice, reviewVisitDelivery, looksLikeVisitReply } from '../crew/arrival'
 import { viewDeps } from '../http/guards'
 import { callbackNotice, fingerprint, type Peer, type WhatsAppStore } from './store'
 import { SendError, type WhatsAppConfig } from './provider'
+import { guestMediaReceipt } from '../engine/media-budget'
+import { whatsAppMediaMessageId } from './media'
 
 import { videoRequestRef, type guestVideo } from './guest-video'
 import { classifyGuestTurn } from '../voice-handover/interpret'
+import { verificationCommand } from './guest-verification'
 import { whatsAppCallLink } from '../phone-handoff/agent-room'
 import { callbackCode, guestContact, repeatsCameraLink } from './contact'
 import {createCrewChat,type CrewTools} from './crew'
@@ -43,12 +49,13 @@ type Hooks = {
   video?: ReturnType<typeof guestVideo>
   crewTools?:CrewTools
   phone?: (id: CaseId, sender: string, callback?: {requestId:string}) => Promise<string | undefined>
-  phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
+  phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'> & Partial<Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'pendingCallback'>>
   agentRooms?: import('../phone-handoff/agent-room').WhatsAppAgentCalls
   attach?: (
     id: CaseId,
     message: Inbound,
     stillPaired: () => boolean,
+    serviceReply?: ServiceReplyContext,
   ) => Promise<{ status: 'attached' | 'retry' | 'rejected' }>
 }
 // Keep private call credentials out of incident reports, captions and message spools.
@@ -82,6 +89,12 @@ const cameraLabel = (language: string) => language.startsWith('de') ? 'Live-Kame
 const legacyCameraLink = /^(?:Live-Kamera öffnen: |Open the live camera: )https?:\/\/[^\s/]+\/c\/[\w-]+\/case\/([\w-]+)\?live=1$/u
 const yes = /^(?:ja|yes|passt|behoben|fixed|gelöst|geloest|bestätigen|confirm|works)[.! ]*$/iu
 const no = /^(?:nein|no|noch nicht|not fixed|nope)[.! ]*$/iu
+const servicePrefix = 'service/'
+const serviceKey = (phase: string, at: string) => servicePrefix + phase + '/' + at
+function currentServiceKey(c: CaseState): string | undefined {
+  const follow = serviceReplyContext(c)
+  if (follow) return serviceKey(follow.phase, follow.at)
+}
 export function createGuestWhatsApp(
   deps: HttpDeps,
   store: EventStore,
@@ -106,6 +119,18 @@ export function createGuestWhatsApp(
       Date.parse(r.checkOut) + day > at
     )
   }
+  function pendingCallback(id: ReservationId): boolean {
+    const pending = hooks.phoneControls?.pendingCallback
+    const stay = directory.getReservation(id)
+    if (!pending || !stay) return false
+    return Object.values(engine.world().cases).some(c => {
+      if (c.channel !== 'whatsapp' || c.unitId !== stay.unitId || !guestOwnsCase(c, stay)) return false
+      const linked = db.destination(c.id, Number.MAX_SAFE_INTEGER)
+      return !!linked && linked.stay === id && linked.guest === stay.guestId &&
+        pending(c.id, linked.phone)
+    })
+  }
+
   function web(id: ReservationId, caseId: CaseId) {
     const token = deps.tokens.issueGuestToken(id).token
     return new URL(
@@ -347,8 +372,94 @@ export function createGuestWhatsApp(
         .some((e) => e.payload.type === 'guest.message_received' && e.payload.messageId === messageId),
     )
     const promptCase = lastPrompt && histories.find(c => c.id === lastPrompt.caseId)
-    const prompted = promptCase?.status === 'resolved' ? undefined : promptCase
-    const active = previous ?? (newIssue ? undefined : prompted ?? histories.filter((c) => c.status !== 'resolved').sort((a, b) => b.lastSeq - a.lastSeq)[0])
+    const servicePrompt = lastPrompt?.askKey?.startsWith(servicePrefix) ? lastPrompt : undefined
+    if (!urgent && servicePrompt && (quoted || servicePrompt.delivered && m.decisionPrompt === servicePrompt.ref) &&
+        !privateCode && !verificationCommand(original) && !video) {
+      const target = histories.find(c => c.id === servicePrompt.caseId)
+      const context = target && serviceReplyContext(target, pendingCallback(stay.id))
+      const intended = context && interpretServiceReply(context.phase, { text: original })
+      const audio = quoted && m.message_type === 'audio' && hooks.attach
+      // A signed quote binds a callback choice to the service offer. An unquoted decline leaves
+      // an existing native invitation answerable through its own callback controls.
+      const nativeInvite = !quoted && contact === 'cancel_callback' && histories.some(c =>
+        c.status !== 'resolved' && db.callbackInvitation(from, stay.id, c.id, at))
+      const serviceContact = context?.phase === 'callback_offered' &&
+        (intended === 'asap' || intended === 'decline' && !nativeInvite)
+      const competing = histories.some(c => c.id !== target?.id && c.status !== 'resolved')
+      const eligible = target && context && (audio || intended !== undefined &&
+        (!contact || serviceContact) &&
+        (quoted || !competing && intended !== 'reported_fault') &&
+        serviceReplyTo(target, { type: 'guest.message_received', caseId: target.id, messageId,
+          text: original, via: 'chat', mediaIds: [], serviceReply: context }) !== undefined)
+      if (target && context && eligible) {
+        if (previous ||
+            audio && guestMediaReceipt(engine.eventsOfCase(target.id), whatsAppMediaMessageId(m.message_uuid))) return
+        const stillAuthorized = (current: CaseState | undefined) => {
+          const paired = db.peer(from)
+          return servicePrompt.delivered && !servicePrompt.ambiguous && m.decisionPrompt === servicePrompt.ref &&
+            !!paired && paired.stay === peer.stay && paired.guest === peer.guest &&
+            valid(paired.stay, paired.guest) && !!current && serviceBookingAllows(current, directory.getReservation(paired.stay)) &&
+            currentServiceKey(current) === servicePrompt.askKey &&
+            !!context.nativeCallbackPending === pendingCallback(stay.id)
+        }
+        const tryCase = () => {
+          const instruction = target.language.startsWith('de') ? 'Bitte antworte auf die aktuelle Frage in deinem Fall: ' :
+            'Please reply to the current question in your case: '
+          reply(instruction + web(peer.stay, target.id), peer, target.id)
+        }
+        if (!stillAuthorized(target)) { tryCase(); return }
+        if (audio) {
+          const result = await audio(target.id, m, () => stillAuthorized(engine.world().cases[target.id]), context)
+          if (result.status === 'retry') throw Error('Retry service audio attachment')
+          if (result.status === 'rejected') tryCase()
+        } else {
+          const submitted = await engine.submit([{ actor: { kind: 'guest', reservationId: peer.stay },
+            payload: { type: 'guest.message_received', caseId: target.id, messageId, text: original.slice(0, 4000),
+              via: 'chat', mediaIds: [], serviceReply: context } }], current => stillAuthorized(current.cases[target.id]), { atomic: true })
+          if (!submitted.length) throw Error('Service question changed during WhatsApp intake')
+        }
+        return
+      }
+      if (!quoted && competing && intended !== undefined && intended !== 'reported_fault' &&
+          intended !== 'repair_failed' && (!contact || serviceContact)) {
+        reply(target?.language.startsWith('de') ? 'Bitte antworte direkt auf die passende Frage.' :
+          'Please use WhatsApp Reply on the question you are answering.', peer)
+        return
+      }
+      const quotedCallback = quoted && servicePrompt.askKey?.startsWith(servicePrefix + 'callback_offered/') &&
+        interpretServiceReply('callback_offered', { text: original }) !== undefined
+      if (quotedCallback || quoted && !contact && (audio || yes.test(original) || no.test(original) ||
+          typeof interpretServiceReply('awaiting_rating', { text: original }) === 'object')) {
+        reply(target?.language.startsWith('de') ? 'Bitte antworte direkt auf unsere aktuelle Frage.' :
+          'Please reply directly to our current question.', peer, target?.id)
+        return
+      }
+    }
+    // A substantive message written in reply to a delivered checkout prompt still belongs
+    // to that conversation, even when it was not a rating or callback choice.
+    const serviceThread = !urgent && servicePrompt?.delivered && !servicePrompt.ambiguous && m.decisionPrompt === servicePrompt.ref &&
+      original && !privateCode && !contact && !yes.test(original) && !no.test(original) ? histories.find(c =>
+        c.id === servicePrompt.caseId && serviceBookingAllows(c, stay) &&
+        (quoted || c.status !== 'resolved' && currentServiceKey(c) === servicePrompt.askKey)) : undefined
+    const prompted = serviceThread ?? (lastPrompt && !servicePrompt
+      ? histories.find(c => c.id === lastPrompt.caseId && (c.status !== 'resolved' || !contact &&
+          isGuestDecision(lastPrompt.askKey) && (currentServiceVoucher(c, 'offered') || currentServiceVoucher(c, 'accepted')) &&
+          decisions.question(c)?.key === lastPrompt.askKey)) : undefined)
+    const openCases = histories.filter(c => c.status !== 'resolved').sort((a, b) => b.lastSeq - a.lastSeq)
+    const nativeCode = urgent ? undefined : callbackCode(receivedText)
+    // A later service prompt does not erase the case binding of an in-flight phone invitation.
+    const invited = !quoted && servicePrompt && (nativeCode || contact === 'cancel_callback')
+      ? openCases.filter(c => db.callbackInvitation(from, stay.id, c.id, at)) : []
+    // An explicit offer choice can still need clarification when a later checkout message arrived.
+    const voucherCases = !quoted && !prompted && /^(?:accept|decline|annehmen|ablehnen)[.! ]*$/iu.test(original)
+      ? histories.filter(c => currentServiceVoucher(c, 'offered') && decisions.question(c)?.key.startsWith('compensation/')) : []
+    if (!previous && voucherCases.length > 1) {
+      reply(voucherCases[0].language.startsWith('de') ? 'Bitte antworte direkt auf das passende Gutscheinangebot.' :
+        'Please use WhatsApp Reply on the voucher offer you are answering.', peer)
+      return
+    }
+    const active = previous ?? (newIssue ? undefined : prompted ?? (invited.length === 1 ? invited[0] : undefined) ??
+      (voucherCases.length === 1 ? voucherCases[0] : openCases[0]))
     const caseId = active?.id ?? asId<CaseId>('case-wa-' + reception.slice(0, 30))
     const mediaKind =
       m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video'
@@ -404,7 +515,7 @@ export function createGuestWhatsApp(
         (de ? 'Der KI-Anruf ist für diesen Fall gerade nicht verfügbar. Schreib uns hier weiter oder frag nach einem Mitarbeiter.' : 'The AI call is currently unavailable for this case. Continue in chat or ask to speak to the team.'),peer)
       return
     }
-    const code = urgent ? undefined : callbackCode(receivedText)
+    const code = nativeCode
     const notice = prompted?.id === caseId ? lastPrompt?.callbackNotice : undefined
     // Other service messages may follow an invitation. A bare code still belongs to its own
     // delivered invitation. An explicit quote or a current booking verification always takes priority.
@@ -419,6 +530,13 @@ export function createGuestWhatsApp(
       return
     }
     const confirmCode = code?.legacy || standalonePin ? code?.digits : undefined
+    const existingServiceCallback = () => {
+      reply(de ? 'Dein Rückruf ist bereits beim Kundenservice.' : 'Customer service already has your callback request.', peer, active?.id)
+    }
+    if (confirmCode && target && hasServiceCallback(engine.world(), stay)) {
+      existingServiceCallback()
+      return
+    }
     if (confirmCode || contact === 'cancel_callback') {
       if (db.hasReply('reply:' + reception)) return
       const matched = confirmCode && standalonePin ? target?.kind === 'invitation' : !quoted || !!target
@@ -499,6 +617,10 @@ export function createGuestWhatsApp(
     const human = !!original && classifyGuestTurn(deps.redactor!.forReservation(stay.id)(original)) === 'human_requested'
     const callback = contact === 'callback'
     const call = callback || contact === 'call'
+    if (callback && hasServiceCallback(engine.world(), stay)) {
+      existingServiceCallback()
+      return
+    }
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
     if (!urgent && !newIssue && !previous && !publicReport && (original || privateCode) && !human && !call && !video) {
@@ -632,7 +754,8 @@ export function createGuestWhatsApp(
       db.chat(caseId, peer, engine.world().seq)
       const written = await engine.submit(
         events,
-        (w) => (!active ? !w.cases[caseId] : w.cases[caseId]?.lastSeq === active.lastSeq),
+        (w) => (!active ? !w.cases[caseId] : w.cases[caseId]?.lastSeq === active.lastSeq) &&
+          (!serviceThread || serviceBookingAllows(w.cases[serviceThread.id], directory.getReservation(stay.id))),
         { atomic: true },
       )
       if (!written.length) throw Error('Case changed during WhatsApp intake')
@@ -838,7 +961,10 @@ export function createGuestWhatsApp(
     }
     if (text) {
       let key:string|undefined
-      if (p.type==='agent.message_sent' && (p.kind==='check' || p.kind==='instruction')) {
+      if (p.type === 'agent.message_sent' && p.serviceFollowUp &&
+          ['awaiting_response', 'awaiting_rating', 'callback_offered'].includes(p.serviceFollowUp.phase)) {
+        key = serviceKey(p.serviceFollowUp.phase, e.at)
+      } else if (p.type==='agent.message_sent' && (p.kind==='check' || p.kind==='instruction')) {
         const source=engine.eventsOfCase(cs.id).findLast(x=>x.seq<=e.seq &&
           (p.kind==='check' ? x.payload.type==='resolution.check_sent' :
            x.payload.type==='self_help.attempted' && x.payload.stepId===p.relatesTo?.stepId))
@@ -941,11 +1067,16 @@ export function createGuestWhatsApp(
             db.cancel(r.ref)
             continue
           }
+          if (r.askKey?.startsWith(servicePrefix)) {
+            const cs = r.caseId ? engine.world().cases[r.caseId] : undefined
+            const stay = p && directory.getReservation(p.stay)
+            if (!cs || !serviceBookingAllows(cs, stay) || currentServiceKey(cs) !== r.askKey) { db.cancel(r.ref); continue }
+          }
           if (r.stay && p && p.seen + day <= now()) {
             db.hold(r.ref, 'window')
             continue
           }
-          if (r.claim) {
+          if (r.claim && !isGuestDecision(r.askKey)) {
             const cs = r.caseId && engine.world().cases[r.caseId]
             const turn = cs && compensationRequestTurn(cs)
             if (!turn || requestReference(turn) !== r.claim) {
@@ -957,7 +1088,7 @@ export function createGuestWhatsApp(
           if (isGuestDecision(r.askKey) && r.caseId) {
             const cs = engine.world().cases[r.caseId]
             const q = cs && decisions.question(cs,decisions.viewOf(cs),r.answerStep)
-            if (!q || q.key !== r.askKey || db.latestAnswerStep(r.phone,r.stay,r.caseId,q.key) !== r.answerStep) {
+            if (!q || q.key !== r.askKey || q.claim !== (r.claim ?? undefined) || db.latestAnswerStep(r.phone,r.stay,r.caseId,q.key) !== r.answerStep) {
               db.cancel(r.ref)
               continue
             }
@@ -1002,7 +1133,7 @@ export function createGuestWhatsApp(
           } else if (r.reason === 'window' && r.caseId) {
             const cs = engine.world().cases[r.caseId]
             if (!cs) { db.cancel(r.ref); continue }
-            if (r.askKey && !isGuestDecision(r.askKey)) {
+            if (r.askKey && !isGuestDecision(r.askKey) && !r.askKey.startsWith(servicePrefix)) {
               const view = deps.core.visibility.guestCase(engine.world(), cs.id, viewDeps(deps))
               if (cs.status === 'resolved' || !matchesAsk(r.askKey, view.pendingAsk, cs)) {
                 db.cancel(r.ref)
@@ -1045,6 +1176,7 @@ export function createGuestWhatsApp(
     receive,
     async flush() { await Promise.all([flushEmergencies(), flushCases()]) },
     valid,
+    pendingCallback,
     async stop() {
       await Promise.all([urgentDelivery, pending])
     },

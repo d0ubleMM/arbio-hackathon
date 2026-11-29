@@ -115,7 +115,7 @@ const pilot = createPilotApp({
   realtime: realtimeKey && env.PILOT_REALTIME_ENABLED !== '0' ? {
     open: options => openRealtimeProvider({ ...options, apiKey: realtimeKey, model: env.GEMINI_MODEL_REALTIME?.trim() || undefined }),
     screenFrame: frameScreen,
-    transcribe: whisperModel ? createRealtimeTranscriber(whisperModel) : undefined,
+    transcribe: whisperModel ? createRealtimeTranscriber(whisperModel, env.LOCAL_WHISPER_BIN?.trim()) : undefined,
   } : undefined,
   origin: origin.origin,
   shareBaseUrl: shareOrigin?.origin,
@@ -187,6 +187,7 @@ function sync() {
       // Record main ownership before clustering work or publishing forecasts.
       try { await pilot.mainYield.refresh() }
       catch { await pilot.bridge.sync(); return }
+      await store.tickServiceRecovery().catch(() => console.error('Service follow-up will retry'))
       await pilot.workload.scanIncidents().catch(() => console.error('Incident check will retry'))
       await pilot.workload.refresh().catch(() => console.error('Guest estimate update will retry'))
       await pilot.refreshWifi().catch(() => console.error('Wi-Fi check will retry'))

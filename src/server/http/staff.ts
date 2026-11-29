@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isServiceVoucherApproval } from '../../core/contracts/service-recovery'
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { asId, isoTime } from '@core/contracts'
@@ -307,6 +308,7 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
     const body = await readJson(c, schema.staffAnswer)
     if (!body.ok) return body.response
     if (question.status !== 'open') return conflict(c)
+    if (!body.data.decision && isServiceVoucherApproval(question.subject)) return fail(c, 'invalid_request')
     if (!scopeFits(deps, body.data.store.scope)) return fail(c, 'invalid_request')
     const { value, decision, amount, ...rest } = body.data
     const payload: EventPayload = {

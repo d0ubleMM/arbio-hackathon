@@ -13,7 +13,7 @@ import type { Redactor } from '../../core/contracts/security'
 
 type VoiceDeps = Pick<HttpDeps,
   'tokens' | 'engine' | 'core' | 'clock' | 'directory' | 'playbooks' | 'policyRules' |
-  'config' | 'logger' | 'rateLimiter' | 'ids'>
+  'config' | 'logger' | 'rateLimiter' | 'ids' | 'guestWhatsApp'>
 
 type Reply = { id: string; from: string; text: string }
 type ReplyDeps = Pick<HttpDeps, 'logger' | 'rateLimiter'> & {

@@ -49,15 +49,13 @@ Keys are read from the repository-wide `../.env` (names in `.env.example`), only
 |---|---|---|
 | Brain | scripted scenarios (`src/brain/mock.ts`) | Gemini `generateContent`, latest frame inline, forced function calling (`mode: ANY`), enums filled from the brief, `store: false`. Default conversation model `gemini-4-hydrogen`. Scene changes and pointing use `gemini-3.5-flash-lite`. Set `GEMINI_MODEL_LIVE_VISION` to select another camera model |
 | Highlight box | fixed boxes | second call on the exact frame the brain saw (`GEMINI_MODEL_BOXES`, default `gemini-4-hydrogen`), `box_2d` 0-1000 converted to 0..1, delivered late; the page shows that frozen frame with the box |
-| Voice in | energy VAD + scripted lines; typing and choice buttons always work | Gradium STT WebSocket, `pcm_16000`, `delay_in_frames: 10`, end of turn from the `step` VAD (1 s horizon > 0.7) or push-to-talk release, then `flush` |
+| Voice in | energy VAD and scripted lines in mock mode | 16 kHz local PCM to whisper.cpp after a pause or push-to-talk release. Set `LOCAL_WHISPER_MODEL`, and optionally `LOCAL_WHISPER_BIN`. Typing and choices are available when the local model is missing |
 | Voice out | silent PCM paced like speech | Gradium TTS WebSocket, `pcm_24000`, voice Jule (de) / Marlowe (en) or `GRADIUM_VOICE_ID`; barge-in closes the socket |
 
-`LIVE_BRAIN` / `LIVE_VOICE`: `auto` (real if the key exists), `gemini|gradium`, or `mock`.
+`LIVE_BRAIN` selects the visual provider and `LIVE_VOICE` selects the spoken playback provider. Their `auto` settings select Gemini and Gradium when the relevant key is installed.
 The browser samples the camera every 350 ms while it is on. A changed view triggers a model turn, including after the guest has been silent. Stable views send a slower heartbeat. Turning off the camera, speaking, or handing over to a colleague cancels pending visual replies. Optional recording consent controls whether evidence can be saved.
 
-Gemini Live API as the brain was evaluated and not built: it answers with audio only (no text modality
-documented), so Gradium would not be the voice; audio plus video sessions end after 2 minutes without context
-compression; and a third-party benchmark put the cascade ahead. The `Brain` interface leaves room for it.
+Native Gemini Live accepts the locally transcribed, redacted guest turn and consented camera frames. The assistant's native audio plays when the local transcript matches its approved caption. If the model sends mismatched audio, the guest sees the approved caption. Configure the multilingual local Whisper model and CLI on the host.
 
 ## Mounting into the main server
 
@@ -183,7 +181,7 @@ of the correct stills (`dev/verify-check.ts`), to be checked on real photos.
 - Guest words and pictures are presented to the model as untrusted data; they cannot change tools or instructions.
 - The invitation delivered in the guest's WhatsApp chat opens the browser call. With
   `FEATURE_LIVE_INSPECTION=1` and server-side `GEMINI_API_KEY`, the consent page names Google Gemini Live.
-  Starting the call sends shared microphone audio and camera-on JPEGs over one BidiGenerateContent connection.
+  Starting the call opens one BidiGenerateContent connection for redacted text and camera-on JPEGs. Whisper processes guest microphone audio locally.
   The default is `gemini-3.8-live`; `GEMINI_MODEL_REALTIME` selects another supported model.
   `GEMINI_LIVE_ENABLED=0` selects the earlier guided inspection. The separate pilot retains its local speech redaction.
   Audio and preview frames are transient in Arbio. Recording consent separately controls stills, clips and configured room archives.

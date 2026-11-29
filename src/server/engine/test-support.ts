@@ -220,7 +220,8 @@ export function testDeps(options: { core?: CoreModules; live?: LiveInspectionSer
     clock,
     ids,
     core: options.core ?? fakeCore(),
-    models: { perception: createMockPerception(), decision: createRuleBasedDecisionModel(), speechToText: createMockSpeechToText() },
+    models: { perception: createMockPerception(), decision: createRuleBasedDecisionModel(), speechToText: createMockSpeechToText(),
+      localSpeechToText: createMockSpeechToText() },
     channels: { contractor: createMockMessaging(), verification: createMockVerification() },
     sinks: { analytics: createMemorySink(), tickets: createSimulatedTicketSystem() },
     security: {

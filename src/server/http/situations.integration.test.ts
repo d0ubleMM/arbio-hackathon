@@ -30,6 +30,10 @@ import { proactiveApi } from '@core/proactive'
 import { seedReference } from '@data/seed'
 import { createMemoryAnalytics, createMemorySink, createMockMessaging } from '@adapters/mock'
 import { createEngine } from '@server/engine'
+import { createEngineWithIo } from '@server/engine/engine'
+import { createEngineIoWith } from '@server/engine/io'
+import { encodeWav } from '@adapters/gradium/audio'
+import type { VoiceEmotionRecognizer } from '@core/contracts'
 import { testDeps } from '@server/engine/test-support'
 import { createRateLimiter } from '@server/security'
 import { createSimRoutes, importSnapshot } from '@server/sim'
@@ -55,11 +59,20 @@ const core: CoreModules = {
   proactive: proactiveApi,
 }
 
-async function rig() {
+async function rig(voiceEmotion?: VoiceEmotionRecognizer) {
   const base = testDeps({ core })
   const messaging = createMockMessaging({ clock: base.clock })
   const engineDeps = { ...base.deps, channels: { ...base.deps.channels, contractor: messaging } }
-  const engine = createEngine(engineDeps)
+  const engine = voiceEmotion ? createEngineWithIo(engineDeps, createEngineIoWith(engineDeps, {
+    mediaTools: {
+      async extractAudio(input) { return { ok: true, bytes: input.bytes, mime: 'audio/wav' } },
+      async stripVideo() { throw Error('Only audio is used by this fixture') },
+    },
+  })) : createEngine(engineDeps)
+  if (voiceEmotion) {
+    engineDeps.models.voiceEmotion = voiceEmotion
+    engineDeps.models.localSpeechToText = undefined
+  }
   await engine.start()
   const simDeps: SimDeps = {
     engine,
@@ -96,6 +109,37 @@ async function rig() {
   const app = createApp(deps, { webDistDir: '/nonexistent-web-dist' })
   return { app, engine, simDeps, tokens, imported, staffPasscode: '2468', voice: () => createVoiceCallRoutes(deps, engineDeps.security.redactor) }
 }
+
+it('accepts a current booking’s voice reply on a resolved case with an active follow-up and offers a callback', async () => {
+  const { app, engine, tokens } = await rig({ recognize: () => ({ label: 'upset', confidence: 0.93, model: 'fixture' }) })
+  try {
+    const reservationId = asId<ReservationId>(S01_RESERVATION)
+    const caseId = await engine.openCase({ reservationId, channel: 'web', language: 'en' })
+    const token = tokens.issueGuestToken(reservationId).token
+    const other = tokens.issueGuestToken(asId<ReservationId>(S03_RESERVATION)).token
+    const actor = { kind: 'system', component: 'test' } as const
+    const record = () => engine.eventsOfCase(caseId)
+    const upload = (grant: string, kind: 'audio' | 'photo') => app.request(`/api/g/${grant}/cases/${caseId}/media`, {
+      method: 'POST',
+      headers: { 'content-type': kind === 'audio' ? 'audio/wav' : 'image/jpeg', 'x-media-kind': kind, 'x-captured-live': '1' },
+      body: new Uint8Array(kind === 'audio' ? encodeWav(new Uint8Array(32_000), 16_000) : JPEG),
+    })
+    await engine.submit([{ actor, payload: { type: 'case.resolved', caseId, confirmedBy: 'staff' } }])
+    expect(await (await upload(token, 'audio')).json()).toMatchObject({ ok: false })
+    await engine.submit([{ actor, payload: { type: 'agent.message_sent', caseId, messageId: asId('m_follow_up'),
+      kind: 'check', text: 'Is everything working now?', serviceFollowUp: { phase: 'awaiting_response' } } }])
+    expect((await upload(other, 'audio')).status).toBe(404)
+    expect(await (await upload(token, 'photo')).json()).toMatchObject({ ok: false })
+    expect(await (await upload(token, 'audio')).json()).toMatchObject({ ok: true })
+    expect(record().find(e => e.payload.type === 'guest.message_received')).toMatchObject({
+      actor: { kind: 'guest', reservationId }, payload: { text: '', via: 'voice', voiceEmotion: { label: 'upset' } },
+    })
+    expect(engine.world().cases[caseId]).toMatchObject({ status: 'resolved', serviceFollowUp: { phase: 'callback_offered' } })
+    expect(record().filter(e => e.payload.type === 'case.handed_over')).toHaveLength(0)
+  } finally {
+    await engine.stop()
+  }
+})
 
 function request(method: string, path: string, init: { body?: unknown; headers?: Record<string, string> } = {}): Request {
   return new Request(`http://localhost${path}`, {

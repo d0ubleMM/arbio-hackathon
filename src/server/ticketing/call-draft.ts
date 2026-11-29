@@ -402,5 +402,10 @@ export function createTicketDraftRoutes(deps: HttpDeps, redactor: Redactor, opti
 /** The mount of the composition root: the model from the Gemini settings, speech from the local transcriber. */
 export function ticketDraftMount(deps: Omit<HttpDeps, 'mount'>, redactor: Redactor): { path: string; app: HttpApp } {
   const drafter = deps.config.gemini ? createGeminiTicketDrafter(deps.config.gemini, { logger: deps.logger, clock: deps.clock }) : undefined
-  return { path: TICKET_DRAFT_PATH, app: createTicketDraftRoutes(deps, redactor, { ...(drafter ? { drafter } : {}), transcribe: localCallTranscriber(deps.config.localWhisper) ?? null }) }
+  const local = localCallTranscriber(deps.config.localWhisper)
+  const transcribe: SpeechTranscriber | undefined = local && (async (bytes, mime, language) => {
+    const result = await local(bytes, mime, language)
+    return typeof result === 'string' ? result : result.text
+  })
+  return { path: TICKET_DRAFT_PATH, app: createTicketDraftRoutes(deps, redactor, { drafter, transcribe }) }
 }

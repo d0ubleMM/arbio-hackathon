@@ -170,6 +170,8 @@ export interface CaseMedia {
 export interface CaseState {
   /** null when an older opening predates all available booking evidence. */
   guestId?: GuestId | null
+  serviceFollowUp?: import('./service-recovery').ServiceFollowUp
+  serviceRecovery?: 'negative_voice' | 'asked'
   id: CaseId
   reservationId: ReservationId
   unitId: UnitId

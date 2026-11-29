@@ -2,7 +2,7 @@ import type { AdapterDeps, SpeechToText, Transcript } from '@core/contracts'
 import { FFMPEG_TIMEOUT_MS } from './constants'
 import { GradiumError, isGradiumError } from './errors'
 import { createFfmpegRunner, type FfmpegRunner } from './ffmpeg'
-import { transcribeLocally, type LocalWhisperConfig } from './local-stt'
+import { transcribeGuestLocally, transcribeLocally, type LocalSpeechResult, type LocalWhisperConfig } from './local-stt'
 import { checkRecording, decodeRecording, type RecordingLimits } from './recording'
 import { baseLanguage } from './text'
 
@@ -72,13 +72,16 @@ export function createLocalSpeechToText(
         const transcript: Transcript = { text: '', durationSeconds: decoded.durationSeconds }
         if (language !== undefined) transcript.language = language
         if (decoded.pcm.byteLength === 0) return transcript
-        let raw: string
+        let result: LocalSpeechResult
         try {
-          raw = await transcribe(config, Buffer.from(decoded.pcm), language)
+          const pcm = Buffer.from(decoded.pcm)
+          result = input.detectLanguage && !options.transcribe ? await transcribeGuestLocally(config, pcm, { languageHint: language })
+            : { text: await transcribe(config, pcm, language) }
         } catch (error) {
           throw new GradiumError('server', 'Local speech transcription failed', { cause: error, retryable: false })
         }
-        transcript.text = cleanTranscript(raw)
+        transcript.text = cleanTranscript(result.text)
+        if (result.detectedLanguage) transcript.detectedLanguage = result.detectedLanguage
         deps.logger.info('local.stt.transcribed', {
           ms: clock.now().getTime() - started,
           seconds: Math.round(decoded.durationSeconds),

@@ -27,6 +27,7 @@ import type { PolicyVerdict } from './policy'
 import type { SystemActionType } from './playbook'
 import type { SecretRef, VerificationPurpose } from './security'
 import type { PartyRole, PlannedJob, Reservation } from './reference'
+import type { VoiceEmotionResult } from './voice-emotion'
 
 /**
  * EVENTS: the single source of truth.
@@ -192,12 +193,18 @@ export interface GuestMessageReceived {
   supersededWorkCheck?: string
   captureWindow?: CallCaptureWindow
   arrivalReply?: TicketId
+  /** False marks ordinary intake even if a follow-up prompt opens while the turn waits. */
+  serviceReply?: import('./service-recovery').ServiceReplyContext | false
   type: 'guest.message_received'
   caseId: CaseId
   messageId: MessageId
   text: string
   via: 'chat' | 'voice' | 'video_narration' | 'plan_correction' | 'live_session'
   mediaIds: MediaId[]
+  /** Local acoustic estimate. Added only by the authenticated guest's audio ingestion path. */
+  voiceEmotion?: VoiceEmotionResult
+  /** Set by the server after an authenticated microphone turn is decoded. */
+  voiceSource?: 'call'
   /**
    * Set when the guest tapped an answer option instead of typing. The engine then asserts this fact as
    * guest_confirmed directly and does not send the text through a model.
@@ -219,6 +226,7 @@ export interface GuestMediaReceived {
   type: 'guest.media_received'
   caseId: CaseId
   sourceMessageId?: MessageId
+  serviceReply?: import('./service-recovery').ServiceReplyContext | false
   mediaId: MediaId
   kind: MediaKind
   origin: MediaOrigin
@@ -256,6 +264,8 @@ export interface FactsAsserted {
   /** The guest's situation in their own language, as short lines. Shown back to the same guest only. */
   guestSummary?: string[]
   tone?: GuestTone
+  /** This turn has a verified acoustic signal. The voice reaction owns its escalation. */
+  acousticTone?: true
   wantsHuman?: boolean
   model?: ModelRef
 }
@@ -292,6 +302,8 @@ export interface DecisionRecorded {
 
 export interface AgentMessageSent {
   arrivalNotice?: { ticketId: TicketId; revision: string; kind: 'plan' | 'info' | 'reply' | 'overdue' }
+  serviceFollowUp?: import('./service-recovery').ServiceMessage
+  makeRightAsk?: true
   type: 'agent.message_sent'
   caseId: CaseId
   messageId: MessageId
@@ -370,6 +382,8 @@ export interface CaseResolved {
 }
 
 export interface CaseReopened {
+  /** Keep the offered customer-service callback while the repair team resumes work. */
+  fromServiceFollowUp?: true
   type: 'case.reopened'
   caseId: CaseId
   reason: 'guest_reported_again' | 'staff' | 'contractor_follow_up'

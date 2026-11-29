@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CaseHandler, VoiceMessage } from '../voice/playback'
+import type { Money } from '@core/contracts'
 
 export type Language = 'de' | 'en'
 export type Text = (de: string, en: string) => string
@@ -114,6 +115,18 @@ export interface Desk {
     status: string
   }[]
 }
+export type ServiceAction = 'approve' | 'reject' | 'offer' | 'done'
+export interface PilotQuestion {
+  id: string
+  text: string
+  service?: { kind: 'voucher_approval' | 'voucher_delivery' | 'task'; actions: ServiceAction[]; amount?: Money }
+}
+export interface ServiceVoucher {
+  status: 'offered' | 'accepted' | 'declined'
+  amount: Money
+  canAccept: boolean
+  verificationAvailable?: boolean
+}
 export interface StaffCase {
   ownershipUnavailable?: boolean
   mainCaseId?: string
@@ -128,7 +141,7 @@ export interface StaffCase {
   media?: { id: string; kind: string; url: string }[]
   jobs: Job[]
   partnerJobs?: { title: string; when: string; status: string }[]
-  questions: { id: string; text: string }[]
+  questions: PilotQuestion[]
 }
 export interface GuestAttachment {
   id: string
@@ -138,6 +151,7 @@ export interface GuestAttachment {
   durationSeconds?: number
 }
 export interface GuestCase {
+  serviceVoucher?: ServiceVoucher
   aiAudioAvailable?: boolean
   cameraEntry?: { kind: 'practice' } | { kind: 'whatsapp'; url: string } | { kind: 'unavailable' }
   resumeHeatingVideo?: true
@@ -254,6 +268,25 @@ export function useAction() {
 }
 
 export function errorMessage(error: unknown, t: Text) {
+  if (error instanceof HttpError) {
+    switch (error.code) {
+      case 'wrong_code':
+        return error.status === 429
+          ? t('Zu viele falsche Eingaben. Fordere später einen neuen Code an.', 'Too many incorrect attempts. Request a new code later.')
+          : t('Der Code stimmt nicht. Prüfe die sechs Ziffern.', 'The code is incorrect. Check the six digits.')
+      case 'challenge_expired':
+      case 'invalid_challenge':
+        return t('Dieser Code ist nicht mehr gültig. Fordere einen neuen an.', 'This code is no longer valid. Request a new one.')
+      case 'attempts_exhausted':
+      case 'resend_limited':
+        return t('Warte bitte, bevor du einen neuen Code anforderst.', 'Please wait before requesting a new code.')
+      case 'verification_busy':
+        return t('Die Prüfung läuft. Warte einen Moment.', 'Verification is in progress. Please wait a moment.')
+      case 'verification_unavailable':
+        return t('Die Bestätigung per SMS ist gerade nicht verfügbar. Bitte wende dich an das Serviceteam.',
+          'SMS verification is currently unavailable. Please contact the service team.')
+    }
+  }
   if (error instanceof HttpError && error.code === 'main_case_open')
     return t('Für diese Buchung ist bereits ein Fall im Hauptsystem offen. Öffne ihn im Team-Posteingang.', 'This reservation already has an open case in the main service. Open it in the team inbox.')
   if (error instanceof HttpError && error.code === 'main_ownership_unavailable')

@@ -6,6 +6,7 @@ import { TechnicianOffer } from './TechnicianOffer'
 import { FieldJobActions } from './FieldJobActions'
 import { StaffRepair } from './RepairReport'
 import { Workload } from './Workload'
+import { StaffServiceQuestions } from './ServiceActions'
 import { Chip, Feedback, Loading, Modal, ShareLink, Transcript } from './Common'
 import {
   displayEta,
@@ -412,6 +413,7 @@ export function StaffDetail({
               </section>
             </div>
             <aside className="pl-column">
+              <StaffServiceQuestions key={api} questions={data.questions} api={api} language={language} t={t} refresh={record.refresh} />
               <section className="pl-panel">
                 <h2>{t('Auftragsstatus', 'Job status')}</h2>
                 {data.jobs.length ? (

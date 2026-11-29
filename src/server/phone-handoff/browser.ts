@@ -243,6 +243,7 @@ export function createBrowserCalls({
               p.caseId === id &&
               e.actor.kind === 'guest' &&
               e.actor.reservationId === reservationId &&
+              p.text.trim() &&
               (p.via === 'voice' || p.via === 'chat')
             )
               return [{ speaker: 'guest' as const, text: p.text, at: e.seq, reliable: true, captureWindow: p.captureWindow }]
@@ -328,6 +329,8 @@ export function createBrowserCalls({
         turnNamespace: (id) => 'call-web-' + current(id)!.id + '-',
         finishCall: finish,
         transcribe: callTranscriber ?? null,
+        // The phone browser consent covers local dictation and filing the conversation.
+        voiceEmotion: null,
         ice: callIce(process.env),
         audioTransport: 'https',
       },

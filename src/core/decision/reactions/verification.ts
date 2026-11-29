@@ -1,4 +1,5 @@
 import type { CaseState, CompensationAnswered, NewEvent, VerificationCompleted } from '@core/contracts'
+import { SERVICE_VOUCHER } from '../../contracts/service-recovery'
 import { agentMaySpeak, caseOf, emit, evaluatePolicy, requestVerification, type ReactionInput } from './context'
 import { say } from './messages'
 import { offerPerson, pendingSystemAction, requestSystemAction } from './system-actions'
@@ -40,7 +41,9 @@ export function onCompensationAnswered(input: ReactionInput<CompensationAnswered
   if (!p.accepted) return []
   const c = caseOf(input.world, p.caseId)
   if (c === undefined) return []
-  const verdict = evaluatePolicy(input, c, { kind: 'guest_consent', purpose: 'accept_compensation' })
+  const consentCase = p.ruleId === SERVICE_VOUCHER
+    ? { ...c, verifications: c.verifications.filter(check => check.purpose !== 'accept_compensation') } : c
+  const verdict = evaluatePolicy(input, consentCase, { kind: 'guest_consent', purpose: 'accept_compensation' })
   if (verdict === undefined || verdict.outcome === 'allow') return []
-  return verdict.outcome === 'needs_guest_verification' ? emit(input, requestVerification(input, c, 'accept_compensation')) : []
+  return verdict.outcome === 'needs_guest_verification' ? emit(input, requestVerification(input, consentCase, 'accept_compensation')) : []
 }

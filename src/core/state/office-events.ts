@@ -1,3 +1,4 @@
+import { isServiceVoucherApproval } from '../contracts/service-recovery'
 import type {
   CaseState,
   EffectId,
@@ -33,7 +34,9 @@ function hasOpenQuestion(world: WorldState, c: CaseState): boolean {
 function closeQuestion(world: WorldState, questionId: QuestionId, close: (open: QuestionState) => QuestionState): WorldState {
   const question = lookup(world.questions, questionId)
   if (question === undefined || question.status !== 'open') return world
-  const closed = putQuestion(world, close(question))
+  const next = close(question)
+  if (next === question) return world
+  const closed = putQuestion(world, next)
   return changeCases(closed, question.caseIds, (c) => {
     const status = caseStatusAfterQuestionClosed(c.status, hasOpenQuestion(closed, c))
     return status === c.status ? c : { ...c, status }
@@ -96,7 +99,7 @@ export const officeHandlers = {
   'question.quote_requested': (world) => world,
 
   'question.answered': (world, p, at) =>
-    closeQuestion(world, p.questionId, (open) => ({
+    closeQuestion(world, p.questionId, (open) => !p.decision && isServiceVoucherApproval(open.subject) ? open : ({
       ...open,
       status: 'answered',
       answer: {
