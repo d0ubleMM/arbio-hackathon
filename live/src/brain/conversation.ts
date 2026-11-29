@@ -1,7 +1,7 @@
 import WebSocket from 'ws'
 import { z } from 'zod'
 import type { BrainContext, BrainEvent, LiveConfig, LiveSessionBrief } from '../types.ts'
-import { contextText, describeEvent, functionDeclarations, mapCall, systemInstruction } from './gemini.ts'
+import { cameraCheck, contextText, describeEvent, functionDeclarations, mapCall, systemInstruction } from './gemini.ts'
 
 export interface Conversation {
   audio(pcm: Uint8Array): void
@@ -180,7 +180,9 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
         clearTimeout(observeTimer)
         observeTimer = setTimeout(() => {
           if (!closed && cb.active() && cb.cameraOn() && !modelSpeaking && Date.now() - guestSpokeAt > 2000) {
-            turn('Look at frame ' + frameId + '. Respond briefly only if the visible indicator or result relevant to the case has changed.')
+            const focus = cameraCheck(cb.context())
+            turn(['Look at frame ' + frameId + '. Respond briefly only if something relevant to the case has visibly changed.', focus]
+              .filter(Boolean).join(' '))
           }
         }, 700)
       }
