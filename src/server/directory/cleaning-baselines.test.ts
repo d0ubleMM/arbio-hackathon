@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { seedReference } from '@data/seed'
-import { SAMPLE_JPEG } from '@adapters/gemini/media-samples'
+import { SAMPLE_JPEG, CLEAN_TINY_JPEG } from '@adapters/gemini/media-samples'
 import { stripJpegMetadata } from '@adapters/gemini/metadata'
 import { createFsMediaStore } from '../store/fs-media-store'
 import { createIdGenerator, systemClock } from '../engine'
@@ -23,7 +23,8 @@ describe('private property cleaning references', () => {
   afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
 
   it('installs sanitised immutable unit-specific photos across restarts and a simulation reset', async () => {
-    await manifest([row, { ...row, unitId: other.id }])
+    await writeFile(join(dir, 'other.jpg'), CLEAN_TINY_JPEG)
+    await manifest([row, { ...row, unitId: other.id, file: 'other.jpg' }])
     const media = createFsMediaStore({ dir: join(dir, 'media'), clock: systemClock, ids: createIdGenerator() })
     const catalog = await cleaningBaselines(seedReference, dir)
     await catalog.install(media)
@@ -46,6 +47,11 @@ describe('private property cleaning references', () => {
 
   it('uses the supplied directory snapshot unchanged when no catalog is configured', async () => {
     expect((await cleaningBaselines(seedReference)).reference).toBe(seedReference)
+  })
+
+  it('rejects the same property image attributed to two different units', async () => {
+    await manifest([row, { ...row, unitId: other.id }])
+    await expect(cleaningBaselines(seedReference, dir)).rejects.toThrow('different units')
   })
 
   it('requires explicit approval, a known unit and a local regular photo', async () => {
