@@ -4,6 +4,8 @@
 
 **Live demo:** [arbio.datagi.de/staff](https://arbio.datagi.de/staff) (back office, passcode `backoffice`) · [arbio.datagi.de/crew](https://arbio.datagi.de/crew) (partner portal for maintenance and cleaning). The demo runs on sample bookings from Arbio. Guest links open from a case in the back office (⋯ menu, "Gästelink & WhatsApp").
 
+**Try the partner portal as a technician or cleaner:** in the back office open **Partnerzugang**, pick a person (for example "Haustechnik Kowalczyk"), press **Einladungscode erstellen**, then open [arbio.datagi.de/crew](https://arbio.datagi.de/crew) in a second browser or on a phone, choose **Haustechnik** or **Reinigung** and enter the code. A code works once and for 15 minutes.
+
 ## Three layers
 
 **1. Solved without a person.** The guest writes or speaks in the web chat (booking link) or in WhatsApp. The case engine reads the message, picks the next step from a policy-checked menu and guides the guest: self-help steps, Wi-Fi help, status updates, a guided camera call where the assistant looks at the device with the guest. A guest locked out during the stay gets the key box code only after a one-time SMS code to the phone number of the booking.
