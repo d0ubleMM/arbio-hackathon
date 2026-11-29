@@ -115,7 +115,7 @@ export interface VoiceInHandlers {
   onSpeechStart(): void
   onPartial(text: string): void
   /** End of the guest's turn with the full text. */
-  onFinal(text: string): void
+  onFinal(text: string, emotion?: import('../../src/core/contracts/voice-emotion-types.ts').VoiceEmotionResult): void
   onError(err: Error): void
 }
 
@@ -172,6 +172,7 @@ export interface LiveConfig {
   realtime?: { apiKey: string; model: string }
   brain: 'mock' | 'gemini'
   voice: 'mock' | 'gradium'
+  localWhisper?: { modelPath: string; executable?: string }
   gemini?: { apiKey: string; model: string; visualModel?: string; boxModel: string; thinkingLevel: string; baseUrl: string; timeoutMs: number }
   gradium?: {
     apiKey: string

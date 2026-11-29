@@ -66,7 +66,7 @@ import type { VerificationPurpose } from './security'
  *   of the case, when the case was open                      -> waiting_contractor
  *   ticket.work_reported | declined | dispatch_failed        -> open
  *   case.handed_over, case.taken_over                        -> handed_over
- *   case.returned_to_agent                                   -> open
+ *   case.returned_to_agent                                   -> continuing wait or open
  *   case.resolved                                            -> resolved   (also from handed_over: staff may close it)
  *   case.reopened                                            -> open
  * A case that is handed_over only leaves that status through case.returned_to_agent, case.resolved or
@@ -170,6 +170,8 @@ export interface CaseMedia {
 export interface CaseState {
   /** null when an older opening predates all available booking evidence. */
   guestId?: GuestId | null
+  serviceFollowUp?: import('./service-recovery').ServiceFollowUp
+  serviceRecovery?: 'negative_voice' | 'asked'
   id: CaseId
   reservationId: ReservationId
   unitId: UnitId
@@ -191,7 +193,11 @@ export interface CaseState {
   tone: GuestTone
   wantsHuman: boolean
   transcript: TranscriptEntry[]
-  /** Internal notes from outside messages, devices, the job plan, stay changes and issues. Never for guests. */
+  /** The latest staff handoff note remains available through the next substantive agent decision. */
+  activeStaffReturnNoteId?: EventId
+  /** The wait in progress when the agent handed off, if applicable. */
+  waitBeforeHandover?: { on: 'waiting_guest' | 'waiting_contractor'; since: IsoTime; guestMessageId?: string }
+  /** Internal notes from outside messages, devices, jobs, stays, issues and staff handoffs. Never for guests. */
   notes: CaseNote[]
   /** Proactive issues this case handles. */
   issueKeys: string[]
@@ -402,7 +408,7 @@ export interface WorldState {
  */
 export interface CaseNote {
   at: IsoTime
-  kind: 'external' | 'device' | 'job' | 'stay' | 'issue'
+  kind: 'external' | 'device' | 'job' | 'stay' | 'issue' | 'staff_return'
   /** Internal one-liner for staff views. */
   text: string
   partyName?: string

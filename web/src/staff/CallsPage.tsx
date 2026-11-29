@@ -1,12 +1,11 @@
 import { Link } from 'react-router'
 import type { StaffCallRow } from '@core/contracts'
-import { NowProvider, useDemoName, useNow } from '../app/context'
+import { NowProvider, useNow } from '../app/context'
 import type { Lang } from '../app/format'
 import { IconPhone } from '../app/icons'
 import { errorText, useI18n } from '../app/i18n'
-import { StaffPage, usePublishCounts } from './StaffPage'
+import { useStaffWorkspace } from './StaffPage'
 import { staffHref } from './StaffShell'
-import { useInbox } from './useStaff'
 import { callKindLabel, callSinceText, callsWaitingText, waitingCalls } from './calls-logic'
 import './case-workspace.css'
 import './calls.css'
@@ -105,17 +104,7 @@ export function CallsScreen({ calls, now, demo }: { calls: StaffCallRow[] | unde
 
 /** /staff/calls: calls on open cases that wait for the team, and the ones running. */
 export function CallsPage() {
-  const demo = useDemoName()
-  return (
-    <StaffPage demo={demo}>
-      {(signedIn, signedOut) => <Calls key={demo ?? ''} demo={demo} enabled={signedIn} onSignedOut={signedOut} />}
-    </StaffPage>
-  )
-}
-
-function Calls({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
-  const inbox = useInbox(demo, enabled, 'staffCalls', onSignedOut)
-  usePublishCounts(inbox.view?.counts, inbox.view ? inbox.view.calls ?? [] : undefined)
+  const { inbox } = useStaffWorkspace()
   return (
     <NowProvider frozen={inbox.now}>
       <CallsLoaded inbox={inbox} />
@@ -123,7 +112,7 @@ function Calls({ demo, enabled, onSignedOut }: { demo: string | null; enabled: b
   )
 }
 
-function CallsLoaded({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
+function CallsLoaded({ inbox }: { inbox: ReturnType<typeof useStaffWorkspace>['inbox'] }) {
   const { t } = useI18n()
   const now = useNow()
   if (!inbox.view) {

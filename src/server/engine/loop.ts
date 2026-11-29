@@ -1,5 +1,7 @@
 import { endedArrivalEvents } from '@core/arrival-ended'
 import { workCheckReference } from '@core/guest-turns'
+import { guardIssueOffers } from '../../core/service-recovery/guest-offers'
+import { dueServiceWork } from '../../core/service-recovery/service'
 import { isDeepStrictEqual } from 'node:util'
 import { EventStoreRecoveryError, isoTime } from '@core/contracts'
 import type { CaseId, CoreDeps, EngineDeps, EngineIo, EventEnvelope, EventId, GuestId, NewEvent, ReservationId, WorldState } from '@core/contracts'
@@ -186,7 +188,7 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
       return undefined
     }
     let stored: EventEnvelope[]
-    const write: WriteBatch = { events, confirmed: [] }
+    const write: WriteBatch = { events: guardIssueOffers(world, events), confirmed: [] }
     try { stored = await append(write, atomic) }
     catch (error) {
       if (error instanceof EventStoreRecoveryError) {
@@ -286,6 +288,12 @@ export function createLoop(deps: EngineDeps, io: EngineIo, coreDeps: CoreDeps): 
           if (caused === undefined) break
           next = caused
           fromMirror = false
+          continue
+        }
+        next = dueServiceWork(world, coreDeps)
+        if (next.length > 0) {
+          // A guest acknowledgement, its grant and its staff task must land as one durable batch.
+          atomic = true
           continue
         }
         next = await decide(current)

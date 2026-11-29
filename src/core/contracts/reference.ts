@@ -83,6 +83,8 @@ export interface Guest {
 }
 
 export interface Reservation {
+  /** Set to false on withdrawal of proactive service contact for this stay. */
+  serviceContactAllowed?: boolean
   id: ReservationId
   unitId: UnitId
   guestId: GuestId

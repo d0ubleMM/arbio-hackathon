@@ -7,6 +7,7 @@ import { IconArrowLeft, IconChart, IconChat, IconChevron, IconClose, IconExit, I
 import { DemoBar } from '../app/DemoBar'
 import { errorText, LanguageToggle, useI18n } from '../app/i18n'
 import { demoStaffLink } from '../fixtures'
+import { StaffVoiceDock, type StaffVoiceDockProps } from '../staff-voice-nav/backoffice'
 import type { SessionState } from './useStaff'
 import { callsShortText, waitingCalls } from './calls-logic'
 
@@ -20,13 +21,14 @@ interface ShellProps {
   onLogout: () => void
   onRetry: () => void
   children: ReactNode
+  voice?: StaffVoiceDockProps
 }
 
 export function staffHref(path: string, demo: string | null): string {
   return demo ? demoStaffLink(path) : path
 }
 
-export function StaffShell({ demo, session, counts, calls, onLogin, onLogout, onRetry, children }: ShellProps) {
+export function StaffShell({ demo, session, counts, calls, onLogin, onLogout, onRetry, children, voice }: ShellProps) {
   const { t, lang } = useI18n()
   const { pathname } = useLocation()
   const signedIn = session.status === 'signed_in'
@@ -105,6 +107,7 @@ export function StaffShell({ demo, session, counts, calls, onLogin, onLogout, on
               {counts && counts.waitingGuests > 0 && <span className="workspace-wait">{t('staff.countWaiting', {n: counts.waitingGuests})}</span>}
             </header>
             {children}
+            {voice && <StaffVoiceDock key={session.me.staffId} {...voice} />}
           </div>
         </div>
       ) : (

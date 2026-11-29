@@ -1,4 +1,4 @@
-import { guestRequestedCompensation } from '@core/compensation-request'
+import { canVerifyCompensation } from '@core/compensation-request'
 import type { EffectId, EventEnvelope, VerificationRequestStore, WorldState } from '@core/contracts'
 
 /**
@@ -44,7 +44,7 @@ export function pendingEffects(log: readonly EventEnvelope[], world: WorldState,
         const key = `${payload.caseId}|${payload.purpose}`
         const open = !reported.has(payload.effectId) && !laterVerifications.has(key) && verificationRequests.find(payload.caseId, payload.purpose) === undefined
         const c = world.cases[payload.caseId]
-        if (open && (payload.purpose !== 'accept_compensation' || (c && guestRequestedCompensation(c)))) pending.push(event)
+        if (open && (payload.purpose !== 'accept_compensation' || (c && canVerifyCompensation(c)))) pending.push(event)
         // An older request for the same purpose is superseded by this one.
         laterVerifications.add(key)
         break

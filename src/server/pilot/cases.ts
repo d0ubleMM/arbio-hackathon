@@ -1,3 +1,4 @@
+import { serviceReplyTo } from '../../core/service-recovery/state'
 import { createPilotWifi, type PilotWifiOptions } from './wifi'
 import { WIFI_CHECK, freshWifiEpisode, reportsWifiFault, wifiRestoredText } from '../../core/wifi'
 import { heatingReply, legacyHeatingComplaint } from './heating'
@@ -160,6 +161,7 @@ export function createPilotCases(
           { actor: bot, payload: { type: 'case.handed_over', caseId: p.caseId, reason: 'safety', summary: [emergency.staffTip] } }]
       }, 'pilot.turn/' + p.messageId)
       if (events.some(e => e.payload.type === 'case.handed_over')) return store.engine.submit(events, when)
+      if (serviceReplyTo(c, p)) return store.engine.submit(events, when)
       const recurrence = c.status === 'resolved' && c.playbookId === 'wifi' && reportsWifiFault(p.text)
       const episode = (state: CaseState): CaseState => recurrence ? {
         ...state, ...freshWifiEpisode(state), status:'open', resolution:{reopenCount:state.resolution.reopenCount + 1},

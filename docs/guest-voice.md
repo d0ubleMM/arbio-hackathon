@@ -21,4 +21,6 @@ Render `GuestVoicePlayback` alongside the guest conversation with `token`, `case
 
 The separate `live/` project handles two-way voice during camera inspections.
 
-Ordinary microphone recordings may include names or door codes. The root adapter can transcribe these locally with whisper.cpp. Gradium ASR can transcribe recordings cleared by their decoded audio digest in server-side configuration. See the [speech adapter setup](../src/adapters/gradium/README.md).
+Guest microphone and voice note transcription uses whisper.cpp on the host. Set `LOCAL_WHISPER_MODEL` and install `whisper-cli` and FFmpeg. A confident speech-language estimate selects the English or German acoustic model, with the case language as a fallback. A strong acoustic indication can request staff help if the configured transcription fails. [Speech adapter setup](../src/adapters/gradium/README.md), [Acoustic model evaluation](../src/adapters/voice-emotion/README.md).
+
+The separate phone callback browser uses its transcription consent for local dictation and call notes. Acoustic analysis is disabled in that fallback.

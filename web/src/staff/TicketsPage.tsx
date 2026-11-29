@@ -1,12 +1,13 @@
-import { contractorDisplayName, ticketNextStep } from './ticket-next-step'
+import { contractorDisplayName, currentTicketQuestion, ticketDecision, ticketNextStep } from './ticket-next-step'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import type { StaffCaseRow, TicketRow } from '@core/contracts'
 import { compareTicketUrgency } from '../../../src/core/ticket-urgency'
-import { NowProvider, useDemoName, useNow } from '../app/context'
+import { NowProvider, useNow } from '../app/context'
 import { categoryLabel, formatSince, formatWhen, formatWindow } from '../app/format'
 import { errorText, useI18n } from '../app/i18n'
 import { TicketDesk, type DeskMode } from './components/TicketDesk'
+import { TicketArtwork } from './components/TicketArtwork'
 import { useOwnerLabel } from './components/Running'
 import {
   TicketAttention,
@@ -14,27 +15,16 @@ import {
   TicketPriority,
   TicketResponsibility,
   TicketStatus,
-  teamIcon,
   type TicketIconName,
 } from './components/TicketPresentation'
+import { TicketSymbol } from './components/TicketSymbol'
 import { OWNER_ORDER, ownerGroup, type OwnerGroup } from './logic'
-import { StaffPage, usePublishCounts } from './StaffPage'
+import { useStaffWorkspace } from './StaffPage'
 import { staffHref } from './StaffShell'
-import { useInbox } from './useStaff'
 import './ticket-workspace.css'
 
 export function TicketsPage() {
-  const demo = useDemoName()
-  return (
-    <StaffPage demo={demo}>
-      {(signedIn, signedOut) => <Board key={demo ?? 'live'} demo={demo} enabled={signedIn} onSignedOut={signedOut} />}
-    </StaffPage>
-  )
-}
-
-function Board({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
-  const inbox = useInbox(demo, enabled, 'staffTickets', onSignedOut)
-  usePublishCounts(inbox.view?.counts, inbox.view ? inbox.view.calls ?? [] : undefined)
+  const { inbox } = useStaffWorkspace()
   return (
     <NowProvider frozen={inbox.now}>
       <BoardScreen inbox={inbox} />
@@ -93,7 +83,7 @@ function ToolsMenu({ select }: { select: (mode: DeskMode) => void }) {
   )
 }
 
-function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
+function BoardScreen({ inbox }: { inbox: ReturnType<typeof useStaffWorkspace>['inbox'] }) {
   const { t, lang } = useI18n()
   const l = (de: string, en: string) => (lang === 'de' ? de : en)
   const now = useNow()
@@ -134,7 +124,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     setUnavailable(location.key)
     closeLink()
   }, [inbox.view, linkedId, linkedTicket, location.key, closeLink])
-  const [tab, setTab] = useState<'tickets' | 'cases'>(() => new URLSearchParams(location.search).get('view') === 'cases' ? 'cases' : 'tickets')
+  const tab = new URLSearchParams(location.search).get('view') === 'cases' ? 'cases' : 'tickets'
   const [query, setQuery] = useState('')
   const [owner, setOwner] = useState<OwnerGroup | ''>('')
   const [filter, setFilter] = useState<QueueFilter>('all')
@@ -157,6 +147,13 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     .filter((row) => row.status !== 'closed')
     .sort((a, b) => compareTicketUrgency(a, b) || a.title.localeCompare(b.title, lang))
   const next = open[0]
+  const question = next && currentTicketQuestion(next, inbox.view.questions)
+  const decision = question && ticketDecision(question, lang)
+  const linkedCases = next && cases.filter(row => next.caseIds.includes(row.caseId))
+  const linkedCategory = linkedCases?.[0]?.category
+  const category = next?.category ?? (linkedCategory && linkedCases?.length === next?.caseIds.length &&
+    linkedCases.every(row => row.category === linkedCategory) ? linkedCategory : undefined)
+  const subjectLabel = category && category !== 'other' ? categoryLabel(category, lang) : undefined
   const lower = (s: string) => s.toLocaleLowerCase(lang)
   const term = lower(query.trim())
   const matchedTickets = open.filter(
@@ -196,7 +193,13 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const count = tab === 'tickets' ? matchedTickets.length : matchedCases.length
   const shownCount = tab === 'tickets' ? visibleTickets.length : Math.min(limit, count)
   const chooseTab = (value: typeof tab) => {
-    setTab(value)
+    if (value !== tab) {
+      const updated = new URLSearchParams(location.search)
+      if (value === 'cases') updated.set('view', 'cases')
+      else updated.delete('view')
+      void navigate({ pathname: location.pathname, search: updated.toString(), hash: location.hash },
+        { replace: true, preventScrollReset: true, state: location.state })
+    }
     setQuery('')
     setLimit(15)
   }
@@ -291,20 +294,24 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
           </h2>
           {next ? (
             <>
+              <TicketArtwork ticket={next} category={category} question={question} live={!inbox.demo} />
               <div className="tw-context-main">
                 <p className="tw-context-place">
                   <TicketIcon name="pin" size={13} />
-                  {next.scopeLabel}
+                  {[next.scopeLabel, t(`prio.${next.priority}`), subjectLabel].filter(Boolean).join(' · ')}
                 </p>
-                <h3>{next.title}</h3>
-                <p className="tw-context-step">{ticketNextStep(next, lang)}</p>
+                {decision && !decision.includes(next.title) && <p className="tw-context-subject" title={next.title}>{next.title}</p>}
+                <h3 className={question?.afterHoursCallOut ? undefined : 'tw-context-excerpt'} title={decision ?? next.title}>
+                  {decision ?? next.title}
+                </h3>
+                {!decision && <p className="tw-context-step">{ticketNextStep(next, lang)}</p>}
                 {next.attention && <p className="tw-context-attention">
                   <TicketIcon name="flag" size={13} /><TicketAttention ticket={next} />
                 </p>}
               </div>
               <div className="tw-context-foot">
-                <TicketResponsibility ticket={next} cases={cases} />
-                <button type="button" onClick={() => selectDesk(next)}>
+                <TicketResponsibility ticket={next} cases={cases} questionTeam={question?.contactCall ? undefined : question?.team} />
+                <button type="button" title={next.title} onClick={() => selectDesk(next)}>
                   {l('Ticket öffnen', 'Open ticket')}
                   <TicketIcon name="arrow" size={15} />
                 </button>
@@ -404,11 +411,9 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
             <ul>
               {visibleTickets.map((row) => (
                 <li key={row.ticketId}>
-                  <button type="button" className="tw-ticket-row" onClick={() => selectDesk(row)}>
+                  <button type="button" className="tw-ticket-row" data-ticket={row.ticketId} onClick={() => selectDesk(row)}>
                     <span className="tw-ticket-identity">
-                      <span className={`tw-team-mark tw-team-mark--${row.team}`}>
-                        <TicketIcon name={teamIcon(row.team)} />
-                      </span>
+                      <TicketSymbol ticket={row} size="sm" />
                       <span className="tw-ticket-text">
                         <strong>{row.title}</strong>
                         <small>

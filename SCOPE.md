@@ -6,11 +6,13 @@
 | --- | --- |
 | Main session | TypeScript contracts, case engine, data, adapters, server, web app and scenario tests. Coordinate changes to shared contracts here. |
 | Repository infrastructure (this handoff) | Private GitHub repository, collaborator access, GitHub Actions and checks that keep local configuration and runtime data out of Git. Files owned here are `.github/workflows/checks.yml`, `tests/infrastructure/repository.test.ts` and this handoff. |
+| Desk ticket artwork | The compact next-action summary and ticket illustrations in the staff Desk. The feature owns `src/server/ticket-artwork/`, `src/shared/ticket-artwork.ts`, the browser regression and the ticket artwork components. Coordinate the additive staff ticket projection with the main session. |
 | Live inspection session | The separate `live/` project. |
 | Gradium guest voice | Guest playback in `src/adapters/gradium/guest-*` and `local-stt.ts`, authenticated Hono routes in `src/server/voice/`, and `GuestVoicePlayback` in `web/src/voice/`. The main session owns the shared provider entry point and additional streaming adapters. Mount the guest routes with the same reservation redactor used by the case engine. |
 | Voice call handover | `src/server/voice-handover/`, `web/src/voice/`, `scripts/voice-handover-demo.ts`. Human-led guest call, authenticated speaker turns, private live coaching, reviewed post-call work and targeted staff questions; routes mounted by the existing guest voice router. |
 | Integrated operating prototype | `src/server/pilot/`, `web/src/pilot/` and `scripts/arbio-pilot.ts` connect the existing contracts, state, voice, directory, evidence and external job adapter for a real, persisted case. The shared core and live-inspection subproject keep their owners. |
 | Visit coordination and unattended entry | The pilot matches contractor visit options to guest call turns, confirms an existing job and uses the shared Vonage Verify adapter for that visit's entry permission. The main session owns general contractor-offer interpretation, dispatch and surcharge approval. |
+| Staff voice navigator | Authenticated API, staff layout and engine integration in `src/server/staff-voice-nav/`, `web/src/staff-voice-nav/` and `tests/staff-voice-nav/`. Shared contracts cover quote requests and staff handoff guidance. See the [staff voice setup](src/server/staff-voice-nav/README.md). |
 
 ## From a fresh checkout
 

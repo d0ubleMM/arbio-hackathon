@@ -1,4 +1,5 @@
-import type { CaseState, CompensationState, PlanStep, Playbook, TranscriptEntry, WorkRule } from './contracts'
+import { SERVICE_VOUCHER } from './contracts/service-recovery'
+import type { CaseState, CompensationState, EventEnvelope, EventId, PlanStep, Playbook, TranscriptEntry, WorkRule } from './contracts'
 import { isGuestTurn } from './guest-turns'
 
 // Match the requested action and its financial object together. Asking for a repair in
@@ -84,6 +85,7 @@ export function requestReference(turn: TranscriptEntry): string {
 
 /** A later request never revives an old offer or staff approval created without the guest asking. */
 export function currentCompensationEntry(c: CaseState, entry: CompensationState): boolean {
+  if (entry.ruleId === SERVICE_VOUCHER) return !!c.serviceRecovery && entry.kind === 'voucher'
   const turn = compensationRequestTurn(c)
   if (!turn) return false
   // Previously materialised snapshots have no reference. Only use documentary evidence predating the entry.
@@ -95,6 +97,25 @@ export function outstandingCompensation(c: CaseState): boolean {
   if (!guestRequestedCompensation(c)) return false
   const current = c.compensation.filter(item => currentCompensationEntry(c, item))
   return current.length === 0 || current.some(item => item.status === 'proposed' || item.status === 'approved' || item.status === 'offered')
+}
+
+export function currentServiceVoucher(c: CaseState, status: 'offered' | 'accepted'): CompensationState | undefined {
+  return c.compensation.find(entry => entry.ruleId === SERVICE_VOUCHER && entry.status === status && currentCompensationEntry(c, entry))
+}
+
+export function serviceVoucherAcceptance(c: CaseState, history: readonly EventEnvelope[]): EventId | undefined {
+  const voucher = currentServiceVoucher(c, 'accepted')
+  if (!voucher) return
+  const answer = history.findLast(e => e.payload.type === 'compensation.answered' && e.payload.caseId === c.id &&
+    e.payload.ruleId === SERVICE_VOUCHER && e.payload.accepted && e.actor.kind === 'guest' &&
+    e.actor.reservationId === c.reservationId && e.at === voucher.at)
+  return answer?.id
+}
+
+/** Guest verification is available for the one authorized goodwill offer even without a refund claim. */
+export function canVerifyCompensation(c: CaseState): boolean {
+  return guestRequestedCompensation(c) || c.compensation.some(entry =>
+    entry.ruleId === SERVICE_VOUCHER && (entry.status === 'offered' || entry.status === 'accepted') && currentCompensationEntry(c, entry))
 }
 
 export function isCompensationWork(rule: Pick<WorkRule, 'skill'>): boolean {

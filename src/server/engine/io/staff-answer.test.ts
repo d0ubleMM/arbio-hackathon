@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { asId } from '@core/contracts'
 import type { CaseId, PerceptionModel, QuestionAsked, QuestionId, RedactedText } from '@core/contracts'
 import { createEngineIoWith } from './index'
@@ -53,11 +53,41 @@ describe('interpretStaffAnswer', () => {
     expect(seen.answer).not.toContain('9877347')
   })
 
+  it('restores a uniquely selected redacted option without guessing between duplicate aliases', async () => {
+    const selected = 'Ask Anna Zielińska'
+    for (const alternatives of [['Ask the team'], ['Ask Anna']]) {
+      const { harness, log, io } = setup({ options: [selected, ...alternatives] })
+      const perception = harness.deps.models.perception
+      harness.deps.models.perception = {
+        ...perception,
+        ref: perception.ref,
+        restateStaffAnswer: async (input) => {
+          expect(input.options?.[0]).toBe('Ask [GUEST_NAME]')
+          return { answerText: '', understoodAs: 'Follow up', value: input.options?.[0],
+            suggestedStore: { as: 'none', scopeLevel: 'case' } }
+        },
+      }
+      const draft = await io.interpretStaffAnswer({ questionId: QUESTION, text: 'Choose the first option.' }, log.world)
+      expect(draft.value).toBe(alternatives[0] === 'Ask Anna' ? undefined : selected)
+    }
+  })
+
   it('transcribes a spoken answer', async () => {
     const { log, io } = setup()
     const wav = new Uint8Array([...new TextEncoder().encode('RIFF'), 0, 0, 0, 0, ...new TextEncoder().encode('WAVE'), ...new Array(40).fill(0)])
     const draft = await io.interpretStaffAnswer({ questionId: QUESTION, audio: { bytes: wav, mime: 'audio/wav' } }, log.world)
     expect(draft.answerText.length).toBeGreaterThan(0)
+  })
+
+  it('fails closed when the local transcriber is unavailable', async () => {
+    const { harness, log, io } = setup()
+    const remote = vi.fn(async () => { throw Error('Unexpected remote voice input') })
+    harness.deps.models = { ...harness.deps.models, localSpeechToText: undefined,
+      speechToText: { ...harness.deps.models.speechToText, transcribe: remote } }
+    const wav = new Uint8Array([...new TextEncoder().encode('RIFF'), 0, 0, 0, 0, ...new TextEncoder().encode('WAVE'), ...new Array(40).fill(0)])
+    const draft = await io.interpretStaffAnswer({ questionId: QUESTION, audio: { bytes: wav, mime: 'audio/wav' } }, log.world)
+    expect(draft.answerText).toBe('')
+    expect(remote).not.toHaveBeenCalled()
   })
 
   it('keeps money only on approval questions and falls back when the model fails', async () => {

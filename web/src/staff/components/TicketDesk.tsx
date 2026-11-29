@@ -5,6 +5,7 @@ import { DESK_PRIORITIES, DESK_TEAMS, REFUND_REVIEW_TEAMS } from '../../../../sr
 import { staffQuestionText } from '../../app/format'
 import { useI18n } from '../../app/i18n'
 import { TicketDetails, TicketDrawer, TicketIcon, TicketPriority } from './TicketPresentation'
+import { TicketSymbol } from './TicketSymbol'
 import { WhatsAppInvite } from './WhatsAppInvite'
 import { ContactCallReturn } from '../ContactCallActivity'
 
@@ -166,7 +167,7 @@ function DeskForm({mode,select,cases,callQuestions,refresh,now,caseHref,readOnly
         setLatest(undefined)
       }}>{l('Aktuellen Stand öffnen','Review latest ticket')}</button> : (mode === 'guest' || mode === 'archive' || (editing && !currentRecord && (!editOpen || !ticket))) && <button className="link-button" onClick={()=>{setError('');setLoad(n=>n+1)}}>{t('common.retry')}</button>}</p>}
       {mode === 'archive' ? data ? data.archive.length ? <ul className="tw-archive">{data.archive.map(row=><li key={row.ticketId}>
-        <button type="button" onClick={() => select(row)}><span><strong>{row.title}</strong><small>{row.scopeLabel}</small></span><TicketPriority priority={row.priority}/><TicketIcon name="chevron" size={14}/></button>
+        <button type="button" onClick={() => select(row)}><TicketSymbol ticket={row} size="xs" /><span className="tw-archive-text"><strong>{row.title}</strong><small>{row.scopeLabel}</small></span><TicketPriority priority={row.priority}/><TicketIcon name="chevron" size={14}/></button>
       </li>)}</ul> : <p className="quiet">{l('Noch keine geschlossenen Tickets.','No closed tickets yet.')}</p> : !error && <p>{t('common.loading')}</p> :
       editing && (readOnly || !editOpen) ? null : editing && !ticket ? !error && <p>{t('common.loading')}</p> :
       <form className="tw-desk-form" key={ticket?.revision ?? modeKey} onSubmit={submit} onChange={()=>{setRequestId(crypto.randomUUID());setGuestLink('')}}>

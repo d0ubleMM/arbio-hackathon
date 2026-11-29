@@ -1,5 +1,5 @@
 import { completionReply, requestsWorkCheckRenewal } from '@core/guest-turns'
-import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation } from '../../core/compensation-request'
+import { currentCompensationEntry, guestPlanSteps, canVerifyCompensation, currentServiceVoucher } from '../../core/compensation-request'
 import type { Context, Hono } from 'hono'
 import type {
   Actor,
@@ -10,6 +10,7 @@ import type {
   GuestCaseView,
   GuestVideoEntry,
   GuestMediaResponse,
+  GuestMessageReceived,
   HttpDeps,
   NewEvent,
   OkResponse,
@@ -28,6 +29,10 @@ import { requestsHumanCall } from '@shared/human-call-intent'
 import { handedToTeam } from '@core/visibility/shared'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { latestReview } from '../voice-handover/proposal'
+import { acceptsServiceReply, serviceBookingAllows, serviceReplyContext, serviceReplyTo } from '@core/service-recovery/state'
+import { SERVICE_VOUCHER } from '@core/contracts/service-recovery'
+import { hasServiceCallback } from '@core/service-recovery/service'
+import { guestContact } from '../whatsapp/contact'
 import { caseReleases } from '@core/visibility/guest-releases'
 import { grantRelease, registerGuestRelease } from './guest-release'
 import { serveMedia } from './media'
@@ -101,7 +106,7 @@ function callRequestRevision(deps: HttpDeps, world: WorldState, caseId: CaseId):
 }
 
 async function submitGuestText(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, text: string, checkId?: EventId) {
-  const message: EventPayload = { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text, via: 'chat', mediaIds: [] }
+  const message: GuestMessageReceived = { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text, via: 'chat', mediaIds: [], serviceReply: false }
   if (detectGuestEmergency(text)) return submitAndView(c, deps, reservationId, caseId, [message])
   if (requestsWorkCheckRenewal(text)) {
     const view = caseView(deps, deps.engine.world(), caseId)
@@ -130,12 +135,31 @@ async function submitGuestText(c: Context<AppEnv>, deps: HttpDeps, reservationId
       world => !alreadyRecorded(world))
     return note.status === 409 && alreadyRecorded(deps.engine.world()) ? guestCaseJson(c, deps, caseId) : note
   }
+  const current = own(deps.engine.world().cases, caseId)
+  const nativePending = () => deps.guestWhatsApp?.pendingCallback?.(reservationId) === true
+  const serviceReply = current && serviceReplyContext(current, nativePending())
+  if (current && serviceReply && serviceReplyTo(current, { ...message, serviceReply })) {
+    return submitAndView(c, deps, reservationId, caseId, [{ ...message, serviceReply }], world => {
+      const latest = own(world.cases, caseId)
+      return latest !== undefined && serviceBookingAllows(latest, deps.directory.getReservation(reservationId)) &&
+        acceptsServiceReply(latest) && latest.serviceFollowUp?.phase === serviceReply.phase && latest.serviceFollowUp.at === serviceReply.at &&
+        !!serviceReply.nativeCallbackPending === nativePending()
+    })
+  }
+  const callback = guestContact(text) === 'callback'
+  const callbackAlreadyRequested = (world: WorldState) => {
+    if (!callback) return false
+    const stay = deps.directory.getReservation(reservationId)
+    return nativePending() || (!!stay && hasServiceCallback(world, stay))
+  }
+  if (callbackAlreadyRequested(deps.engine.world())) return guestCaseJson(c, deps, caseId)
   const revision = requestsHumanCall(text) ? callRequestRevision(deps, deps.engine.world(), caseId) : undefined
   if (revision !== undefined) {
-    const stillEligible = (world: WorldState) => callRequestRevision(deps, world, caseId) === revision
+    const stillEligible = (world: WorldState) => callRequestRevision(deps, world, caseId) === revision && !callbackAlreadyRequested(world)
     // Request first: schedule the handover before any secondary inference from this message.
     const result = await submitAndView(c, deps, reservationId, caseId, [{ type: 'human.requested', caseId }, message], stillEligible)
     if (result.status !== 409 || stillEligible(deps.engine.world())) return result
+    if (callbackAlreadyRequested(deps.engine.world())) return guestCaseJson(c, deps, caseId)
     // Ownership changed while queued. Retain the original chat line without ringing the desk twice.
   }
   return submitAndView(c, deps, reservationId, caseId, [message])
@@ -218,6 +242,7 @@ function answerOutcome(answer: Answer, caseState: CaseState, world: WorldState, 
       if (caseState.humanOffer === undefined) return NOT_ASKED
       return accept({ type: 'human.offer_answered', caseId, accepted: answer.accepted })
     case 'compensation':
+      if (caseState.status === 'resolved' && (answer.ruleId !== SERVICE_VOUCHER || !currentServiceVoucher(caseState, 'offered'))) return NOT_ASKED
       if (!caseState.compensation.some(item => item.ruleId === answer.ruleId && item.status === 'offered' &&
         (!answer.accepted || currentCompensationEntry(caseState, item)))) return NOT_ASKED
       return accept({ type: 'compensation.answered', caseId, ruleId: answer.ruleId, accepted: answer.accepted })
@@ -379,7 +404,7 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     const body = await readJson(c, schema.guestVerificationStart)
     if (!body.ok) return body.response
     const { purpose } = body.data
-    if (purpose === 'accept_compensation' && !guestRequestedCompensation(grant.caseState)) return conflict(c)
+    if (purpose === 'accept_compensation' && !canVerifyCompensation(grant.caseState)) return conflict(c)
     // A code is sent only where the case asks for one: a check for this purpose that is open, or that failed and
     // may be tried again. A link holder cannot start checks nobody asked for (each one is an event in the log
     // and a message to the phone on the booking).
@@ -390,7 +415,9 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     // "Send again" is allowed, but not as fast as a script can ask: per case and purpose.
     const limited = limit(c, deps, `verify:${grant.caseId}:${purpose}`, COST.verificationStart)
     if (limited !== undefined) return limited
-    const result = await deps.engine.startVerification({ caseId: grant.caseId, purpose })
+    const token = c.req.param('token') ?? ''
+    const result = await deps.engine.startVerification({ caseId: grant.caseId, purpose },
+      () => deps.tokens.verifyGuestToken(token)?.reservationId === grant.reservationId)
     return c.json<OkResponse>({ ok: result.ok })
   })
 
@@ -399,8 +426,10 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     if (!grant.ok) return grant.response
     const body = await readJson(c, schema.guestVerificationCheck)
     if (!body.ok) return body.response
-    if (body.data.purpose === 'accept_compensation' && !guestRequestedCompensation(grant.caseState)) return conflict(c)
-    const result = await deps.engine.checkVerification({ caseId: grant.caseId, purpose: body.data.purpose, code: body.data.code })
+    if (body.data.purpose === 'accept_compensation' && !canVerifyCompensation(grant.caseState)) return conflict(c)
+    const token = c.req.param('token') ?? ''
+    const result = await deps.engine.checkVerification({ caseId: grant.caseId, purpose: body.data.purpose, code: body.data.code },
+      () => deps.tokens.verifyGuestToken(token)?.reservationId === grant.reservationId)
     if (result.ok && body.data.purpose === 'reveal_access_secret') await grantRelease(c, deps, grant)
     return c.json<OkResponse>(result.reason === undefined ? { ok: result.ok } : { ok: result.ok, reason: result.reason })
   })
@@ -469,6 +498,17 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
     const duration = durationHeader === undefined ? undefined : schema.durationSeconds.safeParse(durationHeader)
     const declaredMime = mediaType(c.req.header('content-type'))
     if (!kind.success || capturedLive === undefined || duration?.success === false || declaredMime === '') return fail(c, 'invalid_request')
+    const nativePending = () => deps.guestWhatsApp?.pendingCallback?.(grant.reservationId) === true
+    const followUp = kind.data === 'audio' && serviceBookingAllows(grant.caseState, deps.directory.getReservation(grant.reservationId))
+      ? serviceReplyContext(grant.caseState, nativePending()) : undefined
+    const resolvedFollowUp = grant.caseState.status === 'resolved'
+    const allows = (current: CaseState) => {
+      if ((current.status === 'resolved') !== resolvedFollowUp || resolvedFollowUp && !followUp) return false
+      return !followUp || (serviceBookingAllows(current, deps.directory.getReservation(grant.reservationId)) &&
+        acceptsServiceReply(current) && current.serviceFollowUp?.phase === followUp.phase &&
+        current.serviceFollowUp.at === followUp.at && !!followUp.nativeCallbackPending === nativePending())
+    }
+    if (!allows(grant.caseState)) return c.json<GuestMediaResponse>({ ok: false, reason: 'unknown_case' })
     if (grant.caseState.media.filter((item) => item.origin === 'guest').length >= MAX_GUEST_MEDIA_PER_CASE) {
       return c.json<GuestMediaResponse>({ ok: false, reason: 'too_many' })
     }
@@ -483,6 +523,7 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
       const result = await deps.engine.ingestGuestMedia({
         caseId: grant.caseId,
         bytes: body.bytes,
+        serviceReply: followUp ?? false,
         declaredMime,
         kind: kind.data,
         // What the guest's device says about itself (taken with the in-app camera or picked from the gallery).
@@ -492,7 +533,7 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
       }, world => {
         const current = own(world.cases, grant.caseId)
         return deps.tokens.verifyGuestToken(c.req.param('token') ?? '')?.reservationId === grant.reservationId &&
-          !!current && guestOwnsCase(current,deps.directory.getReservation(grant.reservationId)) && current.status !== 'resolved' &&
+          !!current && guestOwnsCase(current,deps.directory.getReservation(grant.reservationId)) && allows(current) &&
           current.resolution.reopenCount === grant.caseState.resolution.reopenCount
       })
       if (!result.ok && result.reason === 'processing_busy') return rateLimited(c, 5)

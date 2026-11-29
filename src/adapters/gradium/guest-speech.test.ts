@@ -4,6 +4,9 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { toPcm24k } from './guest-audio'
+import { speechLanguage, spokenWords, transcribeGuestLocally } from './local-stt'
+import { createLocalSpeechToText } from './offline-stt'
+import { heldOutDfa, publicEvaluationAudio } from '../voice-emotion/test-support'
 import { expect, test, vi } from 'vitest'
 import type { RedactedText } from '../../core/contracts/security'
 import { createGradiumSpeechToText, createGradiumTextToSpeech, streamGradiumReply } from './guest-speech'
@@ -144,7 +147,7 @@ test('a local transcriber receives private PCM on stdin, without a network reque
     const executable = join(dir, 'whisper-cli')
     await writeFile(executable, [
       '#!/usr/bin/env node',
-      "const args = process.argv.slice(2); if (!args.includes('-otxt') || args[args.indexOf('-of') + 1] !== '-') process.exit(1);",
+      "const args = process.argv.slice(2); if (args.includes('-otxt') || args[args.indexOf('-of') + 1] !== 'speech' || args[args.indexOf('-f') + 1] !== '-' || !args.includes('-nt')) process.exit(1);",
       "const chunks = []; process.stdin.on('data', c => chunks.push(c));",
       "process.stdin.on('end', () => { const b = Buffer.concat(chunks); if (b.toString('ascii',0,4) !== 'RIFF' || b.readUInt32LE(24) !== 24000 || b.length !== 48) process.exit(1); console.log('Privater Test.'); });",
     ].join('\n'), { mode: 0o700 })
@@ -157,3 +160,56 @@ test('a local transcriber receives private PCM on stdin, without a network reque
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('local guest recognition reads detected language from diagnostics and uses stdout only', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arbio-stt-language-'))
+  try {
+    const executable = join(dir, 'whisper-cli')
+    await writeFile(executable, [
+      '#!/usr/bin/env node',
+      "const a = process.argv.slice(2); if (a[a.indexOf('-l') + 1] !== 'auto' || a[a.indexOf('-of') + 1] !== 'speech' || ['-otxt', '-np'].some(f => a.includes(f))) process.exit(1);",
+      "process.stdin.resume(); process.stdin.on('end', () => { console.error('whisper_full_with_state: auto-detected language: de (p = 0.992000)'); console.log('Privater Test.'); });",
+    ].join('\n'), { mode: 0o700 })
+    const result = await transcribeGuestLocally({ executable, modelPath: join(dir, 'fixture.bin') }, Buffer.alloc(4))
+    expect(result).toEqual({ text: 'Privater Test.', detectedLanguage: { language: 'de', confidence: 0.992 } })
+    expect(speechLanguage('en', result.detectedLanguage)).toBe('de')
+    expect(speechLanguage('de', { language: 'fr', confidence: 0.98 })).toBe('fr')
+    expect(speechLanguage('de', { language: 'fr', confidence: 0.3 })).toBe('de')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('drops recognized no-speech markers and keeps the surrounding words separate', () => {
+  expect(spokenWords('[BLANK_AUDIO] (Musik) <|nospeech|> [noise] ...')).toBe('')
+  expect(spokenWords('[MUSIC PLAYING] (dog barking) [Lachen] [INAUDIBLE]')).toBe('')
+  expect(spokenWords('Help[noise]please.')).toBe('Help please.')
+  expect(spokenWords('The sign reads [AUDIO].')).toBe('The sign reads [AUDIO].')
+})
+
+test('retries in the booking language after a weak contradictory language estimate', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arbio-stt-fallback-'))
+  try {
+    const executable = join(dir, 'whisper-cli')
+    await writeFile(executable, [
+      '#!/usr/bin/env node',
+      "const a = process.argv.slice(2), lang = a[a.indexOf('-l') + 1]; process.stdin.resume();",
+      "process.stdin.on('end', () => { if (lang === 'auto') { console.error('whisper_full_with_state: auto-detected language: nl (p = 0.41)'); console.log('Niet.'); } else if (lang === 'de') console.log('Bitte ruft mich an.'); else process.exit(1); });",
+    ].join('\n'), { mode: 0o700 })
+    const result = await transcribeGuestLocally({ executable, modelPath: join(dir, 'fixture.bin') }, Buffer.alloc(4), { languageHint: 'de-DE' })
+    expect(result).toEqual({ text: 'Bitte ruft mich an.', detectedLanguage: { language: 'nl', confidence: 0.41 } })
+    const failedRetry = await transcribeGuestLocally({ executable, modelPath: join(dir, 'fixture.bin') }, Buffer.alloc(4), { languageHint: 'en' })
+    expect(failedRetry).toEqual({ text: 'Niet.', detectedLanguage: { language: 'nl', confidence: 0.41 } })
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+const installedWhisperModel = process.env.LOCAL_WHISPER_MODEL?.trim()
+test.skipIf(!installedWhisperModel || !publicEvaluationAudio)(
+  'real whisper.cpp returns spoken words from stdin through the case adapter',
+  async () => {
+    const config = { modelPath: installedWhisperModel!, executable: process.env.LOCAL_WHISPER_BIN?.trim() }
+    const adapter = createLocalSpeechToText(config, { logger })
+    const result = await adapter.transcribe({ audio: heldOutDfa('NEU', 24_000), mime: 'audio/wav', languageHint: 'en', detectLanguage: true })
+    expect(spokenWords(result.text)).toMatch(/forget|jacket/i)
+    expect(result.detectedLanguage?.language).toBe('en')
+  },
+  90_000,
+)

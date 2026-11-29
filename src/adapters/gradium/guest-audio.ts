@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { parseWav } from './audio'
 
 const maxInputBytes = 24 * 1024 * 1024
 const maxPcmBytes = 24_000 * 2 * 300
@@ -18,6 +19,13 @@ export async function toPcm24k(bytes: Uint8Array, declaredMime: string): Promise
   if (mime === 'audio/pcm') {
     if (bytes.byteLength % 2 || bytes.byteLength > maxPcmBytes) throw new Error('Invalid PCM recording')
     return Buffer.from(bytes)
+  }
+  if (demuxers[mime] === 'wav') {
+    const info = parseWav(bytes)
+    if (info?.format === 1 && info.channels === 1 && info.bitsPerSample === 16 && info.sampleRate === 24_000 &&
+        info.dataLength > 0 && info.dataLength <= maxPcmBytes && info.dataLength % 2 === 0) {
+      return Buffer.from(bytes.subarray(info.dataOffset, info.dataOffset + info.dataLength))
+    }
   }
   const format = demuxers[mime]
   if (!Object.hasOwn(demuxers, mime)) throw new Error('Unsupported speech recording format')

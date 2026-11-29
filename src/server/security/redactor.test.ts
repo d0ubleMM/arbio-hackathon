@@ -314,6 +314,11 @@ describe('spoken and mixed-script service intake', () => {
     expect(redact(digits.slice(2).map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
     expect(redact(national.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
     expect(redact(digits.join('x'))).toBe('[PHONE]')
+    const de = ['null', 'eins', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun']
+    const dictated = national.map((digit) => de[Number(digit)]).join(' ')
+    for (const input of [dictated, dictated.normalize('NFD'), dictated.replaceAll('fünf', 'fuenf')]) {
+      expect(redact(input)).toBe('[PHONE]')
+    }
     expect(redact(digits.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
   })
   it('redacts English and German dictated addresses and explicitly announced codes', () => {

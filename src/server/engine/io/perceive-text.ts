@@ -1,6 +1,7 @@
 import { detectGuestEmergency } from '@core/guest-emergency'
 import { RESERVED_FACTS } from '@core/contracts'
 import { isConversationTurn, workCheckReference } from '@core/guest-turns'
+import { authenticatedGuestEmotion, hasNegativeVoiceEmotion } from '@core/contracts/voice-emotion'
 import type {
   CaseClassified,
   CaseHistoryImported,
@@ -44,6 +45,7 @@ interface Reading {
   classifyText?: RedactedText
   cause: EventEnvelope
   origin: FlagDetail
+  acousticDistress?: boolean
   /** For a history: what the automatic replies and colleagues wrote, as the model read it. */
   notGuest?: string[]
 }
@@ -234,7 +236,8 @@ async function extract(ctx: IoContext, reading: Reading, playbook: Playbook | un
     assertions,
     source: 'perception',
     guestSummary: reading.origin === 'imported_history' ? historySummary(cleanLines(result.guestSummary), reading.notGuest) : cleanLines(result.guestSummary),
-    tone: oneOf(result.tone, TONES) ?? caseState.tone,
+    tone: reading.acousticDistress ? 'distressed' : oneOf(result.tone, TONES) ?? caseState.tone,
+    ...(reading.acousticDistress && { acousticTone: true }),
     wantsHuman: result.wantsHuman === true && !(reading.caseState.channel === 'web' &&
       reading.origin === 'guest_message' && onlyNonImmediateContact(reading.text)),
     model: deps.models.perception.ref,
@@ -280,7 +283,9 @@ function answerableSpecs(ctx: IoContext, caseState: CaseState): FactSpec[] {
 function readMessage(ctx: IoContext, caseState: CaseState, event: EventEnvelope<GuestMessageReceived>): Promise<NewEvent[]> {
   if (event.payload.text.trim().length === 0) return Promise.resolve([])
   const text = ctx.deps.security.redactor.forReservation(caseState.reservationId)(event.payload.text)
-  return readGuestText(ctx, { caseState, text, messageId: event.payload.messageId, cause: event, origin: event.payload.via === 'video_narration' ? 'media_narration' : 'guest_message' })
+  return readGuestText(ctx, { caseState, text, messageId: event.payload.messageId, cause: event,
+    acousticDistress: hasNegativeVoiceEmotion(authenticatedGuestEmotion(event, caseState)),
+    origin: event.payload.via === 'video_narration' ? 'media_narration' : 'guest_message' })
 }
 
 /**
@@ -326,7 +331,8 @@ async function structuredAnswer(ctx: IoContext, caseState: CaseState, event: Eve
 
 export async function perceiveGuestMessage(ctx: IoContext, event: EventEnvelope<GuestMessageReceived>, world: WorldState): Promise<NewEvent[]> {
   const caseState = world.cases[event.payload.caseId]
-  if (caseState === undefined || detectGuestEmergency(event.payload.text) || workCheckReference(caseState, event.payload)) return []
+  if (caseState === undefined || detectGuestEmergency(event.payload.text) || workCheckReference(caseState, event.payload) || caseState.serviceFollowUp?.replyMessageId === event.payload.messageId ||
+      (caseState.status === 'resolved' && event.payload.serviceReply)) return []
   if (event.payload.structured !== undefined) return structuredAnswer(ctx, caseState, event)
   // The web guest already explicitly requested the desk in this batch. A pure contact command
   // needs no provider round trip. A combined message about the incident still yields case facts.

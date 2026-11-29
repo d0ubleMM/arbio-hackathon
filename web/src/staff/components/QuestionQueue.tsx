@@ -34,7 +34,7 @@ export function QuestionQueue({ questions, allCount, teamCounts, selectedId, tea
           <select value={team} onChange={event => onTeam(event.target.value as Team | 'all')}>
             <option value="all">{lang === 'de' ? 'Alle Teams' : 'All teams'} ({allCount})</option>
             {QUEUE_TEAMS.map(value => (
-              <option key={value} value={value} disabled={!teamCounts[value]}>
+              <option key={value} value={value} disabled={!teamCounts[value] && team !== value}>
                 {t(`team.${value}`)} ({teamCounts[value] ?? 0})
               </option>
             ))}

@@ -431,6 +431,14 @@ export function createCasePhoneHandoff({
       guestId(number) === call.sender
     )
   }
+  function pendingCallback(caseId: CaseId, sender: string): boolean {
+    const number = phoneDigits(sender)
+    if (!config || !number || !db) return false
+    const call = latest(caseId)
+    return !!call?.callback && !!call.callback_confirmed && call.sender === guestId(number) &&
+      !terminal.has(call.state) && (call.expires > now() || !!call.guest_leg &&
+        ['ringing', 'connected', 'processing'].includes(call.state)) && !!validCase(call)
+  }
   function callbackControl(
     caseId: CaseId,
     sender: string,
@@ -1234,6 +1242,7 @@ export function createCasePhoneHandoff({
     invite,
     callbackControl,
     currentCallbackNotice,
+    pendingCallback,
     sync,
     async close() {
       if (timer) clearInterval(timer)

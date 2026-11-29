@@ -24,6 +24,7 @@ import {
   type TicketId,
   type ContractorId,
 } from '@core/contracts'
+import { SERVICE_VOUCHER } from '@core/contracts/service-recovery'
 import { compareTicketUrgency } from '../../core/ticket-urgency'
 import { ticketRow } from '../../core/visibility/staff-rows'
 import { viewDeps } from '../http/guards'
@@ -44,6 +45,7 @@ import * as repairImport from '../pilot/repair-import'
 import { openWhatsApp } from './index'
 import { fingerprint } from './store'
 import { deskWhatsAppConfig, SendError, whatsappConfig, type WhatsAppConfig } from './provider'
+import { encodeWav } from '@adapters/gradium/audio'
 
 const handset = '447700900091'
 const sender = '447700900092'
@@ -682,6 +684,93 @@ it('records one WhatsApp compensation answer for a delivered rule offer across r
   } }])
   expect(h.engine.world().cases[caseId]!.compensation).toMatchObject([{ status: 'accepted', amount: { amountMinor: 2345 } }])
   expect(h.sent.filter(m => m.text === 'Deine Antwort ist im Fall erfasst.')).toHaveLength(1)
+})
+
+it.each(['quoted', 'unquoted'] as const)('delivers a single scoped goodwill voucher and accepts its %s WhatsApp reply', async method => {
+  const h = await service(undefined, { testLanguage: 'en' })
+  h.clock.set(new Date(Date.parse(h.stay.checkOut) - 60_000))
+  await h.callback('inbound', h.incoming('The apartment has no internet.'))
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  h.clock.set(new Date(h.stay.checkOut))
+  await h.engine.submit([
+    { actor: { kind: 'agent', component: 'perception' }, payload: { type: 'case.classified', caseId,
+      category: 'wifi', playbookId: 'wifi', confidence: 1, model: { provider: 'test', model: 'fixture' } } },
+    { actor: { kind: 'guest', reservationId: h.stay.id }, payload: { type: 'guest.message_received', caseId,
+      messageId: h.http.ids.next('message'), text: 'The router light is on.', via: 'voice', mediaIds: [], voiceSource: 'call',
+      voiceEmotion: { label: 'upset', confidence: 0.97, model: 'local-test' } } },
+  ], undefined, { atomic: true })
+  await h.channel.flush()
+  const offers = h.sent.filter(m => /voucher/i.test(m.text))
+  expect(offers).toHaveLength(1)
+  expect(offers[0]!.text).toContain('Reply ACCEPT or DECLINE.')
+  expect(offers[0]!.text).toContain('€5.00')
+  const offer = offers[0]!
+  if (method === 'unquoted') await h.callback('status', {
+    channel: 'whatsapp', from: sender, to: handset, message_uuid: offer.id, client_ref: offer.ref, status: 'delivered',
+  })
+  const reply = h.incoming('ACCEPT', randomUUID(), method === 'quoted' ? { context: { message_uuid: offer.id } } : {})
+  const recipient = method === 'quoted' ? await h.close().then(() => service(h.dir, { testLanguage: 'en' })) : h
+  recipient.clock.set(new Date(h.stay.checkOut))
+  await recipient.callback('inbound', reply)
+  await recipient.callback('inbound', reply)
+  const ledger = recipient.engine.eventsOfCase(caseId)
+  expect(ledger.filter(e => e.payload.type === 'compensation.answered')).toMatchObject([{
+    actor: { kind: 'guest', reservationId: h.stay.id },
+    payload: { ruleId: SERVICE_VOUCHER, accepted: true },
+  }])
+  expect(recipient.engine.world().cases[caseId].compensation).toMatchObject([{ status: 'accepted', amount: { amountMinor: 500 } }])
+})
+
+it('delivers and verifies the goodwill voucher when fix-first waits for the case to resolve', async () => {
+  const h = await service(undefined, { testLanguage: 'en' }, undefined, false, {}, true)
+  h.clock.set(new Date(Date.parse(h.stay.checkOut) - 3_600_000))
+  await h.callback('inbound', h.incoming('The Wi-Fi is down.'))
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  const guest = { kind: 'guest', reservationId: h.stay.id } as const
+  await h.engine.submit([
+    { actor: { kind: 'agent', component: 'perception' }, payload: { type: 'case.classified', caseId,
+      category: 'wifi', playbookId: 'wifi', confidence: 1, model: { provider: 'test', model: 'fixture' } } },
+    { actor: guest, payload: { type: 'verification.completed', caseId, purpose: 'accept_compensation', ok: true, attempts: 1 } },
+    { actor: guest, payload: { type: 'guest.message_received', caseId, messageId: h.http.ids.next('message'),
+      text: 'The router light is on.', via: 'voice', mediaIds: [], voiceSource: 'call',
+      voiceEmotion: { label: 'upset', confidence: 0.97, model: 'local-test' } } },
+  ], undefined, { atomic: true })
+  await h.channel.flush()
+  expect(h.engine.world().cases[caseId].compensation).toEqual([])
+  await h.engine.submit([{ actor: guest, payload: { type: 'case.resolved', caseId, confirmedBy: 'guest' } }])
+  await h.channel.flush()
+  expect(h.engine.world().cases[caseId]).toMatchObject({ status: 'resolved',
+    compensation: [{ ruleId: SERVICE_VOUCHER, status: 'offered', amount: { amountMinor: 500 } }] })
+  const offer = h.sent.find(s => s.text.includes('Reply ACCEPT or DECLINE.'))!
+  expect(offer).toBeDefined()
+  const currentView = async () => (await h.app.request('/api/g/' +
+    h.http.tokens.issueGuestToken(h.stay.id).token + '/cases/' + caseId)).json()
+  expect(await currentView()).toMatchObject({ resolved: true,
+    pendingAsk: { kind: 'compensation', ruleId: SERVICE_VOUCHER, amount: { amountMinor: 500 } } })
+  expect(h.sent.at(-1)?.text).toContain('Checking in at the end of your stay')
+  const casesBeforeReply = Object.keys(h.engine.world().cases)
+  await h.callback('inbound', h.incoming('ACCEPT'))
+  expect(h.engine.world().cases[caseId].compensation[0]?.status).toBe('offered')
+  expect(Object.keys(h.engine.world().cases)).toEqual(casesBeforeReply)
+  expect(h.sent.at(-1)?.text).toContain('Reply ACCEPT or DECLINE.')
+  await h.callback('inbound', h.incoming('ACCEPT', randomUUID(), { context: { message_uuid: offer.id } }))
+  const events = () => h.engine.eventsOfCase(caseId)
+  const accepted = events().find(e => e.payload.type === 'compensation.answered')
+  expect(accepted?.payload).toMatchObject({ ruleId: SERVICE_VOUCHER, accepted: true })
+  const request = events().findLast(e => e.payload.type === 'verification.requested' && e.payload.purpose === 'accept_compensation')
+  expect(request?.causedBy).toBe(accepted?.id)
+  const verification = h.sent.findLast(s => s.text.includes('Reply here with the SMS code'))!
+  expect(verification).toBeDefined()
+  const code = h.fixtureCode(caseId, 'accept_compensation')
+  expect(await currentView()).toMatchObject({ resolved: true, pendingAsk: { kind: 'verification', purpose: 'accept_compensation' } })
+  expect(await h.engine.checkVerification({ caseId, purpose: 'accept_compensation', code,
+    requestEventId: asId('old_compensation_challenge') })).toMatchObject({ ok: false, reason: 'stale' })
+  await h.callback('inbound', h.incoming(code, randomUUID(), { context: { message_uuid: verification.id } }))
+  expect(events().filter(e => e.payload.type === 'verification.completed')).toHaveLength(2)
+  expect(h.engine.world().cases[caseId]).toMatchObject({ status: 'resolved',
+    compensation: [{ ruleId: SERVICE_VOUCHER, status: 'accepted' }],
+    verifications: [{ purpose: 'accept_compensation', status: 'passed' }] })
+  expect(events().some(e => e.payload.type === 'case.reopened')).toBe(false)
 })
 
 it('rejects an uncertain WhatsApp compensation delivery and the withdrawn offer when the same sum is reissued', async () => {
@@ -1453,6 +1542,175 @@ it('keeps two cases from a single stay separate when a guest quotes a prior visi
   expect(h.sent.filter((s) => s.text.includes('Einsatzzeit hat sich geändert'))).toHaveLength(1)
 })
 
+it('binds a WhatsApp voice response to the quoted current follow-up even with another case open', async () => {
+  const wave = new Uint8Array(encodeWav(new Uint8Array(32_000), 16_000))
+  const download = vi.fn(async () => new Response(wave, { headers: { 'content-type': 'audio/wav' } }))
+  vi.stubGlobal('fetch', download)
+  cleanups.push(() => { vi.unstubAllGlobals() })
+  const h = await service()
+  await h.callback('inbound', h.incoming('The tap is leaking.'))
+  const [closed] = Object.values(h.engine.world().cases)
+  const caseId = closed!.id
+  const actor = { kind: 'system', component: 'fixture' } as const
+  await h.engine.submit([
+    { actor, payload: { type: 'case.resolved', caseId, confirmedBy: 'staff' } },
+    { actor, payload: { type: 'agent.message_sent', kind: 'info', messageId: asId('service-check'), caseId,
+      text: 'Are you satisfied after the fix?', serviceFollowUp: { phase: 'awaiting_response' } } },
+  ], undefined, { atomic: true })
+  await h.channel.flush()
+  const follow = h.sent.find(s => s.text === 'Are you satisfied after the fix?')
+  expect(follow).toBeDefined()
+  await h.callback('inbound', h.incoming('The washer will not turn on.'))
+  const sibling = Object.values(h.engine.world().cases).find(c => c.id !== caseId)!
+  const message = h.incoming('', randomUUID(), {
+    message_type: 'audio', audio: { url: 'https://api-eu.nexmo.com/v3/media/' + randomUUID() },
+    context: { message_uuid: follow!.id },
+  })
+  await h.callback('inbound', message)
+  await h.callback('inbound', message)
+  expect(download).toHaveBeenCalledOnce()
+  const world = h.engine.world()
+  expect(world.cases[caseId].media).toMatchObject([{ kind: 'audio', origin: 'guest' }])
+  expect(world.cases[sibling.id].media).toEqual([])
+  expect(world.cases[caseId].status).toBe('resolved')
+  expect(world.cases[caseId].transcript.filter(t => t.text.includes('WhatsApp'))).toHaveLength(0)
+  await h.callback('inbound', h.incoming('No thanks', randomUUID(), { context: { message_uuid: follow!.id } }))
+  expect(h.engine.world().cases[caseId].serviceFollowUp).toMatchObject({ phase: 'complete' })
+  await h.callback('inbound', { ...message, message_uuid: randomUUID() })
+  expect(download).toHaveBeenCalledOnce()
+  expect(h.engine.world().cases[sibling.id].media).toEqual([])
+})
+
+it('keeps substantive feedback quoting a checkout prompt on its original WhatsApp conversation', async () => {
+  const h = await service(undefined, { testLanguage: 'en' })
+  await h.callback('inbound', h.incoming('The tap is leaking.'))
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  const actor = { kind: 'system', component: 'fixture' } as const
+  await h.engine.submit([
+    { actor, payload: { type: 'case.resolved', caseId, confirmedBy: 'staff' } },
+    { actor, payload: { type: 'agent.message_sent', kind: 'info', messageId: asId('service-check'), caseId,
+      text: 'Are you satisfied after the fix?', serviceFollowUp: { phase: 'awaiting_response' } } },
+  ], undefined, { atomic: true })
+  await h.channel.flush()
+  const check = h.sent.find(s => s.text === 'Are you satisfied after the fix?')!
+  await h.callback('inbound', h.incoming('The washer will not turn on.'))
+  const sibling = Object.values(h.engine.world().cases).find(c => c.id !== caseId)!
+  const feedback = 'Not great, the technician left a mess.'
+  await h.callback('inbound', h.incoming(feedback, randomUUID(), { context: { message_uuid: check.id } }))
+  expect(h.engine.world().cases[caseId].transcript.some(t => t.from === 'guest' && t.text === feedback)).toBe(true)
+  expect(h.engine.world().cases[sibling.id].transcript.some(t => t.from === 'guest' && t.text === feedback)).toBe(false)
+})
+
+it('uses a delivered end-of-stay offer while keeping a confirmed native WhatsApp callback as the only request', async () => {
+  const pendingCallback = vi.fn((_id: CaseId) => true)
+  const h = await service(undefined, { testLanguage: 'en' }, undefined, false, {
+    phoneControls: { callbackControl: vi.fn(), currentCallbackNotice: vi.fn(), pendingCallback },
+  })
+  await h.callback('inbound', h.incoming('The tap is leaking.'))
+  const [closed] = Object.values(h.engine.world().cases)
+  const caseId = closed!.id
+  const actor = { kind: 'system', component: 'fixture' } as const
+  await h.engine.submit([
+    { actor, payload: { type: 'case.resolved', caseId, confirmedBy: 'staff' } },
+    { actor, payload: { type: 'agent.message_sent', kind: 'info', messageId: asId('service-check'), caseId,
+      text: 'Are you satisfied after the fix?', serviceFollowUp: { phase: 'awaiting_response' } } },
+  ], undefined, { atomic: true })
+  await h.channel.flush()
+  const check = h.sent.find(s => s.text === 'Are you satisfied after the fix?')!
+  await h.callback('status', {
+    channel: 'whatsapp', from: sender, to: handset, message_uuid: check.id, client_ref: check.ref, status: 'delivered',
+  })
+  await h.callback('inbound', h.incoming('No'))
+  const offer = h.sent.find(s => s.text.includes('Would you like a customer service representative'))!
+  expect(offer).toBeDefined()
+
+  await h.callback('inbound', h.incoming('The dishwasher is leaking.'))
+  const sibling = Object.values(h.engine.world().cases).find(c => c.id !== caseId)!
+  expect(sibling.transcript.some(t => t.text === 'The dishwasher is leaking.')).toBe(true)
+  expect(h.engine.world().cases[caseId].status).toBe('resolved')
+  pendingCallback.mockImplementation(id => id === sibling.id)
+  await h.callback('inbound', h.incoming('Please call me back', randomUUID(), { context: { message_uuid: offer.id } }))
+  expect(pendingCallback).toHaveBeenCalledWith(sibling.id, handset)
+  expect(h.phone).not.toHaveBeenCalled()
+  expect(h.engine.world().cases[caseId].serviceFollowUp?.phase).toBe('callback_requested')
+  expect(Object.values(h.engine.world().questions).filter(q => q.bundleKey.startsWith('service/callback/'))).toHaveLength(0)
+})
+
+it.each(['Bitte zurückrufen', 'Keinen Rückruf', 'Cancel callback'] as const)(
+  'uses the reopened service offer for the explicit callback choice %s',
+  async text => {
+    const h = await service(undefined, { testLanguage: 'de' })
+    await h.callback('inbound', h.incoming('Der Wasserhahn tropft.'))
+    const caseId = Object.values(h.engine.world().cases)[0]!.id
+    const actor = { kind: 'system', component: 'fixture' } as const
+    await h.engine.submit([
+      { actor, payload: { type: 'case.resolved', caseId, confirmedBy: 'staff' } },
+      { actor, payload: { type: 'agent.message_sent', kind: 'info', messageId: asId('service-check'), caseId,
+        text: 'Ist die Reparatur gelungen?', serviceFollowUp: { phase: 'awaiting_response' } } },
+    ], undefined, { atomic: true })
+    await h.channel.flush()
+    const check = h.sent.find(s => s.text === 'Ist die Reparatur gelungen?')!
+    await h.callback('inbound', h.incoming('Immer noch kaputt.', randomUUID(), { context: { message_uuid: check.id } }))
+    expect(h.engine.world().cases[caseId].status).toBe('waiting_staff')
+    const offer = h.sent.find(s => s.text.includes('Bitte zurückrufen'))!
+    expect(offer).toBeDefined()
+    const accepted = text === 'Bitte zurückrufen'
+    if (accepted) await h.callback('status', {
+      channel: 'whatsapp', from: sender, to: handset, message_uuid: offer.id, client_ref: offer.ref, status: 'delivered',
+    })
+    await h.callback('inbound', h.incoming(text, randomUUID(), accepted ? {} : { context: { message_uuid: offer.id } }))
+    expect(h.phone).not.toHaveBeenCalled()
+    const callbacks = Object.values(h.engine.world().questions).filter(q => q.bundleKey.startsWith('service/callback/'))
+    expect(callbacks).toHaveLength(accepted ? 1 : 0)
+    expect(h.engine.world().cases[caseId].serviceFollowUp?.phase).toBe(accepted ? 'callback_requested' : 'complete')
+    await h.callback('inbound', h.incoming('Bitte zurückrufen', randomUUID(), { context: { message_uuid: offer.id } }))
+    expect(h.phone).not.toHaveBeenCalled()
+    expect(Object.values(h.engine.world().questions).filter(q => q.bundleKey.startsWith('service/callback/'))).toHaveLength(accepted ? 1 : 0)
+  },
+)
+
+it.each(['2 stars', 'Please call me back'] as const)('clarifies the unquoted service reply %s with a different open WhatsApp case', async text => {
+  const h = await service(undefined, { testLanguage: 'en' })
+  await h.callback('inbound', h.incoming('The tap is leaking.'))
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  const actor = { kind: 'system', component: 'fixture' } as const
+  await h.engine.submit([{ actor, payload: { type: 'case.resolved', caseId, confirmedBy: 'staff' } }])
+  await h.callback('inbound', h.incoming('The washer will not turn on.'))
+  const phase = text === '2 stars' ? 'awaiting_rating' : 'callback_offered'
+  const question = phase === 'awaiting_rating' ? 'How would you rate our service from 1 to 5?' : 'Would you like a callback?'
+  await h.engine.submit([{ actor, payload: { type: 'agent.message_sent', kind: 'info', messageId: asId('service-question'),
+    caseId, text: question, serviceFollowUp: { phase } } }])
+  await h.channel.flush()
+  const prompt = h.sent.find(s => s.text === question)!
+  await h.callback('status', { channel: 'whatsapp', from: sender, to: handset,
+    message_uuid: prompt.id, client_ref: prompt.ref, status: 'delivered' })
+  await h.callback('inbound', h.incoming(text))
+  expect(h.sent.at(-1)?.text).toBe('Please use WhatsApp Reply on the question you are answering.')
+  expect(Object.values(h.engine.world().cases).some(c => c.transcript.some(t => t.text === text))).toBe(false)
+  expect(h.engine.world().cases[caseId].serviceFollowUp?.phase).toBe(phase)
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
+it('keeps explicit unquoted call requests in the native workflow when another case received a service offer', async () => {
+  const h = await service(undefined, { testLanguage: 'en' })
+  await h.callback('inbound', h.incoming('The tap is leaking.'))
+  const [closed] = Object.values(h.engine.world().cases)
+  const caseId = closed!.id
+  const actor = { kind: 'system', component: 'fixture' } as const
+  await h.engine.submit([
+    { actor, payload: { type: 'case.resolved', caseId, confirmedBy: 'staff' } },
+    { actor, payload: { type: 'agent.message_sent', kind: 'info', messageId: asId('service-check'), caseId,
+      text: 'Would you like a callback for this repair?', serviceFollowUp: { phase: 'callback_offered' } } },
+  ], undefined, { atomic: true })
+  await h.channel.flush()
+  await h.callback('inbound', h.incoming('Can I extend my reservation by one night?'))
+  const sibling = Object.values(h.engine.world().cases).find(c => c.id !== caseId)!
+  await h.callback('inbound', h.incoming('Please call me back'))
+  expect(h.phone).toHaveBeenCalledExactlyOnceWith(sibling.id, '+' + handset, { requestId: expect.any(String) })
+  expect(h.engine.world().cases[caseId].serviceFollowUp?.phase).toBe('callback_offered')
+  expect(Object.values(h.engine.world().questions).filter(q => q.bundleKey.startsWith('service/callback/'))).toHaveLength(0)
+})
+
 it('raises one staff task for an uncertain WhatsApp submission and recovers its prompt from the provider receipt', async () => {
   const delivered: { ref: string; id: string; text: string }[] = []
   const h = await openHeatingVisit(async (_phone, text, ref) => {
@@ -1789,6 +2047,7 @@ async function callbackFixture(deliver?: Parameters<typeof service>[2]) {
     phoneControls: {
       callbackControl: (...args) => voice.callbackControl(...args),
       currentCallbackNotice: (...args) => voice.currentCallbackNotice(...args),
+      pendingCallback: (...args) => voice.pendingCallback(...args),
     },
   })
   const provider = {
@@ -1856,6 +2115,38 @@ it('routes a signed guest PIN confirmation through the paired stay, staff claim 
   expect((await h.claim()).status).toBe(200)
   expect(h.provider.dialGuest.mock.calls).toEqual([[handset, h.callbackId]])
 })
+it('keeps a pending native PIN from creating a second callback after the guest chooses the service callback', async () => {
+  const h = await callbackFixture()
+  const invitation = h.sent.find(m => containsCallCode(m.text))!
+  const pin = containsCallCode(invitation.text)![1]!
+  const serviceOffer = 'Möchtest du einen Rückruf zum abgeschlossenen Servicefall?'
+  await h.engine.submit([{
+    actor: { kind: 'system', component: 'fixture' },
+    payload: { type: 'agent.message_sent', kind: 'info', messageId: asId('service-offer'), caseId: h.id,
+      text: serviceOffer, serviceFollowUp: { phase: 'callback_offered' } },
+  }])
+  await h.channel.flush()
+  const offer = h.sent.find(m => m.text === serviceOffer)!
+  await h.callback('inbound', h.incoming('Bitte zurückrufen', randomUUID(), { context: { message_uuid: offer.id } }))
+  expect(Object.values(h.engine.world().questions).filter(q => q.status === 'open' && q.bundleKey.startsWith('service/callback/'))).toHaveLength(1)
+  const confirmation = h.incoming(pin, randomUUID(), { context: { message_uuid: invitation.id } })
+  expect((await h.app.request('/webhooks/whatsapp/inbound', signedWebhookFixture(confirmation, { secret: TEST_SIGNATURE_SECRET }))).status).toBe(200)
+  const queue = new DatabaseSync(join(h.dir, 'whatsapp.sqlite'), { readOnly: true })
+  try {
+    const row = queue.prepare('SELECT body FROM inbound WHERE processed=0').get()
+    const contents = JSON.parse(String(row?.body))
+    expect(contents.sealedCode).toEqual(expect.any(String))
+    expect(contents.text).toBeUndefined()
+    expect(row?.body).not.toContain(pin)
+  } finally { queue.close() }
+  await h.channel.flush()
+  await h.callback('inbound', confirmation)
+  expect((await h.state()).canClaim).toBe(false)
+  expect(h.provider.dialGuest).not.toHaveBeenCalled()
+  expect(h.sent.filter(m => m.text.includes('bereits beim Kundenservice'))).toHaveLength(1)
+  expect(JSON.stringify(h.engine.eventsOfCase(h.id))).not.toContain(pin)
+})
+
 it.each(['', 'Fallcode ', 'Case code: '])('accepts "%s" plus the case code after an intervening staff message and seals the incoming digits', async prefix => {
   const h = await callbackFixture()
   const invitation = h.sent.find(m=>containsCallCode(m.text))!

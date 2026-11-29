@@ -23,3 +23,6 @@ export * from './modules'
 export * from './live'
 export * from './sim'
 export * from './evals'
+export * from './voice-emotion'
+
+export type * from './service-recovery'

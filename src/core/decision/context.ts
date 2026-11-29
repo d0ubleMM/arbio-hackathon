@@ -32,10 +32,13 @@ export function buildContext(
   const redact = redactor.forReservation(c.reservationId)
   const playbook = view.playbook
   const facts = effectiveFacts(view)
+  const staffReturnNote = c.activeStaffReturnNoteId === undefined ? undefined
+    : c.notes.find((note) => note.kind === 'staff_return' && note.refId === c.activeStaffReturnNoteId)
   const missing =
     playbook === null
       ? []
       : [...deps.playbook.missingFacts(playbook, facts, 'self_help'), ...deps.playbook.missingFacts(playbook, facts, 'plan')].map(spec => spec.key)
+  const redactStaffNote = staffReturnNote && (redactor.forReservations?.(deps.directory.listReservations().map(({ id }) => id)) ?? redact)
   return {
     caseId,
     language: c.language,
@@ -48,6 +51,7 @@ export function buildContext(
     missingFacts: [...new Set(missing)],
     signals: [...new Set(c.signals.map(signal => signal.kind))],
     recentTranscript: c.transcript.filter(isConversationTurn).slice(-TRANSCRIPT_WINDOW).map(entry => ({ from: speaker(entry.from), text: redact(entry.text), at: entry.at })),
+    ...(staffReturnNote && redactStaffNote ? { staffReturnNote: redactStaffNote(staffReturnNote.text) } : {}),
     allowed: menu ?? allowedActions(world, caseId, deps),
   }
 }

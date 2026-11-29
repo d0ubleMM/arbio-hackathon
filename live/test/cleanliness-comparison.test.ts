@@ -161,13 +161,13 @@ function signal() {
   return { promise, resolve }
 }
 
-async function openVisitCall(t: TestContext, category: string, approved = true) {
+async function openVisitCall(t: TestContext, category: string, approved = true, heard?: string) {
   const upstream = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(upstream, 'listening')
   t.after(() => upstream.close())
   const address = upstream.address()
   assert.ok(address && typeof address === 'object')
-  const openConversation = geminiConversation({ apiKey: 'fixture', model: 'fixture' }, () => new WebSocket('ws://127.0.0.1:' + address.port))
+  const openConversation = geminiConversation({ apiKey: 'fixture', model: 'fixture' }, () => new WebSocket('ws://127.0.0.1:' + address.port), heard ? async () => heard : undefined)
   const { manager, sink } = makeManager({ openConversation })
   t.after(() => manager.close())
   const brief = { ...cleaningBrief(), category, wantedFacts: [] }
@@ -246,8 +246,8 @@ for (const [category, approved] of [['heating', false], ['heating', true], ['cle
 }
 
 test('completed cleaning runs one comparison on a fresh view and relays its observation without a model tool request', { timeout: 6000 }, async t => {
-  const call = await openVisitCall(t, 'cleanliness')
   const observation = 'An der Spülenkante ist ein Fleck sichtbar.'
+  const call = await openVisitCall(t, 'cleanliness', true, observation)
   let comparisons = 0
   call.sink.compareCleanliness = async input => {
     comparisons++

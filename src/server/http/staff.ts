@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
+import { isServiceVoucherApproval } from '../../core/contracts/service-recovery'
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { asId, isoTime } from '@core/contracts'
+import { awaitsQuote, canAnswerQuote, quoteEnquiryTarget } from '@core/reconciler/quote-enquiry'
 import { caseCallFiling } from '../ticketing/call-filing'
 import type {
   Analytics,
@@ -275,6 +277,30 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
     return c.json(await deps.engine.interpretStaffAnswer({ questionId, audio: { bytes: body.bytes, mime: checked.mime } }))
   }))
 
+  on(app, 'staffQuestionRequestQuote', staffOnly(deps, async (c, staffId) => {
+    const questionId = schema.parseId(schema.ids.question, c.req.param('questionId'))
+    const world = deps.engine.world()
+    const question = own(world.questions, questionId)
+    if (questionId === undefined || question === undefined) return fail(c, 'not_found')
+    const target = quoteEnquiryTarget(world, question, deps.directory, deps.clock.now().getTime())
+    if (question.status !== 'open' || !target) return conflict(c)
+    if (target.outstanding) return c.json<OkResponse>({ ok: true })
+    const event = { actor: { kind: 'staff' as const, staffId },
+      payload: { type: 'question.quote_requested' as const, questionId, staffId } }
+    const saved = await deps.engine.submit([event], (latest) => {
+      const current = own(latest.questions, questionId)
+      const currentTarget = current && quoteEnquiryTarget(latest, current, deps.directory, deps.clock.now().getTime())
+      return current?.status === 'open' && currentTarget?.ticket.id === target.ticket.id &&
+        currentTarget.contractorId === target.contractorId && !currentTarget.outstanding
+    })
+    if (saved.length > 0) return c.json<OkResponse>({ ok: true })
+    const latest = deps.engine.world()
+    const current = own(latest.questions, questionId)
+    const outstanding = current && quoteEnquiryTarget(latest, current, deps.directory, deps.clock.now().getTime())
+    return outstanding?.ticket.id === target.ticket.id && outstanding.contractorId === target.contractorId && outstanding.outstanding
+      ? c.json<OkResponse>({ ok: true }) : conflict(c)
+  }))
+
   on(app, 'staffQuestionAnswer', staffOnly(deps, async (c, staffId) => {
     const questionId = schema.parseId(schema.ids.question, c.req.param('questionId'))
     const question = own(deps.engine.world().questions, questionId)
@@ -282,9 +308,10 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
     const body = await readJson(c, schema.staffAnswer)
     if (!body.ok) return body.response
     if (question.status !== 'open') return conflict(c)
+    if (!body.data.decision && isServiceVoucherApproval(question.subject)) return fail(c, 'invalid_request')
     if (!scopeFits(deps, body.data.store.scope)) return fail(c, 'invalid_request')
     const { value, decision, amount, ...rest } = body.data
-    return submitOk(c, deps, staffId, {
+    const payload: EventPayload = {
       type: 'question.answered',
       questionId,
       staffId,
@@ -292,7 +319,13 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
       ...(value === undefined ? {} : { value }),
       ...(decision === undefined ? {} : { decision }),
       ...(amount === undefined ? {} : { amount }),
-    }, world => own(world.questions, questionId)?.status === 'open')
+    }
+    return submitOk(c, deps, staffId, payload, (latest) => {
+      const current = own(latest.questions, questionId)
+      if (current?.status !== 'open') return false
+      const now = deps.clock.now().getTime()
+      return canAnswerQuote(current, payload, now, awaitsQuote(latest, current, deps.directory, now))
+    })
   }))
 }
 

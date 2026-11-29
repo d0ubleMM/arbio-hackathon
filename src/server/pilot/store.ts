@@ -1,3 +1,5 @@
+import { guardIssueOffers } from '../../core/service-recovery/guest-offers'
+import { dueServiceWork, type ServiceDeps } from '../../core/service-recovery/service'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
 import { resolve } from 'node:path'
@@ -93,6 +95,7 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
   const remove = db.prepare('DELETE FROM pilot_grants WHERE role=? AND hash=?')
   const prune = db.prepare('DELETE FROM pilot_grants WHERE expires <= ?')
 
+  let serviceDeps: ServiceDeps | undefined
   let projection = stateApi.empty()
   const caseLedger = new Map<CaseId, EventEnvelope[]>()
   function apply(entry: EventEnvelope) {
@@ -159,6 +162,10 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
           throw new MainOwnershipError(409)
         transferring.add(payload.caseId)
       }
+      if (payload.type === 'question.answered') {
+        const question = projection.questions[payload.questionId]
+        if (question?.bundleKey.startsWith('service/voucher/') && question.caseIds.some(yielded)) throw new MainOwnershipError(409)
+      }
       if (payload.type === 'ticket.created' && payload.caseIds.some(yielded)) throw new MainOwnershipError(409)
       if ('caseId' in payload && payload.caseId && yielded(payload.caseId)) {
         if (actor.kind === 'guest' || actor.kind === 'staff') throw new MainOwnershipError(409)
@@ -186,11 +193,30 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
           return rows.all(prior.first_seq - 1, prior.last_seq).map(fromDatabase)
         }
       }
-      const pending = toRows(encodeBatch(afterTransfers(make()), isoTime(clock.now())), ids, projection.seq)
-      const appended = pending.map(row => {
+      const pending = guardIssueOffers(projection, afterTransfers(make()))
+      const at = isoTime(clock.now())
+      const rowsToEvents = (events: NewEvent[], seq: number) => toRows(encodeBatch(events, at), ids, seq).map(row => {
         insert.run(row.seq, row.id, row.at, row.type, row.actor, row.causedBy, row.payload)
         return decodeRow(row)
       })
+      const appended = rowsToEvents(pending, projection.seq)
+      if (serviceDeps && appended.length) {
+        // Project within this SQLite transaction. Receipt, guest input and the derived service work
+        // commit together. A retry or another pilot process sees the previous grant and callback.
+        let current = projection
+        const touched = new Set<CaseId>()
+        for (const event of appended) {
+          current = stateApi.apply(current, event)
+          for (const id of stateApi.refsOf(event.payload, current).caseIds) touched.add(id)
+        }
+        for (let step = 0; step < 12; step++) {
+          const next = dueServiceWork(current, serviceDeps, c => touched.has(c.id) && !mainCaseFor(c))
+          if (!next.length) break
+          const derived = rowsToEvents(next, current.seq)
+          appended.push(...derived)
+          for (const event of derived) current = stateApi.apply(current, event)
+        }
+      }
       if (key) remember.run(key, projection.seq + 1, projection.seq + appended.length)
       fresh = true
       return appended
@@ -279,7 +305,14 @@ export function openPilotStore(path: string, options: { clock?: Clock } = {}) {
     revokeStaffSession: (token: string) => revoke('staff', token),
   }
   try { refresh() } catch (error) { db.close(); throw error }
-  return { engine, ids, clock, tokens, bindGuestDirectory, guestCanAccessCase, callPresence, repairs, workloadJournal, openCase, transact, revision() { refresh(); return projection.seq }, close() { if (db.isOpen) db.close() } }
+  function configureServiceRecovery(deps: Omit<ServiceDeps, 'ids' | 'clock'>) {
+    serviceDeps = { ...deps, ids, clock }
+  }
+  async function tickServiceRecovery() {
+    const deps = serviceDeps
+    if (deps) await transact(world => dueServiceWork(world, deps, c => !mainCaseFor(c)))
+  }
+  return { configureServiceRecovery, tickServiceRecovery, engine, ids, clock, tokens, bindGuestDirectory, guestCanAccessCase, callPresence, repairs, workloadJournal, openCase, transact, revision() { refresh(); return projection.seq }, close() { if (db.isOpen) db.close() } }
 }
 
 export type PilotStore = ReturnType<typeof openPilotStore>

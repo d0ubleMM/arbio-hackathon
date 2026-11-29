@@ -43,6 +43,15 @@ describe('adapter selection for a reachable demo', () => {
 
 it('uses local speech recognition and Gradium playback when both are configured', () => {
   const config = loadConfig({ DEMO_MODE: '1', LOCAL_WHISPER_MODEL: '/fixture/model.bin', GRADIUM_API_KEY: 'test-key' })
-  const { report } = selectAdapters(config, { logger: recordingLogger() })
+  const { localSpeechToText, speechToText, report } = selectAdapters(config, { logger: recordingLogger() })
+  expect(localSpeechToText).toBeDefined()
   expect(report.find(x => x.port === 'speech')).toEqual({ port: 'speech', adapter: 'local whisper.cpp + gradium', real: true })
+  expect(localSpeechToText).toBe(speechToText)
+})
+
+it('leaves guest transcription unavailable when only remote speech is configured', () => {
+  const config = loadConfig({ DEMO_MODE: '1', GRADIUM_API_KEY: 'test-key' })
+  const { localSpeechToText, speechToText } = selectAdapters(config, { logger: recordingLogger() })
+  expect(speechToText).toBeDefined()
+  expect(localSpeechToText).toBeUndefined()
 })
