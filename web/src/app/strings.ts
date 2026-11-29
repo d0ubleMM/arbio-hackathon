@@ -252,7 +252,7 @@ export const de = {
   'staff.keys': 'J/K wechseln · Enter übernimmt · V einsprechen · Esc schließt',
   'staff.running': 'Läuft gerade',
   'staff.runningEmpty': 'Gerade läuft nichts.',
-  'staff.proactive': 'Bemerkt, bevor jemand fragte',
+  'staff.proactive': 'Früh erkannte Probleme',
   'staff.notices': 'Hinweise',
   'staff.due': 'fällig {time}',
   'staff.window': 'Termin {window}',
@@ -261,7 +261,7 @@ export const de = {
   'staff.interpretFailed': 'Die Antwort konnte nicht ausgewertet werden. Bitte tippe sie.',
 
   // staff: owners (who acts next) and teams (Arbio's names)
-  'owner.agent': 'Assistent',
+  'owner.agent': 'Arbio-Agent',
   'owner.technician': 'Technik',
   'owner.cleaning': 'Reinigung',
   'owner.guest': 'Gast',
@@ -691,7 +691,7 @@ export const en: Record<MsgKey, string> = {
   'staff.keys': 'J/K move · Enter takes · V dictate · Esc closes',
   'staff.running': 'In progress',
   'staff.runningEmpty': 'Nothing in progress.',
-  'staff.proactive': 'Noticed before anyone asked',
+  'staff.proactive': 'Issues spotted early',
   'staff.notices': 'Notices',
   'staff.due': 'due {time}',
   'staff.window': 'visit {window}',
@@ -699,7 +699,7 @@ export const en: Record<MsgKey, string> = {
   'staff.actBy': 'act by {time}',
   'staff.interpretFailed': 'The answer could not be read. Please type it.',
 
-  'owner.agent': 'Assistant',
+  'owner.agent': 'Arbio agent',
   'owner.technician': 'Technician',
   'owner.cleaning': 'Cleaning',
   'owner.guest': 'Guest',

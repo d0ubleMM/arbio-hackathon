@@ -12,7 +12,7 @@ import { AGENT, S01, Story, viewDeps } from './test-support'
 const THREE_IN_ONE = 'Fall in Lindenhof Loft 31: Wer übernimmt den Fall, was können wir dem Gast jetzt bestätigen und wann erhält er das nächste Update?'
 const TWO_IN_ONE = 'Welche Überbrückung genehmigt die diensthabende Leitung für heute Abend und soll sie die Heizungsfirma aus der Ansage hinzuziehen?'
 
-function cardFor(input: { text: string; kind: QuestionKind; options?: string[]; proposal?: QuestionAsked['proposal'] }): QuestionCard {
+function cardFor(input: { text: string; kind: QuestionKind; subject?: QuestionAsked['subject']; options?: string[]; proposal?: QuestionAsked['proposal'] }): QuestionCard {
   const story = new Story()
   const caseId: CaseId = story.openCase(S01, '2026-11-28T09:00:00.000Z')
   const questionId = story.ids.next('question')
@@ -23,7 +23,7 @@ function cardFor(input: { text: string; kind: QuestionKind; options?: string[]; 
       questionId,
       caseIds: [caseId],
       kind: input.kind,
-      subject: { kind: 'free' },
+      subject: input.subject ?? { kind: 'free' },
       team: 'local_ops',
       urgency: 'now',
       text: input.text,
@@ -39,6 +39,17 @@ function cardFor(input: { text: string; kind: QuestionKind; options?: string[]; 
   if (card === undefined) throw new Error('no card')
   return card
 }
+
+it('shows earlier generated parking and laundry questions in office language and preserves a specific request', () => {
+  const unit = viewDeps().directory.getUnit(S01.unitId)!.label
+  const card = (attributeKey: string, text: string) => cardFor({
+    kind: 'knowledge', subject: { kind: 'unit_attribute', unitId: S01.unitId, attributeKey }, text,
+  }).text
+  expect(card('parking.nearby', unit + ': Was ist für „parking.nearby“ hinterlegt?')).toContain('Wo können Gäste in der Nähe parken?')
+  expect(card('laundry.nearby_laundromat', 'Für ' + unit + ' fehlt eine Angabe, die der Handwerker braucht: Wäsche nächster Waschsalon (laundry.nearby_laundromat). Was sollen wir eintragen?')).toContain('Welcher Waschsalon ist in der Nähe?')
+  const specific = 'Ist der Parkplatz am Sonntag ab 18 Uhr für 20 Euro verfügbar?'
+  expect(card('parking.nearby', specific)).toBe(specific)
+})
 
 describe('question cards: one question per card', () => {
   it('splits a text that asks three things: the card asks the first, the others follow as context', () => {

@@ -51,7 +51,7 @@ async function fixture() {
   await h.engine.submit(log.events)
   const q = Object.values(log.world.questions).find((q) => q.subject.kind === 'free')!
   const ticket = log.world.tickets[q.ticketId!]!
-  const card = questionCard(log.world, { ...q, text: 'Bitte notieren Sie die Antwort hier.' }, d.directory)
+  const card = questionCard(log.world, { ...q, text: 'Bitte den Notdienst erst um 18 Uhr anrufen.' }, d.directory)
   expect(card.options).toBeUndefined()
   const contact = card.contactCall!.contacts[0]!.id
   const deps = {
@@ -168,7 +168,8 @@ async function fixture() {
 
 it('matches legacy ticket-scoped call questions, requires a real recipient grant, and never accepts an arbitrary destination or typed transcript', async () => {
   const f = await fixture()
-  expect(f.card.text).toContain('Petra Brandl')
+  expect(f.card.text).toBe('Notdienst der Hausverwaltung anrufen · Petra Brandl')
+  expect(f.card.contactCall?.instruction).toBe('Bitte den Notdienst erst um 18 Uhr anrufen.')
   expect((await f.staff('/start', f.start)).status).toBe(409)
   expect((await f.staff('/start', { ...f.start, mode: 'speaker', consent: false })).status).toBe(400)
   expect((await f.staff('/permission', { contactId: 'some_other_party' })).status).toBe(409)

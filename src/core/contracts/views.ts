@@ -152,6 +152,8 @@ export interface QuestionCard {
 /** A call to an operational contact on this specific ticket, separate from guest conversations. */
 export interface ContactCallTask {
   kind: 'building_management' | 'on_call'
+  /** Additional directions from the question, including any agreed contact time. */
+  instruction?: string
   contacts: { id: string; name: string }[]
   work: string
 }
@@ -225,6 +227,7 @@ export interface TicketRow {
   status: TicketStatus
   /** Who has to do something next, in one line. */
   nextStep: string
+  nextCall?: { kind: ContactCallTask['kind']; contactName?: string }
   owner: 'agent' | 'contractor' | 'staff' | 'guest'
   /** Team responsible for a staff action, which may differ from the ticket's service team. */
   actionTeam?: Team

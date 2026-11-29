@@ -1,5 +1,5 @@
 import type { QuestionCard, Team } from '@core/contracts'
-import { formatSince, minutesSince } from '../../app/format'
+import { formatSince, minutesSince, staffQuestionText } from '../../app/format'
 import { useI18n } from '../../app/i18n'
 import { QUEUE_TEAMS } from '../logic'
 import { TeamChip } from './Chips'
@@ -58,7 +58,7 @@ export function QuestionQueue({ questions, allCount, teamCounts, selectedId, tea
                   data-question={question.questionId}
                 >
                   <span className="qcard__scope">{question.scopeLabel}</span>
-                  <span className="qcard__text">{question.text}</span>
+                  <span className="qcard__text">{staffQuestionText(question, lang)}</span>
                   <span className="qcard__meta">
                     <span className={['qcard__waiting', question.waitingGuests > 0 && 'is-waiting'].filter(Boolean).join(' ')}>{waitingText(t, question.waitingGuests)}</span>
                     <span className={['qcard__since', 'num', long && 'is-long'].filter(Boolean).join(' ')}>{formatSince(question.waitingSince, now, lang)}</span>

@@ -32,9 +32,6 @@
   font-size: 1.06rem;
   font-weight: 640;
 }
-.ticket-call__header .quiet {
-  font-size: 0.86rem;
-}
 .ticket-call__icon {
   width: 36px;
   height: 36px;
@@ -50,6 +47,14 @@
 .ticket-call blockquote {
   margin: 0;
 }
+.call-evidence summary {
+  width: fit-content;
+  padding-block: 6px;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.call-evidence blockquote { margin: 6px 0 0; border-inline-start: 2px solid var(--line); padding-inline-start: 11px; color: var(--ink-2); }
 .ticket-call > p,
 .ticket-call blockquote,
 .ticket-call__consent {

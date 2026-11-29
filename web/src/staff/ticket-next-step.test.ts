@@ -20,6 +20,11 @@ describe('staff ticket instructions', () => {
       'Technik bearbeitet das Ticket.',
     )
   })
+  it('names the emergency line and its contact in the selected language', () => {
+    const row: TicketRow = { ...staff, nextCall: { kind: 'building_management', contactName: 'Reception' } }
+    expect(ticketNextStep(row, 'de')).toBe('Notdienst der Hausverwaltung anrufen · Reception')
+    expect(ticketNextStep(row, 'en')).toBe('Call the building management emergency line · Reception')
+  })
   it('keeps free text and a question quoting a template as entered', () => {
     for (const nextStep of ['Guest Communication: Guest Communication has the next action', 'The tap is still dripping.']) {
       expect(ticketNextStep({ ...staff, nextStep }, 'de')).toBe(nextStep)

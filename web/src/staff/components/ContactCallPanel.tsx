@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import type { ContactCallTask, ContactCallView, OkResponse, QuestionCard } from '@core/contracts'
 import { contactCallRequest, type ApiResult } from '../../api/client'
-import { formatSince, questionContextLine } from '../../app/format'
+import { contactCallLabel, formatSince, questionContextLine } from '../../app/format'
 import { useI18n } from '../../app/i18n'
 import { IconCheck, IconLive, IconMic, IconPhone, IconSpark } from '../../app/icons'
 import {
@@ -52,7 +52,7 @@ export function ContactCallPanel({ question, task, now, caseHref, onAccept }: Pr
   const native = !!line && !speaker
   const ready = !!view && (!task.contacts.length || !!contact)
   const polling =
-    (!!call && live && (call.mode === 'whatsapp' || !call.mine)) ||
+    (!!call && live && (state === 'processing' || call.mode === 'whatsapp' || !call.mine)) ||
     view?.nativeContacts.some((p) => p.permission === 'pending' || p.permission === 'unconfirmed')
   const lostText = l(
     'Das Mikrofon oder die Übertragung wurde unterbrochen. Prüfe die erfasste Mitschrift vor der Auswertung.',
@@ -178,22 +178,27 @@ export function ContactCallPanel({ question, task, now, caseHref, onAccept }: Pr
       })
   }
   const localHere = !!local && !interrupted
-  const status =
-    state === 'dialing'
-      ? l('WhatsApp-Anruf wird aufgebaut', 'Starting WhatsApp call')
-      : state === 'ringing'
-        ? l('Es klingelt beim Kontakt', 'Calling the contact')
-        : state === 'connected'
-          ? l('Anruf verbunden', 'Call connected')
-          : state === 'processing' || busy === 'finish'
-            ? l('Der Agent wertet das Gespräch aus', 'Agent reviewing the call')
-            : call?.mode === 'speaker' && call.mine && !localHere
-              ? l('Mikrofon angehalten', 'Microphone stopped')
-              : l('Der Agent hört zu', 'Agent is listening')
-  const title =
-    task.kind === 'building_management'
-      ? l('Hausverwaltung anrufen', 'Call building management')
-      : l('Bereitschaft anrufen', 'Call the on-call team')
+  const processing = state === 'processing' || busy === 'finish'
+  const micStopped = state === 'listening' && call?.mode === 'speaker' && call.mine && !localHere
+  let title = contactCallLabel(task.kind, lang)
+  if (reviewing) title = l('Lösungsvorschlag prüfen', 'Review the suggested next step')
+  else if (processing) title = l('Der Agent wertet das Gespräch aus', 'Agent reviewing the call')
+  else if (state === 'dialing') title = l('WhatsApp-Anruf wird aufgebaut', 'Starting WhatsApp call')
+  else if (state === 'ringing') title = l('Es klingelt beim Kontakt', 'Calling the contact')
+  else if (state === 'connected') title = call?.deskConsent === 'declined' ? l('Gespräch ohne Mitschrift', 'Call without transcription') : l('Anruf verbunden', 'Call connected')
+  else if (state === 'listening') title = micStopped ? l('Mikrofon angehalten', 'Microphone stopped') : l('Der Agent hört zu', 'Agent is listening')
+
+  let liveHint: string
+  if (processing) liveHint = l('Der Vorschlag erscheint hier automatisch.', 'The suggested next step will appear here automatically.')
+  else if (!call?.mine) liveHint = l('Ein anderes Teammitglied betreut dieses Gespräch.', 'Another team member is handling this call.')
+  else if (micStopped) liveHint = lostText
+  else if (state === 'listening') liveHint = call.mode === 'speaker'
+    ? l('Nach dem Auflegen die Mitschrift beenden, um den Vorschlag zu sehen.', 'After hangup, finish listening to see the suggested next step.')
+    : l('Nach dem Auflegen erscheint hier der Lösungsvorschlag.', 'The suggested next step will appear here after hangup.')
+  else if (call.deskConsent === 'declined') liveHint = l('Für dieses Gespräch wird kein Lösungsvorschlag erstellt.', 'There will be no suggested next step from this call.')
+  else if (call.deskConsent === 'code') liveHint = l('Gib den Code ein, den du am Teamtelefon hörst.', 'Enter the code you hear on the team phone.')
+  else if (call.deskConsent === 'unconfirmed') liveHint = l('Der Start der Mitschrift wird bestätigt.', 'Waiting for confirmation that transcription has started.')
+  else liveHint = l('Nimm den Anruf am Teamtelefon an. Der Kontakt entscheidet am Telefon über die Mitschrift.', 'Answer the team phone. The contact chooses whether to allow transcription.')
   const name = task.contacts.find(
     (p) => p.id === (call?.contactId && (live || reviewing) ? call.contactId : contact),
   )?.name
@@ -209,6 +214,7 @@ export function ContactCallPanel({ question, task, now, caseHref, onAccept }: Pr
         </span>
         <span className="quiet num">{formatSince(question.waitingSince, now, lang)}</span>
       </div>
+      <span className="visually-hidden" role="status">{live ? title + '. ' + liveHint : reviewing ? title : ''}</span>
       <h2 id="detail-question" tabIndex={-1} className="detail__question">
         {title}
       </h2>
@@ -219,59 +225,29 @@ export function ContactCallPanel({ question, task, now, caseHref, onAccept }: Pr
       <section className="ticket-call" aria-label={l('Gespräch am Ticket', 'Ticket call')}>
         <div className="ticket-call__header">
           <span className="ticket-call__icon">{reviewing ? <IconSpark /> : live ? <IconLive /> : <IconPhone />}</span>
-          <div>
-            <h3>
-              {reviewing
-                ? l('Lösungsvorschlag', 'Suggested next step')
-                : live
-                  ? status
-                  : l('WhatsApp-Gespräch', 'WhatsApp call')}
-            </h3>
-            {name && <span className="quiet">{name}</span>}
-          </div>
+          <h3>{name || l('WhatsApp-Gespräch', 'WhatsApp call')}</h3>
         </div>
         {reviewing && call?.review ? (
           <>
             <p className="call-solution">{call.review.nextStep}</p>
-            <h4 className="detail__label">{l('Aus dem Gespräch', 'Heard on the call')}</h4>
-            {call.review.evidence.map((line, i) => (
-              <blockquote key={i}>{line}</blockquote>
-            ))}
+            <details className="call-evidence">
+              <summary>{l('Gesprächsstellen ansehen', 'View supporting quotes')} ({call.review.evidence.length})</summary>
+              {call.review.evidence.map((line, i) => <blockquote key={i}>{line}</blockquote>)}
+            </details>
+            <p className="quiet">{l('Mit der Freigabe schließt du die Rückfrage und der Agent übernimmt.', 'Approving closes this question and hands the next step to the agent.')}</p>
             <div className="answer__actions">
               <button className="btn btn--primary" disabled={!!busy} onClick={() => void accept()}>
                 <IconCheck />
                 {l('Vorschlag übernehmen', 'Accept suggestion')}
               </button>
               <button className="link-button" disabled={!!busy} onClick={() => void cancel()}>
-                {l('Verwerfen', 'Discard')}
+                {l('Vorschlag verwerfen', 'Discard suggestion')}
               </button>
             </div>
           </>
         ) : live && call ? (
           <>
-            <p role="status">
-              {call.mode === 'speaker' && call.mine && !localHere
-                ? lostText
-                : state === 'listening'
-                  ? call.mode === 'speaker'
-                    ? l(
-                        'Die Mitschrift läuft auch weiter, wenn du im Service Desk das Ticket öffnest.',
-                        'The transcript continues while you consult the ticket in the Service Desk.',
-                      )
-                    : l(
-                        'Nach dem Auflegen erscheint hier der Lösungsvorschlag.',
-                        'The suggestion will appear here after hangup.',
-                      )
-                  : state === 'processing'
-                    ? l(
-                        'Der Vorschlag erscheint hier, sobald die Auswertung fertig ist.',
-                        'The suggestion will appear here when the review is ready.',
-                      )
-                    : l(
-                        'Nimm den Anruf am Teamtelefon an. Der Kontakt entscheidet am Telefon über die Mitschrift.',
-                        'Answer at the team phone. The contact chooses whether to enable transcription.',
-                      )}
-            </p>
+            <p>{liveHint}</p>
             {call.deskConsent === 'code' && (
               <form
                 className="call-contact"
@@ -296,16 +272,6 @@ export function ContactCallPanel({ question, task, now, caseHref, onAccept }: Pr
                 </button>
               </form>
             )}
-            {call.deskConsent === 'unconfirmed' && (
-              <p className="quiet">
-                {l('Start der Mitschrift noch unbestätigt.', 'Recording start is awaiting confirmation.')}
-              </p>
-            )}
-            {call.deskConsent === 'declined' && (
-              <p className="quiet">
-                {l('Das Gespräch läuft ohne Mitschrift.', 'The call is proceeding without transcription.')}
-              </p>
-            )}
             {!!call.captions?.length && (
               <div className="ticket-call__captions" role="log" aria-label={l('Live-Mitschrift', 'Live transcript')}>
                 {call.captions.map((line, i) => (
@@ -327,11 +293,6 @@ export function ContactCallPanel({ question, task, now, caseHref, onAccept }: Pr
                     : l('Anruf abbrechen', 'Cancel call')}
                 </button>
               </div>
-            )}
-            {!call.mine && (
-              <p className="quiet">
-                {l('Ein anderes Teammitglied betreut dieses Gespräch.', 'Another team member is handling this call.')}
-              </p>
             )}
           </>
         ) : (
@@ -394,8 +355,8 @@ export function ContactCallPanel({ question, task, now, caseHref, onAccept }: Pr
                   ) : view.canListen ? (
                     <p>
                       {l(
-                        'Rufe den Kontakt über WhatsApp auf einem zweiten Gerät an und schalte den Lautsprecher ein. Das Ticket hört über dieses Mikrofon mit.',
-                        'Call the contact on WhatsApp on a second device and turn on speakerphone. This ticket listens through this microphone.',
+                        'Ruf über WhatsApp auf einem zweiten Gerät an. Schalte den Lautsprecher ein, damit der Agent euch beide hört.',
+                        'Call on WhatsApp from a second device. Turn on speakerphone so the agent can hear both of you.',
                       )}
                     </p>
                   ) : (
@@ -438,10 +399,7 @@ export function ContactCallPanel({ question, task, now, caseHref, onAccept }: Pr
                                   'Ich nehme am Teamtelefon teil und stimme der Mitschrift zu.',
                                   'I will answer the team phone and agree to transcription.',
                                 )
-                              : l(
-                                  'Alle Gesprächsteilnehmenden stimmen der Mitschrift zu.',
-                                  'Everyone on the call agrees to transcription.',
-                                )}
+                              : l('Alle Beteiligten stimmen der Mitschrift zu.', 'Everyone on the call agrees to transcription.')}
                           </span>
                         </label>
                         <button
@@ -485,8 +443,12 @@ export function ContactCallPanel({ question, task, now, caseHref, onAccept }: Pr
         )}
       </section>
       <section className="detail__block">
-        <h3 className="detail__label">{t('staff.why')}</h3>
+        <h3 className="detail__label">{task.kind === 'building_management' ? l('Hintergrund und Fristen', 'Background and timing') : t('staff.why')}</h3>
         <p>{question.why}</p>
+        {task.instruction && <details className="call-evidence">
+          <summary>{l('Ursprünglichen Auftrag ansehen', 'View original request')}</summary>
+          <blockquote>{task.instruction}</blockquote>
+        </details>}
       </section>
       <footer className="detail__foot">
         <span className="detail__cases">

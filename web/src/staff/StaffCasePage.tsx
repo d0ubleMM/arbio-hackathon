@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router'
 import type { AgentAction, FactValue, StaffCaseView } from '@core/contracts'
 import { api, type ApiError } from '../api/client'
 import { NowProvider, useDemoName, useMediaUrl, useNow } from '../app/context'
-import { categoryLabel, formatDateTime, formatPercent, formatTime, formatWhen, type Lang } from '../app/format'
+import { categoryLabel, formatDateTime, formatPercent, formatTime, formatWhen, staffQuestionText, type Lang } from '../app/format'
 import { errorText, useI18n, type Translate } from '../app/i18n'
 import { IconArrowLeft, IconChevron, IconHome, IconPerson } from '../app/icons'
 import { StaffPhone } from '../voice/PhoneHandoff'
@@ -246,7 +246,7 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
             <h2 id="next-title" className="panel__title">{lang === 'de' ? 'Nächster Schritt' : 'Next step'}</h2>
             {nextQuestion ? (
               <>
-                <p className="case-next__text">{nextQuestion.text}</p>
+                <p className="case-next__text">{staffQuestionText(nextQuestion, lang)}</p>
                 <p className="case-next__owner"><IconPerson size={15} /> {t(`team.${nextQuestion.team}`)}</p>
                 <Link className="case-next__link" to={questionHref(nextQuestion.questionId)}>
                   {lang === 'de' ? 'Frage beantworten' : 'Answer question'} <IconChevron size={15} />
@@ -357,7 +357,7 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
                 {questions.slice(1).map((question) => (
                   <li key={question.questionId}>
                     <Link className="link" to={questionHref(question.questionId)}>
-                      {question.text}
+                      {staffQuestionText(question, lang)}
                     </Link>
                     <p className="quiet">{waitingText(t, question.waitingGuests)}</p>
                   </li>

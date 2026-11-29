@@ -159,9 +159,25 @@
 .inbox-handoff small { display: block; margin-top: 4px; color: var(--muted); }
 .inbox-handoff .btn { grid-column: 2; justify-self: start; }
 .inbox-layout .detail__foot { flex-wrap: wrap; }
-.inbox-layout .running > .column-title { margin-bottom: 15px; }
-.inbox-layout .running__owner { font-size: 13px; }
-.inbox-layout .running__owner .num { font-weight: 450; margin-left: 4px; }
+.inbox-layout .running > .column-title { margin-bottom: 10px; }
+.running-fold { align-self: start; border-top: 1px solid var(--line); }
+.running-fold summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 12px;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 2px;
+  cursor: pointer;
+  list-style: none;
+}
+.running-fold summary::-webkit-details-marker { display: none; }
+.running-fold__name { color: var(--ink); font-size: 14px; font-weight: 600; }
+.running-fold__name .workspace-count { vertical-align: middle; margin-left: 4px; }
+.running-fold summary > svg { color: var(--muted); }
+.running-fold[open] summary > svg { transform: rotate(90deg); }
+.running-fold__alerts { grid-column: 1 / -1; color: var(--urgent); font-size: 12px; }
+.running-fold[open] > ul { padding-bottom: 14px; }
 .inbox-layout .running .ticket,
 .inbox-layout .running .issue { background: var(--surface-2); padding: 12px; border-radius: 11px; }
 .inbox-layout .ticket__title {

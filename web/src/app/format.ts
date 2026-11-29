@@ -1,4 +1,11 @@
-import type { Money, TimeWindow } from '@core/contracts'
+import type { Money, QuestionCard, TimeWindow } from '@core/contracts'
+import { contactCallLabel } from '../../../src/shared/i18n'
+export { contactCallLabel }
+
+export function staffQuestionText(question: Pick<QuestionCard, 'text' | 'contactCall'>, lang: Lang): string {
+  const call = question.contactCall
+  return call ? contactCallLabel(call.kind, lang, call.contacts.length === 1 ? call.contacts[0]!.name : undefined) : question.text
+}
 
 export type Lang = 'de' | 'en'
 

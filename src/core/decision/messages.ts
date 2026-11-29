@@ -257,6 +257,7 @@ export const SYSTEM_ACTION_OFFICE: Record<SystemActionType, LocalizedText> = {
 
 /** Questions for unit attributes that come up in the seed playbooks. Others use knowledgeFallback. */
 const KNOWLEDGE_QUESTION: Record<string, LocalizedText> = {
+  'parking.nearby': { en: 'Where can guests park nearby?', de: 'Wo können Gäste in der Nähe parken?' },
   'heating.thermostat.location': { en: 'Where is the heating thermostat?', de: 'Wo ist der Heizungsthermostat?' },
   'equipment.electric_heater.location': { en: 'Where is the electric heater?', de: 'Wo steht das elektrische Heizgerät?' },
   'fusebox.location': { en: 'Where is the fuse box?', de: 'Wo ist der Sicherungskasten?' },

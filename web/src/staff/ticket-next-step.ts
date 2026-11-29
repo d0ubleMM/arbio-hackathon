@@ -1,5 +1,5 @@
 import type { TicketRow } from '@core/contracts'
-import type { Lang } from '../app/format'
+import { contactCallLabel, type Lang } from '../app/format'
 import { de, en } from '../app/strings'
 
 export function contractorDisplayName(ticket: Pick<TicketRow, 'contractorName' | 'contractorId'>): string | undefined {
@@ -11,6 +11,7 @@ export function contractorDisplayName(ticket: Pick<TicketRow, 'contractorName' |
  * the matching owner and status. A team's question, job instructions and quoted parts stay verbatim. */
 export function ticketNextStep(ticket: TicketRow, lang: Lang): string {
   const { nextStep, owner, team, status } = ticket
+  if (owner === 'staff' && ticket.nextCall) return contactCallLabel(ticket.nextCall.kind, lang, ticket.nextCall.contactName)
   const who = ticket.contractorName ?? 'The contractor'
   const contractor = contractorDisplayName(ticket)
   if (lang === 'en') {

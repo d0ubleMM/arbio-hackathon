@@ -315,8 +315,8 @@ const TEXTS = {
   partyChildren: { en: '{{party}}, {{children}} of them children', de: '{{party}}, davon {{children}} Kinder' },
   reasonOnCallCalled: { en: 'On-call colleague phoned: {{said}}', de: 'Rufbereitschaft angerufen: {{said}}' },
   qBuildingWhy: {
-    en: 'Only the building management can repair the building’s own systems and say when they work again; nobody from Arbio touches them (HOW_WE_WORK #11). Call again after 15 minutes without a plan; the guests get an update every 30 minutes.',
-    de: 'Nur die Hausverwaltung kann die Anlagen des Hauses reparieren und sagen, wann sie wieder laufen; niemand von Arbio fasst sie an (HOW_WE_WORK #11). Ohne Plan nach 15 Minuten erneut anrufen; die Gäste bekommen alle 30 Minuten ein Update.',
+    en: 'Only building management can repair the system. Call again in 15 minutes if there is no repair plan. Update guests every 30 minutes.',
+    de: 'Nur die Hausverwaltung darf die Anlage reparieren. Ohne Reparaturplan nach 15 Minuten erneut anrufen. Die Gäste erhalten alle 30 Minuten ein Update.',
   },
 
   // The not-accepted question (tick.ts, silentContractor): who is next, as tap options, and what the answer did.
