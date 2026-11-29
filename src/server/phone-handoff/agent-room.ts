@@ -33,6 +33,7 @@ type Row = {
   live_id: LiveSessionId | null
   live_token: string | null
   phase: 'ready' | 'starting' | 'agent' | 'handover' | 'ended'
+  prior_handover_seq: number
   guest_notes_seen: number
   guest_notes_at: number
   guest_notes: number
@@ -70,6 +71,8 @@ export function createAgentRooms(
     db.exec('ALTER TABLE whatsapp_agent_rooms ADD COLUMN guest_notes_at INTEGER NOT NULL DEFAULT 0')
   if (!fields.some((field) => field.name === 'guest_notes_seen'))
     db.exec('ALTER TABLE whatsapp_agent_rooms ADD COLUMN guest_notes_seen INTEGER NOT NULL DEFAULT 0')
+  if (!fields.some((field) => field.name === 'prior_handover_seq'))
+    db.exec('ALTER TABLE whatsapp_agent_rooms ADD COLUMN prior_handover_seq INTEGER NOT NULL DEFAULT 0')
   // Persist replay receipts across restarts, but never resume another tab's live media session.
   db.prepare(
     "UPDATE whatsapp_agent_rooms SET phase='ended',link='',live_token=NULL WHERE phase IN ('starting','agent','handover')",
@@ -365,13 +368,28 @@ export function createAgentRooms(
         caseId: row.case_id,
         onlyIfIdle: true,
         authorized,
-        finalizeStart: (session) =>
-          authorized() &&
-          !!db
-            .prepare(
-              "UPDATE whatsapp_agent_rooms SET phase='agent',live_id=?,live_token=? WHERE id=? AND phase='starting' AND attempt=?",
-            )
-            .run(session.sessionId, session.sessionToken, row.id, attempt).changes,
+        finalizeStart: (session) => {
+          if (!authorized() || !browser.canStartBridge(row.case_id, row.id)) return false
+          db.exec('BEGIN IMMEDIATE')
+          try {
+            // An unopened browser invite can already have rung the case. Retire its credential
+            // with the new native start and only consider later handover events for this call.
+            const prior = browser.retireUnopenedInvite(row.case_id)
+              ? (deps.engine.eventsOfCase(row.case_id).at(-1)?.seq ?? 0)
+              : 0
+            const updated = db
+              .prepare(
+                `UPDATE whatsapp_agent_rooms SET phase='agent',prior_handover_seq=?,live_id=?,live_token=?
+              WHERE id=? AND phase='starting' AND attempt=?`,
+              )
+              .run(prior, session.sessionId, session.sessionToken, row.id, attempt)
+            db.exec(updated.changes ? 'COMMIT' : 'ROLLBACK')
+            return !!updated.changes
+          } catch (error) {
+            db.exec('ROLLBACK')
+            throw error
+          }
+        },
       })
       return result.ok ? c.json({ token: result.sessionToken }) : c.body(null, 409)
     } finally {
@@ -399,10 +417,21 @@ export function createAgentRooms(
       return c.body(null, 403)
     lease.at = Date.now()
     const cs = deps.engine.world().cases[row.case_id]
+    const wantsTeam = cs?.status === 'handed_over' || cs?.owner.kind === 'staff'
+    const newRequest =
+      wantsTeam &&
+      (!row.prior_handover_seq ||
+        deps.engine
+          .eventsOfCase(row.case_id)
+          .some(
+            (e) =>
+              e.seq > row.prior_handover_seq &&
+              ['human.requested', 'case.handed_over', 'case.taken_over'].includes(e.payload.type),
+          ))
     return c.json({
       needsTeam:
-        cs?.status === 'handed_over' ||
-        cs?.owner.kind === 'staff' ||
+        row.phase === 'handover' ||
+        newRequest ||
         (cs?.liveSession?.sessionId === row.live_id && cs.liveSession?.endReason === 'needs_human'),
     })
   })

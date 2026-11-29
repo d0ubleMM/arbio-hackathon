@@ -952,8 +952,9 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
   async (scenario) => {
     const f = await fixture(false, false, true)
     try {
+      let older: string | undefined
       if (scenario === 'confirmed') {
-        const older = await f.svc().invite(f.id, phone)
+        older = await f.svc().invite(f.id, phone)
         expect(older).toContain('/phone/')
       }
       const desk = '/api/staff/cases/' + f.id + '/phone'
@@ -981,6 +982,11 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
       expect((await f.post(bridge + '/start', { attempt: randomUUID(), consent: true }, f.staff)).status).toBe(
         409,
       )
+      if (older) {
+        const token=older.match(/\/phone\/([^\s]+)/)?.[1]
+        expect(await f.parse(f.get(bridge+'/presence',{...f.staff,'x-bridge-attempt':attempt}))).toMatchObject({needsTeam:false})
+        expect((await f.post('/api/phone/web/'+token+'/consent',{transcription:false})).ok).toBe(false)
+      }
       const { callId } = await f.parse<{ callId: string }>(f.post(bridge + '/handover', { attempt }, f.staff))
       expect(model).toHaveBeenCalledTimes(1)
       expect(model.mock.calls[0]![0].authorized?.()).toBe(false)

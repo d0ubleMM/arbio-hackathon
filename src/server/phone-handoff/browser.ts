@@ -260,6 +260,11 @@ export function createBrowserCalls({
     return !available(room) || room.state !== 'waiting' || room.id === ref ||
       (!room.bridge && room.guest_ok === null && room.staff_id === null)
   }
+  function retireUnopenedInvite(id: CaseId) {
+    const row=current(id)
+    return !!row && !!db.prepare(`UPDATE phone_web_sessions SET state='unrecorded'
+      WHERE id=? AND bridge=0 AND state='waiting' AND guest_ok IS NULL AND staff_id IS NULL`).run(row.id).changes
+  }
   async function openSession(id: CaseId, sender: string, nativeRoom?: string, allowed?: () => boolean) {
     const ownsNativeLeg = () => !nativeRoom || (bridgeActive?.(nativeRoom) === true && allowed?.() !== false)
     if (!ownsNativeLeg() || (!nativeRoom && caseReserved?.(id))) return
@@ -269,7 +274,7 @@ export function createBrowserCalls({
     let row = current(id)
     if (nativeRoom && available(row) && row.state === 'waiting' && row.id !== nativeRoom && canStartBridge(id, nativeRoom)) {
       // The customer selected the native leg while a previously sent web invitation remained unopened.
-      db.prepare("UPDATE phone_web_sessions SET state='unrecorded' WHERE id=? AND guest_ok IS NULL AND staff_id IS NULL").run(row.id)
+      retireUnopenedInvite(id)
       row = current(id)
     }
     if (available(row) && row.state === 'waiting' && (nativeRoom ? row.id !== nativeRoom : row.bridge)) return
@@ -525,6 +530,7 @@ export function createBrowserCalls({
     guestToken: (id: string) => id + '.' + mac('web', id),
     captureGranted: granted,
     canStartBridge,
+    retireUnopenedInvite,
     captureRevision,
     setGuestConsent,
     markBridgeIncomplete(ref: string) {
