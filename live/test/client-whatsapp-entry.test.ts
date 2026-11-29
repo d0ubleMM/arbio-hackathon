@@ -154,3 +154,48 @@ test('only the admitted tab can resume a transfer and only a local phone grant c
   returnGrant(Response.json({ ok: true, token }))
   await assert.rejects(pending, /teamUnavailable/)
 })
+
+test('browser invitations start on consent and keep the browser endpoint across refresh and transfer', async () => {
+  const { open } = tab()
+  const routes: string[] = []
+  const roomToken = '12345678-1234-4123-8123-123456789012.' + 'z'.repeat(43)
+  const exchange: Exchange = async path => {
+    routes.push(path)
+    return Response.json(path.endsWith('/start') ? {ok:true,sessionToken:'new-room',teamAudio:true} : {ok:true,token:roomToken})
+  }
+  const page = open('/live/?lang=de&source=browser#invite='+first, exchange)
+  assert.deepEqual(routes, [])
+  assert.equal(await page.access.start(signal()), 'new-room')
+  const resumed = open(page.clean, exchange).access
+  assert.equal(resumed.beginTransfer(), true)
+  assert.equal(await resumed.teamPath(signal()), '/phone/'+roomToken)
+  assert.deepEqual(routes, ['/api/guest-video/browser/start','/api/guest-video/browser/team'])
+})
+
+test('a browser booking tab requests reception once and opens its own call panel without WhatsApp', async () => {
+  const {storage, open} = tab()
+  const booking = {invite:first, token:'x'.repeat(43), caseId:'case:legacy.'+'a'.repeat(100)}
+  const url = '/live/?lang=de&source=browser#invite='+first
+  const routes: string[] = []
+  const exchange: Exchange = async (path, opts) => {
+    routes.push(path)
+    assert.equal(opts.referrerPolicy, 'no-referrer')
+    if (path.endsWith('/start')) return ok('camera')
+    assert.deepEqual(JSON.parse(String(opts.body)), {})
+    return Response.json({caseId:booking.caseId,handledBy:'team',teamState:'waiting'})
+  }
+  storage.setItem('live-browser-case', JSON.stringify(booking))
+  const {access, clean} = open(url, exchange)
+  assert.equal(access.teamAudio, false)
+  await access.start(signal())
+  assert.equal(access.beginTransfer(), true)
+  assert.equal(await open(clean, exchange).access.teamPath(signal()), '/c/'+booking.token+'/case/'+encodeURIComponent(booking.caseId)+'#team-call')
+  assert.deepEqual(routes, ['/api/guest-video/browser/start','/api/g/'+booking.token+'/cases/'+encodeURIComponent(booking.caseId)+'/human'])
+  for (const [invite, inherited] of [[second,false],[first,true]] as const) {
+    const other = tab()
+    other.storage.setItem('live-browser-case',JSON.stringify({...booking, invite}))
+    const isolated = other.open(url,exchange,false,inherited).access
+    await isolated.start(signal())
+    assert.equal(isolated.beginTransfer(),false)
+  }
+})

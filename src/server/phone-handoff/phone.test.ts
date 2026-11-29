@@ -8,6 +8,10 @@ import { createHarness, json } from '../http/test-support'
 import { createApp } from '../http/app'
 import { deferred, testDeps } from '../engine/test-support'
 import { createEngine } from '../engine'
+import { coreModules } from '../engine/core-modules'
+import { deskRevision } from '@core/ticket-desk'
+import { buildTinyReference } from '../directory/test-support'
+import { createDirectory } from '../directory'
 import { createSqliteEventStore } from '../store'
 import { caseCallFiling } from '../ticketing/call-filing'
 import { createCallTicketStore } from '../../../web/src/staff/components/callTicketLogic'
@@ -35,15 +39,23 @@ const transcript = (staff = 'I will send the cleaning team.', guest = 'Yes, plea
     { transcript: [{ sentence: staff, timestamp: 100, words: [{ confidence }] }] },
   ],
 })
-async function fixture(pstn = true, native = false, agentCalling = false, operatorFiling?: boolean, persistent = false) {
+async function fixture(pstn = true, native = false, agentCalling = false, operatorFiling?: boolean, persistent = false, deskIntake?: boolean) {
   const h = createHarness({ env: { PUBLIC_BASE_URL: origin } }),
     deps = h.deps
   deps.redactor = { generic: (s) => s as RedactedText, forReservation: () => (s) => s as RedactedText }
   const dir = mkdtempSync(join(tmpdir(), 'arbio-phone-test-'))
-  const real = persistent ? testDeps({ store: createSqliteEventStore({path:join(dir,'events.sqlite'), ids:deps.ids}) }).deps : undefined
+  if (deskIntake !== undefined) {
+    const reference = buildTinyReference()
+    for (const partner of reference.contractors)
+      partner.workingHours = Object.fromEntries([0,1,2,3,4,5,6].map(day => [day,[{from:'00:00',to:'23:59'}]]))
+    deps.directory = createDirectory(reference)
+    deps.core = coreModules()
+    deps.config.dataDir = dir
+  }
+  const real = persistent ? testDeps({ core:deskIntake === undefined ? undefined : coreModules(), store: createSqliteEventStore({path:join(dir,'events.sqlite'), ids:deps.ids}) }).deps : undefined
   if (real) {
     Object.assign(real,{directory:deps.directory, clock:deps.clock, ids:deps.ids})
-    delete real.sinks.tickets
+    if (deskIntake === undefined) delete real.sinks.tickets
   }
   const engine = real && createEngine(real)
   if (engine) {
@@ -69,6 +81,7 @@ async function fixture(pstn = true, native = false, agentCalling = false, operat
       config: pstn ? cfg : undefined,
       agentCalling,
       operatorFiling,
+      deskIntake,
       nativeCalling: native ? { ...cfg, endpoint: { type: 'sip', uri: 'sip:guestdesk@example.invalid' } } : undefined,
       resolveWhatsAppCase: sender => sender === verified ? deps.engine.world().cases[id] : undefined,
       provider,
@@ -1100,14 +1113,15 @@ it('uses application JWT authentication and fixed case hooks for Voice API submi
   }
 })
 
-it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed', 'operator unclear', 'operator guest withdraws'] as const)(
+it.each(['confirmed', 'desk confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed', 'operator unclear', 'operator guest withdraws'] as const)(
   'keeps a WhatsApp caller on the same call and scopes the ticket to both consents (%s)',
   async (scenario) => {
     const manual = scenario.startsWith('operator')
+    const deskMode = scenario === 'desk confirmed'
     const withdrew = scenario.endsWith('withdraws')
     const withCarrier = scenario === 'operator confirmed'
     // A confirmed conversation with the default desk settings still requires a staff submission.
-    const f = await fixture(withCarrier, false, true, scenario === 'operator confirmed' ? undefined : manual, manual)
+    const f = await fixture(withCarrier, false, true, scenario === 'operator confirmed' ? undefined : manual, manual || deskMode, deskMode || undefined)
     try {
       let older: string | undefined
       if (scenario === 'confirmed') {
@@ -1218,10 +1232,10 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       expect((await say(input + '/turn', answer, false)).status).toBe(200)
       expect((await panelView(f)).callTicketFiling?.draftReady).toBeUndefined()
       expect((await f.post(input + '/end', {}, h)).status).toBe(204)
-      const expected = scenario === 'confirmed' ? 1 : 0
+      const expected = scenario === 'confirmed' || deskMode ? 1 : 0
       if (expected)
         expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([
-          { caseIds: [f.id], team: 'cleaning' },
+          { caseIds: [f.id], team: deskMode ? 'guest_comms' : 'cleaning', ...(deskMode && {status:'open'}) },
         ])
       await f.post(input + '/end', {}, h)
       expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(expected)
@@ -1467,4 +1481,107 @@ it('lists only current audio participation, with a way back after a denied mic, 
     now.mockRestore()
     await f.close()
   }
+})
+
+it.each(['automatic', 'desk', 'unclear', 'withdrawn'] as const)(
+  'uses the live engine and contractor outbox for a phone agreement (%s)', async mode => {
+    const f = await fixture(false, false, false, false, true, mode !== 'automatic')
+    try {
+      const guestToken = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]!
+      const guest = '/api/phone/web/' + guestToken, staff = '/api/staff/cases/' + f.id + '/phone/browser'
+      const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+      await f.parse(f.post(staff + '/consent', {transcription:true}, f.staff))
+      await f.parse(f.post(guest + '/consent', {transcription:true}))
+      await f.parse(f.post(staff + '/call/join', {callId}, f.staff))
+      const {audio} = await f.parse<{audio:{consentRevision:string;serverTime?:number}}>(f.get(guest+'/call'))
+      const heard = (offset:number) => {
+        const from = (audio.serverTime ?? Date.now()) - 2400 + offset
+        return {'x-transcription-revision':audio.consentRevision,'x-turn-capture-from':String(from),'x-turn-capture-until':String(from+150)}
+      }
+      await f.parse(f.post(guest + '/call/turn', {callId,key:randomUUID(),text:'There is mud on the bathroom floor.'},heard(0)))
+      await f.parse(f.post(staff + '/call/turn', {callId,key:randomUUID(),text:'I will send the cleaning team.'}, {...f.staff,...heard(400)}))
+      await f.parse(f.post(guest + '/call/turn', {callId,key:randomUUID(),text:mode === 'unclear' ? 'When?' : 'Yes, please.'},heard(800)))
+      if (mode === 'withdrawn') await f.parse(f.post(guest + '/consent', {transcription:false}))
+      await f.parse(f.post(staff + '/call/return', {callId}, f.staff))
+      await f.deps.engine.tick()
+      const world = () => f.deps.engine.world()
+      const jobs = () => Object.values(world().tickets)
+      const sent = () => Object.values(world().effects).filter(e => e.request.to.kind === 'contractor')
+      if (mode === 'unclear' || mode === 'withdrawn') {
+        expect(jobs()).toHaveLength(0)
+        expect(sent()).toHaveLength(0)
+        expect(world().cases[f.id]?.facts['phone.followup.' + guestToken.split('.')[0]]?.value).toEqual(['review'])
+        return
+      }
+      const [ticket] = jobs()
+      expect(jobs()).toHaveLength(1)
+      if (mode === 'automatic') {
+        expect(ticket).toMatchObject({team:'cleaning',status:'dispatched'})
+        expect(sent().map(e=>e.request.content.kind)).toContain('job_card')
+        return
+      }
+      expect(ticket).toMatchObject({team:'guest_comms',status:'open',title:'Cleaning · There is mud on the bathroom floor.',
+        brief:{problem:['Cleaning · I will send the cleaning team.', 'Guest: There is mud on the bathroom floor.']}})
+      expect(f.deps.engine.eventsOfCase(f.id).map(e=>e.payload).filter(p=>p.type === 'agent.message_sent')).toContainEqual(
+        expect.objectContaining({text:'We have logged your request with the service desk. Our team will review the work and keep you updated.'}))
+      expect(ticket!.contractorId).toBeUndefined()
+      expect(ticket!.externalId).toBeUndefined()
+      expect(sent()).toHaveLength(0)
+      expect(world().cases[f.id]?.facts['phone.followup.' + guestToken.split('.')[0]]?.value).toEqual(['filed',ticket!.id])
+      const detail = await f.parse<{ticket:{ticketId:string}}>(f.mainApp.fetch(new Request(origin+'/api/staff/ticket-desk/'+ticket!.id,{headers:f.staff})))
+      expect(detail.ticket.ticketId).toBe(ticket!.id)
+      await f.restart()
+      await f.deps.engine.tick()
+      expect(sent()).toHaveLength(0)
+      const cleaner = f.deps.directory.listContractors({team:'cleaning',buildingId:ticket!.scope.buildingId})[0]!
+      const invitation = await f.parse<{code:string;role:string}>(f.mainApp.fetch(json('POST',
+        '/api/staff/crew/' + cleaner.id + '/invite', {}, f.staff)))
+      const login = await f.mainApp.fetch(json('POST','/api/crew/login',invitation,{'x-requested-with':'crew'}))
+      expect(login.status).toBe(200)
+      const crew = { cookie: login.headers.get('set-cookie')!.split(';')[0]! }
+      const crewJobs = () => f.parse<{jobs:{id:string}[]}>(f.mainApp.fetch(new Request(origin+'/api/crew/jobs',{headers:crew})))
+      expect((await crewJobs()).jobs).toEqual([])
+      const path = '/api/staff/ticket-desk/' + ticket!.id + '/actions'
+      const request = { requestId:randomUUID(),revision:deskRevision(world(),ticket!),
+        action:{kind:'transfer',team:'cleaning'},note:'Send our cleaner for the agreed work.' }
+      expect((await f.mainApp.fetch(json('POST',path,request,{'x-requested-with':'backoffice'}))).status).toBe(401)
+      expect(sent()).toHaveLength(0)
+      expect((await f.mainApp.fetch(json('POST',path,request,f.staff))).status).toBe(200)
+      expect((await f.mainApp.fetch(json('POST',path,request,f.staff))).status).toBe(200)
+      await f.deps.engine.tick()
+      expect(jobs()).toMatchObject([{id:ticket!.id,team:'cleaning',status:'dispatched'}])
+      expect(sent().filter(e=>e.request.content.kind === 'job_card')).toHaveLength(1)
+      expect(jobs()[0]!.externalId).toBeTruthy()
+      expect((await crewJobs()).jobs).toHaveLength(1)
+    } finally { await f.close() }
+  },
+)
+
+it.each([
+  ['Ja, bitte schicken Sie den Techniker.', false, true],
+  ['Ja, bitte, schicken Sie den Techniker.', false, true],
+  ['Ja, aber schicken Sie keinen Techniker.', false, false],
+  ['Ja, bitte schicken Sie die Reinigungskraft.', false, false],
+  ['Ja, bitte schicken Sie den Elektriker.', false, false],
+  ['Ja, bitte schicken Sie den Techniker, wenn ich zu Hause bin.', false, false],
+  ['Ja, bitte schicken Sie den Techniker?', false, false],
+  ['Nein.', false, false],
+  ['Danke.', false, false],
+  ['Ja, bitte schicken Sie den Techniker.', true, false],
+] as const)('matches a guest repeating the specific desk offer (%s, intervening question %s)', async (answer, question, filed) => {
+  const f = await fixture(false)
+  try {
+    const concern = 'Der Wasserhahn im Badezimmer tropft.'
+    const turn = (speaker:'guest'|'staff', text:string, at:number) => ({speaker,text,at,reliable:true})
+    const offer = 'Ich schicke heute einen Techniker, der den tropfenden Wasserhahn im Badezimmer repariert.'
+    const result = await fileAgreedTurns(f.deps,f.id,asId<StaffId>('desk'),randomUUID(),[
+      turn('guest',concern,1),turn('staff',offer,2),
+      ...(question ? [turn('staff','Können Sie mich noch hören?',3)] : []),
+      turn('guest',answer,4),turn('guest','Danke, tschüss.',5),
+    ],false,{deskIntake:true})
+    expect(result.state).toBe(filed ? 'filed' : 'review')
+    if (filed) expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{team:'guest_comms',
+      title:'Maintenance · ' + concern, brief:{problem:['Maintenance · ' + offer,'Guest: ' + concern]}}])
+    else expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
+  } finally { await f.close() }
 })

@@ -27,6 +27,7 @@ import type {
   WorldState,
 } from '@core/contracts'
 import { briefForProvider } from './live-brief'
+import { recentGuestChat } from '../voice/recent-guest-chat'
 import { createLoop } from './loop'
 import { createSerialQueue } from './queue'
 import { asEvents, describeError, guarded } from './util'
@@ -363,6 +364,8 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
       try {
         const redact = deps.security.redactor.forReservation(caseState.reservationId)
         const brief = briefForProvider(core.decision.liveBrief(loop.world(), input.caseId, coreDeps), input.caseId, redact)
+        const chat = recentGuestChat(caseState.transcript, redact)
+        if (chat.length) brief.recentChat = chat
         // Still one running (two starts at the same moment): it is ended without waiting, because its result
         // comes back through this queue. That result finds the new session in its place and is ignored.
         const raced = runningLiveSession(input.caseId, input.onlyIfIdle)

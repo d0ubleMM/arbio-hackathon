@@ -1,7 +1,8 @@
-// WhatsApp presents an invitation in the fragment. Only a deliberate start exchanges it.
-// Keep its attempt and resulting session together in this tab, separate from a web guest's handoff.
+// Camera invitations arrive in the fragment. Only a deliberate start exchanges one.
 const key = 'live-whatsapp-entry'
+const bookingKey = 'live-browser-case'
 const inviteShape = /^[a-zA-Z0-9_-]{43}$/
+const caseIdShape = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/
 const attemptShape = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
 const validToken = (value) => typeof value === 'string' && value.length > 0 && value.length <= 8192
 
@@ -22,6 +23,17 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
 
   let entry = null
   let token = null
+  // Only the booking tab can supply its own credentials for a later call to reception.
+  let booking = null
+  try {
+    const saved = JSON.parse(storage.getItem(bookingKey) ?? 'null')
+    if (!inheritedTab && invites.length === 1 && saved?.invite === invites[0] && url.searchParams.get('source') === 'browser' &&
+        typeof saved.token === 'string' && inviteShape.test(saved.token) &&
+        typeof saved.caseId === 'string' && caseIdShape.test(saved.caseId)) {
+      booking = {token:saved.token, caseId:saved.caseId}
+    }
+  } catch { /* A camera invitation also works when opened outside its booking tab. */ }
+  storage.removeItem(bookingKey)
   const clear = () => {
     entry = null
     token = null
@@ -42,7 +54,8 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
     if (invites.length !== 1 || !inviteShape.test(invites[0])) clear()
     else if (entry?.invite !== invites[0]) {
       clear()
-      entry = { invite: invites[0], attempt: uuid() }
+      entry = { invite: invites[0], attempt: uuid(), ...(url.searchParams.get('source') === 'browser' && { source: 'browser' }),
+        ...(booking && { booking }) }
       storage.setItem(key, JSON.stringify(entry))
     }
   } else if (misplaced) clear()
@@ -56,11 +69,12 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
     }
   }
   if (devPass) storage.setItem('dev-pass', devPass)
+  const api = entry?.source === 'browser' ? '/api/guest-video/browser' : '/api/guest-video/whatsapp'
 
   return {
     get available() { return !!(entry || token || (dev && !invites.length && !misplaced)) },
     get invite() { return entry?.invite },
-    get teamAudio() { return entry?.teamAudio === true && validToken(entry.sessionToken) },
+    get teamAudio() { return !!entry && validToken(entry.sessionToken) && (entry.teamAudio === true || (entry.source === 'browser' && !!entry.booking)) },
     get transferring() { return entry?.transferring === true && this.teamAudio },
     beginTransfer() {
       if (!this.teamAudio || storage.getItem(key) !== JSON.stringify(entry)) return false
@@ -77,7 +91,22 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
         if (storage.getItem(key) !== sent) throw new LiveAccessError('teamUnavailable')
       }
       check()
-      const response = await request('/api/guest-video/whatsapp/team', {
+      if (entry.source === 'browser' && entry.booking) {
+        const {token, caseId} = entry.booking
+        if (!inviteShape.test(token) || !caseIdShape.test(caseId)) throw new LiveAccessError('teamUnavailable')
+        const path = '/cases/' + encodeURIComponent(caseId)
+        const response = await request('/api/g/' + encodeURIComponent(token) + path + '/human', {
+          method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
+          headers:{'Content-Type':'application/json'}, body:'{}', signal,
+        })
+        check()
+        if (!response.ok) throw new LiveAccessError(response.status >= 500 ? 'teamRetry' : 'teamUnavailable')
+        const view = await response.json()
+        check()
+        if (view.caseId !== caseId || view.handledBy !== 'team') throw new LiveAccessError('teamUnavailable')
+        return '/c/' + encodeURIComponent(token) + '/case/' + encodeURIComponent(caseId) + '#team-call'
+      }
+      const response = await request(api + '/team', {
         method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', referrerPolicy:'no-referrer',
         headers:{'Content-Type':'application/json'}, body:JSON.stringify({invite, attempt}), signal,
       })
@@ -101,7 +130,7 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
           signal.throwIfAborted()
           if (storage.getItem(key) !== sent) throw new LiveAccessError('inviteNeeded')
         }
-        const response = await request('/api/guest-video/whatsapp/start', {
+        const response = await request(api + '/start', {
           method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
           referrerPolicy: 'no-referrer', signal,
           headers: {'Content-Type': 'application/json'},
@@ -116,7 +145,7 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
         const body = await response.json()
         stillCurrent()
         if (body?.ok !== true || !validToken(body.sessionToken)) throw new LiveAccessError('startRetry')
-        entry = {invite, attempt, sessionToken: body.sessionToken, ...(body.teamAudio === true && {teamAudio:true})}
+        entry = {...entry, sessionToken: body.sessionToken, ...(body.teamAudio === true && {teamAudio:true})}
         storage.setItem(key, JSON.stringify(entry))
         return entry.sessionToken
       }

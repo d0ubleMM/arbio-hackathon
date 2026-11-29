@@ -179,6 +179,7 @@ export interface HttpDeps {
   phoneCallsWaiting?: () => import('./views').StaffCallSignal[]
   phoneTicketFiling?: (caseId: CaseId, generation: string | null, since: number) => import('./views').CallTicketFiling | undefined
   crewVisitAnalysis?: import('./crew-visit-processing').CrewVisitProcessing
+  guestBrowserVideo?: (token: string, caseId: CaseId) => import('./http').GuestVideoEntry | undefined
   guestWhatsApp?: {
     pendingCallback?(id: ReservationId): boolean
     available(stay: ReservationId): boolean

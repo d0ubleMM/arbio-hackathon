@@ -29,7 +29,7 @@ function gate() {
 }
 
 /** Public camera HTTP boundary, real engine and both SQLite stores, with a controllable offline video provider. */
-async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true, operatorFiling?: boolean) {
+async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true, operatorFiling?: boolean, deskIntake = false) {
   const running = new Set<string>(),
     finishing = new Set<string>(),
     ended: string[] = []
@@ -74,7 +74,7 @@ async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true, operatorF
       resolveVideoSender: video.sender,
       resolveSender: video.sender,
       transcribe,
-      operatorFiling,
+      operatorFiling, deskIntake,
       config: pstn
         ? {
             origin: 'https://arbio.invalid',
@@ -202,14 +202,15 @@ async function teamEntry(h: VideoFixture) {
 }
 
 it.each([
-  { channel: 'web', operatorFiling: false },
-  { channel: 'whatsapp', operatorFiling: false },
-  { channel: 'web', operatorFiling: true },
-  { channel: 'whatsapp', operatorFiling: true },
+  { channel: 'web', operatorFiling: false, deskIntake:false },
+  { channel: 'whatsapp', operatorFiling: false, deskIntake:false },
+  { channel: 'web', operatorFiling: true, deskIntake:false },
+  { channel: 'whatsapp', operatorFiling: true, deskIntake:false },
+  { channel: 'whatsapp', operatorFiling: true, deskIntake:true },
 ] as const)(
-  'continues a long $channel-origin video with separate consent and operator filing $operatorFiling',
-  async ({ channel, operatorFiling }) => {
-    const h = await fixture(channel, true, operatorFiling)
+  'continues a long $channel-origin video with separate consent (operator $operatorFiling, desk $deskIntake)',
+  async ({ channel, operatorFiling, deskIntake }) => {
+    const h = await fixture(channel, true, operatorFiling, deskIntake)
     const { attempt, invite, team, complete } = await teamEntry(h)
     const cookie = await h.harness.staffCookie()
     const operator = h.harness.deps.tokens.verifyStaffSession(cookie.split('=')[1]!)!
@@ -312,7 +313,11 @@ it.each([
     expect(calls()).toEqual([])
     expect((await team()).status).toBe(409)
     const jobs = Object.values(h.engine().world().tickets).filter((t) => t.team === 'cleaning')
-    if (operatorFiling) {
+    if (deskIntake) {
+      expect(jobs).toHaveLength(0)
+      expect(Object.values(h.engine().world().tickets)).toMatchObject([{team:'guest_comms',status:'open',caseIds:[h.caseId]}])
+      expect(caseCallFiling(h.http, h.caseId)).toMatchObject({status:'filed'})
+    } else if (operatorFiling) {
       expect(jobs).toHaveLength(0)
       const ref = first!.token.split('.')[0]
       expect(caseCallFiling(h.http, h.caseId)).toEqual({

@@ -10,7 +10,7 @@ import { IconMic, IconVideo } from '../app/icons'
 import { RealtimeGuestCall } from './RealtimeGuestCall'
 import { GuestChatThread } from './GuestChatThread'
 import './guest-chat.css'
-import { Chip, Feedback, Loading, Modal } from './Common'
+import { Chip, Feedback, Loading } from './Common'
 import {
   displayEta,
   HttpError,
@@ -64,8 +64,7 @@ function ScopedGuestView({
   useEffect(() => {
     if (guestLanguage) prefer(guestLanguage.startsWith('en') ? 'en' : 'de')
   }, [guestLanguage, prefer])
-  const [liveOpen, setLiveOpen] = useState(false)
-  const [videoHelpOpen, setVideoHelpOpen] = useState(false)
+  const [liveOpen, setLiveOpen] = useState<'audio' | 'video'>()
   const [attachment, setAttachment] = useState<'camera' | 'menu'>()
   const [phoneSlot, setPhoneSlot] = useState<HTMLSpanElement | null>(null)
   const [phase, setPhase] = useState<'assistant' | 'waiting' | 'staff'>('assistant')
@@ -97,7 +96,7 @@ function ScopedGuestView({
     if (!canConfirm) setOutcome(undefined)
   }, [canConfirm])
   useEffect(() => {
-    if (phase !== 'assistant' || !data || data.handedToMain || data.ownershipUnavailable || data.status === 'resolved' || data.handledBy === 'team') setLiveOpen(false)
+    if (phase !== 'assistant' || !data || data.handedToMain || data.ownershipUnavailable || data.status === 'resolved' || data.handledBy === 'team') setLiveOpen(undefined)
   }, [phase, !!data, data?.handedToMain, data?.ownershipUnavailable, data?.status, data?.handledBy])
   if (!data) return <main className="pl-main">
     {localeControl}<LinkFeedback t={t} error={record.error} retry={record.refresh} />
@@ -109,13 +108,11 @@ function ScopedGuestView({
   const practiceApi = data.cameraEntry?.kind === 'practice' && document.getElementById('app')?.dataset.localPractice === 'true' &&
     ['localhost','127.0.0.1','[::1]'].includes(location.hostname)
     ? '/api/local-practice/g/' + encodeURIComponent(token) + '/cases/' + encodeURIComponent(id) : undefined
-  const whatsapp = data.cameraEntry?.kind === 'whatsapp' && /^https:\/\/wa\.me\/[1-9]\d{6,14}$/.test(data.cameraEntry.url) ? data.cameraEntry.url : undefined
-  const liveLabel = practiceApi ? t('Live-Assistenten anrufen', 'Call live assistant') : t('Video über WhatsApp anfragen', 'Request video on WhatsApp')
-  const openLive = () => {
-    setAttachment(undefined)
-    if (practiceApi) setLiveOpen(true)
-    else setVideoHelpOpen(true)
-  }
+  const canVideo = canCall && (!!practiceApi || data.cameraEntry?.kind === 'browser')
+  const videoContact = canCall && data.cameraEntry?.kind === 'whatsapp' && /^https:\/\/wa\.me\/[1-9]\d{6,14}$/.test(data.cameraEntry.url)
+    ? data.cameraEntry.url + '?text=Video' : undefined
+  const liveLabel = t('KI-Videochat starten', 'Start AI video chat')
+  const openLive = () => { setAttachment(undefined); setLiveOpen('video') }
   const owner = phase === 'waiting' ? t('Serviceteam angefragt', 'Waiting for the team')
     : isTeam ? t('Serviceteam', 'Service team') : t('Digitaler Assistent', 'Digital assistant')
   return <main className="gc-page"><div className="gc-shell">
@@ -123,13 +120,17 @@ function ScopedGuestView({
       <span className="gc-avatar" aria-hidden="true"><span className="pl-mark"><i/><i/><i/></span></span>
       <div className="gc-contact"><h1>{t('Arbio Gästeservice', 'Arbio Guest Service')}</h1><p>{owner}</p></div>
       {!readOnly && data.status !== 'resolved' && <div className="gc-call-actions">
-        {canCall && <button type="button" className="gc-live-start" disabled={!!attachment}
+        {videoContact && <a className="gc-live-start" href={videoContact} target="_blank" rel="noopener noreferrer"
+          aria-label={t('Videolink in WhatsApp anfragen', 'Request a video link in WhatsApp')}>
+          <IconVideo size={22}/><span>{t('Videolink per WhatsApp', 'Video link via WhatsApp')}</span>
+        </a>}
+        {canVideo && <button type="button" className="gc-live-start" disabled={!!attachment}
           title={liveLabel} aria-label={liveLabel} onClick={openLive}>
-          <IconVideo size={22}/><span>{practiceApi ? t('Live-Assistent', 'Live assistant') : 'WhatsApp'}</span>
+          <IconVideo size={22}/><span>{t('KI-Videochat', 'AI video chat')}</span>
         </button>}
         {canCall && !practiceApi && data.aiAudioAvailable && <button className="gc-live-start" disabled={!!attachment}
           title={t('Mit dem Sprachassistenten sprechen', 'Talk to the voice assistant')}
-          aria-label={t('Mit dem Sprachassistenten sprechen', 'Talk to the voice assistant')} onClick={() => setLiveOpen(true)}>
+          aria-label={t('Mit dem Sprachassistenten sprechen', 'Talk to the voice assistant')} onClick={() => setLiveOpen('audio')}>
           <IconMic size={21}/><span>{t('KI-Audio', 'AI audio')}</span>
         </button>}
         <span ref={setPhoneSlot}/>
@@ -169,14 +170,14 @@ function ScopedGuestView({
                   </ul>
                 </section>
               )}
-              {data.handledBy !== 'team' && data.status !== 'resolved' && (practiceApi
+              {data.handledBy !== 'team' && data.status !== 'resolved' && canVideo && (practiceApi
                 ? <GuidedInspection routerPhoto={data.routerPhoto} api={api} practiceApi={practiceApi} t={t} refresh={() => void record.refresh()} />
                 : <button className="pl-button" onClick={openLive}>{liveLabel}</button>
               )}
         </div>}
       </div></details>
     </header>
-    <GuestChatThread data={data} api={api} t={t} language={language} practiceCamera={!!practiceApi} callLive={canCall && !attachment ? openLive : undefined} recordVideo={!attachment && canCall ? () => setAttachment('camera') : undefined}>
+    <GuestChatThread data={data} api={api} t={t} language={language} callLive={canVideo && !attachment ? openLive : undefined} recordVideo={!attachment && canCall ? () => setAttachment('camera') : undefined}>
       <LinkFeedback t={t} error={record.error} retry={refresh}/>
       <Feedback t={t} error={resume.error} retry={() => void resume.run(resumeChat)} />
       {!readOnly && <div className="gc-actions">
@@ -258,19 +259,11 @@ function ScopedGuestView({
         {attachment && <GuestChatAttachment api={api} t={t} routerPhoto={data.routerPhoto} openCamera={attachment === 'camera'}
           onSent={() => void refresh()} onClose={() => setAttachment(undefined)}/>}
         <VoiceHandover caseId={id} token={token} language={language} basePath={api + '/call'} onPhaseChange={setPhase}
-          guestChat={{ phoneSlot, attach: () => setAttachment('menu'), attachmentOpen: liveOpen || !!attachment, delivered: () => void refresh() }}/>
+          guestChat={{ phoneSlot, attach: () => setAttachment('menu'), attachmentOpen: !!liveOpen || !!attachment, delivered: () => void refresh() }}/>
       </>}
     </footer>
-    {videoHelpOpen && canCall && <Modal title={liveLabel} close={() => setVideoHelpOpen(false)} t={t}>
-      {whatsapp ? <>
-        <p>{t('Ist dein WhatsApp-Chat schon mit deiner Buchung verbunden? Bitte dort um einen Kameralink. Wenn du deinen Aufenthalt noch verbinden musst, schreib hier im Gästechat an die Rezeption.',
-          'If your WhatsApp chat is already linked to your booking, ask for a camera link there. If you still need to connect your stay, message reception here in the guest chat.')}</p>
-        <a className="pl-button solid" href={whatsapp} target="_blank" rel="noopener noreferrer">{t('Arbio-Chat in WhatsApp öffnen', 'Open Arbio chat in WhatsApp')}</a>
-      </> : <p>{t('Für diesen Gastzugang ist WhatsApp gerade nicht verfügbar. Schreib uns hier im Chat oder ruf das Serviceteam an.',
-        'WhatsApp is unavailable for this guest link right now. You can message us here or call the service team.')}</p>}
-    </Modal>}
-    {liveOpen && canCall && (practiceApi || data.aiAudioAvailable) && <RealtimeGuestCall api={api} practiceApi={practiceApi} t={t}
-      onClose={() => setLiveOpen(false)} onHandoff={() => { setLiveOpen(false); void refresh() }}/>}
+    {liveOpen && canCall && (practiceApi || data.aiAudioAvailable) && <RealtimeGuestCall api={api} practiceApi={practiceApi} video={liveOpen === 'video'} t={t}
+      onClose={() => setLiveOpen(undefined)} onHandoff={() => { setLiveOpen(undefined); void refresh() }}/>}
   </div></main>
 }
 

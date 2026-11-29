@@ -178,7 +178,7 @@ export async function connectRealtimeProvider(options: RealtimeProviderOptions, 
     }
     if (options.context?.trim()) {
       socket.sendClientContent({ turns: [{ role: 'user', parts: [{
-        text: 'Previously reported, redacted case context: ' + JSON.stringify(options.context.slice(0, 1500)),
+        text: 'Previously reported, redacted case context: ' + JSON.stringify(options.context.slice(0, 4800)),
       }] }], turnComplete: false })
     }
     ready = true

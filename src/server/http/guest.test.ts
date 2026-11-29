@@ -1,3 +1,5 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { openBrowserVideo } from './browser-video'
 import { viewDeps } from './guards'
 import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { describe, expect, it, vi } from 'vitest'
@@ -423,6 +425,45 @@ describe('guest routes append the documented events', () => {
     expect(await (await h.app.fetch(json('POST', `${base}/check`, { purpose: 'entry_consent', code: '123456' }))).json()).toEqual({ ok: true })
     expect((await h.app.fetch(json('POST', `${base}/check`, { purpose: 'entry_consent', code: 'abc' }))).status).toBe(400)
     expect(h.engine.calls.map((call) => call.method)).toEqual(['openCase', 'startVerification', 'checkVerification', 'checkVerification'])
+  })
+
+  it('opens a scoped browser camera from the booking without WhatsApp and rejects a revoked booking', async () => {
+    const h = createHarness()
+    const id = await openCase(h)
+    const token = h.guestToken('r_now')
+    const reservation = h.deps.directory.getReservation(asId('r_now'))!
+    const digest = createHash('sha256').update(token).digest('hex')
+    let current = true
+    const rooms = openBrowserVideo(h.deps, ':memory:', hash => current && hash === digest
+      ? { reservationId: reservation.id, guestId: reservation.guestId } : undefined, undefined, () => +h.clock.now())
+    h.deps.guestBrowserVideo = rooms.issue
+    try {
+      const path = '/api/g/' + token + '/cases/' + id
+      const view = async () => bodyOf<GuestCaseView>(await h.app.fetch(json('GET', path)))
+      expect((await view()).browserVideoAvailable).toBe(true)
+      expect((await h.app.fetch(json('POST', '/api/g/' + h.guestToken('r_south') + '/cases/' + id + '/live', {}))).status).toBe(404)
+      const choice = await bodyOf<{step:string;url:string}>(await h.app.fetch(json('POST', path + '/live', {})))
+      expect(choice.step).toBe('browser')
+      expect(choice.url).not.toContain(token)
+      const invite = new URLSearchParams(new URL(choice.url, 'https://test.invalid').hash.slice(1)).get('invite')
+      expect(invite).toMatch(/^[a-zA-Z0-9_-]{43}$/)
+      expect(h.engine.calls.filter(x => x.method === 'startLiveSession')).toHaveLength(0)
+      const start = () => rooms.app.request('/api/guest-video/browser/start', { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ invite, attempt: randomUUID() }) })
+      expect(await (await start()).json()).toMatchObject({ok:true, sessionToken:'live-token'})
+      const active = h.engine.calls.find(x => x.method === 'startLiveSession')!.input as {authorized(): boolean}
+      expect(active.authorized()).toBe(true)
+      current = false
+      expect((await start()).status).toBe(403)
+      expect(rooms.issue(token,id)).toBeUndefined()
+      expect(active.authorized()).toBe(false)
+      current = true
+      await h.engine.submit([system({type:'case.taken_over',caseId:id,staffId:asId('operator')})])
+      expect((await view()).browserVideoAvailable).toBeUndefined()
+      expect(rooms.issue(token,id)).toBeUndefined()
+      expect(active.authorized()).toBe(false)
+      expect((await start()).status).toBe(403)
+    } finally { rooms.close() }
   })
 
   it('returns a WhatsApp conversation for an eligible case only after the guest requests it', async () => {

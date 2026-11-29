@@ -47,7 +47,7 @@ export const ROUTES = {
   /** GuestVerificationCheckRequest -> OkResponse */
   guestVerificationCheck: { method: 'POST', path: '/api/g/:token/cases/:caseId/verification/check' },
   guestReveal: { method: 'POST', path: '/api/g/:token/cases/:caseId/releases/:effectId' },
-  /** -> GuestVideoEntry. Opens the booking's WhatsApp chat to request a camera invitation. */
+  /** -> GuestVideoEntry. Returns a camera invitation for this booking and case. */
   guestLiveStart: { method: 'POST', path: '/api/g/:token/cases/:caseId/live' },
   /** -> the media bytes. Only media of the guest's own cases that the guest view refers to. */
   guestMediaRead: { method: 'GET', path: '/api/g/:token/media/:mediaId' },
@@ -172,8 +172,8 @@ export interface GuestVerificationCheckRequest {
 }
 
 export interface GuestVideoEntry {
-  step: 'request' | 'pair'
-  /** The prepared case message to send in WhatsApp. */
+  step: 'browser' | 'request' | 'pair'
+  /** A same-origin browser invitation or a WhatsApp request on an older installation. */
   url: string
   /** Unpaired test handsets first send the provider's join phrase to the same sandbox number. */
   sandboxJoinUrl?: string

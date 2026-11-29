@@ -117,7 +117,9 @@ export function createPilotApp(config: PilotConfig) {
     ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   const practiceGuestPrefix = '/api/local-practice/g/'
   const allowCameraStart = (request: Request) => localCameraPractice && new URL(request.url).pathname.startsWith(practiceGuestPrefix)
+  const browserCamera = Boolean(config.realtime?.screenFrame)
   const cameraEntry = localCameraPractice ? { kind: 'practice' as const }
+    : browserCamera ? { kind: 'browser' as const }
     : config.guestWhatsAppNumber && /^[1-9]\d{6,14}$/.test(config.guestWhatsAppNumber)
       ? { kind: 'whatsapp' as const, url: 'https://wa.me/' + config.guestWhatsAppNumber }
       : { kind: 'unavailable' as const }
@@ -807,7 +809,7 @@ export function createPilotApp(config: PilotConfig) {
       return guestReply(c)
     })
   app.route('/', serviceActions.routes)
-  app.route('/', createRealtimeRoutes({store, origin:url.origin, allowCameraStart, redactor, realtime:config.realtime,
+  app.route('/', createRealtimeRoutes({store, origin:url.origin, allowCameraStart: request => browserCamera || allowCameraStart(request), redactor, realtime:config.realtime,
     getUnit:directory.getUnit, refreshOwnership:id=>mainYield.refresh(id,true)}))
   app.route('/', createPilotInspectionRoutes({ store, origin: url.origin, rateLimiter, allowCameraStart }))
   app.route(

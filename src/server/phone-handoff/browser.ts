@@ -32,6 +32,7 @@ type Row = {
   call_id: string | null
   bridge: number
   operator_filing: number
+  desk_intake: number
   draft_ready: number
   peer_connected: number | null
   consent_after: number
@@ -48,12 +49,14 @@ export function createBrowserCalls({
   bridgeActive,
   caseReserved,
   operatorFiling = false,
+  deskIntake = false,
 }: {
   deps: HttpDeps
   db: DatabaseSync
   bridgeActive?: (ref:string)=>boolean
   caseReserved?: (id:CaseId)=>boolean
   operatorFiling?: boolean
+  deskIntake?: boolean
   boundSender: (id: CaseId) => string | undefined
   videoSender?: (id: CaseId) => string | undefined
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
@@ -64,6 +67,7 @@ export function createBrowserCalls({
   const columns=db.prepare('PRAGMA table_info(phone_web_sessions)').all().map(column=>column.name)
   if (!columns.includes('bridge')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN bridge INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('operator_filing')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN operator_filing INTEGER NOT NULL DEFAULT 0')
+  if (!columns.includes('desk_intake')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN desk_intake INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('draft_ready')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN draft_ready INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('incomplete')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_revision INTEGER NOT NULL DEFAULT 0')
@@ -266,10 +270,11 @@ export function createBrowserCalls({
         lifecycle.callId === expected && lifecycle.owner === who
     }
     let nextState = 'operator_review'
-    if (!r.operator_filing) {
-      const evidence = r.bridge || r.video_scope ? inCaptureOrder(turns) : turns
+    if (!r.operator_filing || r.desk_intake) {
+      const evidence = r.bridge || r.video_scope || r.desk_intake ? inCaptureOrder(turns) : turns
       const result = await fileAgreedTurns(deps, id, who, r.id, evidence, false, {
         sameCall,
+        deskIntake: r.desk_intake === 1,
         mayFile: () => {
           const latest = current(id)
           return !!latest && !latest.incomplete && !pendingTurn.get(r.id) && latest.consent_revision === r.consent_revision && granted(id, who)
@@ -297,7 +302,7 @@ export function createBrowserCalls({
     }
     const hasBothSpeakers = turns.some(t => t.speaker === 'guest' && t.text.trim()) && turns.some(t => t.speaker === 'staff' && t.text.trim())
     db.prepare(`UPDATE phone_web_sessions SET state=?, draft_ready=(
-      ? AND operator_filing=1 AND guest_ok=1 AND staff_ok=1 AND incomplete=0
+      ? AND operator_filing=1 AND desk_intake=0 AND guest_ok=1 AND staff_ok=1 AND incomplete=0
       AND consent_revision=? AND NOT EXISTS (SELECT 1 FROM phone_pending_voice_turns WHERE room=?)
     ) WHERE id=? AND state='waiting'`).run(nextState, Number(hasBothSpeakers), r.consent_revision, r.id, r.id)
     db.prepare('DELETE FROM phone_pending_voice_turns WHERE room=?').run(r.id)
@@ -324,7 +329,7 @@ export function createBrowserCalls({
         captureRevision,
         requireCaptureRevision: id => {
           const row = current(id)
-          return !!(row?.bridge || row?.video_scope)
+          return !!(row?.bridge || row?.video_scope || row?.desk_intake)
         },
         turnNamespace: (id) => 'call-web-' + current(id)!.id + '-',
         finishCall: finish,
@@ -412,14 +417,15 @@ export function createBrowserCalls({
     if (!available(row) || row.state !== 'waiting') {
       if (ref && db.prepare('SELECT 1 FROM phone_web_sessions WHERE id=?').get(ref)) return
       db.prepare(
-        'INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge,operator_filing,video_scope,peer_connected) VALUES(?,?,?,?,?,?,?,0)',
+        'INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge,operator_filing,desk_intake,video_scope,peer_connected) VALUES(?,?,?,?,?,?,?,?,0)',
       ).run(
         ref ?? randomUUID(),
         id,
         mac('sender', number),
         now() + roomLifetime,
         Number(!!nativeRoom),
-        Number(operatorFiling),
+        Number(operatorFiling || deskIntake),
+        Number(deskIntake),
         videoRef ? videoScope(c) : null,
       )
       row = current(id)!
@@ -470,7 +476,7 @@ export function createBrowserCalls({
       transcriptionAvailable: Boolean(callTranscriber),
       notes: r.guest_ok === 1 && r.staff_ok === 1,
       ...(staffView && { tickets: cs?.facts['phone.followup.' + r.id]?.value }),
-      ...(staffView && (r.bridge === 1 || r.operator_filing === 1) && { ticketFiling: r.operator_filing ? 'operator' : 'automatic' }),
+      ...(staffView && (r.bridge === 1 || r.operator_filing === 1) && { ticketFiling: r.operator_filing && !r.desk_intake ? 'operator' : 'automatic' }),
     }
   }
   function staffView(id: CaseId, who: StaffId) {
@@ -673,7 +679,7 @@ export function createBrowserCalls({
         if ((r.video_scope || r.operator_filing) && segment === '/turn' && c.req.method === 'POST' &&
             c.req.header('content-type')?.startsWith('audio/') && key && z.uuid().safeParse(key).success &&
             c.req.header('x-call-id') === r.call_id &&
-            (revision === captureRevision(r.case_id) || (!r.bridge && !r.video_scope && revision === undefined)) &&
+            (revision === captureRevision(r.case_id) || (!r.bridge && !r.video_scope && !r.desk_intake && revision === undefined)) &&
             granted(r.case_id)) {
           rememberTurn.run(r.id, side, key, r.id)
           if (!knownTurn.get(r.id, side, key)) markIncomplete.run(r.id)
@@ -696,7 +702,7 @@ export function createBrowserCalls({
         if (prior?.call_id && prior.state === 'operator_review' && previousGeneration(id, generation) === prior.call_id) row = prior
       } else if (row.call_id !== generation &&
         !(newCallback && row.state === 'operator_review' && previousGeneration(id, generation) === row.call_id)) return
-      const status = row.operator_filing ? 'operator' : row.state === 'waiting' && row.expires > now() ? 'automatic' :
+      const status = row.operator_filing && !row.desk_intake ? 'operator' : row.state === 'waiting' && row.expires > now() ? 'automatic' :
         row.state === 'filed' ? 'filed' : 'review'
       const draftReady = row.draft_ready === 1 && row.state === 'operator_review' && row.id === currentRef &&
         row.call_id === generation && !caseReserved?.(id)

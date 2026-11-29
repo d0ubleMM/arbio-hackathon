@@ -58,7 +58,9 @@ function AutomaticCallTickets({ filing, showAdditional, onAdditional, ...props }
       </p>
       {filing.ticketIds.length > 0 && <ul className="call-ticket__filed">{filing.ticketIds.map(id => {
         const row = props.view.tickets.find(ticket => ticket.ticketId === id)
-        return <li key={id}>{row && <strong>{row.title}</strong>}<span className="quiet num">{id}</span></li>
+        return <li key={id}>{row && <strong>{props.demo || row.status === 'closed' ? row.title :
+          <a className="link" href={'/staff/tickets?ticket=' + encodeURIComponent(id)}>{row.title}</a>}</strong>}
+          <span className="quiet num">{id}</span></li>
       })}</ul>}
       {showAdditional && props.view.status !== 'resolved' &&
         <button type="button" className="btn btn--secondary" onClick={onAdditional}>

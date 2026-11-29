@@ -57,17 +57,19 @@ export function withFindingAnswer(view: GuestCaseView, mediaId: string, index: n
   return { ...view, plan: { ...plan, findings: plan.findings.map((f) => (f.mediaId === mediaId && f.index === index ? { ...f, confirmed } : f)) } }
 }
 
-export type LiveState = 'idle' | 'starting' | 'unavailable' | 'disabled' | 'demo' | 'pairing'
+export type LiveState = 'idle' | 'starting' | 'unavailable' | 'disabled' | 'demo' | 'pairing' | 'whatsapp'
 
 export function videoRequestCopy(state: LiveState): { label: MsgKey; hint: MsgKey } {
+  if (state === 'whatsapp' || state === 'pairing') {
+    return { label: 'guest.liveWhatsApp', hint: state === 'pairing' ? 'guest.liveAfterPairing' : 'guest.liveWhatsAppSub' }
+  }
   const label = state === 'demo' ? 'guest.livePractice' : state === 'starting' ? 'common.loading' : 'guest.liveCall'
-  const hints: Record<LiveState, MsgKey> = {
+  const hints: Record<typeof state, MsgKey> = {
     idle: 'guest.liveCallSub',
     starting: 'guest.liveCallSub',
-    unavailable: 'guest.whatsAppUnavailable',
+    unavailable: 'guest.liveStartFailed',
     disabled: 'guest.liveUnavailable',
     demo: 'guest.livePracticeSub',
-    pairing: 'guest.liveAfterPairing',
   }
   return { label, hint: hints[state] }
 }
@@ -85,6 +87,7 @@ export function whatsAppChatUrl(value: unknown): string | undefined {
 }
 
 export function videoChatEntry(value: GuestVideoEntry | undefined): GuestVideoEntry | undefined {
+  if (value?.step === 'browser') return /^\/live\/\?lang=(de|en)&source=browser#invite=[a-zA-Z0-9_-]{43}$/.test(value.url) ? { step: 'browser', url: value.url } : undefined
   if (!value || (value.step !== 'request' && value.step !== 'pair')) return
   const url = whatsAppChatUrl(value.url)
   if (!url || !new URL(url).searchParams.get('text')?.trim()) return

@@ -82,6 +82,10 @@ This operator-assisted route works with WhatsApp call links. The Mac must stay i
 
 New WhatsApp team calls default to operator approval. After a completed handover with consented speech from both participants, the case panel offers an editable draft when it is open. Staff can edit or discard it, request a draft themselves, or file a separate manual task. Selecting **Create ticket** files the work. The staff phone status exposes `ticketFiling: "operator"`. To enable automatic filing of confirmed agreements at hangup, set `ARBIO_WHATSAPP_CALL_TICKETS=automatic`. The desk saves the mode when each call opens.
 
+Set `ARBIO_SERVICE_CALL_TICKETS=desk` to file agreed work as an open Guest Communications ticket when a guest and a staff member end a browser audio call. This also covers a WhatsApp call handed to staff and an audio handover from the guided camera. The desk stores the setting when the room opens. Both speakers must consent to transcription and clearly agree to the work. If the agreement is unclear, staff receive a review question.
+
+The ticket contains the guest’s reported issue, the agreed task and the proposed field team. Staff can keep it open, close it, or select **Transfer team** in the ticket and choose the receiving team. A transfer to a field team starts the normal assignment process, including applicable access and cost checks. Leaving the setting empty uses the configured operator or automatic profile.
+
 ### Guest-requested phone callback
 
 A guest on the paired WhatsApp handset can ask for a callback in their case. With telephone service configured, the guest receives a seven-digit case code valid for 30 minutes from the request. Replying to the invitation with those digits confirms the request. The guest can cancel in the chat until the operator starts dialling. Earlier invitations still accept the original command wording with the current unexpired code. An undelivered or expired code leaves the call button disabled.

@@ -105,6 +105,7 @@ export interface GuestCaseView {
   safetyNote?: string
   canRequestHuman: boolean
   /** The guest web page can open WhatsApp to request a camera invitation for this case. */
+  browserVideoAvailable?: true
   whatsappVideoAvailable?: true
   canStartLiveSession: boolean
   resolved: boolean

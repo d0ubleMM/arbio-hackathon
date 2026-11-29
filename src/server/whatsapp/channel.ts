@@ -45,6 +45,7 @@ import {createCrewChat,type CrewTools} from './crew'
 import type {CrewScope} from './crew-state'
 
 type Hooks = {
+  browserAssistant?: boolean
   directVoice?: boolean
   video?: ReturnType<typeof guestVideo>
   crewTools?:CrewTools
@@ -340,7 +341,8 @@ export function createGuestWhatsApp(
     }
     const newIssue = !quoted && !privateCode && /^(?:(?:ein |mein )?neues (?:anliegen|problem)|ich habe (?:noch )?ein anderes problem|(?:a )?new (?:issue|problem)|i have (?:another|a different) (?:issue|problem))\s*[:,–—-]\s*\S/iu.test(original)
     const lastPrompt = newIssue ? undefined : db.prompt(from, stay.id, at, m.context?.message_uuid)
-    const contact = urgent ? undefined : guestContact(original, Boolean(hooks.agentRooms || hooks.directVoice))
+    const intent = urgent ? undefined : guestContact(original, Boolean(hooks.browserAssistant || hooks.agentRooms || hooks.directVoice))
+    const contact = hooks.browserAssistant && intent === 'ai_call' ? 'video' : intent
     const quotedResend = contact === 'resend' && m.context?.message_uuid &&
       db.cameraOffers(from, stay.id, at, m.context.message_uuid).length > 0
     const video = !urgent && (roomLink?.mode === 'video' || contact === 'video' || contact === 'video_link' || !!quotedResend)

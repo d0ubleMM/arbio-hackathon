@@ -272,11 +272,12 @@ const factSpecSchema = z.strictObject({
 })
 
 export const briefSchema = z.strictObject({
-  caseRef: z.string().min(1).max(100),
+  caseRef: z.string().min(1).max(128),
   language: z.string().regex(/^[a-z]{2}(-[A-Za-z]{2,4})?$/),
   category: z.string().max(64).nullable(),
   trigger: z.enum(['guest_called', 'clarify_recording', 'assistant_suggested']),
   openPoints: z.array(z.string().max(300)).max(10),
+  recentChat: z.array(z.strictObject({ role: z.enum(['guest', 'agent']), text: z.string().min(1).max(300) })).max(8).optional(),
   wantedFacts: z.array(factSpecSchema).max(30),
   knownFacts: z.array(z.strictObject({ key: z.string().max(64), value: factValueSchema })).max(50),
   selfHelp: z
