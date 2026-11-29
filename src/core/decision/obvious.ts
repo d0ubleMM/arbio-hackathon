@@ -18,8 +18,9 @@ import type { CaseView } from './case-view'
  *     to solve it competes (no self-help instruction, no system action, no compensation, no live session).
  *     A back-office lookup for a self-help detail and the offer of a person do not hold the plan back: the
  *     plan is what the guest waits for, and the next turn still has both.
- *  4. way_in_first: the guest stands at a door that does not open (S02, 23:46): the first self-help step
- *     (the backup key) is sent before anything else; a plan or an offer can follow in the next turn.
+ *  4. way_in_first: the guest stands at a door that does not open (S02, 23:46, or "we locked ourselves
+ *     out"): the first self-help step (the backup key, the personal code) is sent before anything else; where
+ *     the playbook has no step for the guest, the plan (the team on call) comes before any question.
  * Everything else (self-help against a plan, compensation, a question asked once already, an offer of a
  * person against a question) goes to the model.
  */
@@ -58,10 +59,16 @@ export const OBVIOUS_RATIONALE: Record<ObviousRule, string> = {
   way_in_first: 'the guest stands at a door that does not open: the way in comes first, the plan next turn',
 }
 
-/** The guest stands at a shut door right now (set by the proactive layer from the lock devices). */
+/**
+ * The guest stands at a shut door right now: the lock devices saw it (proactive layer), or the guest says the
+ * door fell shut behind them (access.status locked_out, the apartment door by definition).
+ */
 function atShutDoor(view: CaseView): boolean {
-  const fact = Object.hasOwn(view.case.facts, 'access.guest_at_door') ? view.case.facts['access.guest_at_door'] : undefined
-  return fact?.value === true && view.case.facts['access.inside']?.value !== true
+  const facts = view.case.facts
+  if (facts['access.inside']?.value === true) return false
+  const atDoor = Object.hasOwn(facts, 'access.guest_at_door') ? facts['access.guest_at_door'] : undefined
+  const status = Object.hasOwn(facts, 'access.status') ? facts['access.status'] : undefined
+  return atDoor?.value === true || status?.value === 'locked_out'
 }
 
 export function obviousMove(view: CaseView, menu: AllowedAction[]): ObviousMove | undefined {
@@ -74,6 +81,9 @@ export function obviousMove(view: CaseView, menu: AllowedAction[]): ObviousMove 
   if (atShutDoor(view)) {
     const step = real.find(item => item.action.type === 'instruct_guest')
     if (step !== undefined) return { entry: step, rule: 'way_in_first' }
+    // No step the guest can take alone: the plan (the team on call) is the way in, before any question.
+    const plan = real.find(item => item.action.type === 'propose_plan')
+    if (plan !== undefined && !real.some(item => item.action.type === 'run_system_action')) return { entry: plan, rule: 'way_in_first' }
   }
   if (real.every(item => gathers(item.action))) {
     // Playbook order: the first open question. Once it was put to the guest, asking again, asking the next

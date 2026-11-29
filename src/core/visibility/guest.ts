@@ -26,7 +26,7 @@ import { pick } from '@shared/i18n'
 import { caseReleases } from './guest-releases'
 import { pendingAsk } from './guest-asks'
 import { headline } from './guest-headline'
-import { text, ticketStatusText } from './labels'
+import { isOfficeJob, officeJobText, text, ticketStatusText } from './labels'
 import { latestIso, playbookOf, requireCase, teamStateOf, timeZoneOf, visibleTickets } from './shared'
 import { clockText, isAfter, windowText } from './time'
 
@@ -148,6 +148,8 @@ function closedText(t: TicketState, language: LanguageTag): string {
 function ticketDetail(t: TicketState, ctx: StepContext): string {
   if (t.status === 'closed') return closedText(t, ctx.language)
   if (t.window !== undefined && t.status !== 'done_unconfirmed') return windowText(t.window, ctx.now, ctx.timeZone, ctx.language)
+  // A job the back office does itself (the remote Wi-Fi check): nobody is being "arranged".
+  if (isOfficeJob(t)) return officeJobText(t, ctx.language)
   return ticketStatusText(t.status, ctx.language)
 }
 

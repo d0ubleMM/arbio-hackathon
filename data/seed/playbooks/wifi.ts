@@ -43,6 +43,11 @@ const NIGHTS = 'reservation.nights'
 
 const noInternet: Condition = isOneOf(STATUS, ['no_internet', 'drops', 'slow'])
 const stillDown: Condition = is(RESTORED, false)
+/**
+ * When restarting the router is worth a try: the network is there but nothing loads, or an earlier step did
+ * not help (the guest's own "still not working" sets wifi.restored to false). Not for a refused password.
+ */
+const restartWorthATry: Condition = anyOf(noInternet, allOf(stillDown, not(is(STATUS, 'cannot_join'))))
 const notAnAreaOutage: Condition = not(is(AREA_OUTAGE, true))
 /** HOW_WE_WORK #8: "more urgent for guests who work from the flat and stay three nights or more". */
 const dependsOnWifi: Condition = allOf(is(WORKS_FROM_FLAT, true), atLeast(NIGHTS, 3))
@@ -194,7 +199,7 @@ export const wifiPlaybook: Playbook = {
     {
       id: 'restart_named_router',
       // The router is named from the unit data only (S09: a stale article said "Vodafone Station").
-      when: allOf(noInternet, not(is(RESTARTED, true)), notAnAreaOutage, known(ROUTER_MODEL)),
+      when: allOf(restartWorthATry, not(is(RESTARTED, true)), notAnAreaOutage, known(ROUTER_MODEL)),
       instruction: {
         en: 'The router of this apartment is a {{unit.equipment.router.brand}} {{unit.equipment.router.model}}, here: {{unit.router.location}}. Please pull its power plug, wait 30 seconds and plug it back in. It takes about five minutes until the lights are steady again.',
         de: 'Der Router dieser Wohnung ist ein {{unit.equipment.router.brand}} {{unit.equipment.router.model}}, hier: {{unit.router.location}}. Zieh bitte den Netzstecker, warte 30 Sekunden und steck ihn wieder ein. Es dauert etwa fünf Minuten, bis die Lämpchen wieder ruhig leuchten.',
@@ -207,7 +212,7 @@ export const wifiPlaybook: Playbook = {
     },
     {
       id: 'restart_router',
-      when: allOf(noInternet, not(is(RESTARTED, true)), notAnAreaOutage, unknown(ROUTER_MODEL)),
+      when: allOf(restartWorthATry, not(is(RESTARTED, true)), notAnAreaOutage, unknown(ROUTER_MODEL)),
       instruction: {
         en: 'The router of this apartment is here: {{unit.router.location}}. Please pull its power plug, wait 30 seconds and plug it back in. It takes about five minutes until the lights are steady again.',
         de: 'Der Router dieser Wohnung ist hier: {{unit.router.location}}. Zieh bitte den Netzstecker, warte 30 Sekunden und steck ihn wieder ein. Es dauert etwa fünf Minuten, bis die Lämpchen wieder ruhig leuchten.',

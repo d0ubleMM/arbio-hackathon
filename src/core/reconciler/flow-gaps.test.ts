@@ -247,6 +247,24 @@ describe('G4: status updates for a building emergency go to guests who are in th
     expect(after.filter((m) => m.caseId === daniel).map((m) => m.at)).toEqual(['Sat 15:30', 'Sat 16:00'])
   })
 
+  it('S02/S04: Daniel said he lands late (23:40): the check-in time alone does not put him in the flat, so no "we will write again by 19:00" reaches him on the way', () => {
+    const { deps, log, daniel } = s04()
+    assertFacts(log, daniel, { 'stay.arrival_time': '23:40', 'stay.late_arrival': true }, 'guest_confirmed')
+    const untilArrival = runTicks(log, deps, 13 * 60 + 30)
+    expect(berlinClock(log.now())).toBe('Sat 23:30')
+    expect(untilArrival.filter((m) => m.caseId === daniel)).toEqual([])
+    // From his arrival he is told like everyone in the house: at night only what was promised, so at 07:00.
+    const after = runTicks(log, deps, 8 * 60)
+    expect(after.filter((m) => m.caseId === daniel).map((m) => m.at)).toEqual(['Sun 07:00', 'Sun 07:30'])
+  })
+
+  it('S04: a guest who only said "after 22:00" counts as in the flat from 22:00', () => {
+    const { deps, log, daniel } = s04()
+    assertFacts(log, daniel, { 'stay.late_arrival': true }, 'guest_confirmed')
+    const sent = runTicks(log, deps, 21 * 60 + 10).filter((m) => m.caseId === daniel)
+    expect(sent.map((m) => m.at)).toEqual(['Sun 07:00'])
+  })
+
   it('S04: every update names the time of the next one, and the next one comes at exactly that time, not before', () => {
     const { deps, log, sarah } = s04({ sarahLanguage: 'de' })
     const sent = runTicks(log, deps, 95, 1).filter((m) => m.caseId === sarah)
@@ -400,7 +418,7 @@ describe('G3: work for the local operations team reaches a person', () => {
     const alert = questions[0]
     expect(alert).toMatchObject({ kind: 'exception', subject: { kind: 'free' }, team: 'guest_comms', urgency: 'now', ticketId: created?.ticketId, caseIds: [caseId] })
     expect(alert?.text).toBe(
-      'Nachtdienst Marek Nowak: Bitte rufen Sie sofort Sophie Wendt (Rufbereitschaft Property Management) an und notieren Sie die Antwort hier: „Ein Schloss oder Tastenfeld des Zugangs ist offline oder nicht erreichbar, während ein Gast da ist oder gleich ankommt“ in Lindenhof Studio 11.',
+      'Nachtdienst Marek Nowak: Bitte ruf sofort Sophie Wendt (Rufbereitschaft Property Management) an und notiere die Antwort hier: „Ein Schloss oder Tastenfeld des Zugangs ist offline oder nicht erreichbar, während ein Gast da ist oder gleich ankommt“ in Lindenhof Studio 11.',
     )
     // What, where, the guest's situation; who has the job already.
     expect(alert?.why).toContain('Es ist außerhalb der Bürozeiten (07:00 bis 23:00)')
@@ -423,7 +441,7 @@ describe('G3: work for the local operations team reaches a person', () => {
     expect(alert?.team).toBe('guest_comms')
     expect(alert?.urgency).toBe('now')
     expect(alert?.text).toBe(
-      'Bitte rufen Sie sofort Sophie Wendt (Rufbereitschaft Property Management) an und notieren Sie die Antwort hier: „Schlossbatterie schwach und der Gast kommt heute Abend“ in Lindenhof Studio 11.',
+      'Bitte ruf sofort Sophie Wendt (Rufbereitschaft Property Management) an und notiere die Antwort hier: „Schlossbatterie schwach und der Gast kommt heute Abend“ in Lindenhof Studio 11.',
     )
     expect(alert?.why).not.toContain('außerhalb der Bürozeiten')
   })

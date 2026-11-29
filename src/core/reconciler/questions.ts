@@ -11,6 +11,7 @@ import type {
   QuestionAsked,
   QuestionState,
   QuestionSubject,
+  Team,
   TicketState,
   TimeWindow,
   WorldState,
@@ -20,7 +21,7 @@ import { equipmentLabel, ticketCleaner } from './brief'
 import { timeZoneOf } from './contractors'
 import { placeLabel, primaryCase } from './dispatch-events'
 import { BUILDING_MANAGEMENT_SKILL, byAge, isOpenTicket, knowledgeScopeOf, RECONCILER, unique, unitOf, urgencyFor } from './keys'
-import { BACK_OFFICE_LANGUAGE, priorityWord, say, shortTitle } from './texts'
+import { BACK_OFFICE_LANGUAGE, priorityWord, say, shortTitle, teamName } from './texts'
 import { DAY_HOURS, formatClock, formatLocal, formatMoney, formatWindow, HOUR_MS, localMinutes, sameLocalDay, toMs } from './time'
 
 /**
@@ -47,7 +48,7 @@ export function answered(world: WorldState, ticket: TicketState, kind: SubjectKi
     .sort((a, b) => (a.askedAt < b.askedAt ? 1 : -1))[0]
 }
 
-function ask(ticket: TicketState, deps: CoreDeps, fields: Omit<QuestionAsked, 'type' | 'questionId' | 'caseIds' | 'ticketId' | 'scopeHint'> & { scopeHint?: QuestionAsked['scopeHint'] }): NewEvent {
+export function ask(ticket: TicketState, deps: CoreDeps, fields: Omit<QuestionAsked, 'type' | 'questionId' | 'caseIds' | 'ticketId' | 'scopeHint'> & { scopeHint?: QuestionAsked['scopeHint'] }): NewEvent {
   return {
     actor: RECONCILER,
     payload: {
@@ -63,7 +64,7 @@ function ask(ticket: TicketState, deps: CoreDeps, fields: Omit<QuestionAsked, 't
 
 type BundleDeps = { knowledge: Pick<CoreDeps['knowledge'], 'bundleKey'> }
 
-function bundle(deps: BundleDeps, ticket: TicketState, kind: QuestionAsked['kind'], topic: string): string {
+export function bundle(deps: BundleDeps, ticket: TicketState, kind: QuestionAsked['kind'], topic: string): string {
   return deps.knowledge.bundleKey({ kind, topic: `${topic}:${ticket.id}`, scope: knowledgeScopeOf(ticket.scope) })
 }
 
@@ -109,7 +110,7 @@ export function choseNextSlot(question: QuestionState): boolean {
 }
 
 /** The work in the back office's language: the rule's own title where the ticket comes from a rule. */
-function work(ticket: TicketState, deps: CoreDeps): string {
+export function work(ticket: TicketState, deps: CoreDeps): string {
   const rule = deps.playbooks.byId[ticket.derivedFrom.playbookId]?.work.find((r) => r.id === ticket.derivedFrom.workRuleId)
   return shortTitle(rule === undefined ? ticket.title : pick(rule.title, L))
 }
@@ -189,19 +190,80 @@ export function afterHoursCostQuestion(
   })
 }
 
-export function costEstimateQuestion(world: WorldState, ticket: TicketState, contractor: Contractor | undefined, amount: Money, note: string, verdict: PolicyVerdict, deps: CoreDeps): NewEvent {
+/**
+ * verdict: the policy's "needs approval", or undefined where no rule could be checked (a job without a guest
+ * case, e.g. one the system noticed itself): then a person of the approval team decides, never nobody.
+ */
+export function costEstimateQuestion(world: WorldState, ticket: TicketState, contractor: Contractor | undefined, amount: Money, note: string, verdict: PolicyVerdict | undefined, deps: CoreDeps): NewEvent {
   const name = contractor?.name ?? say('theCraftsman', L)
   const report = note === '' ? '' : say('qEstimateReport', L, { note })
+  const why = verdict === undefined ? say('qEstimateNoCaseWhy', L) : `${say('qEstimateWhy', L, { rules: overLimit(amount, deps) })}${ownerNote(verdict)}`
   return ask(ticket, deps, {
     kind: 'approval',
     subject: { kind: 'contractor_cost', ticketId: ticket.id, ...(contractor === undefined ? {} : { contractorId: contractor.id }) },
-    team: verdict.approverTeam ?? deps.policyRules.contractor.approvalTeam,
+    team: verdict?.approverTeam ?? deps.policyRules.contractor.approvalTeam,
     urgency: urgencyFor(ticket.priority),
     text: say('qEstimateText', L, { name, amount: formatMoney(amount, L), work: work(ticket, deps), place: placeLabel(world, ticket, deps) }),
-    why: `${say('qEstimateWhy', L, { rules: overLimit(amount, deps) })}${ownerNote(verdict)}${report}`,
+    why: `${why}${report}`,
     options: [say('optApprove', L), say('optReject', L)],
     amount,
     bundleKey: bundle(deps, ticket, 'approval', 'contractor_cost_estimate'),
+  })
+}
+
+/** The options of a cost the rules refuse: a person may stop it or sort it out, nobody may approve it by a tap. */
+export function refusedEstimateOptions(): string[] {
+  return [say('optReject', L), say('optClarifyWithFirm', L)]
+}
+
+/** A cost the rules refuse outright: the back office hears about it instead of nobody. No approval is offered. */
+export function refusedEstimateQuestion(world: WorldState, ticket: TicketState, contractor: Contractor | undefined, amount: Money, note: string, verdict: PolicyVerdict, deps: CoreDeps): NewEvent {
+  const name = contractor?.name ?? say('theCraftsman', L)
+  const report = note === '' ? '' : say('qEstimateReport', L, { note })
+  const options = refusedEstimateOptions()
+  return ask(ticket, deps, {
+    kind: 'exception',
+    subject: { kind: 'contractor_cost', ticketId: ticket.id, ...(contractor === undefined ? {} : { contractorId: contractor.id }) },
+    team: deps.policyRules.contractor.approvalTeam,
+    urgency: urgencyFor(ticket.priority),
+    text: say('qEstimateRefusedText', L, { name, amount: formatMoney(amount, L), work: work(ticket, deps), place: placeLabel(world, ticket, deps) }),
+    why: `${say('qEstimateRefusedWhy', L, { rules: ruleLabels(verdict, deps) })}${report}`,
+    options,
+    amount,
+    bundleKey: bundle(deps, ticket, 'exception', 'contractor_cost_refused'),
+  })
+}
+
+/** The fixed options of "nobody can take it" where there is no slot to propose. */
+export function nobodyOptions(): string[] {
+  return [say('optTakeMyself', L), say('optEngageExternal', L)]
+}
+
+/** The teams a job can be passed to, as tap options: every team but the one that passed it back. */
+export function referralTeams(ticket: TicketState): Team[] {
+  const teams: Team[] = ['maintenance', 'cleaning', 'local_ops', 'central_ops']
+  return teams.filter((team) => team !== ticket.team)
+}
+
+export function referralOptions(ticket: TicketState): string[] {
+  return referralTeams(ticket).map((team) => teamName(team, L))
+}
+
+export function isReferralQuestion(question: QuestionState, ticket: TicketState, deps: BundleDeps): boolean {
+  return question.bundleKey === bundle(deps, ticket, 'exception', 'contractor_referral')
+}
+
+/** "Which team should take the job that X passed back?": the teams as tap options. */
+export function referralQuestion(world: WorldState, ticket: TicketState, name: string, deps: CoreDeps): NewEvent {
+  return ask(ticket, deps, {
+    kind: 'exception',
+    subject: { kind: 'no_contractor', ticketId: ticket.id },
+    team: 'local_ops',
+    urgency: urgencyFor(ticket.priority),
+    text: say('qReferralText', L, { name, place: placeLabel(world, ticket, deps) }),
+    why: say('qReferralWhy', L, { name }),
+    options: referralOptions(ticket),
+    bundleKey: bundle(deps, ticket, 'exception', 'contractor_referral'),
   })
 }
 
@@ -224,7 +286,7 @@ export function noContractorQuestion(
     text: text ?? say('qNobodyText', L, { work: work(ticket, deps), place: placeLabel(world, ticket, deps), due }),
     why,
     ...(earliest === undefined
-      ? {}
+      ? text === undefined ? { options: nobodyOptions() } : {}
       : { proposal: { answer: say('qNobodyAnswer', L, { contractor: (contractorId && deps.directory.getContractor(contractorId)?.name) || say('theContractor', L), window: formatWindow(earliest, timeZone, L) }), basis: say('qNobodyBasis', L) } }),
     bundleKey: bundle(deps, ticket, 'exception', 'no_contractor'),
   })
@@ -328,6 +390,7 @@ function buildingManagementQuestion(world: WorldState, ticket: TicketState, deps
     urgency: 'now',
     text: say('qBuildingText', L, { who, work: work(ticket, deps), place: placeLabel(world, ticket, deps) }),
     why: say('qBuildingWhy', L),
+    options: [say('optBuildingRepair', L), say('optBuildingNoDate', L), say('optNobodyReached', L)],
     bundleKey: bundle(deps, ticket, 'exception', 'building_management_call'),
   })
 }
@@ -447,19 +510,36 @@ function onCallAlertQuestion(world: WorldState, ticket: TicketState, deps: CoreD
       sent: hasJob ? say('qOnCallSent', L, { name: names.join(', ') }) : say('qOnCallNotSent', L),
       situation: situation.length === 0 ? '' : say('qOnCallSituation', L, { lines: situation.join(' ') }),
     }),
+    options: [say('optOnCallTakes', L), say('optOnCallCannot', L), say('optNobodyReached', L)],
     bundleKey: bundle(deps, ticket, 'exception', 'on_call_alert'),
   })
 }
 
 const TICKET_SUBJECTS: ReadonlySet<SubjectKind> = new Set<SubjectKind>(['contractor_cost', 'external_contractor', 'no_contractor', 'free'])
 
-/** Questions about a ticket that was closed or merged meanwhile are no longer needed. */
-export function withdrawPhase(world: WorldState): NewEvent[] {
+/** "X has not accepted the job": asked by the tick about one dispatch (reassign.ts). */
+export function isSilentContractorQuestion(question: QuestionState, ticket: TicketState, deps: BundleDeps): boolean {
+  return question.bundleKey === bundle(deps, ticket, 'exception', 'contractor_silent')
+}
+
+/** "Nobody can take it" (dispatch.ts): asked once per ticket, whatever else was asked about its contractors. */
+export function isNobodyQuestion(question: QuestionState, ticket: TicketState, deps: BundleDeps): boolean {
+  return question.bundleKey === bundle(deps, ticket, 'exception', 'no_contractor')
+}
+
+/**
+ * Questions about a ticket that was closed or merged meanwhile are no longer needed. Neither is "X has not
+ * accepted the job, who should take it?" once X answered after all, or the job went elsewhere.
+ */
+export function withdrawPhase(world: WorldState, deps: CoreDeps): NewEvent[] {
   return Object.values(world.questions)
     .filter((q) => q.status === 'open' && q.ticketId !== undefined && TICKET_SUBJECTS.has(q.subject.kind))
     .filter((q) => {
       const ticket = q.ticketId === undefined ? undefined : world.tickets[q.ticketId]
-      return ticket !== undefined && !isOpenTicket(ticket)
+      if (ticket === undefined) return false
+      if (!isOpenTicket(ticket)) return true
+      const waiting = ticket.status === 'dispatched' && ticket.dispatchedAt !== undefined && q.askedAt >= ticket.dispatchedAt
+      return isSilentContractorQuestion(q, ticket, deps) && !waiting
     })
     .map((q) => ({ actor: RECONCILER, payload: { type: 'question.withdrawn', questionId: q.id, reason: 'no_longer_needed' } }))
 }

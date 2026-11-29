@@ -1,5 +1,5 @@
 import { currentCompensationEntry, guestRequestedCompensation } from '../compensation-request'
-import { failedWifiCheck, reportsFailedWifiStep, stillBroken, wifiInfoOnly, reportsWifiFault, WIFI_CHECK, WIFI_FIRST_STEP } from '../wifi'
+import { failedWifiCheck, wifiInfoOnly, reportsWifiFault, WIFI_CHECK, WIFI_FIRST_STEP } from '../wifi'
 import { RESERVED_FACTS, isoTime } from '@core/contracts'
 import type {
   AgentAction,
@@ -18,6 +18,7 @@ import { guestMessageCount, guestUnaware, isAgentsTurn, ticketsOf, unitScope, vi
 import { attributeAbsent, effectiveFacts, knownValue } from './facts'
 import { planBasis, planIsCurrent } from './plan-basis'
 import { selfHelpAttempts, stepAttributes } from './selfhelp'
+import { asksForOwnStep } from './wifi-reply'
 import { heatingNotice } from './reactions/heating-notice'
 import { describe } from './describe'
 
@@ -37,10 +38,18 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
     const ongoing = [...resolutionMoves(view), ...compensationMoves(view, playbook, facts), { type: 'wait', on: 'staff' } as const]
     return ongoing.map(action => entry(view, action))
   }
-  if (playbook.id === 'access' && facts['access.at_backup_key']?.value === true && facts['access.inside']?.value !== true) {
+  // The guest stands at the backup key box and its code was not delivered yet: the one-time code check and
+  // the code come first. Nothing else is offered meanwhile ("open the key box" needs the code, see the
+  // playbook: its step waits for access.backup_code_sent).
+  if (playbook.id === 'access' && facts['access.at_backup_key']?.value === true && facts['access.inside']?.value !== true &&
+      facts['access.backup_code_sent']?.value !== true && deps.directory.getUnit(view.case.unitId)?.secrets.includes('lockbox_code')) {
+    // The code check is running: a guest who writes meanwhile is reminded of it (reply.ts), nothing is started twice.
+    if (verificationPending(view)) return view.case.transcript.at(-1)?.from === 'guest' ? [entry(view, { type: 'wait', on: 'guest' })] : []
+    // The box code is on its way (requested, not completed yet): nothing is decided in between. The next turn
+    // comes with the completed action, which then offers "open the key box" or the on-call path.
+    if (view.case.systemActions.some(action => action.ruleId === 'send_backup_key_code' && action.status === 'requested')) return []
     const move = systemActionMoves(view,playbook,facts).find(action => action.type === 'run_system_action' && action.ruleId === 'send_backup_key_code')
-    if (move && deps.directory.getUnit(view.case.unitId)?.secrets.includes('lockbox_code') &&
-        !view.case.verifications.some(v => v.purpose === 'reveal_access_secret' && v.status === 'requested')) return [entry(view,move)]
+    if (move) return [entry(view,move)]
   }
   if (playbook.id === 'wifi') {
     const c = view.case
@@ -48,13 +57,18 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
     const step = c.selfHelp.at(-1)
     const report = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(turn => turn.from === 'guest')?.text ?? ''
     if (c.resolution.reportedWorked === true) return [entry(view, {type:'resolve'})]
-    const checking = ticketsOf(view).some(t => t.derivedFrom.workRuleId === WIFI_CHECK && t.status !== 'closed')
+    const remote = ticketsOf(view).filter(t => t.derivedFrom.workRuleId === WIFI_CHECK)
+    const checking = remote.some(t => t.status !== 'closed')
     if (!checking && step?.stepId === WIFI_FIRST_STEP && step.worked === undefined &&
         latest?.from === 'agent' && latest.kind === 'info' && latest.relatesTo?.factKey === 'wifi.router_light') return []
-    if (checking && failedWifiCheck(c) && !guestRequestedCompensation(c)) {
+    // The remote check runs, or is about to start because a step did not help: the guest gets its status, never
+    // a technician plan in parallel. What the guest can still do themselves (restart the router, join the right
+    // network) stays reachable: it is offered when they ask for it.
+    const awaitingCheck = checking || (remote.length === 0 && failedWifiCheck(c))
+    if (awaitingCheck && !guestRequestedCompensation(c)) {
       if (latest?.from !== 'guest') return []
-      if (reportsWifiFault(report) || stillBroken.test(report) || reportsFailedWifiStep(report))
-        return [entry(view, {type:'wait', on:'staff'})]
+      const own = asksForOwnStep(latest.text) ? selfHelpMoves(view, playbook, facts).filter(move => move.type === 'instruct_guest') : []
+      return (own.length > 0 ? own : [{ type: 'wait', on: 'staff' } as const]).map(action => entry(view, action))
     }
     if (!wifiInfoOnly(report) && !c.selfHelp.length && !failedWifiCheck(c) && c.facts['wifi.restored']?.value !== true &&
         (c.facts['wifi.status']?.value || reportsWifiFault(report))) {
@@ -81,6 +95,15 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   moves.push(...humanOfferMoves(view))
   const menu = quietIfUnaware(view, playbook, facts, moves)
   return [...menu, ...tail()].map(action => entry(view, action))
+}
+
+/** A one-time code for a secret was sent and the guest has not typed it in yet. */
+export function verificationPending(view: CaseView): boolean {
+  const latest = view.case.verifications.filter(item => item.purpose === 'reveal_access_secret').at(-1)
+  if (latest?.status !== 'requested') return false
+  // A code older than its validity can no longer be typed in: the next turn sends a new one.
+  const age = view.deps.clock.now().getTime() - Date.parse(latest.at)
+  return age <= view.deps.policyRules.verification.validForMinutes * 60_000
 }
 
 function entry(view: CaseView, action: AgentAction): AllowedAction {
@@ -229,7 +252,6 @@ function knowledgeQuestionPending(view: CaseView, attributeKey: string): boolean
 
 function selfHelpMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
   if (playbook.id === 'wifi' && wifiInfoOnly(view.case.transcript.findLast(t => t.from === 'guest')?.text ?? '')) return []
-  if (playbook.id === 'wifi' && (view.case.selfHelp.length > 0 || failedWifiCheck(view.case))) return []
   if (selfHelpAttempts(view) >= view.deps.policyRules.selfHelp.maxAttemptsPerCase) return []
   const moves: AgentAction[] = []
   const asked = new Set<string>()

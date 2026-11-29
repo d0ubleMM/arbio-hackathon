@@ -52,6 +52,7 @@ export const STAY_FACTS = {
   'access.guest_at_door': 'boolean (system): the guest stands at the failing door right now (an earlier door of the way in just opened)',
   'access.code_changes_during_stay': 'boolean (system): the shared house door code changes during this stay',
   'access.no_backup_key': 'boolean (system): the flat has no backup key, backup code or key box',
+  'access.backup_code_sent': 'boolean (system): the code of the backup key box was delivered to the verified guest',
 
   // arrival_info
   'arrival_info.topic': 'enum: what the guest wants to know about the arrival',

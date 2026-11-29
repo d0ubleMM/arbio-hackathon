@@ -51,7 +51,15 @@ function publicSources(hints: OutageHint[], city: string, postalCode: string, no
   return [...result.values()].slice(0, 3)
 }
 
-export async function diagnoseWifi(c: CaseState, world: WorldState, directory: Directory, now: number, probe?: WifiProbe, lookup?: Pick<ExternalLookup,'checkAreaOutage'>, publicNow = now): Promise<string[]> {
+/** The line of a public search that has not answered within the time the diagnosis may wait for it. */
+export const PUBLIC_SEARCH_PENDING = 'Öffentliche Störungsmeldungen: Abfrage läuft noch, das Ergebnis folgt mit der nächsten Prüfung.'
+
+/**
+ * publicWaitMs: how long the diagnosis waits for the public search. The engine runs the diagnosis inside its
+ * single queue; with a limit the queue is held only that long, and the search goes on in the background (its
+ * result is cached by publicWifiReports and read by the next check). Without it the search is awaited.
+ */
+export async function diagnoseWifi(c: CaseState, world: WorldState, directory: Directory, now: number, probe?: WifiProbe, lookup?: Pick<ExternalLookup,'checkAreaOutage'>, publicNow = now, publicWaitMs?: number): Promise<string[]> {
   const address = directory.getBuilding(c.buildingId)?.address
   const measurement = probe ? probe(c.unitId).catch(() => 'unreachable' as const) : Promise.resolve('unconfigured' as const)
   async function search() {
@@ -63,6 +71,13 @@ export async function diagnoseWifi(c: CaseState, world: WorldState, directory: D
         'Keine passenden, datierten öffentlichen Hinweise der letzten 24 Stunden gefunden.'
     } catch { return 'Öffentliche Störungsmeldungen: Abfrage fehlgeschlagen.' }
   }
-  const [reading, publicReport] = await Promise.all([measurement, search()])
+  function bounded(found: Promise<string>, ms: number) {
+    return new Promise<string>(resolve => {
+      const timer = setTimeout(() => resolve(PUBLIC_SEARCH_PENDING), ms)
+      timer.unref?.()
+      void found.then(line => { clearTimeout(timer); resolve(line) })
+    })
+  }
+  const [reading, publicReport] = await Promise.all([measurement, publicWaitMs === undefined ? search() : bounded(search(), publicWaitMs)])
   return [measurements[reading], priorReports(c, directory, world, now), publicReport]
 }

@@ -117,6 +117,7 @@ export const RESERVATION_FACTS: Readonly<Record<string, ReservationSource>> = {
   'access.guest_at_door': { assertedBy: PROACTIVE },
   'access.code_changes_during_stay': { assertedBy: PROACTIVE },
   'access.no_backup_key': { assertedBy: PROACTIVE },
+  'access.backup_code_sent': { assertedBy: 'the decision module once the key box code was delivered to the verified guest (reactions/system-actions.ts)' },
   'appliance.broken_item_needed': { assertedBy: PROACTIVE },
   'cleanliness.cleaning_before_checkout': { assertedBy: PROACTIVE },
   'cleanliness.cleaning_after_arrival': { assertedBy: PROACTIVE },

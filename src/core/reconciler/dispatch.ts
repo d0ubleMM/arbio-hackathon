@@ -26,6 +26,7 @@ import {
   externalApprovalQuestion,
   hasOpenQuestion,
   isBuildingSystemWork,
+  isNobodyQuestion,
   keyWasAnswered,
   noContractorQuestion,
   pinnedContractorId,
@@ -106,7 +107,7 @@ export function policyVerdict(world: WorldState, ticket: TicketState, subject: P
   return deps.policy.evaluate({ subject, case: c, reservation, world, rules: deps.policyRules, now: isoTime(deps.clock.now()) })
 }
 
-function dispatchSubject(ticket: TicketState, contractor: Contractor, deps: CoreDeps): PolicySubject {
+export function dispatchSubject(ticket: TicketState, contractor: Contractor, deps: CoreDeps): PolicySubject {
   return { kind: 'dispatch', workRuleId: ticket.derivedFrom.workRuleId, actFirst: ruleOf(ticket, deps)?.actFirst ?? false, external: contractor.external }
 }
 
@@ -209,7 +210,8 @@ function nobody(world: WorldState, ticket: TicketState, choice: ContractorChoice
 }
 
 function onceNoContractor(world: WorldState, ticket: TicketState, earliest: TimeWindow | undefined, why: string, deps: CoreDeps): NewEvent[] {
-  if (questionsOfTicket(world, ticket, 'no_contractor').length > 0) return []
+  // Once per ticket. A question about a silent contractor or a passed-back job is another matter and does not count.
+  if (questionsOfTicket(world, ticket, 'no_contractor').some((q) => isNobodyQuestion(q, ticket, deps))) return []
   const candidate = earliest && earliestContractor(withoutUnreachable(world, ticket), deps)
   return [noContractorQuestion(world, ticket, earliest, why, deps, undefined, candidate?.contractor.id)]
 }

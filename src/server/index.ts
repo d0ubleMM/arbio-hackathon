@@ -6,7 +6,7 @@ import { openGuestLinks } from './security/guest-links'
 import { inactiveRetentionDays } from './engine/retention'
 import { demoResetJournal } from './demo-reset'
 import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monitoring'
-import { publicWifiReports } from './wifi/public-reports'
+import { wifiPublicLookup } from './wifi/public-reports'
 import { configuredWifiProbe } from './wifi/probe'
 /**
  * Composition root: the executable entry point (npm start). Wires the modules exactly as the manifest in
@@ -268,7 +268,8 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     security: { redactor, secrets, pseudonymizer: createPseudonymizer(config.secrets.pseudonym), uploadValidator, tokens },
     extensions: {
       wifiProbe:wifi.probe,
-      wifiPublicReports:process.env.WIFI_PUBLIC_LOOKUP === '0' ? null : publicWifiReports(realLookup),
+      // Off unless WIFI_PUBLIC_LOOKUP=1: the look-up asks outside news sources and is not needed for the diagnosis.
+      wifiPublicReports:wifiPublicLookup(process.env, realLookup),
       ...(live === undefined ? {} : { live: live.service }),
       ...(adapters.lookup === undefined ? {} : { lookup: adapters.lookup, lookupSimulated: adapters.report.some(choice => choice.port === 'lookup' && !choice.real) }),
       ...(adapters.authenticity === undefined ? {} : { authenticity: adapters.authenticity }),

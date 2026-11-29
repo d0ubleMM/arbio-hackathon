@@ -20,7 +20,7 @@ import { resolveAllUnits } from './resolve'
 import type { RawLockDevice, RawPerson, RawPointOfContact } from './schema'
 import { createScrubber, packSecrets } from './secrets'
 import { toIsoTime, toEpochMs } from './time'
-import { contractorProfiles, teamOfArbioTeam, toBuilding, toGuest, toReservation, toUnit, type SeedReferenceOptions } from './to-reference'
+import { contractorProfiles, teamOfArbioTeam, toBuilding, toE164, toGuest, toReservation, toUnit, type SeedReferenceOptions } from './to-reference'
 import { normalizeName, slugify } from './util'
 
 /**
@@ -113,8 +113,28 @@ function personOfContact(pack: ArbioPack, contact: RawPointOfContact): RawPerson
   return pack.people.find((person) => names.has(normalizeName(person.name)))
 }
 
+/**
+ * The colleague who holds the night phone ("Night phone 23:00 to 07:00"), with that number. The contract's
+ * Party has no contact field, so the number rides along as an extra property; the decision module reads it
+ * (src/core/decision/night-phone.ts) for the one text that needs it: a locked-out guest at night. Like every
+ * number of the pack it is invented.
+ */
+export interface NightPhoneParty extends Party {
+  nightPhoneE164: string
+}
+
+const HOLDS_NIGHT_PHONE = /\bnight phone\b/i
+
+function nightPhoneOf(person: RawPerson): string | undefined {
+  if (person.type !== 'Employee' || !HOLDS_NIGHT_PHONE.test(person.attributes.availability ?? '')) return undefined
+  return person.contacts.filter((contact) => contact.type === 'phone').map((contact) => toE164(contact.value)).find((phone) => phone !== undefined)
+}
+
 function personParty(pack: ArbioPack, person: RawPerson, contractorIds: ReadonlySet<string>, scrub: Scrub): Party {
-  const party: Party = { id: person._id, name: person.name, role: roleOf(pack, person), languages: [...(person.attributes.languages ?? [])] }
+  const nightPhoneE164 = nightPhoneOf(person)
+  const base: Party = { id: person._id, name: person.name, role: roleOf(pack, person), languages: [...(person.attributes.languages ?? [])] }
+  const withPhone: NightPhoneParty | undefined = nightPhoneE164 === undefined ? undefined : { ...base, nightPhoneE164 }
+  const party: Party = withPhone ?? base
   const team = teamOfPerson(pack, person)
   if (team !== undefined) party.team = team
   if (person.description !== null && person.description.trim() !== '') party.description = scrub(person.description)

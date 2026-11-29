@@ -35,6 +35,7 @@ export type ActionDetail =
   | 'cleaning_started'
   | 'cleaning_not_finished'
   | 'no_secret'
+  | 'outside_stay'
   | 'no_contact'
   | 'no_reservation'
   | 'policy_denied'
@@ -71,12 +72,32 @@ function requestedTime(caseState: CaseState, key: string): { hour: number; minut
 // Secrets
 // ---------------------------------------------------------------------------------------------------
 
+/** The rule that reveals the code of the backup key box (data/seed/playbooks/access.ts). */
+const BACKUP_KEY_CODE_RULE = 'send_backup_key_code'
+
+/**
+ * The guest's own stay is running: checkIn <= now < checkOut, and the booking was not cancelled. The times
+ * decide, not the status field: the status of the reference data lags behind (a stay can still read
+ * 'upcoming' after its check-in).
+ */
+function stayIsRunning(reservation: Reservation, now: IsoTime): boolean {
+  if (reservation.status === 'cancelled') return false
+  const at = Date.parse(now)
+  const from = Date.parse(reservation.checkIn)
+  const until = Date.parse(reservation.checkOut)
+  return Number.isFinite(at) && Number.isFinite(from) && Number.isFinite(until) && from <= at && at < until
+}
+
 function deliverSecret(ctx: IoContext, event: EventEnvelope<SystemActionRequested>, caseState: CaseState, wifi: boolean): NewEvent[] {
   const { directory, security } = ctx.deps
   const reservation = directory.getReservation(caseState.reservationId)
   if (reservation === undefined) return [completed(event, false, 'no_reservation')]
   if (ctx.deps.channels.contractor.channel !== 'web' && directory.getGuest(reservation.guestId)?.phoneE164 === undefined) return [completed(event, false, 'no_contact')]
-  const name = wifi ? 'wifi_password' : event.payload.ruleId === 'send_backup_key_code' ? 'lockbox_code' : 'door_code'
+  const backupKeyBox = !wifi && event.payload.ruleId === BACKUP_KEY_CODE_RULE
+  // The key box holds a physical key and its code is the same for every stay: nothing but this check limits
+  // it to the guest who lives in the flat right now.
+  if (backupKeyBox && !stayIsRunning(reservation, ctx.now())) return [completed(event, false, 'outside_stay')]
+  const name = wifi ? 'wifi_password' : backupKeyBox ? 'lockbox_code' : 'door_code'
   const secret: SecretRef = { unitId: reservation.unitId, name, reservationId: reservation.id }
   // Only whether a value exists is looked at here; the value itself is resolved again at delivery.
   if (security.secrets.resolve(secret, secretInstant(ctx.now(), reservation.checkIn)) === undefined) return [completed(event, false, 'no_secret')]

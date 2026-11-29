@@ -78,6 +78,15 @@ export const GUEST_TEXT = {
     en: 'I am asking the team for urgent help now. I will update you here as soon as I hear back.',
     de: 'Ich bitte das Team jetzt dringend um Hilfe und melde mich hier, sobald ich eine Rückmeldung habe.',
   },
+  // A guest who cannot get in: help is asked for now, with the time by which the guest hears back.
+  holdingLockedOut: {
+    en: 'I am asking the team for urgent help now and will get back to you here {{by}}.',
+    de: 'Ich bitte das Team jetzt dringend um Hilfe und melde mich hier {{by}} wieder bei dir.',
+  },
+  handoverLockedOut: {
+    en: 'A colleague from our guest team is taking over your urgent request now and will get back to you here {{by}}.',
+    de: 'Jemand aus unserem Gästeteam übernimmt dein dringendes Anliegen jetzt und meldet sich hier {{by}} bei dir.',
+  },
   handoverUrgent: {
     en: 'A colleague from our guest team is taking over your urgent request now. We will update you here.',
     de: 'Jemand aus unserem Gästeteam übernimmt dein dringendes Anliegen jetzt und meldet sich hier.',
@@ -99,6 +108,14 @@ export const GUEST_TEXT = {
   noConfirmedUpdate: {
     en: 'There is no confirmed update on your request yet.',
     de: 'Zu deinem Anliegen gibt es noch keine bestätigte Rückmeldung.',
+  },
+  verificationWaiting: {
+    en: 'Please type in here the confirmation code I sent by text message to the phone number on your booking. As soon as it is confirmed, the code appears here in the chat. If no text message arrives, tap “Send a new code” here, or tell me that you would like to talk to a colleague.',
+    de: 'Bitte gib hier den Bestätigungscode ein, den ich dir per SMS an die Telefonnummer deiner Buchung geschickt habe. Sobald er bestätigt ist, erscheint der Code hier im Chat. Kommt keine SMS an, tipp hier auf „Neuen Code schicken“ oder schreib mir, dass du mit einer Kollegin oder einem Kollegen sprechen möchtest.',
+  },
+  statusRunningPlanOpen: {
+    en: 'The plan above is still waiting for your confirmation for the remaining steps.',
+    de: 'Für die weiteren Schritte wartet der Plan oben noch auf deine Bestätigung.',
   },
   statusPlanWaiting: {
     en: 'Thank you for your message. The plan is just above: as soon as you confirm it, we get started.',

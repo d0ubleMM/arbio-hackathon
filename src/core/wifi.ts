@@ -14,6 +14,82 @@ export function shortWifiAnswer(text: string): boolean | undefined {
 }
 export const wifiRestoredText = (text: string) => /^(?:(?:danke|ja|yes|thanks|thank you|great|jetzt|now)[,.! ]+)*(?:(?:es|das|das wlan|das internet|die verbindung|wlan|internet) (?:geht|funktioniert|läuft)(?: jetzt)? wieder|(?:geht|funktioniert|läuft) (?:es |das wlan |das internet )?(?:jetzt )?wieder|(?:it|the (?:internet|wi[ -]?fi)|wifi) (?:works|is working|is back(?: online)?)(?: now| again)?|it.s (?:working|back)(?: now| again)?)[,.! ]*(?:(?:danke|thanks|thank you)[.! ]*)?$/i.test(text.trim())
 export const stillBroken = /(?:immer noch|weiterhin|nach wie vor).{0,22}(?:nicht|kein|aus|offline|rot)|(?:geht|funktioniert) nicht|hat (?:nichts|nicht) (?:gebracht|geholfen)|still (?:not|no |down|offline|does not|doesn.t|can.t|cannot|off)|did(?:n.t| not) (?:work|help)/i
+
+// ---------------------------------------------------------------------------------------------------
+// What a sentence is about. "Heizung geht nicht" after a Wi-Fi instruction says nothing about the Wi-Fi.
+// ---------------------------------------------------------------------------------------------------
+
+/** The connection itself, a device on it, or something that only works online: such a clause is about the Wi-Fi. */
+const WIFI_THING = /(?:lampe|lämpchen|leuchte|licht|anzeige|\bled|light|indicator)[^.!?]{0,30}?(?:rot|red|orange|gelb|yellow|grün|green|blink|flash)|wlan|wi[ -]?fi|internet|router|modem|fritz|netz|verbind|verbunden|connect|network|online|offline|signal|empfang|hotspot|browser|web ?s(?:e)?ite|youtube|netflix|spotify|whats ?app|google|e-?mail|stream|download|upload|(?<![\p{L}])(?:handy|i ?phone|i ?pad|smartphone|laptop|notebook|macbook|tablet|rechner|computer|pc|telefon|phone|gerät|geräte|device|devices|seite|seiten|page|pages|app|apps|zoom|teams|video|videos)(?![\p{L}])/iu
+
+/** Things in a flat that have their own problems. A clause that names one and nothing of the Wi-Fi is about that. */
+const OTHER_THING = /heizung|heizkörper|therme|boiler|wasser|dusche|badewanne|toilette|spülung|fernseh|strom|sicherung|steckdose|kochfeld|backofen|kühlschrank|gefrier|waschmaschine|trockner|spülmaschine|geschirrspüler|mikrowelle|kaffeemaschine|klimaanlage|lüftung|ventilator|schloss|schlüssel|klingel|aufzug|fahrstuhl|rollladen|jalousie|fenster|heating|heater|radiator|water|shower|toilet|television|electricity|socket|stove|oven|fridge|freezer|washing machine|dryer|dishwasher|microwave|kettle|air ?con|doorbell|elevator|window|(?<![\p{L}])(?:tv|herd|ofen|klo|wc|tür|türen|föhn|rollo|power|fuse|hob|fan|door|doors|lock|key|keys|lift|blinds?)(?![\p{L}])/iu
+
+/** Nouns a guest uses for the connection problem or the step just taken, without naming the Wi-Fi. */
+const WIFI_NOUNS = new Set([
+  'box', 'problem', 'ganze', 'ganzen', 'trick', 'tipp', 'schritt', 'neustart', 'anleitung', 'restart', 'reboot', 'step', 'tip', 'same', 'gleiche', 'selbe',
+  'ding', 'teil', 'kiste', 'zeug', 'thing', 'stuff', 'passwort', 'password', 'kennwort', 'ssid', 'name', 'fehler', 'error', 'issue', 'störung',
+])
+
+/** Words that stand before the verb without being its subject ("Leider geht es nicht", "Super läuft wieder"). */
+const NO_SUBJECT = new Set([
+  'es', 'das', 'dies', 'dieses', 'alles', 'nichts', 'nix', 'garnichts', 'hier', 'da', 'dort', 'jetzt', 'nun', 'leider', 'immer', 'noch', 'trotzdem', 'aber',
+  'und', 'oder', 'auch', 'weiterhin', 'so', 'dann', 'danach', 'seitdem', 'seither', 'bisher', 'wieder', 'gar', 'überhaupt', 'einfach', 'irgendwie', 'halt',
+  'eben', 'doch', 'ja', 'nein', 'ne', 'nö', 'nee', 'ok', 'okay', 'hm', 'mir', 'uns', 'mich', 'ich', 'wir', 'du', 'sie', 'er', 'man', 'gerade', 'aktuell',
+  'momentan', 'heute', 'gestern', 'vorhin', 'plötzlich', 'manchmal', 'oft', 'kurz', 'bald', 'schon', 'erst', 'nur', 'mehr', 'was', 'wie', 'wo', 'wann',
+  'warum', 'weil', 'dass', 'wenn', 'ob', 'als', 'bei', 'mit', 'nach', 'seit', 'vor', 'für', 'ohne', 'damit', 'dabei', 'dadurch', 'sonst', 'also', 'zwar',
+  'wirklich', 'echt', 'total', 'komplett', 'weiter', 'erneut', 'nochmal', 'nochmals', 'meins', 'meiner', 'meine', 'keins', 'keiner', 'keines', 'beides',
+  'beide', 'eins', 'einer', 'niemand', 'super', 'top', 'perfekt', 'prima', 'toll', 'klasse', 'danke', 'endlich', 'wunderbar', 'bestens', 'gut', 'besser',
+  'it', 'that', 'this', 'there', 'here', 'still', 'nothing', 'everything', 'now', 'but', 'and', 'or', 'then', 'sadly', 'unfortunately', 'just', 'really',
+  'which', 'what', 'how', 'when', 'why', 'because', 'if', 'we', 'you', 'he', 'she', 'they', 'me', 'us', 'yes', 'no', 'nope', 'nah', 'well', 'again',
+  'all', 'none', 'neither', 'both', 'not', 'already', 'currently', 'suddenly', 'sometimes', 'today', 'yesterday', 'mine', 'ours', 'great', 'perfect',
+  'thanks', 'finally', 'awesome', 'cool', 'good', 'better', 'fine', 'sorry',
+])
+
+const SUBJECT_VERB = '(?:geht|gehen|funktioniert|funktionieren|läuft|laufen|klappt|ist|sind|bleibt|is|are|does|doesn.t|won.t|isn.t|still|works?)(?![\\p{L}])'
+/** "Die Heizung geht ...": a noun with an article right before the verb. */
+const ARTICLE_SUBJECT = new RegExp(`(?<![\\p{L}])(?:der|die|das|den|unsere?|meine?|the|my|our)\\s+([\\p{L}][\\p{L}-]+)\\s+${SUBJECT_VERB}`, 'giu')
+/** "Heizung geht ...": a bare word at the start of the clause, right before the verb. */
+const BARE_SUBJECT = new RegExp(`^(?:(?:und|aber|auch|also|and|but)\\s+)*([\\p{L}][\\p{L}-]+)\\s+${SUBJECT_VERB}`, 'iu')
+/** "Neu gestartet geht ...", "Probiert geht nicht", "Restarting doesn't help": what was done, not what is broken. */
+const DONE_WORD = /^(?:ge\p{L}+(?:t|en)|\p{L}+ge\p{L}+(?:t|en)|\p{L}+iert|(?:ver|be|ent|er|zer)\p{L}+(?:t|en)|\p{L}+(?:ed|ing))$/iu
+
+function otherNoun(word: string | undefined): boolean {
+  const noun = (word ?? '').toLowerCase()
+  return noun.length >= 3 && !WIFI_NOUNS.has(noun) && !NO_SUBJECT.has(noun)
+}
+
+function clauseAboutSomethingElse(clause: string): boolean {
+  if (WIFI_THING.test(clause)) return false
+  if (OTHER_THING.test(clause)) return true
+  for (const match of clause.matchAll(ARTICLE_SUBJECT)) if (otherNoun(match[1])) return true
+  const bare = BARE_SUBJECT.exec(clause)?.[1]
+  return otherNoun(bare) && !DONE_WORD.test(bare ?? '')
+}
+
+/** Clauses end at punctuation and at a contrast ("..., aber die Heizung nicht"). */
+const CLAUSE_END = /([.!?;:,]+\s*|\s+(?:aber|jedoch|but|however)\s+)/iu
+
+/**
+ * The text without the clauses whose subject is something other than the connection, and whether anything
+ * was left out. A clause counts as about the Wi-Fi when it names the Wi-Fi (or a device on it) or names
+ * nothing at all ("Geht immer noch nicht").
+ */
+export function wifiPartOf(text: string): { text: string; leftOut: boolean } {
+  const parts = text.split(CLAUSE_END)
+  let kept = ''
+  let leftOut = false
+  for (let index = 0; index < parts.length; index += 2) {
+    const clause = parts[index] ?? ''
+    if (clauseAboutSomethingElse(clause.trim())) leftOut = true
+    else kept += clause + (parts[index + 1] ?? '')
+  }
+  return { text: kept.trim(), leftOut }
+}
+
+/** The guest's words say the connection is still down: a Wi-Fi subject or no subject at all, never another one. */
+export const saysStillBroken = (text: string): boolean => stillBroken.test(wifiPartOf(text).text)
+
 const attempted = /(?:router|modem|wlan|wi[ -]?fi).{0,30}(?:neu gestartet|aus.{1,8}eingeschaltet|restarted|reconnected)|(?:restarted|reconnected).{0,28}(?:router|modem|wi[ -]?fi)|neustart.{0,22}(?:half nicht|ohne erfolg)/i
 const negatedAttempt = /noch nicht|nicht neu gestartet|(?:haven.t|have not|didn.t|did not|never) (?:yet )?(?:restart|reconnect)/i
 export const reportsFailedWifiStep = (s: string) => !negatedAttempt.test(s) && attempted.test(s) && (stillBroken.test(s) || reportsWifiFault(s))
@@ -36,7 +112,8 @@ export function failedWifiCheck(c: CaseState): boolean {
   if (last && shortWifiAnswer(last.text) !== undefined) return false
   if (last && reportsFailedWifiStep(last.text)) return true
   const instruction = step ? c.transcript.findLastIndex(t => t.relatesTo?.stepId === step.stepId) : -1
-  if (last && instruction >= 0 && c.transcript.indexOf(last) > instruction && stillBroken.test(last.text)) return true
+  // "Heizung geht nicht" is about the heating: only words about the connection, or about nothing else, count.
+  if (last && instruction >= 0 && c.transcript.indexOf(last) > instruction && saysStillBroken(last.text)) return true
   return c.facts['wifi.restored']?.value === false && c.facts['wifi.router_restarted']?.value === true
 }
 

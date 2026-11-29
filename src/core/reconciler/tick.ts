@@ -3,10 +3,11 @@ import { pick } from '@shared/i18n'
 import { timeZoneOf } from './contractors'
 import { placeLabel, reminderEvents } from './dispatch-events'
 import { byAge, isOpenTicket, RECONCILER } from './keys'
-import { noContractorQuestion, questionsOfTicket } from './questions'
+import { questionsOfTicket } from './questions'
+import { silentContractorQuestion } from './reassign'
 import { operatingLanguage } from './brief'
-import { BACK_OFFICE_LANGUAGE, say, shortTitle, undash } from './texts'
-import { formatClock, formatLocal, formatWindow, HOUR_MS, localMinutes, localTimeOnSameDay, MINUTE_MS, nextLocalClock, sameLocalDay, toMs } from './time'
+import { say, shortTitle, undash } from './texts'
+import { formatClock, formatWindow, HOUR_MS, localMinutes, localTimeOnSameDay, MINUTE_MS, nextLocalClock, sameLocalDay, toMs } from './time'
 
 /**
  * Time-based work, idempotent: everything it sends is visible in the world afterwards (effects, questions,
@@ -67,15 +68,11 @@ function silentContractor(world: WorldState, ticket: TicketState, now: number, d
     events.push(...reminderEvents(world, ticket, ticket.contractorId, text, deps))
   }
   const overdue = elapsed >= rules.escalateAfterMinutes * MINUTE_MS || (elapsed >= rules.reminderAfterMinutes * MINUTE_MS && now > responseDeadline(ticket, deps))
-  const escalated = questionsOfTicket(world, ticket, 'no_contractor').some((q) => toMs(q.askedAt) >= sent)
-  if (overdue && !escalated) {
-    const L = BACK_OFFICE_LANGUAGE
-    const name = deps.directory.getContractor(ticket.contractorId)?.name ?? say('theContractor', L)
-    const sentAt = formatLocal(sent, timeZoneOf(ticket, deps), L)
-    const why = say('qSilentWhy', L, { name, sent: sentAt, minutes: Math.round(elapsed / MINUTE_MS) })
-    const text = say('qSilentText', L, { name, place: placeLabel(world, ticket, deps) })
-    events.push(noContractorQuestion(world, ticket, undefined, why, deps, text))
-  }
+  // Asked about this dispatch already. An answer given before the job went out belongs to an earlier dispatch
+  // (it may be the very answer that sent the job to this contractor).
+  const escalated = questionsOfTicket(world, ticket, 'no_contractor').some((q) => toMs(q.askedAt) >= sent && !(q.answer !== undefined && toMs(q.answer.at) <= sent))
+  // The back office is asked who should take it, with the next qualified people to tap (reassign.ts).
+  if (overdue && !escalated) events.push(silentContractorQuestion(world, ticket, sent, deps))
   return events
 }
 
@@ -106,13 +103,45 @@ function wantsAgentUpdates(c: CaseState | undefined): c is CaseState {
  * not ended. undefined for a guest who has not arrived (the proactive layer tells them once, when it matters
  * for the arrival), who has left, or whose booking is not known.
  */
-function inFlatSince(c: CaseState, now: number, deps: CoreDeps): number | undefined {
+function inFlatSince(world: WorldState, c: CaseState, now: number, timeZone: string, deps: CoreDeps): number | undefined {
   const reservation = deps.directory.getReservation(c.reservationId)
   if (reservation === undefined || reservation.status === 'cancelled' || reservation.status === 'checked_out') return undefined
   if (toMs(reservation.checkOut) <= now) return undefined
   const checkIn = toMs(reservation.checkIn)
   if (reservation.status === 'in_house') return Math.min(checkIn, now)
-  return checkIn <= now ? checkIn : undefined
+  // Not marked as arrived: the check-in time counts, or the later time the guest named for the arrival.
+  const arrival = Math.max(checkIn, statedArrival(world, c, checkIn, timeZone) ?? checkIn)
+  return arrival <= now ? arrival : undefined
+}
+
+/** An arrival at or after this local time is "late" (the playbooks' fact stay.late_arrival: after 22:00). */
+const LATE_ARRIVAL_FROM = '22:00'
+/** A stated arrival time before this local time means after midnight, not the morning of the check-in day. */
+const AFTER_MIDNIGHT_UNTIL = '06:00'
+
+/**
+ * When the guest said they arrive, from the cases of the stay (facts stay.arrival_time "HH:mm" and
+ * stay.late_arrival): a guest who lands at 23:40 is not in the flat at the 15:00 check-in time, and a message
+ * "we will write again by 19:00" is of no use to them. undefined when nothing was said.
+ */
+function statedArrival(world: WorldState, c: CaseState, checkIn: number, timeZone: string): number | undefined {
+  const facts = casesOfStay(world, c).map((other) => other.facts)
+  const clock = facts.map((set) => set['stay.arrival_time']?.value).find((value): value is string => typeof value === 'string' && /^\d{1,2}:\d{2}$/.test(value.trim()))
+  const late = facts.some((set) => set['stay.late_arrival']?.value === true)
+  const times: number[] = []
+  if (clock !== undefined) {
+    const sameDay = localTimeOnSameDay(checkIn, clock.trim(), timeZone)
+    times.push(minutesOf(clock.trim()) < minutesOf(AFTER_MIDNIGHT_UNTIL) ? sameDay + DAY_MS : sameDay)
+  }
+  if (late) times.push(localTimeOnSameDay(checkIn, LATE_ARRIVAL_FROM, timeZone))
+  return times.length === 0 ? undefined : Math.max(...times)
+}
+
+const DAY_MS = 24 * HOUR_MS
+
+/** The open cases of the same stay: what the guest said about the arrival may sit on another case. */
+function casesOfStay(world: WorldState, c: CaseState): CaseState[] {
+  return Object.values(world.cases).filter((other) => other.reservationId === c.reservationId && other.status !== 'resolved')
 }
 
 function minutesOf(clock: string): number {
@@ -202,9 +231,10 @@ function guestUpdates(world: WorldState, open: readonly TicketState[], now: numb
     .flatMap((c) => {
       const tickets = emergencies.filter((t) => t.caseIds.includes(c.id))
       const lead = tickets[0]
-      const arrived = inFlatSince(c, now, deps)
-      if (lead === undefined || arrived === undefined) return []
+      if (lead === undefined) return []
       const timeZone = timeZoneOf(lead, deps)
+      const arrived = inFlatSince(world, c, now, timeZone, deps)
+      if (arrived === undefined) return []
       const last = latest(statusMessagesAbout(c, new Set(tickets.map((t) => t.id))))
       // Before the first status message, the clock starts when the guest could first be told: the emergency
       // began, the case joined it, or the guest arrived.

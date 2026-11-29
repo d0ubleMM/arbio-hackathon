@@ -153,14 +153,22 @@ function checkInMessageCodes(pack: ArbioPack): SeedSecret[] {
   return [...keyBoxByUnit.values(), ...pickups]
 }
 
-/** A key box code written into a unit's own notes: the backup key box where the unit has a backup step. */
-function noteCodes(units: readonly ResolvedUnit[]): SeedSecret[] {
+/**
+ * A key box code written into a unit's own notes: the backup key box where the unit has a backup step.
+ *
+ * Owner's decision of 29 Nov 2026: a guest who is locked out and stands at the backup key box gets its code
+ * once they passed the one-time code sent to the phone number of the booking. The code is therefore filed
+ * as lockbox_code, the kind a verified guest may receive (policy rule resend_access_code, verification
+ * reveal_access_secret). It stays the team-only backup_code only where the flat also has a key box from the
+ * check-in messages: one name could not tell the two boxes apart, and the guest would get the wrong code.
+ */
+function noteCodes(units: readonly ResolvedUnit[], keyBoxUnits: ReadonlySet<string>): SeedSecret[] {
   const out: SeedSecret[] = []
   for (const unit of units) {
     const code = NOTE_KEY_BOX.exec(unit.unit.operationalInfo.notes ?? '')?.[1]
     if (code === undefined) continue
     const hasBackup = unit.checkInSteps.some((step) => step.value.lock.classification === 'backup')
-    out.push(secret(unit.unit.resourceId, hasBackup ? 'backup_code' : 'lockbox_code', code))
+    out.push(secret(unit.unit.resourceId, hasBackup && keyBoxUnits.has(unit.unit.resourceId) ? 'backup_code' : 'lockbox_code', code))
   }
   return out
 }
@@ -199,12 +207,14 @@ function outdatedValues(pack: ArbioPack): ScrubValue[] {
 /** Collects every secret of the pack. Pure function of the pack. */
 export function packSecrets(pack: ArbioPack): PackSecrets {
   const units = resolveAllUnits(pack)
+  const checkIn = checkInMessageCodes(pack)
+  const keyBoxUnits = new Set(checkIn.filter((entry) => entry.reservationId === undefined).map((entry) => String(entry.unitId)))
   const secrets = [
     ...units.flatMap(unitSecrets),
     ...personalDoorCodes(pack),
     ...buildingCodes(pack, units),
-    ...checkInMessageCodes(pack),
-    ...noteCodes(units),
+    ...checkIn,
+    ...noteCodes(units, keyBoxUnits),
   ]
   const scrubValues = [...secrets.map((entry) => ({ value: entry.value, name: entry.name })), ...outdatedValues(pack)]
   return { secrets, scrubValues }
