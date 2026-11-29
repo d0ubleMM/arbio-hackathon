@@ -1469,6 +1469,8 @@ it.each([
   ['Ja', [true]],
   ['Nein', [false]],
   ['stale', []],
+  ['late negative', []],
+  ['renew after interruption', [true]],
   ['second visit', [false, true]],
 ] as const)('routes an agent-led cleaning request through staff approval, crew completion and the signed guest reply %s', async (reply, expectedAnswers) => {
   const h = await service(undefined, undefined, undefined, true, {}, true)
@@ -1541,10 +1543,18 @@ it.each([
   const questions = h.sent.filter(message => message.text.includes('(Ja/Nein)'))
   expect(questions).toHaveLength(1)
   const quote = { context: { message_uuid: questions[0]!.id } }
-  if (reply === 'stale') {
+  if (reply === 'stale' || reply === 'late negative') {
     const issue = 'Aus dem Wasserhahn im Bad tropft jetzt Wasser. Dabei brauche ich noch Hilfe.'
     await h.callback('inbound', h.incoming(issue, randomUUID(), quote))
     expect(h.engine.world().cases[c.id]?.transcript.some(turn => turn.from === 'guest' && turn.text === issue)).toBe(true)
+  }
+  const guestView = () => visibilityApi.guestCase(h.engine.world(), c.id, viewDeps(h.http))
+  if (reply === 'late negative') {
+    await h.engine.submit([{ actor: { kind: 'agent', component: 'decision' }, payload: {
+      type: 'agent.message_sent', caseId: c.id, messageId: h.http.ids.next('message'), kind: 'question',
+      text: 'Wo genau tropft der neue Wasserhahn?', relatesTo: { factKey: 'water.leak_location' },
+    } }])
+    expect(guestView().pendingAsk).toMatchObject({ kind: 'answer', factKey: 'water.leak_location' })
   }
   if (reply === 'second visit') {
     const firstCheck = h.engine.world().cases[c.id]?.resolution.workCheck?.id
@@ -1564,11 +1574,35 @@ it.each([
     expect(events().filter(event => event.type === 'case.resolved')).toHaveLength(0)
     quote.context.message_uuid = refreshed[0]!.id
   }
-  const answer = h.incoming(reply === 'Nein' ? 'Nein' : 'Ja', randomUUID(), quote)
+  if (reply === 'renew after interruption') {
+    await h.callback('inbound', h.incoming('Danke, ich schaue später nach.', randomUUID(), quote))
+    await h.callback('inbound', h.incoming('Ja', randomUUID(), quote))
+    expect(events().filter(event => event.type === 'resolution.reported')).toEqual([])
+    expect(h.sent.at(-1)?.text).toContain('Abschlussfrage erneut stellen')
+    const request = h.incoming('Abschlussfrage erneut stellen')
+    await h.callback('inbound', request)
+    const refreshed = guestView().pendingAsk
+    expect(refreshed?.kind).toBe('resolution')
+    await h.callback('inbound', request)
+    await h.callback('inbound', h.incoming('Abschlussfrage erneut stellen', randomUUID()))
+    expect(guestView().pendingAsk).toEqual(refreshed)
+    expect(events().filter(event => event.type === 'resolution.check_sent')).toHaveLength(2)
+    expect(events().filter(event => event.type === 'case.resolved')).toHaveLength(0)
+    quote.context.message_uuid = h.sent.filter(message => message.text.includes('(Ja/Nein)')).at(-1)!.id
+  }
+  const answer = h.incoming(reply === 'Nein' || reply === 'late negative' ? 'Nein' : 'Ja', randomUUID(), quote)
   expect((await h.callback('inbound', answer)).status).toBe(200)
   expect((await h.callback('inbound', answer)).status).toBe(200)
   expect(events().filter(event => event.type === 'resolution.reported').map(event => event.worked))
     .toEqual(expectedAnswers)
+  if (reply === 'late negative') {
+    const feedback = events().filter(event => event.type === 'guest.message_received' && event.supersededWorkCheck)
+    expect(feedback).toMatchObject([{ text: 'Nein' }])
+    expect(h.engine.world().cases[c.id]?.transcript.some(turn => turn.text === 'Nein' && turn.relatesTo?.workCheckKey)).toBe(true)
+    expect(h.sent.filter(message => message.text.includes('beim Team vermerkt'))).toHaveLength(1)
+    expect(guestView().pendingAsk).toMatchObject({ kind: 'answer', factKey: 'water.leak_location' })
+    expect(guestView().renewWorkCheckText).toBeUndefined()
+  }
   const closed = expectedAnswers.at(-1) === true
   expect(events().filter(event => event.type === 'case.resolved')).toHaveLength(closed ? 1 : 0)
   expect(h.engine.world().tickets[id]?.closedReason === 'guest_confirmed').toBe(closed)

@@ -24,7 +24,7 @@ import type {
 import { asId, type MessageId } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import { caseReleases } from './guest-releases'
-import { pendingAsk } from './guest-asks'
+import { pendingAsk, renewWorkCheckText } from './guest-asks'
 import { headline } from './guest-headline'
 import { isOfficeJob, officeJobText, text, ticketStatusText } from './labels'
 import { latestIso, playbookOf, requireCase, teamStateOf, timeZoneOf, visibleTickets } from './shared'
@@ -224,7 +224,9 @@ export function guestCase(world: WorldState, caseId: CaseId, deps: ViewDeps): Gu
   const language = c.language
   const now = deps.clock.now()
   const timeZone = timeZoneOf(c.buildingId, deps)
-  const ask = pendingAsk(c, { world, language, playbook, rules: deps.policyRules })
+  const askContext = { world, language, playbook, rules: deps.policyRules }
+  const ask = pendingAsk(c, askContext)
+  const renewal = renewWorkCheckText(c, askContext)
   const teamState = teamStateOf(c)
   const team = teamState !== undefined
   const plan = planCard(c, playbook)
@@ -243,6 +245,7 @@ export function guestCase(world: WorldState, caseId: CaseId, deps: ViewDeps): Gu
     ...(plan === undefined ? {} : { plan }),
     messages: messages(c),
     ...(ask === undefined ? {} : { pendingAsk: ask }),
+    ...(renewal && { renewWorkCheckText: renewal }),
     ...(note === undefined ? {} : { safetyNote: note }),
     canRequestHuman: c.status !== 'resolved' && !team,
     canStartLiveSession: canStartLiveSession(c, playbook) && liveCaseAccessible(c, deps.directory, now),

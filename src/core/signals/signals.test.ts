@@ -46,6 +46,21 @@ function loft31WithConfirmedPlan(): Log {
 }
 
 describe('signals.evaluate: repeat_contact', () => {
+  it('keeps work-check feedback and renewal commands out of the new-contact count', () => {
+    const log = loft31WithConfirmedPlan().ticket(C, T)
+    log.add({ type: 'ticket.work_reported', ticketId: T, contractorId: CONTRACTOR, outcome: 'done',
+      details: { workDone: 'Heating repaired' }, sourceMessageId: asId('report'), confidence: 1 })
+    log.add({ type: 'resolution.check_sent', caseId: C, ticketIds: [T] })
+    for (let i = 0; i < 4; i++) {
+      log.later(1).add({ type: 'guest.message_received', caseId: C, messageId: asId('old-check-' + i),
+        text: 'Nein', supersededWorkCheck: 'resolution/older', via: 'chat', mediaIds: [] })
+      log.later(1).guest(C, 'Ask the completion question again')
+    }
+    expect(step(log)).toEqual([])
+    for (const text of ['Still waiting.', 'I also need towels.', 'Please get in touch.']) log.later(1).guest(C, text)
+    expect(step(log)).toEqual([{ signal: 'repeat_contact', level: 1 }])
+  })
+
   it('S01 Loft 31: offers a person at the third new guest message after the plan was confirmed', () => {
     const log = loft31WithConfirmedPlan()
     log.later(10).guest(C, 'When exactly will he come?')

@@ -156,6 +156,29 @@ describe('guest routes append the documented events', () => {
     expect(lastPayload(h)).toEqual({ type: 'human.offer_answered', caseId, accepted: true })
   })
 
+  it.each([false, true])('a pending self-help check with an open ticket is answerable only for its Wi-Fi remote check: %s', async remote => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const url = `/api/g/${h.guestToken('r_now')}/cases/${caseId}`
+    await h.engine.submit([
+      system({ type: 'case.classified', caseId, playbookId: 'wifi', category: 'wifi', confidence: 1, model: { provider: 'test', model: 'test' } }),
+      system({ type: 'resolution.check_sent', caseId, ticketIds: [] }),
+      system(ticketCreated(ticketId, [caseId], remote ? { derivedFrom: { playbookId: 'wifi', playbookVersion: 1, workRuleId: 'remote_wifi_diagnosis' } } : {})),
+    ])
+    const view = await bodyOf<GuestCaseView>(await h.app.fetch(json('GET', url)))
+    expect(view.pendingAsk?.kind === 'resolution').toBe(remote)
+    if (remote) {
+      expect((await h.app.fetch(json('POST', url + '/answer', { kind: 'resolution', worked: true }))).status).toBe(200)
+    } else {
+      for (const worked of [true, false]) {
+        expect((await h.app.fetch(json('POST', url + '/answer', { kind: 'resolution', worked }))).status).toBe(409)
+      }
+    }
+    expect(h.engine.eventsOfCase(caseId).some(event => event.payload.type === 'resolution.reported')).toBe(remote)
+  })
+
   it('binds repair answers to the current check and supports the first unambiguous legacy answer', async () => {
     const h = createHarness()
     h.deps.core.visibility = visibilityApi

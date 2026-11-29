@@ -19,7 +19,7 @@ import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
 import { COST, guestCaseGrant, guestGrant, limit, own, viewDeps } from './guards'
 import { guestOwnsCase } from '@core/guest-access'
-import { hasOpenFieldWork } from '@core/ticket-desk'
+import { hasOpenFieldWork, selfHelpMayResolve } from '@core/ticket-desk'
 import { liveCaseAccessible } from '@core/live-access'
 import { requestsHumanCall } from '@shared/human-call-intent'
 import { handedToTeam } from '@core/visibility/shared'
@@ -146,7 +146,8 @@ function findingOutcome(answer: FindingAnswer, caseState: CaseState, world: Worl
 function resolutionAnswerMatches(answer: Extract<Answer, { kind: 'resolution' }>, c: CaseState, world: WorldState, deps: HttpDeps): boolean {
   if (!answer.checkId && !c.resolution.workCheck && !hasOpenFieldWork(world, c)) return true
   const ask = deps.core.visibility.guestCase(world, c.id, viewDeps(deps)).pendingAsk
-  if (ask?.kind !== 'resolution' || !ask.checkId) return false
+  if (ask?.kind !== 'resolution') return false
+  if (!ask.checkId) return !answer.checkId && selfHelpMayResolve(world, c)
   if (answer.checkId !== undefined) return answer.checkId === ask.checkId
   // An older client cannot identify its displayed question. A second check could be a different repair.
   const checks = deps.engine.eventsOfCase(c.id).filter(event => event.payload.type === 'resolution.check_sent' && event.payload.caseId === c.id)

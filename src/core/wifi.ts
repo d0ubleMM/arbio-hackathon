@@ -1,3 +1,4 @@
+import { isConversationTurn, isGuestTurn } from './guest-turns'
 import type { CaseState } from './contracts/state'
 
 export const WIFI_CHECK = 'remote_wifi_diagnosis'
@@ -95,10 +96,11 @@ const negatedAttempt = /noch nicht|nicht neu gestartet|(?:haven.t|have not|didn.
 export const reportsFailedWifiStep = (s: string) => !negatedAttempt.test(s) && attempted.test(s) && (stillBroken.test(s) || reportsWifiFault(s))
 
 export function freshWifiEpisode(c: CaseState) {
+  const last = c.transcript.findLast(isConversationTurn)
   return {
     selfHelp: [],
     facts: Object.fromEntries(Object.entries(c.facts).filter(([key]) => !key.startsWith('wifi.') && !key.startsWith('pilot.wifi_check.'))),
-    wifiEpisodeMessageIndex: c.transcript.at(-1)?.from === 'guest' ? c.transcript.length - 1 : c.transcript.length,
+    wifiEpisodeMessageIndex: last?.from === 'guest' ? c.transcript.indexOf(last) : c.transcript.length,
   }
 }
 
@@ -107,7 +109,7 @@ export function failedWifiCheck(c: CaseState): boolean {
   const step = c.selfHelp.at(-1)
   if (step?.worked === true) return false
   if (step?.worked === false || (step && c.resolution.reportedWorked === false)) return true
-  const last = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(t => t.from === 'guest')
+  const last = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(isGuestTurn)
   // Only a direct answer to the reconnect prompt may set its result, even if perception infers other Wi-Fi facts.
   if (last && shortWifiAnswer(last.text) !== undefined) return false
   if (last && reportsFailedWifiStep(last.text)) return true

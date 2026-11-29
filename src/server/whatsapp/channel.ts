@@ -338,14 +338,29 @@ export function createGuestWhatsApp(
       reply(response, peer, active?.id, undefined, result === 'confirmed' ? {kind:'confirmation',requestId:messageId} : undefined)
       return
     }
-    if (!previous && prompted && lastPrompt?.askKey?.startsWith('resolution/') && (yes.test(original) || no.test(original))) {
+    const savedFeedback = previous?.transcript.find(turn => turn.id === messageId)?.relatesTo?.workCheckKey
+    if ((!previous || savedFeedback) && prompted && lastPrompt?.askKey?.startsWith('resolution/') && (yes.test(original) || no.test(original))) {
       const view = deps.core.visibility.guestCase(engine.world(), prompted.id, viewDeps(deps))
-      if (!matchesAsk(lastPrompt.askKey, view.pendingAsk, prompted)) {
-        // A reply to an old visit is not a new concern and must leave the current check answerable.
-        const stale = de ? 'Diese Abschlussfrage ist nicht mehr aktuell.' : 'That completion question is no longer current.'
+      if (savedFeedback || !matchesAsk(lastPrompt.askKey, view.pendingAsk, prompted)) {
         const current = view.pendingAsk?.kind === 'resolution' ? view.pendingAsk : undefined
-        const question = current ? ' ' + current.question + (de ? ' (Ja/Nein)' : ' (Yes/No)') : ''
-        reply(stale + question, peer, prompted.id, askKey(current, prompted))
+        const negativeFeedback = !current && no.test(original)
+        if (negativeFeedback && !savedFeedback) {
+          // Keep the guest's own words and the question they answered, without applying them to a later decision.
+          const stored = await engine.submit([{ actor: { kind: 'guest', reservationId: stay.id }, payload: {
+            type: 'guest.message_received', caseId: prompted.id, messageId, text: original, via: 'chat', mediaIds: [],
+            supersededWorkCheck: lastPrompt.askKey,
+          } }], world => world.cases[prompted.id]?.lastSeq === prompted.lastSeq)
+          if (!stored.length) throw Error('Case changed during completion feedback')
+        }
+        const stale = negativeFeedback
+          ? (de ? 'Deine Rückmeldung zur früheren Abschlussfrage ist beim Team vermerkt.' : 'Your feedback on the earlier completion question has been recorded for the team.')
+          : (de ? 'Diese Abschlussfrage ist nicht mehr aktuell.' : 'That completion question is no longer current.')
+        let body = stale
+        if (current) body += ' ' + current.question + (de ? ' (Ja/Nein)' : ' (Yes/No)')
+        else if (view.renewWorkCheckText) body += de
+          ? ' Wenn du den Abschluss erneut prüfen möchtest, schreibe „' + view.renewWorkCheckText + '“.'
+          : ' To review completion again, reply “' + view.renewWorkCheckText + '”.'
+        reply(body, peer, prompted.id, askKey(current, prompted))
         return
       }
     }

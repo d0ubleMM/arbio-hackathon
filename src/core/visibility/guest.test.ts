@@ -95,6 +95,15 @@ describe('S01 guest view, stage by stage (Lindenhof Loft 31, boiler F.28)', () =
     story.add(at, { type: 'guest.media_received', caseId, mediaId: asId('new-concern'), kind: 'photo', origin: 'guest',
       mime: 'image/jpeg', bytes: 1000, sha256: 'fixture', capturedLive: false })
     expect(ask()).toBeUndefined()
+    const renewal = () => visibilityApi.guestCase(story.world(), caseId, viewDeps()).renewWorkCheckText
+    expect(renewal()).toBe('Ask the completion question again')
+    story.add(at, { type: 'human.offered', caseId, reason: 'agent_choice' })
+    expect(ask()?.kind).toBe('human_offer')
+    expect(renewal()).toBeUndefined()
+    story.add(at, { type: 'human.offer_answered', caseId, accepted: false })
+    expect(renewal()).toBeDefined()
+    story.add(at, { type: 'ticket.reopened', ticketId, reason: 'Another visit required' })
+    expect(renewal()).toBeUndefined()
   })
 
   it('S01 resolved: done only once the guest confirmed the fix', () => {

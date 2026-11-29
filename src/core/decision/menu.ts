@@ -1,5 +1,6 @@
-import { fieldWorkComplete, sameCompletedWork } from '../ticket-desk'
-import { currentCompensationEntry, guestRequestedCompensation } from '../compensation-request'
+import { isConversationTurn, isGuestTurn } from '../guest-turns'
+import { fieldWorkComplete, guestInputCount, sameCompletedWork, selfHelpMayResolve } from '../ticket-desk'
+import { currentCompensationEntry, guestRequestedCompensation, outstandingCompensation } from '../compensation-request'
 import { hasPendingGuestDecision } from '../visibility/guest-asks'
 import { failedWifiCheck, wifiInfoOnly, reportsWifiFault, WIFI_CHECK, WIFI_FIRST_STEP } from '../wifi'
 import { RESERVED_FACTS, isoTime } from '@core/contracts'
@@ -35,7 +36,16 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   if (forced !== undefined) return [entry(view, { type: 'handover', reason: forced })]
   // A completed visit gets its own confirmation once the guest has answered outstanding offers and consents.
   if (fieldWorkComplete(world, view.case) && !guestUnaware(view.case)) {
-    if (hasPendingGuestDecision(view.case, { world, language: view.case.language, playbook: view.playbook ?? undefined, rules: deps.policyRules })) return []
+    // A crew report alone does not start a second conversation while the guest is deciding.
+    // A later guest message can still need an answer, for example a refund while a plan is pending.
+    if (pendingGuestDecision(view)) {
+      if (view.playbook && outstandingCompensation(view.case)) {
+        const claims = compensationMoves(view, view.playbook, effectiveFacts(view))
+        if (claims.length) return claims.map(action => entry(view, action))
+      }
+      const whenAsked = view.case.guestInputsAtDecision
+      if (whenAsked === undefined || guestInputCount(view.case) <= whenAsked) return []
+    }
     const [move] = resolutionMoves(view)
     if (move) return [entry(view, move)]
   }
@@ -52,7 +62,7 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   if (playbook.id === 'access' && facts['access.at_backup_key']?.value === true && facts['access.inside']?.value !== true &&
       facts['access.backup_code_sent']?.value !== true && deps.directory.getUnit(view.case.unitId)?.secrets.includes('lockbox_code')) {
     // The code check is running: a guest who writes meanwhile is reminded of it (reply.ts), nothing is started twice.
-    if (verificationPending(view)) return view.case.transcript.at(-1)?.from === 'guest' ? [entry(view, { type: 'wait', on: 'guest' })] : []
+    if (verificationPending(view)) return view.case.transcript.findLast(isConversationTurn)?.from === 'guest' ? [entry(view, { type: 'wait', on: 'guest' })] : []
     // The box code is on its way (requested, not completed yet): nothing is decided in between. The next turn
     // comes with the completed action, which then offers "open the key box" or the on-call path.
     if (view.case.systemActions.some(action => action.ruleId === 'send_backup_key_code' && action.status === 'requested')) return []
@@ -61,10 +71,10 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   }
   if (playbook.id === 'wifi') {
     const c = view.case
-    const latest = c.transcript.at(-1)
+    const latest = c.transcript.findLast(isConversationTurn)
     const step = c.selfHelp.at(-1)
-    const report = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(turn => turn.from === 'guest')?.text ?? ''
-    if (c.resolution.reportedWorked === true && !c.resolution.workCheck && !ticketsOf(view).some(t => t.status === 'done_unconfirmed')) return [entry(view, {type:'resolve'})]
+    const report = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(isGuestTurn)?.text ?? ''
+    if (c.resolution.reportedWorked === true && selfHelpMayResolve(world, c)) return [entry(view, {type:'resolve'})]
     const remote = ticketsOf(view).filter(t => t.derivedFrom.workRuleId === WIFI_CHECK)
     const checking = remote.some(t => t.status !== 'closed')
     if (!checking && step?.stepId === WIFI_FIRST_STEP && step.worked === undefined &&
@@ -259,12 +269,12 @@ function knowledgeQuestionPending(view: CaseView, attributeKey: string): boolean
 }
 
 function selfHelpMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
-  if (playbook.id === 'wifi' && wifiInfoOnly(view.case.transcript.findLast(t => t.from === 'guest')?.text ?? '')) return []
+  if (playbook.id === 'wifi' && wifiInfoOnly(view.case.transcript.findLast(isGuestTurn)?.text ?? '')) return []
   if (selfHelpAttempts(view) >= view.deps.policyRules.selfHelp.maxAttemptsPerCase) return []
   const moves: AgentAction[] = []
   const asked = new Set<string>()
   for (const step of view.deps.playbook.applicableSelfHelp(playbook, facts, view.case.selfHelp)) {
-    if (step.id === WIFI_FIRST_STEP && !reportsWifiFault(view.case.transcript.findLast(t => t.from === 'guest')?.text ?? '') && !view.case.facts['wifi.status']?.value) continue
+    if (step.id === WIFI_FIRST_STEP && !reportsWifiFault(view.case.transcript.findLast(isGuestTurn)?.text ?? '') && !view.case.facts['wifi.status']?.value) continue
     const { missing } = stepAttributes(view, step)
     // The step needs equipment the flat does not have: it cannot apply, and nobody is asked where it is.
     if (missing.some(key => attributeAbsent(view, key))) continue
@@ -316,15 +326,21 @@ function planMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAct
 // 9. Is it solved?
 // ---------------------------------------------------------------------------------------------------
 
+function pendingGuestDecision(view: CaseView): boolean {
+  return hasPendingGuestDecision(view.case, {
+    world: view.world, language: view.case.language, playbook: view.playbook ?? undefined, rules: view.deps.policyRules,
+  })
+}
+
 function resolutionMoves(view: CaseView): AgentAction[] {
   const c = view.case
   const done = ticketsOf(view).filter(ticket => ticket.status === 'done_unconfirmed')
   if (done.length) {
-    if (!fieldWorkComplete(view.world, c) || outstandingCompensation(c)) return []
+    if (!fieldWorkComplete(view.world, c) || outstandingCompensation(c) || pendingGuestDecision(view)) return []
     if (!sameCompletedWork(view.world, c) || c.resolution.reportedWorked === false) return [{ type: 'check_resolution' }]
     return c.resolution.reportedWorked ? [{ type: 'resolve' }] : []
   }
-  if (c.resolution.workCheck) return []
+  if (!selfHelpMayResolve(view.world, c)) return []
   if (c.resolution.reportedWorked === true) return [{ type: 'resolve' }]
   const worked = c.selfHelp.filter(attempt => attempt.worked === true)
   if (!worked.length) return []
@@ -337,12 +353,6 @@ function resolutionMoves(view: CaseView): AgentAction[] {
 // ---------------------------------------------------------------------------------------------------
 // 10. Compensation
 // ---------------------------------------------------------------------------------------------------
-
-function outstandingCompensation(c: CaseState): boolean {
-  if (!guestRequestedCompensation(c)) return false
-  const current = c.compensation.filter(item => currentCompensationEntry(c, item))
-  return current.length === 0 || current.some(item => item.status === 'proposed' || item.status === 'approved' || item.status === 'offered')
-}
 
 function compensationMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
   const reservation = view.reservation

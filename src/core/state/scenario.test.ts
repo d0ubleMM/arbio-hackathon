@@ -212,6 +212,7 @@ describe('a dripping tap, end to end', () => {
         workCheck: { id: 'event_26', jobs: [{ ticketId: T1, reportCount: 1 }], guestInputCount: 2 },
       },
       guestContactCount: 1,
+      guestInputsAtDecision: 2,
       lastDecision: { decisionId: D1, chosen: { type: 'instruct_guest', stepId: 'close_fully' }, executed: true, at: time(5) },
       openedAt: time(1),
       lastGuestActivityAt: time(28),

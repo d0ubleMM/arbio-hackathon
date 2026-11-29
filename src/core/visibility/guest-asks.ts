@@ -1,6 +1,8 @@
-import { guestInputCount, sameCompletedWork } from '../ticket-desk'
-import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation } from '../compensation-request'
+import { isGuestTurn, RENEW_WORK_CHECK } from '../guest-turns'
+import { guestInputCount, sameCompletedWork, selfHelpMayResolve } from '../ticket-desk'
+import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation, outstandingCompensation } from '../compensation-request'
 import type { CaseState, FactSpec, GuestAsk, LanguageTag, Playbook, PolicyRules, TranscriptEntry, WorldState } from '@core/contracts'
+import { RESERVED_FACTS } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import { text } from './labels'
 import { factIsKnown, handedToTeam, moneyText } from './shared'
@@ -62,6 +64,7 @@ const selfHelpAsk: AskFinder = (c, { language, playbook }) => {
 const resolutionAsk: AskFinder = (c, { language, world }) => {
   if (!c.resolution.checkSentAt || c.resolution.reportedWorked !== undefined) return undefined
   const check = c.resolution.workCheck
+  if (!check && !selfHelpMayResolve(world, c)) return undefined
   if (check && (check.guestInputCount !== guestInputCount(c) || !sameCompletedWork(world, c))) return undefined
   return { kind: 'resolution', question: text('ask.resolution', language), ...(check && { checkId: check.id }) }
 }
@@ -100,7 +103,7 @@ const answerAsk: AskFinder = (c, { language, playbook }) => {
   const factKey = question?.relatesTo?.factKey
   if (question === undefined || question.kind !== 'question' || factKey === undefined) return undefined
   if (factIsKnown(c.facts, factKey)) return undefined
-  const guestRepliedSince = c.transcript.some((entry) => entry.from === 'guest' && isAfter(entry.at, question.at))
+  const guestRepliedSince = c.transcript.slice(c.transcript.indexOf(question) + 1).some(isGuestTurn)
   if (guestRepliedSince) return undefined
   const options = optionsOf(playbook?.facts.find((f) => f.key === factKey), language)
   return { kind: 'answer', factKey, question: question.text, ...(options === undefined ? {} : { options }) }
@@ -111,6 +114,17 @@ const GUEST_DECISIONS: AskFinder[] = [verificationAsk, planAsk, compensationAsk,
 /** An outstanding consent or offer takes precedence over asking whether a repair worked. */
 export function hasPendingGuestDecision(c: CaseState, context: AskContext): boolean {
   return GUEST_DECISIONS.some(find => find(c, context) !== undefined)
+}
+
+export function renewWorkCheckText(c: CaseState, context: AskContext): string | undefined {
+  const check = c.resolution.workCheck
+  if (!check || c.status === 'resolved' || c.resolution.reportedWorked !== undefined ||
+      check.guestInputCount === guestInputCount(c) || !sameCompletedWork(context.world, c)) return undefined
+  if (outstandingCompensation(c) || c.liveSession?.status === 'started') return undefined
+  // Guests can return to the finished visit from an optional photo or the general "what is the problem?" prompt.
+  const ask = pendingAsk(c, context)
+  if (ask && ask.kind !== 'media' && !(ask.kind === 'answer' && ask.factKey === RESERVED_FACTS.problem)) return undefined
+  return pick(RENEW_WORK_CHECK, context.language)
 }
 
 const FINDERS: AskFinder[] = [

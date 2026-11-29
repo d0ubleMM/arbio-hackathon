@@ -181,6 +181,8 @@ export interface CaseOpened {
 }
 
 export interface GuestMessageReceived {
+  /** This feedback answers an earlier completion question and cannot answer another guest prompt. */
+  supersededWorkCheck?: string
   arrivalReply?: TicketId
   type: 'guest.message_received'
   caseId: CaseId

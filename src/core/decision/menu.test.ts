@@ -224,14 +224,44 @@ describe('guest decisions when the last field job is finished', () => {
     expect(actions(builder)).toEqual([{ type: 'check_resolution' }])
   })
 
-  it('keeps a fresh actionable refund request on the menu after the repair report', () => {
+  it.each([false, true])('keeps a new refund request actionable with an outstanding plan: %s', pendingPlan => {
     const builder = s01Imported().facts(S01_FACTS_AT_TEN, 'guest_confirmed')
     dispatchTicket(builder)
+    if (pendingPlan) builder.add(guestDecisions[0]!)
     builder.guestSays('Can I get a refund for last night?', S01.reservationId)
+    builder.add({ type: 'agent.message_sent', caseId: CASE_1, messageId: asId('crew-update'), kind: 'status',
+      text: 'The technician is on the way.', relatesTo: { ticketId: T1 } })
     reportDone(builder)
     const menu = actions(builder)
     expect(menu).toContainEqual({ type: 'propose_compensation', ruleId: refundRule })
     expect(menu).not.toContainEqual({ type: 'check_resolution' })
+    if (pendingPlan) expect(builder.world().cases[CASE_1]?.plan?.status).toBe('proposed')
+  })
+
+  it('uses the order of the guest message and the plan when their timestamps coincide', () => {
+    const builder = new WorldBuilder().openCase({ ref: S01 })
+    dispatchTicket(builder)
+    const at = builder.now()
+    builder.at(at).guestSays('The heating is broken', S01.reservationId)
+    builder.at(at).add(guestDecisions[0]!)
+    reportDone(builder)
+    expect(actions(builder)).toEqual([])
+    builder.at(at).guestSays('There is also water coming from the tap.', S01.reservationId)
+    expect(actions(builder)).toContainEqual({ type: 'handover', reason: 'no_playbook' })
+  })
+
+  it.each(['heating', 'wifi'])('a successful %s self-help step cannot finish a dispatched visit', playbook => {
+    const deps = makeDeps()
+    const builder = new WorldBuilder().openCase({ ref: S01 }).classify(playbook)
+    dispatchTicket(builder)
+    builder.add({ type: 'self_help.attempted', caseId: CASE_1, stepId: 'reset', attempt: 1, via: 'chat' })
+      .add({ type: 'self_help.result', caseId: CASE_1, stepId: 'reset', worked: true, via: 'guest_report' })
+    expect(actions(builder, deps)).not.toContainEqual({ type: 'check_resolution' })
+    expect(execute(builder.world(), CASE_1, { type: 'check_resolution' }, deps)).toEqual([])
+    builder.add({ type: 'resolution.reported', caseId: CASE_1, worked: true })
+    expect(actions(builder, deps)).not.toContainEqual({ type: 'resolve' })
+    expect(execute(builder.world(), CASE_1, { type: 'resolve' }, deps)).toEqual([])
+    expect(builder.world().tickets[T1]?.status).toBe('dispatched')
   })
 })
 

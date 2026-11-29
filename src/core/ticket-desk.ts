@@ -1,5 +1,6 @@
 import type { CaseState, Scope, Team, TicketState, WorldState } from '@core/contracts'
 import { guestRequestedCompensation } from './compensation-request'
+import { WIFI_CHECK } from './wifi'
 
 export const DESK_PLAYBOOK = 'staff_service_desk'
 export const DESK_TEAMS = [
@@ -53,13 +54,24 @@ export function hasOpenFieldWork(world: WorldState, c: CaseState): boolean {
   })
 }
 
+/** A working self-help step can supersede the Wi-Fi remote check. A visit has its own completion report. */
+export function selfHelpMayResolve(world: WorldState, c: CaseState): boolean {
+  return !c.resolution.workCheck && c.ticketIds.every(id => {
+    const ticket = world.tickets[id]
+    if (!ticket) return false
+    if (ticket.status === 'closed' || isIntakeTicket(ticket)) return true
+    return ticket.status !== 'done_unconfirmed' && c.playbookId === 'wifi' &&
+      ticket.derivedFrom.playbookId === 'wifi' && ticket.derivedFrom.workRuleId === WIFI_CHECK
+  })
+}
+
 export function fieldWorkComplete(world: WorldState, c: CaseState): boolean {
   const work = c.ticketIds.map(id => world.tickets[id])
   return work.some(t => t?.status === 'done_unconfirmed') &&
     work.every(t => t && (t.status === 'closed' || t.status === 'done_unconfirmed' || isIntakeTicket(t)))
 }
 
-/** Each new guest message or piece of guest evidence supersedes an unanswered work check. */
+/** New guest concerns and guest evidence supersede an unanswered work check. */
 export function guestInputCount(c: CaseState): number {
   return c.guestContactCount + c.media.filter(m => m.origin === 'guest' || m.origin === 'live_session').length
 }

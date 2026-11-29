@@ -126,6 +126,7 @@ function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCas
   }
 
   const requestVideo = () => void actions.requestVideo()
+  const renewal = view.renewWorkCheckText
 
   const leaveInvite = () => {
     actions.leaveVideoSetup()
@@ -225,6 +226,10 @@ function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCas
             onVerificationCheck={actions.verificationCheck}
           />
         )}
+        {renewal && <div>
+          <button type="button" className="btn btn--secondary" disabled={data.busy} onClick={() => void actions.message(renewal)}>{renewal}</button>
+          {data.actionError && !view.pendingAsk && <p className="field-hint is-urgent" role="alert">{errorText(t, data.actionError)}</p>}
+        </div>}
         {!data.demo && view.releases?.map(item => <ReleasedCode key={JSON.stringify([token,view.caseId,item.id])} token={token} caseId={view.caseId} item={item} />)}
         <Conversation messages={view.messages} now={now} />
       </main>

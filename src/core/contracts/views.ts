@@ -100,6 +100,8 @@ export interface GuestCaseView {
   plan?: GuestPlanCard
   messages: GuestMessage[]
   pendingAsk?: GuestAsk
+  /** A message the guest can send to request a fresh question about the same completed work. */
+  renewWorkCheckText?: string
   safetyNote?: string
   canRequestHuman: boolean
   /** The guest web page can open WhatsApp to request a camera invitation for this case. */
