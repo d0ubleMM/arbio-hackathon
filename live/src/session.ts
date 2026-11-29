@@ -685,7 +685,7 @@ export class LiveSession {
     let roomOutput = new Resampler(NATIVE_AUDIO_RATE, ROOM_RATE)
     let conversation: Conversation
     const current = () => this.conversation === conversation && !!this.socket && !this.listenOnly && !this.ended && this.checkAccess()
-    const reviewWork = this.brief.category !== 'cleanliness' && this.deps.sink.canReviewCompletedWork?.(this.brief.caseRef, this.id) === true
+    const reviewWork = this.deps.sink.canReviewCompletedWork?.(this.brief.caseRef, this.id) === true
     const callbacks: Parameters<OpenConversation>[1] = {
       reviewWork,
       context: () => this.brainContext(),

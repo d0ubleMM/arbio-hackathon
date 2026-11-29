@@ -155,8 +155,8 @@ test('an unmatched reference stays unclear; the host alone may resolve a ticket-
   assert.equal(hostCalls, 2)
 })
 
-for (const approved of [false, true]) {
-  test('technical case offers a camera comparison only for the approved completed visit: ' + approved, {timeout:6000}, async t => {
+for (const [category, approved] of [['heating', false], ['heating', true], ['cleanliness', true]] as const) {
+  test(category + ' case requests only its approved completed visit when available: ' + approved, {timeout:6000}, async t => {
     const upstream = new WebSocketServer({host:'127.0.0.1',port:0})
     await once(upstream,'listening')
     t.after(() => upstream.close())
@@ -165,7 +165,7 @@ for (const approved of [false, true]) {
     const openConversation = geminiConversation({apiKey:'fixture',model:'fixture'}, () => new WebSocket('ws://127.0.0.1:'+address.port))
     const {manager,sink} = makeManager({openConversation})
     t.after(() => manager.close())
-    const brief = {...cleaningBrief(), category:'heating', wantedFacts:[]}
+    const brief = {...cleaningBrief(), category, wantedFacts:[]}
     let calls = 0
     sink.canReviewCompletedWork = (caseRef, id) => approved && caseRef===brief.caseRef && id === sessionId
     sink.compareCleanliness = async input => {
