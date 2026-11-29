@@ -3,11 +3,14 @@ import {
   asId,
   isoTime,
   type MessageId,
+  type CaseState,
+  type TicketCreated,
   type CaseId,
   type HttpDeps,
   type NewEvent,
   type StaffId,
 } from '@core/contracts'
+import { CALL_INTAKE_RULE, DESK_PLAYBOOK } from '@core/ticket-desk'
 import { compensationRequest } from '@core/compensation-request'
 import { interpretStaffSteps } from '../voice-handover/interpret'
 import { proposalStep, type ProposedStep } from '../voice-handover/proposal'
@@ -41,6 +44,20 @@ const normalized = (text: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
+// An affirmative request may repeat the offered team. Match the full response so a caveat,
+// condition, question or a different trade cannot turn it into approval.
+function repeatsOffer(text: string, pending: ProposedStep[]): boolean {
+  if (text.includes('?') || !pending.length) return false
+  const request = /^(?:ja (?:bitte )?(?:schicken|senden) sie (?:bitte )?(?:den|die|das|einen|eine) |yes (?:please )?send (?:the |a )?)(techniker(?:in)?|haustechnik|technician|maintenance team|reinigung(?:skraft|steam)?|cleaner|cleaning team|team vor ort|local team|klempner|plumber|elektriker|electrician)(?: bitte| please)?$/u.exec(normalized(text))
+  if (!request) return false
+  const recipient = request[1]!
+  const task = /reinigung|clean/u.test(recipient) ? 'cleaning' : /team vor ort|local team/u.test(recipient) ? 'local_team' : 'maintenance'
+  if (!pending.every(step => step.action.kind === 'task' && step.action.task === task)) return false
+  const trade = /klempner|plumber/u.test(recipient) ? /klempner|sanitär|plumb/iu :
+    /elektriker|electrician/u.test(recipient) ? /elektrik|electric/iu : undefined
+  return !trade || pending.every(step => trade.test(step.evidence))
+}
+
 const retract =
   /\b(?:no|never mind|don't|not|cancel|instead|nein|nicht|doch nicht|stattdessen|abbrechen|stornieren)\b/i
 const commitment =
@@ -74,6 +91,31 @@ export function filePhoneAgreements(
     : []
   return fileAgreedTurns(deps, caseId, staffId, call, turns, true)
 }
+/** The team recorded here is a recommendation. Commissioning starts with a staff transfer in the desk. */
+function deskIntakeTicket(deps: HttpDeps, c: CaseState, call: string, steps: ProposedStep[], guestIssue?: string): TicketCreated {
+  const de = c.language.startsWith('de')
+  const labels = de
+    ? {maintenance:'Haustechnik', cleaning:'Reinigung', local_team:'Team vor Ort'}
+    : {maintenance:'Maintenance', cleaning:'Cleaning', local_team:'Local team'}
+  const problem: string[] = []
+  const teams: string[] = []
+  for (const {action, evidence} of steps) {
+    if (action.kind !== 'task' || action.task === 'guest_update') continue
+    const label = labels[action.task]
+    teams.push(label)
+    problem.push(label + ' · ' + evidence)
+  }
+  if (guestIssue) problem.push((de ? 'Gast: ' : 'Guest: ') + guestIssue)
+  const detail = (guestIssue || steps[0]!.evidence).replace(/\s+/g, ' ').trim()
+  const title = (teams.join(', ') + ' · ' + detail).slice(0, 160)
+  return { type:'ticket.created', ticketId:deps.ids.next('ticket'), caseIds:[c.id],
+    scope:{level:'unit',unitId:c.unitId,buildingId:c.buildingId}, team:'guest_comms',
+    category:c.category ?? 'other', title, guestLabel:title, priority:'normal', needsAccess:true,
+    brief:{problem,tried:[],equipment:[],missingEquipment:[],evidence:[],access:{mode:'unknown'},likelyParts:[]},
+    derivedFrom:{playbookId:DESK_PLAYBOOK,playbookVersion:1,workRuleId:CALL_INTAKE_RULE},
+    dedupeKey:'call-intake/' + call }
+}
+
 export async function fileAgreedTurns(
   deps: HttpDeps,
   caseId: CaseId,
@@ -81,7 +123,7 @@ export async function fileAgreedTurns(
   call: string,
   turns: CallTurn[],
   providerTranscript = false,
-  guards: { sameCall?: () => boolean; mayFile?: () => boolean } = {},
+  guards: { sameCall?: () => boolean; mayFile?: () => boolean; deskIntake?: boolean } = {},
   remainingRetries = 2,
 ): Promise<{ state: 'filed' | 'review'; tickets: string[] }> {
   const w = deps.engine.world(),
@@ -100,9 +142,11 @@ export async function fileAgreedTurns(
   const promises: ProposedStep[] = [],
     byTeam = new Set<string>()
   let ambiguous = !turns.length
+  let guestIssue: string | undefined
   if (turns.length) {
     const sentences = new Intl.Segmenter(c.language.startsWith('de') ? 'de' : 'en', { granularity: 'sentence' })
     let pending: ProposedStep[] = []
+    let priorGuestIssue: string | undefined
     for (const turn of turns) {
       const text = redact(turn.text)
       if (retract.test(text) && (pending.length || promises.length)) {
@@ -112,9 +156,13 @@ export async function fileAgreedTurns(
       }
       if (turn.speaker === 'guest') {
         if (pending.length) {
-          if (turn.reliable && yes.test(text)) promises.push(...pending)
-          else ambiguous = true
+          if (turn.reliable && (yes.test(text) || (!!guards.deskIntake && repeatsOffer(text, pending)))) {
+            promises.push(...pending)
+            guestIssue ??= priorGuestIssue
+          } else ambiguous = true
           pending = []
+        } else if (guards.deskIntake && !promises.length && turn.reliable && text.trim() && !yes.test(text)) {
+          priorGuestIssue = text.slice(0, 500)
         }
         continue
       }
@@ -163,7 +211,11 @@ export async function fileAgreedTurns(
   }
   const result: string[] = []
   const events: NewEvent[] = []
-  if (!ambiguous) {
+  if (!ambiguous && guards.deskIntake) {
+    const ticket = deskIntakeTicket(deps, c, call, unique, guestIssue)
+    events.push({actor:{kind:'system',component:'case-phone'},payload:ticket})
+    result.push(ticket.ticketId)
+  } else if (!ambiguous) {
     const actions = createVoiceHandover({ ...deps, redactor: deps.redactor }).followUpEvents
     for (const step of unique) {
       if (step.action.kind !== 'task') continue
@@ -265,8 +317,10 @@ export async function fileAgreedTurns(
         caseId,
         messageId: asId<MessageId>('phone-followup-' + call),
         kind: 'status',
-        text: de
-          ? 'Die vereinbarte Aufgabe für ' +
+        text: guards.deskIntake
+          ? de ? 'Wir haben Ihr Anliegen im Service Desk aufgenommen. Unser Team prüft die Beauftragung und hält Sie auf dem Laufenden.'
+            : 'We have logged your request with the service desk. Our team will review the work and keep you updated.'
+          : de ? 'Die vereinbarte Aufgabe für ' +
             names.join(' und ') +
             ' ist im Auftrag erfasst. Wir halten Sie hier auf dem Laufenden.'
           : 'We have recorded the work agreed with ' +

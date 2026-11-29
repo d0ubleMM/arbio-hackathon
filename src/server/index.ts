@@ -314,6 +314,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const runtime: Runtime & { generated: string[] } = { contactCalls, guestLinks, wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
   if (wa || meta) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
+      deskIntake: process.env.ARBIO_SERVICE_CALL_TICKETS === 'desk',
       operatorFiling: wa?.operatorFiling ?? process.env.ARBIO_WHATSAPP_CALL_TICKETS !== 'automatic',
       nativeLive: live?.nativeVoice,
       nativeCalling: wa?.nativeCalling, agentCalling: live?.geminiCaller === true,

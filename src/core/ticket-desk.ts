@@ -3,6 +3,12 @@ import { guestRequestedCompensation } from './compensation-request'
 import { WIFI_CHECK } from './wifi'
 
 export const DESK_PLAYBOOK = 'staff_service_desk'
+export const CALL_INTAKE_RULE = 'call_intake'
+
+export function awaitingDeskAssignment(ticket: Pick<TicketState, 'team' | 'derivedFrom'>) {
+  return ticket.team === 'guest_comms' && ticket.derivedFrom.playbookId === DESK_PLAYBOOK &&
+    ticket.derivedFrom.workRuleId === CALL_INTAKE_RULE
+}
 export const DESK_TEAMS = [
   'maintenance',
   'cleaning',

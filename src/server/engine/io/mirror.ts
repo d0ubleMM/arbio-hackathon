@@ -10,6 +10,7 @@ import type {
   TicketWorkReported,
   WorldState,
 } from '@core/contracts'
+import { awaitingDeskAssignment } from '@core/ticket-desk'
 import { attempt, EFFECTS_ACTOR, errorKind, newEvent, type IoContext } from './context'
 
 /**
@@ -72,9 +73,10 @@ async function mirrorOne(ctx: IoContext, event: EventEnvelope, world: WorldState
   const { payload } = event
   if (payload.type !== 'ticket.created' && payload.type !== 'ticket.updated' && payload.type !== 'ticket.work_reported' && payload.type !== 'ticket.closed') return []
   const ticket = world.tickets[payload.ticketId]
-  if (ticket === undefined) return []
+  if (!ticket) return []
   const fields = { ticketId: ticket.id, operation: payload.type }
   const known = created.get(ticket.id) ?? ticket.externalId
+  if (known === undefined && awaitingDeskAssignment(ticket)) return []
   if (known !== undefined && payload.type === 'ticket.created') return []
   const events: NewEvent[] = []
   let externalId = known
