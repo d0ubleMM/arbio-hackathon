@@ -85,6 +85,10 @@ export function PushToTalkButton({ onRecorded, onRecordingStart, label, releaseL
         aria-label={variant === 'icon' ? label : undefined}
         aria-pressed={recording}
         disabled={disabled}
+        onPointerDown={(event) => {
+          // WebKit can otherwise blur the focused mic before delivering its second click.
+          if (event.isPrimary && event.button === 0 && event.currentTarget === document.activeElement) event.preventDefault()
+        }}
         onClick={toggle}
         onBlur={active ? ptt.cancel : undefined}
         onKeyDown={(event) => {
