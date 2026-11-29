@@ -472,7 +472,8 @@ export function createBrowserCalls({
   }
   function staffView(id: CaseId, who: StaffId) {
     const r = current(id)
-    if (!available(r)) return { configured: false, mode: 'browser' }
+    if (!available(r) || (r.state === 'waiting' && r.call_id !== callLifecycle(deps.engine.eventsOfCase(id)).callId))
+      return { configured: false, mode: 'browser' }
     const mine = r.staff_id === who,
       canClaim = !r.staff_id || mine || deps.tokens.hasActiveStaffSession?.(r.staff_id) === false
     return { ...view(r, true), mine, canClaim, ...(!mine && { staffConsent: null, notes: false }) }
@@ -763,10 +764,14 @@ export function createBrowserCalls({
     /** Read only: the open audio room of the case and whether a team member joined it. */
     staffCall(id: CaseId) {
       const r = current(id)
-      if (!available(r) || r.state !== 'waiting' || r.video_scope || (r.bridge && !bridgeActive?.(r.id))) return
-      // An invitation the guest has not opened yet keeps nobody waiting.
-      if (!r.bridge && r.guest_ok === null) return
-      const joined = !!r.staff_id && deps.tokens.hasActiveStaffSession?.(r.staff_id) !== false
+      if (!available(r) || r.state !== 'waiting' || (r.bridge && !bridgeActive?.(r.id))) return
+      // A camera handoff already comes from the guest requesting reception in their active session.
+      if (!r.bridge && !r.video_scope && r.guest_ok === null) return
+      const state = callLifecycle(deps.engine.eventsOfCase(id))
+      if (!state.callId || r.call_id !== state.callId) return
+      // Claiming the case and opening the microphone are separate steps in the desk.
+      const joined = !!r.staff_id && r.staff_id === state.owner &&
+        deps.tokens.hasActiveStaffSession?.(r.staff_id) !== false && !!relay.connection(id, r.id, 'staff')
       return { whatsApp: r.bridge === 1, joined, since: r.expires - roomLifetime }
     },
     app,

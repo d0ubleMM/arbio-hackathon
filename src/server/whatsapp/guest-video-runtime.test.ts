@@ -225,12 +225,15 @@ it.each([
     h.clock.set(new Date(+h.clock.now() + 16 * 60_000))
     h.invite()
     expect((await h.start(invite, attempt)).status).toBe(403)
+    const calls = () => h.audio!.callsWaiting().map(call => [call.kind, call.state])
+    expect(calls()).toEqual([])
     await complete('needs_human')
     expect((await team(randomUUID())).status).toBe(403)
     const replies = await Promise.all([team(), team()])
     expect(replies.map((r) => r.status)).toEqual([200, 200])
     const [first, retry] = await Promise.all(replies.map(async (r) => (await r.json()) as { token: string }))
     expect(first).toEqual(retry)
+    expect.soft(calls()).toEqual([['browser', 'waiting']])
     const guest = '/api/phone/web/' + first!.token
     const desk = '/api/staff/cases/' + h.caseId + '/phone'
     const staff = { cookie, 'x-requested-with': 'backoffice' }
@@ -251,7 +254,24 @@ it.each([
     const callId = callLifecycle(h.engine().eventsOfCase(h.caseId)).callId!
     const update = { callId, key: randomUUID(), text: 'I will send the cleaning team.' }
     expect((await post(h, desk + '/browser/consent', { transcription: true }, staff)).status).toBe(200)
+    expect.soft(calls()).toEqual([['browser', 'waiting']])
+    // This operator already owns the case and their UI can open audio directly.
+    expect((await post(h, guest + '/consent', { transcription: false })).status).toBe(200)
+    const audioHeaders = {
+      ...staff, 'content-type': 'audio/l16;rate=24000;channels=1', 'x-call-id': callId,
+      'x-audio-connection': randomUUID(), 'x-audio-sequence': '1', 'x-audio-cursor': '0',
+    }
+    const audioPath = desk + '/browser/call/audio'
+    const packet = () => ({ method: 'POST', headers: audioHeaders, body: new Uint8Array(2) })
+    expect((await h.app.request(audioPath, packet())).status).toBe(204)
+    expect(calls()).toEqual([['browser', 'connected']])
+    expect((await h.app.request(audioPath + '?leave=1', packet())).status).toBe(204)
+    expect(calls()).toEqual([['browser', 'waiting']])
+
     expect((await post(h, desk + '/browser/call/join', { callId }, staff)).status).toBe(200)
+    expect.soft(calls()).toEqual([['browser', 'waiting']])
+    expect((await h.app.request(audioPath, packet())).status).toBe(204)
+    expect(calls()).toEqual([['browser', 'connected']])
     expect((await post(h, desk + '/browser/call/turn', update, staff)).status).toBe(403)
     expect((await post(h, guest + '/consent', { transcription: true })).status).toBe(200)
     const { audio } = (await (await h.app.request(guest + '/call')).json()) as {
@@ -289,6 +309,7 @@ it.each([
     ).toBe(200)
     expect(caseCallFiling(h.http, h.caseId)?.draftReady).toBeUndefined()
     expect((await post(h, desk + '/browser/call/return', { callId }, staff)).status).toBe(200)
+    expect(calls()).toEqual([])
     expect((await team()).status).toBe(409)
     const jobs = Object.values(h.engine().world().tickets).filter((t) => t.team === 'cleaning')
     if (operatorFiling) {
