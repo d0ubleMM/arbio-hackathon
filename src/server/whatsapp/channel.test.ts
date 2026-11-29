@@ -1,3 +1,4 @@
+import { crewAnalysisBudget } from '../crew/analysis-budget'
 import { signedWebhookFixture, TEST_SIGNATURE_SECRET } from '@adapters/vonage/testing'
 import {execFileSync,spawnSync} from 'node:child_process'
 import {crewTicketRef} from './crew'
@@ -3035,6 +3036,229 @@ it('delivers a private native call when the desk prepares it after the signed Wh
   } finally {
     await op.close()
   }
+})
+
+it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
+  'binds signed before/after photos, a quoted voice description and a progress video to the explicitly selected crew visit',
+  async () => {
+    const picture = (colour: string) =>
+      execFileSync('ffmpeg', [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=' + colour + ':s=96x64',
+        '-frames:v',
+        '1',
+        '-threads',
+        '1',
+        '-f',
+        'image2pipe',
+        '-c:v',
+        'png',
+        'pipe:1',
+      ])
+    const files = new Map<string, { data: Uint8Array; mime: string }>()
+    const attachment = (data: Uint8Array, mime: string, caption?: string) => {
+      const url = 'https://api-eu.nexmo.com/v3/media/' + randomUUID()
+      files.set(url, { data, mime })
+      return { url, caption }
+    }
+    const request = vi.fn(async (url: Parameters<typeof fetch>[0]) => {
+      const f = files.get(String(url))!
+      return new Response(new Uint8Array(f.data), { headers: { 'content-type': f.mime } })
+    })
+    const h = await crewTransport({ crewMediaRequest: request })
+    const photoAnalysis = vi.fn(async () => 'Display visible')
+    const speech = vi.fn(async () => ({ text: 'Das Ventil ist gereinigt.' }))
+    h.http.crewVisitAnalysis = {
+      photo: photoAnalysis,
+      speechToText: { transcribe: speech },
+      video: async () => ({ status: 'observed', observations: [{ atSeconds: 0, label: 'Ventil sichtbar' }] }),
+    }
+    const sendMedia = (type: 'image' | 'audio' | 'video', media: ReturnType<typeof attachment>, quote?: string) =>
+      h.crewIncoming('', randomUUID(), {
+        message_type: type,
+        [type]: media,
+        ...(quote && { context: { message_uuid: quote } }),
+      })
+    const records = () =>
+      h.engine
+        .eventsOfCase(h.c.id)
+        .flatMap(({ payload }) =>
+          payload.type === 'contractor.message_received' && payload.visitEvidence ? [payload.visitEvidence] : [],
+        )
+    const latest = () => h.sent.filter((m) => m.phone === tradesPhone).at(-1)!
+    const red = picture('red'),
+      blue = picture('blue'),
+      green = picture('green')
+    await h.crewSend('ANNEHMEN')
+    const before = sendMedia('image', attachment(red, 'image/png', 'Vorher: Ventil | Dichtung vor der Arbeit'))
+    await h.callback('inbound', before)
+    expect(request).not.toHaveBeenCalled()
+    expect(records()).toHaveLength(0)
+    await h.crewSend('AUFTRAG #' + crewTicketRef(h.id))
+    const start = sendMedia('image', attachment(red, 'image/png', 'Vorher: Ventil | Dichtung vor der Arbeit'))
+    expect((await h.callback('inbound', start, 'bad-secret')).status).toBe(401)
+    expect(request).not.toHaveBeenCalled()
+    await h.callback('inbound', start)
+    const baseline = records()[0]!
+    const beforeConfirmation = latest().id
+    expect(baseline).toMatchObject({
+      caseId: h.c.id,
+      ticketId: h.id,
+      contractorId: h.partner,
+      phase: 'before',
+      subject: 'Ventil',
+      description: 'Dichtung vor der Arbeit',
+    })
+    await h.callback('inbound', start)
+    expect(records()).toHaveLength(1)
+    await h.callback('inbound', sendMedia('image', attachment(green, 'image/png', 'Vorher: Ventil')))
+    const unmatched = sendMedia('image', attachment(blue, 'image/png', 'Nachher: Ventil'))
+    const priorDownloads = request.mock.calls.length
+    await h.callback('inbound', unmatched)
+    expect(records()).toHaveLength(2)
+    expect(request).toHaveBeenCalledTimes(priorDownloads)
+    const after = sendMedia('image', attachment(blue, 'image/png', 'Nachher: Ventil | Sprachnotiz'), beforeConfirmation)
+    await h.callback('inbound', after)
+    const prompt = latest()
+    expect(prompt.text).toContain('Bildbeschreibung')
+    const voice = execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=f=300:d=0.3',
+      '-c:a',
+      'libopus',
+      '-f',
+      'ogg',
+      'pipe:1',
+    ])
+    // Replying to directions for a different photo must never reuse the earlier photo's voice prompt.
+    await h.callback('inbound', sendMedia('image', attachment(green, 'image/png'), prompt.id))
+    await h.callback('inbound', sendMedia('audio', attachment(voice, 'audio/ogg'), latest().id))
+    expect(request).toHaveBeenCalledTimes(priorDownloads)
+    expect(records()).toHaveLength(2)
+    const narration = sendMedia('audio', attachment(voice, 'audio/ogg'), prompt.id)
+    await h.callback('inbound', narration)
+    await h.callback('inbound', narration)
+    const end = records()[2]!
+    expect(end).toMatchObject({
+      caseId: h.c.id,
+      ticketId: h.id,
+      visitId: baseline.visitId,
+      phase: 'after',
+      subject: 'Ventil',
+      beforeMediaId: baseline.mediaId,
+      transcript: 'Das Ventil ist gereinigt.',
+    })
+    expect(end.sha256).not.toBe(baseline.sha256)
+    expect((await h.http.media.getMeta(end.voiceMediaId!))?.caseId).toBe(h.c.id)
+    expect(photoAnalysis).toHaveBeenCalled()
+    expect(speech).toHaveBeenCalled()
+    await h.callback(
+      'inbound',
+      sendMedia('video', attachment(repairProofFixture(), 'video/mp4', 'Verlauf: Ventil | Funktionsprobe')),
+    )
+    const movie = records()[3]!
+    expect(movie).toMatchObject({ ticketId: h.id, visitId: baseline.visitId, kind: 'video', phase: 'progress' })
+    const bytes = await h.http.media.read(movie.mediaId)
+    expect(bytes?.length).toBeGreaterThan(0)
+    const audioTrack = execFileSync(
+      'ffprobe',
+      ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', 'pipe:0'],
+      { input: Buffer.from(bytes!) },
+    )
+      .toString()
+      .trim()
+    expect(audioTrack).toBe('audio')
+    expect(h.engine.world().tickets[h.id]?.status).toBe('accepted')
+    expect(h.engine.world().tickets[h.id]?.reports).toHaveLength(0)
+
+    // Four uploads spent four tokens. Other work for this member shares the two remaining slots.
+    expect(crewAnalysisBudget(h.engine).take(baseline.contractorId,2).ok).toBe(true)
+    await h.callback('inbound',sendMedia('image',attachment(blue,'image/png','Verlauf: Ventil')))
+    expect(h.sent.at(-1)?.text).toMatch(/warte kurz/)
+    expect(records()).toHaveLength(4)
+
+    // A signed reply to an earlier visit cannot download its photo for a new appointment.
+    h.clock.set(new Date(+h.clock.now() + 60_000))
+    await h.engine.submit([
+      {
+        actor: { kind: 'system', component: 'fixture' },
+        payload: {
+          type: 'ticket.scheduled',
+          ticketId: h.id,
+          window: { from: isoTime(new Date(+h.clock.now() + 60_000)), to: isoTime(new Date(+h.clock.now() + 180_000)) },
+          source: 'contractor',
+        },
+      },
+    ])
+    const reads = request.mock.calls.length
+    await h.callback(
+      'inbound',
+      sendMedia('image', attachment(blue, 'image/png', 'Nachher: Ventil'), beforeConfirmation),
+    )
+    await h.callback('inbound', sendMedia('audio', attachment(voice, 'audio/ogg'), prompt.id))
+    expect(request).toHaveBeenCalledTimes(reads)
+    expect(records()).toHaveLength(4)
+  },
+  30_000,
+)
+
+it('discards a signed visit photo when its enrolled worker loses the job during download', async () => {
+  let revoke: () => Promise<void>
+  const request = vi.fn(async () => {
+    await revoke()
+    // A real 1×1 PNG. Only the transport reader may see it after access has changed.
+    return new Response(
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WT3HdkAAAAASUVORK5CYII=',
+        'base64',
+      ),
+      { headers: { 'content-type': 'image/png' } },
+    )
+  })
+  const h = await crewTransport({ crewMediaRequest: request })
+  await h.crewSend('ANNEHMEN')
+  await h.crewSend('AUFTRAG #' + crewTicketRef(h.id))
+  const other = h.http.directory.listContractors({ buildingId: h.c.buildingId }).find((w) => w.id !== h.partner)!
+  revoke = async () => {
+    await h.engine.submit([
+      {
+        actor: { kind: 'system', component: 'fixture' },
+        payload: {
+          type: 'ticket.dispatched',
+          ticketId: h.id,
+          contractorId: other.id,
+          channelMessageId: 'replacement-crew',
+        },
+      },
+    ])
+  }
+  const photoAnalysis = vi.fn(async () => 'Should not be processed')
+  h.http.crewVisitAnalysis = { photo: photoAnalysis }
+  const media = h.crewIncoming('', randomUUID(), {
+    message_type: 'image',
+    image: {
+      url: 'https://api-eu.nexmo.com/v3/media/' + randomUUID(),
+      caption: 'Vorher: Ventil',
+    },
+  })
+  await h.callback('inbound', media)
+  await h.callback('inbound', media)
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(photoAnalysis).not.toHaveBeenCalled()
+  expect(h.engine.world().tickets[h.id]?.contractorId).toBe(other.id)
+  expect(
+    h.engine
+      .eventsOfCase(h.c.id)
+      .some((e) => e.payload.type === 'contractor.message_received' && e.payload.visitEvidence),
+  ).toBe(false)
 })
 
 const coldApartment = 'in der wohnung ist es kalt die heizung funktioniert nicht'

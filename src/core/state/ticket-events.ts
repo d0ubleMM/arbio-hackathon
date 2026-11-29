@@ -7,7 +7,7 @@ import {
 } from './status'
 import type { TicketEventMovingCases } from './status'
 import { isDefined, lookup, optional, union, unique } from './util'
-import { changeCases, knownCases, putTicket } from './world'
+import { changeCase, changeCases, knownCases, putTicket } from './world'
 import type { Handlers } from './world'
 
 /**
@@ -179,7 +179,29 @@ export const ticketHandlers = {
   ),
 
   // What a contractor wrote is kept in the log; only its interpretation (accepted, scheduled, reported) is state.
-  'contractor.message_received': (world) => world,
+  'contractor.message_received': (world, p, at) => {
+    const evidence = p.visitEvidence
+    if (!evidence || evidence.ticketId !== p.ticketId || evidence.contractorId !== p.contractorId ||
+      !p.mediaIds.includes(evidence.mediaId) || (evidence.voiceMediaId && !p.mediaIds.includes(evidence.voiceMediaId))) return world
+    const ticket = lookup(world.tickets, evidence.ticketId)
+    const cs = lookup(world.cases, evidence.caseId)
+    if (!ticket || ticket.mergedInto || ticket.contractorId !== p.contractorId || !ticket.caseIds.includes(evidence.caseId) ||
+      !cs?.ticketIds.includes(ticket.id) || !['accepted','scheduled','awaiting_follow_up'].includes(ticket.status)) return world
+    const previous = ticket.visitEvidence ?? []
+    if (previous.some(item => item.mediaId === evidence.mediaId)) return world
+    if (evidence.phase === 'after' && !previous.some(item => item.kind === 'photo' && item.phase === 'before' &&
+      item.caseId === evidence.caseId && item.contractorId === evidence.contractorId && item.visitId === evidence.visitId &&
+      item.subject === evidence.subject && item.mediaId === evidence.beforeMediaId)) return world
+    const updated = putTicket(world, { ...ticket, visitEvidence: [...previous, evidence] })
+    return changeCase(updated, evidence.caseId, c => {
+      const items = [{ mediaId: evidence.mediaId, kind: evidence.kind },
+        ...(evidence.voiceMediaId ? [{ mediaId: evidence.voiceMediaId, kind: 'audio' as const }] : [])]
+      const added = items.filter(item => !c.media.some(m => m.mediaId === item.mediaId))
+      return added.length ? { ...c, media: [...c.media, ...added.map(item => ({
+        ...item, origin: 'contractor' as const, capturedLive: false, at, label: evidence.subject,
+      }))] } : c
+    })
+  },
 
   'ticket.work_reported': onTicket(
     (t, p, at) => ({
