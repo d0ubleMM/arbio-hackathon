@@ -43,6 +43,7 @@ export interface BackofficeRouteInfo {
   activeTab: InboxTab
   caseId?: string
   ticketId?: string
+  questionId?: string
 }
 
 export interface BackofficeContextSnapshot {
@@ -172,6 +173,10 @@ export function parseBackofficeRoute(pathname: string): BackofficeRouteInfo {
     if (ticketId) return { activeTab: 'tickets', ticketId }
     return { activeTab: params.get('view') === 'cases' ? 'cases' : 'tickets' }
   }
+  if (clean === '/staff') {
+    const questionId = new URLSearchParams(search).get('question')
+    if (questionId) return { activeTab: 'questions', questionId }
+  }
   if (clean === '/staff/knowledge') return { activeTab: 'rules' }
   return { activeTab: 'questions' }
 }
@@ -207,12 +212,13 @@ export function buildBackofficeUiContext(snapshot: BackofficeContextSnapshot): S
   const tab = compatibleTab(snapshot.pathname, snapshot.activeTab) ? snapshot.activeTab! : route.activeTab
 
   let focused: FocusedBackofficeItem | undefined
+  // Keep the routed record even when the inbox snapshot is missing it. The server can then reject stale focus.
   if (route.caseId !== undefined) {
-    if (itemExistsInInbox(snapshot.inbox, 'case', route.caseId)) {
-      focused = { kind: 'case', id: route.caseId }
-    }
-  } else if (route.ticketId && itemExistsInInbox(snapshot.inbox, 'ticket', route.ticketId)) {
+    focused = { kind: 'case', id: route.caseId }
+  } else if (route.ticketId) {
     focused = { kind: 'ticket', id: route.ticketId }
+  } else if (route.questionId) {
+    focused = { kind: 'question', id: route.questionId }
   } else if (snapshot.focused && compatibleFocus(snapshot.pathname, snapshot.focused) && itemExistsInInbox(snapshot.inbox, snapshot.focused.kind, snapshot.focused.id)) {
     focused = snapshot.focused
   }

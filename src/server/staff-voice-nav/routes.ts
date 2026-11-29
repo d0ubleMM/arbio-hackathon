@@ -20,7 +20,8 @@ const MAX_AUDIO_BYTES = 2 * 1024 * 1024
 const MAX_JSON_BYTES = 32 * 1024
 const MAX_LOCAL_STT_CONCURRENCY = 4
 const SECOND_FACTOR_WINDOW_MS = 5 * 60_000
-const MAX_SECOND_FACTOR_FAILURES_PER_WINDOW = 5
+const MAX_SESSION_SECOND_FACTOR_FAILURES = 5
+const MAX_TOTAL_SECOND_FACTOR_FAILURES = 25
 
 const INBOX_TABS = ['questions', 'cases', 'issues', 'tickets', 'notices', 'rules'] as const
 const ITEM_KINDS = ['question', 'case', 'issue', 'ticket', 'notice', 'rule'] as const
@@ -150,39 +151,20 @@ export function createStaffVoiceNavRoutes(
 
   const securityClock = options.securityClock ?? deps.clock
   let transcribing = 0
-  const secondFactorFailureBuckets = new Map<string, number[]>()
+  const secondFactorFailures: { sessionHash: string; at: number }[] = []
 
-  function checkSecondFactorThrottle(staffId: StaffId): { ok: true } | { ok: false; retryAfterSeconds: number } {
-    const staffBudget = deps.rateLimiter.take('staff-nav-2fa:' + staffId)
-    if (!staffBudget.ok) {
-      return { ok: false, retryAfterSeconds: staffBudget.retryAfterSeconds ?? 60 }
-    }
-    const globalBudget = deps.rateLimiter.take('staff-nav-2fa:global')
-    if (!globalBudget.ok) {
-      return { ok: false, retryAfterSeconds: globalBudget.retryAfterSeconds ?? 60 }
-    }
-    const nowMs = securityClock.now().getTime()
-    const cutoff = nowMs - SECOND_FACTOR_WINDOW_MS
-    for (const key of [staffId, '__global__']) {
-      const timestamps = (secondFactorFailureBuckets.get(key) ?? []).filter((t) => t > cutoff)
-      secondFactorFailureBuckets.set(key, timestamps)
-      if (timestamps.length >= MAX_SECOND_FACTOR_FAILURES_PER_WINDOW) {
-        const retryMs = Math.max(1000, timestamps[0] + SECOND_FACTOR_WINDOW_MS - nowMs)
-        return { ok: false, retryAfterSeconds: Math.ceil(retryMs / 1000) }
-      }
-    }
-    return { ok: true }
+  function checkSecondFactorThrottle(sessionHash: string): { ok: true } | { ok: false; retryAfterSeconds: number } {
+    const now = securityClock.now().getTime()
+    const cutoff = now - SECOND_FACTOR_WINDOW_MS
+    while (secondFactorFailures.length && secondFactorFailures[0].at <= cutoff) secondFactorFailures.shift()
+    const sessionFailures = secondFactorFailures.filter((attempt) => attempt.sessionHash === sessionHash)
+    const next = Math.max(
+      sessionFailures.length >= MAX_SESSION_SECOND_FACTOR_FAILURES ? sessionFailures[0].at + SECOND_FACTOR_WINDOW_MS : now,
+      secondFactorFailures.length >= MAX_TOTAL_SECOND_FACTOR_FAILURES ? secondFactorFailures[0].at + SECOND_FACTOR_WINDOW_MS : now,
+    )
+    return next === now ? { ok: true } : { ok: false, retryAfterSeconds: Math.ceil((next - now) / 1000) }
   }
 
-  function recordSecondFactorFailure(staffId: StaffId): void {
-    const nowMs = securityClock.now().getTime()
-    const cutoff = nowMs - SECOND_FACTOR_WINDOW_MS
-    for (const key of [staffId, '__global__']) {
-      const timestamps = (secondFactorFailureBuckets.get(key) ?? []).filter((t) => t > cutoff)
-      timestamps.push(nowMs)
-      secondFactorFailureBuckets.set(key, timestamps)
-    }
-  }
   const localWhisper = deps.config.localWhisper
   const localSttAvailable = commandsAvailable && Boolean(options.transcribe ?? localWhisper?.modelPath)
   const transcribe =
@@ -371,7 +353,7 @@ export function createStaffVoiceNavRoutes(
   sub.post('/confirm', async (ctx) => {
     const staffId = ctx.get('staffId')
     const sessionHash = ctx.get('sessionHash')
-    const budget = deps.rateLimiter.take('staff-nav-confirm:' + staffId, 5)
+    const budget = deps.rateLimiter.take('staff-nav-confirm:' + sessionHash, 5)
     if (!budget.ok) {
       if (budget.retryAfterSeconds) ctx.header('Retry-After', String(budget.retryAfterSeconds))
       return ctx.body(null, 429)
@@ -394,7 +376,7 @@ export function createStaffVoiceNavRoutes(
       verifySecondFactor:
         passcode !== undefined && verify
           ? () => {
-              const throttle = checkSecondFactorThrottle(staffId)
+              const throttle = checkSecondFactorThrottle(sessionHash)
               if (!throttle.ok) {
                 secondFactorThrottled = true
                 secondFactorRetryAfter = throttle.retryAfterSeconds
@@ -402,7 +384,7 @@ export function createStaffVoiceNavRoutes(
               }
               const valid = verify(passcode)
               if (!valid) {
-                recordSecondFactorFailure(staffId)
+                secondFactorFailures.push({ sessionHash, at: securityClock.now().getTime() })
                 return { ok: false }
               }
               return { ok: true }

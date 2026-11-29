@@ -632,9 +632,9 @@ The only generation trigger is the signed-in highlighted card. Concurrent reques
 
 The new cache starts cold after upgrading from PR #58's directory cache. A bounded SQLite file at `dataDir/ticket-artwork.sqlite` retains up to 48 results across restarts. It stores keyed description digests and either motif identifiers or raster bytes. The sheet, selection and generation settings determine which cached entries are current. A generated app secret or a SQLite failure keeps new results in process memory.
 
-Both type checks, the web build and 191 focused tests passed. Mounted Chromium exercised live card updates, stale responses, image retry, drawer cache reuse, the ticket URL and keyboard dismissal, and the fee summary at mobile width. The tests used synthetic tickets and mocked Gemini responses. Live credential verification remains pending.
+Both type checks, the web build and 211 focused tests passed. Mounted Chromium exercised live card updates, stale responses, image retry, drawer cache reuse, the ticket URL and keyboard dismissal, and the fee summary at mobile width. The automated tests used synthetic tickets and mocked Gemini responses. A separate live smoke ran the shipped provider with two synthetic descriptions. Gemini Decisions matched a radiator quote to the heating quote motif. For a broken awning crank, Decisions and Interactions returned a validated JPEG (115,557 bytes).
 
-Independent Claude review is pending for `git diff 6d44ded d42fcdc -- src web tests .env.example`. Review the staff and origin guards, safe provider inputs for building and unit tickets, response size limits, cache and generation bounds, stale image handling, and the active question and ticket-history behavior in the Desk.
+Claude reviewed the provider and guards and cleared the fixes in `9344065..acfe7b1`. The review led to stricter handling of scoped secrets and contact names, validation of model probabilities, session checks before each provider call and backoff for errors. Large scopes may use category-only art. A failed raster response follows per-card backoff, and secondary placements use cache-only reads. PR #61 records the release checks.
 
 ## Staff Voice Dock release
 
@@ -644,7 +644,9 @@ The dock stages mutations with their target and scope for 45 seconds. Confirmati
 
 Both TypeScript checks, the web build, the 239-test web suite and the 2,858-test focused server suite passed. The two Chromium suites exercised the shared shell, microphone controls, navigation and confirmation, including a test through the real engine writer. A separate composition-root smoke signed in and recognized a synthetic spoken command through installed Whisper. Live Gemini and Gradium calls and a physical microphone remain unverified on this release candidate.
 
-Independent Claude review is pending for the code in `git diff 85ece64..1e51414`. Review the authenticated mount and redaction, the session and authenticator checks at confirmation, the quote and hand-back events, the live-call guards and the shared inbox stream. Run `npx vitest run src/server/staff-voice-nav tests/staff-voice-nav src/server/http` and the two Chromium scripts under `tests/staff-voice-nav/`.
+Claude’s independent review found that one session could exhaust the shared authenticator budget, a missing inbox item could erase the case focus, and an unanswered quote had no retry window. Commit `c6f3df4` gives each session its own failure limit and retains an account-wide limit, checks the code after the serialized state check, preserves the focus from the URL, and permits a manual retry of an unanswered enquiry after one hour. The same authenticator code remains single-use across sessions. The classic desk uses its existing staff authorization. It does not use the voice authenticator.
+
+The review follow-up passed 717 focused server tests and 242 web tests, both TypeScript checks, the web build and both Chromium suites. A local HTTPS reverse proxy forwarded to the HTTP composition root with a different host. The mounted command accepted the configured origin and rejected a foreign origin. The guest-wait test confirmed that guidance survives a pending reply and reaches the next eligible decision. A mutable external resolver test confirmed that a fresh scrubber picks up a changed secret. Claude re-review is pending for `git diff ec04baa..c6f3df4`.
 
 ## Guest acoustic service recovery
 

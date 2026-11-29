@@ -1,5 +1,6 @@
 import type {
   CaseId,
+  EffectId,
   IsoTime,
   QuestionId,
   RuleProposalId,
@@ -255,7 +256,7 @@ export type ConfirmPendingResponse =
     }
 
 export type StagedMutation =
-  | { kind: 'request_quote'; questionId: QuestionId }
+  | { kind: 'request_quote'; questionId: QuestionId; outstandingId?: EffectId }
   | {
       kind: 'answer_question'
       questionId: QuestionId
