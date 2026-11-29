@@ -43,8 +43,9 @@ export async function compareCleaningPair(runtime: Runtime, input: Parameters<Co
   const unclear = de ? 'Diese Stelle lässt sich noch nicht sicher vergleichen.' : 'I cannot reliably compare this spot yet.'
   const next = de ? 'Geh etwas zurück und zeig die betroffene Stelle mit einem festen Orientierungspunkt.' :
     'Step back and show the affected spot together with a fixed landmark.'
+  const missing = de ? 'Für diese Stelle liegt kein freigegebenes Vergleichsfoto vor.' : 'There is no approved reference photo for this spot.'
   const target = input.targetArea && ['kitchen', 'bathroom', 'bedding'].includes(input.targetArea) ? input.targetArea : undefined
-  if (!input.reference && !target) return { verdict: 'unclear', sameArea: false, observation: unclear, nextView: next }
+  if (!input.reference && !target) return { verdict: 'unclear', sameArea: false, observation: missing, nextView: next }
   const parts: InputPart[] = [{ type: 'text', text: 'Answer language: ' + (languageTag(input.language) ?? 'en') +
     '. Established target area: ' + (target ?? 'none') + '.' }]
   if (input.reference) {
@@ -66,7 +67,6 @@ export async function compareCleaningPair(runtime: Runtime, input: Parameters<Co
   const verdict = sameArea && observation && !inconsistent ? result.verdict : 'unclear'
   const currentDirt = !inconsistent && target && (!input.reference || sameArea) && verdict !== 'clean' && result.marked_dirt_in_target && dirt
     ? { area: target, observation: dirt } : undefined
-  const missing = de ? 'Für diese Stelle liegt kein freigegebenes Vergleichsfoto vor.' : 'There is no approved reference photo for this spot.'
   const guidance = cleanLine(result.next_view, 200)
   const nextView = !input.reference || !guidance || (de && /\b(?:Sie|Ihr(?:e|en|em|er|es)?)\b/u.test(guidance)) ? next : guidance
   return { verdict, sameArea, observation: !input.reference ? missing : verdict === 'unclear' ? unclear : observation,

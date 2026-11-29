@@ -304,7 +304,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
   if (settable !== undefined) {
     runtime.settable = settable
-    runtime.simDeps = simDepsOf({ journal, engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests })
+    runtime.simDeps = simDepsOf({ journal, engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests, restoreReferenceMedia: () => catalog.install(media) })
   }
   if (live !== undefined) runtime.live = live
   return runtime
@@ -321,6 +321,7 @@ function simDepsOf(input: {
   logger: Logger
   store: EventStore
   media: ReturnType<typeof createFsMediaStore>
+  restoreReferenceMedia(): Promise<void>
   verificationRequests: ReturnType<typeof createVerificationRequestStore>
 }): SimDeps & { recoverReset(): Promise<void> } {
   const { engine, directory, clock, adapters } = input
@@ -341,6 +342,7 @@ function simDepsOf(input: {
         if (!await adapters.analyticsSink.clear()) throw new Error('Could not clear demo analytics')
         await input.store.clear()
         await input.media.clear()
+        await input.restoreReferenceMedia()
         input.verificationRequests.clearAll()
         adapters.replayChannel.clear()
         directory.reset()
