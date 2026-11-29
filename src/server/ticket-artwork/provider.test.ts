@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { TICKET_ARTWORK_SHEET } from '../../shared/ticket-artwork'
-import { createArtworkProvider, MAX_TICKET_ARTWORK_IMAGE_BYTES } from './provider'
+import { artworkCacheNamespace, createArtworkProvider, MAX_TICKET_ARTWORK_IMAGE_BYTES } from './provider'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR0sAAAAASUVORK5CYII=', 'base64')
 const positive = 'Subject: radiator fault. Action: approve heating repair quote.'
@@ -114,5 +114,37 @@ describe('Gemini ticket artwork', () => {
 
     await expect(artwork(noFit)).rejects.toThrow('Invalid Gemini artwork match response')
     expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects an incomplete probability map before paying for image generation', async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ answers: {
+      best_match: { type: 'choice', choice: 'wifi', confidence: 0.95, probabilities: { heating: 0.02 } },
+      close_fit: { type: 'noul', noul: 0.95 },
+    } }))
+    await expect(createArtworkProvider('test', undefined, send)(positive)).rejects.toThrow('Missing Gemini artwork match probability')
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses default models for blank settings and skips an inactive second request', async () => {
+    const send = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(decision('generate_new', 0.95, 0.02))
+      .mockResolvedValueOnce(decision('generate_new', 0.95, 0.02))
+      .mockResolvedValueOnce(generated(inlineImage()))
+    const artwork = createArtworkProvider('test', ' ', send, '')
+    const active = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false)
+    await expect(artwork(noFit, active)).rejects.toMatchObject({ reason: 'inactive', phase: 'generation' })
+    expect(send).toHaveBeenCalledTimes(1)
+
+    await expect(artwork(noFit)).resolves.toMatchObject({ kind: 'image' })
+    expect(JSON.parse(String(send.mock.calls[0]?.[1]?.body)).model).toBe('gemini-decision-1')
+    expect(JSON.parse(String(send.mock.calls[2]?.[1]?.body)).model).toBe('gemini-3.1-flash-image')
+  })
+
+  it('invalidates persisted artwork when the models change', () => {
+    const current = artworkCacheNamespace()
+    expect(current).toMatch(/^[a-f0-9]{64}$/)
+    expect(artworkCacheNamespace('', ' ')).toBe(current)
+    expect(artworkCacheNamespace('other-decision-model')).not.toBe(current)
+    expect(artworkCacheNamespace(undefined, 'other-image-model')).not.toBe(current)
   })
 })
