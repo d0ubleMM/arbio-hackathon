@@ -2062,6 +2062,16 @@ it
     expect(h.engine.world().tickets[h.id]?.arrival).toBeUndefined()
     await h.crewSend('Ich konnte das nur provisorisch abdichten.')
     expect(h.engine.world().tickets[h.id]?.reports).toHaveLength(1)
+    await h.crewSend('Wie ist der Zugang zum Auftrag geregelt?')
+    expect(
+      Object.values(h.engine.world().questions).filter((q) => q.bundleKey.startsWith('crew-whatsapp-question/')),
+    ).toHaveLength(0)
+    for (const prompt of ['Welche Aufträge habe ich?', 'Auftrag #' + crewTicketRef(h.id)]) {
+      await h.crewSend(prompt)
+      const reply = h.sent.filter((m) => m.phone === tradesPhone).at(-1)?.text
+      expect(reply).toContain('Bestätigung des Gasts')
+      expect(reply).not.toContain('übernehmen')
+    }
     await h.crewSend('Wie ist der Stand?')
     expect(h.sent.filter((m) => m.phone === tradesPhone).at(-1)?.text).toMatch(/Bestätigung|bestätigt/iu)
     await h.callback('inbound', h.incoming('Ja'))

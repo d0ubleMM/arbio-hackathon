@@ -34,9 +34,9 @@ const digest = (s: string) => createHash('sha256').update(s).digest('hex')
 export const crewTicketRef = (id: string) => digest(id).slice(0, 8).toUpperCase()
 const roster = (jobs: TicketState[]) => JSON.stringify(jobs.map((t) => t.id).sort())
 const ref = (t: TicketState) => crewTicketRef(t.id)
-const active = (t: TicketState) =>
-  !t.mergedInto &&
-  ['dispatching', 'dispatched', 'accepted', 'scheduled', 'awaiting_follow_up', 'done_unconfirmed'].includes(t.status)
+const acceptsUpdates = (t: TicketState) =>
+  ['dispatching', 'dispatched', 'accepted', 'scheduled', 'awaiting_follow_up'].includes(t.status)
+const visible = (t: TicketState) => !t.mergedInto && (acceptsUpdates(t) || t.status === 'done_unconfirmed')
 const selectCommand = /^(?:(?:auftrag|job)\s+#?|#)([a-f0-9]{8})$/iu
 const stale = 'Dieser Auftrag oder die Einsatzzeit hat sich geändert. Frag mich nach deinen aktuellen Aufträgen.'
 const help =
@@ -68,7 +68,7 @@ export function createCrewChat(
   const allowed = (phone: string, id: ContractorId) =>
     member(phone) === id && !!deps.directory.getContractor(id) && !db.peer(phone)
   const jobs = (world: WorldState, id: ContractorId) =>
-    Object.values(world.tickets).filter((t) => active(t) && t.contractorId === id)
+    Object.values(world.tickets).filter((t) => visible(t) && t.contractorId === id)
   const jobFrom = (w: WorldState, s: CrewScope) =>
     s.ticket && Object.hasOwn(w.tickets, s.ticket) ? w.tickets[s.ticket] : undefined
   // Reassignment, even back to the same firm, invalidates a queued command.
@@ -109,7 +109,7 @@ export function createCrewChat(
     const t = jobFrom(world, s)
     return (
       !!t &&
-      active(t) &&
+      visible(t) &&
       t.contractorId === s.member &&
       (!s.caseIds || JSON.stringify(s.caseIds) === JSON.stringify(t.caseIds)) &&
       !!s.assignment &&
@@ -196,10 +196,8 @@ export function createCrewChat(
         .filter((row) => row.scope.ticket)
       if (scoped.length === 1) {
         const { job, scope } = scoped[0]!
-        return reply(
-          'Dein Auftrag #' + ref(job) + ' · ' + scrub(job, job.title) + ' · ' + states[job.status] + '. ' + help,
-          scope,
-        )
+        const summary = 'Dein Auftrag #' + ref(job) + ' · ' + scrub(job, job.title) + ' · ' + states[job.status] + '.'
+        return reply(acceptsUpdates(job) ? summary + ' ' + help : summary, scope)
       }
       reply('Du hast mehrere Aufträge. Antworte direkt auf die Nachricht zu dem Einsatz, den du meinst.', {
         ...base,
@@ -242,19 +240,18 @@ export function createCrewChat(
       return !s.ticket && !m.context?.message_uuid && !selectCommand.test(text) && all.length > 1
         ? listJobs()
         : reply(stale)
-    if (s.jobCard && m.context?.message_uuid) db.crew.select(m.from, s.member, t.id, s.assignment!, at, roster(all))
+    const selecting = selectCommand.test(text)
+    if (selecting || (s.jobCard && m.context?.message_uuid))
+      db.crew.select(m.from, s.member, t.id, s.assignment!, at, roster(all))
     const latestScope = () => {
       const updated = deps.engine.world().tickets[t.id]
-      if (!updated || updated.contractorId !== s.member || !active(updated) || assignment(updated)?.id !== s.assignment)
+      if (!updated || updated.contractorId !== s.member || !visible(updated) || assignment(updated)?.id !== s.assignment)
         return base
       return scopeFor(updated, s.member, now())
     }
     const status = () => reply('Auftrag #' + ref(t) + ' · ' + states[t.status] + '.', s)
-    if (selectCommand.test(text)) {
-      db.crew.select(m.from, s.member, t.id, s.assignment!, at, roster(all))
-      return reply('Auftrag #' + ref(t) + ' ist ausgewählt. ' + help, s)
-    }
-    if (asksStatus(text) || t.status === 'done_unconfirmed') return status()
+    if (!acceptsUpdates(t) || asksStatus(text)) return status()
+    if (selecting) return reply('Auftrag #' + ref(t) + ' ist ausgewählt. ' + help, s)
     const legacyConfirm = /^(?:bestätigen|bestaetigen|confirm)\s+([A-F0-9]{8})$/iu.exec(text)
     const token = legacyConfirm?.[1]?.toUpperCase() ?? (agreement.test(text) ? s.draftToken : undefined)
     let command: Command | undefined
@@ -397,7 +394,7 @@ export function createCrewChat(
               },
             },
           ],
-          (w) => authorized(m.from, s, w) && w.tickets[t.id] === t && !exists(),
+          (w) => w.tickets[t.id] === t && acceptsUpdates(t) && authorized(m.from, s, w) && !exists(),
           { atomic: true },
         )
         if (!written.length && !exists()) return reply(stale)
