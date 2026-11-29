@@ -146,7 +146,8 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
   const returnFormId = useId()
   const [returnForm, setReturnForm] = useState<HTMLFormElement | null>(null)
   const [chatReturned, setChatReturned] = useState(false)
-  const fromChats = useLocation().hash === '#conv-title'
+  const { hash } = useLocation()
+  const [fromChats] = useState(() => hash === '#conv-title')
   const canInsert = !busy && !draft.trim()
   const canTake = view.staffControl === 'available' || (!view.staffControl && view.handledBy === 'assistant')
   function insertSuggestion(text: string) {
@@ -269,7 +270,7 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
         </div>
 
         <div className="case-main">
-          <CaseConversation view={view} lang={lang} busy={busy} example={!!demo} onTakeover={canTake ? onTakeover : undefined} onMessage={onMessage}
+          <CaseConversation view={view} lang={lang} busy={busy} example={!!demo} fromChats={fromChats} onTakeover={canTake ? onTakeover : undefined} onMessage={onMessage}
             draft={draft} setDraft={setDraft} composer={composer} composerSend={composerSend} />
           <section className="panel" aria-labelledby="timeline-title">
             <h2 id="timeline-title" className="panel__title">
@@ -437,8 +438,8 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
   )
 }
 
-function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, draft, setDraft, composer, composerSend }: {
-  view: StaffCaseView; lang: Lang; busy: boolean; example: boolean; onTakeover?: () => void
+function CaseConversation({ view, lang, busy, example, fromChats, onTakeover, onMessage, draft, setDraft, composer, composerSend }: {
+  view: StaffCaseView; lang: Lang; busy: boolean; example: boolean; fromChats: boolean; onTakeover?: () => void
   onMessage: (text: string, requestId: string) => Promise<boolean>
   draft: string; setDraft: Dispatch<SetStateAction<string>>; composer: RefObject<HTMLInputElement | null>
   composerSend: RefObject<CallComposerSend | null>
@@ -503,7 +504,7 @@ function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, dr
   return (
     <section className="panel" aria-labelledby="conv-title">
       <h2 id="conv-title" className="panel__title" ref={heading} tabIndex={-1}>
-        {hash === '#conv-title' && view.guestName ? t('chats.withResident', { name: view.guestName }) : t('case.conversation')}
+        {fromChats && view.guestName ? t('chats.withResident', { name: view.guestName }) : t('case.conversation')}
       </h2>
       <ol className="transcript" tabIndex={0} aria-labelledby="conv-title" ref={transcript} onScroll={event => {
         const list = event.currentTarget

@@ -39,12 +39,10 @@
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .resident-chat__arrow { grid-area: arrow; color: var(--muted); }
-#conv-title { scroll-margin-top: 20px; }
 @media (max-width: 650px) {
   .resident-chats { padding: 20px 14px 32px; }
   .resident-chat { grid-template-columns: 34px minmax(0, 1fr) auto; gap: 3px 9px; padding: 12px;
     grid-template-areas: 'avatar name time' 'avatar unit unit' 'avatar preview preview'; }
   .resident-chat__avatar { width: 34px; height: 34px; font-size: 12px; }
   .resident-chat__arrow { display: none; }
-  #conv-title { scroll-margin-top: 76px; }
 }

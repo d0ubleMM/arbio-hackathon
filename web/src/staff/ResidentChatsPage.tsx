@@ -37,7 +37,7 @@ function Chats({ demo, enabled, onSignedOut }: { demo: string | null; enabled: b
   return <main className="resident-chats">
     <header className="workspace-heading">
       <h1>{t('staff.nav.chats')}</h1>
-      {view && <span className="resident-chats__count">{chats.length}</span>}
+      {view && <span className="resident-chats__count"><span className="visually-hidden">{t('chats.total')} </span>{chats.length}</span>}
     </header>
     {error && <p role="alert" className="banner banner--wait">
       {errorText(t, error)} <button type="button" className="link-button" onClick={reload}>{t('common.retry')}</button>
@@ -46,7 +46,10 @@ function Chats({ demo, enabled, onSignedOut }: { demo: string | null; enabled: b
     {view && <>
       <input className="input resident-chats__search" type="search" value={query} aria-label={t('chats.search')}
         placeholder={t('chats.search')} onChange={event => setQuery(event.target.value)} />
-      {visible.length === 0 ? <p role="status" className="resident-chats__empty">{t(chats.length ? 'chats.noResults' : 'chats.empty')}</p> :
+      <p role="status" aria-atomic="true" className={visible.length ? 'visually-hidden' : 'resident-chats__empty'}>
+        {visible.length === 0 ? t(chats.length ? 'chats.noResults' : 'chats.empty') : term && `${t('chats.total')} ${visible.length}`}
+      </p>
+      {visible.length > 0 &&
         <ul className="resident-chats__list">
           {visible.map(row => {
             const { chat } = row

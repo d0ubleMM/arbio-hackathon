@@ -31,8 +31,10 @@ describe('operational links and design examples', () => {
     for (const name of ['staff-case-heating', 'staff-case-cleanliness']) {
       const fixture = findFixture(name)!
       expect(list).toContain(fixturePath(fixture) + '#conv-title')
+      const backLink = render(fixturePath(fixture) + '#conv-title').match(/<a\b[^>]*class="workspace-back"[^>]*>/)?.[0]
+      expect(backLink).toContain('href="' + path + '"')
     }
-    expect(render('/staff/chats')).not.toContain('Carlos Medina')
+    expect(render('/staff/chats')).not.toContain('resident-chats__list')
   })
 
   it('requires a personal booking link for guest messages and team contact', () => {
