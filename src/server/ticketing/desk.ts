@@ -105,7 +105,7 @@ export function registerTicketDesk(app:Hono<AppEnv>,deps:HttpDeps) {
       (!refund || validDeskRefund({...input,scope},[w.cases[cs.id]])),{atomic:true})
     const saved = own(deps.engine.world().tickets,ticketId)
     if (saved) return prior(deps,saved,input.requestId) === receipt.signature ? c.json({ticketId}) : conflict(c)
-    if (ref) {
+    if (source?.kind === 'conversation' && ref) {
       const filing = caseCallFiling(deps,cs.id)
       if (filing?.ref === ref && (filing.status === 'filed' || filing.status === 'approved') && filing.ticketIds.length)
         return c.json({ticketId:filing.ticketIds[0],ticketIds:filing.ticketIds,alreadyFiled:true})

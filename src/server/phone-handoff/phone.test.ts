@@ -365,6 +365,11 @@ it('uses a case-scoped audio link with independent opt-in, two authenticated aud
     ])
     const [first] = Object.values(f.deps.engine.world().tickets)
     expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'filed',ticketIds:[first!.id]})
+    const unbound = await f.mainApp.fetch(json('POST','/api/staff/ticket-desk',{
+      requestId:randomUUID(),caseId:f.id,title:'Unrelated work',brief:'An older tab did not identify a conversation.',
+      team:'cleaning',priority:'normal',scope:'reservation',needsAccess:false,purpose:'service',
+    },f.staff))
+    expect(unbound.status).toBe(409)
     const replay = fillPanel(f, ref, false, first!.title, first!.brief.problem[0])
     await replay.create()
     expect(replay.getState().notice).toBe('filed')
