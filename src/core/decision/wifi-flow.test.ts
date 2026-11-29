@@ -58,7 +58,7 @@ describe('the whole guest message determines whether the Wi-Fi case can close', 
     { message: mixed, restored: true, recoveryOnly: false },
   ])('handles a fresh or already open case for "$message"', async ({ message, restored, recoveryOnly }) => {
     for (const existing of [false, true]) {
-      const { engine, say, c, lastAgent } = await startWifiCase('de', h => {
+      const { engine, say, c } = await startWifiCase('de', h => {
         const model = h.deps.models.perception
         h.deps.models.perception = {
           ...model,
@@ -82,7 +82,7 @@ describe('the whole guest message determines whether the Wi-Fi case can close', 
         expect(c().status === 'resolved').toBe(recoveryOnly)
         if (recoveryOnly) {
           expect(c().resolution.confirmedBy).toBe('guest')
-          expect(lastAgent()?.kind).toBe('closing')
+          expect(c().transcript.filter(turn => turn.from === 'agent' && turn.kind === 'closing')).toHaveLength(1)
           expect(c().ticketIds).toEqual([])
           if (!existing) expect(c().selfHelp).toEqual([])
         } else {

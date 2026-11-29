@@ -100,6 +100,7 @@ async function desk() {
     )
   }
   return {
+    dir,
     upload: (path: string, bytes: Uint8Array<ArrayBuffer>) => pilot.app.request(origin + path, {
       method: 'POST', headers: { origin, 'content-type': 'video/mp4' }, body: bytes,
     }),
@@ -324,6 +325,8 @@ it('holds an outside maintenance assignment for staff, validates trade and terri
 const canPrepareVideo = ['ffmpeg', 'ffprobe'].every(bin => spawnSync(bin, ['-version'], {stdio: 'ignore'}).status === 0)
 it.skipIf(!canPrepareVideo)('requires an accepted job and a reviewed video for technician completion through the job link', async () => {
   const f = await desk(), cs = await f.open()
+  vi.stubEnv('DATA_DIR', f.dir)
+  releases.push(() => vi.unstubAllEnvs())
   await maintenance(f, cs)
   const job = await cs.job(), member = job.fieldJob.candidates![0]
   await f.json(f.post(cs.staffCase + '/jobs/' + job.id + '/actions', {

@@ -163,7 +163,10 @@ export function guestAnswerTurns(deps: HttpDeps, db: WhatsAppStore, valid: (stay
       return true
     }
     const actor = {kind:'guest',reservationId:peer.stay} as const
-    const batch: NewEvent[] = [{actor,payload:{type:'guest.message_received',caseId:active.id,messageId,text:text.slice(0,4000),via:'chat',mediaIds:[]}}, {actor,payload:effect}]
+    const batch: NewEvent[] = [{actor,payload:effect}]
+    if (active.status !== 'resolved' || effect.type !== 'compensation.answered') {
+      batch.unshift({actor,payload:{type:'guest.message_received',caseId:active.id,messageId,text:text.slice(0,4000),via:'chat',mediaIds:[]}})
+    }
     const written = await deps.engine.submit(batch, world => world.cases[active.id]?.lastSeq === active.lastSeq && authorized(),{atomic:true})
     if (!written.length) { refresh(); return true }
     say(effect.type === 'plan.correction_requested' ? l('Dein Änderungswunsch ist im Fall vermerkt.', 'Your requested change has been recorded.') :

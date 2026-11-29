@@ -17,8 +17,11 @@ import type {
   MediaVerdict,
   ModelRef,
   NewEvent,
+  VoiceEmotionResult,
   WorldState,
 } from '@core/contracts'
+import { hasNegativeVoiceEmotion } from '@core/contracts/voice-emotion'
+import { speechLanguage, spokenWords } from '@adapters/gradium/local-stt'
 import { attempt, errorKind, newEvent, PERCEPTION_ACTOR, type IoContext } from './context'
 import { flag, type AuthenticityLabel } from './flags'
 import { guestFactSpecs, playbookOf } from './lookup'
@@ -52,24 +55,41 @@ export async function transcribeRecording(
   input: { bytes: Uint8Array; mime: string; kind: 'audio' | 'video'; languageHint?: LanguageTag; maxSeconds?: number },
   fields: Record<string, string | undefined>,
 ): Promise<string | undefined> {
+  return (await readRecording(ctx, input, fields)).text
+}
+
+async function readRecording(
+  ctx: IoContext,
+  input: { bytes: Uint8Array; mime: string; kind: 'audio' | 'video'; languageHint?: LanguageTag; maxSeconds?: number },
+  fields: Record<string, string | undefined>,
+  guest?: { recognize: boolean },
+): Promise<{ text?: string; voiceEmotion?: VoiceEmotionResult }> {
   const maxSeconds = input.maxSeconds
   const prepared = await ctx.tools.extractAudio({ bytes: input.bytes, mime: input.mime, ...(maxSeconds === undefined ? {} : { maxSeconds }) })
   if (!prepared.ok) {
     ctx.deps.logger.info('engine io: narration skipped', { ...fields, reason: prepared.reason })
-    return undefined
+    return {}
   }
   const languageHint = input.languageHint
-  const transcript = await attempt(
+  const recognizer = guest?.recognize ? ctx.deps.models.voiceEmotion : undefined
+  const transcriber = guest ? ctx.deps.models.localSpeechToText : ctx.deps.models.speechToText
+  if (guest && !transcriber) ctx.deps.logger.info('engine io: local guest transcription unavailable', fields)
+  const transcript = transcriber === undefined ? undefined : await attempt(
     ctx,
     'transcription',
     fields,
-    () => ctx.deps.models.speechToText.transcribe({ audio: prepared.bytes, mime: prepared.mime, ...(languageHint === undefined ? {} : { languageHint }) }),
+    () => transcriber.transcribe({ audio: prepared.bytes, mime: prepared.mime,
+      ...(languageHint === undefined ? {} : { languageHint }), ...(guest?.recognize && { detectLanguage: true }) }),
     undefined,
   )
-  return cleanText(transcript?.text, 4_000)
+  const text = cleanText(guest && transcript ? spokenWords(transcript.text) : transcript?.text, 4_000)
+  const voiceEmotion = recognizer === undefined || (transcript && !text) ? undefined :
+    await attempt(ctx, 'acoustic classification', fields,
+      async () => recognizer.recognize(prepared.bytes, speechLanguage(languageHint, transcript?.detectedLanguage)), undefined)
+  return { text, voiceEmotion }
 }
 
-function narrationEvent(ctx: IoContext, caseState: CaseState, event: EventEnvelope<GuestMediaReceived>, text: string): NewEvent<GuestMessageReceived> {
+function narrationEvent(ctx: IoContext, caseState: CaseState, event: EventEnvelope<GuestMediaReceived>, text: string, voiceEmotion?: VoiceEmotionResult): NewEvent<GuestMessageReceived> {
   const payload: GuestMessageReceived = {
     type: 'guest.message_received',
     caseId: caseState.id,
@@ -77,6 +97,8 @@ function narrationEvent(ctx: IoContext, caseState: CaseState, event: EventEnvelo
     text,
     via: event.payload.kind === 'audio' ? 'voice' : 'video_narration',
     mediaIds: [event.payload.mediaId],
+    ...(event.payload.serviceReply === undefined ? {} : { serviceReply: event.payload.serviceReply }),
+    ...(voiceEmotion === undefined ? {} : { voiceEmotion }),
   }
   return newEvent({ kind: 'guest', reservationId: caseState.reservationId }, payload, event)
 }
@@ -276,8 +298,11 @@ export async function perceiveGuestMedia(ctx: IoContext, event: EventEnvelope<Gu
   if (event.payload.kind === 'video' || event.payload.kind === 'audio') {
     // A guest recording is heard only as far as the policy lets it be long, whatever length it declared.
     const maxSeconds = ctx.deps.policyRules.media.maxVideoSeconds
-    narration = await transcribeRecording(ctx, { bytes, mime: event.payload.mime, kind: event.payload.kind, languageHint: caseState.language, maxSeconds }, fields)
-    if (narration !== undefined) events.push(narrationEvent(ctx, caseState, event, narration))
+    const recognize = event.payload.kind === 'audio' && event.actor.kind === 'guest' && event.actor.reservationId === caseState.reservationId
+    const recording = await readRecording(ctx, { bytes, mime: event.payload.mime, kind: event.payload.kind, languageHint: caseState.language, maxSeconds }, fields, { recognize })
+    narration = recording.text
+    if (narration !== undefined || hasNegativeVoiceEmotion(recording.voiceEmotion))
+      events.push(narrationEvent(ctx, caseState, event, narration ?? '', recording.voiceEmotion))
   }
   // A voice recording has nothing to look at; what it says is read as a guest message.
   if (event.payload.kind !== 'audio') events.push(...(await analyze(ctx, caseState, event, bytes, narration)))

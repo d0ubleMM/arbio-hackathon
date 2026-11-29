@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { createVonageAuth } from '@adapters/vonage/auth'
-import { asId, type CaseId, type HttpDeps, type MediaId, type MediaKind, type MessageId } from '@core/contracts'
+import { asId, type CaseId, type HttpDeps, type MediaId, type MediaKind, type MessageId, type ServiceReplyContext } from '@core/contracts'
 import { guestMediaReceipt, withinGuestMediaBudget } from '../engine/media-budget'
 import type { WhatsAppConfig } from './provider'
 
@@ -23,6 +23,10 @@ const hardLimit = 16 * 1024 * 1024
 const maxTransfers = 3
 const retry = { status: 'retry' } as const
 const rejected = { status: 'rejected' } as const
+
+export function whatsAppMediaMessageId(providerMessageId: string): MessageId {
+  return asId<MessageId>('wa-media-' + createHash('sha256').update(providerMessageId.toLowerCase()).digest('hex'))
+}
 
 export function mediaUrl(value: string, base?: URL): URL | undefined {
   let url: URL
@@ -81,6 +85,7 @@ export function createWhatsAppMediaReader(deps: MediaDeps, config: WhatsAppConfi
       (type !== 'image' && type !== 'audio' && type !== 'video')
     )
       return rejected
+
     const item = message[type]
     const initial = item && mediaUrl(item.url)
     if (!initial) return rejected
@@ -151,20 +156,19 @@ export function createWhatsAppAttachment(
     caseId: CaseId,
     message: WhatsAppMediaMessage,
     stillPaired: () => boolean,
+    serviceReply?: ServiceReplyContext,
   ): Promise<WhatsAppAttachmentResult> {
     const type = message.message_type
     const caseState = () => deps.engine.world().cases[caseId]
     const authorized = () => caseState()?.channel === 'whatsapp' && stillPaired()
-    const open = () => authorized() && caseState()?.status !== 'resolved'
+    const open = () => authorized() && (caseState()?.status !== 'resolved' || serviceReply !== undefined && type === 'audio')
     if (
       !authorized() ||
       !messageId.safeParse(message.message_uuid).success ||
       (type !== 'image' && type !== 'audio' && type !== 'video')
     )
       return rejected
-    const sourceMessageId = asId<MessageId>(
-      'wa-media-' + createHash('sha256').update(message.message_uuid.toLowerCase()).digest('hex'),
-    )
+    const sourceMessageId = whatsAppMediaMessageId(message.message_uuid)
     const events = deps.engine.eventsOfCase(caseId)
     const saved = guestMediaReceipt(events, sourceMessageId)
     if (saved) return { status: 'attached', mediaId: saved }
@@ -177,7 +181,7 @@ export function createWhatsAppAttachment(
       if (file.status !== 'ready') return file
       const kind: MediaKind = type === 'image' ? 'photo' : type
       const result = await deps.engine.ingestGuestMedia(
-        { caseId, bytes: file.bytes, kind, sourceMessageId, declaredMime: file.mime, capturedLive: false },
+        { caseId, bytes: file.bytes, kind, sourceMessageId, declaredMime: file.mime, capturedLive: false, serviceReply: serviceReply ?? false },
         open,
       )
       if (result.ok) return { status: 'attached', mediaId: result.mediaId }

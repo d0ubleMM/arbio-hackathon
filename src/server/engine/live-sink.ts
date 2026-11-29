@@ -7,6 +7,7 @@ import type {
   Logger,
   MediaId,
   MediaStore,
+  MessageId,
   NewEvent,
   UploadValidator,
   WorldState,
@@ -18,7 +19,8 @@ import { canReviewCompletedWork, createCleaningComparison, type CleaningComparis
 /** The part of the engine the live sink talks to (an EngineHandle is one). */
 export interface LiveSinkHost {
   world(): WorldState
-  submit(events: NewEvent[]): Promise<EventEnvelope[]>
+  eventsOfCase(caseId: CaseId): EventEnvelope[]
+  submit(events: NewEvent[], when?: (world: WorldState) => boolean): Promise<EventEnvelope[]>
   completeLiveSession(result: LiveInspectionResult): Promise<void>
 }
 
@@ -56,6 +58,24 @@ export function createLiveSink(options: LiveSinkOptions): LiveSessionSink {
         canReviewCompletedWork(cleaningComparison, options.host()?.world(), caseRef as CaseId, sessionId),
       compareCleanliness: createCleaningComparison(cleaningComparison, media, options.uploadValidator, () => options.host()?.world()),
     }),
+    async guestVoiceTurn(turn, active) {
+      const host = requireHost(options)
+      const caseId = turn.caseRef as CaseId
+      const c = host.world().cases[caseId]
+      if (!c || c.liveSession?.sessionId !== turn.sessionId || !active()) return 'discarded'
+      const messageId = turn.messageId as MessageId
+      const saved = await host.submit([{ actor: { kind: 'guest', reservationId: c.reservationId }, payload: {
+        type: 'guest.message_received', caseId, messageId, via: 'live_session', voiceSource: 'call', serviceReply: false,
+        text: turn.text, mediaIds: [], voiceEmotion: turn.emotion,
+      } }], world => {
+        const current = world.cases[caseId]
+        return active() && !!current && current.reservationId === c.reservationId && current.unitId === c.unitId &&
+          !host.eventsOfCase(caseId).some(({payload}) => payload.type === 'guest.message_received' && payload.messageId === messageId) && current.liveSession?.status === 'started' && current.liveSession.sessionId === turn.sessionId
+      })
+      if (!saved.length) return 'discarded'
+      return saved.some(({payload}) => payload.type === 'case.handed_over' && payload.caseId === caseId) ? 'handover' : 'accepted'
+    },
+
     async storeMedia(input): Promise<{ mediaRef: string }> {
       const host = requireHost(options)
       const caseId = input.caseRef as CaseId

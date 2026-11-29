@@ -207,6 +207,7 @@ describe('a dripping tap, end to end', () => {
       systemActions: [],
       verifications: [],
       signals: [],
+      serviceFollowUp: { at: time(30), phase: 'scheduled' },
       resolution: {
         reopenCount: 0, checkSentAt: time(26), reportedWorked: true, resolvedAt: time(30), confirmedBy: 'guest',
         workCheck: { id: 'event_26', jobs: [{ ticketId: T1, reportCount: 1 }], guestInputCount: 2 },

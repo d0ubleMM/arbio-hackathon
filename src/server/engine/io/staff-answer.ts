@@ -60,9 +60,11 @@ function languageOf(ctx: IoContext, question: QuestionState, world: WorldState):
 }
 
 async function spokenText(ctx: IoContext, questionId: QuestionId, audio: { bytes: Uint8Array; mime: string }, language: LanguageTag): Promise<string | undefined> {
+  const local = ctx.deps.models.localSpeechToText
+  if (!local) return undefined
   const checked = ctx.deps.security.uploadValidator.validate({ bytes: audio.bytes, declaredMime: audio.mime, kind: 'audio' })
   if (!checked.ok) return undefined
-  const transcript = await attempt(ctx, 'staff transcription', { questionId }, () => ctx.deps.models.speechToText.transcribe({ audio: audio.bytes, mime: checked.mime, languageHint: language }), undefined)
+  const transcript = await attempt(ctx, 'staff transcription', { questionId }, () => local.transcribe({ audio: audio.bytes, mime: checked.mime, languageHint: language }), undefined)
   return cleanText(transcript?.text, MAX_ANSWER)
 }
 

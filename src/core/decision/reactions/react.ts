@@ -13,9 +13,11 @@ import { promptBefore, wifiReply } from '../wifi-reply'
 import { explainRouterLight, reportsFailedWifiStep, saysStillBroken, shortWifiAnswer, WIFI_CHECK, WIFI_FIRST_STEP } from '../../wifi'
 import type { CaseReopened, CaseState, CoreDeps, EventEnvelope, EventPayload, FactsAsserted, GuestMessageReceived, NewEvent, ResolutionReported, SelfHelpResult, TranscriptEntry, WorldState } from '@core/contracts'
 import { agentMaySpeak, caseOf, emit, factsAsserted, guestMessage, nowOf, playbookOf, timeZoneOf, type ReactionInput } from './context'
+import { acousticDistress, acousticDistressSignal, authenticatedGuestEmotion, hasNegativeVoiceEmotion } from '../../contracts/voice-emotion'
+import { classifyGuestTurn } from '@shared/human-call-intent'
 import { notifyOtherStaysOfOverrun } from './heating-notice'
 import { onDeviceEvent, onExternalMessageInterpreted } from './external'
-import { emergencyHandover, onFactsAssertedHandover, onHumanOfferAnswered, onHumanRequested, onMediaAnalyzedHandover, onSignalRaised } from './handover'
+import { emergencyHandover, handOver, onFactsAssertedHandover, onHumanOfferAnswered, onHumanRequested, onMediaAnalyzedHandover, onSignalRaised } from './handover'
 import {
   onClassifiedLookup,
   onGuestMessageLookup,
@@ -207,6 +209,18 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
         }
         return []
       }
+      if (c?.serviceFollowUp?.replyMessageId === payload.messageId || (c?.status === 'resolved' && payload.serviceReply)) return []
+      // The assisted call coordinator owns handovers for its own voice turns.
+      const soloInspection = payload.via === 'live_session' && payload.voiceSource === 'call'
+      if (c && c.status !== 'resolved' && (payload.mediaIds.length > 0 || soloInspection) &&
+          hasNegativeVoiceEmotion(authenticatedGuestEmotion({ ...event, payload }, c))) {
+        const intent = classifyGuestTurn(payload.text, true)
+        if (intent) {
+          const reason = intent === 'human_requested' ? 'guest_requested' : 'guest_distress'
+          return [...acousticDistressSignal(c), ...handOver(input(payload), c, reason, acousticDistress)]
+        }
+      }
+      if (payload.voiceEmotion && !payload.text.trim()) return []
       return [...onGuestMessage(input(payload)), ...onGuestMessageLookup(input(payload))]
     }
     case 'stay.changed':

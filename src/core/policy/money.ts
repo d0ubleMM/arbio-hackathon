@@ -1,3 +1,5 @@
+import { SERVICE_VOUCHER } from '../contracts/service-recovery'
+import { reportedIssue } from '../service-recovery/state'
 import { currentCompensationEntry, guestRequestedCompensation } from '../compensation-request'
 import type { CaseState, CompensationState, PolicyInput, PolicyRules, PolicySubject, PolicyVerdict, RuleEffect, Team } from '@core/contracts'
 import { alwaysHumanFinding, isAlwaysHuman } from './categories'
@@ -127,6 +129,15 @@ function refusal(input: PolicyInput, subject: CompensationSubject): Finding | un
       ruleId: POLICY_RULE.moneyAlreadyGranted,
       reason: 'the case was already granted compensation under this rule; a new proposal would replace that grant in the case record, so a person decides about more',
     }
+  }
+  if (subject.ruleId === SERVICE_VOUCHER) {
+    const limit = input.rules.money.serviceRecoveryVoucher
+    const stored = input.world.cases[input.case.id]
+    if (!stored?.serviceRecovery || !reportedIssue(stored) || !limit || !isMoney(limit) ||
+        subject.amount.amountMinor <= 0 || subject.amount.amountMinor > limit.amountMinor) {
+      return { ruleId: POLICY_RULE.moneyGuestRequest, reason: 'no eligible acoustic service recovery at this amount' }
+    }
+    return undefined
   }
   if (!guestRequestedCompensation(input.case)) return { ruleId: POLICY_RULE.moneyGuestRequest, reason: 'the guest has not requested compensation for this case' }
   return undefined

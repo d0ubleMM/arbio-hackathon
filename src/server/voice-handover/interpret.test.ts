@@ -1,5 +1,5 @@
 import { guestCallRequest } from '../../shared/human-call-entry'
-import { requestsHumanCall } from '../../shared/human-call-intent'
+import { onlyNonImmediateContact, requestsHumanCall } from '../../shared/human-call-intent'
 import { describe, expect, it } from 'vitest'
 import type { RedactedText } from '../../core/contracts/security'
 import { classifyGuestTurn, interpretStaffSteps, interpretStaffTurn } from './interpret'
@@ -51,6 +51,28 @@ describe('guest requests and emotion', () => {
     'She wants to talk to a human.', 'Do all guests talk to a human?', 'The handbook says “I am furious”.',
     "If I want to speak to a human, how does it work?", 'Can I talk to a human? Never mind.',
   ])('keeps the current conversation: %s', text => expect(classifyGuestTurn(safe(text))).toBeNull())
+
+  it('distinguishes contact scheduling from an incidental appointment when acoustics indicate distress', () => {
+    expect(classifyGuestTurn('Please call me back tomorrow.', true)).toBeNull()
+    expect(classifyGuestTurn('The wifi is down and I have an important call at 11.', true)).toBe('severe_upset')
+  })
+  it.each([
+    'Bitte rufen Sie mich nicht an.', 'Ich möchte nicht angerufen werden.',
+    "I don't want to talk to anyone.", 'I do not want a callback.',
+    'Bitte rufen Sie mich morgen zurück.', 'Können Sie mich später anrufen?',
+    'Tomorrow please call me back.', 'Tomorrow, please call me back.',
+    'Please call me back. No callback.', 'Please call me back. Not now, at 12:30.',
+    'Please call me back, tomorrow.', 'Bitte rufen Sie mich zurück. Jetzt nicht.',
+    'Please call me back. Never mind.',
+  ])('preserves an explicit refusal or deferred request despite acoustic distress: %s', text => {
+    expect(classifyGuestTurn(text)).toBeNull()
+    expect(classifyGuestTurn(text, true)).toBeNull()
+    expect(onlyNonImmediateContact(text)).toBe(true)
+  })
+  it.each(['Your team do not answer the phone!', "If this isn't fixed tonight I'm leaving."])(
+    'retains independently measured distress for an unrelated clause: %s',
+    text => expect(classifyGuestTurn(text, true)).toBe('severe_upset'),
+  )
 })
 
 describe('draft follow-up instructions from staff speech', () => {

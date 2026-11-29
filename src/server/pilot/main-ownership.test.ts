@@ -327,3 +327,69 @@ test.each(['ownership lookup', 'case operation'] as const)('withholds the guest 
     expect(await response.text()).toBe('')
   } finally { store.close(); rmSync(dir, {recursive:true, force:true}) }
 })
+
+test('a resolved Pilot follow-up defers to the main repair for the original guest, unit and category', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'main-checkout-owner-')), file = join(dir, 'events.sqlite')
+  const main = createSqliteEventStore({ path: file, ids: { next: () => asId(randomUUID()) } })
+  const opening = opened(undefined, { guestId: asId('original') })
+  const { caseId, reservationId, unitId } = opening
+  const issue = { unitId, guestId: opening.guestId, category: 'wifi' } as const
+  try {
+    const payloads: EventPayload[] = [opening, { type: 'case.classified', caseId, category:'wifi', playbookId:'wifi',
+      confidence:1, model:{provider:'test',model:'test'} }, { type:'case.resolved', caseId, confirmedBy:'guest' }]
+    await main.append(payloads.map(payload => ({ actor:{kind:'system',component:'test'},payload })),isoTime(new Date()))
+    const lookup = mainSqliteOwnership(file)
+    expect(lookup(reservationId)).toBe(false)
+    expect(lookup(reservationId, issue)).toBe(caseId)
+    expect(lookup(reservationId, { ...issue, guestId: asId('another-guest') })).toBe(false)
+    expect(lookup(reservationId, { ...issue, category: 'heating' })).toBe(caseId)
+    expect(lookup(reservationId, { ...issue, unitId: asId('different-unit') })).toBe(false)
+    const legacy = opened(asId('legacy-case'), { reservationId: asId('legacy-stay'), unitId })
+    const history: EventPayload[] = [legacy,
+      { type:'case.classified', caseId:legacy.caseId, category:'wifi', playbookId:'wifi', confidence:1, model:{provider:'test',model:'test'} },
+      { type:'case.resolved', caseId:legacy.caseId, confirmedBy:'staff' }]
+    await main.append(history.map(payload => ({ actor:{kind:'system',component:'test'},payload })),isoTime(new Date()))
+    expect(lookup(legacy.reservationId, issue)).toBe(false)
+    expect(lookup(legacy.reservationId, issue, () => opening.guestId ?? undefined)).toBe(legacy.caseId)
+  } finally {
+    main.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test.each(['scheduled','awaiting_response','awaiting_rating','callback_offered','callback_requested','complete'] as const)(
+  'only unfinished checkout outreach yields a closed Pilot case to a resolved main case (%s)', async phase => {
+    const pilot = openPilotStore(':memory:')
+    try {
+      const reservationId = asId<ReservationId>('checkout-stay')
+      const id = await pilot.openCase({ reservationId, unitId: asId('unit'), buildingId:asId('building'), language:'en' })
+      await pilot.engine.submit([
+        { actor:pilotTicketActor, payload:{type:'case.classified', caseId:id, playbookId:'wifi', category:'wifi',
+          confidence:1, model:{provider:'test',model:'test'}} },
+        { actor:pilotTicketActor, payload:{type:'case.resolved', caseId:id, confirmedBy:'staff'} },
+      ])
+      if (phase !== 'scheduled') await pilot.engine.submit([{ actor:pilotTicketActor, payload:{type:'agent.message_sent',
+        caseId:id, kind:'info', messageId:pilot.ids.next('message'), text:'Fixture follow-up', serviceFollowUp:{phase} } }])
+      const mainId = asId<CaseId>('main-case')
+      await createMainYield(pilot, (_id, closed) => closed ? mainId : false).refresh()
+      await pilot.tickServiceRecovery()
+      const c = pilot.engine.world().cases[id]
+      expect(mainCaseFor(c)).toBe(['complete','callback_requested'].includes(phase) ? undefined : mainId)
+    } finally { pilot.close() }
+  })
+
+test('checkout matching never supersedes ongoing Pilot work with a closed main repair', async () => {
+  const pilot = openPilotStore(':memory:')
+  try {
+    const {caseId, ticketId} = await approvedJob(pilot, 'occupied-repair')
+    await pilot.engine.submit([
+      { actor:pilotTicketActor, payload:{type:'case.classified', caseId, category:'wifi', playbookId:'wifi',
+        confidence:1, model:{provider:'test',model:'test'}} },
+      { actor:pilotTicketActor, payload:{type:'case.resolved', caseId, confirmedBy:'guest'} },
+    ])
+    const lookup: import('./main-ownership').MainCaseOwnership = (_id, closed) => closed ? asId('closed-main') : false
+    await createMainYield(pilot, lookup).refresh()
+    expect(mainCaseFor(pilot.engine.world().cases[caseId])).toBeUndefined()
+    expect(pilot.engine.world().tickets[ticketId].status).not.toBe('closed')
+  } finally { pilot.close() }
+})

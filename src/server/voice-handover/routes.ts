@@ -11,15 +11,21 @@ import type { GradiumConfig } from '../../core/contracts/config'
 import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
 import { latestReview } from './proposal'
 import type { Logger, Redactor } from '../../core/contracts/security'
-import { localCallTranscriber } from './audio-config'
+import { localCallTranscriber, type CallTranscriber } from './audio-config'
+import { toPcm24k } from '../../adapters/gradium/guest-audio'
+import { encodeWav } from '../../adapters/gradium/audio'
+import { localVoiceEmotion, recognizeVoiceEmotion } from '../../adapters/voice-emotion'
+import { hasNegativeVoiceEmotion, type VoiceEmotionRecognizer, type VoiceEmotionResult } from '../../core/contracts/voice-emotion'
+import { serviceBookingAllows, serviceReplyContext } from '../../core/service-recovery/state'
 import { takeSpeechBudget } from '../voice/speech-budget'
-import { CallConflict, callLifecycle, createVoiceHandover } from './coordinator'
+import { speechLanguage, spokenWords } from '../../adapters/gradium/local-stt'
+import { CallConflict, CallSpeechUnavailable, callLifecycle, createVoiceHandover } from './coordinator'
 import { createCallRooms } from './room'
 import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from '../phone-handoff/audio-relay'
 import { readCaptureWindow } from './capture-window'
 import { recordGroups } from './desk-records'
 
-type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
+type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter' | 'guestWhatsApp'> & {
   engine: Pick<HttpDeps['engine'], 'world' | 'submit' | 'eventsOfCase'>
   tokens: Pick<HttpDeps['tokens'], 'verifyGuestToken' | 'verifyStaffSession' | 'hasActiveStaffSession'>
   directory: Pick<HttpDeps['directory'], 'nextCheckIn' | 'getUnit' | 'getReservation'>
@@ -46,7 +52,8 @@ interface Options {
   speech?: GradiumConfig
   logger?: Logger
   fetch?: typeof fetch
-  transcribe?: ((bytes: Uint8Array, mime: string, language: string) => Promise<string>) | null
+  transcribe?: CallTranscriber | null
+  voiceEmotion?: VoiceEmotionRecognizer | null
 }
 const turnSchema = z.strictObject({ key: z.uuid(), text: z.string().trim().min(1).max(2048),
   callId: z.string().min(1).max(150).optional(), questionId: z.string().min(1).max(150).optional() })
@@ -67,6 +74,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
   const calls = createVoiceHandover({
     ...deps, redactor, turnNamespace:options.turnNamespace, ticketActor: options.ticketActor, callPresence: options.callPresence,
     hasActiveStaffSession, submitStaffCall: options.submitStaffCall,
+    nativeCallbackPending: id => deps.guestWhatsApp?.pendingCallback?.(id) === true,
   })
   const rooms = createCallRooms({ staffRelayOnly: options.ice?.urls.some(url => /^turns?:/i.test(url)) })
   const relay = options.httpsAudioFallback && !options.ice && !options.audioTransport ? createCallAudioRelay() : undefined
@@ -94,6 +102,25 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     return v
   }
   const transcribing = new Set<string>()
+  const recognizer = options.voiceEmotion === null ? undefined : options.voiceEmotion ?? localVoiceEmotion
+  async function readAudio(readSpeech: CallTranscriber, bytes: Uint8Array, mime: string, language: string, role: 'guest' | 'staff') {
+    const pcm = role === 'guest' ? await toPcm24k(bytes, mime).catch(() => undefined) : undefined
+    if (pcm && pcm.length > 24_000 * 2 * 35) throw new Error('Turn too long')
+    const recognize = (hint: string | undefined) => pcm && recognizer
+      ? recognizeVoiceEmotion(encodeWav(pcm, 24_000), recognizer, hint)
+      : undefined
+    try {
+      const raw = await readSpeech(bytes, mime, language, { role, pcm })
+      const result = typeof raw === 'string' ? { text: raw } : raw
+      const text = spokenWords(result.text)
+      return { text, voiceEmotion: text ? recognize(speechLanguage(language, result.detectedLanguage)) : undefined }
+    } catch (error) {
+      const voiceEmotion = recognize(language)
+      if (hasNegativeVoiceEmotion(voiceEmotion)) return { text: '', voiceEmotion }
+      throw error
+    }
+  }
+
   for (const role of ['guest', 'staff'] as const) {
     const base = role === 'guest' ? '/api/g/:token/cases/:caseId/call' : '/api/staff/cases/:caseId/call'
     type Vars = { Variables: { callAuth: Auth } }
@@ -202,8 +229,13 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         return ctx.json({ error: 'transcription_disabled' }, 403)
       const canCapture = () => consent === options.captureRevision?.(auth.caseId) &&
         (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))
+      const initialCase = deps.engine.world().cases[auth.caseId]
+      const activePrompt = role === 'guest' && initialCase &&
+        serviceBookingAllows(initialCase, deps.directory.getReservation(initialCase.reservationId)) ? serviceReplyContext(initialCase) : undefined
+      const servicePrompt = role === 'guest' ? activePrompt ?? null : undefined
       const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
       let raw: unknown
+      let voiceEmotion: VoiceEmotionResult | undefined
       if (mime.startsWith('audio/')) {
         const microphoneOwner = ctx.req.header('x-call-owner')
         if (role === 'staff' && microphoneOwner !== undefined && microphoneOwner !== auth.staffId) return ctx.body(null, 409)
@@ -232,19 +264,20 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
           if (!auth.active()) return ctx.body(null, 401)
           if (!canCapture()) return ctx.body(null, 403)
           if (!bytes.length) return ctx.body(null, 400)
-          const text = await transcribe(bytes, mime, deps.engine.world().cases[auth.caseId].language)
+          const spoken = await readAudio(transcribe, bytes, mime, deps.engine.world().cases[auth.caseId].language, role)
           if (!auth.active()) return ctx.body(null, 401)
-          if (!text.trim()) return ctx.body(null, 204)
-          raw = { ...meta.data, text }
+          if (!spoken.text.trim() && !hasNegativeVoiceEmotion(spoken.voiceEmotion)) return ctx.body(null, 204)
+          voiceEmotion = spoken.voiceEmotion
+          raw = { ...meta.data, text: spoken.text }
         } catch { return ctx.body(null, 503) }
         finally { transcribing.delete(participant) }
       } else {
         if (!deps.rateLimiter.take('call-turn:' + role + ':' + auth.participant).ok) return ctx.body(null, 429)
         raw = await json(ctx)
       }
-      const turn = turnSchema.safeParse(raw)
+      const turn = (hasNegativeVoiceEmotion(voiceEmotion) ? turnSchema.extend({ text: z.string().trim().max(2048) }) : turnSchema).safeParse(raw)
       if (!turn.success) return ctx.body(null, 400)
-      await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision, captureWindow,
+      await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision, captureWindow, voiceEmotion, servicePrompt,
         via: mime.startsWith('audio/') ? 'voice' : 'chat',
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined }, () => {
         if (!auth.active()) throw new CallAccessExpired()
@@ -322,7 +355,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     }
     sub.onError((err, c) => err instanceof TranscriptionDisabled
       ? c.json({error: 'transcription_disabled'}, 403)
-      : c.body(null, err instanceof CallAccessExpired ? 401 : err instanceof CallConflict ? 409 : 500))
+      : c.body(null, err instanceof CallAccessExpired ? 401 : err instanceof CallConflict ? 409 : err instanceof CallSpeechUnavailable ? 503 : 500))
     app.route(base, sub)
   }
   return app

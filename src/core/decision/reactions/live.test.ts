@@ -148,6 +148,18 @@ describe('absorbLiveResult', () => {
     }
   }
 
+  it('condenses only the guest lines not already written by the running inspection', () => {
+    const h = tapCase('bathroom_sink')
+    const messageId = 'live-turn-test' as import('../../contracts').MessageId
+    h.given({ type: 'guest.message_received', caseId: TAP, messageId, text: 'Already recorded.', via: 'live_session', mediaIds: [] })
+    const inspection = result({ transcript: [
+      { speaker: 'guest', text: 'Already recorded.', messageId, at: '2026-11-28T09:02:00.000Z' },
+      { speaker: 'guest', text: 'Typed after the audio.', at: '2026-11-28T09:02:10.000Z' },
+    ] })
+    const events = absorbLiveResult(h.world, TAP, inspection, { stills: [], clips: [] }, h.deps)
+    expect(ofType(events.map(e => e.payload), 'guest.message_received')).toMatchObject([{ text: 'Typed after the audio.' }])
+  })
+
   it('tap: keeps only declared keys, valid values and existing steps, and folds cleanly', () => {
     const h = tapCase('bathroom_sink')
     const events = absorbLiveResult(h.world, TAP, result(), { stills: [STILL], clips: [CLIP] }, h.deps)

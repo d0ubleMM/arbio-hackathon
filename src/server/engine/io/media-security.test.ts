@@ -528,8 +528,8 @@ describe('media-9 and media-x1: recordings and voice notes', () => {
   async function voiceNote(reason: 'failed' | 'unavailable', bytes: Uint8Array) {
     const { harness, log } = ioSetup()
     const sent: { bytes: number; mime: string }[] = []
-    harness.deps.models.speechToText = {
-      ...harness.deps.models.speechToText,
+    harness.deps.models.localSpeechToText = {
+      ...harness.deps.models.localSpeechToText!,
       transcribe: async input => {
         sent.push({ bytes: input.audio.byteLength, mime: input.mime })
         return { text: 'hello', language: 'en', confidence: 1 }

@@ -1,8 +1,9 @@
 import { isGuestTurn, RENEW_WORK_CHECK } from '../guest-turns'
 import { guestInputCount, sameCompletedWork, selfHelpMayResolve } from '../ticket-desk'
-import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation, outstandingCompensation } from '../compensation-request'
-import type { CaseState, FactSpec, GuestAsk, LanguageTag, Playbook, PolicyRules, TranscriptEntry, WorldState } from '@core/contracts'
+import { currentCompensationEntry, guestPlanSteps, canVerifyCompensation, currentServiceVoucher, outstandingCompensation } from '../compensation-request'
+import type { CaseState, FactSpec, GuestAsk, LanguageTag, Money, Playbook, PolicyRules, TranscriptEntry, WorldState } from '@core/contracts'
 import { RESERVED_FACTS } from '@core/contracts'
+import { SERVICE_VOUCHER } from '../contracts/service-recovery'
 import { pick } from '@shared/i18n'
 import { text } from './labels'
 import { factIsKnown, handedToTeam, moneyText } from './shared'
@@ -24,7 +25,7 @@ interface AskContext {
 }
 
 const verificationAsk: AskFinder = (c, { language }) => {
-  const pending = c.verifications.find(v => v.status === 'requested' && (v.purpose !== 'accept_compensation' || guestRequestedCompensation(c)))
+  const pending = c.verifications.find(v => v.status === 'requested' && (v.purpose !== 'accept_compensation' || canVerifyCompensation(c)))
   if (pending === undefined) return undefined
   return { kind: 'verification', purpose: pending.purpose, prompt: text(`ask.verification.${pending.purpose}`, language) }
 }
@@ -34,13 +35,11 @@ const planAsk: AskFinder = (c, { playbook }) =>
 
 const compensationAsk: AskFinder = (c, { language }) => {
   const offered = c.compensation.findLast(entry => entry.status === 'offered' && entry.amount !== undefined && currentCompensationEntry(c, entry))
-  if (offered?.amount === undefined) return undefined
-  return {
-    kind: 'compensation',
-    ruleId: offered.ruleId,
-    amount: offered.amount,
-    prompt: text('ask.compensation', language, { amount: moneyText(offered.amount, language) }),
-  }
+  return offered?.amount && compensationOfferAsk(offered.ruleId, offered.amount, language)
+}
+
+function compensationOfferAsk(ruleId: string, amount: Money, language: LanguageTag): GuestAsk {
+  return { kind: 'compensation', ruleId, amount, prompt: text('ask.compensation', language, { amount: moneyText(amount, language) }) }
 }
 
 const humanAsk: AskFinder = (c, { language }) =>
@@ -137,7 +136,14 @@ const FINDERS: AskFinder[] = [
 ]
 
 export function pendingAsk(c: CaseState, context: AskContext): GuestAsk | undefined {
-  if (c.status === 'resolved') return undefined
+  if (c.status === 'resolved') {
+    if (currentServiceVoucher(c, 'accepted') &&
+        c.verifications.some(v => v.purpose === 'accept_compensation' && v.status !== 'passed')) {
+      return { kind: 'verification', purpose: 'accept_compensation', prompt: text('ask.verification.accept_compensation', context.language) }
+    }
+    const amount = currentServiceVoucher(c, 'offered')?.amount
+    return amount && compensationOfferAsk(SERVICE_VOUCHER, amount, context.language)
+  }
   for (const find of FINDERS) {
     const ask = find(c, context)
     if (ask !== undefined) return ask

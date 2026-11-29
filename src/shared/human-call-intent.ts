@@ -32,10 +32,20 @@ const severeUpset = [
 ]
 
 const contact = /\b(?:call(?:back)?|phone|talk|speak|human|person|representative|front desk|anruf(?:en)?|r[uü]ckruf(?:en)?|rueckruf(?:en)?|telefonieren|sprechen|reden|verbinden|mitarbeiter(?:in)?|menschen|rezeption)\b/
-const scheduled = /\b(?:tomorrow|tonight|later|next (?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in (?:\d+|an?|one|two|three) (?:hours?|days?|minutes?)|at \d+|morgen|später|spaeter|heute (?:abend|nachmittag)|nächste[rmn]? (?:woche|monat)|in (?:\d+|einer?|zwei|drei) (?:stunde[n]?|tagen?|minuten?)|um \d+)\b/
+const scheduled = /\b(?:tomorrow|tonight|later|next (?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in (?:\d+|an?|one|two|three) (?:hours?|days?|minutes?)|at \d+(?::\d\d)?|morgen|später|spaeter|heute (?:abend|nachmittag)|nächste[rmn]? (?:woche|monat)|in (?:\d+|einer?|zwei|drei) (?:stunde[n]?|tagen?|minuten?)|um \d+(?::\d\d)?(?: uhr)?)\b/
 const timingQuestion = /^(?:when (?:can|may|could|should|do|does|will)|what time|wann|um wie viel uhr)\b/
 const thirdParty = /\b(?:(?:call|phone|talk to|speak to) (?:my|our) (?:landlord|family|friend|partner|mother|father|office)|(?:jemanden|meine[nmr]?) (?:privat )?anrufen|mit meine[mr] (?:familie|freundin|freund|partner|mutter|vermieter) (?:telefonieren|sprechen))\b/
 const nameOrPhoneUse = /^(?:(?:please )?call me (?!back\b|now\b|please\b|about\b|regarding\b|at\b|on\b)[\p{L}]+|(?:can|could|may) i call you (?!about\b|regarding\b|now\b|please\b|to\b)[\p{L}]+|i (?:need|want) to make a (?:phone )?call|(?:kann|darf|könnte|koennte) ich (?:kurz )?telefonieren)$/u
+const refusesContact = [
+  /\b(?:i|we) (?:do not|don't|no longer) (?:want|need) (?:a (?:call(?:back)?|human|person|agent)|to (?:speak|talk|be called|be connected|be transferred))\b/,
+  /\b(?:please )?(?:do not|don't|never|no need to) (?:call|phone|contact|transfer|connect) (?:me|us)\b/,
+  /^(?:please )?no (?:call(?:back)?|human|phone call)(?: please)?$/,
+  /\b(?:ich|wir) (?:will|wollen|möchte|möchten|moechte|moechten) (?:bitte )?(?:nicht (?:angerufen|zurückgerufen|zurueckgerufen|verbunden)|kein(?:en)? (?:anruf|rückruf|rueckruf))\b/,
+  /\b(?:bitte )?ruf(?:t|en)?(?: sie)? (?:mich|uns) (?:bitte |jetzt |mehr )*nicht (?:an|zurück|zurueck)\b/,
+  /\b(?:bitte nicht (?:anrufen|zurückrufen|zurueckrufen|durchstellen)|kein(?:en)? (?:anruf|rückruf|rueckruf))\b/,
+]
+const postponeContact = /^(?:(?:actually|aber|doch) )?(?:not now|not yet|nicht jetzt|jetzt nicht|nicht sofort)(?: please| bitte)?$/
+const withdrawsContact = /\b(?:never mind|cancel that|forget it|doch nicht|vergiss (?:das|es)|hat sich erledigt)\b/
 
 function clausesOf(input: string): string[] {
   return input.split(/[.!?;,]+|\b(?:aber|but)\b|\band (?=i\b)|\bund (?=ich\b)/).map(s => s.trim()).filter(Boolean)
@@ -46,32 +56,59 @@ function notAnImmediateRequest(clause: string): boolean {
     (contact.test(clause) && (scheduled.test(clause) || timingQuestion.test(clause)))
 }
 
-/** Plain schedule/phone-use statements must not turn a model's callback guess into an immediate ring. */
-export function onlyNonImmediateContact(text: string): boolean {
-  const clauses = clausesOf(normalize(text))
-  return clauses.some(notAnImmediateRequest) &&
-    !clauses.some(clause => !notAnImmediateRequest(clause) && !negation.test(clause) && directRequest.some(pattern => pattern.test(clause)))
+function explicitlySchedulesContact(clause: string): boolean {
+  if (!scheduled.test(clause)) return false
+  const request = clause.replace(scheduled, ' ').replace(/\s+/g, ' ').trim()
+  return requestsInClause(request)
 }
 
-export function classifyGuestTurn(text: string): 'human_requested' | 'severe_upset' | null {
+const requestsInClause = (clause: string) => directRequest.some(pattern => pattern.test(clause))
+const refusesInClause = (clause: string) => refusesContact.some(pattern => pattern.test(clause))
+
+export function explicitlyRefusesContact(text: string): boolean {
+  return clausesOf(normalize(text)).some(refusesInClause)
+}
+const standaloneTime = (clause: string) => scheduled.test(clause) && clause.replace(scheduled, '').trim() === ''
+const postponesPreviousRequest = (clauses: string[], i: number) => i > 0 && requestsInClause(clauses[i - 1]) &&
+  (standaloneTime(clauses[i]) || postponeContact.test(clauses[i]))
+
+/** Plain schedule/phone-use statements must not turn a model's callback guess into an immediate ring. */
+export function onlyNonImmediateContact(text: string): boolean {
   const input = normalize(text)
-  if (reportedOrQuoted(input) || conditional.test(input)) return null
+  const clauses = clausesOf(input)
+  return (withdrawsContact.test(input) && clauses.some(requestsInClause) ||
+    clauses.some((clause, i) => notAnImmediateRequest(clause) || refusesInClause(clause) ||
+      explicitlySchedulesContact(clause) || postponesPreviousRequest(clauses, i) ||
+      (i > 0 && standaloneTime(clauses[i - 1]) && requestsInClause(clause)))) &&
+    classifyGuestTurn(text) !== 'human_requested'
+}
+
+export function classifyGuestTurn(text: string, acousticDistress = false): 'human_requested' | 'severe_upset' | null {
+  const input = normalize(text)
   const clauses = clausesOf(input)
   // Honour a withdrawal even if the speaker requested someone earlier in this turn.
-  if (/\b(?:never mind|cancel that|forget it|doch nicht|vergiss (?:das|es)|hat sich erledigt)\b/.test(input)) return null
+  if (withdrawsContact.test(input)) return null
+  const direct = clauses.map(requestsInClause)
+  const delayedByPreviousClause = (i: number) => i > 0 && standaloneTime(clauses[i - 1])
+  const delayed = clauses.some((clause, i) => explicitlySchedulesContact(clause) || postponesPreviousRequest(clauses, i) ||
+    (delayedByPreviousClause(i) && direct[i]))
+  const refused = clauses.some(refusesInClause)
+  const acoustic = acousticDistress && !delayed && !refused
+  if (reportedOrQuoted(input) || conditional.test(input)) return acoustic ? 'severe_upset' : null
   let wantsCall: boolean | undefined
   let upset = false
-  for (const clause of clauses) {
-    if (negation.test(clause)) {
+  for (const [i, clause] of clauses.entries()) {
+    if (refusesInClause(clause) || postponesPreviousRequest(clauses, i)) wantsCall = false
+    else if (negation.test(clause)) {
       // An explicit later refusal cancels an earlier request in the same message.
       if (/\b(?:call|phone|transfer|human|agent|person|team|anruf(?:en)?|rückruf|telefonieren|durchstellen|verbinden|menschen|mitarbeiter(?:in)?)\b/.test(clause)) wantsCall = false
     } else {
-      if (!notAnImmediateRequest(clause) && directRequest.some(pattern => pattern.test(clause))) wantsCall = true
+      if (!delayedByPreviousClause(i) && !notAnImmediateRequest(clause) && direct[i]) wantsCall = true
       if (severeUpset.some(pattern => pattern.test(clause))) upset = true
     }
   }
   if (wantsCall) return 'human_requested'
-  if (upset && wantsCall !== false) return 'severe_upset'
+  if ((upset && wantsCall !== false && !delayed && !refused) || acoustic) return 'severe_upset'
   return null
 }
 

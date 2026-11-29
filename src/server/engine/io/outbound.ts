@@ -1,3 +1,5 @@
+import { currentServiceVoucher } from '@core/compensation-request'
+import { serviceBookingAllows } from '@core/service-recovery/state'
 import type {
   ContractorId,
   EventEnvelope,
@@ -342,12 +344,19 @@ export async function performVerification(ctx: IoContext, event: EventEnvelope<V
     ? deps.verificationRecipient(caseState.reservationId)
     : guest?.phone
   if (!phone || !guest || !caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId))) return fail()
+  const voucher = purpose === 'accept_compensation' && currentServiceVoucher(caseState, 'accepted')
+  const voucherAuthorized = () => serviceBookingAllows(caseState, deps.directory.getReservation(caseState.reservationId))
+  if (voucher && !voucherAuthorized()) return fail()
   const entry = purpose === 'entry_consent' ? confirmedEntry(caseState, ctx.now()) : undefined
   if (purpose === 'entry_consent' && (!entry || entry.confirmationId !== event.causedBy)) return fail()
   // A code by e-mail would need the guest's address; the port only takes a phone number, so it goes by SMS.
   const channel = event.payload.channel === 'email' ? 'sms' : event.payload.channel
   const started = await attempt(ctx, 'verification start', { caseId, purpose }, () => deps.channels.verification.start({ toE164: phone, channel, locale: caseState?.language ?? guest.language, brand: BRAND }), undefined)
   if (started === undefined || typeof started.requestId !== 'string' || started.requestId.length === 0) return fail()
+  if (voucher && !voucherAuthorized()) {
+    await attempt(ctx, 'verification cancel', { caseId, purpose }, () => deps.channels.verification.cancel(started.requestId), undefined)
+    return fail()
+  }
   if (!deps.verificationRequests.save({ caseId, purpose, requestId: started.requestId, createdAt: ctx.now(), recipient: phone, requestEventId: event.id, entryConfirmationId: entry?.confirmationId })) return fail()
   return [newEvent(EFFECTS_ACTOR, { type: 'outbound.delivered', effectId }, event)]
 }

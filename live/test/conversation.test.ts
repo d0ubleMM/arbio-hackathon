@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
 import type { OpenConversation } from '../src/brain/conversation.ts'
+import type { VoiceInHandlers } from '../src/types.ts'
 import { configFromEnv } from '../src/config.ts'
 import { FakeSocket, hello, makeManager, TINY_JPEG_B64 } from './helpers.ts'
 
@@ -12,7 +13,7 @@ test('Web and linked WhatsApp calls require consent before starting the case pro
     calls.push(call)
     queueMicrotask(callbacks.ready)
     return {
-      audio(pcm) { call.audio.push(pcm.byteLength) }, frame(jpeg) { call.frames.push(jpeg) },
+      audio(pcm: Uint8Array) { call.audio.push(pcm.byteLength) }, frame(jpeg) { call.frames.push(jpeg) },
       endAudio() {}, event() {}, close() { call.closed = true },
     }
   }
@@ -49,7 +50,7 @@ test('Web and linked WhatsApp calls require consent before starting the case pro
     first.deliver({type:'camera',on:false})
     first.deliver(frame)
     assert.deepEqual(c.frames, [frame.jpegBase64])
-    assert.deepEqual(c.audio, [160])
+    assert.deepEqual(c.audio, [])
     c.callbacks.audio(new Uint8Array(100))
     c.callbacks.interrupt()
     assert.ok(first.sent.some(item => item instanceof Uint8Array && item.length === 100))
@@ -72,10 +73,15 @@ test('Web and linked WhatsApp calls require consent before starting the case pro
   } finally { await manager.close() }
 })
 
-test('only a host-enabled handoff follows an immediate guest request from Gemini or typed chat', async () => {
+test('only a host-enabled handoff follows an immediate guest request from local speech or typed chat', async () => {
   for (const mode of ['spoken', 'typed', 'ordinary'] as const) {
     let callbacks!: Parameters<OpenConversation>[1]
+    let voice!: VoiceInHandlers
     const { manager, sink } = makeManager({
+      voiceIn: { name: 'fixture', open(_ctx, handlers) {
+        voice = handlers
+        return { push() {}, endTurn() {}, close() {} }
+      } },
       openConversation: (_brief, c) => {
         callbacks = c
         queueMicrotask(c.ready)
@@ -97,10 +103,10 @@ test('only a host-enabled handoff follows an immediate guest request from Gemini
         capabilities: { microphone: true, camera: true },
       })
       callbacks.transcript('assistant', request)
-      callbacks.transcript('guest', 'Ich möchte nicht mit einem Mitarbeiter sprechen.')
+      voice.onFinal('Ich möchte nicht mit einem Mitarbeiter sprechen.')
       assert.ok(!guest.json().some((m) => m.type === 'ended'))
       if (mode === 'typed') guest.deliver({ type: 'text', text: 'I want to speak to a person.' })
-      else callbacks.transcript('guest', request)
+      else voice.onFinal(request)
       if (mode === 'ordinary') {
         assert.ok(!guest.json().some((m) => m.type === 'ended'))
         guest.deliver({ type: 'end' })
@@ -173,7 +179,7 @@ test('the provider receives the marked image before a pointing prompt and stale 
   assert.equal(await highlight(), false)
 })
 
-test('telephone profile uses direct duplex PCM with a configured room, an audio-only provider prompt and no visual evidence', {timeout:6000}, async t => {
+test('telephone profile keeps duplex PCM on the bridge and shares local words with the audio-only provider', {timeout:6000}, async t => {
   const { once } = await import('node:events')
   const { WebSocket, WebSocketServer } = await import('ws')
   const { geminiConversation } = await import('../src/brain/conversation.ts')
@@ -184,8 +190,19 @@ test('telephone profile uses direct duplex PCM with a configured room, an audio-
   const addr = upstream.address()
   assert.ok(addr && typeof addr === 'object')
   const room = new FakeRoom()
-  const openConversation = geminiConversation({apiKey:'fixture',model:'fixture'}, () => new WebSocket('ws://127.0.0.1:'+addr.port))
-  const {manager,sink} = makeManager({room,openConversation})
+  const callerWords = 'The tap is still dripping.'
+  const replyWords = 'I can help with the tap.'
+  let localAudio: Uint8Array | undefined
+  let voice!: VoiceInHandlers
+  const openConversation = geminiConversation({apiKey:'fixture',model:'fixture'}, () => new WebSocket('ws://127.0.0.1:'+addr.port),
+    async pcm => {
+      assert.equal(pcm.toString('base64'), 'AwAEAA==')
+      return replyWords
+    })
+  const {manager,sink} = makeManager({room,openConversation, voiceIn: { name: 'fixture', open(_ctx, handlers) {
+    voice = handlers
+    return { push(pcm) { localAudio = pcm }, endTurn() {}, close() {} }
+  } }})
   t.after(() => manager.close())
   const connected = once(upstream,'connection')
   const brief = { ...drippingTapBrief(), category: 'cleanliness', reference: [
@@ -213,15 +230,24 @@ test('telephone profile uses direct duplex PCM with a configured room, an audio-
   guest.deliver({type:'camera',on:true})
   guest.deliver({type:'frame',width:80,height:80,ts:1,jpegBase64:TINY_JPEG_B64})
   guest.deliver(new Uint8Array([1,0,2,0]))
-  assert.deepEqual((await packet()).realtimeInput.audio,{mimeType:'audio/pcm;rate=16000',data:'AQACAA=='})
+  assert.deepEqual(localAudio, new Uint8Array([1,0,2,0]))
   const flushed = guest.waitFor('audio_flush')
   provider.send(JSON.stringify({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AwAEAA=='}}]}}}))
   provider.send(JSON.stringify({serverContent:{interrupted:true}}))
   await flushed
-  assert.ok(guest.sent.some(data => data instanceof Uint8Array && Buffer.from(data).toString('base64')==='AwAEAA=='))
-  const caption = guest.waitFor('caption')
-  provider.send(JSON.stringify({serverContent:{inputTranscription:{text:'The tap is still dripping.',finished:true}}}))
-  assert.deepEqual(await caption,{type:'caption',speaker:'guest',text:'The tap is still dripping.',final:true})
+  assert.ok(!guest.sent.some(data => data instanceof Uint8Array))
+  const guestTurn = packet()
+  voice.onFinal(callerWords)
+  assert.equal((await guestTurn).clientContent.turns[0].parts[0].text, callerWords)
+  assert.deepEqual(await guest.waitFor('caption', msg => msg.speaker === 'guest'),
+    {type:'caption',speaker:'guest',text:callerWords,final:true})
+  provider.send(JSON.stringify({serverContent:{
+    outputTranscription: { text: replyWords, finished: true },
+    modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AwAEAA==' } }] },
+    turnComplete: true,
+  }}))
+  await guest.waitFor('caption', msg => msg.speaker === 'assistant')
+  assert.ok(guest.sent.some(data => data instanceof Uint8Array && Buffer.from(data).toString('base64') === 'AwAEAA=='))
   provider.send(JSON.stringify({toolCall:{functionCalls:[{id:'picture',name:'capture_still',args:{label:'test'}}]}}))
   assert.equal((await packet()).toolResponse.functionResponses[0].response.accepted,false)
   const state = manager.status(sessionId)
@@ -256,7 +282,11 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
     },
   })
   const openConversation = geminiConversation({ apiKey: 'unused', model: 'fixture' }, () => provider as unknown as InstanceType<typeof WebSocket>)
-  const { manager } = makeManager({ openConversation })
+  let voice!: VoiceInHandlers
+  const { manager } = makeManager({ openConversation, voiceIn: { name: 'fixture', open(_ctx, handlers) {
+    voice = handlers
+    return { push() {}, endTurn() {}, close() {} }
+  } } })
   t.after(() => manager.close())
   const { sessionToken } = await manager.create(drippingTapBrief())
   const guest = new FakeSocket()
@@ -281,7 +311,8 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
   t.mock.timers.tick(1000)
   frame(true)
   t.mock.timers.tick(2500)
-  message({ serverContent:{inputTranscription:{text:'one question'}} })
+  voice.onSpeechStart()
+  message({ serverContent:{turnComplete:true} })
   frame(false)
   t.mock.timers.tick(1000)
   assert.deepEqual(cues, [2])

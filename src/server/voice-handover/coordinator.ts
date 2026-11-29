@@ -2,11 +2,14 @@ import { reportsWifiFault } from '../../core/wifi'
 import { createHash } from 'node:crypto'
 import type { Engine } from '../../core/contracts/api'
 import type { Team } from '../../core/contracts/common'
-import type { Actor, CallCaptureWindow, EventEnvelope, NewEvent, QuestionAsked, TicketCreated } from '../../core/contracts/events'
-import { asId, isoTime, type CaseId, type Clock, type IdGenerator, type MessageId, type QuestionId, type StaffId } from '../../core/contracts/ids'
+import type { Actor, CallCaptureWindow, EventEnvelope, GuestMessageReceived, NewEvent, QuestionAsked, TicketCreated } from '../../core/contracts/events'
+import { asId, isoTime, type CaseId, type Clock, type IdGenerator, type MessageId, type QuestionId, type ReservationId, type StaffId } from '../../core/contracts/ids'
 import { lookupRecords, type DeskDirectory, type RecordGroup } from './desk-records'
 import type { RedactedText, Redactor } from '../../core/contracts/security'
 import type { CaseState } from '../../core/contracts/state'
+import { acousticDistress, acousticDistressSignal, hasNegativeVoiceEmotion, type VoiceEmotionResult } from '../../core/contracts/voice-emotion'
+import { acceptsServiceReply, serviceBookingAllows, serviceReplyContext, serviceReplyTo } from '../../core/service-recovery/state'
+import type { ServiceFollowUp } from '../../core/contracts/service-recovery'
 import { buildLiveCopilot } from './copilot'
 import { draftCall, latestReview, reviewKey, reviewRecord, proposalStep, type ProposedStep } from './proposal'
 import { classifyGuestTurn, interpretStaffSteps, type CallTaskKind } from './interpret'
@@ -21,11 +24,13 @@ type Dependencies = {
   clock: Clock
   redactor: Redactor
   hasActiveStaffSession?: (who: StaffId) => boolean
+  nativeCallbackPending?: (reservation: ReservationId) => boolean
   callPresence?: { present(id: CaseId, callId: string, who: StaffId): boolean; heartbeat(id: CaseId, callId: string, who: StaffId): void }
   submitStaffCall?: (id: CaseId, lastSeq: number, events: NewEvent[], claiming?: { callId: string; from: StaffId }, authorized?: () => boolean) => Promise<unknown>
 }
 
 export class CallConflict extends Error {}
+export class CallSpeechUnavailable extends Error {}
 const agent = { kind: 'agent', component: 'reconciler' } as const
 const followUp = 'staff_voice_follow_up'
 const operatorQueue = { team: 'guest_comms', urgency: 'now' } as const
@@ -166,7 +171,7 @@ export function createVoiceHandover(deps: Dependencies) {
     const bindings: CallWorkBinding[] = []
     for (const e of ledger) {
       const p = e.payload
-      if (p.type === 'guest.message_received' || p.type === 'staff.message_sent') {
+      if ((p.type === 'guest.message_received' || p.type === 'staff.message_sent') && p.text) {
         callEvents.push({ type: 'utterance', id: p.messageId, speaker: p.type === 'staff.message_sent' ? 'staff' : 'guest', text: redact(p.text) })
       }
       if (p.type === 'question.answered' && e.actor.kind === 'staff')
@@ -245,18 +250,34 @@ export function createVoiceHandover(deps: Dependencies) {
         ...(choice === 'approved' ? actions(s.c, review.steps, expected, s.ledger) : []),
         { actor: { kind: 'staff', staffId }, payload: { type: 'case.returned_to_agent', caseId: id, staffId } }])
     }),
-    turn: (id: CaseId, staffId: StaffId | undefined, input: { key: string; text: string; callId?: string; questionId?: QuestionId; phaseRevision?: number; via?: 'chat' | 'voice'; captureWindow?: CallCaptureWindow },
+    turn: (id: CaseId, staffId: StaffId | undefined, input: {
+      key: string; text: string; callId?: string; questionId?: QuestionId; phaseRevision?: number; via?: 'chat' | 'voice'; captureWindow?: CallCaptureWindow
+      voiceEmotion?: VoiceEmotionResult; servicePrompt?: Pick<ServiceFollowUp, 'phase' | 'at'> | null
+    },
       authorized?: () => boolean) => serial(id, async () => {
       if (authorized && !authorized()) throw new CallConflict()
       const { c, ledger, phase, callId, phaseRevision, owner, redact } = current(id)
-      if (input.phaseRevision !== undefined && input.phaseRevision !== phaseRevision) throw new CallConflict()
-      const text = redact(input.text.trim())
-      const wifiRecurrence = !staffId && !input.callId && !input.questionId && c.owner.kind === 'agent' &&
-        c.playbookId === 'wifi' && reportsWifiFault(text)
-      if (c.status === 'resolved' && !wifiRecurrence) throw new CallConflict()
-      if (!text.trim()) throw new CallConflict()
       const messageId = asId<MessageId>((deps.turnNamespace?.(id) ?? 'call-') + digest([id, staffId ?? 'guest', input.key].join('/')))
       if (ledger.some(e => 'messageId' in e.payload && e.payload.messageId === messageId)) return
+      if (input.phaseRevision !== undefined && input.phaseRevision !== phaseRevision) throw new CallConflict()
+      const text = redact(input.text.trim())
+      const voiceEmotion = !staffId && input.via === 'voice' ? input.voiceEmotion : undefined
+      const nativeCallbackPending = () => deps.nativeCallbackPending?.(c.reservationId) === true
+      const serviceReply = !staffId && input.servicePrompt ? serviceReplyContext(c, nativeCallbackPending()) : undefined
+      const matchesPrompt = (current: CaseState | undefined) => {
+        if (input.servicePrompt === undefined) return true
+        if (!current) return false
+        if (!input.servicePrompt) return true
+        return serviceBookingAllows(current, deps.directory.getReservation(current.reservationId)) &&
+          acceptsServiceReply(current) && current.serviceFollowUp?.phase === input.servicePrompt.phase &&
+          current.serviceFollowUp.at === input.servicePrompt.at
+      }
+      if (!matchesPrompt(c)) throw new CallConflict()
+      const wifiRecurrence = !staffId && !input.callId && !input.questionId && c.owner.kind === 'agent' &&
+        c.playbookId === 'wifi' && reportsWifiFault(text)
+      if (c.status === 'resolved' && !wifiRecurrence && !serviceReply) throw new CallConflict()
+      if (!text.trim() && (!hasNegativeVoiceEmotion(voiceEmotion) || serviceReply ||
+          phase !== 'assistant' || latestReview(ledger)?.status === 'review')) throw new CallSpeechUnavailable()
       if (input.questionId) {
         if (!staffId || (callId && (owner !== staffId || input.callId !== callId))) throw new CallConflict()
         const question = engine.world().questions[input.questionId]
@@ -278,17 +299,25 @@ export function createVoiceHandover(deps: Dependencies) {
         await staffWrite(id, ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'staff.message_sent', caseId: id, staffId, messageId, text, ...timing } }], undefined, authorized)
       } else {
         const actor = { kind: 'guest', reservationId: c.reservationId } as const
+        const payload: GuestMessageReceived = { type: 'guest.message_received', caseId: id, messageId, text, via: input.via ?? 'voice',
+          mediaIds: [], ...(voiceEmotion === undefined ? {} : { voiceEmotion, voiceSource: 'call' }),
+          serviceReply: serviceReply ?? false }
+        const acoustic = !serviceReply && hasNegativeVoiceEmotion(voiceEmotion)
         const events: NewEvent[] = []
-        const reason = classifyGuestTurn(text)
+        const intent = classifyGuestTurn(text, acoustic)
+        const reason = serviceReplyTo(c, payload) === undefined &&
+          (!serviceReply || (c.status !== 'resolved' && intent === 'human_requested')) ? intent : null
         if (phase === 'assistant' && reason && latestReview(ledger)?.status !== 'review') {
-          // Main reacts to the state immediately after each event; Pilot persists this batch directly.
-          // Record the handover first so the request cannot trigger a second handover on Main.
+          // Main reacts to each event; Pilot persists the batch. Hand over before recording the turn.
           events.push({ actor: { kind: 'agent', component: 'signals' }, payload: { type: 'case.handed_over', caseId: id,
-            reason: reason === 'severe_upset' ? 'guest_distress' : 'guest_requested', summary: context(c, redact, text) } })
+            reason: reason === 'severe_upset' ? 'guest_distress' : 'guest_requested',
+            summary: [...context(c, redact, text), ...(acoustic ? [acousticDistress] : [])] } })
           if (reason === 'human_requested') events.push({ actor, payload: { type: 'human.requested', caseId: id } })
         }
-        events.push({ actor, payload: { type: 'guest.message_received', caseId: id, messageId, text, via: input.via ?? 'voice', mediaIds: [], ...timing } })
-        const saved = await engine.submit(events, () => (!authorized || authorized()) &&
+        if (acoustic) events.push(...acousticDistressSignal(c))
+        events.push({ actor, payload: { ...payload, ...timing } })
+        const saved = await engine.submit(events, world => (!authorized || authorized()) && matchesPrompt(world.cases[id]) &&
+          (!serviceReply || nativeCallbackPending() === !!serviceReply.nativeCallbackPending) &&
           callLifecycle(engine.eventsOfCase(id)).phaseRevision === phaseRevision, {atomic:true})
         if (!saved.length) throw new CallConflict()
       }

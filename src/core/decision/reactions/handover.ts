@@ -149,6 +149,7 @@ export function onHumanRequested(input: ReactionInput<HumanRequested>): NewEvent
 
 export function onFactsAssertedHandover(input: ReactionInput<FactsAsserted>): NewEvent[] {
   const p = input.event.payload
+  if (p.acousticTone) return []
   const c = caseOf(input.world, p.caseId)
   if (c === undefined) return []
   if (p.wantsHuman === true) return handOver(input, c, 'guest_requested')

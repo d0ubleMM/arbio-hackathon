@@ -16,7 +16,7 @@ export function GuestChatThread({ data, api, t, language, practiceCamera, record
   useLayoutEffect(() => {
     const el = viewport.current
     if (el && atEnd.current) el.scrollTop = el.scrollHeight
-  }, [last?.id, rows.length, data.plan?.version, data.appointments?.length, data.entryConsents?.length])
+  }, [last?.id, rows.length, data.plan?.version, data.appointments?.length, data.entryConsents?.length, data.serviceVoucher?.status])
   const latestRequest = rows.findLast(row => row.message?.mediaRequest === 'video')
   const needsVideo = latestRequest && !rows.some(row => row.attachment?.kind === 'video' && row.seq! > (latestRequest.seq ?? 0))
   let previousDay = ''

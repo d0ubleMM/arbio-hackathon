@@ -1,5 +1,6 @@
 import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { describe, expect, it } from 'vitest'
+import { decisionApi } from '@core/decision'
 import { asId } from '@core/contracts'
 import type { CaseId, LiveInspectionResult, LiveInspectionService, LiveSessionBrief, MediaId, ReservationId } from '@core/contracts'
 import { createMockLiveInspection } from '@adapters/mock'
@@ -8,7 +9,7 @@ import type { EngineHandle } from './engine'
 import { createLiveSink } from './live-sink'
 import { fakeCore, fakeIo, inHouseReservation, testDeps } from './test-support'
 
-function liveSetup() {
+function liveSetup(acousticReactions = false) {
   const absorbed: { caseId: CaseId; stills: MediaId[]; sessionId: string }[] = []
   const core = fakeCore({
     absorbLiveResult: (_world, caseId, result, mediaIds) => {
@@ -30,6 +31,7 @@ function liveSetup() {
       ]
     },
   })
+  if (acousticReactions) core.decision = { ...core.decision, react: decisionApi.react }
   let engine: EngineHandle | undefined
   const base = testDeps({ core })
   const sink = createLiveSink({ media: base.deps.media, uploadValidator: base.deps.security.uploadValidator, logger: base.logger, host: () => engine })
@@ -194,4 +196,42 @@ describe('live sessions through the sink', () => {
     sink.progress({ type: 'started', sessionId: 's', caseRef: 'c', at: '2026-11-28T09:00:00.000Z' })
     expect(base.logger.lines.at(-1)?.message).toBe('live session progress')
   })
+})
+
+it('attributes solo acoustic turns to the running case and drops a revoked or replaced connection', async () => {
+  const { engine, sink, deps } = liveSetup()
+  await engine.start()
+  const reservation = inHouseReservation(deps)
+  const caseId = await engine.openCase({ reservationId: reservation.id, channel: 'web' })
+  const started = await engine.startLiveSession({ caseId })
+  if (!started.ok) throw new Error(started.reason)
+  const emotion = { label: 'upset', confidence: 0.9, model: 'local' } as const
+  const turn = { caseRef: caseId, sessionId: started.sessionId, messageId: 'fixture-turn', text: 'The tap drips.', emotion }
+  sink.guestVoiceTurn!(turn, () => true)
+  let active = true
+  sink.guestVoiceTurn!({ ...turn, messageId: 'revoked-turn' }, () => active)
+  active = false
+  sink.guestVoiceTurn!({ ...turn, sessionId: 'past-session' }, () => true)
+  await engine.submit([])
+  const messages = engine.eventsOfCase(caseId).filter(e => e.payload.type === 'guest.message_received')
+  expect(messages).toHaveLength(1)
+  expect(messages[0]).toMatchObject({ actor: { kind: 'guest', reservationId: reservation.id }, payload: {
+    via: 'live_session', voiceSource: 'call', mediaIds: [], voiceEmotion: emotion, text: turn.text,
+  } })
+})
+
+it('hands a solo inspection to a colleague on the first distressed turn and deduplicates a transcript-free retry', async () => {
+  const { engine, sink, deps } = liveSetup(true)
+  await engine.start()
+  const reservation = inHouseReservation(deps)
+  const caseId = await engine.openCase({ reservationId: reservation.id, channel: 'web' })
+  const started = await engine.startLiveSession({ caseId })
+  if (!started.ok) throw new Error(started.reason)
+  const turn = { caseRef: caseId, sessionId: started.sessionId, messageId: 'live-no-stt', text: '',
+    emotion: { label: 'upset', confidence: 0.92, model: 'local' } as const }
+  expect(await sink.guestVoiceTurn!(turn, () => true)).toBe('handover')
+  expect(await sink.guestVoiceTurn!(turn, () => true)).toBe('discarded')
+  const ledger = engine.eventsOfCase(caseId).map(e => e.payload)
+  expect(ledger.filter(p => p.type === 'guest.message_received')).toHaveLength(1)
+  expect(ledger.filter(p => p.type === 'case.handed_over' && p.reason === 'guest_distress')).toHaveLength(1)
 })

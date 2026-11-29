@@ -14,11 +14,12 @@ import { mockOutbox } from './outbox'
 const SECRETS = { APP_SECRET: 'a'.repeat(40), PSEUDONYM_SECRET: 'b'.repeat(40), STAFF_PASSCODE: 'passcode-123' }
 
 describe('adapter selection', () => {
-  it('uses mocks for every missing partner in demo mode and says so', () => {
+  it('reports development adapters and unavailable local speech in demo mode', () => {
     const adapters = selectAdapters(loadConfig({ DEMO_MODE: '1' }), { logger: recordingLogger() })
     expect(adapters.report.map((choice) => [choice.port, choice.real])).toEqual([
       ['perception', false],
       ['decision', false],
+      ['local_speech_input', false],
       ['speech', false],
       ['messaging', true],
       ['verification', false],
@@ -26,6 +27,7 @@ describe('adapter selection', () => {
       ['tickets', true],
     ])
     expect(adapters.contractor.channel).toBe('web')
+    expect(adapters.localSpeechToText).toBeUndefined()
     expect(adapters.lookup).toBeUndefined()
     expect(adapters.authenticity).toBeUndefined()
   })

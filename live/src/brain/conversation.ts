@@ -1,13 +1,13 @@
 import WebSocket from 'ws'
+import { checkReply, type HearReply } from './checked-reply.ts'
 import { z } from 'zod'
 import type { BrainContext, BrainEvent, LiveConfig, LiveSessionBrief } from '../types.ts'
 import { comparisonReferences, type ComparisonReply } from '../cleanliness-comparison.ts'
 import { cameraCheck, contextText, describeEvent, functionDeclarations, mapCall, systemInstruction } from './gemini.ts'
 
 export interface Conversation {
-  audio(pcm: Uint8Array): void
+  interrupt?(): void
   frame(jpeg: string, ts: number, changed?: boolean): void
-  endAudio(): void
   event(event: BrainEvent): void
   close(): void
 }
@@ -16,13 +16,14 @@ interface Callbacks {
   /** The host has a guest-reviewable before-work photo on this specific completed visit. */
   reviewWork?: boolean
   context(): BrainContext
+  redact(text: string): string
   cameraOn(): boolean
   active(): boolean
   ready(): void
   audio(pcm: Uint8Array): void
   transcript(speaker: 'assistant' | 'guest', text: string): void
   interrupt(): void
-  turnComplete?(): void
+  turnComplete?(played?: boolean): void
   tool(call: unknown, frameTs?: number): Promise<boolean>
   compareCleanliness?(referenceSlot: number | undefined, frame: { jpegBase64: string; at: number } | null): Promise<ComparisonReply>
   failed(): void
@@ -63,8 +64,8 @@ function connectGoogle(apiKey: string): WebSocket {
   })
 }
 
-/** A single directly authenticated server-to-Google connection. Only bounded PCM and preview images cross it. */
-export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, connect = connectGoogle): OpenConversation {
+/** A single directly authenticated server-to-Google connection. Guest turns enter as redacted text. Camera previews require an active camera. */
+export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, connect = connectGoogle, hear?: HearReply): OpenConversation {
   return (brief, cb, audioOnly) => {
     const socket = connect(config.apiKey)
     const reviewWork = !audioOnly && cb.reviewWork === true
@@ -91,7 +92,6 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     let closed = false
     let pendingTools = 0
     let lastFrame = -Infinity
-    let audioSent = false
     let comparisonFrame: { jpegBase64: string; at: number } | null = null
     // The camera and Gemini can request the same visit comparison concurrently.
     type VisitCheck = { result: Promise<ComparisonReply>; requested: boolean; announced: boolean }
@@ -117,6 +117,63 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       return entry
     }
     let pendingFrame: { jpeg: string; ts: number; receivedAt: number; observedAt: number; point?: string; changed: boolean } | undefined
+    let captured: Buffer[] = []
+    let bytes = 0
+    let caption = ''
+    let oversized = false
+    let queued = 0
+    let pending = Promise.resolve()
+    let speech = new AbortController()
+    let mutedUntilBoundary = false
+    let providerTurnOpen = false
+    const nextGuestTurns: string[] = []
+    let interruptedTimer: ReturnType<typeof setTimeout> | undefined
+    let turnFinished: Promise<void> | undefined
+    let signalBoundary: (() => void) | undefined
+    function markReceived() {
+      if (!turnFinished) turnFinished = new Promise(resolve => { signalBoundary = resolve })
+    }
+    function boundary() {
+      signalBoundary?.()
+      signalBoundary = undefined
+      turnFinished = undefined
+    }
+    async function afterSpeech(call: unknown, ts: number | undefined) {
+      const input = speech.signal
+      // A provider may wait for the tool result before sending any media.
+      // If media already arrived, require the boundary and its local speech check.
+      const finished = turnFinished
+      if (finished) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          const onTime = await Promise.race([finished.then(() => true), new Promise<boolean>(r => { timer = setTimeout(() => r(false), 4000) })])
+          if (!onTime) return false
+        } finally { clearTimeout(timer) }
+      }
+      await pending
+      return !closed && !input.aborted && cb.active() && cb.tool(call, ts)
+    }
+    function clearTurn() { captured = []; bytes = 0; caption = ''; oversized = false }
+    function interrupt() {
+      speech.abort()
+      boundary()
+      speech = new AbortController()
+      clearTurn()
+    }
+    function deliver() {
+      const copy = captured, raw = caption.trim(), signal = speech.signal
+      clearTurn()
+      if (!raw) return
+      if (++queued > 4) return fail()
+      pending = pending.then(async () => {
+        if (closed || !cb.active() || signal.aborted) return
+        const result = await checkReply(raw, copy, brief.language, cb.redact, hear, signal)
+        if (closed || !cb.active() || signal.aborted) return
+        if (result.text) cb.transcript('assistant', result.text)
+        if (result.play) for (const part of copy) cb.audio(part)
+        cb.turnComplete?.(result.play)
+      }).catch(fail).finally(() => { queued-- })
+    }
     let frameId = 0
     let frameTs: number | undefined
     let holdFrameUntil = 0
@@ -140,11 +197,12 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       frameTs = undefined
       holdFrameUntil = 0
     }
-    const transcripts = { guest: '', assistant: '' }
     const timer = setTimeout(fail, 12_000)
     function close() {
       if (closed) return
       closed = true
+      clearTimeout(interruptedTimer)
+      interrupt()
       clearCamera()
       clearTimeout(timer)
       if (socket.readyState === WebSocket.OPEN) socket.close(1000)
@@ -160,18 +218,29 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       if (socket.bufferedAmount > 512 * 1024) return fail()
       try { socket.send(JSON.stringify(data), err => { if (err) fail() }) } catch { fail() }
     }
-    function turn(text: string) {
-      write({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true } })
+    function bargeIn() {
+      if (providerTurnOpen || turnFinished) {
+        mutedUntilBoundary = true
+        interruptedTimer ??= setTimeout(fail, 8000)
+      }
+      guestSpokeAt = Date.now()
+      interrupt()
     }
-    function flush(speaker: keyof typeof transcripts) {
-      const text = transcripts[speaker].trim()
-      transcripts[speaker] = ''
-      if (text) cb.transcript(speaker, text)
+    function turn(text: string, fromGuest = false) {
+      if (mutedUntilBoundary) {
+        if (fromGuest) {
+          if (nextGuestTurns.length >= 4) return fail()
+          nextGuestTurns.push(text)
+        }
+        return
+      }
+      providerTurnOpen = true
+      write({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true } })
     }
     socket.on('open', () => write({ setup: {
       model: 'models/' + config.model.replace(/^models\//, ''), generationConfig: { responseModalities: ['AUDIO'] },
       systemInstruction: { parts: [{ text: instructions.join('\n') }] },
-      inputAudioTranscription: {}, outputAudioTranscription: {}, tools: [{ functionDeclarations: declarations }],
+      outputAudioTranscription: {}, tools: [{ functionDeclarations: declarations }],
     } }))
     socket.on('message', raw => {
       if (closed || !cb.active()) return
@@ -187,27 +256,39 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
         }
         if (!ready) return
         const data = message.serverContent
-        if (data?.interrupted) { modelSpeaking = false; transcripts.assistant = ''; cb.interrupt() }
-        if (data?.inputTranscription?.text) guestSpokeAt = Date.now()
-        for (const [speaker, part] of [['guest', data?.inputTranscription], ['assistant', data?.outputTranscription]] as const) {
-          if (!part || (speaker === 'assistant' && data?.interrupted)) continue
-          transcripts[speaker] += part.text ?? ''
-          if (transcripts[speaker].length > 8192) return fail()
-          if (part.finished) flush(speaker)
-        }
+        const stale = mutedUntilBoundary || !!data?.interrupted
+        if (data?.interrupted) { modelSpeaking = false; interrupt(); cb.interrupt() }
+        if (!data?.interrupted && !mutedUntilBoundary && data?.outputTranscription?.text) markReceived()
+        if (!data?.interrupted && !mutedUntilBoundary) caption += data?.outputTranscription?.text ?? ''
+        if (caption.length > 8192) return fail()
         for (const part of data?.modelTurn?.parts ?? []) {
-          if (data?.interrupted || part.thought || !part.inlineData) continue
+          if (mutedUntilBoundary || data?.interrupted || part.thought || !part.inlineData) continue
           const { mimeType, data: encoded } = part.inlineData
           if (!/^audio\/pcm(;\s*rate=24000)?$/i.test(mimeType) || !encoded || !z.base64().safeParse(encoded).success) continue
           const pcm = Buffer.from(encoded, 'base64')
-          if (!(pcm.length % 2)) { modelSpeaking = true; cb.audio(pcm) }
+          if (!(pcm.length % 2) && !oversized) {
+            markReceived()
+            modelSpeaking = true
+            bytes += pcm.length
+            if (bytes <= 24_000 * 2 * 15) captured.push(pcm)
+            else { oversized = true; captured = [] }
+          }
         }
-        if (data?.turnComplete) { modelSpeaking = false; flush('guest'); flush('assistant'); cb.turnComplete?.() }
+        if (data?.turnComplete || data?.interrupted) {
+          providerTurnOpen = false
+          modelSpeaking = false
+          if (!stale) deliver()
+          boundary()
+          mutedUntilBoundary = false
+          clearTimeout(interruptedTimer)
+          interruptedTimer = undefined
+          if (nextGuestTurns.length) turn(nextGuestTurns.splice(0).join('\n'), true)
+        }
         for (const call of message.toolCall?.functionCalls ?? []) {
           if (++pendingTools > 16) return fail()
           const args = call.args ?? {}
           const reply = (response: object) => write({ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response }] } })
-          if (call.name === 'compare_cleanliness' && allowed.has(call.name) && cb.compareCleanliness) {
+          if (!stale && call.name === 'compare_cleanliness' && allowed.has(call.name) && cb.compareCleanliness) {
             const parsed = z.strictObject({ referenceSlot: z.number().int().min(1).max(references.length).optional() }).safeParse(args)
             const result = !parsed.success ? Promise.resolve({ accepted: false, instruction: 'Choose only a listed reference slot.' })
               : cleaningFollowUp ? compareVisit(true).result : cb.compareCleanliness(parsed.data.referenceSlot, comparisonFrame)
@@ -215,11 +296,11 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
             continue
           }
           let mapped: unknown = null
-          if (allowed.has(call.name) && !Object.hasOwn(args, 'tool')) {
+          if (!stale && allowed.has(call.name) && !Object.hasOwn(args, 'tool')) {
             if (call.name !== 'highlight') mapped = mapCall(brief, call.name, args)
             else if (frameTs !== undefined && args.frameId === frameId) mapped = { tool: 'highlight', label: args.label, box: args.box }
           }
-          void (mapped ? cb.tool(mapped, frameTs) : Promise.resolve(false)).then(accepted => {
+          void (mapped ? (['finish', 'capture_still', 'start_clip'].includes(call.name) ? afterSpeech(mapped, frameTs) : cb.tool(mapped, frameTs)) : Promise.resolve(false)).then(accepted => {
             if (!accepted && cleaningFollowUp && call.name === 'finish' && args.reason === 'complete') {
               reply({ accepted, instruction: 'Keep the call open. Use compare_cleanliness on the shown surface, wait for the result and explain it. If the evidence stays unclear, ask for another angle or offer the team.' })
             } else reply({ accepted })
@@ -305,28 +386,24 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       else frameTimer = setTimeout(transmitFrame, delay)
     }
     return {
-      audio(pcm) {
-        if (!ready || !pcm.byteLength || pcm.byteLength > 16_000 || pcm.byteLength % 2) return
-        audioSent = true
-        write({ realtimeInput: { audio: { mimeType: 'audio/pcm;rate=16000', data: Buffer.from(pcm).toString('base64') } } })
-      },
+      interrupt: bargeIn,
       frame,
-      endAudio() {
-        if (!ready || !audioSent) return
-        audioSent = false
-        write({ realtimeInput: { audioStreamEnd: true } })
-      },
       event(event) {
         if (!ready || event.kind === 'start' || event.kind === 'observe') return
         if (audioOnly) {
           if (event.kind === 'time_low') turn('The call is nearly out of time. Summarize the spoken observations and finish.')
-          else if (event.kind === 'utterance') turn(event.text)
+          else if (event.kind === 'utterance') { bargeIn(); turn(event.text, true) }
+          return
+        }
+        if (event.kind === 'utterance') {
+          bargeIn()
+          turn(event.text, true)
           return
         }
         if (event.kind === 'camera' && !event.on) clearCamera()
         if (event.kind === 'point') return frame(event.frame.jpegBase64, event.frame.ts, false, describeEvent(event))
         if (event.kind === 'camera' && event.on) return // The first actual frame starts the visual check.
-        turn(event.kind === 'utterance' ? event.text : describeEvent(event))
+        turn(describeEvent(event))
       },
       close,
     }

@@ -1,3 +1,4 @@
+import { encodeWav } from '../adapters/gradium/audio'
 import { guestReviewPhoto } from './crew/guest-review-photo'
 import { createCrewVisitAnalysis } from './crew/visit-analysis'
 import { localFrameScreen } from './pilot/realtime-privacy'
@@ -16,6 +17,7 @@ import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monito
 import { wifiPublicLookup } from './wifi/public-reports'
 import { configuredWifiProbe } from './wifi/probe'
 import { ticketDraftMount } from './ticketing/call-draft'
+import { localVoiceEmotion, recognizeVoiceEmotion } from '@adapters/voice-emotion'
 /**
  * Composition root: the executable entry point (npm start). Wires the modules exactly as the manifest in
  * src/core/contracts/modules.ts names them, starts the engine and serves HTTP.
@@ -157,7 +159,8 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   }
   const room = await videoRoom(input.logger)
   const logger = liveLogger(input.logger)
-  const service = module.createLiveInspection({ sink: input.sink, config: liveConfig, logger, ...(room === undefined ? {} : { room }) })
+  const service = module.createLiveInspection({ sink: input.sink, config: liveConfig, logger,
+    recognizeEmotion: (pcm, language) => recognizeVoiceEmotion(encodeWav(pcm, 16_000), localVoiceEmotion, language), ...(room === undefined ? {} : { room }) })
   // The consent page names what the session really does: continuous room recording only when it is switched on,
   // and the retention period the session was configured with.
   // A continuous room recording is only named when a room exists to record it.
@@ -165,7 +168,8 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   const retentionDays = liveConfig.retentionDays
   const assets = module.createLiveAssets({ geminiLive: !!liveConfig.realtime, vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
   input.logger.info('start.live', { room: room === undefined ? 'none' : 'vonage', recordRoom, retentionDays })
-  return { module, service, assets, retentionDays, ...(room && {room}), ...(liveConfig.realtime && { nativeVoice: service }), geminiCaller:!!liveConfig.realtime && !room }
+  return { module, service, assets, retentionDays, ...(room && {room}),
+    ...(liveConfig.realtime && liveConfig.localWhisper && { nativeVoice: service }), geminiCaller:!!liveConfig.realtime && !room }
 }
 
 interface Runtime {
@@ -264,7 +268,14 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     clock,
     ids,
     core,
-    models: { perception: adapters.perception, decision: adapters.decision, speechToText: adapters.speechToText, textToSpeech: adapters.textToSpeech },
+    models: {
+      perception: adapters.perception,
+      decision: adapters.decision,
+      speechToText: adapters.speechToText,
+      localSpeechToText: adapters.localSpeechToText,
+      textToSpeech: adapters.textToSpeech,
+      voiceEmotion: localVoiceEmotion,
+    },
     channels: { contractor: adapters.contractor, verification: adapters.verification },
     sinks: { analytics: adapters.analyticsSink },
     security: { redactor, secrets, pseudonymizer: createPseudonymizer(config.secrets.pseudonym), uploadValidator, tokens },

@@ -1,4 +1,4 @@
-import { transcribeLocally } from '../../adapters/gradium/local-stt'
+import { transcribeGuestLocally, transcribeLocally, type LocalSpeechResult } from '../../adapters/gradium/local-stt'
 
 // The browser's VoiceSegments emits canonical mono, 24 kHz signed PCM WAV.
 // Keep the original voice on this host and bypass a decoder subprocess for each turn.
@@ -14,13 +14,25 @@ export function realtimePcm(wave: Uint8Array): Buffer {
   return w.subarray(44)
 }
 
-export function createRealtimeTranscriber(modelPath: string) {
+export class RealtimeTranscriptionBusy extends Error {}
+
+export function createRealtimeTranscriber(modelPath: string, executable?: string) {
   let running = 0
-  return async (wave: Uint8Array, language: 'de' | 'en'): Promise<string> => {
-    if (running >= 2) throw new Error('Local speech processing busy')
+  let checkingOutput = false
+  return async (wave: Uint8Array, language: 'de' | 'en', detectLanguage?: boolean, signal?: AbortSignal): Promise<string | LocalSpeechResult> => {
+    signal?.throwIfAborted()
+    if (running >= 2 || (!detectLanguage && checkingOutput)) throw new RealtimeTranscriptionBusy()
     const pcm = realtimePcm(wave)
     running++
-    try { return await transcribeLocally({modelPath}, pcm, language) }
-    finally { running-- }
+    if (!detectLanguage) checkingOutput = true
+    try {
+      const config = { modelPath, executable }
+      return detectLanguage ? await transcribeGuestLocally(config, pcm, { signal, languageHint: language })
+        : await transcribeLocally(config, pcm, language, { signal })
+    }
+    finally {
+      running--
+      if (!detectLanguage) checkingOutput = false
+    }
   }
 }
