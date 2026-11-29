@@ -23,6 +23,12 @@ function unclear(language: string): LiveCleanlinessComparison {
     : { verdict: 'unclear', sameArea: false, observation: 'A reliable comparison is unavailable.', nextView: 'Please show the same spot from a similar angle.' }
 }
 
+function noMatchingReference(language: string): LiveCleanlinessComparison {
+  return { verdict: 'unclear', sameArea: false, observation: language.startsWith('de')
+    ? 'Für diese Stelle ist kein passendes Vergleichsfoto verfügbar.'
+    : 'No matching reference photo is available for this spot.' }
+}
+
 function complaintArea(c: CaseState) {
   const issue = c.facts['cleanliness.issue']
   if (!isConfirmed(issue)) return
@@ -68,7 +74,7 @@ export function createCleaningComparison(
           complaintArea(c) !== targetArea || !liveCaseAccessible(c, deps.directory, deps.clock.now())) return
       const unit = deps.directory.getUnit(c.unitId)
       if (!unit || unit.id !== c.unitId) return
-      if (input.referenceMediaId === undefined) return targetArea ? { reference: undefined } : undefined
+      if (input.referenceMediaId === undefined) return { reference: undefined }
       const eligible = unit.referenceMedia.filter(r =>
         r.cleaningComparisonApproved === true && (r.source === 'cleaning' || r.source === 'inspection') && !!r.room.trim() &&
         r.mediaId === input.referenceMediaId)
@@ -86,6 +92,7 @@ export function createCleaningComparison(
         return r?.mediaId === reference?.mediaId && r?.room === reference?.room &&
           r?.takenAt === reference?.takenAt && r?.source === reference?.source
       }
+      if (!reference && !targetArea) return noMatchingReference(original.language)
       const current = validator.validate({ bytes: input.jpeg, kind: 'photo', declaredMime: 'image/jpeg' })
       if (!current.ok || current.mime !== 'image/jpeg') return fallback
       const preview = await prepareStoredPhoto(input.jpeg, current.mime)
@@ -111,7 +118,8 @@ export function createCleaningComparison(
       const dirtText = targetArea && result.verdict !== 'clean' && (!baseline || result.sameArea === true) && dirt?.area === targetArea && redact(dirt.observation).trim().slice(0, 400)
       const currentDirt = targetArea && dirtText ? { currentDirt: { area: targetArea, observation: dirtText } } : {}
       const nextView = result.nextView && redact(result.nextView).trim().slice(0, 240)
-      if (!baseline || result.sameArea !== true || !['clean', 'dirty', 'unclear'].includes(result.verdict))
+      if (!baseline) return { ...noMatchingReference(original.language), ...(nextView && { nextView }), ...currentDirt }
+      if (result.sameArea !== true || !['clean', 'dirty', 'unclear'].includes(result.verdict))
         return { ...fallback, ...(nextView && { nextView }), ...currentDirt }
       const observation = redact(result.observation).trim().slice(0, 400)
       if (!observation) return { ...fallback, ...(nextView && { nextView }), ...currentDirt }

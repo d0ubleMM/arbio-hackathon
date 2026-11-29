@@ -109,6 +109,20 @@ describe('current camera view and the approved reference of the same stay', () =
     expect(await f.compare(f.input)).not.toHaveProperty('currentDirt')
   })
 
+  it.each([['de', 'Für diese Stelle ist kein passendes Vergleichsfoto verfügbar.'], ['en', 'No matching reference photo is available for this spot.']] as const)(
+    'explains a missing reference only to the active guest in %s', async (language, message) => {
+      const f = await setup()
+      f.update({ language })
+      const input = { ...f.input, referenceMediaId: undefined }
+      expect(await f.compare(input)).toEqual({ verdict: 'unclear', sameArea: false, observation: message })
+      f.confirm('bathroom_dirty')
+      f.result.currentDirt = { area: 'bathroom', observation: 'Marked dirt is visible.' }
+      expect(await f.compare(input)).toMatchObject({ observation: message, currentDirt: f.result.currentDirt })
+      expect((await f.compare({ ...input, referenceMediaId: 'unknown' })).observation).not.toBe(message)
+      f.revoke()
+      expect((await f.compare(input)).observation).not.toBe(message)
+    })
+
   it('redacts both observations and the next suggested view for the current reservation', async () => {
     const f = await setup()
     const email = 'guest@example.com'
