@@ -19,6 +19,12 @@ for (const scope of ['building', 'unit']) {
     t.after(() => manager.close())
     const brief = boilerBrief('de')
     brief.knownFacts = [{ key: 'heating.scope', value: scope }]
+    if (scope === 'building') {
+      brief.selfHelp = []
+      brief.openPoints = []
+      brief.wantedFacts = [{ key: 'heating.room_temperature_c', type: 'number', description: 'Room temperature' }]
+      brief.wantedEvidence = [{ id: 'room_heating_control', kind: 'still', required: false, description: 'Room thermostat or radiator control' }]
+    }
     const connection = once(upstream, 'connection')
     const session = await manager.create(brief)
     const guest = new FakeSocket()
@@ -37,6 +43,7 @@ for (const scope of ['building', 'unit']) {
     if (scope === 'building') {
       assert.match(system, /only the room thermostat or a radiator/)
       assert.match(system, /Never ask the guest to find a boiler/)
+      assert.doesNotMatch(turn, /type_plate|reset_once|pressure_gauge/)
     } else {
       assert.doesNotMatch(system, /operated centrally by the building/)
       assert.match(turn, /boiler|Therme/i)

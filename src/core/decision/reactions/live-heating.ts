@@ -1,31 +1,45 @@
-import { isoTime, type CaseState, type CoreDeps, type LiveSessionBrief, type WorldState } from '@core/contracts'
+import type { CaseState, CoreDeps, LiveSessionBrief, WorldState } from '@core/contracts'
+import { pick } from '@shared/i18n'
 import { BRIEF_LIMITS } from './live-limits'
 
 const scopeKey = 'heating.scope'
 const boilerFacts = new Set(['heating.boiler_display', 'heating.error_code', 'heating.reset_tried_today'])
+const guestControls = new Set(['set_room_thermostat', 'open_radiator_valve', 'lower_radiator_valve'])
 
-/** Resolve equipment access before evaluating the playbook's own-system step conditions. */
-export function heatingCaseForInspection(c: CaseState, world: WorldState, deps: CoreDeps): CaseState {
-  if (c.playbookId !== 'heating') return c
-  const scope = deps.knowledge.lookupAttribute(world, c.unitId, scopeKey, deps.directory)?.value
-  if (scope !== 'unit' && scope !== 'building') return c
-  return { ...c, facts: { ...c.facts, [scopeKey]: { key: scopeKey, value: scope, provenance: 'system', at: isoTime(deps.clock.now()) } } }
+export function inspectionHeatingScope(c: CaseState, world: WorldState, deps: CoreDeps): 'building' | 'unit' | undefined {
+  if (c.playbookId !== 'heating') return
+  const caseScope = c.facts[scopeKey]
+  const attribute = deps.knowledge.lookupAttribute(world, c.unitId, scopeKey, deps.directory)
+  // A building installation is off limits, including one confirmed for this case by staff.
+  if (attribute?.value === 'building' || caseScope?.value === 'building' &&
+      (caseScope.provenance === 'staff_stated' || attribute?.source !== 'unit_data')) return 'building'
+  if (attribute?.value === 'unit' || caseScope?.value === 'unit') return 'unit'
 }
 
-export function heatingInspectionBrief(c: CaseState, brief: LiveSessionBrief): LiveSessionBrief {
-  if (c.playbookId !== 'heating') return brief
-  const scope = c.facts[scopeKey]
-  if (scope?.provenance !== 'system' || (scope.value !== 'building' && scope.value !== 'unit')) return brief
-  const known = brief.knownFacts.filter(f => f.key !== scopeKey && (scope.value !== 'building' || !boilerFacts.has(f.key)))
-  const knownFacts = [{ key: scopeKey, value: scope.value }, ...known].slice(0, BRIEF_LIMITS.knownFacts)
-  if (scope.value === 'unit') return { ...brief, knownFacts }
+export function buildingHeatingOpenPoints(points: string[], language: string): string[] {
+  // A historic media question has no equipment binding. Ask about the controls the guest can access.
+  return points.length ? [pick({
+    de: 'Was zeigt der Raumthermostat oder der Regler am Heizkörper im betroffenen Zimmer?',
+    en: 'What does the room thermostat or radiator control show in the affected room?',
+  }, language)] : []
+}
+
+export function heatingInspectionBrief(scope: 'building' | 'unit' | undefined, brief: LiveSessionBrief): LiveSessionBrief {
+  if (!scope) return brief
+  const known = brief.knownFacts.filter(f => f.key !== scopeKey && (scope !== 'building' || !boilerFacts.has(f.key)))
+  const knownFacts = [{ key: scopeKey, value: scope }, ...known].slice(0, BRIEF_LIMITS.knownFacts)
+  // Scope informs the inspection. Learning that the unit runs the heating does not grant a new self-help step.
+  if (scope === 'unit') return { ...brief, knownFacts }
   return {
     ...brief, knownFacts,
-    // Past media analyses can ask free-form questions about plant the guest cannot visit.
-    // The accessible observations below give the call a fresh set of goals.
-    openPoints: [],
+    openPoints: buildingHeatingOpenPoints(brief.openPoints, brief.language),
     wantedFacts: brief.wantedFacts.filter(f => !boilerFacts.has(f.key)).map(f => f.key === 'heating.restored'
       ? { ...f, description: 'Whether the heating now warms the room as expected, as confirmed by the guest.' } : f),
-    wantedEvidence: brief.wantedEvidence.filter(e => e.id === 'radiator_valve'),
+    selfHelp: brief.selfHelp.filter(s => guestControls.has(s.id)),
+    wantedEvidence: [{
+      id: 'room_heating_control', kind: 'still', required: false,
+      description: pick({ de: 'Anzeige des Raumthermostats oder Regler am Heizkörper im betroffenen Zimmer',
+        en: 'Room thermostat display or radiator control in the affected room' }, brief.language),
+    }],
   }
 }

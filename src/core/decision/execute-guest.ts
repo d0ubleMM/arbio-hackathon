@@ -7,6 +7,7 @@ import { GUEST_TEXT, MEDIA_REQUEST, say } from './messages'
 import { withNightLine } from './night-phone'
 import { guestMessage } from './say'
 import { stepAttributes } from './selfhelp'
+import { buildingHeatingOpenPoints, inspectionHeatingScope } from './reactions/live-heating'
 
 /** Moves that only talk to the guest. Each returns [] when the move points at nothing that exists. */
 
@@ -32,7 +33,8 @@ export function offerLiveSession(view: CaseView): NewEvent[] {
       type: 'live.session_offered',
       caseId: view.case.id,
       reason: unclear ? 'media_unclear' : 'agent_suggested',
-      openPoints: unclear ? [...latest.openPoints] : [],
+      openPoints: unclear && inspectionHeatingScope(view.case, view.world, view.deps) === 'building'
+        ? buildingHeatingOpenPoints(latest.openPoints, view.case.language) : [...(unclear ? latest.openPoints : [])],
     }),
   ]
 }

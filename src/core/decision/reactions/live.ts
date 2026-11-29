@@ -26,7 +26,7 @@ import { caseOf, LIVE_ACTOR, nowIso, playbookOf } from './context'
 import { clampConfidence, hasValue, LIVE_RESERVED_SPECS, looksPersonal, validValue } from './facts'
 import { BRIEF_LIMITS, REDACTION_HEADROOM, briefLanguage, briefValue, clampInt, clip, isBriefId } from './live-limits'
 import { local } from './messages'
-import { heatingCaseForInspection, heatingInspectionBrief } from './live-heating'
+import { heatingInspectionBrief, inspectionHeatingScope } from './live-heating'
 
 /**
  * The hand-off to and from a live session. The brief tells the live engine what to find out and what the guest
@@ -170,11 +170,11 @@ function category(c: CaseState, playbook: Playbook | undefined): string | null {
 
 /** Always inside the live package's brief schema (see live-limits.ts): a brief outside it starts no session. */
 export function liveBrief(world: WorldState, caseId: CaseId, deps: CoreDeps): LiveSessionBrief {
-  const c = heatingCaseForInspection(requireCase(world, caseId), world, deps)
+  const c = requireCase(world, caseId)
   const playbook = playbookOf(c, deps)
   const analysis = latestAnalysis(c)
   const clarify = analysis?.verdict === 'unclear'
-  return heatingInspectionBrief(c, {
+  return heatingInspectionBrief(inspectionHeatingScope(c, world, deps), {
     caseRef: c.id,
     language: briefLanguage(c.language),
     category: category(c, playbook),
