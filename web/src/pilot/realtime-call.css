@@ -44,3 +44,7 @@
 .gc-bubble .rt-invite small { color:#deebdc; }
 .gc-bubble .rt-invite:hover { background:#194e38; }
 .rt-call .rt-reframe { margin:8px 0; padding:8px 10px; color:#634c26; background:#f9f0da; border-radius:8px; font-size:14px; }
+
+.rt-still { margin-top:12px; padding:12px; border-radius:12px; background:#f3f6ec; }
+.rt-still img, .rt-still video { display:block; width:100%; max-height:26dvh; object-fit:contain; border-radius:8px; background:#142a22; }
+.rt-still p { margin:7px 0 0; font-size:14px; }

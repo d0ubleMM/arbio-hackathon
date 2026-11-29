@@ -1,4 +1,6 @@
 import { createFfmpegRunner, mp4IndexAtEnd } from '../../adapters/gradium/ffmpeg'
+import { resolve } from 'node:path'
+import { MediaWriterBusyError, withMediaWriterLock } from '../store/media-quota'
 
 const run = createFfmpegRunner()
 const encodeWebp = createFfmpegRunner({ binary: 'cwebp' })
@@ -11,7 +13,26 @@ const formats = {
 } as const
 
 export class MediaPreparationError extends Error {
-  constructor(readonly status: 408 | 413 | 415 | 503) { super('Media preparation failed') }
+  constructor(readonly status: 408 | 413 | 415 | 429 | 503) { super('Media preparation failed') }
+}
+
+export const maxPilotVideoPixels = 3840 * 2160
+let videoEncoderBusy = false
+
+/** The main and pilot services share DATA_DIR. Reserve one encoder across both workers. */
+export async function withPilotVideoEncoder<T>(signal: AbortSignal, encode: () => Promise<T>): Promise<T> {
+  if (signal.aborted) throw new MediaPreparationError(408)
+  if (videoEncoderBusy) throw new MediaPreparationError(429)
+  videoEncoderBusy = true
+  try {
+    const lock = resolve(process.env.DATA_DIR || process.env.PILOT_DATA_DIR || './var', '.pilot-video-encoder.sqlite')
+    return await withMediaWriterLock(lock, encode, { waitMs: 3000, signal })
+  } catch (error) {
+    if (signal.aborted) throw new MediaPreparationError(408)
+    if (error instanceof MediaWriterBusyError) throw new MediaPreparationError(429)
+    if (error instanceof MediaPreparationError) throw error
+    throw new MediaPreparationError(503)
+  } finally { videoEncoderBusy = false }
 }
 
 // EXIF orientation is a single inline SHORT in the primary TIFF directory.
@@ -84,14 +105,17 @@ export async function sanitizePilotMedia(bytes: Buffer, mime: string, signal: Ab
   const seek = mp4 && mp4IndexAtEnd(bytes)
   // Still-image autorotation depends on the FFmpeg version and demuxer. Apply the tag exactly once.
   const orientation = video ? '' : orientationFilters[photoOrientation(bytes, mime) ?? 1]
-  const filters = (scale?: string) => [orientation, scale, 'sidedata=mode=delete'].filter(Boolean).join(',')
+  const filters = (size?: number) => {
+    const scale = size && `scale=w='min(${size},iw)':h='min(${size},ih)':force_original_aspect_ratio=decrease${video ? ':force_divisible_by=2' : ''}`
+    return [orientation, scale, 'sidedata=mode=delete'].filter(Boolean).join(',')
+  }
   const args = [
     '-nostdin', '-loglevel', 'error', '-xerror', '-protocol_whitelist', seek ? 'cache,pipe' : 'pipe',
-    '-f', demuxer, '-max_pixels', String(maxPixels), '-threads', '2', ...(mp4 ? ['-enable_drefs', '0', '-use_absolute_path', '0'] : []),
+    '-f', demuxer, '-max_pixels', String(video ? Math.min(maxPixels, maxPilotVideoPixels) : maxPixels), '-threads', '2', ...(mp4 ? ['-enable_drefs', '0', '-use_absolute_path', '0'] : []),
     ...(seek ? ['-read_ahead_limit', String(bytes.length)] : []), ...(video ? [] : ['-noautorotate']), '-i', seek ? 'cache:pipe:0' : 'pipe:0',
     '-map', '0:v:0', ...(video ? ['-map', '0:a:0?'] : []),
     '-map_metadata', '-1', '-map_metadata:s', '-1', '-map_chapters', '-1', '-sn', '-dn',
-    '-vf', filters(), '-c:v', encoder, '-threads:v', '2', '-fflags', '+bitexact',
+    '-filter_threads', '1', '-vf', filters(video ? 1280 : undefined), '-c:v', encoder, '-threads:v', '2', '-fflags', '+bitexact',
   ]
   if (video) {
     args.push('-af', 'asidedata=mode=delete', '-ac', '2', '-b:a', '96k')
@@ -102,7 +126,7 @@ export async function sanitizePilotMedia(bytes: Buffer, mime: string, signal: Ab
     if (mime === 'image/jpeg') args.push('-q:v', '2')
     args.push('-frames:v', '1', '-f', 'image2pipe')
   }
-  const limits = { timeoutMs: 30_000, maxOutputBytes: (video ? 16 : 8) * 1024 * 1024 }
+  const limits = { timeoutMs: 30_000, maxOutputBytes: (video ? 16 : 8) * 1024 * 1024, signal }
   const checked = (result: Awaited<ReturnType<typeof run>>) => {
     if (signal.aborted || result.timedOut) throw new MediaPreparationError(408)
     if (result.overflow) throw new MediaPreparationError(413)
@@ -110,21 +134,20 @@ export async function sanitizePilotMedia(bytes: Buffer, mime: string, signal: Ab
     if (result.exitCode !== 0 || !result.stdout.length) throw new MediaPreparationError(415)
     return Buffer.from(result.stdout)
   }
-  const unavailable = () => { throw new MediaPreparationError(503) }
+  const unavailable = () => { throw new MediaPreparationError(signal.aborted ? 408 : 503) }
   async function encode(options: string[]) {
     const result = await run([...options, 'pipe:1'], bytes, limits).catch(unavailable)
     if (!result.overflow || signal.aborted) return result
-    // A phone's original codec can compress better than the sanitized format. Only oversized output is resized.
+    // A phone's original codec can compress better than the sanitized format.
     const smaller = [...options]
-    smaller[smaller.indexOf('-vf') + 1] = filters("scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease" +
-      (video ? ':force_divisible_by=2' : ''))
+    smaller[smaller.indexOf('-vf') + 1] = filters(video ? 960 : 1280)
     if (video) {
       if (!mp4) smaller[smaller.indexOf('-b:v') + 1] = '2200k'
       smaller.push('-maxrate:v','2800k','-bufsize:v','1000k')
     }
     return run([...smaller,'pipe:1'], bytes, limits).catch(unavailable)
   }
-  const result = await encode(args)
+  const result = video ? await withPilotVideoEncoder(signal, () => encode(args)) : await encode(args)
   if (mime !== 'image/webp' || !/Unknown encoder ['"]libwebp['"]/.test(result.stderr)) return checked(result)
   // Some minimal ffmpeg builds ship a WebP decoder only. Use the local reference encoder for those builds.
   const pngArgs = [...args]

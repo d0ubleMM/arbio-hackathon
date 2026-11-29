@@ -1,3 +1,6 @@
+import type {SpeechToText} from '@core/contracts'
+import {crewTicketRef} from './crew'
+import {crewSpeechReader} from './crew-speech'
 import { Hono } from 'hono'
 import { guestOwnsCase } from '@core/guest-access'
 import { join } from 'node:path'
@@ -40,8 +43,11 @@ export function openWhatsApp(
   events: EventStore,
   cfg: WhatsAppConfig,
   opts: {
+    crewMediaRequest?:typeof fetch
+    crewSpeechToText?:SpeechToText
     send?: (phone: string, body: string, ref: string) => Promise<string>
-    phone?: (id: CaseId, number: string) => Promise<string | undefined>
+    phone?: (id: CaseId, number: string, callback?: {requestId:string}) => Promise<string | undefined>
+    phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
   } = {},
 ) {
   if (!deps.redactor) throw Error('WhatsApp requires case redaction')
@@ -49,6 +55,7 @@ export function openWhatsApp(
   const provider = createWhatsAppProvider(cfg, deps.logger)
   const channel = createGuestWhatsApp(deps, events, db, cfg, opts.send ?? provider.send, {
     ...opts,
+    crewSpeech:opts.crewSpeechToText ? crewSpeechReader(deps,cfg,opts.crewSpeechToText,opts.crewMediaRequest) : undefined,
     attach: createWhatsAppMedia(deps, cfg),
   })
   const app = new Hono<AppEnv>()
@@ -57,12 +64,12 @@ export function openWhatsApp(
     if (!timer) return
     void channel.flush().catch(() => deps.logger.error('whatsapp.transport_unavailable'))
   }
-  app.post('/webhooks/whatsapp/:kind/:key?', async (c) => {
+  app.post('/webhooks/whatsapp/:kind', async (c) => {
     const kind = c.req.param('kind')
     if (kind !== 'inbound' && kind !== 'status') return c.body(null, 404)
     const raw = await readLimited(c.req.raw, 64 * 1024)
     if (!raw.ok) return c.body(null, raw.reason === 'too_large' ? 413 : 400)
-    if (!provider.authorized(raw.bytes, c.req.header('authorization') ?? '', c.req.param('key')))
+    if (!provider.authorized(raw.bytes, c.req.header('authorization') ?? ''))
       return c.body(null, 401)
     let body: unknown
     try {
@@ -116,9 +123,14 @@ export function openWhatsApp(
     app,
     start,
     flush: channel.flush,
+    crewJobLink(member:import('@core/contracts').ContractorId,ticket:import('@core/contracts').TicketId) {
+      const phone=[...(cfg.crewPhones ?? [])].find(([,id])=>id===member)?.[0]
+      return phone && !db.peer(phone) && deps.engine.world().tickets[ticket]?.contractorId===member ?
+        'https://wa.me/'+cfg.whatsappNumber+'?text='+encodeURIComponent('AUFTRAG #'+crewTicketRef(ticket)) : undefined
+    },
     senderForCase(id: CaseId) {
       const p = db.destination(id, Number.MAX_SAFE_INTEGER)
-      return p &&
+      return p && !cfg.crewPhones?.has(p.phone) &&
         channel.valid(p.stay, p.guest) &&
         guestOwnsCase(deps.engine.world().cases[id], deps.directory.getReservation(p.stay))
         ? p.phone

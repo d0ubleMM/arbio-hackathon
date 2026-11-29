@@ -81,18 +81,28 @@ export async function openCallMicrophone(
   onLost: () => void,
   onSpeechStarted?: () => void,
   captureAllowed = () => true,
+  openingSignal?: AbortSignal,
 ): Promise<CallMicrophone> {
+  openingSignal?.throwIfAborted()
   const context = new AudioContext({ sampleRate: RATE })
   let stream: MediaStream | undefined
   let source: MediaStreamAudioSourceNode | undefined
   let node: AudioWorkletNode | undefined
+  const cancelOpening = () => {
+    stream?.getTracks().forEach(t => t.stop())
+    void context.close().catch(() => {})
+  }
+  openingSignal?.addEventListener('abort', cancelOpening, {once: true})
   try {
     // Resume in the gesture's call stack (especially important on iOS).
     const resumed = context.resume()
     void resumed.catch(() => {})
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
+    openingSignal?.throwIfAborted()
     await resumed
+    openingSignal?.throwIfAborted()
     await context.audioWorklet.addModule(new URL('./turnCapture.worklet.js?no-inline', import.meta.url).href)
+    openingSignal?.throwIfAborted()
     if (context.sampleRate !== RATE) throw new Error('Microphone sample rate unavailable')
     const segments = new VoiceSegments(onTurn, context.sampleRate, onSpeechStarted)
     source = context.createMediaStreamSource(stream)
@@ -154,5 +164,7 @@ export async function openCallMicrophone(
     node?.disconnect()
     await context.close().catch(() => {})
     throw error
+  } finally {
+    openingSignal?.removeEventListener('abort', cancelOpening)
   }
 }

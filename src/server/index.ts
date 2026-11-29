@@ -1,7 +1,9 @@
+import { createGeminiRepairVisualReader } from './pilot/repair-visual'
+import { localFrameScreen } from './pilot/realtime-privacy'
 import { checkArrivalDeadlines } from './crew/arrival'
 import { createCasePhoneHandoff, phoneConfigFromEnv } from './phone-handoff'
 import { openWhatsApp } from './whatsapp'
-import { whatsappConfig } from './whatsapp/provider'
+import { deskWhatsAppConfig } from './whatsapp/provider'
 import { openGuestLinks } from './security/guest-links'
 import { inactiveRetentionDays } from './engine/retention'
 import { demoResetJournal } from './demo-reset'
@@ -301,11 +303,11 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   }
 
   const runtime: Runtime & { generated: string[] } = { guestLinks, wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
-  const wa = whatsappConfig(process.env)
+  const wa = deskWhatsAppConfig(process.env, logger)
   if (wa) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
-    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite})
+    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
   if (settable !== undefined) {
     runtime.settable = settable
@@ -437,7 +439,9 @@ async function main(): Promise<void> {
     mount: mounts(runtime),
     ...(runtime.simDeps === undefined ? {} : { demo: demoHelpers(runtime, runtime.simDeps) }),
   }
-  const app = createApp(httpDeps)
+  const repairVisual = config.gemini && process.env.CREW_REPAIR_VISUAL_ENABLED !== '0' ? createGeminiRepairVisualReader(config.gemini, { logger, clock: httpDeps.clock },
+    localFrameScreen(process.env.PILOT_VISION_GUARD_BIN?.trim() || resolve('var/pilot-realtime-vision'))) : undefined
+  const app = createApp(httpDeps, { repairVisual, crewJobLink: runtime.whatsapp?.crewJobLink })
   // Loopback unless HOST says otherwise: the tunnel and the dev proxy connect from this machine, and nothing
   // else should reach the server over plain HTTP.
   const bind = listenHost(process.env.HOST)

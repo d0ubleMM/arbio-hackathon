@@ -20,7 +20,7 @@ async function fixture(over: Partial<PilotRealtimeOptions> = {}, refreshOwnershi
   const reservationRedact=vi.fn((text:string)=>text.replaceAll('SecretGuest','[GUEST_NAME]') as RedactedText)
   const redactor: Redactor = {forReservation:()=>reservationRedact,generic:reservationRedact}
   let emit!: (event:RealtimeProviderEvent)=>void
-  const connection={close:vi.fn(),frame:vi.fn(),text:vi.fn()}
+  const connection={close:vi.fn(),frame:vi.fn(),selectedFrame:vi.fn(),resumeAfterSilence:vi.fn(),text:vi.fn()}
   const open=vi.fn<PilotRealtimeOptions['open']>(async cfg=>{emit=cfg.onEvent;return connection})
   const screenFrame=vi.fn(async()=>true), options={open,screenFrame,...over}
   const app=createRealtimeRoutes({store,origin,redactor,realtime:options,getUnit:()=>undefined,refreshOwnership})
@@ -30,9 +30,14 @@ async function fixture(over: Partial<PilotRealtimeOptions> = {}, refreshOwnershi
   let sessionId:string
   const start=async()=>{const res=await post('start',{key,consent:true}); expect(res.status).toBe(200);const reply=await res.json() as {sessionId:string;target:string};sessionId=reply.sessionId;return reply}
   const send=(data:Record<string,unknown>)=>post('send',{sessionId,...data})
+  const still = (key:string, bytes = Buffer.from(SAMPLE_JPEG), options: {token?:string; call?:string; signal?:AbortSignal} = {}) =>
+    app.request(origin+'/api/g/'+(options.token ?? token)+'/cases/'+id+'/pilot/realtime/still', {
+      method:'POST', headers:{origin,'content-type':'image/jpeg','x-call-id':options.call ?? sessionId,'idempotency-key':key},
+      body:Uint8Array.from(bytes), signal:options.signal,
+    })
   const poll=async(after=0)=>{const res=await post('poll',{sessionId,after});expect(res.status).toBe(200);return (await res.json() as {events:Array<{type:string; seq:number; text?:string}>}).events}
   cleanup.push(async()=>{if(sessionId) await post('end',{sessionId});store.close()})
-  return {store,id,token,second,post,start,send,poll,options,open,connection,screenFrame,emit:(e:RealtimeProviderEvent)=>emit(e),now:(delta:number)=>{time+=delta}, key,get sessionId(){return sessionId}}
+  return {store,id,token,second,post,start,send,still,poll,options,open,connection,screenFrame,emit:(e:RealtimeProviderEvent)=>emit(e),now:(delta:number)=>{time+=delta}, key,get sessionId(){return sessionId}}
 }
 
 test('a consented guest opens one provider session, bound to the exact case grant and an approved diagnostic target',async()=>{
@@ -134,4 +139,76 @@ test('hanging up during an accepted handoff stops local media without cancelling
   release()
   expect((await transferring).status).toBe(204)
   expect(f.store.engine.world().cases[f.id].status).toBe('handed_over')
+})
+
+test('a selected frame is locally screened and shared once in the exact call; repeats return the original decision',async()=>{
+  let allowed = false
+  const screenFrame = vi.fn<NonNullable<PilotRealtimeOptions['screenFrame']>>(async () => allowed)
+  const f = await fixture({screenFrame}), key=randomUUID()
+  await f.start()
+  expect((await f.still(key, undefined, {token:f.second})).status).toBe(410)
+  expect((await f.still('invalid')).status).toBe(400)
+  expect((await f.still(key, Buffer.alloc(1024 * 1024 + 1))).status).toBe(413)
+  expect((await f.still(key, Buffer.from('unreadable'))).status).toBe(415)
+  expect(await (await f.still(key)).json()).toEqual({shared:false})
+  allowed = true
+  expect(await (await f.still(key)).json()).toEqual({shared:false})
+  const selected = randomUUID()
+  expect(await (await f.still(selected)).json()).toEqual({shared:true})
+  expect(await (await f.still(selected)).json()).toEqual({shared:true})
+  expect((await f.still(selected, Buffer.concat([Buffer.from(SAMPLE_JPEG), Buffer.from([0])]))).status).toBe(409)
+  expect(screenFrame).toHaveBeenCalledTimes(2)
+  expect(f.connection.selectedFrame).toHaveBeenCalledTimes(1)
+  expect(f.connection.selectedFrame).toHaveBeenCalledWith(screenFrame.mock.calls[1]?.[0])
+  expect(f.connection.frame).not.toHaveBeenCalled()
+  expect(f.store.engine.world().cases[f.id].media).toEqual([])
+  expect(f.store.engine.eventsOfCase(f.id).some(({payload})=>payload.type==='guest.media_received')).toBe(false)
+})
+
+test.each(['end','withdraw','takeover','speech'] as const)('a delayed still cannot reach the model after %s', async reason=>{
+  let release!: (allowed:boolean)=>void
+  const screenFrame = vi.fn(()=>new Promise<boolean>(resolve=>{release=resolve}))
+  const f = await fixture({screenFrame})
+  await f.start()
+  const controller = new AbortController(), key = randomUUID()
+  const pending = f.still(key, undefined, {signal:controller.signal})
+  await vi.waitFor(()=>expect(screenFrame).toHaveBeenCalledOnce())
+  expect((await f.still(key)).status).toBe(429)
+  if (reason==='end') await f.post('end',{sessionId:f.sessionId})
+  if (reason==='withdraw') controller.abort()
+  if (reason==='speech') await f.send({kind:'interrupt'})
+  if (reason==='takeover') {
+    const staffId=asId<import('../../core/contracts/ids').StaffId>('agent')
+    await f.store.engine.submit([{actor:{kind:'staff',staffId},payload:{type:'case.taken_over',caseId:f.id,staffId}}])
+  }
+  release(true)
+  const response = await pending
+  expect(response.status).toBe(reason==='end' ? 410 : reason==='withdraw' ? 408 : 409)
+  expect(f.connection.selectedFrame).not.toHaveBeenCalled()
+  if (reason==='speech') {
+    expect(await response.json()).toEqual({error:'speech_changed'})
+    screenFrame.mockResolvedValueOnce(true)
+    expect(await (await f.still(key)).json()).toEqual({shared:true})
+    expect(f.connection.selectedFrame).toHaveBeenCalledOnce()
+  }
+})
+
+test('a screener outage lets the guest retry the same picture without another capture',async()=>{
+  const screenFrame=vi.fn<NonNullable<PilotRealtimeOptions['screenFrame']>>()
+    .mockRejectedValueOnce(new Error('helper busy')).mockResolvedValueOnce(true)
+  const f=await fixture({screenFrame}), key=randomUUID()
+  await f.start()
+  expect((await f.still(key)).status).toBe(503)
+  expect(f.connection.selectedFrame).not.toHaveBeenCalled()
+  expect(await (await f.still(key)).json()).toEqual({shared:true})
+  expect(f.connection.selectedFrame).toHaveBeenCalledOnce()
+})
+
+test('an interruption that transcribes as silence returns control to the selected visual turn',async()=>{
+  const f=await fixture({transcribe:async()=>''})
+  await f.start()
+  await f.send({kind:'interrupt'})
+  const wave=Buffer.alloc(48);wave.write('RIFF');wave.write('WAVE',8)
+  expect((await f.send({kind:'audio',data:wave.toString('base64')})).status).toBe(204)
+  expect(f.connection.resumeAfterSilence).toHaveBeenCalledOnce()
 })

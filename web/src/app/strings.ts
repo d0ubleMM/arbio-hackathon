@@ -389,7 +389,7 @@ export const de = {
   'demo.intro': 'Jede Seite lässt sich mit ?demo=<name> aus festen Beispieldaten zeigen, ohne Server. Alle Namen sind erfunden und stammen aus Arbios Beispielpaket.',
   'demo.guest': 'Gast (Handy)',
   'demo.staff': 'Back Office (Desktop)',
-  'demo.pilot': 'Pilot-Prototyp',
+  'demo.practice': 'Trainingsanruf starten',
 } as const
 
 export type MsgKey = keyof typeof de
@@ -770,7 +770,7 @@ export const en: Record<MsgKey, string> = {
   'demo.intro': 'Every page can be shown from fixed sample data with ?demo=<name>, without a server. All names are invented and come from Arbio’s sample pack.',
   'demo.guest': 'Guest (phone)',
   'demo.staff': 'Back office (desktop)',
-  'demo.pilot': 'Pilot prototype',
+  'demo.practice': 'Start a practice call',
 }
 
 export function interpolate(text: string, vars?: Record<string, string | number>): string {

@@ -1,4 +1,5 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
+import {enrolledCrew} from './crew-config'
+import type {ContractorId} from '@core/contracts'
 import { z } from 'zod'
 import type { Logger, VonageConfig } from '@core/contracts'
 import { createVonageAuth } from '@adapters/vonage/auth'
@@ -9,7 +10,7 @@ export function digits(input: string) {
 }
 const number = /^[1-9]\d{6,14}$/
 export type WhatsAppConfig = VonageConfig & {
-  webhookKey?: string
+  crewPhones?:ReadonlyMap<string,ContractorId>
   testPhone?: string
   testStay?: string
   testLanguage?: string
@@ -19,7 +20,6 @@ export function whatsappConfig(env: NodeJS.ProcessEnv): WhatsAppConfig | undefin
   if (env.ARBIO_WHATSAPP !== '1') return
   const sandbox = env.VONAGE_WHATSAPP_SANDBOX === '1'
   const sender = digits(env.VONAGE_WHATSAPP_NUMBER?.trim() || '')
-  const webhookKey = env.ARBIO_WHATSAPP_WEBHOOK_KEY?.trim()
   const signatureSecret = env.VONAGE_SIGNATURE_SECRET?.trim()
   const applicationId = env.VONAGE_APPLICATION_ID?.trim() ?? '',
     privateKeyPath = env.VONAGE_PRIVATE_KEY_PATH?.trim() ?? ''
@@ -27,8 +27,7 @@ export function whatsappConfig(env: NodeJS.ProcessEnv): WhatsAppConfig | undefin
     apiSecret = env.VONAGE_API_SECRET?.trim()
   if (!number.test(sender) || !((sandbox && apiKey && apiSecret) || (applicationId && privateKeyPath)))
     throw Error('Configure the Vonage WhatsApp sender and credentials')
-  if (!(signatureSecret || (sandbox && webhookKey && /^[A-Za-z0-9_-]{32,128}$/.test(webhookKey))))
-    throw Error('Configure signed WhatsApp webhooks or a private sandbox callback key')
+  if (!signatureSecret) throw Error('Configure VONAGE_SIGNATURE_SECRET for signed WhatsApp webhooks')
   const testPhone = digits(env.ARBIO_WHATSAPP_TEST_PHONE?.trim() || ''),
     testStay = env.ARBIO_WHATSAPP_TEST_STAY?.trim()
   const testLanguage = env.ARBIO_WHATSAPP_TEST_LANGUAGE?.trim()
@@ -37,6 +36,7 @@ export function whatsappConfig(env: NodeJS.ProcessEnv): WhatsAppConfig | undefin
   if ((testPhone || testStay) && !(sandbox && number.test(testPhone) && testStay))
     throw Error('A sandbox handset requires one explicit number and reservation')
   return {
+    crewPhones:enrolledCrew(env.ARBIO_WHATSAPP_CREW_PHONES,testPhone),
     applicationId,
     privateKeyPath,
     apiKey,
@@ -44,11 +44,21 @@ export function whatsappConfig(env: NodeJS.ProcessEnv): WhatsAppConfig | undefin
     whatsappNumber: sender,
     sandbox,
     signatureSecret,
-    ...(sandbox && webhookKey ? { webhookKey } : {}),
     ...(sandbox && env.VONAGE_WHATSAPP_SANDBOX_JOIN ? { joinPhrase: env.VONAGE_WHATSAPP_SANDBOX_JOIN.trim() } : {}),
     ...(testPhone ? { testPhone, testStay, testLanguage } : {}),
   }
 }
+/** Optional transport: a configuration error disables its receiver and sender together. */
+export function deskWhatsAppConfig(env: NodeJS.ProcessEnv, logger: Pick<Logger, 'warn'>): WhatsAppConfig | undefined {
+  try {
+    return whatsappConfig(env)
+  } catch {
+    const reason = env.VONAGE_SIGNATURE_SECRET?.trim() ? 'invalid_configuration' : 'missing_signature_secret'
+    logger.warn('start.whatsapp_disabled', { reason })
+    return undefined
+  }
+}
+
 export class SendError extends Error {
   constructor(
     readonly certainty: 'retry' | 'rejected' | 'unknown',
@@ -61,15 +71,12 @@ export function createWhatsAppProvider(config: WhatsAppConfig, logger: Logger, r
   const clock = { logger, now: () => new Date() }
   const auth = createVonageAuth(config, clock)
   const verify = createWebhookVerifier(config, clock)
-  const digest = (s: string) => createHash('sha256').update(s).digest()
   const endpoint = config.sandbox
     ? 'https://messages-sandbox.nexmo.com/v1/messages'
     : 'https://api.nexmo.com/v1/messages'
   return {
-    authorized(raw: Uint8Array, bearer: string, key: string | undefined) {
-      if (config.signatureSecret)
-        return verify({ method: 'POST', url: '', headers: { authorization: bearer }, rawBody: raw })
-      return !!config.sandbox && !!config.webhookKey && !!key && timingSafeEqual(digest(config.webhookKey), digest(key))
+    authorized(raw: Uint8Array, bearer: string) {
+      return verify({ method: 'POST', url: '', headers: { authorization: bearer }, rawBody: raw })
     },
     async send(phone: string, body: string, ref: string) {
       const authorization =

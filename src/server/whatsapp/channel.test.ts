@@ -1,10 +1,16 @@
+import { signedWebhookFixture, TEST_SIGNATURE_SECRET } from '@adapters/vonage/testing'
+import {execFileSync,spawnSync} from 'node:child_process'
+import {crewTicketRef} from './crew'
+import {enrolledCrew} from './crew-config'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { createLocalSpeechToText } from '@adapters/gradium/offline-stt'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   asId,
+  isoTime,
   type CaseId,
   type HttpDeps,
   type MessageId,
@@ -24,14 +30,15 @@ import { createEngine, createIdGenerator } from '../engine'
 import { fakeCore, testDeps } from '../engine/test-support'
 import { createHarness } from '../http/test-support'
 import { createApp } from '../http/app'
+import { createCasePhoneHandoff } from '../phone-handoff'
 import { createSqliteEventStore } from '../store'
 import { checkArrivalDeadlines } from '../crew/arrival'
+import * as repairImport from '../pilot/repair-import'
 import { openWhatsApp } from './index'
-import { SendError, type WhatsAppConfig } from './provider'
+import { deskWhatsAppConfig, SendError, whatsappConfig, type WhatsAppConfig } from './provider'
 
 const handset = '447700900091'
 const sender = '447700900092'
-const key = 'whatsapp-callback-local-test-key-12345678'
 const cleanups: Array<() => Promise<void> | void> = []
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!()
@@ -42,6 +49,7 @@ async function service(
   override?: Partial<WhatsAppConfig>,
   attempt?: (phone: string, body: string, ref: string) => Promise<string>,
   realDispatch=false,
+  transport:Parameters<typeof openWhatsApp>[3]={},
 ) {
   const dir = existing ?? mkdtempSync(join(tmpdir(), 'arbio-whatsapp-'))
   if (!existing) cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -83,39 +91,35 @@ async function service(
       sent.push({ phone, text, ref, id })
       return id
     })
-  const phone = vi.fn(async (_case: CaseId, _number: string) => 'AUDIO ROOM')
+  const phone = vi.fn(async (_case: CaseId, _number: string, _callback?:{requestId:string}):Promise<string|undefined> => 'AUDIO ROOM')
   const cfg: WhatsAppConfig = {
     sandbox: true,
     apiKey: 'fixture',
     apiSecret: 'fixture',
     applicationId: '',
     privateKeyPath: '',
-    webhookKey: key,
+    signatureSecret: TEST_SIGNATURE_SECRET,
     whatsappNumber: sender,
     testPhone: handset,
     testStay: stay.id,
     ...override,
   }
-  const channel = openWhatsApp(http, store, cfg, { send, phone })
+  const channel = openWhatsApp(http, store, cfg, { send, phone,...transport })
   const app = createApp({
     ...http,
     mount: [
       { path: '/webhooks/whatsapp', app: channel.app },
       { path: '/api/staff/whatsapp', app: channel.app },
     ],
-  })
+  },{crewJobLink:channel.crewJobLink})
   const operator = asId<StaffId>('staff-test')
   const headers = {
     'content-type': 'application/json',
     cookie: 'arbio_staff=' + http.tokens.issueStaffSession(operator).sessionId,
     'x-requested-with': 'backoffice',
   }
-  const callback = async (kind: string, value: unknown, k = key) => {
-    const result = await app.request('/webhooks/whatsapp/' + kind + '/' + k, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(value),
-    })
+  const callback = async (kind: string, value: unknown, secret = TEST_SIGNATURE_SECRET) => {
+    const result = await app.request('/webhooks/whatsapp/' + kind, signedWebhookFixture(value, { secret }))
     await channel.flush()
     return result
   }
@@ -155,6 +159,43 @@ async function service(
   cleanups.push(close)
   return { dir, app, headers, channel, engine, http, stay, callback, incoming, sent, phone, staff, close, clock }
 }
+
+it('keeps the desk available when the optional WhatsApp channel is absent or incomplete', () => {
+  const logger = { warn: vi.fn() }
+  expect(deskWhatsAppConfig({}, logger)).toBeUndefined()
+  expect(logger.warn).not.toHaveBeenCalled()
+  const env = { ARBIO_WHATSAPP: '1', VONAGE_WHATSAPP_SANDBOX: '1', VONAGE_WHATSAPP_NUMBER: sender,
+    VONAGE_API_KEY: 'fixture', VONAGE_API_SECRET: 'fixture' }
+  expect(deskWhatsAppConfig(env, logger)).toBeUndefined()
+  expect(logger.warn).toHaveBeenLastCalledWith('start.whatsapp_disabled', { reason: 'missing_signature_secret' })
+  const signed = { ...env, VONAGE_SIGNATURE_SECRET: TEST_SIGNATURE_SECRET }
+  expect(deskWhatsAppConfig({ ...signed, ARBIO_WHATSAPP_CREW_PHONES: 'invalid' }, logger)).toBeUndefined()
+  expect(logger.warn).toHaveBeenLastCalledWith('start.whatsapp_disabled', { reason: 'invalid_configuration' })
+  expect(deskWhatsAppConfig(signed, logger)?.signatureSecret).toBe(TEST_SIGNATURE_SECRET)
+})
+
+it.each([true, false])('requires a configured signature secret and verifies both callback types (sandbox=%s)', async (sandbox) => {
+  const env = {
+    ARBIO_WHATSAPP: '1',
+    VONAGE_WHATSAPP_SANDBOX: sandbox ? '1' : '0',
+    VONAGE_WHATSAPP_NUMBER: sender,
+    VONAGE_API_KEY: 'fixture',
+    VONAGE_API_SECRET: 'fixture',
+    VONAGE_APPLICATION_ID: 'fixture',
+    VONAGE_PRIVATE_KEY_PATH: 'fixture',
+    ARBIO_WHATSAPP_WEBHOOK_KEY: 'old-url-credential-no-longer-used',
+  }
+  expect(() => whatsappConfig(env)).toThrow('VONAGE_SIGNATURE_SECRET')
+  expect(whatsappConfig({ ...env, VONAGE_SIGNATURE_SECRET: TEST_SIGNATURE_SECRET })?.signatureSecret).toBe(TEST_SIGNATURE_SECRET)
+  const unconfigured = await service(undefined, { sandbox, signatureSecret: undefined })
+  const configured = await service(undefined, { sandbox })
+  for (const kind of ['inbound', 'status']) {
+    const path = '/webhooks/whatsapp/' + kind
+    expect((await unconfigured.app.request(path, signedWebhookFixture({}))).status).toBe(401)
+    expect((await configured.app.request(path, { method: 'POST', body: '{}' })).status).toBe(401)
+    expect((await configured.app.request(path, signedWebhookFixture({}))).status).toBe(400)
+  }
+})
 
 it('files WhatsApp directly into the desk, de-duplicates simultaneous deliveries and restart, and routes service, video, and phone through the same case', async () => {
   const h = await service(),
@@ -306,11 +347,7 @@ it('delivers future replies to the newly paired handset on the same case and nev
 it('recovers a durably acknowledged message after a long outage without contacting a handset outside its service window', async () => {
   const h = await service()
   const msg = h.incoming('Die Heizung ist ausgefallen.')
-  const received = await h.app.request('/webhooks/whatsapp/inbound/' + key, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(msg),
-  })
+  const received = await h.app.request('/webhooks/whatsapp/inbound', signedWebhookFixture(msg))
   expect(received.status).toBe(200)
   expect(Object.keys(h.engine.world().cases)).toHaveLength(0)
   await h.close()
@@ -494,8 +531,8 @@ it('opens the first VIDEO request in the designated handset language and asks fo
   ).toBe(true)
 })
 
-async function openHeatingVisit(attempt?: Parameters<typeof service>[2]) {
-  const h = await service(undefined, undefined, attempt)
+async function openHeatingVisit(attempt?: Parameters<typeof service>[2],crewPhones?:Map<string,ContractorId>,transport?:Parameters<typeof openWhatsApp>[3]) {
+  const h = await service(undefined, {crewPhones}, attempt,false,transport)
   await h.callback('inbound', h.incoming('Hallo, die Heizung in meiner Ferienwohnung bleibt kalt.'))
   const c = Object.values(h.engine.world().cases)[0]!,
     id = c.ticketIds[0]!
@@ -598,12 +635,20 @@ it('takes a WhatsApp heating ticket through ETA, availability conflict, reminder
   ).toBe(200)
   await h.channel.flush()
   expect(h.sent.filter((s) => s.text.includes('jetzt vor Ort'))).toHaveLength(1)
-  const report = await h.post(
-    h.path + '/actions',
-    { requestId: randomUUID(), action: { kind: 'report', outcome: 'done', note: 'Thermostatventil ersetzt.' } },
-    h.crew,
-  )
-  expect(report.status).toBe(200)
+  const report = {requestId: randomUUID(), action: {kind: 'report', outcome: 'done', note: 'Thermostatventil ersetzt.'}}
+  expect((await h.post(h.path + '/actions', report, h.crew)).status).toBe(400)
+  const bytes = Buffer.from([0, 0, 0, 16, ...Buffer.from('ftypisom'), 0, 0, 0, 0])
+  const transcode = vi.spyOn(repairImport, 'prepareRepairImport').mockResolvedValueOnce({bytes, mime: 'video/mp4', durationSeconds: 1})
+  try {
+    const proof = new FormData()
+    proof.set('action', JSON.stringify(report))
+    proof.set('video', new Blob([bytes], {type: 'video/mp4'}), 'work.mp4')
+    const saved = await h.app.request(h.path + '/actions', {method: 'POST', headers: h.crew, body: proof})
+    expect(saved.status).toBe(200)
+    expect(h.engine.world().tickets[h.id]?.reports.at(-1)?.details.proofMediaIds).toHaveLength(1)
+  } finally {
+    transcode.mockRestore()
+  }
   await h.channel.flush()
   expect(h.engine.world().tickets[h.id]?.status).toBe('done_unconfirmed')
   expect(h.sent.filter((s) => s.text.includes('(Ja/Nein)'))).toHaveLength(1)
@@ -940,4 +985,423 @@ it('does not approve a later plan when the guest quotes an earlier self-help ins
   const instruction = h.sent.find((s) => s.text.includes('Thermostat jetzt'))!
   await h.callback('inbound', h.incoming('Ja', randomUUID(), { context: { message_uuid: instruction.id } }))
   expect(h.engine.world().cases[c.id]?.plan?.status).toBe('proposed')
+})
+
+it('requires an explicit fresh guest request to start a callback and forwards only the paired number', async () => {
+  const h = await service()
+  await h.callback('inbound', h.incoming('Meine Heizung ist kalt.'))
+  const c = Object.values(h.engine.world().cases)[0]!
+  await h.callback('inbound', h.incoming('Call +1 202 555 0149 for me'))
+  expect(h.phone).not.toHaveBeenCalled()
+  const duplicate = h.incoming('Ruf mich bitte zurück.')
+  await h.callback('inbound', duplicate)
+  await h.callback('inbound', duplicate)
+  expect(h.phone).toHaveBeenCalledTimes(1)
+  expect(h.phone).toHaveBeenCalledWith(c.id, '+' + handset, { requestId: expect.stringMatching(/^wa-/) })
+  await h.callback(
+    'inbound',
+    h.incoming('CALL ME', randomUUID(), { timestamp: new Date(+h.clock.now() - 90 * 60_000).toISOString() }),
+  )
+  expect(h.phone).toHaveBeenCalledTimes(1)
+  expect(h.sent.at(-1)?.text).toContain('abgelaufen')
+})
+
+async function callbackFixture(deliver?: Parameters<typeof service>[2]) {
+  type Voice = ReturnType<typeof createCasePhoneHandoff>
+  let voice: Voice
+  const h = await service(undefined, { testLanguage: 'de' }, deliver, false, {
+    phoneControls: {
+      callbackControl: (...args) => voice.callbackControl(...args),
+      currentCallbackNotice: (...args) => voice.currentCallbackNotice(...args),
+    },
+  })
+  const provider = {
+    dialGuest: vi.fn(async (_number: string, _id: string) => randomUUID()),
+    transcript: vi.fn(),
+    hangup: vi.fn(),
+  }
+  voice = createCasePhoneHandoff({
+    deps: h.http,
+    directory: h.dir,
+    provider,
+    resolveSender: (id) => h.channel.senderForCase(id),
+    config: {
+      origin: 'https://arbio.test',
+      number: '447700900096',
+      desk: '447700900097',
+      apiKey: 'fixture-api-key',
+      signature: TEST_SIGNATURE_SECRET,
+      applicationId: randomUUID(),
+      privateKeyPath: 'unused',
+    },
+  })
+  cleanups.push(() => voice.close())
+  h.phone.mockImplementation(voice.invite)
+  const request = h.incoming('Bitte um Rückruf.')
+  expect((await h.callback('inbound', request)).status).toBe(200)
+  const id = Object.values(h.engine.world().cases)[0]!.id,
+    path = '/api/staff/cases/' + id + '/phone'
+  const state = async () =>
+    (await (await voice.app.request(path, { headers: h.headers })).json()) as {
+      callbackId: string
+      canClaim: boolean
+      state: string
+    }
+  const callbackId = (await state()).callbackId
+  const claim = () =>
+    voice.app.request(path, {
+      method: 'POST',
+      headers: h.headers,
+      body: JSON.stringify({ callbackId, transcription: false }),
+    })
+  return { ...h, id, provider, request, claim, state, callbackId }
+}
+it('routes a signed guest PIN confirmation through the paired stay, staff claim and one simulated Voice submission', async () => {
+  const h = await callbackFixture()
+  const msg = h.sent.find((s) => s.text.includes('antworte mit RÜCKRUF'))
+  expect(msg?.phone).toBe(handset)
+  const pin = msg!.text.match(/RÜCKRUF (\d{7})/)![1]
+  expect((await h.state()).canClaim).toBe(false)
+  expect((await h.claim()).status).toBe(409)
+  expect(h.provider.dialGuest).not.toHaveBeenCalled()
+  await h.callback('inbound', h.incoming('RÜCKRUF 0'))
+  expect((await h.state()).canClaim).toBe(false)
+  const yes = h.incoming('RÜCKRUF ' + pin)
+  expect((await h.callback('inbound', yes, 'wrong-secret')).status).toBe(401)
+  expect((await h.state()).canClaim).toBe(false)
+  await h.callback('inbound', yes)
+  await h.callback('inbound', yes)
+  expect((await h.state()).canClaim).toBe(true)
+  expect(JSON.stringify(h.engine.eventsOfCase(h.id))).not.toContain(pin)
+  expect((await h.claim()).status).toBe(200)
+  await h.callback('inbound', h.request)
+  expect((await h.claim()).status).toBe(200)
+  expect(h.provider.dialGuest.mock.calls).toEqual([[handset, h.callbackId]])
+})
+it('cancels before dial and suppresses the queued PIN after a WhatsApp delivery failure', async () => {
+  const attempted: string[] = []
+  const h = await callbackFixture(async (_phone, body) => {
+    attempted.push(body)
+    if (body.includes('antworte mit RÜCKRUF')) throw new SendError('retry')
+    return randomUUID()
+  })
+  const notices = () => attempted.filter((m) => m.includes('antworte mit RÜCKRUF'))
+  expect(notices()).toHaveLength(1)
+  expect((await h.claim()).status).toBe(409)
+  const cancel = h.incoming('CANCEL CALLBACK')
+  await h.callback('inbound', cancel)
+  await h.callback('inbound', cancel)
+  expect(await h.state()).toMatchObject({ state: 'guest_cancelled', canClaim: false })
+  h.clock.set(new Date(+h.clock.now() + 6 * 60_000))
+  await h.channel.flush()
+  expect(notices()).toHaveLength(1)
+  await h.callback('inbound', h.request)
+  expect((await h.claim()).status).toBe(409)
+  expect(h.provider.dialGuest).not.toHaveBeenCalled()
+})
+
+it('suppresses a delayed confirmation acknowledgement after the guest cancels', async () => {
+  const attempted: string[] = []
+  const h = await callbackFixture(async (_phone, body) => {
+    attempted.push(body)
+    if (body.startsWith('Bestätigung angekommen')) throw new SendError('retry')
+    return randomUUID()
+  })
+  const acknowledgements = () => attempted.filter(body => body.startsWith('Bestätigung angekommen'))
+  const code = attempted.find(body => body.includes('antworte mit RÜCKRUF'))!.match(/RÜCKRUF (\d{7})/)![0]
+  const confirm = h.incoming(code)
+  await h.callback('inbound', confirm)
+  expect((await h.state()).canClaim).toBe(true)
+  expect(acknowledgements()).toHaveLength(1)
+  await h.callback('inbound', h.incoming('RÜCKRUF STOPP'))
+  await h.callback('inbound', confirm)
+  h.clock.set(new Date(+h.clock.now() + 6 * 60_000))
+  await h.channel.flush()
+  expect(acknowledgements()).toHaveLength(1)
+  expect((await h.state()).state).toBe('guest_cancelled')
+  expect(h.provider.dialGuest).not.toHaveBeenCalled()
+})
+
+it('keeps a confirmed replacement callback intact when the guest quotes an old PIN or another message', async () => {
+  const h = await callbackFixture()
+  const notices = () => h.sent.filter((m) => m.text.includes('antworte mit RÜCKRUF'))
+  const first = notices()[0]!
+  const reply = (body: string, target: string) =>
+    h.callback('inbound', h.incoming(body, randomUUID(), { context: { message_uuid: target } }))
+  const confirmations = () => h.sent.filter(m => m.text.startsWith('Bestätigung angekommen'))
+  await reply(first.text.match(/RÜCKRUF (\d{7})/)![0], first.id)
+  expect((await h.state()).canClaim).toBe(true)
+  const firstConfirmation = confirmations()[0]!
+  await reply('RÜCKRUF STOPP', firstConfirmation.id)
+  expect((await h.state()).state).toBe('guest_cancelled')
+  h.clock.set(new Date(+h.clock.now() + 10_000))
+  await h.callback('inbound', h.incoming('RÜCKRUF'))
+  const current = notices().at(-1)!
+  const code = current.text.match(/RÜCKRUF (\d{7})/)![0]
+  expect(current.id).not.toBe(first.id)
+  await reply(code, first.id)
+  await reply(code, randomUUID())
+  expect((await h.state()).canClaim).toBe(false)
+  await reply(code, current.id)
+  expect((await h.state()).canClaim).toBe(true)
+  await reply('RÜCKRUF STOPP', first.id)
+  await reply('RÜCKRUF STOPP', firstConfirmation.id)
+  await reply('CANCEL CALLBACK', randomUUID())
+  expect((await h.state()).canClaim).toBe(true)
+  const currentConfirmation = confirmations().at(-1)!
+  expect(currentConfirmation.id).not.toBe(firstConfirmation.id)
+  await reply('RÜCKRUF STOPP', currentConfirmation.id)
+  expect((await h.state()).state).toBe('guest_cancelled')
+  expect(h.provider.dialGuest).not.toHaveBeenCalled()
+})
+
+const tradesPhone = '447700900093'
+async function crewTransport(transport?: Parameters<typeof openWhatsApp>[3]) {
+  const enrollment = new Map<string, ContractorId>()
+  const h = await openHeatingVisit(undefined, enrollment, transport)
+  const partner = h.engine.world().tickets[h.id]!.contractorId!
+  enrollment.set(tradesPhone, partner)
+  const incoming = (text: string, uuid = randomUUID(), extra: Record<string, unknown> = {}) =>
+    h.incoming(text, uuid, { from: tradesPhone, ...extra })
+  const send = async (text: string) => h.callback('inbound', incoming(text))
+  return { ...h, partner, enrollment, crewIncoming: incoming, crewSend: send }
+}
+it('accepts only explicitly enrolled tradespeople and handles their signed text on the portal job, including the guest ETA and the desk response', async () => {
+  const h = await crewTransport()
+  expect(() => enrolledCrew(JSON.stringify({ a: '+' + tradesPhone, b: '+' + tradesPhone }))).toThrow()
+  expect(() => enrolledCrew(JSON.stringify({ a: '+' + handset }), handset)).toThrow()
+  const bad = await h.callback('inbound', h.crewIncoming('ANNEHMEN'), 'not-our-secret')
+  expect(bad.status).toBe(401)
+  expect(h.engine.world().tickets[h.id]?.status).toBe('dispatched')
+  const desk = (await (await h.app.request('/api/crew/jobs', { headers: h.crew })).json()) as {
+    jobs: { id: string; whatsappUrl?: string }[]
+  }
+  expect(desk.jobs.find((j) => j.id === h.id)?.whatsappUrl).toBe(
+    'https://wa.me/' + sender + '?text=' + encodeURIComponent('AUFTRAG #' + crewTicketRef(h.id)),
+  )
+  await h.crewSend('AUFTRÄGE')
+  expect(h.sent.filter((msg) => msg.phone === tradesPhone).at(-1)).toMatchObject({
+    phone: tradesPhone,
+    text: expect.stringContaining(crewTicketRef(h.id)),
+  })
+  await h.crewSend('AUFTRAG #' + crewTicketRef(h.id))
+  await h.crewSend('ANNEHMEN')
+  expect(h.engine.world().tickets[h.id]?.status).toBe('accepted')
+  expect(h.sent.filter((s) => s.phone === tradesPhone).at(-1)?.text).toContain('Wann kommst du beim Gast an?')
+  const eta = h.crewIncoming('Ich bin in 30 bis 45 Minuten da.')
+  await h.callback('inbound', eta)
+  await h.callback('inbound', eta)
+  expect(h.engine.world().tickets[h.id]?.arrival?.plan.kind).toBe('window')
+  expect(h.sent.filter((s) => s.phone === handset && s.text.includes('rechnet mit der Ankunft'))).toHaveLength(1)
+  await h.crewSend('Frage: Wer bringt das Ersatzventil?')
+  const question = Object.values(h.engine.world().questions).find((q) =>
+    q.bundleKey.startsWith('crew-whatsapp-question/'),
+  )!
+  expect(question).toMatchObject({ ticketId: h.id, team: 'local_ops', text: 'Wer bringt das Ersatzventil?' })
+  expect(
+    (
+      await h.post(
+        '/api/staff/questions/' + question.id + '/answer',
+        {
+          via: 'text',
+          answerText: 'Das Lager liefert es.',
+          understoodAs: 'Lieferung aus Lager',
+          store: { as: 'none', scope: { level: 'case' } },
+        },
+        h.headers,
+      )
+    ).status,
+  ).toBe(200)
+  await h.channel.flush()
+  expect(h.sent.some((s) => s.phone === tradesPhone && s.text.includes('Das Lager liefert es.'))).toBe(true)
+  expect(h.sent.some((s) => s.phone === handset && s.text.includes('Das Lager liefert es.'))).toBe(false)
+  await h.crewSend('Bericht erledigt: Ventil eingebaut')
+  expect(h.sent.filter((msg) => msg.phone === tradesPhone).at(-1)?.text).toContain('geprüftes Video')
+  expect(h.engine.world().tickets[h.id]?.status).toBe('accepted')
+  expect(Object.keys(h.engine.world().cases)).toHaveLength(1)
+})
+it('rejects a delayed tradesperson update after dispatch changes, including the same company taking it on again', async () => {
+  const h = await crewTransport()
+  const delayed = h.crewIncoming('Vor Ort')
+  h.clock.set(new Date(+h.clock.now() + 120_000))
+  await h.engine.submit([
+    {
+      actor: { kind: 'system', component: 'fixture' },
+      payload: {
+        type: 'ticket.dispatched',
+        ticketId: h.id,
+        contractorId: h.partner,
+        channelMessageId: 'new-work-order',
+      },
+    },
+  ])
+  await h.callback('inbound', delayed)
+  expect(h.engine.world().tickets[h.id]?.arrival).toBeUndefined()
+  expect(h.sent.filter((msg) => msg.phone === tradesPhone).at(-1)?.text).toContain('AUFTRÄGE')
+})
+it.skipIf(spawnSync('ffmpeg', ['-version']).status !== 0)(
+  'opens an authentic Opus voice fixture, previews a transcribed time and applies it once only after matching confirmation',
+  async () => {
+    const audio = execFileSync('ffmpeg', [
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=f=390:d=0.3',
+      '-c:a',
+      'libopus',
+      '-f',
+      'ogg',
+      'pipe:1',
+    ])
+    const stt = vi.fn(async ({ audio }: { audio: Uint8Array }) => {
+      expect(Buffer.from(audio).subarray(0, 4).toString()).toBe('RIFF')
+      return { text: 'Ich bin in dreißig bis fünfundvierzig Minuten da.' }
+    })
+    const request = vi.fn(async () => new Response(audio, { headers: { 'content-type': 'audio/ogg; codecs=opus' } }))
+    const h = await crewTransport({
+      crewSpeechToText: { ref: { provider: 'fixture', model: 'test-transcript' }, transcribe: stt },
+      crewMediaRequest: request,
+    })
+    const voice = h.crewIncoming('', randomUUID(), {
+      message_type: 'audio',
+      audio: { url: 'https://api-eu.nexmo.com/v3/media/' + randomUUID() },
+    })
+    await h.callback('inbound', voice)
+    await h.callback('inbound', voice)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(stt).toHaveBeenCalledTimes(1)
+    expect(h.engine.world().tickets[h.id]?.status).toBe('dispatched')
+    expect(h.engine.world().cases[h.c.id]?.media).toHaveLength(0)
+    const token = /BESTÄTIGEN ([A-F0-9]{8})/.exec(h.sent.filter((msg) => msg.phone === tradesPhone).at(-1)!.text)![1]
+    await h.crewSend('BESTÄTIGEN 00000000')
+    expect(h.engine.world().tickets[h.id]?.arrival).toBeUndefined()
+    const signed = h.crewIncoming('BESTÄTIGEN ' + token)
+    await h.callback('inbound', signed)
+    await h.callback('inbound', signed)
+    expect(h.sent.filter((s) => s.phone === handset && s.text.includes('rechnet mit der Ankunft'))).toHaveLength(1)
+    expect(h.engine.world().tickets[h.id]?.arrival?.plan.kind).toBe('window')
+  },
+)
+
+it('preserves the latest ETA if an older message for the same job reaches WhatsApp later', async () => {
+  const h = await crewTransport()
+  const old = h.crewIncoming('in 50 bis 60 Minuten')
+  h.clock.set(new Date(+h.clock.now() + 60_000))
+  const latest = h.crewIncoming('in 15 bis 20 Minuten')
+  await h.callback('inbound', latest)
+  await h.callback('inbound', old)
+  expect(h.engine.world().tickets[h.id]?.arrival?.revision).toBe(latest.message_uuid)
+  expect(h.sent.filter((s) => s.phone === handset && s.text.includes('rechnet mit der Ankunft'))).toHaveLength(1)
+})
+
+it.each(['scheduled', 'reported'] as const)('keeps a delayed ETA off a newly %s visit', async (change) => {
+  const h = await crewTransport()
+  await h.crewSend('in 15 bis 20 Minuten')
+  const late = h.crewIncoming('in 50 bis 60 Minuten')
+  h.clock.set(new Date(+h.clock.now() + 60_000))
+  if (change === 'scheduled') {
+    await h.engine.submit([
+      {
+        actor: { kind: 'system', component: 'fixture' },
+        payload: {
+          type: 'ticket.scheduled',
+          ticketId: h.id,
+          source: 'staff',
+          window: {
+            from: isoTime(new Date(+h.clock.now() + 7_200_000)),
+            to: isoTime(new Date(+h.clock.now() + 10_800_000)),
+          },
+        },
+      },
+    ])
+  } else {
+    await h.crewSend('Bericht teilweise: Das Ersatzventil ist bestellt.')
+  }
+  expect(h.engine.world().tickets[h.id]?.arrival).toBeUndefined()
+  await h.callback('inbound', late)
+  expect(h.engine.world().tickets[h.id]?.arrival).toBeUndefined()
+  expect(h.sent.filter((s) => s.phone === handset && s.text.includes('rechnet mit der Ankunft'))).toHaveLength(1)
+})
+
+it('applies a quoted crew update to its original assignment even after another job is selected', async () => {
+  const h = await crewTransport()
+  const actor = { kind: 'system', component: 'fixture' } as const
+  await h.crewSend('STATUS')
+  const first = h.sent.filter((s) => s.phone === tradesPhone).at(-1)!
+  await h.engine.submit([{ actor, payload: { type: 'case.resolved', caseId: h.c.id, confirmedBy: 'staff' } }])
+  await h.callback('inbound', h.incoming('Die Waschmaschine verliert Wasser.'))
+  const other = Object.values(h.engine.world().cases).find((c) => c.id !== h.c.id)!
+  const second = other.ticketIds[0]!
+  await h.engine.submit([
+    { actor, payload: { type: 'case.reopened', caseId: h.c.id, reason: 'staff' } },
+    {
+      actor,
+      payload: {
+        type: 'ticket.dispatched',
+        ticketId: second,
+        contractorId: h.partner,
+        channelMessageId: 'washing-machine-visit',
+      },
+    },
+  ])
+  await h.crewSend('AUFTRAG #' + crewTicketRef(second))
+  const quoted = (id: string, text: string) =>
+    h.callback('inbound', h.crewIncoming(text, randomUUID(), { context: { message_uuid: id } }))
+  await quoted(randomUUID(), 'Vor Ort')
+  expect(h.engine.world().tickets[second]?.arrival).toBeUndefined()
+  await quoted(first.id, 'in 30 bis 45 Minuten')
+  const current = h.engine.world().tickets[h.id]?.arrival
+  expect(current?.plan.kind).toBe('window')
+  await quoted(first.id, 'in 40 bis 55 Minuten')
+  expect(h.engine.world().tickets[h.id]?.arrival?.revision).toBe(current?.revision)
+  expect(h.engine.world().tickets[second]?.arrival).toBeUndefined()
+})
+
+it.skipIf(!process.env.ARBIO_TEST_CREW_OPUS || !process.env.LOCAL_WHISPER_MODEL)(
+  'transcribes the synthetic German ETA with the real local recognizer and sends the confirmed ETA to the guest fixture',
+  async () => {
+    const audio = readFileSync(process.env.ARBIO_TEST_CREW_OPUS!)
+    const { logger, clock } = testDeps()
+    const stt = createLocalSpeechToText({ modelPath: process.env.LOCAL_WHISPER_MODEL! }, { logger, clock })
+    const h = await crewTransport({
+      crewSpeechToText: stt,
+      crewMediaRequest: async () => new Response(audio, { headers: { 'content-type': 'audio/ogg' } }),
+    })
+    await h.callback(
+      'inbound',
+      h.crewIncoming('', randomUUID(), {
+        message_type: 'audio',
+        audio: { url: 'https://api-eu.nexmo.com/v3/media/' + randomUUID() },
+      }),
+    )
+    const preview = h.sent.filter((s) => s.phone === tradesPhone).at(-1)?.text
+    expect(preview).toContain('Ankunft in 30 bis 45 Minuten')
+    const code = /BESTÄTIGEN ([A-F0-9]{8})/.exec(preview!)![1]!
+    await h.crewSend('BESTÄTIGEN ' + code)
+    expect(h.sent.filter((s) => s.phone === handset && s.text.includes('rechnet mit der Ankunft'))).toHaveLength(1)
+  },
+  120000,
+)
+
+it('discards a durably queued tradesperson command if the handset enrollment changes before restart', async () => {
+  const h = await crewTransport()
+  const queued = h.crewIncoming('Vor Ort')
+  expect((await h.app.request('/webhooks/whatsapp/inbound', signedWebhookFixture(queued))).status).toBe(200)
+  await h.close()
+  const recovered = await service(h.dir, { crewPhones: new Map() })
+  await recovered.channel.flush()
+  expect(recovered.engine.world().tickets[h.id]?.arrival).toBeUndefined()
+  expect(Object.values(recovered.engine.world().cases)).toHaveLength(1)
+  expect(recovered.sent.some((s) => s.phone === tradesPhone)).toBe(false)
+})
+it('keeps a previously paired guest handset out of the crew lane if an operator tries to reuse that number', async () => {
+  const h = await crewTransport()
+  h.enrollment.set(handset, h.partner)
+  await h.callback('inbound', h.incoming('ANNEHMEN'))
+  expect(h.engine.world().tickets[h.id]?.status).toBe('dispatched')
+  expect(h.channel.senderForCase(h.c.id)).toBeUndefined()
+  await h.crewSend('Rückmeldung in 15 Minuten')
+  expect(h.sent.some((s) => s.phone === handset && s.text.includes('steht noch nicht fest'))).toBe(false)
 })

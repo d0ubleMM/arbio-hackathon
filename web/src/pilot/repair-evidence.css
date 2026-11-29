@@ -1,0 +1,8 @@
+.repair-evidence {display:grid;gap:.65rem;width:100%}
+.repair-evidence p,.repair-observations h3 {margin:0}
+.repair-observations {width:100%}
+.repair-observations h3 {font-size:1rem}
+.repair-observations ul {display:grid;gap:.3rem;list-style:none;padding:0;margin:.45rem 0 0}
+.repair-observations li {display:flex;align-items:baseline;gap:.7rem}
+.repair-observations time {font-variant-numeric:tabular-nums;color:var(--muted,#526456)}
+.repair-evidence-note {color:var(--muted,#526456)}

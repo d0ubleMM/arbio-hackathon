@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Feedback, Modal, ShareLink } from './Common'
 import { ScopedVideo } from './ScopedVideo'
+import { RepairObservations } from './RepairEvidence'
 import {
   displayEta,
   post,
@@ -63,6 +64,7 @@ function ReportEntry({ report, t, staff }: { report: RepairReport; t: Text; staf
             </div>
           ))}
       </dl>
+      {report.visual?.status === 'observed' && <RepairObservations visual={report.visual} t={t} />}
       {open &&
         video?.origin === location.origin &&
         (staff ? (

@@ -1,15 +1,18 @@
 import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, expect, test, vi } from 'vitest'
 import { z } from 'zod'
-import { asId, type BuildingId, type ReservationId, type UnitId } from '../../core/contracts/ids'
+import { asId, isoTime, type BuildingId, type ReservationId, type UnitId } from '../../core/contracts/ids'
 import { createFsMediaStore } from '../store/fs-media-store'
 import { createUploadValidator } from '../security/upload-validator'
 import { createPilotMediaRoutes } from './media'
 import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
+import { mainCaseFact, pilotTicketActor } from './main-ownership'
+import type { ReadRouterPhoto } from './router-photo'
 import { openPilotStore } from './store'
 
 const origin = 'https://pilot.example'
@@ -22,13 +25,21 @@ const photos: Record<string, string> = {
 const cleanups: (() => void)[] = []
 afterEach(() => { while (cleanups.length) cleanups.pop()!(); vi.restoreAllMocks() })
 
-async function fixture() {
-  const dir = mkdtempSync(join(tmpdir(),'pilot-media-test-'))
-  const store = openPilotStore(':memory:')
-  cleanups.push(() => { store.close(); rmSync(dir, {recursive:true,force:true}) })
+function openMediaService(dir: string, database: string, readRouterPhoto?: ReadRouterPhoto) {
+  const store = openPilotStore(database)
+  cleanups.push(() => store.close())
   const media = createFsMediaStore({ dir: join(dir,'media'), ids: store.ids, clock: store.clock })
   const rateLimiter = { take: vi.fn(() => ({ ok:true })) }
-  const router = createPilotMediaRoutes({ origin, store, media, rateLimiter, validator:createUploadValidator({ maxUploadBytes: 16 * 1024 * 1024 }) })
+  const router = createPilotMediaRoutes({ origin, store, media, rateLimiter, readRouterPhoto, validator:createUploadValidator({ maxUploadBytes: 16 * 1024 * 1024 }) })
+  return { store, media, rateLimiter, router }
+}
+
+async function fixture(persistent = false, readRouterPhoto?: ReadRouterPhoto) {
+  const dir = mkdtempSync(join(tmpdir(),'pilot-media-test-'))
+  cleanups.push(() => rmSync(dir, {recursive:true,force:true}))
+  const database = persistent ? join(dir, 'pilot.sqlite') : ':memory:'
+  const service = openMediaService(dir, database, readRouterPhoto)
+  const {store, router} = service
   const stay = { reservationId:asId<ReservationId>('res'), unitId:asId<UnitId>('unit'), buildingId:asId<BuildingId>('building'), language:'en' }
   const caseId = await store.openCase(stay)
   const second = await store.openCase({ ...stay, reservationId:asId('other') })
@@ -40,7 +51,7 @@ async function fixture() {
     return router.request(url,{method:'POST',headers:{origin,'content-type':mime,...opts},body:Uint8Array.from(bytes)})
   }
   const cookie = { cookie:'arbio_staff='+staff }
-  return { dir, router, store, media, rateLimiter, guest, caseId, second, uploadUrl, readUrl, cookie, upload }
+  return { ...service, dir, database, guest, caseId, second, uploadUrl, readUrl, cookie, upload }
 }
 
 test('genuine PNG, JPEG and WebP create case-scoped evidence and staff can read and range-request the sanitized bytes', async () => {
@@ -71,6 +82,121 @@ test('genuine PNG, JPEG and WebP create case-scoped evidence and staff can read 
   expect(files.filter(name => name !== '.attachment-writer.sqlite')).toHaveLength(6)
   expect(f.store.engine.world().cases[f.caseId].media).toHaveLength(3)
   expect(f.store.engine.eventsOfCase(f.second).some(e=>e.payload.type==='guest.media_received')).toBe(false)
+})
+
+test('parallel and restarted retries of one guest selection return one receipt and one attachment', async () => {
+  const f = await fixture(true)
+  const photo = Buffer.from(photos['image/png'], 'base64')
+  const headers = { 'Idempotency-Key': randomUUID() }
+  const concurrent = await Promise.all([f.upload(photo, 'image/png', headers), f.upload(photo, 'image/png', headers)])
+  expect(concurrent.every(response => response.ok)).toBe(true)
+  const [first, second] = await Promise.all(concurrent.map(async response => evidenceReceipt.parse(await response.json())))
+  expect(second).toEqual(first)
+
+  f.store.close()
+  const restarted = openMediaService(f.dir, f.database)
+  const retried = await restarted.router.request(f.uploadUrl(), {
+    method: 'POST', headers: { origin, 'content-type': 'image/png', ...headers }, body: Uint8Array.from(photo),
+  })
+  expect(retried.ok).toBe(true)
+  expect(evidenceReceipt.parse(await retried.json())).toEqual(first)
+  const otherPhoto = await restarted.router.request(f.uploadUrl(), {
+    method: 'POST', headers: { origin, 'content-type': 'image/jpeg', ...headers },
+    body: Uint8Array.from(Buffer.from(photos['image/jpeg'], 'base64')),
+  })
+  expect(otherPhoto.status).toBe(409)
+  const receipts = restarted.store.engine.eventsOfCase(f.caseId).filter(event => event.payload.type === 'guest.media_received')
+  expect(receipts.map(event => event.payload)).toEqual([expect.objectContaining({ mediaId: first.mediaId })])
+  expect(readdirSync(join(f.dir, 'media')).filter(name => name.endsWith('.bin'))).toEqual([first.mediaId + '.bin'])
+})
+
+test('concurrent retries resume one failed router analysis on the original guest photo after restarting', async () => {
+  let finishAnalysis!: (text: string) => void
+  const result = new Promise<string>(resolve => { finishAnalysis = resolve })
+  const reader = vi.fn<ReadRouterPhoto>().mockRejectedValueOnce(new Error('Reader unavailable')).mockReturnValue(result)
+  const f = await fixture(true, reader)
+  await f.store.transact(() => [{
+    actor: { kind: 'agent', component: 'decision' },
+    payload: { type: 'case.classified', caseId: f.caseId, playbookId: 'wifi', category: 'wifi',
+      confidence: 1, model: { provider: 'local', model: 'fixture' } },
+  }])
+  const photo = Buffer.from(photos['image/png'], 'base64')
+  const headers = { 'Idempotency-Key': randomUUID(), 'x-arbio-read-router': '1' }
+  const saved = await f.upload(photo, 'image/png', headers)
+  expect(saved.status).toBe(202)
+  expect(await saved.json()).toMatchObject({kind:'photo', analysis:'pending'})
+  const attachments = f.store.engine.world().cases[f.caseId].media
+  expect(attachments).toHaveLength(1)
+  const {mediaId} = attachments[0]
+  expect(reader).toHaveBeenCalledWith(expect.objectContaining({mediaId}), 'en', {retryOnUnavailable:true})
+  // A persistent outage still acknowledges the saved attachment, so the guest can leave the editor.
+  reader.mockRejectedValueOnce(new Error('Still unavailable'))
+  const pendingAgain = await f.upload(photo, 'image/png', headers)
+  expect(pendingAgain.status).toBe(202)
+  expect(await pendingAgain.json()).toMatchObject({mediaId, analysis:'pending'})
+  f.store.close()
+
+  const restarted = openMediaService(f.dir, f.database, reader)
+  const lookup = vi.spyOn(restarted.store.repairs, 'guestSelection')
+  const retry = () => restarted.router.request(f.uploadUrl(), {
+    method: 'POST', headers: { origin, 'content-type': 'image/png', ...headers }, body: Uint8Array.from(photo),
+  })
+  let responsesReceived = 0
+  const retries = Promise.all([retry(), retry()].map(async response => {
+    const completed = await response
+    responsesReceived++
+    return completed
+  }))
+  const reply = 'The router internet light appears red.'
+  try {
+    await vi.waitFor(() => {
+      expect(lookup).toHaveBeenCalledTimes(2)
+      expect(reader).toHaveBeenCalledTimes(3)
+    })
+    expect(responsesReceived).toBe(0)
+    expect(reader.mock.calls.map(([input]) => input.mediaId)).toEqual([mediaId, mediaId, mediaId])
+  } finally { finishAnalysis(reply) }
+  for (const response of await retries) {
+    expect(response.status).toBe(201)
+    expect(evidenceReceipt.parse(await response.json())).toEqual({ mediaId, kind: 'photo', mime: 'image/png' })
+  }
+  expect((await retry()).status).toBe(201)
+  expect(reader).toHaveBeenCalledTimes(3)
+  const history = restarted.store.engine.eventsOfCase(f.caseId).map(event => event.payload)
+  expect(history.filter(event => event.type === 'guest.media_received')).toHaveLength(1)
+  expect(history.filter(event => event.type === 'facts.asserted' &&
+    event.assertions.some(fact => fact.key === 'pilot.router_photo.' + mediaId && fact.value === true))).toHaveLength(1)
+  expect(history.filter(event => event.type === 'agent.message_sent' && event.text === reply)).toHaveLength(1)
+})
+
+test('one guest selection rejects changed bytes or MIME while a new selection can reuse the same photo', async () => {
+  const f = await fixture()
+  const photo = Buffer.from(photos['image/png'], 'base64')
+  const headers = { 'Idempotency-Key': randomUUID() }
+  const accepted = await f.upload(photo, 'image/png', headers)
+  expect(accepted.ok).toBe(true)
+  const first = evidenceReceipt.parse(await accepted.json())
+
+  // The two PNGs display the same pixels. Their original bytes still represent different requests.
+  const note = pngChunk('tEXt', Buffer.from('Description\0Guest selected a second version'))
+  const changedPhoto = Buffer.concat([photo.subarray(0, 33), note, photo.subarray(33)])
+  expect((await f.upload(changedPhoto, 'image/png', headers)).status).toBe(409)
+  expect((await f.upload(photo, 'image/jpeg', headers)).status).toBe(409)
+  expect((await f.upload(photo, 'image/png', { ...headers, 'x-arbio-read-router': '1' })).status).toBe(409)
+  expect((await f.upload(photo, 'image/png', { 'Idempotency-Key': 'invalid' })).status).toBe(400)
+  const retry = await f.upload(photo, 'image/png', headers)
+  expect(retry.ok).toBe(true)
+  expect(evidenceReceipt.parse(await retry.json())).toEqual(first)
+
+  const selectedAgain = await f.upload(photo, 'image/png', { 'Idempotency-Key': randomUUID() })
+  expect(selectedAgain.ok).toBe(true)
+  const second = evidenceReceipt.parse(await selectedAgain.json())
+  expect(second.mediaId).not.toBe(first.mediaId)
+  const receipts = f.store.engine.eventsOfCase(f.caseId).filter(event => event.payload.type === 'guest.media_received')
+  expect(receipts.map(event => event.payload)).toEqual([first, second].map(({mediaId}) => expect.objectContaining({mediaId})))
+  expect(readdirSync(join(f.dir, 'media')).filter(name => name.endsWith('.bin')).sort()).toEqual(
+    [first.mediaId + '.bin', second.mediaId + '.bin'].sort(),
+  )
 })
 
 test('guest playback uses only the matching reservation link and existing case receipt', async () => {
@@ -165,6 +291,11 @@ test.skipIf(!videoTools)('locally validates MP4 and narrated WebM, rejects audio
   }
   const audio=render('sound.webm',[...mic,'-t','1','-c:a','libopus'])
   expect((await f.upload(audio,'video/webm')).status).toBe(415)
+  const wide = render('camera-wide.mp4', ['-f','lavfi','-i','color=c=blue:s=1600x900:r=1','-frames:v','1','-c:v','libx264'])
+  const preview = await sanitizePilotMedia(wide, 'video/mp4', new AbortController().signal)
+  const dimensions = spawnSync('ffprobe', ['-v','error','-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0','pipe:0'], { input: preview, encoding: 'utf8' })
+  expect(dimensions.status).toBe(0)
+  expect(dimensions.stdout.trim()).toBe('1280,720')
   const long=render('long.mp4',[...color,'-t','31','-c:v','libx264'])
   expect((await f.upload(long,'video/mp4')).status).toBe(415)
 })
@@ -287,3 +418,27 @@ test.skipIf(!videoTools)('retains orientation when an in-limit high-resolution i
   const dimensions = spawnSync('ffprobe',['-v','error','-show_entries','stream=width,height','-of','csv=p=0','pipe:0'],{input:content})
   expect(String(dimensions.stdout).trim()).toBe('960,1280')
 }, 20_000)
+
+test('retention removes the selection fingerprint and a replay cannot restore the retired attachment', async () => {
+  const f = await fixture(), key = randomUUID(), headers = {'Idempotency-Key':key}
+  const bytes = Buffer.from(photos['image/png'],'base64')
+  const {mediaId} = evidenceReceipt.parse(await (await f.upload(bytes, 'image/png', headers)).json())
+  const command = JSON.stringify(['guest-media-selection',f.caseId,key])
+  expect(f.store.repairs.guestSelection(command)?.mediaId).toBe(mediaId)
+  await f.store.transact(() => { f.store.repairs.retireMedia(asId(mediaId)); return [] })
+  await f.media.delete(asId(mediaId))
+  expect(f.store.repairs.guestSelection(command)).toBeUndefined()
+  expect((await f.upload(bytes, 'image/png', headers)).status).toBe(409)
+  expect(f.store.engine.world().cases[f.caseId].media).toHaveLength(1)
+  expect(readdirSync(join(f.dir,'media')).filter(name => name.endsWith('.bin'))).toEqual([])
+})
+
+test('a guest cannot replay an accepted receipt after the main system takes ownership', async () => {
+  const f = await fixture(), headers = {'Idempotency-Key':randomUUID()}
+  const bytes = Buffer.from(photos['image/png'],'base64')
+  expect((await f.upload(bytes,'image/png',headers)).status).toBe(201)
+  await f.store.transact(() => [{actor:pilotTicketActor,payload:{type:'facts.asserted',caseId:f.caseId,
+    source:'lookup',assertions:[{key:mainCaseFact,value:'main-case',provenance:'system',at:isoTime(f.store.clock.now())}]}}])
+  expect((await f.upload(bytes,'image/png',headers)).status).toBe(409)
+  expect((await f.upload(bytes,'image/png',{'Idempotency-Key':randomUUID()})).status).toBe(409)
+})

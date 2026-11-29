@@ -6,27 +6,24 @@ import type { NewEvent } from '../../core/contracts/events'
 import { discardStagedMedia } from './media-retention'
 import type { ReadRouterPhoto } from './router-photo'
 import { callLifecycle } from '../voice-handover/coordinator'
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { crc32 } from 'node:zlib'
+import { createFfmpegRunner, mp4IndexAtEnd } from '../../adapters/gradium/ffmpeg'
 import { Hono, type Context } from 'hono'
+import { z } from 'zod'
 import { pilotStaffToken } from './staff-cookie'
 import { asId, isoTime, type CaseId, type MediaId } from '../../core/contracts/ids'
 import type { MediaStore, StoredMedia } from '../../core/contracts/ports'
 import type { RateLimiter, UploadValidator } from '../../core/contracts/security'
 import type { PilotStore } from './store'
-import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
+import { maxPilotVideoPixels, MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
 
-const run = promisify(execFile)
+const probeVideo = createFfmpegRunner({ binary: 'ffprobe' })
 const photoLimit = 8 * 1024 * 1024
 const clipLimit = 16 * 1024 * 1024
 const photos = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const clips = new Set(['video/mp4', 'video/webm'])
-const pixels = (w: number, h: number) => w > 0 && h > 0 && w * h <= 50_000_000
+const pixels = (w: number, h: number, limit = 50_000_000) => w > 0 && h > 0 && w * h <= limit
 
 export class InvalidMedia extends Error {
   constructor(readonly status: 400 | 408 | 409 | 413 | 415 | 429 | 503) { super('Media request rejected') }
@@ -103,41 +100,70 @@ function validPhoto(b: Buffer, mime: string) {
 }
 
 type ProbeResult = {
-  streams?: { index: number; codec_type: string; codec_name: string; width?: number; height?: number }[]
+  streams?: { index: number; codec_type: string; codec_name: string; width?: number; height?: number; start_time?: string; duration?: string; disposition?: { attached_pic?: number; timed_thumbnails?: number; still_image?: number } }[]
   packets?: { stream_index: number; pts_time?: string; duration_time?: string }[]
   format?: { duration?: string }
 }
-export async function clipDuration(bytes: Buffer, mime: string, signal: AbortSignal) {
-  const dir = await mkdtemp(join(tmpdir(), 'arbio-clip-'))
+export async function inspectClip(
+  bytes: Buffer, mime: string, signal: AbortSignal,
+  repairImport?: { maxSeconds: number },
+) {
   try {
-    const path = join(dir, 'capture')
-    await writeFile(path, bytes, { mode: 0o600, signal })
-    const mp4 = mime === 'video/mp4'
-    const { stdout } = await run('ffprobe', ['-v','error','-protocol_whitelist','file','-f',mp4 ? 'mov' : 'matroska',
-      ...(mp4 ? ['-enable_drefs','0','-use_absolute_path','0'] : []), '-show_entries',
-      'stream=index,codec_type,codec_name,width,height:packet=stream_index,pts_time,duration_time:format=duration', '-of','json', '-i',path],
-    { timeout: 5_000, maxBuffer: 2 * 1024 * 1024, killSignal: 'SIGKILL', signal, env: { PATH: process.env.PATH, LC_ALL: 'C' } })
-    const { streams = [], packets = [], format } = JSON.parse(stdout) as ProbeResult
-    const video = streams.filter(s => s.codec_type === 'video')
-    if (video.length !== 1 || !['h264','hevc','vp8','vp9','av1'].includes(video[0].codec_name) ||
-        !pixels(video[0].width ?? 0, video[0].height ?? 0) || streams.some(s => !['video','audio'].includes(s.codec_type)) ||
-        streams.length > 2 || !packets.some(p => p.stream_index === video[0].index)) throw new InvalidMedia(415)
+    const mp4 = mime === 'video/mp4' || mime === 'video/quicktime'
+    const seek = mp4 && mp4IndexAtEnd(bytes)
+    const result = await probeVideo(['-v','error','-protocol_whitelist',seek ? 'cache,pipe' : 'pipe','-max_streams','8',
+      '-max_pixels',String(maxPilotVideoPixels),'-threads','1',
+      '-f',mp4 ? 'mov' : 'matroska', ...(mp4 ? ['-enable_drefs','0','-use_absolute_path','0'] : []),
+      ...(seek ? ['-read_ahead_limit',String(bytes.length)] : []), '-show_entries',
+      'stream=index,codec_type,codec_name,width,height,start_time,duration:stream_disposition=attached_pic,timed_thumbnails,still_image:packet=stream_index,pts_time,duration_time:format=duration',
+      '-of','json', '-i',seek ? 'cache:pipe:0' : 'pipe:0'], bytes,
+    { timeoutMs: repairImport ? 10_000 : 5_000, maxOutputBytes: (repairImport ? 8 : 2) * 1024 * 1024, signal })
+      .catch(() => { throw new InvalidMedia(signal.aborted ? 408 : 503) })
+    if (result.timedOut) throw new InvalidMedia(408)
+    if (result.overflow) throw new InvalidMedia(repairImport ? 413 : 415)
+    if (result.exitCode !== 0) throw new InvalidMedia(415)
+    const { streams = [], packets = [], format } = JSON.parse(Buffer.from(result.stdout).toString('utf8')) as ProbeResult
+    const kinds = repairImport ? ['video', 'audio', 'data'] : ['video', 'audio']
+    const video = streams.filter(stream => stream.codec_type === 'video' && !(repairImport &&
+      (stream.disposition?.attached_pic || stream.disposition?.timed_thumbnails || stream.disposition?.still_image)))
+    const codecs = repairImport ? ['h264','hevc','vp8','vp9','av1','prores','mjpeg','mpeg4'] : ['h264','hevc','vp8','vp9','av1']
+    if (video.length !== 1 || video[0].disposition?.attached_pic || !codecs.includes(video[0].codec_name) ||
+        !pixels(video[0].width ?? 0, video[0].height ?? 0, maxPilotVideoPixels) || streams.some(s => !kinds.includes(s.codec_type)) ||
+        streams.length > (repairImport ? 8 : 2) || !packets.some(p => p.stream_index === video[0].index)) throw new InvalidMedia(415)
+    const audio = streams.find(s => s.codec_type === 'audio')
+    const selected = repairImport ? [...video, ...(audio ? [audio] : [])] : streams
+    if (selected.some(s => !Number.isInteger(s.index) || s.index < 0 || s.index >= streams.length)) throw new InvalidMedia(415)
+    const included = new Set(selected.map(s => s.index))
     let first = Infinity, last = -Infinity
     for (const p of packets) {
+      if (!included.has(p.stream_index)) continue
       const pts = Number(p.pts_time), duration = Number(p.duration_time ?? 0)
       if (!Number.isFinite(pts) || !Number.isFinite(duration) || duration < 0) throw new InvalidMedia(415)
       first = Math.min(first, pts)
       last = Math.max(last, pts + duration)
     }
     // MediaRecorder WebM often omits its declared duration. Packet timestamps cover both narration and images.
-    const duration = Math.max(Number(format?.duration ?? 0), last - first)
-    if (!Number.isFinite(duration) || duration <= 0 || duration > 30) throw new InvalidMedia(415)
-    return duration
+    if (repairImport) {
+      for (const stream of selected) {
+        const duration = Number(stream.duration), start = Number(stream.start_time ?? first)
+        if (Number.isFinite(duration) && Number.isFinite(start) && duration > 0) last = Math.max(last, start + duration)
+      }
+    }
+    // A discarded soundtrack or timecode may extend the source container far beyond the retained camera clip.
+    const declared = selected.length === streams.length ? Number(format?.duration ?? 0) : 0
+    const duration = Math.max(declared, last - first)
+    if (!Number.isFinite(duration) || duration <= 0) throw new InvalidMedia(415)
+    if (duration > (repairImport?.maxSeconds ?? 30)) throw new InvalidMedia(repairImport ? 413 : 415)
+    return { durationSeconds: duration, videoStreamIndex: video[0].index, audioStreamIndex: audio?.index }
   } catch (error) {
     if (signal.aborted) throw new InvalidMedia(408)
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') throw new InvalidMedia(503)
+    if (error instanceof InvalidMedia) throw error
     throw new InvalidMedia(415)
-  } finally { await rm(dir, { recursive: true, force: true }) }
+  }
+}
+
+export async function clipDuration(bytes: Buffer, mime: string, signal: AbortSignal, repairImport?: { maxSeconds: number }) {
+  return (await inspectClip(bytes, mime, signal, repairImport)).durationSeconds
 }
 
 export function rangeFor(header: string, size: number) {
@@ -185,6 +211,8 @@ export async function servePrivateMedia(ctx: Context, media: MediaStore, meta: S
   return ctx.body(Uint8Array.from(part ? content.subarray(part.start,part.end+1) : content),status)
 }
 
+class RouterAnalysisUnavailable extends Error {}
+
 export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto; store: PilotStore; media: MediaStore; rateLimiter: RateLimiter; validator: UploadValidator; origin: string }) {
   const router = new Hono()
   const origin = new URL(deps.origin)
@@ -194,6 +222,7 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
   const readPath = '/api/pilot/cases/:caseId/media/:id'
   const guestReadPath = `${writePath}/:id` as const
   let active = 0
+  const routerAnalyses = new Map<MediaId, Promise<void>>()
   for (const path of [writePath, readPath, guestReadPath]) router.use(path, async (ctx, next) => {
     ctx.header('Cache-Control','private, no-store')
     ctx.header('X-Content-Type-Options','nosniff')
@@ -210,17 +239,91 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
     if (!access) return ctx.body(null,401)
     const caseId = asId<CaseId>(ctx.req.param('caseId'))
     const initial = deps.store.engine.world().cases[caseId]
-    if (!deps.store.guestCanAccessCase(initial,access.reservationId)) return ctx.body(null,404)
-    if (initial.status === 'resolved') return ctx.body(null,409)
+    if (!deps.store.guestCanAccessCase(initial, access.reservationId)) return ctx.body(null,404)
+    if (initial.status === 'resolved' || mainCaseFor(initial)) return ctx.body(null,409)
     if (!deps.rateLimiter.take('pilot-upload:' + access.reservationId).ok || active >= 4) return ctx.body(null,429)
     const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
     if (!photos.has(mime) && !clips.has(mime)) return ctx.body(null,415)
     const kind = photos.has(mime) ? 'photo' : 'video'
+    const selection = ctx.req.header('idempotency-key')
+    if (selection !== undefined && !z.uuidv4().safeParse(selection).success) return ctx.body(null,400)
+    const command = selection && JSON.stringify(['guest-media-selection', caseId, selection.toLowerCase()])
+    const analyzeRouter = ctx.req.header('x-arbio-read-router') === '1'
+    const requireCurrentGuest = (world = deps.store.engine.world()) => {
+      const current = world.cases[caseId]
+      if (deps.store.tokens.verifyGuestToken(ctx.req.param('token'))?.reservationId !== access.reservationId ||
+        !deps.store.guestCanAccessCase(current, access.reservationId) || mainCaseFor(current) || current.status === 'resolved' ||
+        current.resolution.reopenCount !== initial.resolution.reopenCount) throw new InvalidMedia(409)
+      return current
+    }
+    let preparing = true
+    const releasePreparation = () => {
+      if (preparing) { active--; preparing = false }
+    }
+    const finishUpload = async (mediaId: MediaId, prepared?: Uint8Array) => {
+      releasePreparation()
+      requireCurrentGuest()
+      const receipt = deps.store.engine.eventsOfCase(caseId).find(({payload}) =>
+        payload.type === 'guest.media_received' && payload.mediaId === mediaId)?.payload
+      if (receipt?.type !== 'guest.media_received' || receipt.origin !== 'guest' || receipt.kind !== kind ||
+        receipt.mime !== mime || deps.store.repairs.isRetired(mediaId)) throw new InvalidMedia(409)
+      let analysisPending = false
+      const reader = deps.readRouterPhoto
+      if (analyzeRouter && reader && kind === 'photo' && initial.playbookId === 'wifi') {
+        const key = 'pilot.router_photo.' + mediaId
+        const needsAnalysis = () => {
+          const current = requireCurrentGuest()
+          const history = deps.store.engine.eventsOfCase(caseId)
+          return current.playbookId === 'wifi' && current.owner.kind === 'agent' && current.status !== 'handed_over' &&
+            !current.facts[key] && !deps.store.repairs.isRetired(mediaId) &&
+            callLifecycle(history).phase === 'assistant' && latestReview(history)?.status !== 'review'
+        }
+        if (needsAnalysis()) {
+          let analysis = routerAnalyses.get(mediaId)
+          if (!analysis && routerAnalyses.size >= 4) {
+            if (!command) throw new InvalidMedia(429)
+            analysisPending = true
+          } else if (!analysis) {
+            analysis = (async () => {
+              const bytes = prepared ?? await deps.media.read(mediaId)
+              if (!bytes) throw new InvalidMedia(409)
+              if (!prepared && receipt.sha256 !== createHash('sha256').update(bytes).digest('hex')) throw new InvalidMedia(409)
+              if (!needsAnalysis()) return
+              let text: string
+              try { text = await reader({mediaId, bytes, mime}, initial.language, { retryOnUnavailable: !!command }) }
+              catch (error) { if (command) throw new RouterAnalysisUnavailable(); throw error }
+              await deps.store.transact(() => needsAnalysis() ? [
+                {actor:{kind:'system',component:'wifi-diagnostics'},payload:{type:'facts.asserted',caseId,source:'lookup',
+                  assertions:[{key,value:true,at:isoTime(deps.store.clock.now()),provenance:'system'}]}},
+                {actor:{kind:'agent',component:'perception'},payload:{type:'agent.message_sent',caseId,messageId:deps.store.ids.next('message'),kind:'info',text}},
+              ] : [])
+            })().finally(() => { routerAnalyses.delete(mediaId) })
+            routerAnalyses.set(mediaId, analysis)
+          }
+          try { await analysis }
+          catch (error) {
+            if (!(error instanceof RouterAnalysisUnavailable)) throw error
+            analysisPending = needsAnalysis()
+          }
+        }
+      }
+      requireCurrentGuest()
+      if (deps.store.repairs.isRetired(mediaId)) throw new InvalidMedia(409)
+      return analysisPending ? ctx.json({mediaId, kind, mime, analysis:'pending'},202) : ctx.json({mediaId, kind, mime},201)
+    }
     const signal = AbortSignal.any([ctx.req.raw.signal, AbortSignal.timeout(45_000)])
     let staged: MediaId | undefined
     active++
     try {
       const bytes = await readBody(ctx.req.raw, kind === 'photo' ? photoLimit : clipLimit, signal)
+      const fingerprint = command && createHash('sha256')
+        .update(JSON.stringify([command, mime, analyzeRouter, initial.resolution.reopenCount])).update(bytes).digest('hex')
+      const prior = command ? deps.store.repairs.guestSelection(command) : undefined
+      if (prior) {
+        requireCurrentGuest()
+        if (prior.fingerprint !== fingerprint) throw new InvalidMedia(409)
+        return await finishUpload(prior.mediaId)
+      }
       const checked = deps.validator.validate({ bytes, declaredMime: mime, kind })
       if (!checked.ok || checked.mime !== mime) throw new InvalidMedia(!checked.ok && checked.reason === 'too_large' ? 413 : 415)
       if (kind === 'photo' && !validPhoto(bytes, mime)) throw new InvalidMedia(415)
@@ -231,14 +334,13 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
       staged = meta.id
       const records = await deps.store.transact(world => {
         if (signal.aborted) throw new InvalidMedia(408)
-        if (!deps.store.tokens.verifyGuestToken(ctx.req.param('token'))) throw new InvalidMedia(409)
-        const c = world.cases[caseId]
-        if (!deps.store.guestCanAccessCase(c,access.reservationId) || c.status === 'resolved' || c.resolution.reopenCount !== initial.resolution.reopenCount) throw new InvalidMedia(409)
+        const c = requireCurrentGuest(world)
         if (c.media.length >= 64) throw new InvalidMedia(429)
         deps.store.repairs.markGuestPrepared(meta.id)
+        if (command && fingerprint) deps.store.repairs.rememberGuestSelection(command, fingerprint, meta.id)
         const events: NewEvent[] = [{ actor: { kind: 'guest', reservationId: access.reservationId }, payload: { type: 'guest.media_received',
           caseId, mediaId: meta.id, kind, origin: 'guest', mime, bytes: meta.bytes, sha256: meta.sha256, capturedLive: false, durationSeconds } }]
-        if (kind === 'video' && !mainCaseFor(c) && pendingHeatingVideo(c)) {
+        if (kind === 'video' && pendingHeatingVideo(c)) {
           const history = deps.store.engine.eventsOfCase(caseId)
           if (callLifecycle(history).phase === 'assistant' && latestReview(history)?.status !== 'review') {
             const {reply, plan} = heatingPlan(c, true)
@@ -248,33 +350,17 @@ export function createPilotMediaRoutes(deps: { readRouterPhoto?: ReadRouterPhoto
           }
         }
         return events
-      }, 'pilot-media/' + caseId + '/' + meta.sha256 + (initial.resolution.reopenCount ? '/' + initial.resolution.reopenCount : ''))
+      }, command ?? ('pilot-media/' + caseId + '/' + meta.sha256 + (initial.resolution.reopenCount ? '/' + initial.resolution.reopenCount : '')))
       const receipt = records[0]?.payload
-      if (receipt?.type !== 'guest.media_received' || receipt.caseId !== caseId || receipt.sha256 !== meta.sha256) throw new InvalidMedia(409)
-      if (receipt.mediaId === staged) staged = undefined
-      // A retry receipt may have bypassed the command builder while this request prepared its attachment.
-      if (!deps.store.tokens.verifyGuestToken(ctx.req.param('token')) || deps.store.repairs.isRetired(receipt.mediaId)) throw new InvalidMedia(409)
-      if (ctx.req.header('x-arbio-read-router') === '1' && deps.readRouterPhoto && kind === 'photo' && initial.playbookId === 'wifi') {
-        const canRead = () => {
-          const current = deps.store.engine.world().cases[caseId]
-          return deps.store.guestCanAccessCase(current,access.reservationId) && current.playbookId === 'wifi' && current.status !== 'resolved' &&
-            current.owner.kind === 'agent' && current.status !== 'handed_over' && current.resolution.reopenCount === initial.resolution.reopenCount &&
-            callLifecycle(deps.store.engine.eventsOfCase(caseId)).phase === 'assistant' && !deps.store.repairs.isRetired(receipt.mediaId) &&
-            !!deps.store.tokens.verifyGuestToken(ctx.req.param('token'))
-        }
-        const key = 'pilot.router_photo.' + receipt.mediaId
-        if (canRead() && !deps.store.engine.world().cases[caseId].facts[key]) {
-          const text = await deps.readRouterPhoto({mediaId:receipt.mediaId,bytes:clean,mime}, initial.language)
-          await deps.store.transact(() => canRead() ? [
-            {actor:{kind:'system',component:'wifi-diagnostics'},payload:{type:'facts.asserted',caseId,source:'lookup',
-              assertions:[{key,value:true,at:isoTime(deps.store.clock.now()),provenance:'system'}]}},
-            {actor:{kind:'agent',component:'perception'},payload:{type:'agent.message_sent',caseId,messageId:deps.store.ids.next('message'),kind:'info',text}},
-          ] : [], key)
-        }
-      }
-      return ctx.json({ mediaId: receipt.mediaId, kind: receipt.kind, mime: receipt.mime },201)
+      if (receipt?.type !== 'guest.media_received' || receipt.caseId !== caseId) throw new InvalidMedia(409)
+      if (command ? deps.store.repairs.guestSelection(command)?.fingerprint !== fingerprint : receipt.sha256 !== meta.sha256)
+        throw new InvalidMedia(409)
+      const created = receipt.mediaId === staged
+      if (!created) await discardStagedMedia(deps.store, deps.media, caseId, staged)
+      staged = undefined
+      return await finishUpload(receipt.mediaId, created ? clean : undefined)
     } catch (error) { return ctx.body(null,error instanceof InvalidMedia || error instanceof MediaPreparationError ? error.status : 503) }
-    finally { try { if (staged) await discardStagedMedia(deps.store, deps.media, caseId, staged) } finally { active-- } }
+    finally { try { if (staged) await discardStagedMedia(deps.store, deps.media, caseId, staged) } finally { releasePreparation() } }
   })
   async function readEvidence(ctx: Context, caseId: CaseId, id: MediaId) {
     if (deps.store.repairs.isRetired(id)) return ctx.body(null,404)

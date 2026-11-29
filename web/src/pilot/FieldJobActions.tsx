@@ -15,12 +15,20 @@ export function FieldJobActions({
   job,
   api,
   staff = false,
+  signal,
+  embedded = false,
+  onUnavailable,
+  suspended = false,
   t,
   refresh,
 }: {
   job: FieldJob
   api: string
   staff?: boolean
+  signal?: AbortSignal
+  embedded?: boolean
+  onUnavailable?: () => void
+  suspended?: boolean
   t: Text
   refresh: () => Promise<void>
 }) {
@@ -32,10 +40,12 @@ export function FieldJobActions({
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [outcome, setOutcome] = useState('done')
+  const needsVideo = !staff && job.requireCompletionVideo && outcome === 'done'
   const [note, setNote] = useState('')
   const [notice, setNotice] = useState('')
   const retry = useRef<{ body: string; id: string } | undefined>(undefined)
   function submit(fields: Record<string, unknown>, message: string) {
+    if (suspended) return
     if (fields.action !== 'assign' && !confirmed) return
     void action.run(async () => {
       setNotice('')
@@ -49,15 +59,20 @@ export function FieldJobActions({
       if (staff) headers.set('x-requested-with', 'backoffice')
       try {
         await request(api + '/actions', {
+          signal,
           method: 'POST',
           credentials: staff ? 'same-origin' : 'omit',
           headers,
           body,
         })
       } catch (error) {
-        if (error instanceof HttpError && error.status === 409) await refresh()
+        if (!signal?.aborted && error instanceof HttpError) {
+          if ([401,403].includes(error.status)) onUnavailable?.()
+          else if (error.status === 409) await refresh()
+        }
         throw error
       }
+      if (signal?.aborted) return
       retry.current = undefined
       setNotice(message)
       await refresh()
@@ -119,7 +134,7 @@ export function FieldJobActions({
               ))}
             </select>
           </label>
-          <button className="pl-button" disabled={action.busy || !member}>
+          <button className="pl-button" disabled={suspended || action.busy || !member}>
             {t('Zuweisen', 'Assign job')}
           </button>
         </form>
@@ -127,7 +142,7 @@ export function FieldJobActions({
       {job.canAccept && (
         <button
           className="pl-button solid"
-          disabled={action.busy || !confirmed}
+          disabled={suspended || action.busy || !confirmed}
           onClick={() => submit({ action: 'accepted' }, t('Auftrag übernommen.', 'Job accepted.'))}
         >
           {t('Auftrag übernehmen', 'Accept job')}
@@ -168,7 +183,7 @@ export function FieldJobActions({
                 <input required type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} />
               </label>
               <small>{Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
-              <button className="pl-button" disabled={action.busy || !confirmed || !validWindow}>
+              <button className="pl-button" disabled={suspended || action.busy || !confirmed || !validWindow}>
                 {t('Termin bestätigen', 'Confirm visit')}
               </button>
             </form>
@@ -178,6 +193,7 @@ export function FieldJobActions({
             <form
               onSubmit={(e) => {
                 e.preventDefault()
+                if (needsVideo) return
                 submit(
                   { action: outcome, ...(note.trim() && { note: note.trim() }) },
                   t('Rückmeldung gespeichert.', 'Outcome recorded.'),
@@ -196,13 +212,20 @@ export function FieldJobActions({
                   )}
                 </select>
               </label>
-              <label>
+              {needsVideo ? <a className="pl-button" href="#repair-report" onClick={embedded ? event => {
+                event.preventDefault()
+                const target = document.getElementById('repair-report')
+                target?.scrollIntoView()
+                target?.querySelector<HTMLElement>('button, textarea, select')?.focus({preventScroll:true})
+              } : undefined}>
+                {t('Videobericht zum Abschluss', 'Complete with a video report')}
+              </a> : <><label>
                 {t('Interne Einsatznotiz', 'Internal work note')}
                 <textarea maxLength={1200} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
               </label>
-              <button className="pl-button" disabled={action.busy || !confirmed}>
+              <button className="pl-button" disabled={suspended || action.busy || !confirmed}>
                 {t('Rückmeldung speichern', 'Save outcome')}
-              </button>
+              </button></>}
             </form>
           </details>
         </>

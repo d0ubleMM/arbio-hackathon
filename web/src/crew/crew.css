@@ -13,3 +13,26 @@
 .crew-form label{display:grid;gap:.4rem;font-weight:600}.crew-form input,.crew-form select,.crew-form textarea{width:100%;min-width:0;padding:.7rem;background:white;color:#172c23;border:1px solid #97a79d;border-radius:.4rem}
 .crew-form textarea{min-height:5rem}.crew-form button{justify-self:start}.crew-form p{margin:0}.crew-job,.crew-empty{margin:1.25rem 0;padding:1.1rem 0;border-top:1px solid #bdc9c1}
 .crew-meta{color:#40564a;font-size:.94rem}.crew-actions{justify-content:flex-start}.crew [role=alert]{color:#91321b}.crew code{overflow-wrap:anywhere}.crew nav a:focus-visible,.crew :is(button,input,select,textarea):focus-visible{outline:3px solid #5479b0;outline-offset:2px}
+.crew-report-video,.crew-attachment {display:grid;gap:1rem;max-width:37rem;margin:1rem 0;justify-items:start}
+.crew-report-video .pl-repair-capture {width:100%;display:grid;gap:.8rem}
+.crew-report-video .pl-actions {display:flex;flex-wrap:wrap;gap:.6rem}
+.crew-report-video .pl-button:not(.solid) {background:transparent;color:#284b40;border-color:#b6c6bc}
+.crew-report-video .pl-repair-video {width:100%;max-height:22rem;object-fit:contain;background:#15251d;border-radius:.45rem}
+.crew-report-video .pl-repair-video[hidden] {display:none}
+.crew-report-video :is(h2,p),.crew-attachment :is(h3,p) {margin:0}
+.crew-attachment {width:100%;margin:0;padding:.8rem 0;border-block:1px solid #bdc9c1}
+.crew-back{margin:1rem 0}
+.crew-repair-detail{display:grid;gap:.8rem;border-top:1px solid #bdc9c1;padding-top:1rem}
+.crew-repair-detail .pl-hero{display:block;margin:0}
+.crew-repair-detail .pl-hero h2,.crew-repair-detail .pl-hero p{margin:.2rem 0}
+.crew-repair-detail .pl-panel{margin:1rem 0;padding:1rem 0;border-top:1px solid #bdc9c1}
+.crew-repair-detail .pl-panel h2{font-size:1.2rem}
+.crew-repair-detail :is(form,.pl-field-job,.pl-repair-capture){display:grid;gap:.8rem;max-width:35rem}
+.crew-repair-detail :is(form,.pl-field-job) label{display:grid;gap:.3rem}
+.crew-repair-detail :is(input:not([type=checkbox]),textarea,select){box-sizing:border-box;width:100%;min-width:0;padding:.65rem;border:1px solid #97a79d;border-radius:.4rem;background:white;color:#172c23;font:inherit}
+.crew-repair-detail :is(button,.pl-button){justify-self:start}
+.crew-repair-detail .pl-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem}
+.crew-repair-detail :is(.pl-text-button,.pl-button:not(.solid)){color:#284b40;background:transparent;border-color:#b6c6bc}
+.crew-repair-detail summary{cursor:pointer;padding:.4rem 0}
+.crew-repair-detail .pl-repair-video{width:100%;max-height:22rem;object-fit:contain}
+.crew-repair-detail .pl-repair-video[hidden]{display:none}

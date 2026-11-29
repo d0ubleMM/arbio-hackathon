@@ -14,6 +14,8 @@ export interface AppEnv {
 
 /** Options that are not part of HttpDeps: test knobs and what the composition root adds. */
 export interface AppOptions {
+  crewJobLink?:(member:import('@core/contracts').ContractorId,ticket:import('@core/contracts').TicketId)=>string|undefined
+  repairVisual?: import('../pilot/repair-visual').RepairVisualReader
   /** Interval of the keep-alive event on server-sent event streams. Default 20 s. */
   pingMs?: number
   /** Directory of the built web client. Default web/dist, served only if it exists. */

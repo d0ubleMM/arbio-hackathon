@@ -18,17 +18,17 @@ interface Guidance {
 const rules = {
   occupied: {
     match: /someone is living here|other people.s things|someone (?:else )?is (?:in|inside) (?:my|the) (?:flat|apartment)|fremde sachen/i, title: ['Apartment appears occupied', 'Wohnung offenbar belegt'],
-    say: ['Please step out of the apartment and leave the belongings where they are. I’ll check your booking and find a safe place for you to wait.', 'Bitte verlassen Sie die Wohnung und lassen Sie die Sachen liegen. Ich prüfe Ihre Buchung und kläre, wo Sie sicher warten können.'],
+    say: ['Please step out of the apartment and leave the belongings where they are. I’ll check your booking and find a safe place for you to wait.', 'Bitte geh aus der Wohnung und lass die Sachen liegen. Ich prüfe deine Buchung und kläre, wo du sicher warten kannst.'],
     tip: ['Verify both bookings privately and hold a replacement before directing the guest to another door.', 'Beide Buchungen intern prüfen und eine Ersatzwohnung reservieren, bevor du eine andere Adresse nennst.'], group: 'calendar',
   },
   luggage: {
     match: /leave.{0,24}(?:bags|luggage)|(?:drop|store).{0,16}(?:bags|luggage)|gepäck.{0,18}(?:abstellen|lagern)/i, title: ['Luggage before arrival', 'Gepäck vor der Anreise'],
-    say: ['I’ll check a storage option for your bags and confirm where you can leave them before check-in.', 'Ich prüfe eine Gepäckaufbewahrung und bestätige, wo Sie Ihre Taschen vor dem Check-in abstellen können.'],
+    say: ['I’ll check a storage option for your bags and confirm where you can leave them before check-in.', 'Ich kläre, wo du deine Taschen vor dem Check-in abstellen kannst.'],
     tip: ['Check access and readiness with housekeeping before directing anyone into the apartment.', 'Zutritt und Freigabe mit der Reinigung prüfen, bevor jemand in die Wohnung geschickt wird.'], group: 'calendar',
   },
   restored: {
     match: /(?:internet|wi.?fi|wlan).{0,20}(?:back online|works again|wieder da)/i, title: ['Connection restored', 'Verbindung wiederhergestellt'],
-    say: ['I’m glad the connection is back. Is it stable on your device now?', 'Gut, dass die Verbindung wieder da ist. Läuft sie auf Ihrem Gerät inzwischen stabil?'],
+    say: ['I’m glad the connection is back. Is it stable on your device now?', 'Gut, dass die Verbindung wieder da ist. Läuft sie auf deinem Gerät inzwischen stabil?'],
     tip: ['Record the guest’s confirmation and the time service returned before closing the repair.', 'Rückmeldung und Zeitpunkt der Wiederherstellung dokumentieren, bevor der Auftrag geschlossen wird.'], group: 'equipment', field: /router/i,
   },
   cleaning: {
@@ -43,27 +43,27 @@ const rules = {
   },
   detector: {
     match: /smoke (?:alarm|detector)|rauchmelder/i, title: ['Smoke alarm', 'Rauchmelder'],
-    say: ['Please leave the alarm in place. Is it beeping intermittently, or can you see or smell smoke?', 'Bitte lassen Sie den Melder montiert. Piept er in Abständen oder sehen oder riechen Sie Rauch?'],
+    say: ['Please leave the alarm in place. Is it beeping intermittently, or can you see or smell smoke?', 'Bitte lass den Melder montiert. Piept er in Abständen oder siehst oder riechst du Rauch?'],
     tip: ['Check for immediate danger first. For a recurring chirp, arrange an on-site check before the next arrival.', 'Zuerst unmittelbare Gefahr klären. Bei wiederholtem Piepen eine Prüfung vor der nächsten Anreise organisieren.'], group: 'calendar',
   },
   mould: {
     match: /mould|\bmold\b|schimmel|moisissure/i, title: ['Mould reported', 'Schimmel gemeldet'],
-    say: ['I’ll check which replacement apartment we can hold for your remaining nights. How quickly do you need to move?', 'Ich prüfe, welche Ersatzwohnung wir für Ihre übrigen Nächte reservieren können. Wie dringend benötigen Sie den Wechsel?'],
+    say: ['I’ll check which replacement apartment we can hold for your remaining nights. How quickly do you need to move?', 'Ich prüfe, welche Ersatzwohnung wir für deine übrigen Nächte reservieren können. Wie dringend brauchst du den Wechsel?'],
     tip: ['Review the photos already sent and check a replacement with Guest Experience before offering it.', 'Vorhandene Fotos prüfen und mit Guest Experience eine Ersatzwohnung reservieren, bevor du sie anbietest.'], group: 'calendar',
   },
   pests: {
     match: /bed[ -]?bugs?|bites|bugs.{0,25}mattress|bettwanzen|punaises/i, title: ['Suspected pests', 'Verdacht auf Schädlingsbefall'],
-    say: ['I’ll ask our local team to arrange an inspection and check accommodation options with you.', 'Ich bitte unser Team vor Ort um eine Prüfung und kläre mit Ihnen eine Unterkunft für die Nacht.'],
+    say: ['I’ll ask our local team to arrange an inspection and check accommodation options with you.', 'Ich bitte unser Team vor Ort um eine Prüfung und kläre mit dir eine Unterkunft für die Nacht.'],
     tip: ['Send the evidence to Property Management for inspection and check the next arrival before releasing the apartment.', 'Belege zur Prüfung an Property Management geben und die nächste Anreise vor der Wohnungsfreigabe prüfen.'], group: 'calendar',
   },
   lock: {
     match: /locked out|keypad|door.{0,28}(?:not open|won.t open|stuck)|door code.{0,50}(?:does not work|not working)|code for the.{0,18}door.{0,18}not work|\b(?:türschloss|haustürschloss|wohnungstürschloss)\b|\bschloss\b.{0,24}(?:klemmt|blockiert|defekt|streikt|reagiert nicht|öffnet nicht|geht nicht auf)|tür.{0,18}(?:öffnet nicht|geht nicht auf)|ausgesperrt|key box|schlüsselbox/i, title: ['Guest cannot get in', 'Gast kommt nicht hinein'],
-    say: ['Which door are you standing at now? I’ll check the lock record and whether a backup entry is available for this apartment.', 'Vor welcher Tür stehen Sie gerade? Ich prüfe die Schlossakte und kläre, ob für diese Wohnung ein Ersatzzugang verfügbar ist.'],
+    say: ['Which door are you standing at now? I’ll check the lock record and whether a backup entry is available for this apartment.', 'Vor welcher Tür stehst du gerade? Ich prüfe die Schlossakte und kläre, ob für diese Wohnung ein Ersatzzugang verfügbar ist.'],
     tip: ['Verify the booking before sharing access instructions. Stay on the line until the guest confirms entry.', 'Vor der Weitergabe von Zugangsinformationen die Buchung verifizieren. Am Telefon bleiben, bis der Gast den Zutritt bestätigt.'], group: 'access',
   },
   refund: {
     match: /compensation|refund|reimburs|money back|get something back|gutschrift|erstattung|entschädig/i, title: ['Compensation request', 'Erstattungswunsch'],
-    say: ['I’ll check which nights your refund request concerns and what options are available.', 'Ich prüfe, welche Nächte Ihr Erstattungswunsch betrifft und welche Möglichkeiten es gibt.'],
+    say: ['I’ll check which nights your refund request concerns and what options are available.', 'Ich prüfe, welche Nächte dein Erstattungswunsch betrifft und welche Möglichkeiten es gibt.'],
     tip: ['Check the booking and any documented commitment before quoting an amount. Agree when the guest will hear back.', 'Buchung und etwaige dokumentierte Zusagen prüfen, bevor du einen Betrag nennst. Einen Rückmeldetermin vereinbaren.'], group: 'calendar',
   },
   noise: {
@@ -78,23 +78,23 @@ const rules = {
   },
   turnover: {
     match: /late check.?out|early check.?in|bis \d{1,2}(?:[:.]\d\d)? uhr bleiben|schon um .{0,14}in die wohnung|schon um .{0,8}uhr in die wohnung|früh(?:er|en) eincheck/i, title: ['Arrival and departure timing', 'Anreise und Abreise'],
-    say: ['I’ll check today’s cleaning slot before I confirm a different time.', 'Ich kläre den heutigen Reinigungstermin, bevor ich Ihnen eine andere Uhrzeit zusage.'],
+    say: ['I’ll check today’s cleaning slot before I confirm a different time.', 'Ich kläre den heutigen Reinigungstermin, bevor ich dir eine andere Uhrzeit zusage.'],
     tip: ['Compare the cleaning slot with both booking times. Confirm with housekeeping before promising access.', 'Reinigungsplan und Buchungszeiten abgleichen. Eine Änderung erst nach Rücksprache mit der Reinigung zusagen.'], group: 'housekeeping',
   },
   appliance: {
     match: /\b(?:washing machines?|waschmaschine(?:n|ntür)?|washers?)\b/i, title: ['Laundry equipment', 'Wäscheausstattung'],
-    say: ['I’ll check the machine’s service record and find out how we can get your laundry done in time.', 'Ich prüfe den Wartungsstand der Waschmaschine und kläre, wie Ihre Wäsche rechtzeitig fertig wird.'],
+    say: ['I’ll check the machine’s service record and find out how we can get your laundry done in time.', 'Ich prüfe den Wartungsstand der Waschmaschine und kläre, wie deine Wäsche rechtzeitig fertig wird.'],
     tip: ['Check the equipment status and any earlier information the guest received. Check an alternative before sending the guest there.', 'Gerätestatus und mögliche frühere Auskünfte an den Gast prüfen. Eine Alternative vorab prüfen.'], group: 'equipment', field: /washing machine|waschmaschine/i,
   },
   parking: {
     match: /garage|parking space|parkplatz|parcheggio/i, title: ['Parking access', 'Parkplatzzugang'],
-    say: ['I’ll check the parking instructions and how you can reach the garage from where you are.', 'Ich prüfe die Parkhinweise und wie Sie von Ihrem Standort in die Garage kommen.'],
+    say: ['I’ll check the parking instructions and how you can reach the garage from where you are.', 'Ich prüfe die Parkhinweise und kläre, wie du von deinem Standort aus zur Garage kommst.'],
     tip: ['Check the parking reservation and whether the guest can reach the remote before directing them to it.', 'Stellplatzbuchung prüfen und klären, ob die Fernbedienung für den Gast erreichbar ist.'], group: 'equipment', field: /parking|parken/i,
     italian: 'Verifico le indicazioni per il parcheggio e come raggiungerlo dal punto in cui vi trovate.',
   },
   childItem: {
     match: /lettino|seggiolone|travel cot|baby cot|high.?chair|kinderbett|hochstuhl/i, title: ['Baby equipment', 'Babyausstattung'],
-    say: ['I’ll ask housekeeping which items they can reserve and have ready before you arrive.', 'Ich kläre mit der Reinigung, welche Ausstattung sie für Ihre Anreise bereitlegen kann.'],
+    say: ['I’ll ask housekeeping which items they can reserve and have ready before you arrive.', 'Ich kläre mit der Reinigung, welche Ausstattung sie für deine Anreise bereitlegen kann.'],
     tip: ['Check building stock with housekeeping. Confirm each requested item individually.', 'Bestand mit der Reinigung klären. Jeden gewünschten Gegenstand einzeln bestätigen.'], group: 'calendar',
     italian: 'Verifico con il nostro team la disponibilità degli articoli richiesti e vi confermo quali troverete in appartamento al vostro arrivo.',
   },
@@ -106,7 +106,7 @@ const rules = {
   },
   pets: {
     match: /\bpets?\b|\bdog\b|\bcats?\b|\bhund(?:e)?\b|\bkatze(?:n)?\b|haustier/i, title: ['Pet permission', 'Haustieranfrage'],
-    say: ['I’ll check the listing against the building rules and confirm which pets are allowed for your stay.', 'Ich gleiche das Inserat mit der Hausordnung ab und kläre, welche Haustiere während Ihres Aufenthalts erlaubt sind.'],
+    say: ['I’ll check the listing against the building rules and confirm which pets are allowed for your stay.', 'Ich gleiche das Inserat mit der Hausordnung ab und kläre, welche Haustiere während deines Aufenthalts erlaubt sind.'],
     tip: ['Resolve conflicting listing and house rules with Property Management. Route any fee waiver for approval.', 'Widersprüche zwischen Inserat und Hausordnung mit Property Management klären. Einen Gebührenerlass zur Freigabe geben.'], group: 'equipment', field: /pets|tierzahl/i,
   },
   wifiRestart: {
@@ -116,7 +116,7 @@ const rules = {
   },
   heat: {
     match: /F[.]?28|radiators?.{0,18}cold|heater.{0,28}(?:not enough|only warms)|heating.{0,15}(?:out|stopped)|no heating|heizung ausgefallen/i, title: ['Heating outage', 'Heizungsausfall'],
-    say: ['I’ll check the heating system and the repair status, then agree a practical option with you for tonight.', 'Ich prüfe Heizungsanlage und Reparaturstand und kläre mit Ihnen, welche Lösung für heute Abend möglich ist.'],
+    say: ['I’ll check the heating system and the repair status, then agree a practical option with you for tonight.', 'Ich prüfe Heizungsanlage und Reparaturstand und kläre mit dir, welche Lösung für heute Abend möglich ist.'],
     tip: ['Check whether the system serves the building or this apartment. Verify any visit or alternative accommodation before promising it.', 'Klären, ob Haus oder Wohnung betroffen ist. Technikertermin oder Ersatzunterkunft vor einer Zusage bestätigen lassen.'], group: 'equipment', field: /heating|heizung|warmwasser|hot water/i,
   },
 } satisfies Record<string, Guidance>
@@ -141,7 +141,7 @@ export function guestGuidance(intent: DeskIntent, c: CaseState, directory: DeskD
     if (!bookingConflict(c, directory)) return
     const sources = lookupRecords(c, directory, 'calendar', redact, asOf)
     return { title: ['Overlapping paid bookings', 'Überschneidende bezahlte Buchungen'][de], sources,
-      suggestion: ['I need to verify the apartment assignment before giving you arrival instructions. I’ll check it with our reservations team now.', 'Vor den Anreisehinweisen kläre ich Ihre Wohnungszuordnung mit unserem Buchungsteam.'][de],
+      suggestion: ['I need to verify the apartment assignment before giving you arrival instructions. I’ll check it with our reservations team now.', 'Vor den Anreisehinweisen kläre ich deine Wohnungszuordnung mit unserem Buchungsteam.'][de],
       tip: ['Hold a suitable replacement before offering a move. Keep the other booking private.', 'Vor einem Umzugsangebot eine passende Ersatzwohnung reservieren. Die andere Buchung bleibt vertraulich.'][de] }
   }
   const rule: Guidance = rules[intent]
@@ -149,13 +149,13 @@ export function guestGuidance(intent: DeskIntent, c: CaseState, directory: DeskD
     .filter(row => !rule.field || rule.field.test(row.label))
   let suggestion = italian && rule.italian ? rule.italian : rule.say[de]
   if (intent === 'lock' && /apartment door|door of the apartment|wohnungstür|standing in the staircase/i.test(evidence)) {
-    suggestion = ['I understand you’re at the apartment door. I’ll check the available entry options and stay with you until you’re inside.', 'Sie stehen vor der Wohnungstür. Ich prüfe die verfügbaren Zugangswege und bleibe dran, bis Sie drinnen sind.'][de]
+    suggestion = ['I understand you’re at the apartment door. I’ll check the available entry options and stay with you until you’re inside.', 'Du stehst vor der Wohnungstür. Ich prüfe die verfügbaren Zugangswege und bleibe dran, bis du drinnen bist.'][de]
   }
   if (intent === 'lock' && /phone.{0,20}(?:battery|%)|handy.{0,20}(?:akku|%)/i.test(evidence)) {
-    suggestion = ['Let’s use the remaining phone battery to verify the backup entry now. Where can we reach you if the call drops?', 'Nutzen wir den restlichen Akku, um jetzt den Ersatzzugang zu klären. Wie erreichen wir Sie, falls das Gespräch abbricht?'][de]
+    suggestion = ['Let’s use the remaining phone battery to verify the backup entry now. Where can we reach you if the call drops?', 'Nutzen wir den restlichen Akku, um jetzt den Ersatzzugang zu klären. Wie erreichen wir dich, falls das Gespräch abbricht?'][de]
   }
   if (intent === 'lock' && /key box|schlüsselbox|found the box|which code|welcher code/i.test(evidence)) {
-    suggestion = ['I’ll verify your reservation and check the current backup key instructions with our team before giving you access details.', 'Ich verifiziere Ihre Buchung und prüfe die aktuellen Ersatzschlüsselhinweise mit dem Team, bevor ich Zugangsdaten weitergebe.'][de]
+    suggestion = ['I’ll verify your reservation and check the current backup key instructions with our team before giving you access details.', 'Ich verifiziere deine Buchung und prüfe die aktuellen Ersatzschlüsselhinweise mit dem Team, bevor ich Zugangsdaten weitergebe.'][de]
   }
   if (intent === 'wifiRestart') {
     const report = c.notes.findLast(note => note.kind === 'external' && note.partyName === 'Status page' &&
@@ -168,10 +168,10 @@ export function guestGuidance(intent: DeskIntent, c: CaseState, directory: DeskD
     }
   }
   if (intent === 'appliance' && directory.getUnit(c.unitId)?.attributes['equipment.washing_machine.status'] === 'out_of_order') {
-    suggestion = ['Our equipment record shows the washing machine is out of order. I’ll check a laundry alternative for you.', 'Laut Geräteakte ist die Waschmaschine defekt. Ich kläre eine Alternative für Ihre Wäsche.'][de]
+    suggestion = ['Our equipment record shows the washing machine is out of order. I’ll check a laundry alternative for you.', 'Laut Geräteakte ist die Waschmaschine defekt. Ich kläre eine Alternative für deine Wäsche.'][de]
   }
   if (intent === 'heat' && directory.getUnit(c.unitId)?.attributes['heating.scope'] === 'building') {
-    suggestion = ['The apartment uses the building’s heating system. I’ll check the repair status with building management and update you.', 'Die Wohnung hängt an der Gebäudeheizung. Ich kläre den Reparaturstand mit der Hausverwaltung und melde mich bei Ihnen.'][de]
+    suggestion = ['The apartment uses the building’s heating system. I’ll check the repair status with building management and update you.', 'Die Wohnung hängt an der Gebäudeheizung. Ich kläre den Reparaturstand mit der Hausverwaltung und melde mich bei dir.'][de]
   }
   if (intent === 'childItem' && italian && /parcheggio/i.test(evidence)) suggestion =
     'Verifico la disponibilità del lettino con il nostro team e le indicazioni per il parcheggio. Vi confermo entrambi prima del vostro arrivo.'

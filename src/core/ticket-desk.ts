@@ -14,6 +14,9 @@ export const DESK_TEAMS = [
 export const DESK_PRIORITIES = ['emergency', 'high', 'normal', 'low'] as const
 export const REFUND_REVIEW_TEAMS: readonly Team[] = ['guest_experience', 'guest_comms', 'finance']
 
+export const requiresCompletionVideo = (job: Pick<TicketState, 'team' | 'caseIds'>) =>
+  job.team === 'maintenance' && job.caseIds.length === 1
+
 export function validDeskRefund(
   ticket: Pick<TicketState, 'scope' | 'needsAccess' | 'team'>,
   cases: readonly (CaseState | undefined)[],

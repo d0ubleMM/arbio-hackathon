@@ -16,6 +16,7 @@ import { GradiumError } from './errors'
 export interface FfmpegLimits {
   timeoutMs: number
   maxOutputBytes: number
+  signal?: AbortSignal
 }
 
 export interface FfmpegResult {
@@ -42,12 +43,15 @@ export function createFfmpegRunner(options: { binary?: string } = {}): FfmpegRun
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { PATH: process.env.PATH ?? '', LC_ALL: 'C' },
         windowsHide: true,
+        signal: limits.signal,
+        killSignal: 'SIGKILL',
       })
       const chunks: Buffer[] = []
       let outputBytes = 0
       let stderr = ''
       let timedOut = false
       let overflow = false
+      let abortError: Error | undefined
 
       const timer = setTimeout(() => {
         timedOut = true
@@ -55,6 +59,8 @@ export function createFfmpegRunner(options: { binary?: string } = {}): FfmpegRun
       }, limits.timeoutMs)
 
       child.once('error', (error) => {
+        // AbortSignal requests termination before the child actually exits. Keep its resource slot until close.
+        if ((error as NodeJS.ErrnoException).code === 'ABORT_ERR') { abortError = error; return }
         clearTimeout(timer)
         reject(
           new GradiumError('ffmpeg_missing', `ffmpeg could not be started ("${binary}" on PATH); install it to convert this recording`, {
@@ -78,6 +84,7 @@ export function createFfmpegRunner(options: { binary?: string } = {}): FfmpegRun
       child.stdin.on('error', () => undefined)
       child.once('close', (exitCode) => {
         clearTimeout(timer)
+        if (abortError) { reject(abortError); return }
         resolve({ exitCode, stdout: new Uint8Array(Buffer.concat(chunks)), stderr: stderr.slice(0, STDERR_LIMIT), timedOut, overflow })
       })
       child.stdin.end(Buffer.from(input.buffer, input.byteOffset, input.byteLength))

@@ -207,7 +207,7 @@ describe('external ticket bridge', () => {
     expect(texts().at(-1)).toContain('Zugang')
     expect(await send(8, 'done')).toBe('applied')
     expect(await send(9, 'done')).toBe('duplicate')
-    expect(texts().at(-1)).toContain('Ist das Problem für Sie gelöst?')
+    expect(texts().at(-1)).toContain('Ist das Problem für dich gelöst?')
     expect(texts()).toHaveLength(7)
     expect(texts().join(' ')).not.toMatch(/private|EXT-3|Simulation/)
     const guestChecks = s.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'resolution.check_sent')

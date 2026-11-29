@@ -25,6 +25,20 @@ async function staff(h: Harness, method: string, url: string, body?: unknown): P
   return h.app.fetch(json(method, url, body, { cookie, ...(method === 'GET' ? {} : BACKOFFICE) }))
 }
 
+it('reports the optional phone capability only for an authenticated, existing desk case', async () => {
+  const h = createHarness()
+  const id = await openCase(h)
+  const path = '/api/staff/cases/' + id + '/phone'
+  expect((await h.app.fetch(json('GET', path))).status).toBe(401)
+  expect(await (await staff(h, 'GET', path)).json()).toEqual({ configured: false })
+  expect((await staff(h, 'GET', '/api/staff/cases/unknown/phone')).status).toBe(404)
+  expect((await h.app.fetch(json('GET', '/api/phone/web/unknown'))).status).toBe(404)
+
+  const phone = new Hono().get('*', c => c.json({ configured: true }))
+  const configured = createHarness({ mount: [{ path: '/api/staff/cases/:caseId/phone', app: phone }] })
+  expect(await (await staff(configured, 'GET', path)).json()).toEqual({ configured: true })
+})
+
 const lastPayload = (h: Harness): EventPayload | undefined => h.engine.events.at(-1)?.payload
 
 async function askQuestion(h: Harness, caseId: CaseId): Promise<QuestionId> {

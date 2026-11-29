@@ -20,14 +20,16 @@ Secrets and SQLite files for this mode live under `var/ticket-desk/` by default.
 
 ## Connect WhatsApp
 
-Set `ARBIO_WHATSAPP=1` and `VONAGE_WHATSAPP_NUMBER` to the sender associated with the account. Use international digits. Production uses the Vonage application ID, private key and signature secret. The provider signs the raw callback body. Configure these URLs on the messaging application.
+Set `ARBIO_WHATSAPP=1` and `VONAGE_WHATSAPP_NUMBER` to the sender associated with the account. Use international digits. Production sends messages with the application's ID and private key. For both production and sandbox callbacks, configure the account's `VONAGE_SIGNATURE_SECRET`. The desk verifies the HS256 bearer JWT, checks its issue time and compares the signed SHA-256 payload hash with the exact request bytes before accepting an inbound message or a status update. Configure these endpoints on the messaging application. [Vonage signed webhooks](https://developer.vonage.com/en/getting-started/concepts/webhooks#decoding-signed-webhooks)
 
 ```
 POST /webhooks/whatsapp/inbound
 POST /webhooks/whatsapp/status
 ```
 
-For the Vonage sandbox set `VONAGE_WHATSAPP_SANDBOX=1`. The sandbox supports the account API key and API secret. Copy the sandbox's own sender and join phrase from the Vonage dashboard. Send that phrase from the handset once. When sandbox callbacks are unsigned, use the above paths with the private callback key appended as the last path segment. The local runner stores its generated key in `var/ticket-desk/whatsapp-webhook-key`. Give those two complete URLs only to the sandbox dashboard. [Vonage sandbox](https://developer.vonage.com/en/messages/concepts/messages-api-sandbox)
+For the Vonage sandbox set `VONAGE_WHATSAPP_SANDBOX=1`. The sandbox supports the account API key and API secret. Copy the sandbox's own sender and join phrase from the Vonage dashboard. Send that phrase from the handset once. The sandbox has its own inbound and status settings. Use the two paths above there. This integration requires signed callbacks. If a sandbox sends unsigned callbacks, intake returns HTTP 401 and ignores the payload. Use `npm run test:guest-visit` for a reproducible signed local exercise. [Vonage sandbox](https://developer.vonage.com/en/messages/concepts/messages-api-sandbox)
+
+If the channel is disabled or its configuration is incomplete, the native ticket desk and crew pages stay available. An enabled channel missing its signature secret logs `start.whatsapp_disabled` with `missing_signature_secret`. Its guest and crew webhook endpoints stay unmounted. The owner-managed shared public demo is on `cf4f04c`; deployment of this integration there must wait until signed ingress is provisioned and the operator has verified the account's callback settings.
 
 In the desk, **Guest WhatsApp** creates a private booking invitation. Sending its prefilled START message pairs the recipient’s WhatsApp number with that stay. A new invitation can move that stay to another handset. To test with a single designated handset and fictional booking, configure both `ARBIO_WHATSAPP_TEST_PHONE` and `ARBIO_WHATSAPP_TEST_STAY` in sandbox mode. Set `ARBIO_WHATSAPP_TEST_LANGUAGE=de` to use German with an English-language sample booking. `VONAGE_WHATSAPP_SANDBOX_JOIN` optionally identifies the provider’s enrollment phrase.
 
@@ -41,7 +43,7 @@ In the crew portal, open an assigned WhatsApp job and choose **Übernehmen und G
 
 For a heating visit, try **30–45 minutes** and reply from the guest conversation with **Ich muss um 15 Uhr los.** The crew sees the availability constraint on the job. Guest communications receives a task to coordinate a revised time. The acknowledgment promises a reply within 15 minutes or by the previously promised deadline, whichever comes first. Once the crew revises the time, the guest gets the replacement. A missed deadline raises a staff task and sends a holding update. An uncertain or rejected delivery also raises a task to check the status and contact the guest through their booking if needed.
 
-The ticket board retains its operational priority order. Within a priority, missed guest updates come first, followed by availability conflicts and then guest concern. A completed field report asks the guest whether the issue is fixed.
+The ticket board retains its operational priority order. Within a priority, missed guest updates come first, followed by availability conflicts and then guest concern. To complete a single-case maintenance visit, the technician records a short account or attaches existing work footage, reviews the report and confirms it. WhatsApp then asks the guest whether the issue is fixed. The footage stays with the case for staff review.
 
 Run the offline scenarios with `npm run test:guest-visit`. They exercise the production WhatsApp handlers, SQLite stores, crew login and staff desk with a simulated handset. The heating fixture supplies an approved assignment. A separate cleaning scenario runs the dispatch policy from a WhatsApp report through an assigned crew inbox and guest update.
 
@@ -54,3 +56,23 @@ Run the offline scenarios with `npm run test:guest-visit`. They exercise the pro
 5. Confirm the visit or follow-up through the crew portal. Internal notes and spoken call transcripts stay within the case. An explicit guest request is required before the system can offer financial compensation. A withdrawn request no longer authorizes a queued offer.
 
 For production, connect the actual PMS pack, WhatsApp business sender and voice number. The included data describes fictional stays. Use your operator's access, retention and backup arrangements for real guest data.
+
+### Crew messages on the same ticket
+
+An operator enrolls a verified business handset using `ARBIO_WHATSAPP_CREW_PHONES` (a private JSON object mapping contractor IDs to international numbers with a leading plus). Verify control of each number with its contractor first. Use a separate enrolled test handset for the guest. Remove the mapping and reload the service when a number changes hands. For the Messages Sandbox both participants must join that account's sandbox. Signed callbacks are required even there.
+
+The assigned crew card offers **Auftrag in WhatsApp öffnen**. Sending the prefilled **AUFTRAG #CODE** selects that job. **AUFTRÄGE** lists assigned job references. When exactly one job is active, the worker can send a command directly. The shared crew action handler processes **ANNEHMEN**, **ABLEHNEN** and **Bericht teilweise: …**. A maintenance completion that requires video directs the technician to the existing reviewed upload. **In 30 bis 45 Minuten**, **Rückmeldung in 10 Minuten** and **Vor Ort** go through the portal's arrival command, including its guest notification and callback deadline.
+
+**Frage: Wer bringt das Ersatzventil?** creates a local-operations question on the assigned ticket. The staff answer returns to the enrolled handset while the assignment and messaging window remain current. For a voice note, enable real speech recognition (local Whisper or the configured speech adapter). The system downloads validated provider audio, transcribes up to one minute, and shows the interpreted action. The technician sends **BESTÄTIGEN** with the displayed code to execute it. With speech unavailable, WhatsApp offers the text commands.
+
+Run `npm run test:guest-visit` for the signed handset fixtures. They use synthetic numbers, a real Opus encoding and a deterministic transcript. [Vonage Messages Sandbox](https://developer.vonage.com/en/messages/concepts/messages-api-sandbox)
+
+To try the crew conversation yourself, start `npm run demo:guest-visit` and open **Techniker-Handy öffnen** from the guest handset. Type **ANNEHMEN**, then **Ich bin in 30 bis 45 Minuten da**. The other tab shows the guest's arrival update. Reply there with **Ich muss um 15 Uhr los** to send the time conflict to guest communications. The two training handsets use separate conversations on the local server.
+
+### Guest-requested phone callback
+
+A guest on the paired WhatsApp handset can send **RÜCKRUF** or **CALL ME** in their case. If telephone service is configured, the guest receives a seven-digit case code valid for 30 minutes from the request. Replying **RÜCKRUF 1234567** or **CALLBACK 1234567** with the actual code confirms the request. The guest can send **RÜCKRUF STOPP** or **CANCEL CALLBACK** up to the moment the operator starts dialling. A rejected, delayed or expired code message leaves the call button disabled until the guest confirms a valid code.
+
+The operator opens the phone card in that case, takes ownership and chooses whether to allow transcription. The Voice application calls the paired handset. The guest enters the same case code on the call, chooses whether to allow recording and then connects to the configured desk. The operator enters the desk code shown on the phone card. Both participants must choose recording for transcription and work extraction. A missed connection posts a case update. A submission with an uncertain provider response is held for review and cannot automatically dial again.
+
+Telephone callbacks require a Voice-enabled number, **ARBIO_VOICE_NUMBER**, **ARBIO_BACKOFFICE_PHONE**, **PUBLIC_BASE_URL** on HTTPS, **VONAGE_API_KEY**, **VONAGE_APPLICATION_ID**, **VONAGE_PRIVATE_KEY_PATH** and **VONAGE_SIGNATURE_SECRET**. Both WhatsApp and Voice require signed inbound callbacks. Without telephone configuration the guest receives a private browser-audio link. The Messages Sandbox exercises messaging. A live telephone call requires a separately provisioned and funded Voice application. [Vonage outbound calls](https://developer.vonage.com/en/voice/voice-api/code-snippets/making-calls/make-an-outbound-call) · [Vonage Voice webhooks](https://developer.vonage.com/en/voice/voice-api/webhook-reference)
