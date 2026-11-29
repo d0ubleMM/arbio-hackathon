@@ -63,7 +63,10 @@ function explicitlySchedulesContact(clause: string): boolean {
 }
 
 const requestsInClause = (clause: string) => directRequest.some(pattern => pattern.test(clause))
-const refusesInClause = (clause: string) => refusesContact.some(pattern => pattern.test(clause))
+const refusesInClause = (clause: string) => refusesContact.some(pattern => {
+  const match = pattern.exec(clause)
+  return match !== null && (match.index === 0 || /\b(?:and|und|so|also) $/.test(clause.slice(0, match.index)))
+})
 
 export function explicitlyRefusesContact(text: string): boolean {
   return clausesOf(normalize(text)).some(refusesInClause)

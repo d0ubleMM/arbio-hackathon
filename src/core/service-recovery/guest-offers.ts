@@ -24,6 +24,10 @@ export function confirmedReplacement(c: Pick<CaseState, 'category' | 'facts'> | 
     return assertion?.value === true && (assertion.provenance === 'staff_stated' || assertion.provenance === 'system')
   }
   if (c.category === 'double_booking' && official('double_booking.replacement_held')) return 'accommodation'
+  if (c.category === 'cleanliness') {
+    const outcome = c.facts['cleanliness.outcome']
+    if (outcome?.value === 'quick_clean' && ['contractor_reported', 'staff_stated', 'system'].includes(outcome.provenance)) return 'cleaning'
+  }
   if (c.category !== 'parking' || !official('parking.booked')) return
   const access = c.facts['parking.topic']
   const unused = c.facts['parking.could_not_use']
