@@ -146,7 +146,9 @@ export function createGuestWhatsApp(
     const reply = (s: string, p?: Peer, cs?: CaseId, key?:string, notice?:CallbackNotice) =>
       db.enqueue('reply:' + reception, from, p?.stay ?? '', s, cs ?? null,null,undefined,key,notice)
     const receivedText = m.message_type === 'text' ? ((m.sealedCode ? codeSpool.open(m.sealedCode,reception) : m.text)?.trim() ?? '') : ''
-    const publicReport = m.sealedCode ? publicPartOfCodeMessage(receivedText) : undefined
+    // Pending rows can predate the encrypted inbox. Apply the same disclosure rules on replay.
+    const privateCode = !!m.sealedCode || mayContainGuestCode(receivedText)
+    const publicReport = privateCode ? publicPartOfCodeMessage(receivedText) : undefined
     const original = publicReport ?? receivedText
     if (cfg.sandbox && cfg.testPhone && from !== cfg.testPhone) return
     if (cfg.sandbox && cfg.joinPhrase && original.toLowerCase() === cfg.joinPhrase.toLowerCase()) return
@@ -265,10 +267,10 @@ export function createGuestWhatsApp(
     const video = contact === 'video'
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
-    if (!previous && !publicReport && (original || m.sealedCode) && !human && !call && !video) {
+    if (!previous && !publicReport && (original || privateCode) && !human && !call && !video) {
       const quoted = !!m.context?.message_uuid
-      if ((!lastPrompt?.tag || m.sealedCode) && await answerTurn({peer,active,prompt:lastPrompt,capturedRef:m.decisionPrompt,quoted,
-        text:original,statedAt:new Date(Math.min(ts,acceptedAt)),messageId,receipt:reception,language,codeProtected:!!m.sealedCode,link:id=>web(stay.id,id),histories})) return
+      if ((!lastPrompt?.tag || privateCode) && await answerTurn({peer,active,prompt:lastPrompt,capturedRef:m.decisionPrompt,quoted,
+        text:original,statedAt:new Date(Math.min(ts,acceptedAt)),messageId,receipt:reception,language,codeProtected:privateCode,link:id=>web(stay.id,id),histories})) return
     }
     if (!previous && active && original && !human && !call && !video) {
       if(lastPrompt?.ambiguous && !m.context?.message_uuid && looksLikeVisitReply(original)) {

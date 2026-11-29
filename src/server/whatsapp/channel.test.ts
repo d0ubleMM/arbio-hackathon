@@ -39,6 +39,7 @@ import { createSqliteEventStore } from '../store'
 import { checkArrivalDeadlines } from '../crew/arrival'
 import * as repairImport from '../pilot/repair-import'
 import { openWhatsApp } from './index'
+import { fingerprint } from './store'
 import { deskWhatsAppConfig, SendError, whatsappConfig, type WhatsAppConfig } from './provider'
 
 const handset = '447700900091'
@@ -1593,7 +1594,7 @@ it.each(['', 'Fallcode ', 'Case code: '])('accepts "%s" plus the case code after
   expect(JSON.stringify(h.engine.eventsOfCase(h.id))).not.toContain(pin)
   expect(h.provider.dialGuest).not.toHaveBeenCalled()
 })
-it('requires a scoped reply when a callback and booking verification are open after a staff update', async () => {
+it.each([false, true])('requires a scoped reply after a staff update during verification, with a legacy inbox row = %s', async legacy => {
   const h = await callbackFixture()
   const invitation = h.sent.find(m => containsCallCode(m.text))!
   const pin = containsCallCode(invitation.text)![1]!
@@ -1604,9 +1605,17 @@ it('requires a scoped reply when a callback and booking verification are open af
   await h.callback('status', {channel:'whatsapp', from:sender, to:handset, message_uuid:verify.id, status:'delivered', timestamp:h.clock.now().toISOString()})
   await h.staff(h.id, 'Ich bin von der Rezeption und schaue mir das an.')
   await h.channel.flush()
-  await h.callback('inbound', h.incoming(pin))
+  if (legacy) {
+    const db = new DatabaseSync(join(h.dir, 'whatsapp.sqlite'))
+    try {
+      const msg = h.incoming('Fallcode ' + pin)
+      db.prepare('INSERT INTO inbound(ref,body,received) VALUES(?,?,?)').run(fingerprint(handset + '|' + msg.message_uuid), JSON.stringify(msg), +h.clock.now())
+    } finally { db.close() }
+    await h.channel.flush()
+  } else await h.callback('inbound', h.incoming(pin))
   expect((await h.state()).canClaim).toBe(false)
   expect(h.engine.eventsOfCase(h.id).some(e => e.payload.type === 'verification.completed')).toBe(false)
+  expect(humanFacingLedger(h, h.id)).not.toContain(pin)
   expect(h.sent.at(-1)?.text).toMatch(/antworte direkt/i)
   await h.callback('inbound', h.incoming(pin, randomUUID(), {context:{message_uuid:invitation.id}}))
   expect((await h.state()).canClaim).toBe(true)
