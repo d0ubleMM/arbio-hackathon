@@ -5,6 +5,11 @@ import { createVoiceHandoverDemo } from '../voice-handover/demo-engine'
 import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { expect, test, vi } from 'vitest'
 import { createGuestVoiceRoutes } from './index'
+import { asId, type ReservationId } from '../../core/contracts/ids'
+import { encodeWav } from '../../adapters/gradium/audio'
+import { createHarness } from '../http/test-support'
+import { createRedactor, createSecretResolver } from '../security'
+import * as callAudio from '../voice-handover/audio-config'
 import type { HttpDeps } from '../../core/contracts/modules'
 import type { RedactedText } from '../../core/contracts/security'
 
@@ -155,6 +160,29 @@ test('a failed render and a long recording are never replayed as a complete cach
   expect((await (await f.app.request(path)).bytes()).length).toBe(large.length)
   expect(Array.from(await (await f.app.request(path)).bytes())).toEqual([1, 2, 3])
   expect(f.upstream).toHaveBeenCalledTimes(3)
+})
+
+test('the regular guest call keeps microphone input local when provider and local STT are both configured', async () => {
+  const h = createHarness({ env: { GRADIUM_API_KEY: 'fixture-key', LOCAL_WHISPER_MODEL: 'fixture-model' } })
+  const booking = asId<ReservationId>('r_now')
+  const id = await h.engine.openCase({ reservationId: booking, channel: 'web' })
+  const redactor = createRedactor({ directory: h.deps.directory, secrets: createSecretResolver([]) })
+  const local = vi.fn(async () => 'The bathroom tap is dripping.')
+  const factory = vi.spyOn(callAudio, 'localCallTranscriber').mockReturnValue(local)
+  const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }))
+  try {
+    const app = createGuestVoiceRoutes(h.deps, redactor, upstream)
+    const response = await app.request('/api/g/' + h.guestToken(booking) + '/cases/' + id + '/call/turn', {
+      method: 'POST', headers: { 'content-type': 'audio/wav', 'x-turn-id': randomUUID() },
+      body: Uint8Array.from(encodeWav(new Uint8Array(4_800), 24_000)),
+    })
+    expect(upstream).not.toHaveBeenCalled()
+    expect(response.status).toBe(200)
+    expect(factory).toHaveBeenCalledWith(h.deps.config.localWhisper)
+    expect(local).toHaveBeenCalledTimes(1)
+  } finally {
+    factory.mockRestore()
+  }
 })
 
 test('guest microphone transcription uses the booking speech budget and normal text turns keep their own bucket', async () => {
