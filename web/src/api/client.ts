@@ -9,7 +9,7 @@ import {
   type GuestAnswerRequest,
   type GuestCaseView,
   type GuestHomeView,
-  type GuestLiveStartResponse,
+  type GuestVideoEntry,
   type GuestMediaResponse,
   type GuestMessageRequest,
   type GuestOpenCaseRequest,
@@ -172,6 +172,8 @@ export const api = {
 
   // ---- guest ----
   guestHome: (token: string) => send<GuestHomeView, 'guestHome'>('guestHome', { token }),
+  guestWhatsApp: (token: string, signal?: AbortSignal) =>
+    send<{ url: string }, 'guestWhatsApp'>('guestWhatsApp', { token }, { json: {}, signal }),
   guestOpenCase: (token: string, body: GuestOpenCaseRequest) =>
     send<GuestCaseView, 'guestOpenCase'>('guestOpenCase', { token }, { json: body }),
   guestCase: (token: string, caseId: string, signal?: AbortSignal) => send<GuestCaseView, 'guestCase'>('guestCase', { token, caseId }, signal ? {signal} : {}),
@@ -192,8 +194,8 @@ export const api = {
     send<OkResponse, 'guestVerificationCheck'>('guestVerificationCheck', { token, caseId }, { json: body }),
   guestReveal: (token:string, caseId:string, effectId:string) =>
     send<{value:string;ssid?:string}, 'guestReveal'>('guestReveal', {token,caseId,effectId}, {json:{},headers:{'x-requested-with':'guest'}}),
-  guestLiveStart: (token: string, caseId: string) =>
-    send<GuestLiveStartResponse, 'guestLiveStart'>('guestLiveStart', { token, caseId }, { json: {} }),
+  guestLiveStart: (token: string, caseId: string, signal: AbortSignal) =>
+    send<GuestVideoEntry, 'guestLiveStart'>('guestLiveStart', { token, caseId }, { json: {}, signal }),
 
   // ---- back office ----
   staffLogin: (body: StaffLoginRequest) => send<OkResponse, 'staffLogin'>('staffLogin', NO_PARAMS, { json: body }),

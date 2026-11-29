@@ -1,9 +1,25 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { CaseId } from '@core/contracts'
+import { readLimited } from '../http/body'
 
 export const AUDIO_TYPE = 'audio/l16;rate=24000;channels=1'
 export const MAX_AUDIO_PACKET = 15_360 // 320 ms of mono 24 kHz signed, network-order PCM.
+
+/** Stop the body reader too, so a stalled upload releases its transfer slot on either audio route. */
+export async function readCallAudioPacket(request: Request) {
+  const deadline = new AbortController()
+  const timer = setTimeout(() => deadline.abort(), 3000)
+  try {
+    const body = await readLimited(request, MAX_AUDIO_PACKET, AbortSignal.any([request.signal, deadline.signal]))
+    if (body.ok) return body
+    const status = deadline.signal.aborted ? 408 : body.reason === 'too_large' ? 413 : 400
+    return { ok: false, status } as const
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const packetTtl = 800
 const peerTtl = 3_000
 const maxRooms = 256
@@ -14,7 +30,7 @@ const counter = z
 const headers = z.object({ connection: z.uuid(), sequence: counter, cursor: counter })
 type Side = 'guest' | 'staff'
 type Frame = { sequence: number; at: number; bytes: Uint8Array }
-type Participant = { id: string; generation: string; lastSeen: number; sequence: number; frames: Frame[] }
+type Participant = { id: string; generation: string; lastSeen: number; sequence: number; frames: Frame[]; authorized?: () => boolean }
 type Room = { call: string; guest?: Participant; staff?: Participant }
 
 /** Authenticated routes supply the case, call generation and participant role. Raw audio only exists in transit. */
@@ -61,6 +77,7 @@ export function createCallAudioRelay(now = Date.now) {
     req: Headers,
     bytes: Uint8Array,
     leave = false,
+    authorized?: () => boolean,
   ): Response {
     const parsed = headers.safeParse({
       connection: req.get('x-audio-connection'),
@@ -84,6 +101,14 @@ export function createCallAudioRelay(now = Date.now) {
         timer.unref()
       }
     }
+    // Authenticated booking calls revalidate both seats, including before returning a queued packet.
+    for (const participant of ['guest', 'staff'] as const) {
+      if (room[participant]?.authorized?.() === false) {
+        discard(room.guest)
+        discard(room.staff)
+        delete room[participant]
+      }
+    }
     let seat = room[side]
     const opposite = side === 'guest' ? 'staff' : 'guest',
       time = now()
@@ -102,10 +127,16 @@ export function createCallAudioRelay(now = Date.now) {
       }
       return new Response(null, { status: 204 })
     }
+    // A delayed packet sent before leave or replacement must not reclaim a released seat.
+    // Live clients clear their stream cursor and register again after a missed heartbeat.
+    if (!seat && authorized && req.get('x-audio-stream')) {
+      return new Response(null, { status: 204, headers: { 'x-audio-peer': '0', 'cache-control': 'private, no-store' } })
+    }
     if (!seat)
       room[side] = seat = {
         id: connection,
         generation: randomUUID(),
+        authorized,
         sequence: 0,
         lastSeen: time - 100,
         frames: [],
@@ -127,7 +158,9 @@ export function createCallAudioRelay(now = Date.now) {
     if (!peer) return new Response(null, { status: 204, headers: response })
     if (sequence > seat.sequence) {
       seat.sequence = sequence
-      if (bytes.byteLength) {
+      // A booking call can change operator under the same call ID. Publish only after
+      // this client has observed the current peer, so a late packet cannot reach a replacement.
+      if (bytes.byteLength && (!authorized || req.get('x-audio-stream') === peer.generation)) {
         if (seat.frames.length >= 8) seat.frames.shift()!.bytes.fill(0)
         seat.frames.push({ sequence, at: time, bytes })
       }

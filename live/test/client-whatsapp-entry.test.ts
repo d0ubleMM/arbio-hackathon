@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+const { liveAccess } = await import(new URL('../client/access.js', import.meta.url).href)
+const first = 'a'.repeat(43), second = 'b'.repeat(43)
+const signal = () => new AbortController().signal
+const ok = (sessionToken: string) => Response.json({ok: true, sessionToken})
+type Exchange = (path: string, opts: RequestInit) => Promise<Response>
+
+function tab() {
+  const values = new Map<string, string>()
+  const storage = {
+    getItem: (k: string) => values.get(k) ?? null,
+    setItem: (k: string, v: string) => values.set(k, v),
+    removeItem: (k: string) => values.delete(k),
+  }
+  const open = (address: string, request: Exchange = async () => { throw Error('unexpected request') }, dev = false, inheritedTab = false) => {
+    let clean = address
+    const access = liveAccess({ url: new URL(address, 'https://fixture.invalid'), replace: (p: string) => { clean = p }, storage, request, dev, inheritedTab })
+    return {access, clean}
+  }
+  return {storage, open}
+}
+
+test('a preview only scrubs the fragment, retries and reloads keep this attempt, reconnect uses the same token', async () => {
+  const {open} = tab()
+  const payloads: {invite:string; attempt:string}[] = []
+  const start: Exchange = async (path, opts) => {
+    assert.equal(path, '/api/guest-video/whatsapp/start')
+    assert.equal(opts.method, 'POST')
+    assert.equal(opts.referrerPolicy, 'no-referrer')
+    assert.equal(opts.redirect, 'error')
+    const payload = JSON.parse(String(opts.body))
+    assert.deepEqual(Object.keys(payload).sort(), ['attempt','invite'])
+    payloads.push(payload)
+    return payloads.length === 1 ? new Response(null, {status:503}) : ok('session-a')
+  }
+  const page = open('/live/?lang=de#invite=' + first, start)
+  assert.equal(page.clean, '/live/?lang=de')
+  assert.equal(payloads.length, 0)
+  await assert.rejects(page.access.start(signal()), /startRetry/)
+  assert.equal(await open(page.clean, start).access.start(signal()), 'session-a')
+  assert.deepEqual(payloads[0], payloads[1])
+  assert.equal(payloads[0]!.invite, first)
+  assert.match(payloads[0]!.attempt, /^[0-9a-f-]{36}$/)
+  assert.equal(await open('/live/').access.start(signal()), 'session-a')
+  assert.equal(await open('/live/#invite=' + first).access.start(signal()), 'session-a')
+})
+
+test('new WhatsApp invite replaces the existing handoff and a late old exchange cannot replace it', async () => {
+  const {open,storage} = tab()
+  storage.setItem('live-token', 'other-guest')
+  let reply!: (r:Response) => void
+  const a = open('/live/#invite=' + first, async () => new Promise<Response>(resolve => {reply = resolve}))
+  const pending = a.access.start(signal())
+  assert.equal(storage.getItem('live-token'), null)
+  const b = open('/live/#invite=' + second, async () => ok('session-b'))
+  reply(ok('late-session-a'))
+  await assert.rejects(pending, /inviteNeeded/)
+  assert.equal(await b.access.start(signal()), 'session-b')
+  assert.equal(await open('/live/').access.start(signal()), 'session-b')
+  storage.setItem('live-token', 'authorized-existing-session')
+  assert.equal(await open('/live/').access.start(signal()), 'authorized-existing-session')
+})
+
+test('missing, malformed, used and expired invitations each require a fresh link', async () => {
+  for (const [status, code] of [[403, 'inviteNeeded'], [409, 'inviteUsed']] as const) {
+    const {open} = tab()
+    const access = open('/live/#invite=' + first, async () => new Response(null, {status})).access
+    await assert.rejects(access.start(signal()), new RegExp(code))
+    assert.equal(open('/live/').access.available, false)
+  }
+  for (const suffix of ['#invite=', '#invite=broken', '#invite=' + 'a'.repeat(42), '#invite=' + first + '&invite=' + second, '?invite=' + first]) {
+    const {open,storage} = tab()
+    storage.setItem('live-token', 'old')
+    assert.equal(open('/live/' + suffix).access.available, false)
+    assert.equal(open('/live/').access.available, false)
+  }
+})
+
+test('a new tab has its own attempt, explicit hangup clears tab access, development handoffs still work', async () => {
+  const attempts: string[] = []
+  for (let i = 0; i < 2; i++) {
+    const {open} = tab()
+    const {access} = open('/live/#invite=' + first, async (_path, opts) => {
+      attempts.push(JSON.parse(String(opts.body)).attempt)
+      return ok('accepted')
+    })
+    assert.equal(await access.start(signal()), 'accepted')
+    access.clear()
+    assert.equal(access.invite, undefined)
+    assert.equal(access.available, false)
+    assert.equal(open('/live/').access.available, false)
+  }
+  assert.notEqual(attempts[0], attempts[1])
+  const {open} = tab()
+  const dev = open('/live/?lang=en&token=fixture-dev#pass=fixture-code', undefined, true)
+  assert.equal(dev.clean, '/live/?lang=en')
+  assert.equal(await dev.access.start(signal()), 'fixture-dev')
+})
+
+test('a popup given a copy of an authorized tab gets its own invitation attempt', async () => {
+  const {open} = tab()
+  const attempts: string[] = []
+  const exchange: Exchange = async (_path, opts) => {
+    attempts.push(JSON.parse(String(opts.body)).attempt)
+    return ok('fixture-token')
+  }
+  await open('/live/#invite='+first, exchange).access.start(signal())
+  await open('/live/#invite='+first, exchange, false, true).access.start(signal())
+  assert.notEqual(attempts[0], attempts[1])
+  assert.equal(open('/live/', undefined, false, true).access.available, false)
+})

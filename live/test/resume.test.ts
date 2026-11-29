@@ -3,6 +3,32 @@ import assert from 'node:assert/strict'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
 import { FakeSocket, hello, makeManager, sleep } from './helpers.ts'
 
+test('an ended room cannot resume and only blocks a fresh invitation while its report is still being filed', async () => {
+  const { manager, sink } = makeManager()
+  let begin!: () => void, resume!: () => void
+  const filing = new Promise<void>(resolve => { begin = resolve })
+  const hold = new Promise<void>(resolve => { resume = resolve })
+  const save = sink.completed.bind(sink)
+  sink.completed = async result => { begin(); await hold; await save(result) }
+  const {sessionId,sessionToken} = await manager.create(drippingTapBrief('de'))
+  try {
+    assert.equal(manager.hasSession(sessionId),true)
+    const ending = manager.end(sessionId,'guest_ended')
+    await filing
+    assert.equal(manager.hasSession(sessionId),false)
+    assert.equal(manager.hasSession(sessionId,true),true)
+    resume()
+    await ending
+    assert.equal(manager.hasSession(sessionId,true),false)
+    const reconnect = new FakeSocket()
+    manager.attach(sessionToken,reconnect.asContract())
+    assert.ok(reconnect.json().some(m => m.type === 'ended'))
+  } finally {
+    resume()
+    await manager.close()
+  }
+})
+
 test('a dropped connection resumes the same session with the same token', async () => {
   const { manager, sink } = makeManager()
   const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'))
@@ -98,4 +124,18 @@ test('briefs with personal data are refused', async () => {
   const brief = { ...drippingTapBrief('de'), openPoints: ['Gast erreichbar unter +49 170 1234567'] }
   await assert.rejects(() => manager.create(brief), /personal data/)
   await manager.close()
+})
+
+test('generated web and WhatsApp keys may contain a digit run while personal data in the brief is still refused', async t => {
+  const { manager } = makeManager()
+  t.after(() => manager.close())
+  for (const caseRef of ['case-wa-' + '12345678' + 'a'.repeat(22), 'cas_' + '12345678' + 'F'.repeat(13) + 'Q']) {
+    const brief = { ...drippingTapBrief('en'), caseRef }
+    const {sessionId} = await manager.create(brief)
+    assert.equal(manager.get(sessionId)?.result().caseRef, caseRef)
+    await assert.rejects(() => manager.create({...brief, openPoints:['Call +49 170 1234567']}), /personal data/)
+  }
+  for (const caseRef of ['case-wa-12345678', 'cas_' + '12345678' + 'F'.repeat(14)]) {
+    await assert.rejects(() => manager.create({...drippingTapBrief('en'), caseRef}), /personal data/)
+  }
 })

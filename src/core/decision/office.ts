@@ -3,8 +3,9 @@ import type { CaseView } from './case-view'
 import { guestUnaware, higherPriority, isUrgentPriority, ticketsOf } from './case-view'
 import { effectiveFacts } from './facts'
 import { GUEST_TEXT, say } from './messages'
+import { guestLockedOut, withNightLine } from './night-phone'
 import { guestMessage } from './say'
-import { describeDeadline } from './reactions/time'
+import { describeDeadline, HANDOVER_REPLY_MINUTES, replyBy } from './reactions/time'
 import { formatClock, minutesOf, localParts, zonedInstant, nextShiftStart, withinBackOfficeHours } from './time'
 
 export type Urgency = QuestionAsked['urgency']
@@ -47,7 +48,8 @@ export function questionTeam(input: { approverTeam?: Team; attributeKey?: string
 }
 
 export function questionUrgency(view: CaseView, guestBlocked: boolean): Urgency {
-  if (guestBlocked || isUrgentPriority(casePriority(view))) return 'now'
+  // A guest who cannot get in never waits for the next shift, whatever the question is about.
+  if (guestBlocked || guestLockedOut(view.case, view.deps) || isUrgentPriority(casePriority(view))) return 'now'
   return withinBackOfficeHours(view.deps.clock.now(), view.deps.policyRules) ? 'now' : 'next_shift'
 }
 
@@ -57,6 +59,13 @@ function holdingText(view: CaseView, urgency: Urgency, kind: 'office' | 'handove
   const now = view.deps.clock.now()
   const language = view.case.language
   const zone = rules.backOffice.timezone
+  // An access emergency: help is asked for now and the guest gets the night number, never "back at 07:00"
+  // and never a deadline taken from a low case priority.
+  if (guestLockedOut(view.case, view.deps)) {
+    // The same reply times as after a handover: a colleague within minutes by day, the night phone at night.
+    const by = describeDeadline(replyBy(now, rules, HANDOVER_REPLY_MINUTES, 'night_phone'), now, zone, language)
+    return withNightLine(view, say(kind === 'office' ? GUEST_TEXT.holdingLockedOut : GUEST_TEXT.handoverLockedOut, language, { by }), { repeat: true })
+  }
   if (urgency !== 'now' && !withinBackOfficeHours(now, rules)) {
     const next = nextShiftStart(now, rules)
     return say(kind === 'office' ? GUEST_TEXT.holdingNextShift : GUEST_TEXT.handoverNextShift, language, {

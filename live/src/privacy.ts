@@ -1,5 +1,5 @@
 /**
- * Personal data must not reach a model. The brief carries none by contract; the guest's own words might.
+ * Protect the case brief, captions and stored text. Native live microphone audio reaches the provider before transcription.
  * This is a conservative pattern filter, not a guarantee: it removes e-mail addresses, phone numbers and
  * codes that follow words like "code", "PIN" or "Tür". Names cannot be detected reliably and are not handled.
  */

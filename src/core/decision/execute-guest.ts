@@ -4,6 +4,7 @@ import { pick } from '@shared/i18n'
 import type { CaseView } from './case-view'
 import { emit, ticketsOf } from './case-view'
 import { GUEST_TEXT, MEDIA_REQUEST, say } from './messages'
+import { withNightLine } from './night-phone'
 import { guestMessage } from './say'
 import { stepAttributes } from './selfhelp'
 
@@ -53,7 +54,8 @@ export function instructGuest(view: CaseView, stepId: string): { events: NewEven
   return {
     events: [
       emit({ type: 'self_help.attempted', caseId: view.case.id, stepId, attempt, via: 'chat' }),
-      guestMessage(view, 'instruction', `${rendered.text} ${say(GUEST_TEXT.instructionSuffix, language)}`, { stepId }),
+      // A locked-out guest at night gets the way in and the night phone number in one message.
+      guestMessage(view, 'instruction', withNightLine(view, `${rendered.text} ${say(GUEST_TEXT.instructionSuffix, language)}`), { stepId }),
     ],
   }
 }

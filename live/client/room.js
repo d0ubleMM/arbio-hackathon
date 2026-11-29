@@ -6,7 +6,7 @@
 //
 // Joiner interface (swap the stub for the Vonage helper from src/adapters/vonage-video when it is ready):
 //   join(creds, { micTrack, micEnabled, videoTrack, onError }) -> Promise<RoomHandle>
-//   RoomHandle: setVideo(track | null), setMicEnabled(on), renew(creds), leave()
+//   RoomHandle: setVideo(track | null), setMicTrack(track, enabled), setMicEnabled(on), renew(creds), leave()
 
 /** Joins nothing: lets the room flow (token, colleague, fallback) run in the browser before the real SDK. */
 export const stubJoiner = {
@@ -15,6 +15,7 @@ export const stubJoiner = {
     console.info('[room] stub join', creds.sessionId)
     return {
       setVideo() {},
+      setMicTrack() {},
       setMicEnabled() {},
       renew() {},
       leave() {
@@ -51,4 +52,29 @@ export async function roomJoiner() {
     current = stubJoiner
   }
   return current
+}
+
+/** Join for playback immediately. A delayed microphone grant belongs only to this room attempt. */
+export async function joinGuestRoom(creds, { signal, microphoneTrack, micEnabled, videoTrack, onError }, load = roomJoiner) {
+  const joiner = await load()
+  if (signal.aborted) return null
+  let joined
+  const failed = err => { if (!signal.aborted) onError(err, Boolean(joined)) }
+  try {
+    joined = await joiner.join(creds, { onError: failed, signal })
+  } catch (err) {
+    if (signal.aborted) return null
+    throw err
+  }
+  if (signal.aborted) {
+    joined.leave()
+    return null
+  }
+  signal.addEventListener('abort', () => joined.leave(), { once: true })
+  const video = videoTrack()
+  if (video) joined.setVideo(video)
+  void microphoneTrack.then(track => {
+    if (!signal.aborted && track) return joined.setMicTrack(track, micEnabled())
+  }).catch(failed)
+  return joined
 }

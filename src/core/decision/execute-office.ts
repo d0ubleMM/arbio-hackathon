@@ -29,6 +29,7 @@ import {
 } from './messages'
 import type { Urgency } from './office'
 import { blocksGuest, casePriority, holdingMessage, questionTeam, questionUrgency } from './office'
+import { withNightLine } from './night-phone'
 import { guestMessage } from './say'
 
 function verdictFor(view: CaseView, subject: PolicySubject): PolicyVerdict | undefined {
@@ -145,17 +146,45 @@ export function askBackoffice(view: CaseView, kind: QuestionKind, knowledgeKey: 
   return askFreely(view, kind, freeText)
 }
 
-export function keyBoxUnavailable(view: CaseView): NewEvent[] {
+/** Why the code of the backup key box does not go to the guest: no code that may go out, or the stay is not running. */
+export type KeyBoxRefusal = 'no_code' | 'outside_stay'
+
+/** What the team reads about a stay that is not running, so that nobody hands a key to a guest who is early. */
+function stayNotRunning(view: CaseView): string {
+  const stay = view.reservation
+  const now = Date.parse(view.now)
+  if (stay?.status === 'cancelled') return 'Die Buchung dieses Gastes ist storniert.'
+  if (stay !== undefined && now < Date.parse(stay.checkIn)) return 'Der Aufenthalt dieses Gastes hat noch nicht begonnen.'
+  if (stay !== undefined && now >= Date.parse(stay.checkOut)) return 'Der Aufenthalt dieses Gastes ist beendet.'
+  return 'Der Aufenthalt dieses Gastes läuft gerade nicht.'
+}
+
+/**
+ * The guest stands at the backup key box and its code does not go out: the on-call team is asked to call
+ * back, once per case, and the guest is told so.
+ */
+export function keyBoxUnavailable(view: CaseView, refusal: KeyBoxRefusal = 'no_code'): NewEvent[] {
   const topic = 'confirmed-keybox/' + view.case.id
   const bundle = view.deps.knowledge.bundleKey({kind:'exception', topic, scope:unitScope(view.case)})
   if (Object.values(view.world.questions).some(q => q.caseIds.includes(view.case.id) && q.bundleKey === bundle)) return []
+  const outside = refusal === 'outside_stay'
   const question = askQuestion(view, {kind:'exception', subject:{kind:'free'}, team:'local_ops', urgency:'now', topic,
-    text:'Gast an der Schlüsselbox in '+unitLabel(view)+'. Bitte jetzt zurückrufen, die richtige Box prüfen und bei Bedarf den Ersatzschlüssel bringen.',
-    why:'Für diese Schlüsselbox liegt kein zur Weitergabe bestätigter Code vor.'})
+    text: outside
+      ? 'Gast an der Schlüsselbox in '+unitLabel(view)+', sein Aufenthalt läuft aber gerade nicht. Bitte jetzt zurückrufen und die Buchung prüfen, bevor jemand einen Schlüssel herausgibt.'
+      : 'Gast an der Schlüsselbox in '+unitLabel(view)+'. Bitte jetzt zurückrufen, die richtige Box prüfen und bei Bedarf den Ersatzschlüssel bringen.',
+    why: outside
+      ? stayNotRunning(view)+' Den Code der Schlüsselbox gibt das System nur während des eigenen Aufenthalts heraus, in der Wohnung kann ein anderer Gast wohnen.'
+      : 'Für diese Schlüsselbox liegt kein zur Weitergabe bestätigter Code vor.'})
   if (view.case.status === 'handed_over' || view.case.owner.kind === 'staff') return [question]
-  return [question, guestMessage(view,'status',view.case.language.startsWith('de')
-    ? 'Für diese Box habe ich keinen bestätigten Gästecode. Ich habe den Bereitschaftsdienst gebeten, dich zu kontaktieren und den Ersatzschlüssel zu organisieren.'
-    : 'I don’t have a confirmed guest code for this box. I’ve asked the on-call team to contact you and arrange the spare key.')]
+  const de = view.case.language.startsWith('de')
+  const text = outside
+    ? (de
+      ? 'Den Code der Schlüsselbox kann ich dir nur während deines Aufenthalts zeigen. Ich habe den Bereitschaftsdienst gebeten, dich zu kontaktieren.'
+      : 'I can only show you the key box code during your stay. I’ve asked the on-call team to contact you.')
+    : (de
+      ? 'Für diese Box habe ich keinen bestätigten Gästecode. Ich habe den Bereitschaftsdienst gebeten, dich zu kontaktieren und den Ersatzschlüssel zu organisieren.'
+      : 'I don’t have a confirmed guest code for this box. I’ve asked the on-call team to contact you and arrange the spare key.')
+  return [question, guestMessage(view,'status',withNightLine(view, text, { repeat: true }))]
 }
 
 function approvalOptions(): string[] {

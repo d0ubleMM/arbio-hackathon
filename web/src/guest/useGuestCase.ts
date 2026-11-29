@@ -1,20 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import type { GuestAnswerRequest, GuestCaseView, GuestHomeView, GuestMessage, MessageId, VerificationPurpose } from '@core/contracts'
+import type { GuestAnswerRequest, GuestCaseView, GuestHomeView, GuestMessage, GuestVideoEntry, MessageId, VerificationPurpose } from '@core/contracts'
 import { api, urls, type ApiError, type ApiResult } from '../api/client'
 import { applyResult, applyView, emptyScoped, readScoped, scopeOf, type Scope, type ScopedState } from '../api/scope'
 import { newerView, useEventStream, type StreamStatus } from '../api/useEventStream'
 import type { Lang } from '../app/format'
 import type { CaptureResult } from '../capture/devices'
 import { fixtureFor, fixturePath, findFixture, type GuestDemoAction } from '../fixtures'
-import { livePageHref, liveStartOutcome, withFindingAnswer } from './logic'
-
-export { LIVE_PAGE } from './logic'
+import { videoChatEntry, withFindingAnswer, type LiveState } from './logic'
 
 export type GuestNotice = 'demo' | 'human' | 'live_demo' | null
-
-/** The live video call: not started, connecting, or not possible right now. */
-export type LiveState = 'idle' | 'starting' | 'unavailable'
 
 /** How long fixture mode pretends to connect before it says where the call would start. */
 const DEMO_LIVE_MS = 1200
@@ -28,7 +23,8 @@ export interface GuestCaseActions {
   human: () => Promise<boolean>
   verificationStart: (purpose: VerificationPurpose) => Promise<boolean>
   verificationCheck: (purpose: VerificationPurpose, code: string) => Promise<boolean>
-  startLive: (lang: Lang) => Promise<boolean>
+  requestVideo: () => Promise<boolean>
+  leaveVideoSetup: () => void
 }
 
 export interface GuestCaseData {
@@ -40,6 +36,7 @@ export interface GuestCaseData {
   notice: GuestNotice
   humanAsked: boolean
   liveState: LiveState
+  videoSetup: (GuestVideoEntry & { sandboxJoinUrl: string }) | null
   demo: string | null
   now: string | undefined
   actions: GuestCaseActions
@@ -86,6 +83,12 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
   const [notice, setNotice] = useState<GuestNotice>(null)
   const [humanAsked, setHumanAsked] = useState(false)
   const [liveState, setLiveState] = useState<LiveState>('idle')
+  const [videoSetup, setVideoSetup] = useState<GuestCaseData['videoSetup']>(null)
+  const videoRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => {
+    videoRequest.current?.abort()
+    videoRequest.current = null
+  }, [scope])
   const [attempt, setAttempt] = useState(0)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -105,6 +108,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     setNotice(null)
     setHumanAsked(false)
     setLiveState('idle')
+    setVideoSetup(null)
   }, [scope])
 
   // Live mode: initial load, then the stream keeps it current.
@@ -253,7 +257,8 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
       }
       return result.data.ok
     },
-    startLive: async (lang) => {
+    leaveVideoSetup: () => setVideoSetup(null),
+    requestVideo: async () => {
       const from = scopeRef.current
       if (fixture) {
         // Fixture mode: a short fake "connecting", then the scripted next state or a note where the call would start.
@@ -266,23 +271,29 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
         }, DEMO_LIVE_MS)
         return true
       }
+      if (!view?.whatsappVideoAvailable || view.resolved || videoRequest.current) return false
+      const controller = new AbortController()
+      videoRequest.current = controller
       setLiveState('starting')
-      const outcome = liveStartOutcome(await api.guestLiveStart(token, caseId))
-      if (scopeRef.current !== from) return false
-      // 'unavailable' (feature off, 503) and ok: false (not_available, live_failed) read the same for the guest.
-      if (!outcome.ok) {
-        setLiveState('unavailable')
-        return false
-      }
-      // The live page reads its session token from this tab's sessionStorage, so it never appears in a URL.
       try {
-        sessionStorage.setItem('live-token', outcome.sessionToken)
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)])
+        const result = await api.guestLiveStart(token, caseId, signal)
+        if (scopeRef.current !== from || controller.signal.aborted) return false
+        const entry = videoChatEntry(result.ok ? result.data : undefined)
+        if (!entry) {
+          setLiveState('unavailable')
+          return false
+        }
+        setLiveState(entry.step === 'pair' ? 'pairing' : 'idle')
+        if (entry.sandboxJoinUrl) setVideoSetup({ ...entry, sandboxJoinUrl: entry.sandboxJoinUrl })
+        else window.location.assign(entry.url)
+        return true
       } catch {
-        setLiveState('unavailable')
+        if (!controller.signal.aborted && scopeRef.current === from) setLiveState('unavailable')
         return false
+      } finally {
+        if (videoRequest.current === controller) videoRequest.current = null
       }
-      window.location.assign(livePageHref(outcome.pagePath, lang))
-      return true
     },
   }
 
@@ -294,7 +305,8 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     stream: fixture ? 'live' : stream,
     notice,
     humanAsked,
-    liveState,
+    videoSetup: !fixture && view?.whatsappVideoAvailable && !view.resolved ? videoSetup : null,
+    liveState: fixture && liveState === 'idle' ? 'demo' : !fixture && !view?.whatsappVideoAvailable ? 'disabled' : liveState,
     demo: fixture?.name ?? null,
     now: fixture?.now,
     actions,
@@ -309,6 +321,7 @@ export interface GuestHomeData {
   now: string | undefined
   caseHref: (caseId: string) => string
   openCase: (text: string, lang: Lang) => Promise<ApiError | null>
+  callTeam: (existing: GuestCaseView | undefined, text: string, lang: Lang) => Promise<ApiError | null>
   /** Opens a case without text and attaches a dictated description. */
   openCaseWithVoice: (capture: CaptureResult, lang: Lang) => Promise<ApiError | null>
   busy: boolean
@@ -317,6 +330,11 @@ export interface GuestHomeData {
 
 export function useGuestHome(token: string, demoName: string | null): GuestHomeData {
   const navigate = useNavigate()
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const fixture = demoName ? fixtureFor(demoName, 'guestHome') : null
   // The stay, the flat and the cases belong to this link: another link never shows them, not even briefly.
   const scope = scopeOf(token, fixture?.name)
@@ -360,10 +378,29 @@ export function useGuestHome(token: string, demoName: string | null): GuestHomeD
     const from = scopeRef.current
     setBusy(true)
     const result = await api.guestOpenCase(token, { text, language: lang })
-    if (scopeRef.current !== from) return null
+    if (!mounted.current || scopeRef.current !== from) return null
     setBusy(false)
     if (!result.ok) return result.error
     navigate(`/c/${encodeURIComponent(token)}/case/${encodeURIComponent(result.data.caseId)}`)
+    return null
+  }
+
+  const callTeam: GuestHomeData['callTeam'] = async (existing, text, lang) => {
+    if (fixture) {
+      const waiting = findFixture('guest-handed-over-waiting')
+      if (waiting) navigate(fixturePath(waiting))
+      return null
+    }
+    if (!existing) return openCase(text, lang)
+    if (existing.handledBy !== 'team' && existing.canRequestHuman && !existing.resolved) {
+      const from = scopeRef.current
+      setBusy(true)
+      const requested = await api.guestHuman(token, existing.caseId)
+      if (!mounted.current || scopeRef.current !== from) return null
+      setBusy(false)
+      if (!requested.ok) return requested.error
+    }
+    navigate(caseHref(existing.caseId))
     return null
   }
 
@@ -372,18 +409,18 @@ export function useGuestHome(token: string, demoName: string | null): GuestHomeD
     const from = scopeRef.current
     setBusy(true)
     const opened = await api.guestOpenCase(token, { language: lang })
-    if (scopeRef.current !== from) return null
+    if (!mounted.current || scopeRef.current !== from) return null
     if (!opened.ok) {
       setBusy(false)
       return opened.error
     }
     const caseId = opened.data.caseId
     const uploaded = await api.guestMedia(token, caseId, capture.blob, { kind: 'audio', capturedLive: true, durationSeconds: capture.durationSeconds })
-    if (scopeRef.current !== from) return null
+    if (!mounted.current || scopeRef.current !== from) return null
     setBusy(false)
     navigate(`/c/${encodeURIComponent(token)}/case/${encodeURIComponent(caseId)}`)
     return uploaded.ok ? null : uploaded.error
   }
 
-  return { view, loadError, demo: fixture?.name ?? null, now: fixture?.now, caseHref, openCase, openCaseWithVoice, busy, reload: () => setAttempt((n) => n + 1) }
+  return { view, loadError, demo: fixture?.name ?? null, now: fixture?.now, caseHref, openCase, callTeam, openCaseWithVoice, busy, reload: () => setAttempt((n) => n + 1) }
 }

@@ -5,7 +5,7 @@ const contentType = 'audio/l16;rate=24000;channels=1'
 const maxFrames = 8
 const interval = 100
 
-/** Duplex audio for the private phone link. Each HTTPS POST swaps a short packet with the other participant. */
+/** Duplex audio for an authenticated guest and staff call. Each HTTPS POST swaps a short packet with the other participant. */
 export async function connectHttpsAudio(options: HandoverAudioOptions) {
   const url = new URL(options.endpoint, location.href)
   if (url.origin !== location.origin || !url.pathname.endsWith('/signal'))
@@ -38,9 +38,18 @@ export async function connectHttpsAudio(options: HandoverAudioOptions) {
   options.onRemoteStream(remote.stream)
   options.onState?.('connecting')
   capture.port.onmessage = ({ data }) => {
-    if (!(data instanceof Float32Array) || !active) return
+    if (!(data instanceof Float32Array) || !active || !connected) return
     outgoing.push(data)
     if (outgoing.length > maxFrames) outgoing.shift()
+  }
+  function discardBufferedAudio() {
+    outgoing.length = 0
+    nextPlayback = 0
+    for (const node of playing) {
+      node.stop()
+      node.disconnect()
+    }
+    playing.clear()
   }
   function metadata() {
     return {
@@ -64,13 +73,8 @@ export async function connectHttpsAudio(options: HandoverAudioOptions) {
     capture.disconnect()
     source.disconnect()
     silent.disconnect()
-    for (const node of playing) {
-      node.stop()
-      node.disconnect()
-    }
-    playing.clear()
+    discardBufferedAudio()
     remote.stream.getTracks().forEach((track) => track.stop())
-    outgoing.length = 0
     const finish = new URL(url)
     finish.searchParams.set('leave', '1')
     void send(finish.href, {
@@ -144,6 +148,7 @@ export async function connectHttpsAudio(options: HandoverAudioOptions) {
       if (!active) return
       if ([400, 401, 403, 404, 409, 410, 413, 415].includes(response.status)) {
         close('failed')
+        if ([401, 403, 404, 409, 410].includes(response.status)) options.onAccessLost?.()
         return
       }
       if (!response.ok) throw Error('Audio exchange failed')
@@ -176,6 +181,7 @@ export async function connectHttpsAudio(options: HandoverAudioOptions) {
       }
       const nextStream = response.headers.get('x-audio-stream') ?? ''
       if (stream !== nextStream) {
+        discardBufferedAudio()
         cursor = 0
         stream = nextStream
       }
@@ -188,6 +194,7 @@ export async function connectHttpsAudio(options: HandoverAudioOptions) {
     } catch {
       if (!active) return
       if (connected) {
+        discardBufferedAudio()
         connected = false
         options.onState?.('disconnected')
       }

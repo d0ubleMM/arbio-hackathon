@@ -215,7 +215,7 @@ describe('no secret value outside the secrets', () => {
 
   it('has secrets of every kind the pack holds, with validity where the pack has one', () => {
     const names = new Set(seedReference.secrets.map((secret) => secret.name))
-    expect(names).toEqual(new Set(['wifi_password', 'door_code', 'building_code', 'lockbox_code', 'backup_code']))
+    expect(names).toEqual(new Set(['wifi_password', 'door_code', 'building_code', 'lockbox_code']))
     const doorCodes = seedReference.secrets.filter((secret) => secret.name === 'door_code')
     expect(doorCodes).toHaveLength(pack.accessCodes.length)
     for (const code of doorCodes) {
@@ -229,7 +229,10 @@ describe('no secret value outside the secrets', () => {
       [undefined, '2026-11-30T23:00:00.000Z'],
       ['2026-11-30T23:00:00.000Z', undefined],
     ])
-    expect(seedReference.secrets.filter((secret) => secret.name === 'backup_code').map((secret) => secret.unitId)).toEqual([STUDIO_11])
+    // The backup key box of Studio 11: revealable to the verified guest (owner's decision, 29 Nov), so no team-only code is left.
+    expect(seedReference.secrets.filter((secret) => secret.name === 'lockbox_code' && secret.unitId === STUDIO_11)).toHaveLength(1)
+    expect(seedReference.units.find((flat) => flat.id === STUDIO_11)?.secrets).toContain('lockbox_code')
+    expect(seedReference.secrets.filter((secret) => secret.name === 'backup_code')).toEqual([])
   })
 
   it('in attributes, check-in steps, listings, building notes, parties, articles, history and jobs', () => {

@@ -5,12 +5,14 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { asId, type CaseId, type StaffId, type HttpDeps } from '@core/contracts'
+import { asId, type CaseId, type CaseState, type StaffId, type HttpDeps } from '@core/contracts'
 import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
 import { phoneDigits } from '../../adapters/vonage/phone'
 import { staffGrant, own } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { createBrowserCalls } from './browser'
+import { createWhatsAppIncoming } from './whatsapp-incoming'
+import { fileMissedWhatsAppCall } from './whatsapp-follow-up'
 import { filePhoneAgreements } from './filing'
 import {
   CallbackRejected,
@@ -19,6 +21,7 @@ import {
   phoneProvider,
   validWebhook,
   type PhoneConfig,
+  type NativeWhatsAppCallingConfig,
   type PhoneProvider,
 } from './provider'
 export { phoneConfigFromEnv } from './provider'
@@ -67,6 +70,7 @@ const terminal = new Set([
   'guest_cancelled',
 ])
 const phoneLeg = z.object({
+  endpoint_type: z.literal('phone').optional(),
   uuid: legId,
   conversation_uuid: z.string().min(12).max(80),
   to: z.string().max(24),
@@ -82,6 +86,8 @@ export function createCasePhoneHandoff({
   deps,
   directory,
   config,
+  nativeCalling,
+  resolveWhatsAppCase,
   provider,
   resolveSender,
   transcribe,
@@ -89,6 +95,8 @@ export function createCasePhoneHandoff({
   deps: HttpDeps
   directory: string
   config?: PhoneConfig
+  nativeCalling?: NativeWhatsAppCallingConfig
+  resolveWhatsAppCase?: (phone: string) => CaseState | undefined
   provider?: PhoneProvider
   resolveSender?: (caseId: CaseId) => string | undefined
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
@@ -153,6 +161,9 @@ export function createCasePhoneHandoff({
   app.route('/', browser.app)
   const transport = provider ?? (config && phoneProvider(config, deps))
   const now = () => deps.clock.now().valueOf()
+  const incoming = nativeCalling && resolveWhatsAppCase && createWhatsAppIncoming({
+    db, config: nativeCalling, resolveCase: resolveWhatsAppCase, resolveSender, now,
+  })
   const row = (id: string) => cast(db?.prepare('SELECT * FROM phone_calls WHERE id=?').get(id))
   const latest = (caseId: string) =>
     cast(
@@ -250,30 +261,30 @@ export function createCasePhoneHandoff({
     if (active.callback) {
       if (terminal.has(active.state) || active.expires <= now())
         return c.language.startsWith('de')
-          ? 'Dieser Rückruf ist beendet. Für einen neuen Rückruf sende bitte RÜCKRUF.'
-          : 'This callback has ended. Send CALL ME for another callback.'
+          ? 'Dieser Rückruf ist beendet. Schreib uns hier, wenn du noch einmal mit uns sprechen möchtest.'
+          : 'This callback has ended. Let us know here if you would like another call.'
       if (!callback)
         return c.language.startsWith('de')
-          ? 'Ein Rückruf ist bereits angefragt. Für die Anleitung sende RÜCKRUF.'
-          : 'A callback has already been requested. Send CALL ME for the instructions.'
+          ? 'Du hast schon um einen Rückruf gebeten. Falls dir der Fallcode fehlt, bitte uns hier noch einmal um einen Rückruf.'
+          : 'You have already requested a callback. If you haven’t received the case code, ask us for a callback again here.'
       if (active.callback_confirmed)
         return c.language.startsWith('de')
           ? 'Dein Rückruf ist bestätigt. Beim Abheben brauchst du den Fallcode aus der ersten Nachricht.'
           : 'Your callback is confirmed. When answering, use the case code from the first message.'
       return c.language.startsWith('de')
-        ? 'Für deinen Rückruf antworte mit RÜCKRUF ' +
+        ? 'Dein Fallcode ' +
             code +
-            '. Gib denselben Code beim Abheben ein. Er gilt 30 Minuten ab der ersten Anfrage. Mit RÜCKRUF STOPP kannst du vor dem Wählen absagen.'
-        : 'To confirm your callback, reply CALLBACK ' +
+            ' gilt 30 Minuten ab deiner ersten Anfrage. Antworte hier mit den sieben Ziffern, damit das Team dich anrufen kann. Gib denselben Code beim Abheben ein. Falls du es dir vor dem Anruf anders überlegst, schreib uns zum Beispiel „Bitte den Rückruf absagen“.'
+        : 'Your case code ' +
             code +
-            '. Enter the same code when you answer. It is valid for 30 minutes from your first request. Send CANCEL CALLBACK to cancel before dialling.'
+            ' is valid for 30 minutes from your first request. Reply here with those seven digits to confirm your callback. Enter the same code when you answer. If you change your mind before we dial, you can write “Please cancel my callback”.'
     }
     return c.language.startsWith('de')
-      ? 'Für ein Telefonat mit unserem Team rufen Sie ' +
+      ? 'Für ein Telefonat mit unserem Team ruf ' +
           number +
-          ' an und geben Sie Ihren Fallcode ' +
+          ' an und gib deinen Fallcode ' +
           code +
-          ' ein. Er gilt 30 Minuten. Sie entscheiden am Telefon, ob der Assistent mitschreiben darf.'
+          ' ein. Er gilt 30 Minuten. Am Telefon entscheidest du, ob der Assistent mitschreiben darf.'
       : 'To speak with our team, call ' +
           number +
           ' and enter your case code ' +
@@ -409,8 +420,8 @@ export function createCasePhoneHandoff({
               caseId: c.id,
               messageId,
               text: c.language.startsWith('de')
-                ? 'Für deinen Rückruf liegt uns keine bestätigte Verbindung vor. Du kannst uns hier weiterschreiben oder mit RÜCKRUF einen neuen Anruf anfragen.'
-                : 'We have no confirmed connection for your callback. You can keep messaging us here, or send CALL ME to request another call.',
+                ? 'Wir konnten keine Verbindung bestätigen. Du kannst uns hier weiterschreiben. Sag gern Bescheid, wenn wir es noch einmal versuchen sollen.'
+                : 'We have no confirmed connection for your callback. You can keep messaging us here. Let us know if you would like us to try calling again.',
             },
           },
         ],
@@ -425,6 +436,17 @@ export function createCasePhoneHandoff({
     if (processing) return processing
     const database = db
     processing = (async () => {
+      incoming?.maintenance()
+      if (incoming) {
+        for (const miss of incoming.missed()) {
+          const stillCurrent = () => incoming.isCurrentMiss(miss.guestLeg, miss.caseId, resolveSender?.(miss.caseId))
+          const result = await fileMissedWhatsAppCall(deps, miss, stillCurrent).catch(() => {
+            deps.logger.warn('whatsapp.call_follow_up_deferred')
+            return 'retry' as const
+          })
+          if (result !== 'retry') incoming.markReviewed(miss.guestLeg)
+        }
+      }
       for (const call of database
         .prepare(
           "SELECT * FROM phone_calls WHERE state='processing' AND file IS NOT NULL ORDER BY retry,started LIMIT 8",
@@ -488,15 +510,17 @@ export function createCasePhoneHandoff({
     if (!auth.ok) return auth.response
     const cs = own(deps.engine.world().cases, asId<CaseId>(c.req.param('id')))
     if (!cs) return c.body(null, 404)
+    const whatsAppCall = incoming?.status(cs.id)
     if (!config || !db || !deps.redactor)
-      return c.json(browser.staffView(cs.id, asId<StaffId>(auth.sessionRef ?? auth.staffId)))
+      return c.json({ ...browser.staffView(cs.id, asId<StaffId>(auth.sessionRef ?? auth.staffId)), whatsAppCall })
     const call = latest(cs.id)
-    if (!call) return c.json({ configured: true })
+    if (!call) return c.json({ configured: true, whatsAppCall })
     const actor = asId<StaffId>(auth.sessionRef ?? auth.staffId)
     const mine =
       call.staff_id === actor && (!call.callback || (!!validCase(call) && callbackOwned(cs.id, actor)))
     return c.json({
       configured: true,
+      whatsAppCall,
       ...(call.callback
         ? { mode: 'callback', callbackId: call.id, confirmed: !!call.callback_confirmed }
         : {}),
@@ -631,6 +655,45 @@ export function createCasePhoneHandoff({
   const providerBase = '/api/phone'
   app.use(providerBase + '/*', bodyLimit({ maxSize: 16384 }), async (c, next) => {
     c.header('cache-control', 'no-store')
+    await next()
+  })
+  // A single Vonage application has one Answer URL and one Event URL, even with multiple channels.
+  app.on('POST', [providerBase + '/answer', providerBase + '/events'], async (c, next) => {
+    const bytes = Buffer.from(await c.req.arrayBuffer())
+    const data = await read(c)
+    const answer = c.req.path.endsWith('/answer')
+    const nativeEndpoint = data.endpoint_type === 'whatsapp'
+    if (answer && !nativeEndpoint) return next()
+    if (!nativeEndpoint && !incoming) return next()
+    if (!incoming || !nativeCalling) return c.body(null, 404)
+    const signed = validWebhook(c.req.header('authorization'), bytes, nativeCalling, now())
+    if (!nativeEndpoint && config && (!signed || !incoming.legKnown(data.uuid))) return next()
+    if (!signed) return c.body(null, 401)
+    if (answer) {
+      try {
+        return c.json(incoming.answer(data))
+      } catch {
+        deps.logger.error('whatsapp.call_answer_unavailable')
+        return c.json([
+          talk('Bitte schreib uns im WhatsApp-Chat weiter.', true),
+          talk('Please continue in your WhatsApp chat.'),
+        ])
+      }
+    }
+    const handled = incoming.event(data)
+    if (!handled && (incoming.legKnown(data.uuid) || (nativeEndpoint && data.status === 'completed')))
+      deps.logger.warn('whatsapp.call_event_unmatched', { route: 'application' })
+    return c.body(null, 204)
+  })
+  app.post(providerBase + '/whatsapp/:guestLeg/connection', async (c) => {
+    if (!incoming || !nativeCalling) return c.body(null, 404)
+    const bytes = Buffer.from(await c.req.arrayBuffer())
+    if (!validWebhook(c.req.header('authorization'), bytes, nativeCalling, now())) return c.body(null, 401)
+    if (!incoming.event(await read(c), c.req.param('guestLeg')))
+      deps.logger.warn('whatsapp.call_event_unmatched', { route: 'connection' })
+    return c.body(null, 204)
+  })
+  app.use(providerBase + '/*', async (c, next) => {
     if (!config || !db || !transport) return c.body(null, 404)
     if (c.req.method === 'GET' && c.req.path.endsWith('/whisper')) {
       await next()
@@ -643,7 +706,8 @@ export function createCasePhoneHandoff({
   })
   async function read(c: { req: { text(): Promise<string> } }): Promise<Record<string, unknown>> {
     try {
-      return JSON.parse(await c.req.text()) ?? {}
+      const value = JSON.parse(await c.req.text())
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
     } catch {
       return {}
     }

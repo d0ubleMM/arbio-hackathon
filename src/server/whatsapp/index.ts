@@ -1,7 +1,10 @@
 import type {SpeechToText} from '@core/contracts'
+import type {CrewInterpreter} from './crew-language'
 import {crewTicketRef} from './crew'
 import {crewSpeechReader} from './crew-speech'
 import { Hono } from 'hono'
+import { openVideoInvites } from './video-invites'
+import { guestVideo, guestVideoStart } from './guest-video'
 import { guestOwnsCase } from '@core/guest-access'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -10,7 +13,7 @@ import { readJson, readLimited } from '../http/body'
 import { staffGrant } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { createGuestWhatsApp } from './channel'
-import { createWhatsAppMedia, whatsAppMediaFields } from './media'
+import { createWhatsAppMedia, createWhatsAppMediaReader, whatsAppMediaFields } from './media'
 import { openWhatsAppStore } from './store'
 import { createWhatsAppProvider, digits, type WhatsAppConfig } from './provider'
 
@@ -43,6 +46,7 @@ export function openWhatsApp(
   events: EventStore,
   cfg: WhatsAppConfig,
   opts: {
+    crewInterpret?:CrewInterpreter
     crewMediaRequest?:typeof fetch
     crewSpeechToText?:SpeechToText
     send?: (phone: string, body: string, ref: string) => Promise<string>
@@ -52,13 +56,22 @@ export function openWhatsApp(
 ) {
   if (!deps.redactor) throw Error('WhatsApp requires case redaction')
   const db = openWhatsAppStore(join(deps.config.dataDir, 'whatsapp.sqlite'))
+  const invites = openVideoInvites(join(deps.config.dataDir, 'whatsapp-video-invites.sqlite'), deps.config.secrets.app, () => +deps.clock.now())
+  const video = guestVideo(deps, db, cfg, invites)
   const provider = createWhatsAppProvider(cfg, deps.logger)
   const channel = createGuestWhatsApp(deps, events, db, cfg, opts.send ?? provider.send, {
     ...opts,
-    crewSpeech:opts.crewSpeechToText ? crewSpeechReader(deps,cfg,opts.crewSpeechToText,opts.crewMediaRequest) : undefined,
+    video,
+    crewTools:{
+      transcribe:opts.crewSpeechToText ? crewSpeechReader(deps,cfg,opts.crewSpeechToText,opts.crewMediaRequest) : undefined,
+      interpret:opts.crewInterpret,
+      readMedia:createWhatsAppMediaReader(deps,cfg,opts.crewMediaRequest),
+    },
     attach: createWhatsAppMedia(deps, cfg),
   })
   const app = new Hono<AppEnv>()
+  let closing = false
+  app.route('/', guestVideoStart(deps, invites, binding => !closing && video.valid(binding)))
   let timer: ReturnType<typeof setInterval> | undefined
   const wake = () => {
     if (!timer) return
@@ -100,17 +113,32 @@ export function openWhatsApp(
   app.get('/api/staff/whatsapp', (c) => {
     const grant = staffGrant(c, deps, { mutating: false })
     if (!grant.ok) return grant.response
-    return c.json({ number: cfg.whatsappNumber, sandbox: cfg.sandbox, deliveries: db.status(), issues: db.issues() })
+    const inboundCalling = cfg.sandbox ? 'sandbox' : cfg.nativeCalling ? 'configured' : 'off'
+    return c.json({ number: cfg.whatsappNumber, sandbox: cfg.sandbox, inboundCalling, deliveries: db.status(), issues: db.issues() })
   })
+  const chatLink = (text: string) => 'https://wa.me/' + cfg.whatsappNumber + '?text=' + encodeURIComponent(text)
+  function stayInvite(id: ReservationId, selfService = false) {
+    const stay = deps.directory.getReservation(id)
+    if (!stay || !channel.valid(id, stay.guestId)) return
+    if (selfService) {
+      const paired = db.pairedStay(id, stay.guestId)
+      if (paired && (!cfg.sandbox || paired === cfg.testPhone)) return 'https://wa.me/' + cfg.whatsappNumber
+      if (cfg.sandbox && cfg.joinPhrase) return chatLink(cfg.joinPhrase)
+    }
+    return chatLink('START ' + db.invite(id, stay.guestId, +deps.clock.now(), selfService))
+  }
+  function guestAvailable(id: ReservationId) {
+    if (cfg.sandbox && (!cfg.testPhone || id !== cfg.testStay)) return false
+    const stay = deps.directory.getReservation(id)
+    return !!stay && channel.valid(id, stay.guestId)
+  }
   app.post('/api/staff/whatsapp/invite', async (c) => {
     const grant = staffGrant(c, deps, { mutating: true })
     if (!grant.ok) return grant.response
     const input = await readJson(c, z.strictObject({ reservationId: z.string().min(1).max(128) }))
     if (!input.ok) return input.response
-    const r = deps.directory.getReservation(asId<ReservationId>(input.data.reservationId))
-    if (!r || !channel.valid(r.id, r.guestId)) return c.body(null, 404)
-    const code = db.invite(r.id, r.guestId, +deps.clock.now())
-    return c.json({ url: 'https://wa.me/' + cfg.whatsappNumber + '?text=' + encodeURIComponent('START ' + code) })
+    const url = stayInvite(asId<ReservationId>(input.data.reservationId))
+    return url ? c.json({ url }) : c.body(null, 404)
   })
   function start() {
     if (!timer) {
@@ -123,6 +151,28 @@ export function openWhatsApp(
     app,
     start,
     flush: channel.flush,
+    guestWhatsApp: {
+      available: guestAvailable,
+      videoEntry(id: ReservationId, caseId: CaseId) {
+        const stay = deps.directory.getReservation(id), cs = deps.engine.world().cases[caseId]
+        return stay && cs && guestAvailable(id) ? video.request(stay, cs) : undefined
+      },
+      invite(id: ReservationId) {
+        if (!guestAvailable(id)) return
+        return stayInvite(id, true)
+      },
+    },
+    caseForIncomingCall(phone: string) {
+      const peer = db.peer(phone)
+      if (!peer || cfg.crewPhones?.has(phone)) return
+      const stay = deps.directory.getReservation(peer.stay)
+      if (!stay || stay.guestId !== peer.guest || !['upcoming', 'in_house'].includes(stay.status) ||
+          !(Date.parse(stay.checkOut) > +deps.clock.now())) return
+      const matches = Object.values(deps.engine.world().cases).filter(c =>
+        c.channel === 'whatsapp' && c.status !== 'resolved' && guestOwnsCase(c, stay) &&
+        c.unitId === stay.unitId && db.destination(c.id, Number.MAX_SAFE_INTEGER)?.phone === phone)
+      return matches.length === 1 ? matches[0] : undefined
+    },
     crewJobLink(member:import('@core/contracts').ContractorId,ticket:import('@core/contracts').TicketId) {
       const phone=[...(cfg.crewPhones ?? [])].find(([,id])=>id===member)?.[0]
       return phone && !db.peer(phone) && deps.engine.world().tickets[ticket]?.contractorId===member ?
@@ -137,8 +187,10 @@ export function openWhatsApp(
         : undefined
     },
     async stop() {
+      closing = true
       clearInterval(timer)
       await channel.stop()
+      invites.close()
       db.close()
     },
   }

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { asId, type RedactedText, type ReservationId } from '@core/contracts'
 import { createHarness, json } from '../http/test-support'
+import { createApp } from '../http/app'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { createCasePhoneHandoff } from './index'
 import { CallbackRejected, phoneProvider, type PhoneConfig } from './provider'
@@ -29,7 +30,7 @@ const transcript = (staff = 'I will send the cleaning team.', guest = 'Yes, plea
     { transcript: [{ sentence: staff, timestamp: 100, words: [{ confidence }] }] },
   ],
 })
-async function fixture(pstn = true) {
+async function fixture(pstn = true, native = false) {
   const h = createHarness({ env: { PUBLIC_BASE_URL: origin } }),
     deps = h.deps
   deps.redactor = { generic: (s) => s as RedactedText, forReservation: () => (s) => s as RedactedText }
@@ -51,6 +52,8 @@ async function fixture(pstn = true) {
       deps,
       directory: dir,
       config: pstn ? cfg : undefined,
+      nativeCalling: native ? { ...cfg, endpoint: { type: 'sip', uri: 'sip:guestdesk@example.invalid' } } : undefined,
+      resolveWhatsAppCase: sender => sender === verified ? deps.engine.world().cases[id] : undefined,
       provider,
       resolveSender: () => verified,
       transcribe: stt,
@@ -128,6 +131,40 @@ type Action = {
   transcription?: { eventUrl: string[] }
   endpoint?: { number: string; dtmfAnswer?: string; onAnswer: { url: string } }[]
 }
+it('keeps carrier and WhatsApp calls separate on the shared signed Voice webhook URLs', async () => {
+  const leg = { uuid: randomUUID(), conversation_uuid: 'CON-' + randomUUID(), from: phone, to: cfg.number }
+  const nativeLeg = { ...leg, endpoint_type: 'whatsapp' }
+  const carrierOnly = await fixture()
+  try {
+    expect((await carrierOnly.signed('/api/phone/answer', nativeLeg)).status).toBe(404)
+    const carrier = await carrierOnly.parse<Action[]>(carrierOnly.signed('/api/phone/answer', { ...leg, endpoint_type: 'phone' }))
+    expect(carrier.some(a => a.action === 'input')).toBe(true)
+  } finally {
+    await carrierOnly.close()
+  }
+  const both = await fixture(true, true)
+  try {
+    const native = await both.parse<Action[]>(both.signed('/api/phone/answer', nativeLeg))
+    const connect = native.find(a => a.action === 'connect')!
+    expect(connect.endpoint).toEqual([{ type: 'sip', uri: 'sip:guestdesk@example.invalid' }])
+    const connection = new URL(connect.eventUrl![0]!).pathname
+    const agent = { uuid: randomUUID(), conversation_uuid: leg.conversation_uuid, direction: 'outbound',
+      endpoint_type: 'sip', to: 'sip:guestdesk@example.invalid', status: 'answered' }
+    expect((await both.post(connection, agent)).status).toBe(401)
+    expect((await both.signed(connection, agent)).status).toBe(204)
+    expect((await both.signed('/api/phone/events', { ...agent, status:'completed' })).status).toBe(204)
+    expect(await both.parse(both.get('/api/staff/cases/' + both.id + '/phone', both.staff))).toMatchObject({
+      whatsAppCall:{ state:'ended' },
+    })
+    const regular = await both.parse<Action[]>(both.signed('/api/phone/answer', {
+      ...leg, uuid: randomUUID(), endpoint_type:'phone',
+    }))
+    expect(regular.some(a => a.action === 'input')).toBe(true)
+    expect(both.provider.dialGuest).not.toHaveBeenCalled()
+  } finally {
+    await both.close()
+  }
+})
 async function pstnSetup(guestConsent = '1') {
   const f = await fixture(),
     { id } = f
@@ -302,6 +339,10 @@ it('files a confirmed typed desk turn once while ordinary case messages stay out
     const turn = () => f.post(phoneCall + '/call/turn', update, f.staff)
     await f.parse(f.post(guest + '/consent', {transcription:false}))
     expect((await turn()).status).toBe(403)
+    const guestTurnBeforeConsent = await f.post(guest + '/call/turn', {callId, key:randomUUID(), text:'Yes, please.'})
+    expect(guestTurnBeforeConsent.status).toBe(403)
+    expect(f.deps.engine.eventsOfCase(f.id).some(e => e.payload.type === 'guest.message_received' &&
+      e.payload.messageId.startsWith('call-web-'))).toBe(false)
     expect((await f.mainApp.fetch(json('POST', staff + '/messages', {text:'I will send maintenance.'}, f.staff))).status).toBe(200)
     await f.parse(f.post(guest + '/consent', {transcription:true}))
     // This case message was sent beside the call; only the explicitly routed turn is call evidence.
@@ -311,12 +352,85 @@ it('files a confirmed typed desk turn once while ordinary case messages stay out
     const turns = f.deps.engine.eventsOfCase(f.id).filter(e => e.payload.type === 'staff.message_sent')
     expect(turns.filter(e => e.payload.type === 'staff.message_sent' && e.payload.messageId.startsWith('call-web-'))).toHaveLength(1)
     await f.parse(f.post(guest + '/call/turn', {callId,key:randomUUID(),text:'Yes, please.'}))
+    const guestTurn = f.deps.engine.eventsOfCase(f.id).findLast(e => e.payload.type === 'guest.message_received')
+    expect(guestTurn?.payload).toMatchObject({
+      via: 'chat', text: 'Yes, please.', messageId: expect.stringContaining('call-web-' + token.split('.')[0] + '-'),
+    })
     await f.parse(f.post(phoneCall + '/call/return', {callId}, f.staff))
     expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id], team:'cleaning'}])
   } finally {
     await f.close()
   }
 })
+
+it.each(['room', 'ordinary chat', 'previous room', 'different reservation'] as const)(
+  'files a guest confirmation only when typed in the current browser call (%s)',
+  async (source) => {
+    const f = await fixture(false)
+    try {
+      const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
+      const guest = '/api/phone/web/' + token
+      const staff = '/api/staff/cases/' + f.id + '/phone/browser'
+      const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+      const reservationId = f.deps.engine.world().cases[f.id]!.reservationId
+      await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
+      await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+      await f.parse(f.post(guest + '/consent', { transcription: true }))
+      await f.parse(
+        f.post(
+          staff + '/call/turn',
+          { callId, key: randomUUID(), text: 'I will send the cleaning team.' },
+          f.staff,
+        ),
+      )
+      if (source === 'ordinary chat') {
+        const booking = f.deps.tokens.issueGuestToken(reservationId).token
+        const ordinary = json('POST', '/api/g/' + booking + '/cases/' + f.id + '/messages', { text: 'Yes, please.' })
+        ordinary.headers.set('Idempotency-Key', randomUUID())
+        expect((await f.mainApp.fetch(ordinary)).status).toBe(200)
+        const saved = f.deps.engine.eventsOfCase(f.id).findLast(e => e.payload.type === 'guest.message_received')
+        expect(saved?.payload).toMatchObject({
+          via: 'chat', text: 'Yes, please.', messageId: expect.not.stringMatching(/^call-web-/),
+        })
+      } else {
+        // JSON turns from the call coordinator retain the room's server-generated ID and use via: 'chat'.
+        const room = source === 'previous room' ? randomUUID() : token.split('.')[0]
+        const key = createHash('sha256')
+          .update([f.id, 'guest', randomUUID()].join('/'))
+          .digest('hex')
+          .slice(0, 32)
+        await f.deps.engine.submit([
+          {
+            actor: {
+              kind: 'guest',
+              reservationId:
+                source === 'different reservation' ? asId<ReservationId>('r_elsewhere') : reservationId,
+            },
+            payload: {
+              type: 'guest.message_received',
+              caseId: f.id,
+              messageId: asId('call-web-' + room + '-' + key),
+              via: 'chat',
+              text: 'Yes, please.',
+              mediaIds: [],
+            },
+          },
+        ])
+      }
+      await f.parse(f.post(staff + '/call/return', { callId }, f.staff))
+      const tickets = Object.values(f.deps.engine.world().tickets)
+      if (source === 'room') {
+        expect(tickets).toMatchObject([{ caseIds: [f.id], team: 'cleaning' }])
+        expect(await f.parse(f.get(guest))).toMatchObject({ state: 'filed' })
+      } else {
+        expect(tickets).toHaveLength(0)
+        expect(await f.parse(f.get(guest))).toMatchObject({ state: 'review' })
+      }
+    } finally {
+      await f.close()
+    }
+  },
+)
 
 it('a second phone agreement for the same work preserves one job, while a different scope reaches staff', async () => {
   const f = await fixture()
@@ -363,16 +477,21 @@ it('relays audio without recording on the private call, rejects another operator
       staff = '/api/staff/cases/' + f.id + '/phone/browser'
     const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
     const connection = { guest: randomUUID(), staff: randomUUID() }
+    const mounted = createApp({ ...f.deps, mount: [
+      { path: '/api/phone', app: f.svc().app },
+      { path: '/api/staff/cases/:id/phone', app: f.svc().app },
+    ] })
     const packet = (
       role: 'guest' | 'staff',
       n: number,
       bytes: Uint8Array,
       extra: Record<string, string> = {},
     ) =>
-      f.svc().app.request(new URL((role === 'guest' ? guest : staff) + '/call/audio', origin), {
+      mounted.request(new URL((role === 'guest' ? guest : staff) + '/call/audio', 'http://127.0.0.1'), {
         method: 'POST',
         headers: {
           ...(role === 'staff' ? f.staff : {}),
+          origin,
           'x-requested-with': 'backoffice',
           'content-type': 'audio/l16;rate=24000;channels=1',
           'x-call-id': callId,
@@ -394,6 +513,7 @@ it('relays audio without recording on the private call, rejects another operator
     expect((await packet('staff', 2, empty, { cookie: 'arbio_staff=' + foreign })).status).toBe(401)
     expect((await packet('guest', 2, empty, { 'x-call-id': 'wrong' })).status).toBe(401)
     expect((await packet('guest', 2, empty, { origin: 'https://other.invalid' })).status).toBe(403)
+    expect((await packet('staff', 2, empty, { origin: 'https://other.invalid' })).status).toBe(403)
     await new Promise((resolve) => setTimeout(resolve, 35))
     const receive = await packet('guest', 2, Uint8Array.of(3, 4))
     expect(await receive.arrayBuffer()).toEqual(Uint8Array.of(1, 2).buffer)

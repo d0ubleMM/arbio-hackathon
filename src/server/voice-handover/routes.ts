@@ -15,6 +15,7 @@ import { localCallTranscriber } from './audio-config'
 import { takeSpeechBudget } from '../voice/speech-budget'
 import { CallConflict, callLifecycle, createVoiceHandover } from './coordinator'
 import { createCallRooms } from './room'
+import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from '../phone-handoff/audio-relay'
 import { recordGroups } from './desk-records'
 
 type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
@@ -36,6 +37,8 @@ interface Options {
   ice?: {urls: string[]; secret: string}
   /** Explicit alternate transport mounted for this call route. */
   audioTransport?: 'https' | 'direct'
+  /** The ordinary booking routes can carry PCM themselves when TURN is unavailable. */
+  httpsAudioFallback?: boolean
   speech?: GradiumConfig
   logger?: Logger
   fetch?: typeof fetch
@@ -53,8 +56,7 @@ type Auth = { caseId: CaseId; participant: string; staffId?: StaffId; staffAccou
 export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, options: Options = {}) {
   const app = new Hono()
   const hasActiveStaffSession = options.hasActiveStaffSession ?? deps.tokens.hasActiveStaffSession
-  function staffGrant(ctx: Context) {
-    const token = options.readStaffToken ? options.readStaffToken(ctx) : getCookie(ctx, options.staffCookie ?? 'arbio_staff')
+  function staffGrant(token: string | undefined) {
     const session = deps.tokens.verifyStaffSession(token ?? '')
     if (session) return { owner: session.sessionRef ? asId<StaffId>(session.sessionRef) : session.staffId, account: session.staffId }
   }
@@ -63,19 +65,22 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     hasActiveStaffSession, submitStaffCall: options.submitStaffCall,
   })
   const rooms = createCallRooms({ staffRelayOnly: options.ice?.urls.some(url => /^turns?:/i.test(url)) })
+  const relay = options.httpsAudioFallback && !options.ice && !options.audioTransport ? createCallAudioRelay() : undefined
+  let audioTransfers = 0
   const transcribe = options.transcribe === undefined ? localCallTranscriber() : options.transcribe
   function responseView(auth: Auth, role: 'guest' | 'staff') {
     if (!auth.active()) throw new CallAccessExpired()
     const audio = {
       transcription: Boolean(transcribe && (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))),
-      transport: options.audioTransport ?? (options.ice ? 'turn' : null),
+      transport: options.audioTransport ?? (options.ice ? 'turn' : relay ? 'https' : null),
     }
     const state = calls.view(auth.caseId, role, auth.staffId)
     const v = { ...state, audio, ...('proposal' in state && state.proposal && {
       proposal: { ...state.proposal, speechAvailable: Boolean(options.speech && options.logger) },
     }) }
     if (options.ice && v.callId && (role === 'guest' || ('ownsCall' in v && v.ownsCall))) {
-      const expiry = Math.floor(deps.clock.now().getTime() / 1000) + 3600
+      // TURN validates the expiry against wall time even when case events use the replay clock.
+      const expiry = Math.floor(Date.now() / 1000) + 3600
       const username = expiry + ':' + role + ':' + v.callId
       const credential = createHmac('sha1', options.ice.secret).update(username).digest('base64')
       return { ...v, iceServers: [{ urls: options.ice.urls, username, credential }] }
@@ -96,12 +101,13 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       if (req.header('sec-fetch-site') === 'cross-site' || (origin && origin !== (options.origin ?? new URL(req.url).origin))) return ctx.body(null, 403)
       const caseId = asId<CaseId>(req.param('caseId')!)
       if (role === 'staff') {
-        const grant = staffGrant(ctx)
+        const token = options.readStaffToken ? options.readStaffToken(ctx) : getCookie(ctx, options.staffCookie ?? 'arbio_staff')
+        const grant = staffGrant(token)
         if (!grant) return ctx.body(null, 401)
         if (req.method !== 'GET' && req.header('x-requested-with') !== 'backoffice') return ctx.body(null, 403)
         if (!deps.engine.world().cases[caseId]) return ctx.body(null, 404)
         ctx.set('callAuth', { caseId, participant: grant.owner, staffId: grant.owner, staffAccount: grant.account,
-          active: () => staffGrant(ctx)?.owner === grant.owner })
+          active: () => staffGrant(token)?.owner === grant.owner })
       } else {
         const token = req.param('token')!
         const access = deps.tokens.verifyGuestToken(token)
@@ -112,6 +118,35 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
           active: () => owns() && deps.tokens.verifyGuestToken(token)?.reservationId === access.reservationId })
       }
       await next()
+    })
+    // Read this endpoint before the larger dictation middleware buffers a chunked request.
+    if (relay) sub.post('/audio', async ctx => {
+      const auth = ctx.get('callAuth')
+      if (ctx.req.header('x-requested-with') !== 'backoffice') return ctx.body(null, 403)
+      if (ctx.req.header('content-type')?.toLowerCase() !== AUDIO_TYPE) return ctx.body(null, 415)
+      // A different tab can replace this browser's staff cookie while a microphone is running.
+      if (role === 'staff' && ctx.req.header('x-call-owner') !== auth.staffId) return ctx.body(null, 409)
+      const callId = ctx.req.header('x-call-id')
+      const first = current(auth)
+      if (!callId || first.callId !== callId || (role === 'staff' && first.owner !== auth.staffId)) return ctx.body(null, 409)
+      if (!first.owner || hasActiveStaffSession?.(first.owner) === false) {
+        // The guest may enable their microphone while the service desk is still ringing.
+        ctx.header('x-audio-peer', '0')
+        return ctx.body(null, 204)
+      }
+      if (audioTransfers >= 96) return ctx.body(null, 429)
+      audioTransfers++
+      try {
+        const body = await readCallAudioPacket(ctx.req.raw)
+        if (!body.ok) return ctx.body(null, body.status)
+        if (!auth.active()) return ctx.body(null, 401)
+        const state = current(auth)
+        if (state.phaseRevision !== first.phaseRevision || state.callId !== callId ||
+            !state.owner || hasActiveStaffSession?.(state.owner) === false) return ctx.body(null, 409)
+        // The phase revision changes even when another staff session takes the same call.
+        return relay.exchange(auth.caseId, callId + '/' + state.phaseRevision, role, ctx.req.raw.headers,
+          body.bytes, ctx.req.query('leave') === '1', auth.active)
+      } finally { audioTransfers-- }
     })
     sub.use('*', bodyLimit({ maxSize: maxAudio, onError: c => c.body(null, 413) }))
     sub.get('/', ctx => ctx.json(responseView(ctx.get('callAuth'), role)))
@@ -126,6 +161,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       try { return JSON.parse(new TextDecoder().decode(bytes)) } catch { return null }
     }
     sub.post('/signal', async ctx => {
+      if (relay) return ctx.body(null, 409)
       const auth = ctx.get('callAuth')
       const callId = ctx.req.header('x-call-id')
       const signal = await json(ctx, 64 * 1024)
@@ -150,6 +186,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
       let raw: unknown
       if (mime.startsWith('audio/')) {
+        const microphoneOwner = ctx.req.header('x-call-owner')
+        if (role === 'staff' && microphoneOwner !== undefined && microphoneOwner !== auth.staffId) return ctx.body(null, 409)
         if (!transcribe) return ctx.body(null, 503)
         const meta = audioTurn.safeParse({ key: ctx.req.header('x-turn-id'), callId: ctx.req.header('x-call-id'), questionId: ctx.req.header('x-question-id') })
         if (!meta.success) return ctx.body(null, 400)
@@ -187,6 +225,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const turn = turnSchema.safeParse(raw)
       if (!turn.success) return ctx.body(null, 400)
       await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision,
+        via: mime.startsWith('audio/') ? 'voice' : 'chat',
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined }, () => {
         if (!auth.active()) throw new CallAccessExpired()
         if (options.captureAllowed && !options.captureAllowed(auth.caseId, auth.staffId)) throw new TranscriptionDisabled()

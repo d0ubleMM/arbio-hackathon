@@ -15,6 +15,7 @@ import type {
   EngineIo,
   EventEnvelope,
   LanguageTag,
+  LiveEndReason,
   LiveInspectionResult,
   MediaId,
   NewEvent,
@@ -215,10 +216,10 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
-  async function startVerification(input: Parameters<Engine['startVerification']>[0]): Promise<{ ok: boolean }> {
+  async function startVerification(...[input, stillAuthorized]: Parameters<Engine['startVerification']>): Promise<{ ok: boolean }> {
     return serial(async () => {
       const caseState = caseOf(input.caseId)
-      if (!caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId)) || (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState))) return { ok: false }
+      if ((stillAuthorized && !stillAuthorized()) || !caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId)) || (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState))) return { ok: false }
       const entry = input.purpose === 'entry_consent' ? confirmedEntry(caseState, isoTime(deps.clock.now())) : undefined
       if (input.purpose === 'entry_consent' && !entry) return { ok: false }
       const effectId = deps.ids.next('effect')
@@ -239,13 +240,16 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
-  async function checkVerification(input: Parameters<Engine['checkVerification']>[0]): Promise<{ ok: boolean; reason?: string }> {
+  async function checkVerification(...[input, stillAuthorized]: Parameters<Engine['checkVerification']>): Promise<{ ok: boolean; reason?: string }> {
     return serial(async () => {
       const caseState = caseOf(input.caseId)
       if (!caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId))) return { ok: false, reason: 'unknown_case' }
       if (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState)) return { ok: false, reason: 'not_requested' }
+      const authorized = () => guestOwnsCase(caseState, deps.directory.getReservation(caseState.reservationId)) && (!stillAuthorized || stillAuthorized())
+      if (!authorized()) return { ok: false, reason: 'stale' }
       try {
         const result = await io.checkVerification(input, loop.world())
+        if (!authorized()) return { ok: false, reason: 'stale' }
         await loop.run(asEvents(result.events), {atomic:true})
         return result.reason === undefined ? { ok: result.ok } : { ok: result.ok, reason: result.reason }
       } catch (error) {
@@ -282,23 +286,25 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
-  function runningLiveSession(caseId: CaseId): string | undefined {
+  function runningLiveSession(caseId: CaseId, includeFinishing = false): string | undefined {
     const session = caseOf(caseId)?.liveSession
-    return session?.status === 'started' ? session.sessionId : undefined
+    if (session?.status !== 'started' || !session.sessionId) return undefined
+    return deps.extensions.live?.hasSession?.(session.sessionId, includeFinishing) === false ? undefined : session.sessionId
   }
 
-  async function endLiveSession(live: NonNullable<EngineDeps['extensions']['live']>, caseId: CaseId, sessionId: string): Promise<void> {
+  async function endLiveSession(live: NonNullable<EngineDeps['extensions']['live']>, caseId: CaseId, sessionId: string, reason: LiveEndReason = 'guest_ended'): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      let timer: ReturnType<typeof setTimeout> | undefined
       const waited = new Promise<void>((resolve) => {
         timer = setTimeout(resolve, END_PREVIOUS_SESSION_MS)
         timer.unref?.()
       })
-      await Promise.race([live.end(sessionId, 'guest_ended'), waited])
-      if (timer !== undefined) clearTimeout(timer)
+      await Promise.race([live.end(sessionId, reason), waited])
     } catch (error) {
       // A session the service no longer knows has ended already.
-      logger.warn('engine: previous live session could not be ended', { caseId, error: describeError(error) })
+      logger.warn('engine: live session could not be ended', { caseId, error: describeError(error) })
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
     }
   }
 
@@ -308,31 +314,71 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
    * open them by the dozen. The previous session is ended before the queue is entered: its result is handed
    * back through the queue (completeLiveSession), so waiting for it inside the queue would never return.
    */
-  async function startLiveSession(input: { caseId: CaseId }): ReturnType<Engine['startLiveSession']> {
+  async function startLiveSession(input: Parameters<Engine['startLiveSession']>[0]): ReturnType<Engine['startLiveSession']> {
     const service = deps.extensions.live
-    const previous = runningLiveSession(input.caseId)
-    if (!stopped && deps.config.features.liveInspection && service !== undefined && previous !== undefined) await endLiveSession(service, input.caseId, previous)
+    const active = () => liveCaseAccessible(caseOf(input.caseId), deps.directory, deps.clock.now()) && (input.authorized?.() ?? true)
+    const mayStart = () => active() && (input.shouldStart?.() ?? true)
+    const previous = runningLiveSession(input.caseId, input.onlyIfIdle)
+    if (input.onlyIfIdle && previous !== undefined) return { ok: false, reason: 'already_active' }
+    if (!stopped && deps.config.features.liveInspection && service !== undefined && previous !== undefined) {
+      if (!mayStart()) return { ok: false, reason: 'not_available' }
+      await endLiveSession(service, input.caseId, previous)
+    }
     return serial(async () => {
       const live = deps.extensions.live
       if (!deps.config.features.liveInspection) return { ok: false, reason: 'feature_off' }
       if (live === undefined) return { ok: false, reason: 'not_available' }
       const caseState = caseOf(input.caseId)
       if (caseState === undefined) return { ok: false, reason: 'unknown_case' }
-      const active = () => liveCaseAccessible(caseOf(input.caseId), deps.directory, deps.clock.now())
-      if (!active()) return { ok: false, reason: 'not_available' }
+      if (!mayStart()) return { ok: false, reason: 'not_available' }
+      let unclaimedRoom: string | undefined
+      let cleanupReason: LiveEndReason = 'error'
       try {
         const redact = deps.security.redactor.forReservation(caseState.reservationId)
         const brief = briefForProvider(core.decision.liveBrief(loop.world(), input.caseId, coreDeps), input.caseId, redact)
         // Still one running (two starts at the same moment): it is ended without waiting, because its result
         // comes back through this queue. That result finds the new session in its place and is ignored.
-        const raced = runningLiveSession(input.caseId)
+        const raced = runningLiveSession(input.caseId, input.onlyIfIdle)
+        if (raced !== undefined && input.onlyIfIdle) return { ok: false, reason: 'already_active' }
         if (raced !== undefined) void endLiveSession(live, input.caseId, raced)
         const session = await live.create(brief, { redact, active })
-        await loop.run([{ actor: LIVE_ACTOR, payload: { type: 'live.session_started', caseId: input.caseId, sessionId: session.sessionId } }])
+        unclaimedRoom = session.sessionId
+        if (!mayStart()) {
+          cleanupReason = 'timeout'
+          return { ok: false, reason: 'not_available' }
+        }
+        const saved = await loop.run([{
+          actor: LIVE_ACTOR,
+          payload: { type: 'live.session_started', caseId: input.caseId, sessionId: session.sessionId },
+        }], { atomic: true })
+        if (!saved.some(e => e.payload.type === 'live.session_started' &&
+            e.payload.caseId === input.caseId && e.payload.sessionId === session.sessionId)) {
+          return { ok: false, reason: 'live_failed' }
+        }
+        if (!mayStart()) {
+          cleanupReason = 'timeout'
+          return { ok: false, reason: 'not_available' }
+        }
+        if (input.finalizeStart && !input.finalizeStart({ sessionId: session.sessionId, sessionToken: session.sessionToken })) {
+          return { ok: false, reason: 'not_available' }
+        }
+        unclaimedRoom = undefined
         return { ok: true, sessionId: session.sessionId, sessionToken: session.sessionToken }
       } catch (error) {
         logger.error('engine: live session could not start', { caseId: input.caseId, error: describeError(error) })
         return { ok: false, reason: 'live_failed' }
+      } finally {
+        // Completing a room re-enters this queue through its sink. Only release the room this call created.
+        if (unclaimedRoom !== undefined) {
+          void endLiveSession(live, input.caseId, unclaimedRoom, cleanupReason)
+          const recorded = caseOf(input.caseId)?.liveSession
+          if (!loop.needsReplay() && recorded?.status === 'started' && recorded.sessionId === unclaimedRoom) {
+            await loop.run([{ actor: LIVE_ACTOR, payload: {
+              type: 'live.session_completed', caseId: input.caseId, sessionId: unclaimedRoom, endReason: cleanupReason,
+              summary: [], stillIds: [], clipIds: [], missingEvidence: [],
+            } }], { atomic: true })
+          }
+        }
       }
     })
   }
@@ -428,6 +474,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     checkVerification,
     interpretStaffAnswer: (input) => serial(() => io.interpretStaffAnswer(input, loop.world())),
     handleContractorMessages,
+    isLiveSessionActive: (caseId, sessionId) => runningLiveSession(caseId) === sessionId,
     startLiveSession,
     completeLiveSession,
     liveRecordingsOf: (caseId) => recordings.filter((note) => note.caseId === caseId),

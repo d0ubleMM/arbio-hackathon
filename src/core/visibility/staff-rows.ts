@@ -25,6 +25,7 @@ import type {
 } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import { STAFF_LANGUAGE, priorityLabel, teamLabel } from './labels'
+import { defaultOptions, followUpLine, questionParts } from './question-card'
 import {
   buildingNameOf,
   contractorName,
@@ -118,20 +119,24 @@ function sideBySide(c: CaseState, directory: Directory): QuestionCard['media'] {
 export function questionCard(world: WorldState, q: QuestionState, directory: Directory): QuestionCard {
   const first = q.caseIds.map((id) => lookup(world.cases, id)).find((c): c is CaseState => c !== undefined)
   const ticket = q.ticketId && lookup(world.tickets, q.ticketId)
-  const context = first === undefined ? [] : caseContext(first, directory)
+  // One question per card: the first one is asked, the others of a multi-part text follow as context lines.
+  const [asked = q.text, ...followUps] = questionParts(q.text)
+  const context = [...followUps.map(followUpLine), ...(first === undefined ? [] : caseContext(first, directory))]
   if (q.caseIds.length > 1) context.push(`${q.caseIds.length} cases share this question`)
   const media = first === undefined ? undefined : sideBySide(first, directory)
+  // Every exception can be answered by a tap: the question's own options, else fixed ones (question-card.ts).
+  const options = q.options !== undefined && q.options.length > 0 ? q.options : (defaultOptions(q, asked) ?? q.options)
   return {
     ...(media === undefined ? {} : { media }),
     questionId: q.id,
     kind: q.kind,
     team: q.team,
     urgency: q.urgency,
-    text: q.text,
+    text: asked,
     why: q.why,
     context,
     ...(q.proposal === undefined ? {} : { proposal: { ...q.proposal } }),
-    ...(q.options === undefined ? {} : { options: [...q.options] }),
+    ...(options === undefined ? {} : { options: [...options] }),
     ...(ticket && q.subject.kind === 'contractor_cost' && isCallOutQuestion(q,ticket,{knowledge:{bundleKey}}) ? {afterHoursCallOut:true as const} : {}),
     ...(q.amount === undefined ? {} : { amount: { ...q.amount } }),
     waitingGuests: waitingGuests(world, q),

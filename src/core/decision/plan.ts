@@ -7,6 +7,7 @@ import { effectiveFacts, knownValue, valueLabel } from './facts'
 import { GUEST_TEXT, SYSTEM_ACTION_STEP, say } from './messages'
 import { planBasis } from './plan-basis'
 import type { PlanBasis } from './plan-basis'
+import { withNightLine } from './night-phone'
 import { guestMessage } from './say'
 import { addDays, formatClock, localParts, zonedInstant } from './time'
 
@@ -110,5 +111,5 @@ export function proposePlan(view: CaseView): NewEvent[] {
     basedOnFacts: basis.factKeys,
     findingMediaIds: view.case.media.filter(item => (item.analysis?.findings.length ?? 0) > 0).map(item => item.mediaId),
   }
-  return [emit(payload), guestMessage(view, 'info', say(GUEST_TEXT.planIntro, view.case.language), { planId })]
+  return [emit(payload), guestMessage(view, 'info', withNightLine(view, say(GUEST_TEXT.planIntro, view.case.language)), { planId })]
 }

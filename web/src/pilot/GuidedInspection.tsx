@@ -4,13 +4,13 @@ import { post, request, useAction, type Text } from './api'
 
 type Session = { sessionId: string; mode: 'tap' | 'visual' }
 type Result = 'present' | 'absent' | 'unsure'
-type Props = { routerPhoto?: boolean; api: string; t: Text; refresh: () => void }
+type Props = { routerPhoto?: boolean; api: string; practiceApi: string; t: Text; refresh: () => void }
 const choiceRow: CSSProperties = { display:'flex', alignItems:'flex-start', gap:'0.6rem', marginTop:8 }
 const choiceControl: CSSProperties = { width:'1rem', height:'1rem', flexShrink:0, margin:'0.25rem 0 0', accentColor:'var(--green)' }
 
 export function GuidedInspection(props: Props) { return <CameraCheck key={props.api} {...props} /> }
 
-function CameraCheck({ api, t, refresh, routerPhoto }: Props) {
+function CameraCheck({ api, practiceApi, t, refresh, routerPhoto }: Props) {
   const [session,setSession] = useState<Session>()
   const [stream,setStream] = useState<MediaStream>()
   const [opening,setOpening] = useState(false)
@@ -71,7 +71,7 @@ function CameraCheck({ api, t, refresh, routerPhoto }: Props) {
     finally { if (mounted.current && generation.current === id) setOpening(false) }
   }
   async function start() {
-    const result = await post<Session>(api + '/pilot/inspection/start',{})
+    const result = await post<Session>(practiceApi + '/pilot/inspection/start',{})
     if (!mounted.current) return
     setSession(result); setAnswer(undefined); setAskTeam(false); setSaved(false)
     void enableCamera()

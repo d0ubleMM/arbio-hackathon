@@ -62,12 +62,17 @@ function apiGuard(deps: HttpDeps): MiddlewareHandler<AppEnv> {
   // A live microphone exchanges ten small packets per second. Charge only this exact transport
   // against its own bounded budget; ordinary case traffic shares its existing address bucket.
   const voiceTraffic = createRateLimiter({capacity:240, refillPerSecond:120, clock:realTime})
-  const audioPath = /^\/api\/(?:phone\/web\/[0-9a-f-]{36}\.[\w-]{43}|staff\/cases\/[\w.-]{1,150}\/phone\/browser)\/call\/audio$/
+  // Case IDs may include a colon, which the browser API client encodes in a path segment.
+  const caseSegment = '[A-Za-z0-9](?:[\\w.:-]|%3[aA]){0,127}'
+  const guestAudio = new RegExp('^/api/g/[\\w-]{43}/cases/' + caseSegment + '/call/audio$')
+  const phoneAudio = /^\/api\/phone\/web\/[0-9a-f-]{36}\.[\w-]{43}\/call\/audio$/
+  const staffAudio = new RegExp('^/api/staff/cases/' + caseSegment + '(?:/phone/browser)?/call/audio$')
   return async (c, next) => {
     if (!isApiPath(c.req.path)) return next()
     const changing = c.req.method !== 'GET' && c.req.method !== 'HEAD'
     if (changing && c.req.path.startsWith('/api/') && c.req.header('sec-fetch-site') === 'cross-site') return fail(c, 'forbidden')
-    if (c.req.method === 'POST' && audioPath.test(c.req.path) && c.req.header('content-type')?.toLowerCase() === 'audio/l16;rate=24000;channels=1') {
+    if (c.req.method === 'POST' && c.req.header('content-type')?.toLowerCase() === 'audio/l16;rate=24000;channels=1' &&
+      (guestAudio.test(c.req.path) || phoneAudio.test(c.req.path) || staffAudio.test(c.req.path))) {
       const packet = voiceTraffic.take(c.get('clientAddress'))
       return packet.ok ? next() : rateLimited(c,packet.retryAfterSeconds)
     }

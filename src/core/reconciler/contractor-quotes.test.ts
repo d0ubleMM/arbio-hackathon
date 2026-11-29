@@ -48,12 +48,12 @@ describe('contractor quote approval', () => {
     const question = h.current()
     expect(question.team).toBe('local_ops')
     expect(question.why).toContain('180 EUR call-out plus hours')
-    expect(question.options).toEqual([expect.stringContaining('180,00 EUR · call-out fee plus hours'), expect.stringContaining('normal rate')])
+    expect(question.options).toEqual(['Sa., 28. Nov., 16:00 · 180,00 EUR · Anfahrtspauschale, zzgl. Arbeitszeit', 'Mo., 30. Nov., 08:00 · Normaltarif'])
     expect(h.answer(h.initial, h.initial.options![0]!)).toEqual([])
     const events = h.answer(question, question.options![1]!)
     expect(events.filter((p) => p.type === 'ticket.dispatch_requested')).toMatchObject([{ contractorId: ARBIO.kowalczyk }])
     expect(h.log.world.tickets[h.ticket.id]?.window).toEqual(monday)
-    expect(events.find((p) => p.type === 'outbound.requested')).toMatchObject({ content: { kind: 'job_card', text: expect.stringContaining('normal rate') } })
+    expect(events.find((p) => p.type === 'outbound.requested')).toMatchObject({ content: { kind: 'job_card', text: expect.stringContaining('Bestätigte Angebotskonditionen: Normaltarif') } })
   })
 
   it('withdraws superseded prices and never books a different fee from the selected one', () => {
@@ -66,7 +66,7 @@ describe('contractor quote approval', () => {
     expect(h.answer(corrected, corrected.options![0]!, { amount: { amountMinor: 18000, currency: 'EUR' } }).some((p) => p.type === 'ticket.dispatch_requested')).toBe(false)
     const latest = h.current()
     expect(latest.options?.[0]).toContain('220,00 EUR')
-    expect(h.answer(latest, latest.options![0]!).find((p) => p.type === 'outbound.requested')).toMatchObject({ content: { text: expect.stringContaining('220,00 EUR · call-out fee plus hours') } })
+    expect(h.answer(latest, latest.options![0]!).find((p) => p.type === 'outbound.requested')).toMatchObject({ content: { text: expect.stringContaining('220,00 EUR · Anfahrtspauschale, zzgl. Arbeitszeit') } })
     expect(h.log.world.tickets[h.ticket.id]?.window).toEqual(saturday)
   })
 
@@ -94,7 +94,12 @@ describe('contractor quote approval', () => {
     const h = setup()
     h.offer('wrong_amount', 1800, 'Today at 16:00 for 180 EUR call-out plus hours, or Tuesday at 08:00.')
     const q = h.current()
-    expect(q.options).toEqual([])
+    // Nothing bookable: no offer to choose from, but still an answer to tap (audit G: every question has options or a proposal).
+    expect(q.subject.kind === 'external_contractor' && q.subject.quote?.options).toEqual([])
+    expect(q.kind).toBe('exception')
+    expect(q.text).toBe('Haustechnik Kowalczyk hat kein buchbares Angebot genannt. Wer holt ein aktuelles Angebot ein?')
+    expect(q.options).toEqual(['Ich hole telefonisch ein aktuelles Angebot ein', 'Ich beauftrage einen anderen Betrieb'])
+    expect(q.proposal?.answer).toBe('Ich hole telefonisch ein aktuelles Angebot ein')
     expect(q.why).toContain('180 EUR call-out plus hours')
     expect(h.answer(q, '18 EUR').some((p) => p.type === 'ticket.dispatch_requested')).toBe(false)
   })

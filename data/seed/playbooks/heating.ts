@@ -410,6 +410,8 @@ export const heatingPlaybook: Playbook = {
     },
     callBuildingManagement({
       id: 'call_building_management_heating',
+      // C: calling the building management needs no entry and no approval by the guest, so it starts at once.
+      actFirst: true,
       when: anyOf(allOf(stillCold, buildingSystem), allOf({ fact: 'building.heating_notice', op: 'known' }, not(is(RESTORED, true)))),
       what: { en: 'Central heating of the building is out', de: 'Zentralheizung des Hauses ausgefallen' },
       guestLabel: { en: 'We are in contact with the building management about the heating', de: 'Wir sind wegen der Heizung mit der Hausverwaltung in Kontakt' },

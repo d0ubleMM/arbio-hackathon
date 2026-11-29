@@ -28,6 +28,11 @@ export const IconVideo = (p: IconProps) => (
     <path d="m16 10.5 5-3v9l-5-3z" />
   </Svg>
 )
+export const IconPhone = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M7.8 3.3 10 7.9l-2.3 2.2a15.2 15.2 0 0 0 6.2 6.2l2.2-2.3 4.6 2.2v2.6a2 2 0 0 1-2.2 2C10.4 20 4 13.6 3.2 5.5a2 2 0 0 1 2-2.2z" />
+  </Svg>
+)
 export const IconLive = (p: IconProps) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="2.2" />

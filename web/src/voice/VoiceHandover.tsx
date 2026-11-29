@@ -1,9 +1,10 @@
+import { guestCallRequest } from '../../../src/shared/human-call-entry'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref, type RefObject } from 'react'
 import './handover.css'
 import { GuestChatComposer } from '../pilot/GuestChatComposer'
 import { LiveDeskCoach, type Coaching } from './LiveDeskCoach'
 import { connectHandoverAudio, type HandoverAudioState } from './handoverAudio'
-import { openCallMicrophone, type CallMicrophone } from './turnCapture'
+import { openCallMicrophone, staffMicrophoneSeat, type CallMicrophone } from './turnCapture'
 
 type Phase = 'assistant' | 'waiting' | 'staff'
 export interface CallComposerSend {
@@ -17,8 +18,9 @@ export interface VoiceHandoverProps {
   returnFormId?: string
   returnFormRef?: Ref<HTMLFormElement>
   onCallChange?: () => void
-  guestChat?: { attach: () => void; attachmentOpen: boolean; delivered: () => void }
+  guestChat?: { phoneSlot?: HTMLElement | null; attach: () => void; attachmentOpen: boolean; delivered: () => void }
   compact?: boolean
+  guestCaseHandler?: 'assistant' | 'team'
   transcriptionAllowed?: boolean
   automaticFollowUp?: boolean
   onGuestHangup?: () => Promise<void>
@@ -32,6 +34,7 @@ interface CallView {
   audio?: { transcription: boolean; transport: 'direct' | 'turn' | 'https' | null }
   iceServers?: RTCIceServer[]
   phase: Phase
+  teamCallOnHold?: true
   callId?: string
   ownerId?: string
   mayJoin?: boolean
@@ -46,17 +49,19 @@ interface CallView {
     steps: { kind: 'task' | 'clarify'; team?: string; title: string; evidence: string }[]
   }
 }
-interface Turn { key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean; composer?: 'sending' | 'retry' }
+interface Turn { ownerId?: string; key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean; composer?: 'sending' | 'retry' }
 class TranscriptionDisabled extends Error {}
 
 const strings = {
   de: {
+    caseWithTeam: 'Dein Anliegen ist beim Team.',
+    audioUnavailable: 'Ein Audiogespräch ist gerade nicht möglich. Du kannst hier im Chat mit dem Team schreiben.',
     capturePaused: 'Die Mitschrift ist unterbrochen.', resumeCapture: 'Mitschrift fortsetzen',
     discardAndEnd: 'Ungesendete Beiträge verwerfen und auflegen',
     staffSession: 'Teamsitzung', claimReview: 'Prüfung übernehmen', reviewElsewhere: 'Eine andere Teamsitzung prüft diesen Vorschlag.',
     guestTitle: 'Gästeservice', staffTitle: 'Servicegespräch', noCall: 'Derzeit ist kein Teamgespräch aktiv.', postCall: 'Das Gespräch ist beendet.', approveQuestion: 'Soll ich diese Schritte jetzt übernehmen?', assistant: 'Du sprichst mit dem Assistenten.', waiting: 'Das Team wurde angefragt.',
     staff: 'Eine Person aus dem Team hat übernommen.', join: 'Anruf übernehmen', handback: 'Gespräch beenden und Vorschlag prüfen',
-    stop: 'Mikrofon ausschalten', opening: 'Mikrofon wird geöffnet …',
+    leaveAudio: 'Audiogespräch verlassen', stop: 'Mikrofon ausschalten', opening: 'Mikrofon wird geöffnet …',
     listening: 'Mikrofon aktiv. Deine gesprochenen Beiträge werden transkribiert.',
     dictate: 'Nachricht diktieren', dictateHint: 'Dein Diktat wird als Nachricht in den Verlauf übernommen.',
     joinAudio: 'Am Teamgespräch teilnehmen', callHint: 'Im Anruf hört dich dein Gegenüber. Deine Beiträge werden mitgeschrieben.',
@@ -77,12 +82,14 @@ const strings = {
     maintenance: 'Haustechnik', cleaning: 'Reinigung', local_ops: 'Team vor Ort', guest_comms: 'Gästeservice', finance: 'Finanzen',
   },
   en: {
+    caseWithTeam: 'The team has your request.',
+    audioUnavailable: 'Audio calling is currently unavailable. You can continue chatting with the team here.',
     capturePaused: 'Transcription paused.', resumeCapture: 'Resume transcription',
     discardAndEnd: 'Discard unsent contributions and end call',
     staffSession: 'Staff session', claimReview: 'Take over review', reviewElsewhere: 'Another staff session is reviewing this proposal.',
     guestTitle: 'Guest service', staffTitle: 'Service call', noCall: 'There is no active team call.', postCall: 'The call has ended.', approveQuestion: 'Should I carry out these steps now?', assistant: 'You are speaking with the assistant.', waiting: 'The team has been asked to join.',
     staff: 'A team member has taken over.', join: 'Take this call', handback: 'End call and review follow-up',
-    stop: 'Turn microphone off', opening: 'Opening microphone …',
+    leaveAudio: 'Leave audio call', stop: 'Turn microphone off', opening: 'Opening microphone …',
     listening: 'Microphone on. Your contributions are being transcribed.',
     dictate: 'Dictate a message', dictateHint: 'Dictation adds your words as a message in the conversation.',
     joinAudio: 'Join the team call', callHint: 'The other person can hear you in the call. Your words are transcribed.',
@@ -124,21 +131,22 @@ export function VoiceHandover(props: VoiceHandoverProps) {
   const base = props.basePath ?? (role === 'staff'
     ? '/api/staff/cases/' + encodeURIComponent(props.caseId) + '/call'
     : '/api/g/' + encodeURIComponent(props.token!) + '/cases/' + encodeURIComponent(props.caseId) + '/call')
-  return <CallControls key={role + base} base={base} role={role} guestChat={props.guestChat}
+  return <CallControls key={role + base} base={base} role={role} standardCaseCall={props.basePath === undefined} guestChat={props.guestChat}
     onInsert={props.onInsert} canInsert={props.canInsert} returnFormId={props.returnFormId}
     returnFormRef={props.returnFormRef} onCallChange={props.onCallChange} compact={props.compact} language={props.language} onPhaseChange={props.onPhaseChange}
     transcriptionAllowed={props.transcriptionAllowed} automaticFollowUp={props.automaticFollowUp} composerSendRef={props.composerSendRef}
-    onGuestHangup={props.onGuestHangup} />
+    onGuestHangup={props.onGuestHangup} guestCaseHandler={props.guestCaseHandler} />
 }
 
 type CallControlsProps = Omit<VoiceHandoverProps, 'caseId' | 'token' | 'basePath'> & {
   base: string
   role: 'guest' | 'staff'
+  standardCaseCall: boolean
 }
 
 function CallControls({
-  base, role, compact, language, onPhaseChange, guestChat, onGuestHangup, onInsert, canInsert = true, returnFormId, returnFormRef, onCallChange,
-  transcriptionAllowed = true, automaticFollowUp = false, composerSendRef,
+  base, role, standardCaseCall, compact, language, onPhaseChange, guestChat, onGuestHangup, onInsert, canInsert = true, returnFormId, returnFormRef, onCallChange,
+  transcriptionAllowed = true, automaticFollowUp = false, composerSendRef, guestCaseHandler,
 }: CallControlsProps) {
   const t = language.toLowerCase().startsWith('de') ? strings.de : strings.en
   const [view, setView] = useState<CallView>()
@@ -157,6 +165,8 @@ function CallControls({
   const micOpening = useRef<AbortController | undefined>(undefined)
   const micStopping = useRef<Promise<void> | undefined>(undefined)
   const [stream, setStream] = useState<MediaStream>()
+  const microphoneCall = useRef<string | undefined>(undefined)
+  const microphoneStaff = useRef<ReturnType<typeof staffMicrophoneSeat>>(undefined)
   const [captureInterrupted, setCaptureInterrupted] = useState(false)
   const [opening, setOpening] = useState(false)
   const [micError, setMicError] = useState(false)
@@ -164,6 +174,8 @@ function CallControls({
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
   const [peerState, setPeerState] = useState<HandoverAudioState>()
   const [peerAttempt, setPeerAttempt] = useState(0)
+  const [audioAccessLost, setAudioAccessLost] = useState(false)
+  const peerConnected = useRef(false)
   const pending = useRef<Turn[]>([])
   const turnRequest = useRef<AbortController | undefined>(undefined)
   const inFlight = useRef<Promise<boolean> | undefined>(undefined)
@@ -221,9 +233,11 @@ function CallControls({
 
   function updateView(data: CallView) {
     const previous = latest.current?.callId
+    const lostOwnership = role === 'staff' && latest.current?.ownsCall &&
+      (!data.ownsCall || latest.current.ownerId !== data.ownerId)
     latest.current = data
-    if (guestChat && previous && (data.callId !== previous || data.phase === 'assistant')) {
-      // A chat mic belongs to the team call in which the guest opened it.
+    if (micBoundToCall && previous && (data.callId !== previous || data.phase === 'assistant' || lostOwnership)) {
+      // The participant authorised this microphone and its pending audio for one conversation.
       void stopMic(false)
       const oldAudio = (turn: Turn) => turn.callId === previous && turn.body instanceof Blob
       if (pending.current[0] && oldAudio(pending.current[0])) {
@@ -270,6 +284,7 @@ function CallControls({
         headers.set('x-turn-id', turn.key)
         if (turn.callId) headers.set('x-call-id', turn.callId)
         if (turn.questionId) headers.set('x-question-id', turn.questionId)
+        if (turn.ownerId) headers.set('x-call-owner', turn.ownerId)
         const audioTurn = turn.body instanceof Blob
         headers.set('content-type', audioTurn ? 'audio/wav' : 'application/json')
         const controller = new AbortController()
@@ -303,11 +318,12 @@ function CallControls({
     return inFlight.current
   }
 
-  function enqueue(body: string | Blob, questionId?: string, key: string = crypto.randomUUID(), composer?: 'sending'): Turn | false {
+  function enqueue(body: string | Blob, options: { questionId?: string; ownerId?: string; key?: string; composer?: 'sending' } = {}): Turn | false {
+    const { questionId, ownerId, key = crypto.randomUUID(), composer } = options
     const previous = pending.current.find(turn => turn.key === key)
     if (previous) return previous
     if (!active.current || !captureEnabled.current || pending.current.length >= 6) return false
-    const turn: Turn = { body, key, callId: latest.current?.callId, questionId, composer }
+    const turn: Turn = { body, key, callId: latest.current?.callId, ownerId, questionId, composer }
     pending.current.push(turn)
     setCount(pending.current.length)
     if (pending.current.length === 6) {
@@ -359,7 +375,7 @@ function CallControls({
     const send: CallComposerSend = {
       async deliver(text, key) {
         if (composerSendRef.current !== send || !active.current || busyRef.current || !captureEnabled.current || !latest.current?.ownsCall || latest.current.callId !== callId) return false
-        const turn = enqueue(text, undefined, key, 'sending')
+        const turn = enqueue(text, {key, composer: 'sending'})
         if (!turn) return false
         turn.composer = 'sending'
         await drain()
@@ -383,14 +399,18 @@ function CallControls({
     composerSendRef.current = send
     return () => { if (composerSendRef.current === send) composerSendRef.current = null }
   }, [composerSendRef, role, maySpeak, callId, transcriptionAllowed])
-  // The guest's offer starts when a human is requested, using the microphone they already enabled.
   const transport = view?.audio?.transport
   const httpsAudio = transport === 'https'
   const canConnect = httpsAudio || ((transport === 'turn' || transport === 'direct') && typeof RTCPeerConnection === 'function')
   const enterRoom = canConnect && !!callId && (role === 'guest' ? view?.phase !== 'assistant' : maySpeak)
 
+  const explicitTeamAudio = guestCaseHandler !== undefined
+  const micBoundToCall = explicitTeamAudio || role === 'staff' || !!guestChat
   const teamCall = !!callId && (phase === 'waiting' || phase === 'staff')
-  const canUseMic = maySpeak && (!guestChat || teamCall) && (canTranscribe || enterRoom)
+  const caseWithTeam = guestCaseHandler === 'team'
+  const mainTeamCall = explicitTeamAudio && (teamCall || caseWithTeam)
+  const ownerId = role === 'staff' ? view?.ownerId : undefined
+  const canUseMic = maySpeak && (role !== 'staff' || !!ownerId) && (!guestChat || teamCall) && (mainTeamCall ? enterRoom : canTranscribe || enterRoom)
     && typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof AudioContext === 'function' && typeof AudioWorkletNode === 'function'
   const micAction = enterRoom ? t.joinAudio : t.dictate
   const micHint = enterRoom
@@ -399,18 +419,28 @@ function CallControls({
 
   async function startMic() {
     if (mic.current || !canUseMic || pending.current.length >= 6) return
+    const seat = role === 'staff' ? staffMicrophoneSeat(view) : undefined
+    if (role === 'staff' && !seat?.current(latest.current)) return
     const attempt = ++micGeneration.current
+    microphoneStaff.current = seat
+    microphoneCall.current = callId
     const controller = new AbortController()
     micOpening.current = controller
-    const captureCurrent = () => audioCaptureEnabled.current && (!guestChat ||
-      (latest.current?.callId === callId && latest.current?.phase !== 'assistant'))
+    const stillCurrent = () => (!micBoundToCall || latest.current?.callId === callId) &&
+      (!seat || seat.current(latest.current)) && (!guestChat || latest.current?.phase !== 'assistant')
+    const requirePeer = standardCaseCall && enterRoom && httpsAudio
+    peerConnected.current = false
+    setAudioAccessLost(false)
+    const captureCurrent = () => audioCaptureEnabled.current && stillCurrent() && (!requirePeer || peerConnected.current)
     setOpening(true); setMicError(false); setQueuePaused(false)
     try {
-      const device = await openCallMicrophone(blob => {if (captureCurrent()) enqueue(blob)}, () => {
+      const device = await openCallMicrophone(blob => {
+        if (captureCurrent()) enqueue(blob, { ownerId: requirePeer ? seat?.ownerId : undefined })
+      }, () => {
         if (!active.current || attempt !== micGeneration.current) return
         setMicError(true); void stopMic()
       }, undefined, captureCurrent, controller.signal)
-      if (!active.current || attempt !== micGeneration.current) { await device.stop(false); return }
+      if (!active.current || attempt !== micGeneration.current || !stillCurrent()) { await device.stop(false); return }
       mic.current = device; setStream(device.stream)
     } catch {
       if (active.current && attempt === micGeneration.current) setMicError(true)
@@ -455,13 +485,14 @@ function CallControls({
   }, [stream])
 
   useEffect(() => {
-    if (!canUseMic) {
+    if (!canUseMic || (micBoundToCall && microphoneCall.current !== callId)) {
       void stopMic(false)
     }
-  }, [canUseMic, callId])
+  }, [canUseMic, callId, micBoundToCall])
 
   useEffect(() => {
-    if (!enterRoom || !stream || !callId) { setPeerState(undefined); return }
+    const seat = microphoneStaff.current
+    if (!enterRoom || !stream || !callId || (micBoundToCall && microphoneCall.current !== callId) || (seat && !seat.current(latest.current))) { setPeerState(undefined); return }
     let current = true
     const controller = new AbortController()
     const el = audio.current
@@ -473,10 +504,23 @@ function CallControls({
       fetch: (url, init = {}) => {
         const headers = new Headers(init.headers)
         headers.set('x-call-id', callId)
-        if (role === 'staff') headers.set('x-requested-with', 'backoffice')
+        if (role === 'staff') {
+          headers.set('x-requested-with', 'backoffice')
+          if (standardCaseCall && httpsAudio && seat) headers.set('x-call-owner', seat.ownerId)
+        }
         return fetch(url, { ...init, headers, credentials })
       },
-      onState(value) { if (current) setPeerState(value) },
+      onState(value) {
+        if (!current) return
+        peerConnected.current = value === 'connected'
+        setPeerState(value)
+      },
+      onAccessLost() {
+        if (!standardCaseCall || !current || latest.current?.callId !== callId || mic.current?.stream !== stream) return
+        setAudioAccessLost(true)
+        void stopMic(false)
+        void refresh()
+      },
       onRemoteStream(remote) {
         if (!current || !el) return
         el.srcObject = remote
@@ -488,7 +532,7 @@ function CallControls({
       current = false; controller.abort()
       if (el) { el.pause(); el.srcObject = null }
     }
-  }, [base, role, callId, enterRoom, stream, peerAttempt, httpsAudio])
+  }, [base, role, callId, enterRoom, stream, peerAttempt, httpsAudio, micBoundToCall, standardCaseCall, ownerId])
 
   async function command(which: 'join' | 'return', expected = callId, discardUnsent = false) {
     if (!expected || busyRef.current) return
@@ -529,7 +573,7 @@ function CallControls({
     e.preventDefault()
     const value = (questionId ? answers[questionId] ?? '' : message).trim()
     if (!value || busyRef.current || pending.current.length >= 6) return
-    if (!enqueue(value, questionId)) return
+    if (!enqueue(value, { questionId })) return
     if (questionId) setAnswers(old => ({ ...old, [questionId]: '' }))
     else setMessage('')
   }
@@ -538,17 +582,22 @@ function CallControls({
   const title = role === 'staff' ? t.staffTitle : t.guestTitle
   const responsible = view?.ownerId ?? (view?.proposal?.status === 'review' ? view.proposal.reviewerId : undefined)
   const staffSession = role === 'staff' && responsible?.startsWith('session-') ? t.staffSession + ' ' + responsible.slice(8, 16) : undefined
-  const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && t[view.phase]
+  const status = role === 'staff' && view?.phase === 'assistant' ? (view.proposal ? t.postCall : t.noCall) : view && (caseWithTeam && !teamCall ? t.caseWithTeam : t[view.phase])
   const chat = role === 'guest' ? guestChat : undefined
   const endingDropsTurns = count > 0 && (sendError || pending.current.some(turn => turn.composer === 'retry'))
   return <section className={chat ? 'gc-controls' : 'voice-handover'} aria-label={title}>
     {chat ? <GuestChatComposer humanCall={view?.phase === 'waiting' || view?.phase === 'staff' ? view.phase : undefined} t={(de, en) => t === strings.de ? de : en}
       message={message} change={setMessage} send={e => sendText(e)} attach={chat.attach}
+      phoneSlot={chat.phoneSlot} teamCallOnHold={view?.teamCallOnHold} ringDisabled={!view || busy || count > 0 || statusError} ring={() => {
+        if (latest.current?.phase === 'assistant' && !latest.current.teamCallOnHold && !pending.current.length && !busyRef.current)
+          enqueue(t === strings.de ? guestCallRequest.de : guestCallRequest.en)
+      }}
       disabled={!view || busy || count >= 6} microphone={!!stream} opening={opening}
       micAction={canUseMic ? micAction : undefined} micHint={captureInterrupted && canTranscribe ? t.capturePaused : micHint}
       suspend={chat.attachmentOpen} start={() => void startMic()} stop={() => void stopMic()} /> : <>
     <h2>{title}</h2>
     {status && <p role="status">{status}{staffSession && <small title={responsible}> · {staffSession}</small>}</p>}</>}
+    {mainTeamCall && view && !canUseMic && <p role="status">{t.audioUnavailable}</p>}
     {statusError && <p role="alert">{t.getFailed} <button type="button" onClick={() => void refresh()}>{t.retry}</button></p>}
     {commandError && <p role="alert">{t.updateFailed}</p>}
     {role === 'staff' && view?.proposal && <section className="call-work-plan" aria-label={t.proposal}>
@@ -582,13 +631,14 @@ function CallControls({
     {maySpeak && view && <>
       {!chat && canUseMic && <><p>{captureInterrupted && canTranscribe ? t.capturePaused : micHint}</p>
       {stream || opening
-        ? <button type="button" onClick={() => void stopMic()}>{opening ? t.opening + ' · ' + t.stop : t.stop}</button>
+        ? <button type="button" onClick={() => void stopMic()}>{opening ? t.opening + ' · ' + t.stop : enterRoom ? t.leaveAudio : t.stop}</button>
         : <button type="button" disabled={busy || count >= 6} onClick={() => void startMic()}>{micAction}</button>}</>}
       {queuePaused && <p role="status">{t.paused}</p>}
       {micError && <p role="alert">{t.micFailed}</p>}
       {captureInterrupted && canTranscribe && !httpsAudio && <button type="button" onClick={() => {
         void mic.current?.context.resume().catch(() => setMicError(true))
       }}>{t.resumeCapture}</button>}
+      {audioAccessLost && enterRoom && !stream && <span role="status">{t.offline}</span>}
       {peerState === 'connecting' && <span role="status">{t.connecting}</span>}
       {peerState === 'connected' && <span role="status">{t.connected}</span>}
       {peerState && ['closed', 'disconnected', 'failed'].includes(peerState) && <span role="status">{t.offline} {peerState !== 'disconnected' && <button type="button" onClick={() => void retryAudio()}>{t.retryAudio}</button>}</span>}

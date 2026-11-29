@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useParams, useSearchParams } from 'react-router'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useParams, useSearchParams } from 'react-router'
 import type { GuestCaseView } from '@core/contracts'
 import { api, urls } from '../api/client'
 import { scopeOf, type Scope } from '../api/scope'
@@ -12,13 +12,14 @@ import type { CaptureResult } from '../capture/devices'
 import { findFixture } from '../fixtures'
 import { fixtureMediaUrl } from '../fixtures/media'
 import { GuestVoicePlayback } from '../voice/GuestVoicePlayback'
-import { IconMic } from '../app/icons'
+import { IconMic, IconPhone } from '../app/icons'
 import { liveEntryShown } from './logic'
 import { CaseCard } from './components/CaseCard'
 import { Composer } from './components/Composer'
 import { Conversation } from './components/Conversation'
 import { GuestHeader } from './components/GuestHeader'
 import { ReleasedCode } from './components/ReleasedCode'
+import { VideoRequest } from './components/VideoRequest'
 import { YourTurn } from './components/YourTurn'
 import { useGuestCase, type GuestCaseData } from './useGuestCase'
 
@@ -41,8 +42,7 @@ export function GuestCasePage() {
       <NowProvider frozen={data.now}>
         <MediaProvider resolve={resolveMedia}>
           {data.demo && <DemoBar name={data.demo} />}
-          <GuestHeader homeHref={`/c/${encodeURIComponent(token)}${data.demo ? '?demo=guest-home' : ''}`} place={place} />
-          <GuestCaseScreen token={token} data={data} lang={lang} />
+          <GuestCaseScreen key={JSON.stringify([token, caseId, data.demo])} token={token} data={data} place={place} />
         </MediaProvider>
       </NowProvider>
     </LanguageScope>
@@ -70,52 +70,101 @@ function usePlace(token: string, demo: string | null): string | undefined {
   return state.scope === scope ? state.place : undefined
 }
 
-function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCaseData; lang: Lang }) {
+function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCaseData; place?: string }) {
   const { t } = useI18n()
   const now = useNow()
   const [params, setParams] = useSearchParams()
+  const { hash } = useLocation()
   const askedForVideo = params.get('live') === '1'
   const [capture, setCapture] = useState<{ mode: CaptureMode; maxVideoSeconds: number } | null>(null)
   const { view, actions } = data
   const maxVideoSeconds = view?.pendingAsk?.kind === 'media' ? view.pendingAsk.maxVideoSeconds : DEFAULT_VIDEO_SECONDS
 
+  const homeHref = `/c/${encodeURIComponent(token)}${data.demo ? '?demo=guest-home' : ''}`
+  const withTeam = view?.handledBy === 'team'
+  const [voiceOpen, setVoiceOpen] = useState(false)
+  const [callFailed, setCallFailed] = useState(false)
+  const voiceSummary = useRef<HTMLElement>(null)
+  const [focusCall, setFocusCall] = useState(false)
+  const visitedCallLink = useRef(false)
+  const callLink = hash === '#team-call' && !data.demo && !data.loadError && !!view && !view.resolved && (withTeam || view.canRequestHuman)
+  useEffect(() => {
+    if (!callLink || visitedCallLink.current) return
+    visitedCallLink.current = true
+    setVoiceOpen(true)
+    setFocusCall(true)
+  }, [callLink])
+  useEffect(() => {
+    if (!focusCall || !voiceOpen || !voiceSummary.current) return
+    voiceSummary.current.focus({ preventScroll: true })
+    voiceSummary.current.scrollIntoView({ block: 'nearest' })
+    setFocusCall(false)
+  }, [focusCall, voiceOpen, askedForVideo])
+  useEffect(() => { if (withTeam) setVoiceOpen(true) }, [withTeam])
+
   // A load error wins over any view: after a 401 or 404 nothing of the case stays on screen.
   if (!view || data.loadError) {
     return (
-      <main className="guest">
-        {data.loadError ? (
-          <section className="case-card case-card--message" role="alert">
-            <p className="status status--small">{errorText(t, data.loadError)}</p>
-            <button type="button" className="btn btn--secondary" onClick={data.reload}>
-              {t('common.retry')}
-            </button>
-          </section>
-        ) : (
-          <section className="case-card case-card--loading" aria-busy="true">
-            <p className="status status--small">{t('common.loading')}</p>
-          </section>
-        )}
-      </main>
+      <>
+        <GuestHeader homeHref={homeHref} place={place} />
+        <main className="guest">
+          {data.loadError ? (
+            <section className="case-card case-card--message" role="alert">
+              <p className="status status--small">{errorText(t, data.loadError)}</p>
+              <button type="button" className="btn btn--secondary" onClick={data.reload}>
+                {t('common.retry')}
+              </button>
+            </section>
+          ) : (
+            <section className="case-card case-card--loading" aria-busy="true">
+              <p className="status status--small">{t('common.loading')}</p>
+            </section>
+          )}
+        </main>
+      </>
     )
   }
 
-  const startLive = () => void actions.startLive(lang)
+  const requestVideo = () => void actions.requestVideo()
 
-  if (askedForVideo && view.canStartLiveSession && !view.resolved) {
+  const leaveInvite = () => {
+    actions.leaveVideoSetup()
+    if (!askedForVideo) return
+    const next = new URLSearchParams(params)
+    next.delete('live')
+    setParams(next, { replace: true })
+  }
+  const openTeamCall = async () => {
+    setCallFailed(false)
+    if (askedForVideo || data.videoSetup) leaveInvite()
+    if (!withTeam && !(await actions.human())) {
+      setCallFailed(true)
+      return
+    }
+    setVoiceOpen(true)
+    setFocusCall(true)
+  }
+  const header = <GuestHeader homeHref={homeHref} place={place} callBusy={data.busy} inTeamCall={withTeam}
+    onCall={!view.resolved && (view.canRequestHuman || withTeam) ? () => void openTeamCall() : undefined} />
+
+  if (data.videoSetup || (askedForVideo && !callLink)) {
     return (
-      <main className="guest guest--case">
-        <section className="case-card live-invite" aria-labelledby="live-invite-heading">
-          <h1 id="live-invite-heading">{lang === 'de' ? 'Das Problem live zeigen' : 'Show us the problem live'}</h1>
-          <p>{lang === 'de' ? 'Der Sprachassistent kann sehen, was du zeigst, und direkt antworten. Im nächsten Schritt entscheidest du über Kamera und Aufnahme.' : 'The voice assistant can see what you show and respond. On the next screen, you choose whether to turn on the camera and allow recording.'}</p>
-          <button className="btn btn--live" type="button" onClick={startLive} disabled={data.liveState === 'starting'}>
-            {data.liveState === 'starting' ? t('guest.liveStarting') : lang === 'de' ? 'Zum Videoanruf' : 'Continue to video call'}
-          </button>
-          {data.liveState === 'unavailable' && <p role="status">{t('guest.liveUnavailable')}</p>}
-          <button className="link-button" type="button" onClick={() => { const next = new URLSearchParams(params); next.delete('live'); setParams(next, { replace: true }) }}>
-            {lang === 'de' ? 'Im Chat bleiben' : 'Stay in chat'}
-          </button>
-        </section>
-      </main>
+      <>
+        {header}
+        <main className="guest guest--case">
+          <section className="case-card live-invite" aria-labelledby="live-invite-heading">
+            <h1 id="live-invite-heading">{t(view.resolved ? 'guest.resolved' : 'guest.liveInviteTitle')}</h1>
+            {view.resolved
+              ? <p>{t('guest.liveInviteClosed')}</p>
+              : data.videoSetup ? <>
+                <p>{t('guest.videoJoinInstructions')}</p>
+                <a className="btn btn--live" href={data.videoSetup.sandboxJoinUrl} target="_blank" rel="noopener noreferrer">{t('guest.videoJoinSandbox')}</a>
+                <a className="btn btn--secondary" href={data.videoSetup.url} target="_blank" rel="noopener noreferrer">{t('guest.videoSendRequest')}</a>
+              </> : <VideoRequest state={data.liveState} onRequest={requestVideo} />}
+            <button className="link-button" type="button" onClick={leaveInvite}>{t('guest.liveStayInChat')}</button>
+          </section>
+        </main>
+      </>
     )
   }
 
@@ -126,7 +175,22 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
 
   return (
     <>
+      {header}
       <main className="guest guest--case">
+        {callFailed && data.actionError && <p className="field-hint is-urgent" role="alert">{errorText(t, data.actionError)}</p>}
+        <details className="voice-toggle" open={voiceOpen} onToggle={event => setVoiceOpen(event.currentTarget.open)}>
+          <summary className="voice-toggle__summary" ref={voiceSummary}>
+            {withTeam || callLink ? <IconPhone size={20} /> : <IconMic size={20} />}
+            <span>{t(withTeam || callLink ? 'guest.teamCall' : 'guest.voiceToggle')}</span>
+          </summary>
+          {callLink && !withTeam ? (
+            <div className="g-voice">
+              <button type="button" className="btn btn--primary" onClick={() => void openTeamCall()} disabled={data.busy}>
+                {t('guest.callTeam')}
+              </button>
+            </div>
+          ) : <VoiceSlot token={token} view={view} demo={!!data.demo} />}
+        </details>
         {data.notice && (
           <p className="toast" role="status">
             {data.notice === 'demo' ? t('common.demoNotSent') : data.notice === 'live_demo' ? t('guest.liveDemo') : t('guest.humanAsked')}
@@ -138,10 +202,9 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
           stream={data.stream}
           humanBusy={data.busy}
           humanAsked={data.humanAsked}
-          onHuman={() => void actions.human()}
+          onHuman={() => void openTeamCall()}
           liveState={data.liveState}
-          onLive={startLive}
-          onVideo={() => setCapture({ mode: 'video', maxVideoSeconds })}
+          onLive={requestVideo}
         />
         {view.pendingAsk && (
           <YourTurn
@@ -155,7 +218,7 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
             onAnswer={(request) => void actions.answer(request)}
             onFinding={actions.answer}
             onCapture={(mode, maxVideoSeconds) => setCapture({ mode, maxVideoSeconds })}
-            onLive={startLive}
+            onLive={requestVideo}
             onPlanConfirm={(answers) => void actions.confirmPlan(answers)}
             onPlanCorrect={(text) => void actions.correctPlan(text)}
             onVerificationStart={actions.verificationStart}
@@ -164,7 +227,6 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
         )}
         {!data.demo && view.releases?.map(item => <ReleasedCode key={JSON.stringify([token,view.caseId,item.id])} token={token} caseId={view.caseId} item={item} />)}
         <Conversation messages={view.messages} now={now} />
-        <VoiceToggle token={token} view={view} demo={!!data.demo} />
       </main>
       <div className="composer-dock">
         <Composer
@@ -173,36 +235,13 @@ function GuestCaseScreen({ token, data, lang }: { token: string; data: GuestCase
           onVoice={(result) => void actions.upload(result)}
           onPhoto={() => setCapture({ mode: 'photo', maxVideoSeconds })}
           onVideo={() => setCapture({ mode: 'video', maxVideoSeconds })}
-          onLive={liveEntryShown(view) ? startLive : undefined}
+          onLive={liveEntryShown(view) ? requestVideo : undefined}
           liveState={data.liveState}
           maxVideoSeconds={maxVideoSeconds}
         />
       </div>
       {capture && <CaptureSheet mode={capture.mode} maxVideoSeconds={capture.maxVideoSeconds} onClose={() => setCapture(null)} onSubmit={uploadWithMessage} />}
     </>
-  )
-}
-
-/**
- * Read-aloud and the guest side of a team call (owned by the voice team), folded behind "Sprechen statt tippen"
- * below the conversation, so its own text box does not sit next to the composer as a second message input. It
- * stays mounted while folded (a running call keeps going) and opens by itself once the team has the case.
- */
-function VoiceToggle({ token, view, demo }: { token: string; view: GuestCaseView; demo: boolean }) {
-  const { t } = useI18n()
-  const withTeam = view.handledBy === 'team'
-  const [open, setOpen] = useState(withTeam)
-  useEffect(() => {
-    if (withTeam) setOpen(true)
-  }, [withTeam])
-  return (
-    <details className="voice-toggle" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="voice-toggle__summary">
-        <IconMic size={20} />
-        <span>{t('guest.voiceToggle')}</span>
-      </summary>
-      <VoiceSlot token={token} view={view} demo={demo} />
-    </details>
   )
 }
 

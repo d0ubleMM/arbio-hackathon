@@ -69,6 +69,15 @@ export class VoiceSegments {
   }
 }
 
+interface StaffCallView { callId?: string; ownerId?: string; ownsCall?: boolean }
+
+/** A permission gesture belongs to this staff session, even when a second tab replaces the login cookie. */
+export function staffMicrophoneSeat(view?: StaffCallView) {
+  if (!view?.ownsCall || !view.callId || !view.ownerId) return
+  const { callId, ownerId } = view
+  return { ownerId, current: (v?: StaffCallView) => v?.ownsCall === true && v.callId === callId && v.ownerId === ownerId }
+}
+
 export interface CallMicrophone {
   context: AudioContext
   stream: MediaStream

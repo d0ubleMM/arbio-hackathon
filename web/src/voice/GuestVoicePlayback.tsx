@@ -37,7 +37,7 @@ function GuestCall(props: VoiceProps) {
   const [phase, setPhase] = useState<'assistant' | 'waiting' | 'staff'>('assistant')
   return <>
     <GuestPlaybackControls {...props} handledBy={phase === 'assistant' ? props.handledBy : 'team'} />
-    <VoiceHandover compact={props.compact} caseId={props.caseId} token={props.token} language={props.language}
+    <VoiceHandover guestCaseHandler={props.handledBy ?? 'assistant'} compact={props.compact} caseId={props.caseId} token={props.token} language={props.language}
       basePath={props.caseApiBase ? props.caseApiBase + '/call' : undefined} onPhaseChange={setPhase} />
   </>
 }
@@ -66,6 +66,7 @@ export function GuestPlaybackControls({ token, caseId, caseApiBase, language, me
   }, [available])
   useLayoutEffect(() => { setLatest(player.current?.update(messages, handledBy)) }, [messages, handledBy])
 
+  if (paused && !caseApiBase) return null
   const feedback = paused ? t.team : !available || status === 'unavailable' ? t.unavailable : status === 'blocked' ? t.blocked : ''
   return (
     <section aria-label={t.label} className="guest-voice-playback">

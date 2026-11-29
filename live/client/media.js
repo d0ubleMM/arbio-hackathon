@@ -5,24 +5,29 @@ export async function startMic(ctx, onChunk) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
   })
-  await ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url))
-  const src = ctx.createMediaStreamSource(stream)
-  const node = new AudioWorkletNode(ctx, 'mic-processor')
-  const sinkGain = ctx.createGain()
-  sinkGain.gain.value = 0 // keep the node pulled without hearing yourself
-  src.connect(node).connect(sinkGain).connect(ctx.destination)
-  node.port.onmessage = (e) => {
-    if (e.data?.type === 'pcm') onChunk(e.data.buffer, e.data.level)
-  }
-  return {
-    /** The raw microphone track, for publishing into a media room. */
-    track: stream.getAudioTracks()[0] ?? null,
-    stop() {
-      node.port.onmessage = null
-      stream.getTracks().forEach((t) => t.stop())
-      src.disconnect()
-      node.disconnect()
-    },
+  try {
+    await ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url))
+    const src = ctx.createMediaStreamSource(stream)
+    const node = new AudioWorkletNode(ctx, 'mic-processor')
+    const sinkGain = ctx.createGain()
+    sinkGain.gain.value = 0 // keep the node pulled without hearing yourself
+    src.connect(node).connect(sinkGain).connect(ctx.destination)
+    node.port.onmessage = (e) => {
+      if (e.data?.type === 'pcm') onChunk(e.data.buffer, e.data.level)
+    }
+    return {
+      /** The raw microphone track, for publishing into a media room. */
+      track: stream.getAudioTracks()[0] ?? null,
+      stop() {
+        node.port.onmessage = null
+        stream.getTracks().forEach((t) => t.stop())
+        src.disconnect()
+        node.disconnect()
+      },
+    }
+  } catch (error) {
+    stream.getTracks().forEach(track => track.stop())
+    throw error
   }
 }
 
@@ -33,6 +38,9 @@ export class PcmPlayer {
     this.rate = 24000
     this.next = 0
     this.sources = new Set()
+    ctx.addEventListener('statechange', () => {
+      if (ctx.state !== 'running') this.flush()
+    })
   }
   setRate(rate) {
     this.rate = rate
@@ -43,6 +51,11 @@ export class PcmPlayer {
   enqueue(arrayBuffer) {
     const n = Math.floor(arrayBuffer.byteLength / 2)
     if (!n) return
+    const queuedSeconds = Math.max(0, this.next - this.ctx.currentTime)
+    if (this.ctx.state !== 'running' || queuedSeconds + n / this.rate > 15 || this.sources.size >= 1024) {
+      this.flush()
+      return
+    }
     const pcm = new Int16Array(arrayBuffer, 0, n)
     const buf = this.ctx.createBuffer(1, n, this.rate)
     const ch = buf.getChannelData(0)

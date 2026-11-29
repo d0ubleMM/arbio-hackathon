@@ -390,7 +390,7 @@ describe('reconcile: S04 front building, central heating', () => {
     expect(call?.team).toBe('guest_comms')
     expect(call?.urgency).toBe('now')
     expect(call?.text).toBe(
-      'Bitte rufen Sie den Notdienst der Hausverwaltung (Petra Brandl) wegen „Zentralheizung des Hauses ausgefallen“ in Lindenhof (Front building) an und notieren Sie die Antwort hier.',
+      'Bitte ruf den Notdienst der Hausverwaltung (Petra Brandl) wegen „Zentralheizung des Hauses ausgefallen“ in Lindenhof (Front building) an und notiere die Antwort hier.',
     )
     // Nobody from Arbio touches the building's heating: no craftsman is sent.
     expect(ofType(first, 'ticket.dispatch_requested')).toEqual([])
@@ -449,7 +449,7 @@ describe('reconcile: building incidents', () => {
     expect(call?.caseIds).toEqual([anna, camille])
     const asked = ofType(after, 'question.asked')
     expect(asked.map((q) => [q.kind, q.team, q.urgency, q.ticketId])).toEqual([['exception', 'guest_comms', 'now', call?.ticketId]])
-    expect(asked[0]?.text).toMatch(/^Bitte rufen Sie den Notdienst der Hausverwaltung \(Petra Brandl\) wegen „/)
+    expect(asked[0]?.text).toMatch(/^Bitte ruf den Notdienst der Hausverwaltung \(Petra Brandl\) wegen „/)
     expect(ofType(after, 'ticket.dispatch_requested')).toEqual([])
   })
 })

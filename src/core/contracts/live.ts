@@ -10,7 +10,7 @@
  * - The CASE ENGINE (directory /src) turns that result into facts, a plan the guest confirms, and tickets.
  *
  * This file is deliberately self-contained (no imports) so that both sides can depend on it.
- * Nothing in these types may carry personal data: no names, phone numbers, e-mail addresses or door codes.
+ * Case briefs and persisted results exclude guest names, phone numbers, e-mail addresses and access codes.
  */
 
 export type LiveSessionId = string
@@ -174,7 +174,7 @@ export interface LivePoint {
 
 /** Client to server. Binary frames (microphone audio, 16-bit PCM) may be sent alongside these JSON messages. */
 export type LiveClientMessage =
-  | { type: 'hello'; sessionToken: string; consent: { recording: boolean }; capabilities: { camera: boolean; microphone: boolean } }
+  | { type: 'hello'; sessionToken: string; consent: { recording: boolean; geminiLive?: boolean }; capabilities: { camera: boolean; microphone: boolean } }
   | { type: 'audio_format'; encoding: 'pcm16'; sampleRate: number; channels: 1 }
   /** Low-rate, low-resolution preview frame. */
   | { type: 'frame'; ts: number; width: number; height: number; jpegBase64: string; sceneChanged?: boolean; detail?: {box: LiveBox; jpegBase64: string} }
@@ -339,9 +339,9 @@ export interface LiveSocket {
 /** Implemented by the live engine, called by the server. */
 export interface LiveInspectionService {
   /**
-   * opts.redact: the reservation's redactor of the host. The session applies it to everything the guest says or
-   * types before captions, transcript, history and the model see it (its own pattern redaction stays as a second
-   * layer), so names and codes of this stay never reach a provider.
+   * The host supplies the reservation redactor for typed input, captions, history and recorded findings.
+   * A guest who starts a native Gemini Live call shares their microphone audio before transcription and
+   * preview frames while the camera is on. Recording consent separately controls evidence capture.
    */
   create(
     brief: LiveSessionBrief,
@@ -349,5 +349,7 @@ export interface LiveInspectionService {
   ): Promise<{ sessionId: LiveSessionId; sessionToken: string; expiresAt: string }>
   /** Returns true only after authenticating the guest connection. Re-attaching with the same token resumes the session. */
   attach(sessionToken: string, socket: LiveSocket): boolean
+  /** Admission can also wait for an ended session whose report is still being filed. */
+  hasSession?(sessionId: LiveSessionId, includeFinishing?: boolean): boolean
   end(sessionId: LiveSessionId, reason: LiveEndReason): Promise<void>
 }

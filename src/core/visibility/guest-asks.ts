@@ -50,6 +50,8 @@ const liveAsk: AskFinder = (c, { language }) =>
 const selfHelpAsk: AskFinder = (c, { language, playbook }) => {
   const latest = c.selfHelp.at(-1)
   if (latest === undefined || latest.worked !== undefined) return undefined
+  // Once the team asks about a completed visit, an earlier DIY step no longer owns the guest's reply.
+  if (handedToTeam(c) && c.resolution.checkSentAt && !isAfter(latest.at, c.resolution.checkSentAt)) return undefined
   const check = playbook?.selfHelp.find((s) => s.id === latest.stepId)?.successCheck
   const question = check === undefined ? text('ask.selfHelp', language) : text('ask.selfHelpCheck', language, { check: pick(check, language) })
   return { kind: 'self_help_result', stepId: latest.stepId, question }

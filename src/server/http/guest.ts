@@ -5,7 +5,8 @@ import type {
   CaseId,
   CaseState,
   EventPayload,
-  GuestLiveStartResponse,
+  GuestCaseView,
+  GuestVideoEntry,
   GuestMediaResponse,
   HttpDeps,
   NewEvent,
@@ -18,6 +19,11 @@ import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
 import { COST, guestCaseGrant, guestGrant, limit, own, viewDeps } from './guards'
 import { guestOwnsCase } from '@core/guest-access'
+import { liveCaseAccessible } from '@core/live-access'
+import { requestsHumanCall } from '@shared/human-call-intent'
+import { handedToTeam } from '@core/visibility/shared'
+import { callLifecycle } from '../voice-handover/coordinator'
+import { latestReview } from '../voice-handover/proposal'
 import { caseReleases } from '@core/visibility/guest-releases'
 import { grantRelease, registerGuestRelease } from './guest-release'
 import { serveMedia } from './media'
@@ -47,8 +53,23 @@ import { MAX_GUEST_MEDIA_PER_CASE } from '../engine/media-budget'
 
 const guestActor = (reservationId: ReservationId): Actor => ({ kind: 'guest', reservationId })
 
+function withVideoAvailability(deps: HttpDeps, world: WorldState, view: GuestCaseView): GuestCaseView {
+  const item = own(world.cases, view.caseId)
+  return item && deps.config.features.liveInspection && liveCaseAccessible(item, deps.directory, deps.clock.now()) &&
+    deps.guestWhatsApp?.videoEntry && deps.guestWhatsApp.available(item.reservationId) ? { ...view, whatsappVideoAvailable: true } : view
+}
+
+function caseView(deps: HttpDeps, world: WorldState, caseId: CaseId): GuestCaseView {
+  return withVideoAvailability(deps, world, deps.core.visibility.guestCase(world, caseId, viewDeps(deps)))
+}
+
 function guestCaseJson(c: Context<AppEnv>, deps: HttpDeps, caseId: CaseId): Response {
-  return c.json(deps.core.visibility.guestCase(deps.engine.world(), caseId, viewDeps(deps)))
+  return c.json(caseView(deps, deps.engine.world(), caseId))
+}
+
+function currentCaseAccessError(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId): Response | undefined {
+  if (!guestOwnsCase(own(deps.engine.world().cases, caseId), deps.directory.getReservation(reservationId))) return fail(c, 'not_found')
+  if (deps.tokens.verifyGuestToken(c.req.param('token') ?? '')?.reservationId !== reservationId) return fail(c, 'unauthorized')
 }
 
 /** Appends the guest's events and answers with the guest's view of the case after the loop went quiet. */
@@ -58,11 +79,33 @@ async function submitAndView(c: Context<AppEnv>, deps: HttpDeps, reservationId: 
   const token = c.req.param('token') ?? ''
   const current = (world:WorldState) => deps.tokens.verifyGuestToken(token)?.reservationId === reservationId &&
     guestOwnsCase(own(world.cases,caseId),deps.directory.getReservation(reservationId)) && (!when || when(world))
-  const written = await deps.engine.submit(events,current)
-  if (!guestOwnsCase(own(deps.engine.world().cases,caseId),deps.directory.getReservation(reservationId))) return fail(c,'not_found')
-  if (deps.tokens.verifyGuestToken(token)?.reservationId !== reservationId) return fail(c,'unauthorized')
+  const written = await deps.engine.submit(events, current, { atomic: events.length > 1 })
+  const refused = currentCaseAccessError(c, deps, reservationId, caseId)
+  if (refused) return refused
   if (written.length === 0) return conflict(c)
   return guestCaseJson(c, deps, caseId)
+}
+
+/** Only a new request made during the same assistant-owned episode may ring the desk. */
+function callRequestRevision(deps: HttpDeps, world: WorldState, caseId: CaseId): number | undefined {
+  const current = own(world.cases, caseId)
+  if (!current || current.status === 'resolved' || handedToTeam(current)) return undefined
+  const history = deps.engine.eventsOfCase(caseId)
+  const call = callLifecycle(history)
+  if (call.phase === 'assistant' && latestReview(history)?.status !== 'review') return call.phaseRevision
+}
+
+async function submitGuestText(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, text: string) {
+  const message: EventPayload = { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text, via: 'chat', mediaIds: [] }
+  const revision = requestsHumanCall(text) ? callRequestRevision(deps, deps.engine.world(), caseId) : undefined
+  if (revision !== undefined) {
+    const stillEligible = (world: WorldState) => callRequestRevision(deps, world, caseId) === revision
+    // Request first: schedule the handover before any secondary inference from this message.
+    const result = await submitAndView(c, deps, reservationId, caseId, [{ type: 'human.requested', caseId }, message], stillEligible)
+    if (result.status !== 409 || stillEligible(deps.engine.world())) return result
+    // Ownership changed while queued. Retain the original chat line without ringing the desk twice.
+  }
+  return submitAndView(c, deps, reservationId, caseId, [message])
 }
 
 /** Fact keys the agent asked this guest about: the open ask and every earlier question in the chat. */
@@ -145,7 +188,18 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
   on(app, 'guestHome', (c) => {
     const grant = guestGrant(c, deps, COST.read)
     if (!grant.ok) return grant.response
-    return c.json(deps.core.visibility.guestHome(deps.engine.world(), grant.reservationId, viewDeps(deps)))
+    const world = deps.engine.world()
+    const home = deps.core.visibility.guestHome(world, grant.reservationId, viewDeps(deps))
+    return c.json(deps.guestWhatsApp?.available(grant.reservationId)
+      ? { ...home, whatsappAvailable: true, cases: home.cases.map(view => withVideoAvailability(deps, world, view)) }
+      : home)
+  })
+
+  on(app, 'guestWhatsApp', c => {
+    const grant = guestGrant(c, deps, COST.write)
+    if (!grant.ok) return grant.response
+    const url = deps.guestWhatsApp?.invite(grant.reservationId)
+    return url ? c.json({ url }) : fail(c, 'not_found')
   })
 
   on(app, 'guestOpenCase', async (c) => {
@@ -167,9 +221,7 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     })
     if (!caseId || deps.tokens.verifyGuestToken(token)?.reservationId !== grant.reservationId) return fail(c,'unauthorized')
     if (body.data.text === undefined) return guestCaseJson(c, deps, caseId)
-    return submitAndView(c, deps, grant.reservationId, caseId, [
-      { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text: body.data.text, via: 'chat', mediaIds: [] },
-    ])
+    return submitGuestText(c, deps, grant.reservationId, caseId, body.data.text)
   })
 
   on(app, 'guestCase', (c) => {
@@ -190,7 +242,7 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
       pingMs: ctx.options.pingMs,
       render: (world) => {
         if (!guestOwnsCase(own(world.cases, caseId),deps.directory.getReservation(reservationId))) throw new Error('case gone')
-        return deps.core.visibility.guestCase(world, caseId, viewDeps(deps))
+        return caseView(deps, world, caseId)
       },
       touches: (_batch, world) => {
         const lastSeq = own(world.cases, caseId)?.lastSeq ?? -1
@@ -209,9 +261,7 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!grant.ok) return grant.response
     const body = await readJson(c, schema.guestMessage)
     if (!body.ok) return body.response
-    return submitAndView(c, deps, grant.reservationId, grant.caseId, [
-      { type: 'guest.message_received', caseId: grant.caseId, messageId: deps.ids.next('message'), text: body.data.text, via: 'chat', mediaIds: [] },
-    ])
+    return submitGuestText(c, deps, grant.reservationId, grant.caseId, body.data.text)
   })
 
   on(app, 'guestAnswer', async (c) => {
@@ -263,7 +313,14 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!grant.ok) return grant.response
     const body = await readJson(c, schema.empty)
     if (!body.ok) return body.response
-    return submitAndView(c, deps, grant.reservationId, grant.caseId, [{ type: 'human.requested', caseId: grant.caseId }])
+    const { caseId, reservationId } = grant
+    const revision = callRequestRevision(deps, deps.engine.world(), caseId)
+    const currentView = () => currentCaseAccessError(c, deps, reservationId, caseId) ?? guestCaseJson(c, deps, caseId)
+    if (revision === undefined) return currentView()
+    const stillEligible = (world: WorldState) => callRequestRevision(deps, world, caseId) === revision
+    const response = await submitAndView(c, deps, reservationId, caseId, [{ type: 'human.requested', caseId }], stillEligible)
+    if (response.status === 409 && !stillEligible(deps.engine.world())) return currentView()
+    return response
   })
 }
 
@@ -308,11 +365,14 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     if (!deps.config.features.liveInspection) return fail(c, 'unavailable')
     const body = await readJson(c, schema.empty)
     if (!body.ok) return body.response
-    const result = await deps.engine.startLiveSession({ caseId: grant.caseId })
-    const response: GuestLiveStartResponse = result.ok
-      ? { ok: true, sessionToken: result.sessionToken, socketPath: LIVE_SOCKET_PATH, pagePath: LIVE_PAGE_PATH }
-      : { ok: false, reason: result.reason }
-    return c.json(response)
+    // Recheck after reading the request. A booking correction can change the guest or apartment mid-request.
+    const { caseId, reservationId } = grant
+    const denied = currentCaseAccessError(c, deps, reservationId, caseId)
+    if (denied) return denied
+    if (!liveCaseAccessible(own(deps.engine.world().cases, caseId), deps.directory, deps.clock.now()) ||
+        !deps.guestWhatsApp?.available(reservationId)) return fail(c, 'unavailable')
+    const entry = deps.guestWhatsApp.videoEntry?.(reservationId, caseId)
+    return entry ? c.json<GuestVideoEntry>(entry) : fail(c, 'unavailable')
   })
 }
 

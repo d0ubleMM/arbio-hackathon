@@ -38,6 +38,9 @@ const AT_BACKUP = fact('access.at_backup_key')
 const BACKUP_USED = fact('access.backup_key_used')
 const DANGER = fact('access.person_in_danger')
 const BACKUP_STORAGE = fact('lock.backup.key_storage')
+const LOCK_TYPE = fact('lock.type')
+// Set by the decision module once the key box code was delivered to the verified guest (never the code itself).
+const BACKUP_CODE_SENT = fact('access.backup_code_sent')
 
 // Set by the proactive layer from the devices, the job plan and the codes, before any guest writes (S02, S05).
 const BATTERY_LOW = fact('access.lock_battery_low')
@@ -61,6 +64,7 @@ const proactiveAccessFacts: FactSpec[] = [
   proactiveFact(CODE_CHANGE, 'boolean', 'From the codes: true if the shared house door code changes during this stay.'),
   proactiveFact(NO_BACKUP, 'boolean', 'From the unit data: true if the flat has no backup key, backup code or key box.'),
   proactiveFact(TONIGHT, 'boolean', 'From the booking: true if the stay starts today at or after 18:00 local time.'),
+  proactiveFact(BACKUP_CODE_SENT, 'boolean', 'From the system: true once the code of the backup key box was delivered to the verified guest. Never set from what a guest says.'),
   proactiveFact(
     AT_DOOR,
     'boolean',
@@ -79,6 +83,11 @@ const needsBackupKey: Condition = allOf(
   anyOf(lockNotReacting, is(STATUS, 'code_not_working')),
   not(is(INSIDE, true)),
 )
+/** The door fell shut behind the guest: the apartment door by definition, so nobody is asked which door. */
+const lockedOut: Condition = allOf(is(STATUS, 'locked_out'), not(is(INSIDE, true)))
+const codeOpensDoor: Condition = allOf(is(LOCK_TYPE, 'smart_lock'), not(lockNotReacting), not(is(DEVICE_OFFLINE, true)))
+/** Locked out of a flat whose door only a key opens: the key is inside, so only the team on call gets the guest in. */
+const lockedOutNeedsOnCall: Condition = allOf(lockedOut, not(is(LOCK_TYPE, 'smart_lock')))
 
 export const accessPlaybook: Playbook = {
   id: 'access',
@@ -239,12 +248,26 @@ export const accessPlaybook: Playbook = {
       liveCoachable: false,
     },
     {
+      // Locked out of a flat with a keypad: the door still opens with the personal code, also at night.
+      id: 'open_with_personal_code',
+      when: allOf(lockedOut, codeOpensDoor),
+      instruction: {
+        en: 'Your apartment door opens with your personal code, also when the key or a card is inside: type the code from your check-in message on the keypad next to the door and finish with the confirm key (check mark or key symbol). If you do not have the code at hand, write "send code" and I will send it again after a short confirmation by text message.',
+        de: 'Deine Wohnungstür öffnest du mit deinem persönlichen Code, auch wenn der Schlüssel oder eine Karte drinnen liegt: Gib den Code aus deiner Check-in-Nachricht am Tastenfeld neben der Tür ein und drück am Ende die Bestätigungstaste (Haken oder Schlüsselsymbol). Hast du den Code nicht zur Hand, schreib „Code senden“, dann schicke ich ihn dir nach einer kurzen Bestätigung per SMS noch einmal.',
+      },
+      requiresAttributes: [],
+      successCheck: { en: 'The lock turns and the door opens.', de: 'Das Schloss dreht sich und die Tür geht auf.' },
+      resolves: { fact: INSIDE, value: true },
+      maxAttempts: 1,
+      liveCoachable: false,
+    },
+    {
       id: 'go_to_backup_key',
       // The lock does not react: retyping cannot help, the backup key can.
       when: needsBackupKey,
       instruction: {
-        en: 'There is a backup key for your apartment. Where to find it: {{unit.lock.backup.location}} Tell me when you are standing at the key box so I can check the next step.',
-        de: 'Für deine Wohnung gibt es einen Ersatzschlüssel. So findest du ihn: {{unit.lock.backup.location}} Sag mir Bescheid, wenn du an der Schlüsselbox stehst, dann prüfe ich den nächsten Schritt.',
+        en: 'There is a backup key for your apartment. Where to find it: {{unit.lock.backup.location}} Write to me when you are standing at the key box. You then confirm with a short code by text message that it is you, and the code of the box appears here in the chat.',
+        de: 'Für deine Wohnung gibt es einen Ersatzschlüssel. So findest du ihn: {{unit.lock.backup.location}} Schreib mir, sobald du an der Schlüsselbox stehst. Dann bestätigst du mit einem kurzen Code per SMS, dass du es bist, und der Code der Box erscheint hier im Chat.',
       },
       requiresAttributes: ['lock.backup.location'],
       successCheck: { en: 'The guest stands at the key box.', de: 'Der Gast steht an der Schlüsselbox.' },
@@ -254,10 +277,11 @@ export const accessPlaybook: Playbook = {
     },
     {
       id: 'open_key_box',
-      when: allOf(is(AT_BACKUP, true), not(is(INSIDE, true))),
+      // Only once the code was delivered: the text refers to it, and a code nobody sent cannot be set.
+      when: allOf(is(AT_BACKUP, true), is(BACKUP_CODE_SENT, true), not(is(INSIDE, true))),
       instruction: {
-        en: 'Please set the code from my secure message on the key box and pull the lid. Take the key, open the apartment and keep the key with you during your stay. Please tell me once you are inside.',
-        de: 'Stell bitte den Code aus meiner sicheren Nachricht an der Schlüsselbox ein und zieh den Deckel auf. Nimm den Schlüssel, öffne die Wohnung und behalte den Schlüssel während deines Aufenthalts bei dir. Sag mir bitte Bescheid, sobald du drinnen bist.',
+        en: 'Please set the code that is now shown here in the chat on the key box and pull the lid. Take the key, open the apartment and keep the key with you during your stay.',
+        de: 'Stell bitte den Code, der jetzt hier im Chat steht, an der Schlüsselbox ein und zieh den Deckel auf. Nimm den Schlüssel, öffne die Wohnung und behalte den Schlüssel während deines Aufenthalts bei dir.',
       },
       requiresAttributes: [],
       successCheck: { en: 'The guest is inside with the backup key.', de: 'Der Gast ist mit dem Ersatzschlüssel in der Wohnung.' },
@@ -331,7 +355,8 @@ export const accessPlaybook: Playbook = {
     },
     {
       id: 'no_way_in_on_call',
-      when: allOf(stillOutside, known(STATUS)),
+      // Also at once for a guest locked out of a flat with a key lock: there is nothing left to try first.
+      when: anyOf(allOf(stillOutside, known(STATUS)), lockedOutNeedsOnCall),
       team: 'local_ops',
       skill: 'on_call',
       scopeLevel: 'reservation',
@@ -512,8 +537,9 @@ export const accessPlaybook: Playbook = {
   systemActions: [
     {
       id: 'resend_personal_code',
-      // A lock the keypad cannot reach does not open with a fresh code either.
-      when: allOf(codeProblem, not(lockNotReacting), not(is(DEVICE_OFFLINE, true))),
+      // A lock the keypad cannot reach does not open with a fresh code either. A guest locked out of a flat
+      // with a keypad gets in with the code as well.
+      when: anyOf(allOf(codeProblem, not(lockNotReacting), not(is(DEVICE_OFFLINE, true))), allOf(lockedOut, codeOpensDoor)),
       action: 'resend_access_code',
       confirmation: {
         en: 'I have just sent you the code that is valid right now, as a separate secure message. Please type it slowly and tell me whether the door opens.',
@@ -537,8 +563,8 @@ export const accessPlaybook: Playbook = {
       when: allOf(is(AT_BACKUP, true), hasBackupKey),
       action: 'resend_access_code',
       confirmation: {
-        en: 'I have sent you the code of the key box as a separate secure message. Please tell me once you are inside.',
-        de: 'Ich habe dir den Code der Schlüsselbox als separate sichere Nachricht geschickt. Sag mir bitte Bescheid, sobald du drinnen bist.',
+        en: 'Thank you, that is confirmed. The code of the key box is now shown here in the chat, visible only to you.',
+        de: 'Danke, das ist bestätigt. Der Code der Schlüsselbox steht jetzt hier im Chat, nur für dich sichtbar.',
       },
     },
   ],

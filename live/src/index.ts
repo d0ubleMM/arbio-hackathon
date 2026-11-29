@@ -10,6 +10,7 @@ import { consoleLogger } from './types.ts'
 import { configFromEnv } from './config.ts'
 import { LiveInspectionManager } from './service.ts'
 import { createMockBrain } from './brain/mock.ts'
+import { geminiConversation } from './brain/conversation.ts'
 import { createGeminiBrain } from './brain/gemini.ts'
 import { createMockVoiceIn, createMockVoiceOut } from './voice/mock.ts'
 import { createGradiumVoiceIn, createGradiumVoiceOut } from './voice/gradium.ts'
@@ -48,6 +49,8 @@ export function createLiveInspection(opts: CreateLiveInspectionOptions): LiveIns
   const voiceOut =
     opts.voiceOut ??
     (config.voice === 'gradium' && config.gradium ? createGradiumVoiceOut(config.gradium, logger) : createMockVoiceOut({ msPerChar: config.mockMsPerChar }))
-  logger.info('live inspection ready', { brain: config.brain, voice: config.voice, model: config.gemini?.model ?? '-', room: opts.room ? 'yes' : 'no' })
-  return new LiveInspectionManager({ config, sink: opts.sink, logger, parts: { brainFactory, voiceIn, voiceOut, ...(opts.room ? { room: opts.room } : {}) } })
+  // Explicit voice/brain overrides also drive the standalone inspection and latency harnesses.
+  const native = config.brain === 'gemini' && !opts.brainFactory && !opts.voiceIn && !opts.voiceOut ? config.realtime : undefined
+  logger.info('live inspection ready', { brain: config.brain, voice: config.voice, model: native?.model ?? config.gemini?.model ?? '-', room: opts.room ? 'yes' : 'no' })
+  return new LiveInspectionManager({ config, sink: opts.sink, logger, parts: { brainFactory, voiceIn, voiceOut, ...(native ? { openConversation: geminiConversation(native) } : {}), ...(opts.room ? { room: opts.room } : {}) } })
 }

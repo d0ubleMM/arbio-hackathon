@@ -1,5 +1,6 @@
 import type { CaseState, GuestAsk, HandoverReason, IsoTime, LanguageTag, Playbook, PolicyRules, Team, TicketState, WorldState } from '@core/contracts'
-import { text } from './labels'
+import { WIFI_CHECK } from '../wifi'
+import { isOfficeJob, text } from './labels'
 import type { TextKey } from './labels'
 import { handedToTeam, isActiveTicket, latestIso, longWaitMinutes, openQuestionsOf, takenOverByStaff } from './shared'
 import { addMinutes, backOfficeOpen, clockText, dayPrefix, nextShiftStart, roundUpToFiveMinutes } from './time'
@@ -100,6 +101,12 @@ function ticketHeadline(ctx: HeadlineContext, ticket: TicketState): string {
       from: clockText(from, timeZone),
       to: clockText(new Date(ticket.window.to), timeZone),
     })
+  }
+  // A job the back office does itself: no craftsman is arranged, the team answers like on any question to it.
+  if (isOfficeJob(ticket)) {
+    const kept = peoplePromise(ctx, ticket.createdAt, longWaitMinutes(rules))
+    const params = { day: dayPrefix(kept.at, now, timeZone, language), time: clockText(kept.at, timeZone) }
+    return text(ticket.derivedFrom.workRuleId === WIFI_CHECK ? 'headline.remoteCheck' : 'headline.officeJob', language, params)
   }
   // No time yet: we promise the next update, never a date for the work itself. If nobody would be there to
   // chase the craftsman by then, the update comes once the next shift had the same time to chase.

@@ -102,12 +102,15 @@ export interface GuestCaseView {
   pendingAsk?: GuestAsk
   safetyNote?: string
   canRequestHuman: boolean
+  /** The guest web page can open WhatsApp to request a camera invitation for this case. */
+  whatsappVideoAvailable?: true
   canStartLiveSession: boolean
   resolved: boolean
   updatedAt: IsoTime
 }
 
 export interface GuestHomeView {
+  whatsappAvailable?: true
   unitLabel: string
   buildingName: string
   checkIn: IsoTime

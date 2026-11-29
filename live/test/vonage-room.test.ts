@@ -140,6 +140,16 @@ test('vonage room: clear drops the queue and sends CLEAR', async (t) => {
   assert.ok(vonage.connector.texts.some((x) => JSON.parse(x).action === 'CLEAR'))
 })
 
+test('vonage room: playback beyond the queue budget closes the bridge and releases its drain', async t => {
+  const { vonage, room } = await setup(t)
+  const { audio } = await bridged(room, vonage)
+  const closed = new Promise<void>(resolve => audio.onClose(resolve))
+  audio.write(new Uint8Array(3200))
+  const playing = audio.whenPlayed()
+  audio.write(new Uint8Array(31 * 16000 * 2))
+  await Promise.all([closed, playing])
+})
+
 test('vonage room: forged, replayed or second sockets are refused before the upgrade', async (t) => {
   const { vonage, room, port } = await setup(t)
   await bridged(room, vonage)

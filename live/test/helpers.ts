@@ -11,6 +11,7 @@ import type {
   Logger,
   VoiceOut,
 } from '../src/types.ts'
+import type { OpenConversation } from '../src/brain/conversation.ts'
 import { defaultConfig } from '../src/config.ts'
 import { LiveInspectionManager } from '../src/service.ts'
 import { createMockBrain } from '../src/brain/mock.ts'
@@ -132,7 +133,7 @@ export class FakeSocket implements LiveSocket {
   }
 }
 
-export function makeManager(opts: { config?: LiveConfig; brainFactory?: BrainFactory; room?: LiveMediaRoom; voiceOut?: VoiceOut } = {}) {
+export function makeManager(opts: { config?: LiveConfig; openConversation?: OpenConversation; brainFactory?: BrainFactory; room?: LiveMediaRoom; voiceOut?: VoiceOut } = {}) {
   const config = opts.config ?? testConfig()
   const sink = memorySink()
   const logger = memoryLogger()
@@ -141,6 +142,7 @@ export function makeManager(opts: { config?: LiveConfig; brainFactory?: BrainFac
     sink,
     logger,
     parts: {
+      openConversation: opts.openConversation,
       brainFactory: opts.brainFactory ?? ((b) => createMockBrain(b)),
       voiceIn: createMockVoiceIn(),
       voiceOut: opts.voiceOut ?? createMockVoiceOut({ msPerChar: 0 }),

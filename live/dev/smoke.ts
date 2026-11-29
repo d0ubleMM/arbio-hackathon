@@ -33,7 +33,7 @@ let audioBytes = 0
 const send = (m: unknown) => ws.send(JSON.stringify(m))
 
 ws.on('open', () => {
-  send({ type: 'hello', sessionToken: session.sessionToken, consent: { recording: true }, capabilities: { camera: true, microphone: true } })
+  send({ type: 'hello', sessionToken: session.sessionToken, consent: { recording: true, geminiLive: true }, capabilities: { camera: true, microphone: true } })
   send({ type: 'audio_format', encoding: 'pcm16', sampleRate: 16000, channels: 1 })
 })
 ws.on('message', (data, isBinary) => {

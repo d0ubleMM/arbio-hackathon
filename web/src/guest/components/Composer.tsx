@@ -3,7 +3,7 @@ import type { CaptureResult } from '../../capture/devices'
 import { PushToTalkButton } from '../../capture/PushToTalkButton'
 import { useI18n } from '../../app/i18n'
 import { IconCamera, IconClose, IconLive, IconMic, IconSend, IconVideo } from '../../app/icons'
-import type { LiveState } from '../useGuestCase'
+import { videoRequestCopy, type LiveState } from '../logic'
 
 interface Props {
   busy: boolean
@@ -70,6 +70,7 @@ export function Composer({ busy, placeholder, onSend, onVoice, onPhoto, onVideo,
   }
 
   const hasText = text.trim().length > 0
+  const videoCopy = videoRequestCopy(liveState)
   return (
     <div className="composer-wrap" ref={dockRef}>
       {menu && (
@@ -84,11 +85,11 @@ export function Composer({ busy, placeholder, onSend, onVoice, onPhoto, onVideo,
             <span>{t('guest.shortVideo', { s: maxVideoSeconds })}</span>
           </button>
           {onLive && (
-            <button type="button" className="media-menu__item media-menu__item--live" onClick={choose(onLive)} disabled={liveState === 'starting'}>
+            <button type="button" className="media-menu__item media-menu__item--live" onClick={choose(onLive)} disabled={liveState === 'starting' || liveState === 'disabled'}>
               <IconLive />
               <span>
-                {liveState === 'starting' ? t('guest.liveStarting') : t('guest.liveCall')}
-                <small>{liveState === 'unavailable' ? t('guest.liveUnavailable') : t('guest.liveCallSub')}</small>
+                {t(videoCopy.label)}
+                <small>{t(videoCopy.hint)}</small>
               </span>
             </button>
           )}

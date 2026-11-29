@@ -16,6 +16,9 @@ const BALCONY_21 = {
   buildingId: asId<BuildingId>('bld-c4dd6b9eba2c'),
 }
 
+/** people.json: the colleague of Guest Communication on the night phone (an invented number, like all of the pack). */
+const NIGHT_PHONE = '+493023125192'
+
 function countingModel(choice = 0): DecisionModel & { calls: DecisionContext[] } {
   const calls: DecisionContext[] = []
   return { ref: { provider: 'test', model: 'counting' }, calls, decide: async context => (calls.push(context), { choice, confidence: 0.9, rationale: 'test' }) }
@@ -172,7 +175,9 @@ describe('S02 at 23:46: the guest stands at the apartment door whose keypad cann
     expect(recordOf(events).chosen).toEqual({ type: 'instruct_guest', stepId: 'go_to_backup_key' })
     const [text] = guestTexts(events)
     expect(text).toContain('bike room')
-    expect(text).not.toMatch(/\d{4,}/)
+    // B: the way in and the night phone number in one message (23:46 in Berlin, the office closed at 23:00).
+    expect(text).toContain(NIGHT_PHONE)
+    expect(text?.replace(NIGHT_PHONE, '')).not.toMatch(/\d{4,}/)
   })
 
   it('retyping the code is not suggested when the lock does not react', () => {

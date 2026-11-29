@@ -50,13 +50,21 @@ describe('packSecrets', () => {
 
   it('reads the key box and pickup codes of the check-in messages', () => {
     const lockbox = secrets.filter((secret) => secret.name === 'lockbox_code')
-    expect(lockbox.filter((secret) => secret.reservationId === undefined).map((secret) => secret.unitId).sort()).toEqual(['unt-01c572fed84c', 'unt-467bd4d4d64f'])
+    // Studio 11 (unt-04d1…): the backup key box of the unit notes, see the next test.
+    expect(lockbox.filter((secret) => secret.reservationId === undefined).map((secret) => secret.unitId).sort()).toEqual(['unt-01c572fed84c', 'unt-04d1cfc2733a', 'unt-467bd4d4d64f'])
     const pickups = lockbox.filter((secret) => secret.reservationId !== undefined)
     expect(pickups.length).toBeGreaterThan(0)
     for (const pickup of pickups) {
       expect(pickup.unitId).toBe('unt-cab3955b7c25')
       expect(pickup.validUntil).toBe(snapshot.reservations.find((reservation) => reservation.id === pickup.reservationId)?.checkOut)
     }
+  })
+
+  it('S02: the backup key box code of Studio 11 is a code the verified guest may receive, not a team-only one', () => {
+    const studio = secrets.filter((secret) => secret.unitId === 'unt-04d1cfc2733a' && (secret.name === 'lockbox_code' || secret.name === 'backup_code'))
+    expect(studio.map((secret) => secret.name)).toEqual(['lockbox_code'])
+    expect(studio[0]?.reservationId).toBeUndefined()
+    expect(secrets.some((secret) => secret.name === 'backup_code')).toBe(false)
   })
 
   it('scrubs outdated values too, such as the old wifi password in a knowledge entry', () => {

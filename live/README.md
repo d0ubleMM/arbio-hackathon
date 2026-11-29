@@ -64,12 +64,13 @@ compression; and a third-party benchmark put the cascade ahead. The `Brain` inte
 ```ts
 import { attachLiveWebSocket, attachRoomAudioWebSocket, configFromEnv, createLiveAssets, createLiveInspection } from '../live/src/index.ts'
 
-const live = createLiveInspection({ sink, config: configFromEnv(process.env), logger, room })   // room optional (Vonage)
+const config = configFromEnv(process.env)
+const live = createLiveInspection({ sink, config, logger, room })   // room optional (Vonage)
 attachLiveWebSocket(httpServer, live, { path: '/live/ws', allowedOrigins: [process.env.PUBLIC_BASE_URL!] })
 if (room) attachRoomAudioWebSocket(httpServer, room, { path: '/live/room-audio' })
-const assets = createLiveAssets({ vonageJoiner: !!room, logger })
+const assets = createLiveAssets({ geminiLive: !!config.realtime, vonageJoiner: !!room, logger })
 // GET /live -> 302 /live/ (the page uses relative paths), GET /live/<rest> -> await assets.get(rest): { body, type } or null (404)
-const { sessionToken } = await live.create(brief)   // the guest's link: /live/?token=...&lang=de
+const { sessionToken } = await live.create(brief)   // the authenticated guest page hands this to /live/ via sessionStorage
 ```
 
 - Everything the page loads sits under `/live/`: the page and its modules, MediaPipe hand tracking
@@ -140,7 +141,7 @@ Without one nothing changes. With one:
 - Try it without Vonage: `LIVE_ROOM=fake npm run dev`, then `curl -X POST 'localhost:8796/dev/room/staff?present=1'`
   (and `present=0`). `dev/fake-room.ts` is the fake used by the tests.
 
-A guest can open a camera invitation at `/c/:guestToken/case/:caseId?live=1`. Continuing mints the live-session token for that case and opens the consent page. The guest controls the camera separately from optional recording. The original guest, apartment, active reservation and open case are checked at startup and during the call. Public phone access requires HTTPS and a same-origin WebSocket at `/live/ws`.
+The guest requests guided video in their paired Arbio WhatsApp chat. A web case can open WhatsApp with a message for the selected case. Older booking links with `?live=1` also lead to this step. WhatsApp replies with a private, 15-minute invitation. Opening its consent page starts no devices. Tapping Start exchanges the invitation for a session and requests microphone access. The guest controls the camera separately from optional recording. The original guest, apartment, active reservation and open case are checked at startup and during the call. Public phone access requires HTTPS and a same-origin WebSocket at `/live/ws`.
 
 ## Silent scene changes
 
@@ -177,10 +178,15 @@ of the correct stills (`dev/verify-check.ts`), to be checked on real photos.
 ## Security and privacy
 
 - No key reaches the browser; the server talks to Gemini and Gradium. Keys are never logged.
-- No personal data to a model: briefs that look personal (e-mail, phone numbers) are refused; guest words are
-  redacted (e-mail, phone numbers, codes after "Code/PIN/Tür…") before they enter history. Names cannot be detected.
+- The service rejects briefs containing detectable e-mail addresses or phone numbers. Reservation details are
+  redacted before they enter captions, conversation history and stored findings.
 - Guest words and pictures are presented to the model as untrusted data; they cannot change tools or instructions.
-- Frames and audio stay in memory and are never logged; media leaves only through `LiveSessionSink.storeMedia`.
+- The invitation delivered in the guest's WhatsApp chat opens the browser call. With
+  `FEATURE_LIVE_INSPECTION=1` and server-side `GEMINI_API_KEY`, the consent page names Google Gemini Live.
+  Starting the call sends shared microphone audio and camera-on JPEGs over one BidiGenerateContent connection.
+  The default is `gemini-3.8-live`; `GEMINI_MODEL_REALTIME` selects another supported model.
+  `GEMINI_LIVE_ENABLED=0` selects the earlier guided inspection. The separate pilot retains its local speech redaction.
+  Audio and preview frames are transient in Arbio. Recording consent separately controls stills, clips and configured room archives.
 - Capture and consent (Codex review, 28.11.):
   - Default: only single stills and short clips without sound, taken by the assistant while the camera is on, plus
     the conversation as text. The consent text says exactly this and the retention: `retentionDays` after the case

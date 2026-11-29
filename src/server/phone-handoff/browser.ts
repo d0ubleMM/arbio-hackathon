@@ -6,8 +6,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { asId, isoTime, type CaseId, type HttpDeps, type StaffId } from '@core/contracts'
 import { phoneDigits } from '../../adapters/vonage/phone'
-import { readLimited } from '../http/body'
-import { AUDIO_TYPE, createCallAudioRelay, MAX_AUDIO_PACKET } from './audio-relay'
+import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from './audio-relay'
 import { own, staffGrant, STAFF_COOKIE } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { callLifecycle, CallConflict } from '../voice-handover/coordinator'
@@ -143,13 +142,20 @@ export function createBrowserCalls({
     const joined = ledger.findLast(
       (e) => e.payload.type === 'case.taken_over' && e.payload.staffId === who,
     )?.seq
+    const reservationId = own(deps.engine.world().cases, id)?.reservationId
     const turns: CallTurn[] =
       completeEvidence && r.guest_ok === 1 && r.staff_ok === 1 && joined
         ? ledger.flatMap<CallTurn>((e) => {
             const p = e.payload
             if (e.seq <= joined || !('messageId' in p) || !p.messageId.startsWith('call-web-' + r.id + '-'))
               return []
-            if (p.type === 'guest.message_received' && e.actor.kind === 'guest' && p.via === 'voice')
+            if (
+              p.type === 'guest.message_received' &&
+              p.caseId === id &&
+              e.actor.kind === 'guest' &&
+              e.actor.reservationId === reservationId &&
+              (p.via === 'voice' || p.via === 'chat')
+            )
               return [{ speaker: 'guest' as const, text: p.text, at: e.seq, reliable: true }]
             if (
               p.type === 'staff.message_sent' &&
@@ -405,8 +411,8 @@ export function createBrowserCalls({
       if (transfers >= 96) return c.body(null, 429)
       transfers++
       try {
-        const body = await readLimited(c.req.raw, MAX_AUDIO_PACKET)
-        if (!body.ok) return c.body(null, body.reason === 'too_large' ? 413 : 400)
+        const body = await readCallAudioPacket(c.req.raw)
+        if (!body.ok) return c.body(null, body.status)
         const latest = authorize()
         if (!latest || !ownsCall(latest)) {
           relay.clear(r.case_id)

@@ -1,5 +1,5 @@
 import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { asId } from '@core/contracts'
 import type { CaseId, EventPayload, MediaId, NewEvent, PlanId, ReservationId } from '@core/contracts'
 import type { ErrorResponse, GuestCaseView, GuestHomeView, GuestMediaResponse, VerificationPurpose } from '@core/contracts'
@@ -222,11 +222,39 @@ describe('guest routes append the documented events', () => {
     expect(h.engine.calls.map((call) => call.method)).toEqual(['openCase', 'startVerification', 'checkVerification', 'checkVerification'])
   })
 
-  it('starts a live session and names the socket', async () => {
+  it('returns a WhatsApp conversation for an eligible case only after the guest requests it', async () => {
     const h = createHarness()
     const caseId = await openCase(h)
-    const response = await h.app.fetch(new Request(`http://localhost/api/g/${h.guestToken('r_now')}/cases/${caseId}/live`, { method: 'POST' }))
-    expect(await response.json()).toEqual({ ok: true, sessionToken: 'live-token', socketPath: '/live/ws', pagePath: '/live/' })
+    const stay = asId<ReservationId>('r_now')
+    const entry = { step: 'request' as const, url: 'https://wa.me/447700900100?text=Video' }
+    const videoEntry = vi.fn(() => entry)
+    h.deps.guestWhatsApp = { available: id => id === stay, invite: () => undefined, videoEntry }
+    const home = '/api/g/' + h.guestToken(stay)
+    const url = home + '/cases/' + caseId
+    expect((await bodyOf<GuestHomeView>(await h.app.fetch(json('GET', home)))).cases[0]?.whatsappVideoAvailable).toBe(true)
+    expect((await bodyOf<GuestCaseView>(await h.app.fetch(json('GET', url + '?live=1')))).whatsappVideoAvailable).toBe(true)
+    expect(videoEntry).not.toHaveBeenCalled()
+    const response = await h.app.fetch(json('POST', url + '/live', {}))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(entry)
+    expect(videoEntry).toHaveBeenCalledExactlyOnceWith(stay, caseId)
+    expect(h.engine.calls.map(call => call.method)).toEqual(['openCase'])
+  })
+
+  it('cannot start a camera or pair another case through a booking link, including old invitations', async () => {
+    const h = createHarness()
+    const caseId = await openCase(h)
+    const foreign = await openCase(h, 'r_south')
+    const url = '/api/g/' + h.guestToken('r_now') + '/cases/'
+    expect((await h.app.fetch(json('POST', url + caseId + '/live?live=1', {}))).status).toBe(503)
+    const videoEntry = vi.fn(() => undefined)
+    h.deps.guestWhatsApp = { available: () => true, invite: () => undefined, videoEntry }
+    expect((await h.app.fetch(json('POST', url + foreign + '/live', {}))).status).toBe(404)
+    await h.engine.submit([system({ type: 'case.resolved', caseId, confirmedBy: 'guest' })])
+    expect((await h.app.fetch(json('POST', url + caseId + '/live', {}))).status).toBe(503)
+    expect((await bodyOf<GuestCaseView>(await h.app.fetch(json('GET', url + caseId)))).whatsappVideoAvailable).toBeUndefined()
+    expect(videoEntry).not.toHaveBeenCalled()
+    expect(h.engine.calls.map(call => call.method)).toEqual(['openCase', 'openCase'])
   })
 })
 
@@ -390,6 +418,8 @@ describe('guest case stream', () => {
   it('sends the view at once, again after a batch touching the case, pings, and unsubscribes on disconnect', async () => {
     const h = createHarness()
     const caseId = await openCase(h)
+    const videoEntry = vi.fn(() => undefined)
+    h.deps.guestWhatsApp = { available: () => true, invite: () => undefined, videoEntry }
     const response = await h.app.fetch(json('GET', `/api/g/${h.guestToken('r_now')}/cases/${caseId}/stream`))
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toContain('text/event-stream')
@@ -397,7 +427,7 @@ describe('guest case stream', () => {
     const buffer = { text: '' }
     const first = await readEvent(reader, buffer)
     expect(first.event).toBe('view')
-    expect((JSON.parse(first.data) as GuestCaseView).headline).toBe('seq 1')
+    expect(JSON.parse(first.data)).toMatchObject({ headline: 'seq 1', whatsappVideoAvailable: true })
     expect(h.engine.listenerCount()).toBe(1)
 
     await openCase(h, 'r_south')
@@ -405,7 +435,8 @@ describe('guest case stream', () => {
     let next = await readEvent(reader, buffer)
     while (next.event === 'ping') next = await readEvent(reader, buffer)
     expect(next.event).toBe('view')
-    expect((JSON.parse(next.data) as GuestCaseView).headline).toBe('seq 3')
+    expect(JSON.parse(next.data)).toMatchObject({ headline: 'seq 3', whatsappVideoAvailable: true })
+    expect(videoEntry).not.toHaveBeenCalled()
 
     let ping = await readEvent(reader, buffer)
     while (ping.event !== 'ping') ping = await readEvent(reader, buffer)

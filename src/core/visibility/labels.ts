@@ -1,4 +1,4 @@
-import type { LanguageTag, LocalizedText, Team, TicketPriority, TicketStatus } from '@core/contracts'
+import type { LanguageTag, LocalizedText, Team, TicketPriority, TicketState, TicketStatus } from '@core/contracts'
 import { fill, pick } from '@shared/i18n'
 
 /**
@@ -70,6 +70,15 @@ const CATALOGUE = {
     de: 'Wir organisieren {{role}}. Du hörst {{day}}bis spätestens {{time}} von uns.',
     en: 'We are arranging {{role}}. You will hear from us {{day}}by {{time}} at the latest.',
   },
+  // A job the back office does itself (no craftsman, nobody comes): nothing is "arranged" (audit wlan-8).
+  'headline.officeJob': {
+    de: 'Unser Team kümmert sich darum. Du hörst {{day}}bis spätestens {{time}} von uns.',
+    en: 'Our team is taking care of this. You will hear from us {{day}}by {{time}} at the latest.',
+  },
+  'headline.remoteCheck': {
+    de: 'Unser Team prüft die Verbindung aus der Ferne, du musst dafür nichts tun. Du hörst {{day}}bis spätestens {{time}} von uns.',
+    en: 'Our team is checking the connection remotely; there is nothing you need to do. You will hear from us {{day}}by {{time}} at the latest.',
+  },
   'headline.followUp': {
     de: 'Es ist noch ein Termin nötig. Du hörst {{day}}bis spätestens {{time}} von uns.',
     en: 'One more visit is needed. You will hear from us {{day}}by {{time}} at the latest.',
@@ -121,6 +130,9 @@ const CATALOGUE = {
   'step.understood': { de: 'Problem verstanden', en: 'Problem understood' },
   'step.solved': { de: 'Gelöst', en: 'Solved' },
   'ticket.open': { de: 'Wird organisiert', en: 'Being arranged' },
+  'ticket.office.queued': { de: 'Liegt bei unserem Team', en: 'With our team' },
+  'ticket.office.working': { de: 'Unser Team arbeitet daran', en: 'Our team is working on it' },
+  'ticket.office.blocked': { de: 'Unser Team wartet auf eine Rückmeldung', en: 'Our team is waiting for a reply' },
   'ticket.dispatching': { de: 'Wird angefragt', en: 'Being requested' },
   'ticket.dispatched': { de: 'Angefragt', en: 'Requested' },
   'ticket.accepted': { de: 'Zugesagt', en: 'Confirmed' },
@@ -206,4 +218,17 @@ export function text(key: TextKey, language: LanguageTag, params: Record<string,
 
 export function ticketStatusText(status: TicketStatus, language: LanguageTag): string {
   return text(`ticket.${status}`, language)
+}
+
+/** Teams that do their work themselves in the back office: no craftsman is found, nobody comes to the flat. */
+const OFFICE_TEAMS: readonly Team[] = ['guest_comms', 'guest_experience', 'central_ops', 'finance']
+
+/** An open job of an office team that needs nobody in the flat, e.g. the remote Wi-Fi check. */
+export function isOfficeJob(ticket: Pick<TicketState, 'team' | 'status' | 'needsAccess'>): boolean {
+  return ticket.status === 'open' && !ticket.needsAccess && OFFICE_TEAMS.includes(ticket.team)
+}
+
+/** What the guest reads under the step of an office job: who has it, never "being arranged". */
+export function officeJobText(ticket: Pick<TicketState, 'deskProgress'>, language: LanguageTag): string {
+  return text(`ticket.office.${ticket.deskProgress ?? 'queued'}`, language)
 }

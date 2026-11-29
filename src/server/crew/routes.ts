@@ -9,7 +9,7 @@ import { prepareRepairImport, repairImportMaxBytes } from '../pilot/repair-impor
 import { processRepairVideo } from '../pilot/repair-video'
 import type { RepairVisualReader } from '../pilot/repair-visual'
 import { createRateLimiter } from '../security/rate-limiter'
-import { submitCrewAction } from './submit-action'
+import { crewActionSchema, submitCrewAction, validVisit } from './submit-action'
 import { arrivalCommand, crewArrival, reportArrival } from './arrival'
 import { requiresCompletionVideo } from '../../core/ticket-desk'
 import { pilotRepairs } from './repair-bridge'
@@ -27,26 +27,8 @@ import { conflict, fail, rateLimited } from '../http/respond'
 const cookie='arbio_crew'
 const roleOf=(c: Contractor) => c.team === 'cleaning' ? 'cleaning' : 'maintenance'
 const activeStatuses=['dispatching','dispatched','accepted','scheduled','awaiting_follow_up','done_unconfirmed']
-const actionSchema = z.discriminatedUnion('kind', [
-  z.strictObject({kind:z.literal('accept')}), z.strictObject({kind:z.literal('decline')}),
-  z.strictObject({kind:z.literal('schedule'),window:z.strictObject({from:z.iso.datetime(),to:z.iso.datetime()})}),
-  z.strictObject({kind:z.literal('report'),outcome:z.enum(['done','partial','needs_part','no_access','wrong_team','not_done']),note:z.string().trim().min(1).max(1500)}),
-])
 const reportable = (job: TicketState) => ['accepted','scheduled','awaiting_follow_up'].includes(job.status)
 
-function validVisit(deps:HttpDeps, world:WorldState, job:TicketState, window:{from:string;to:string}):boolean {
-  const from = Date.parse(window.from), to = Date.parse(window.to)
-  if (!(from > +deps.clock.now() && to > from)) return false
-  const scope = job.scope
-  if (!job.needsAccess || scope.level === 'building') return true
-  return job.caseIds.some(id => {
-    const cs = own(world.cases,id)
-    if (!cs || cs.unitId !== scope.unitId || (scope.level === 'reservation' && cs.reservationId !== scope.reservationId)) return false
-    const booking = deps.directory.getReservation(cs.reservationId)
-    return !!booking && booking.unitId === scope.unitId && (booking.status === 'in_house' || booking.status === 'upcoming') &&
-      from >= Date.parse(booking.checkIn) && to <= Date.parse(booking.checkOut)
-  })
-}
 export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:RepairVisualReader,crewJobLink?:import('../http/types').AppOptions['crewJobLink']) {
   const {deps}=ctx
   const videoUploads = new Set<string>()
@@ -220,7 +202,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:Rep
     const id=asId<TicketId>(c.req.param('id'))
     const t=own(deps.engine.world().tickets,id)
     if(!t) return fail(c,'not_found')
-    const schema=z.strictObject({requestId:z.uuid(),action:actionSchema,previewId:z.uuid().optional()})
+    const schema=z.strictObject({requestId:z.uuid(),action:crewActionSchema,previewId:z.uuid().optional()})
     const multipart = c.req.header('content-type')?.startsWith('multipart/form-data')
     if (multipart && (t.contractorId!==member.id || t.caseIds.length!==1)) return fail(c,'not_found')
     if (multipart && (videoUploads.size>=2 || videoUploads.has(member.id))) return rateLimited(c,5)

@@ -26,6 +26,7 @@ export interface AttachOptions {
 
 /** The unauthenticated receiver permits at most this many bytes per message, across all fragments. */
 const MAX_PRE_HELLO_BYTES = 2048
+const MAX_GUEST_OUTPUT_BYTES = 1024 * 1024
 
 /** ws 8.23.1 fixes this limit on its Receiver at construction and has no public per-connection setter.
  * Keep the constructor limit small. A changed ws layout must close the connection before media can arrive. */
@@ -128,8 +129,13 @@ export function attachLiveWebSocket(server: Server, service: LiveInspectionServi
     const live: LiveSocket = {
       send(message) {
         if (ws.readyState !== ws.OPEN) return
-        if (message instanceof Uint8Array) ws.send(message, { binary: true })
-        else ws.send(JSON.stringify(message))
+        const data = message instanceof Uint8Array ? message : JSON.stringify(message)
+        const bytes = typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength
+        if (ws.bufferedAmount + bytes + 10 > MAX_GUEST_OUTPUT_BYTES) {
+          ws.terminate()
+          return
+        }
+        ws.send(data, { binary: typeof data !== 'string' })
       },
       onMessage(h) {
         handler = h

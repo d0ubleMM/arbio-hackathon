@@ -464,7 +464,9 @@ The next-action card and ticket detail show who handles the linked case and who 
 
 Independent Codex review found that resolved cases could appear unknown, a guest alert could obscure the next instruction, and an older view could print a contractor ID as a name. The ticket workspace owner fixed all three. Re-review included older German and English views, two separate sessions over HTTP and SSE, and the card and drawer at mobile and desktop widths. The production build passed a browser exercise covering takeover, return, and release after sign-out. Both type checks, 92 web tests and 6,698 root tests passed, with six conditional skips.
 
-Claude review remains pending at its usage limit. The exact source review request on `design/arbio-ticket-workspace` covers `git diff 702adb6 HEAD -- src web` at SHA-256 `1d0c581fe14d78d54db50764439a9b02b336b3e2f3915ce76226517bb364180c`. Review viewer-specific ownership in the inbox and stream, action teams in the ticket view, and the linked, resolved and legacy states in the card and drawer.
+Claude review remains pending at its usage limit. The exact source review request on `design/arbio-ticket-workspace` covers `git diff 702adb6 b11d65a -- src web` at SHA-256 `1d0c581fe14d78d54db50764439a9b02b336b3e2f3915ce76226517bb364180c`. Review viewer-specific ownership in the inbox and stream, action teams in the ticket view, and the linked, resolved and legacy states in the card and drawer.
+
+The workspace also passed against main at `eaf04dd`. Independent review confirmed the shared contract retains both the verification event ID and the staff owner ID. The combined tree passed both type checks, the web build, 93 web tests and 7,012 root tests with six conditional skips. Chrome and WebKit showed both responsibility fields in the combined build. The signed-in check verified that returning a case with an outstanding emergency handover displays the pending takeover and returning an ordinary case displays the agent.
 
 ### Operational ticket desk and guest WhatsApp on November 28
 

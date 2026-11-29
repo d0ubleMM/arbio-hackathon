@@ -38,7 +38,7 @@ const modeOf = (id: string): Mode | undefined => id.startsWith('guided-tap-') ? 
 const available = (c: CaseState) => c.owner.kind === 'agent' && c.status !== 'handed_over' && c.status !== 'resolved'
 class InspectionConflict extends Error {}
 
-export function createPilotInspectionRoutes(deps: { store: PilotStore; origin: string; rateLimiter: RateLimiter }) {
+export function createPilotInspectionRoutes(deps: { store: PilotStore; origin: string; rateLimiter: RateLimiter; allowCameraStart(request: Request): boolean }) {
   const { store } = deps
   const origin = new URL(deps.origin)
   if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['127.0.0.1','[::1]','localhost'].includes(origin.hostname)))
@@ -60,6 +60,7 @@ export function createPilotInspectionRoutes(deps: { store: PilotStore; origin: s
   })
   app.use(base + '/*', bodyLimit({ maxSize: 2048, onError:c => c.body(null,413) }))
   app.post(base + '/start', async ctx => {
+    if (!deps.allowCameraStart(ctx.req.raw)) return ctx.json({error:'whatsapp_video_required'},403)
     if (!z.strictObject({}).safeParse(await ctx.req.json().catch(()=>null)).success) return ctx.body(null,400)
     const caseId = ctx.get('caseId'), reservationId = ctx.get('reservation')
     let reply: {sessionId: string; mode: Mode} | undefined

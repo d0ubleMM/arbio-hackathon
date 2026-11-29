@@ -8,7 +8,7 @@ import { openGuestLinks } from './security/guest-links'
 import { inactiveRetentionDays } from './engine/retention'
 import { demoResetJournal } from './demo-reset'
 import { openWifiMonitoring, wifiReadingPath, wifiStateDir } from './wifi/monitoring'
-import { publicWifiReports } from './wifi/public-reports'
+import { wifiPublicLookup } from './wifi/public-reports'
 import { configuredWifiProbe } from './wifi/probe'
 /**
  * Composition root: the executable entry point (npm start). Wires the modules exactly as the manifest in
@@ -41,15 +41,9 @@ import type {
   ReservationId,
   SimDeps,
 } from '@core/contracts'
-import { stateApi } from '@core/state'
+import { coreModules } from './engine/core-modules'
 import { playbookApi } from '@core/playbook'
 import { policyApi } from '@core/policy'
-import { decisionApi } from '@core/decision'
-import { reconcilerApi } from '@core/reconciler'
-import { visibilityApi } from '@core/visibility'
-import { signalsApi } from '@core/signals'
-import { knowledgeApi } from '@core/knowledge'
-import { proactiveApi } from '@core/proactive'
 import { loadArbioSnapshot } from '@data/arbio'
 import { seedPlaybooks, seedPolicyRules, seedReference } from '@data/seed'
 import { applyDemoPhones, createDirectory, summarizeDemoPhones } from '@server/directory'
@@ -94,19 +88,6 @@ function loadDotEnv(): void {
   }
 }
 
-function coreModules(): CoreModules {
-  return {
-    state: stateApi,
-    playbook: playbookApi,
-    policy: policyApi,
-    decision: decisionApi,
-    reconciler: reconcilerApi,
-    visibility: visibilityApi,
-    signals: signalsApi,
-    knowledge: knowledgeApi,
-    proactive: proactiveApi,
-  }
-}
 
 function eventStore(config: AppConfig, generatedAppSecret: boolean, ids: IdGenerator, logger: Logger): EventStore {
   const wantsClickHouse = process.env.CLICKHOUSE_EVENT_STORE?.trim() === '1'
@@ -160,7 +141,7 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   if (!input.config.features.liveInspection) return undefined
   const module: LivePackage = await import('../../live/src/index.ts')
   const liveConfig = module.configFromEnv(process.env)
-  if (process.env.ARBIO_TICKET_DESK==='1' && (liveConfig.brain!=='gemini' || liveConfig.voice!=='gradium')) {
+  if (process.env.ARBIO_TICKET_DESK==='1' && !liveConfig.realtime && (liveConfig.brain!=='gemini' || liveConfig.voice!=='gradium')) {
     input.config.features.liveInspection=false
     input.logger.warn('start.live_unavailable',{reason:'visual_model_or_voice_unconfigured'})
     return undefined
@@ -173,7 +154,7 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   // A continuous room recording is only named when a room exists to record it.
   const recordRoom = room !== undefined && liveConfig.recordRoom
   const retentionDays = liveConfig.retentionDays
-  const assets = module.createLiveAssets({ vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
+  const assets = module.createLiveAssets({ geminiLive: !!liveConfig.realtime, vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
   input.logger.info('start.live', { room: room === undefined ? 'none' : 'vonage', recordRoom, retentionDays })
   return room === undefined ? { module, service, assets, retentionDays } : { module, service, assets, room, retentionDays }
 }
@@ -270,7 +251,8 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     security: { redactor, secrets, pseudonymizer: createPseudonymizer(config.secrets.pseudonym), uploadValidator, tokens },
     extensions: {
       wifiProbe:wifi.probe,
-      wifiPublicReports:process.env.WIFI_PUBLIC_LOOKUP === '0' ? null : publicWifiReports(realLookup),
+      // Off unless WIFI_PUBLIC_LOOKUP=1: the look-up asks outside news sources and is not needed for the diagnosis.
+      wifiPublicReports:wifiPublicLookup(process.env, realLookup),
       ...(live === undefined ? {} : { live: live.service }),
       ...(adapters.lookup === undefined ? {} : { lookup: adapters.lookup, lookupSimulated: adapters.report.some(choice => choice.port === 'lookup' && !choice.real) }),
       ...(adapters.authenticity === undefined ? {} : { authenticity: adapters.authenticity }),
@@ -305,9 +287,11 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const wa = deskWhatsAppConfig(process.env, logger)
   if (wa) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
+      nativeCalling:wa.nativeCalling, resolveWhatsAppCase:phone => runtime.whatsapp?.caseForIncomingCall(phone),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
-    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
+    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
+  if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
   if (settable !== undefined) {
     runtime.settable = settable
     runtime.simDeps = simDepsOf({ journal, engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests })
@@ -386,7 +370,7 @@ function voiceMounts(runtime: Runtime): { path: string; app: HttpApp }[] {
 function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   const list: { path: string; app: HttpApp }[] = [{path:wifiReadingPath,app:runtime.wifi.app}]
   if (runtime.phone) list.push({path:'/api/phone',app:runtime.phone.app},{path:'/api/staff/cases/:id/phone',app:runtime.phone.app})
-  if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app})
+  if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app},{path:'/api/guest-video/whatsapp',app:runtime.whatsapp.app})
   if (runtime.simDeps !== undefined) list.push({ path: '/api/dev/sim', app: createSimRoutes(runtime.simDeps) })
   try {
     list.push(...voiceMounts(runtime))

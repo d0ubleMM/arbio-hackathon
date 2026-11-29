@@ -4,12 +4,14 @@ import { z } from 'zod'
 import type { Logger, VonageConfig } from '@core/contracts'
 import { createVonageAuth } from '@adapters/vonage/auth'
 import { createWebhookVerifier } from '@adapters/vonage/webhook'
+import { nativeWhatsAppCallingConfig, type NativeWhatsAppCallingConfig } from '../phone-handoff/provider'
 
 export function digits(input: string) {
   return input.replace(/^\+/, '')
 }
 const number = /^[1-9]\d{6,14}$/
 export type WhatsAppConfig = VonageConfig & {
+  nativeCalling?: NativeWhatsAppCallingConfig
   crewPhones?:ReadonlyMap<string,ContractorId>
   testPhone?: string
   testStay?: string
@@ -36,6 +38,7 @@ export function whatsappConfig(env: NodeJS.ProcessEnv): WhatsAppConfig | undefin
   if ((testPhone || testStay) && !(sandbox && number.test(testPhone) && testStay))
     throw Error('A sandbox handset requires one explicit number and reservation')
   return {
+    nativeCalling: nativeWhatsAppCallingConfig(env),
     crewPhones:enrolledCrew(env.ARBIO_WHATSAPP_CREW_PHONES,testPhone),
     applicationId,
     privateKeyPath,
@@ -50,13 +53,16 @@ export function whatsappConfig(env: NodeJS.ProcessEnv): WhatsAppConfig | undefin
 }
 /** Optional transport: a configuration error disables its receiver and sender together. */
 export function deskWhatsAppConfig(env: NodeJS.ProcessEnv, logger: Pick<Logger, 'warn'>): WhatsAppConfig | undefined {
+  let config: WhatsAppConfig | undefined
   try {
-    return whatsappConfig(env)
+    config = whatsappConfig(env)
   } catch {
     const reason = env.VONAGE_SIGNATURE_SECRET?.trim() ? 'invalid_configuration' : 'missing_signature_secret'
     logger.warn('start.whatsapp_disabled', { reason })
-    return undefined
   }
+  if (env.ARBIO_WHATSAPP_CALLING === '1' && !config?.nativeCalling)
+    logger.warn('start.whatsapp_calling_disabled', { reason: env.VONAGE_WHATSAPP_SANDBOX === '1' ? 'sandbox' : 'not_configured' })
+  return config
 }
 
 export class SendError extends Error {

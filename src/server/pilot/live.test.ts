@@ -25,7 +25,7 @@ async function fixture() {
   const other=store.tokens.issueGuestToken(asId('r2')).token
   const rateLimiter={take:vi.fn(()=>({ok:true}))}
   const media=createMemoryMediaStore({ids:store.ids,clock:store.clock})
-  const app=new Hono().route('/',createPilotInspectionRoutes({store,origin,rateLimiter})).route('/',createPilotMediaRoutes({
+  const app=new Hono().route('/',createPilotInspectionRoutes({store,origin,rateLimiter,allowCameraStart:()=>true})).route('/',createPilotMediaRoutes({
     store,origin,rateLimiter,media,validator:createUploadValidator({maxUploadBytes:16*1024*1024}),
   }))
   const path=(id:string=c,auth:string=guest)=> origin+'/api/g/'+auth+'/cases/'+id+'/pilot'
