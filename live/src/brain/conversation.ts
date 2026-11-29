@@ -79,6 +79,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       clearTimeout(frameTimer)
       clearTimeout(observeTimer)
       frameTimer = undefined
+      observeTimer = undefined
       pendingFrame = undefined
       frameTs = undefined
       holdFrameUntil = 0
@@ -162,6 +163,20 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     })
     socket.on('error', fail)
     socket.on('close', fail)
+    function observeChangedScene() {
+      observeTimer = undefined
+      if (closed || !cb.active() || !cb.cameraOn() || frameTs === undefined) return
+      const now = Date.now()
+      const delay = Math.max(lastCue + 4000 - now, guestSpokeAt + 2000 - now, modelSpeaking ? 700 : 0)
+      if (delay > 0) {
+        observeTimer = setTimeout(observeChangedScene, delay)
+        return
+      }
+      lastCue = now
+      const focus = cameraCheck(cb.context())
+      turn(['Look at frame ' + frameId + '. Respond briefly only if something relevant to the case has visibly changed.', focus]
+        .filter(Boolean).join(' '))
+    }
     function transmitFrame() {
       frameTimer = undefined
       const next = pendingFrame
@@ -173,18 +188,12 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       write({ realtimeInput: { video: { mimeType: 'image/jpeg', data: next.jpeg } } })
       if (next.point) {
         clearTimeout(observeTimer)
+        observeTimer = undefined
         holdFrameUntil = lastFrame + 4000
         turn(next.point + ' Use frame number ' + frameId + ' for a highlight on this image.')
-      } else if (next.changed && lastFrame - lastCue >= 4000) {
-        lastCue = lastFrame
-        clearTimeout(observeTimer)
-        observeTimer = setTimeout(() => {
-          if (!closed && cb.active() && cb.cameraOn() && !modelSpeaking && Date.now() - guestSpokeAt > 2000) {
-            const focus = cameraCheck(cb.context())
-            turn(['Look at frame ' + frameId + '. Respond briefly only if something relevant to the case has visibly changed.', focus]
-              .filter(Boolean).join(' '))
-          }
-        }, 700)
+      } else if (next.changed && !observeTimer) {
+        // A scene can change during speech or the cue cooldown and then stay perfectly still.
+        observeTimer = setTimeout(observeChangedScene, 700)
       }
     }
     function frame(jpeg: string, ts: number, changed = false, point?: string) {
