@@ -5,12 +5,13 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { asId, type CaseId, type StaffId, type HttpDeps } from '@core/contracts'
+import { asId, type CaseId, type CaseState, type StaffId, type HttpDeps } from '@core/contracts'
 import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
 import { phoneDigits } from '../../adapters/vonage/phone'
 import { staffGrant, own } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { createBrowserCalls } from './browser'
+import { createWhatsAppIncoming } from './whatsapp-incoming'
 import { filePhoneAgreements } from './filing'
 import {
   CallbackRejected,
@@ -19,6 +20,7 @@ import {
   phoneProvider,
   validWebhook,
   type PhoneConfig,
+  type NativeWhatsAppCallingConfig,
   type PhoneProvider,
 } from './provider'
 export { phoneConfigFromEnv } from './provider'
@@ -67,6 +69,7 @@ const terminal = new Set([
   'guest_cancelled',
 ])
 const phoneLeg = z.object({
+  endpoint_type: z.literal('phone').optional(),
   uuid: legId,
   conversation_uuid: z.string().min(12).max(80),
   to: z.string().max(24),
@@ -82,6 +85,8 @@ export function createCasePhoneHandoff({
   deps,
   directory,
   config,
+  nativeCalling,
+  resolveWhatsAppCase,
   provider,
   resolveSender,
   transcribe,
@@ -89,6 +94,8 @@ export function createCasePhoneHandoff({
   deps: HttpDeps
   directory: string
   config?: PhoneConfig
+  nativeCalling?: NativeWhatsAppCallingConfig
+  resolveWhatsAppCase?: (phone: string) => CaseState | undefined
   provider?: PhoneProvider
   resolveSender?: (caseId: CaseId) => string | undefined
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
@@ -153,6 +160,9 @@ export function createCasePhoneHandoff({
   app.route('/', browser.app)
   const transport = provider ?? (config && phoneProvider(config, deps))
   const now = () => deps.clock.now().valueOf()
+  const incoming = nativeCalling && resolveWhatsAppCase && createWhatsAppIncoming({
+    db, config: nativeCalling, resolveCase: resolveWhatsAppCase, now,
+  })
   const row = (id: string) => cast(db?.prepare('SELECT * FROM phone_calls WHERE id=?').get(id))
   const latest = (caseId: string) =>
     cast(
@@ -425,6 +435,7 @@ export function createCasePhoneHandoff({
     if (processing) return processing
     const database = db
     processing = (async () => {
+      incoming?.maintenance()
       for (const call of database
         .prepare(
           "SELECT * FROM phone_calls WHERE state='processing' AND file IS NOT NULL ORDER BY retry,started LIMIT 8",
@@ -488,15 +499,17 @@ export function createCasePhoneHandoff({
     if (!auth.ok) return auth.response
     const cs = own(deps.engine.world().cases, asId<CaseId>(c.req.param('id')))
     if (!cs) return c.body(null, 404)
+    const whatsAppCall = incoming?.status(cs.id)
     if (!config || !db || !deps.redactor)
-      return c.json(browser.staffView(cs.id, asId<StaffId>(auth.sessionRef ?? auth.staffId)))
+      return c.json({ ...browser.staffView(cs.id, asId<StaffId>(auth.sessionRef ?? auth.staffId)), whatsAppCall })
     const call = latest(cs.id)
-    if (!call) return c.json({ configured: true })
+    if (!call) return c.json({ configured: true, whatsAppCall })
     const actor = asId<StaffId>(auth.sessionRef ?? auth.staffId)
     const mine =
       call.staff_id === actor && (!call.callback || (!!validCase(call) && callbackOwned(cs.id, actor)))
     return c.json({
       configured: true,
+      whatsAppCall,
       ...(call.callback
         ? { mode: 'callback', callbackId: call.id, confirmed: !!call.callback_confirmed }
         : {}),
@@ -631,6 +644,32 @@ export function createCasePhoneHandoff({
   const providerBase = '/api/phone'
   app.use(providerBase + '/*', bodyLimit({ maxSize: 16384 }), async (c, next) => {
     c.header('cache-control', 'no-store')
+    await next()
+  })
+  // A single Vonage application has one Answer URL and one Event URL, even with multiple channels.
+  app.on('POST', [providerBase + '/answer', providerBase + '/events'], async (c, next) => {
+    const bytes = Buffer.from(await c.req.arrayBuffer())
+    const data = await read(c)
+    const answer = c.req.path.endsWith('/answer')
+    const nativeEndpoint = data.endpoint_type === 'whatsapp'
+    if (answer && !nativeEndpoint) return next()
+    if (!nativeEndpoint && !incoming) return next()
+    if (!incoming || !nativeCalling) return c.body(null, 404)
+    const signed = validWebhook(c.req.header('authorization'), bytes, nativeCalling, now())
+    if (!nativeEndpoint && (!signed || !incoming.legKnown(data.uuid))) return next()
+    if (!signed) return c.body(null, 401)
+    if (answer) return c.json(incoming.answer(data))
+    incoming.event(data)
+    return c.body(null, 204)
+  })
+  app.post(providerBase + '/whatsapp/:guestLeg/connection', async (c) => {
+    if (!incoming || !nativeCalling) return c.body(null, 404)
+    const bytes = Buffer.from(await c.req.arrayBuffer())
+    if (!validWebhook(c.req.header('authorization'), bytes, nativeCalling, now())) return c.body(null, 401)
+    incoming.event(await read(c), c.req.param('guestLeg'))
+    return c.body(null, 204)
+  })
+  app.use(providerBase + '/*', async (c, next) => {
     if (!config || !db || !transport) return c.body(null, 404)
     if (c.req.method === 'GET' && c.req.path.endsWith('/whisper')) {
       await next()
@@ -643,7 +682,8 @@ export function createCasePhoneHandoff({
   })
   async function read(c: { req: { text(): Promise<string> } }): Promise<Record<string, unknown>> {
     try {
-      return JSON.parse(await c.req.text()) ?? {}
+      const value = JSON.parse(await c.req.text())
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
     } catch {
       return {}
     }
