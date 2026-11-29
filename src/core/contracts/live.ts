@@ -66,7 +66,7 @@ export interface LiveSessionBrief {
   /** In priority order. */
   wantedEvidence: LiveEvidenceSpec[]
   /** Reference pictures of the same apartment (for example taken after the last cleaning). */
-  reference: { mediaRef: string; room?: string; label?: string }[]
+  reference: { mediaRef: string; room?: string; label?: string; cleaningComparisonApproved?: true }[]
   limits: { maxSeconds: number; maxStills: number; maxClipSeconds: number }
 }
 
@@ -223,6 +223,17 @@ export interface LiveClip {
   toSeconds: number
 }
 
+/** Server-bound visual comparison. IDs refer to the approved source actually used for the pixel comparison. */
+export interface LiveCleanlinessComparison {
+  verdict: 'clean' | 'dirty' | 'unclear'
+  sameArea: boolean
+  observation: string
+  nextView?: string
+  referenceMediaId?: string
+  referencePurpose?: 'clean_reference' | 'before_work'
+  sourceTicketId?: string
+}
+
 /** What the live engine returns to the case engine when a session ends. */
 export interface LiveInspectionResult {
   sessionId: LiveSessionId
@@ -230,6 +241,7 @@ export interface LiveInspectionResult {
   startedAt: string
   endedAt: string
   endReason: LiveEndReason
+  cleanlinessComparison?: LiveCleanlinessComparison
   /** Only keys that were listed in the brief. */
   facts: { key: string; value: LiveFactValue; confidence: number }[]
   /** Outcome of every self-help step that was tried during the session. */
@@ -261,6 +273,14 @@ export type LiveProgressEvent =
 
 /** Implemented by the case engine, called by the live engine. The only way media leaves the live engine. */
 export interface LiveSessionSink {
+  /** Compare a current, consented preview without persisting the pixels. The host resolves the reference. */
+  compareCleanliness?(input: {
+    caseRef: string
+    sessionId: string
+    referenceMediaId?: string
+    jpeg: Uint8Array
+    active: () => boolean
+  }): Promise<LiveCleanlinessComparison>
   storeMedia(input: { caseRef: string; bytes: Uint8Array; mime: string; kind: 'photo' | 'video' | 'audio' }): Promise<{ mediaRef: string }>
   loadMedia(mediaRef: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>
   progress(event: LiveProgressEvent): void
