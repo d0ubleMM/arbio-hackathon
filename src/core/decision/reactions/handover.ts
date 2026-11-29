@@ -1,9 +1,12 @@
+import { guestEmergencyGuidance, type EmergencyGuidance } from '../../guest-emergency'
+import { guestUnaware } from '../case-view'
 import type {
   CaseHandedOver,
   CaseReopened,
   CaseState,
   CoreDeps,
   FactsAsserted,
+  EventPayload,
   HandoverReason,
   HumanOfferAnswered,
   HumanRequested,
@@ -103,8 +106,21 @@ export function internalSummary(world: WorldState, c: CaseState, deps: CoreDeps,
   return lines.filter((line): line is string => line !== undefined)
 }
 
+export function emergencyHandover(world: WorldState, c: CaseState, deps: CoreDeps, kind: EmergencyGuidance, language = c.language): EventPayload[] {
+  const country = deps.directory.getBuilding(c.buildingId)?.address.country
+  const guidance = guestEmergencyGuidance(kind, language, country)
+  const actions: EventPayload[] = []
+  if (kind !== 'fire_or_gas' || !guestUnaware(c)) actions.push(guestMessage(deps, c, 'safety', guidance))
+  if (c.status === 'resolved') actions.push({ type: 'case.reopened', caseId: c.id, reason: 'guest_reported_again' })
+  const detail = kind === 'fire_or_gas' ? 'possible gas or fire hazard identified during assessment' : `possible ${kind} emergency reported by the guest`
+  const summary = internalSummary(world, c, deps, 'safety', detail)
+  actions.push({ type: 'case.handed_over', caseId: c.id, reason: 'safety', summary })
+  return actions
+}
+
 export function handOver(input: ReactionInput, c: CaseState, reason: HandoverReason, detail?: string): NewEvent[] {
   if (!mayHandOver(c)) return []
+  if (c.playbookId === 'gas_or_fire') return emit(input, emergencyHandover(input.world, c, input.deps, 'fire_or_gas'))
   const handedOver: CaseHandedOver = {
     type: 'case.handed_over',
     caseId: c.id,

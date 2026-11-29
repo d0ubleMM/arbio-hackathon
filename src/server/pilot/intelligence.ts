@@ -1,4 +1,5 @@
 import { compensationRequest } from '../../core/compensation-request'
+import { detectGuestEmergency, guestEmergencyGuidance } from '../../core/guest-emergency'
 import { reportsFailedWifiStep, reportsWifiFault, stillBroken, wifiRestoredText } from '../../core/wifi'
 import type { HandoverReason } from '../../core/contracts/actions'
 import type { GeminiConfig } from '../../core/contracts/config'
@@ -63,12 +64,26 @@ function topics(evidence: ReadonlySet<Feature>): PilotKind[] {
 const cueKind: Record<PilotCue, Exclude<PilotKind, 'heating'>> = { wifi_lights: 'wifi', wifi_devices: 'wifi', tap_extent: 'tap', tap_room: 'tap', tap_close_once: 'tap', wifi_reconnect: 'wifi',
   hot_water_scope: 'hot_water', clean_area: 'cleanliness', clarify: 'unsupported' }
 
+type PilotDirectory = Pick<Directory, 'getUnit'> & Partial<Pick<Directory, 'getBuilding'>>
+
+export function pilotEmergencyAssessment(c: CaseState, report: string, directory: PilotDirectory): PilotAssessment | undefined {
+  const danger = detectGuestEmergency(report)
+  if (!danger) return undefined
+  return {
+    kind: 'unsupported', action: 'handover', source: 'local', escalation: 'safety', tone: 'distressed',
+    reply: guestEmergencyGuidance(danger.kind, danger.language, directory.getBuilding?.(c.buildingId)?.address.country),
+    staffTip: 'Guest reported a possible ' + danger.kind + ' emergency.',
+  }
+}
+
 export function createPilotIntelligence(options: {
-  directory: Pick<Directory, 'getUnit'>; redactor: Redactor; config?: GeminiConfig; logger: Logger
+  directory: PilotDirectory; redactor: Redactor; config?: GeminiConfig; logger: Logger
 }, overrides?: PilotTransport) {
   const select = options.config ? createPilotPerception(options.config, options.logger, overrides) : undefined
 
   async function assess(c: CaseState, sanitized: RedactedText): Promise<PilotAssessment> {
+    const emergency = pilotEmergencyAssessment(c, sanitized, options.directory)
+    if (emergency) return emergency
     const redact = options.redactor.forReservation(c.reservationId)
     const text = redact(sanitized).normalize('NFKC').replace(/[’‘]/g, "'").trim()
     const t = (de: string, en: string) => c.language.toLowerCase().startsWith('de') ? de : en
