@@ -194,23 +194,26 @@ export function createGuestWhatsApp(
     const de = language.startsWith('de')
     const contact = guestContact(original)
     const legacyPin = /^(?:rückruf|callback)\s+(\d{1,12})[.! ]*$/iu.exec(original)?.[1]
-    const barePin = /^\d{7}$/.test(original)
+    const shortPin = /^(?:(?:code|fallcode|case code)\s*[:#]?\s*)?(\d{7})[.! ]*$/iu.exec(original)?.[1]
     const quoted = !!m.context?.message_uuid
     const notice = prompted?.id === caseId ? lastPrompt?.callbackNotice : undefined
-    // A booking verification and a callback are separate challenges. Only their own prompt may accept the code.
-    const callbackPin = barePin && !lastPrompt?.askKey?.startsWith('verification')
-    const confirmCode = legacyPin ?? (callbackPin ? original : undefined)
+    const at = Math.min(ts, acceptedAt)
+    // Other service messages may follow an invitation. A bare code still belongs to its own
+    // delivered invitation. An explicit quote or a current booking verification always takes priority.
+    const standalonePin = !!shortPin && !lastPrompt?.askKey?.startsWith('verification/')
+    const invitation = !quoted && standalonePin && active ? db.callbackInvitation(from,stay.id,caseId,at) : undefined
+    const target = quoted ? notice : invitation
+    if (standalonePin && !target) {
+      reply(de ? 'Wofür steht die Zahl? Antworte bei einem Bestätigungscode bitte direkt auf die zugehörige Frage.' :
+        'What is the number for? If it is a confirmation code, please reply directly to the corresponding question.',peer,active?.id)
+      return
+    }
+    const confirmCode = legacyPin ?? (standalonePin ? shortPin : undefined)
     if (confirmCode || contact === 'cancel_callback') {
       if (db.hasReply('reply:' + reception)) return
-      const target = quoted || callbackPin ? notice : undefined
-      const matched = callbackPin ? notice?.kind === 'invitation' && (!lastPrompt?.ambiguous || quoted) : !quoted || !!notice
+      const matched = confirmCode && standalonePin ? target?.kind === 'invitation' : !quoted || !!target
       const result = active && matched
-        ? hooks.phoneControls?.callbackControl(active.id, from, {
-            pin: confirmCode,
-            requestId: messageId,
-            at: Math.min(ts, acceptedAt),
-            target,
-          }) ?? 'unavailable'
+        ? hooks.phoneControls?.callbackControl(active.id, from, {pin:confirmCode,requestId:messageId,at,target}) ?? 'unavailable'
         : 'unavailable'
       const answers = {
         confirmed: de
@@ -226,7 +229,11 @@ export function createGuestWhatsApp(
           ? 'Für diese Antwort gibt es keinen passenden offenen Rückruf. Prüfe den Code oder bitte uns hier um einen neuen Rückruf.'
           : 'We could not match this reply to an open callback. Check the code or ask us here for another callback.',
       }
-      reply(answers[result], peer, active?.id, undefined, result === 'confirmed' ? {kind:'confirmation',requestId:messageId} : undefined)
+      const response = result === 'unavailable' && contact === 'cancel_callback'
+        ? (de ? 'Ich konnte diese Absage keinem offenen Rückruf zuordnen. Falls du eine Rückrufbestätigung hast, antworte direkt darauf.' :
+          'I could not match this cancellation to an open callback. If you have a callback confirmation, reply directly to it.')
+        : answers[result]
+      reply(response, peer, active?.id, undefined, result === 'confirmed' ? {kind:'confirmation',requestId:messageId} : undefined)
       return
     }
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
@@ -383,7 +390,7 @@ export function createGuestWhatsApp(
           const c = world.cases[caseId]
           return !!c && c.owner.kind === 'agent' && c.status !== 'handed_over' && c.status !== 'resolved' &&
             c.transcript.findLast(entry => entry.from === 'guest')?.id === messageId
-        })
+        }, {atomic:true})
       }
     }
     if (!original) {
@@ -436,7 +443,8 @@ export function createGuestWhatsApp(
         : await hooks.phone?.(caseId, '+' + from)
       const invitation: CallbackNotice = {kind:'invitation',requestId:messageId}
       reply(
-        msg ?? (de ? 'Dein Rückrufwunsch liegt beim Serviceteam.' : 'The service team has your call request.'),
+        msg ?? (de ? 'Das Team hat deine Nachricht. Telefonieren ist hier gerade nicht verfügbar. Du kannst im Chat weiterschreiben.' :
+          'The team has your message. Calling is currently unavailable here. You can continue in the chat.'),
         peer,
         caseId,
         undefined,

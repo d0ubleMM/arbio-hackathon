@@ -1,5 +1,12 @@
 // The case decision engine reads all guest messages. These phrases opt in to additional transport actions.
 const cancelCallback = [
+  /^(?:ich (?:möchte|will)|kannst du|könnt ihr|können sie) (?:den |meinen )?rückruf (?:bitte )?(?:absagen|abbrechen|stornieren)$/,
+  /^(?:sag|sagt|sagen sie) (?:den |meinen )?rückruf (?:bitte )?ab$/,
+  /^ich (?:brauche|möchte|will) (?:den |meinen )?rückruf nicht(?: mehr)?$/,
+  /^nicht(?: mehr)? (?:anrufen|zurückrufen)$/,
+  /^(?:could you |can you |i want to )?cancel (?:my |the )?(?:call|callback)$/,
+  /^i (?:do not|don't) (?:need|want) (?:the|a|my) (?:call|callback)(?: anymore| any more)?$/,
+
   /^(?:rückruf stopp|(?:den |meinen )?rückruf (?:absagen|abbrechen|stornieren))$/,
   /^(?:ich (?:möchte|brauche|will) )?keinen rückruf(?: mehr)?$/,
   /^ruf(?:t|en sie)? mich (?:bitte )?nicht(?: mehr)? (?:an|zurück)$/,
@@ -7,6 +14,9 @@ const cancelCallback = [
   /^i (?:no longer (?:need|want)|don't (?:need|want)) a callback$/,
 ]
 const requestCallback = [
+  /^(?:(?:mich )?(?:noch ?mal|noch einmal|erneut|wieder) (?:anrufen|zurückrufen)|(?:anrufen|zurückrufen) bitte nochmal)$/,
+  /^(?:can|could|would) (?:you|someone) (?:please )?(?:call|phone) me (?:back )?again$/,
+
   /^(?:(?:um (?:einen )?)?rückruf|callback|call back|(?:mich )?zurückrufen)$/,
   /^(?:ich (?:möchte|hätte gern|brauche)|ich bitte um) (?:bitte )?einen rückruf$/,
   /^(?:könnt ihr mich|kannst du mich|können sie mich|kann mich jemand|könnte mich jemand|könnte jemand mich) (?:(?:bitte|kurz|mal|jetzt) )*(?:zurückrufen|anrufen)$/,
@@ -29,8 +39,9 @@ export function guestContact(text: string): 'callback' | 'call' | 'video' | 'can
   const input = text.normalize('NFKC').trim().toLowerCase().replace(/[’‘]/g, "'")
     .replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim()
   // A quoted, conditional or third-party call is a conversation turn, not an invitation to call the handset.
-  const request = input.replace(/^(?:bitte|please)[, ]+/, '').replace(/[, ]+(?:bitte|please)$/, '')
-  if (cancelCallback.some(pattern => pattern.test(request))) return 'cancel_callback'
+  const request = input.replace(/^(?:hallo|hi|hello|ja|yes)[, ]+/, '').replace(/^(?:bitte|please)[, ]+/, '').replace(/[, ]+(?:bitte|please)$/, '')
+  const cancelText = request.replace(/^[„“"«](.+)[“”"»]$/, '$1').replace(/^(?:bitte|please)[, ]+/, '')
+  if (cancelCallback.some(pattern => pattern.test(cancelText))) return 'cancel_callback'
   if (input === 'bitte anrufen' || input === 'bitte mich anrufen' || requestCallback.some(pattern => pattern.test(request))) return 'callback'
   if (requestCall.some(pattern => pattern.test(request))) return 'call'
   if (requestVideo.some(pattern => pattern.test(request))) return 'video'

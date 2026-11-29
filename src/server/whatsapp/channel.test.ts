@@ -562,6 +562,13 @@ it('only offers a real WhatsApp entry for an allowed stay and pairs its invitati
   await h.callback('inbound',h.incoming(link.searchParams.get('text')!))
   await h.callback('inbound',h.incoming('Could a colleague please help with my stay?'))
   expect(Object.values(h.engine.world().cases)).toMatchObject([{reservationId:h.stay.id,channel:'whatsapp'}])
+  const again=await h.app.request(path+'/whatsapp',{method:'POST'})
+  expect(await again.json()).toEqual({url:'https://wa.me/'+sender})
+  const secondPhone='447700900099'
+  await h.callback('inbound',h.incoming(link.searchParams.get('text')!,randomUUID(),{from:secondPhone}))
+  await h.callback('inbound',h.incoming('I need to change rooms.',randomUUID(),{from:secondPhone}))
+  expect(h.channel.senderForCase(Object.values(h.engine.world().cases)[0]!.id)).toBe(handset)
+  expect(Object.values(h.engine.world().cases)).toHaveLength(1)
   const restricted = await service(undefined,{testStay:'another-fixture-stay'})
   const home = '/api/g/'+restricted.http.tokens.issueGuestToken(restricted.stay.id).token
   expect(await (await restricted.app.request(home)).json()).not.toHaveProperty('whatsappAvailable')
@@ -1148,6 +1155,40 @@ it('routes a signed guest PIN confirmation through the paired stay, staff claim 
   await h.callback('inbound', h.request)
   expect((await h.claim()).status).toBe(200)
   expect(h.provider.dialGuest.mock.calls).toEqual([[handset, h.callbackId]])
+})
+it('accepts the bare case code after a colleague has sent another message and keeps the code out of the case', async () => {
+  const h = await callbackFixture()
+  const invitation = h.sent.find(m=>containsCallCode(m.text))!
+  const pin = containsCallCode(invitation.text)![1]
+  await h.staff(h.id,'Ich bin von der Rezeption und schaue mir dein Anliegen an.')
+  await h.channel.flush()
+  expect(h.sent.at(-1)?.text).toContain('Rezeption')
+  const answer = h.incoming('Fallcode '+pin+'.')
+  await h.callback('inbound',answer)
+  await h.callback('inbound',answer)
+  expect((await h.state()).canClaim).toBe(true)
+  expect(JSON.stringify(h.engine.eventsOfCase(h.id))).not.toContain(pin)
+  expect(h.provider.dialGuest).not.toHaveBeenCalled()
+})
+it.each(['Ich möchte den Rückruf absagen.', 'Sagt den Rückruf bitte ab.', "I don't need the callback anymore.", 'Please cancel the call.'])(
+  'withdraws a confirmed callback before dialing when the guest writes %s',async text=>{
+    const h=await callbackFixture()
+    const invitation=h.sent.find(m=>containsCallCode(m.text))!
+    await h.callback('inbound',h.incoming(containsCallCode(invitation.text)![1]))
+    expect((await h.state()).canClaim).toBe(true)
+    await h.callback('inbound',h.incoming(text))
+    expect(await h.state()).toMatchObject({state:'guest_cancelled',canClaim:false})
+    expect((await h.claim()).status).toBe(409)
+  },
+)
+it('responds neutrally to a seven-digit number without a callback invitation and does not file the digits', async () => {
+  const h=await service(undefined,{testLanguage:'de'})
+  await h.callback('inbound',h.incoming('Die Heizung ist kalt.'))
+  const [cs]=Object.values(h.engine.world().cases)
+  await h.callback('inbound',h.incoming('5234917.'))
+  expect(h.sent.at(-1)?.text).toContain('Wofür steht die Zahl')
+  expect(JSON.stringify(h.engine.eventsOfCase(cs!.id))).not.toContain('5234917')
+  expect(h.phone).not.toHaveBeenCalled()
 })
 it('cancels before dial and suppresses the queued PIN after a WhatsApp delivery failure', async () => {
   const attempted: string[] = []

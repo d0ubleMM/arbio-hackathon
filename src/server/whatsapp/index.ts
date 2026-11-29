@@ -103,10 +103,11 @@ export function openWhatsApp(
     return c.json({ number: cfg.whatsappNumber, sandbox: cfg.sandbox, deliveries: db.status(), issues: db.issues() })
   })
   const chatLink = (text: string) => 'https://wa.me/' + cfg.whatsappNumber + '?text=' + encodeURIComponent(text)
-  function stayInvite(id: ReservationId) {
+  function stayInvite(id: ReservationId, selfService = false) {
     const stay = deps.directory.getReservation(id)
     if (!stay || !channel.valid(id, stay.guestId)) return
-    return chatLink('START ' + db.invite(id, stay.guestId, +deps.clock.now()))
+    if (selfService && db.pairedStay(id,stay.guestId)) return 'https://wa.me/' + cfg.whatsappNumber
+    return chatLink('START ' + db.invite(id, stay.guestId, +deps.clock.now(), selfService))
   }
   function guestAvailable(id: ReservationId) {
     if (cfg.sandbox && (!cfg.testPhone || id !== cfg.testStay)) return false
@@ -137,7 +138,7 @@ export function openWhatsApp(
       invite(id: ReservationId) {
         if (!guestAvailable(id)) return
         // The sandbox joins the designated handset first and pairs it to the configured stay on its first message.
-        return cfg.sandbox && cfg.joinPhrase ? chatLink(cfg.joinPhrase) : stayInvite(id)
+        return cfg.sandbox && cfg.joinPhrase ? chatLink(cfg.joinPhrase) : stayInvite(id, true)
       },
     },
     crewJobLink(member:import('@core/contracts').ContractorId,ticket:import('@core/contracts').TicketId) {
