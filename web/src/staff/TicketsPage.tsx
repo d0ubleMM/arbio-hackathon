@@ -100,13 +100,19 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [localDesk, setLocalDesk] = useState<DeskMode | null>(null)
-  const [unavailable, setUnavailable] = useState(false)
+  const [unavailable, setUnavailable] = useState<string | null>(null)
   const clearingEntry = useRef<string | null>(null)
   const linkedId = new URLSearchParams(location.search).get('ticket')
   const linkedTicket = linkedId
     ? inbox.view?.tickets.find((row) => row.ticketId === linkedId && row.status !== 'closed')
     : undefined
+  // A native close, a receipt and an inbox event can all arrive before the first popstate.
+  useEffect(() => {
+    if (clearingEntry.current !== location.key) clearingEntry.current = null
+  }, [location.key])
   const closeLink = useCallback(() => {
+    if (clearingEntry.current === location.key) return
+    clearingEntry.current = location.key
     if (location.state?.ticketBoardFrom && window.history.state?.idx > 0) {
       void navigate(-1)
       return
@@ -123,13 +129,8 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     )
   }, [location, navigate])
   useEffect(() => {
-    if (!inbox.view || linkedId === null || linkedTicket) {
-      clearingEntry.current = null
-      return
-    }
-    if (clearingEntry.current === location.key) return
-    clearingEntry.current = location.key
-    setUnavailable(true)
+    if (!inbox.view || linkedId === null || linkedTicket || clearingEntry.current === location.key) return
+    setUnavailable(location.key)
     closeLink()
   }, [inbox.view, linkedId, linkedTicket, location.key, closeLink])
   const [tab, setTab] = useState<'tickets' | 'cases'>('tickets')
@@ -216,7 +217,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const selectDesk = (value: DeskMode | null) => {
     const id = value && typeof value === 'object' && value.status !== 'closed' ? value.ticketId : undefined
     setLocalDesk(id ? null : value)
-    setUnavailable(false)
+    setUnavailable(null)
     if (!id) {
       if (linkedId !== null) closeLink()
       return
@@ -471,6 +472,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
       <TicketDesk
         mode={selected}
         select={selectDesk}
+        onConfirmedClose={() => setUnavailable(entry => entry === location.key ? null : entry)}
         cases={cases}
         refresh={inbox.reload}
         now={now}

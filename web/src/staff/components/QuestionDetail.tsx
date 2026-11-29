@@ -122,6 +122,11 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
       const target = event.target as HTMLElement | null
       if (!target || (target !== document.body && !article.current.contains(target) && !target.closest('.qcard.is-selected'))) return
       if (event.key === 'Enter') {
+        // Focus moves to Confirm after taking a proposal. A new press must authorize that next action.
+        if (event.repeat || event.isComposing || event.keyCode === 229) {
+          event.preventDefault()
+          return
+        }
         // Native controls keep their own Enter. On the list, a shortcut only acts on a visible choice.
         const native = target.closest<HTMLElement>('button, a')
         if (native && !native.classList.contains('qcard')) {

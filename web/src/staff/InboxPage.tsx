@@ -57,6 +57,7 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const detailPanel = useRef<HTMLDivElement>(null)
   const focusAfterSelection = useRef<'card' | 'detail' | 'list' | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const mounted = useRef(false)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const view = inbox.view
   const sorted = useMemo(() => sortQuestions(view?.questions ?? []), [view?.questions])
@@ -87,7 +88,13 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     }, { replace: true, preventScrollReset: true })
   }
 
-  useEffect(() => () => clearTimeout(toastTimer.current), [])
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      clearTimeout(toastTimer.current)
+    }
+  }, [])
 
   useLayoutEffect(() => {
     if (pendingSelection && pendingSelection.from !== urlId) setPendingSelection(null)
@@ -153,8 +160,11 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     if (!selected) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
     const id = selected.questionId
     const revision = selectionRevision.current
+    const pathAtSubmit = window.location.pathname
     setAnswering(selected)
     const result: ApiResult<OkResponse> = inbox.demo ? { ok: true, data: { ok: true } } : await api.staffQuestionAnswer(id, request)
+    // The browser can already be on another route while React commits the navigation.
+    if (!mounted.current || window.location.pathname !== pathAtSubmit) return result
     setAnswering(current => current?.questionId === id ? null : current)
     if (result.ok && result.data.ok) {
       if (selectionRevision.current === revision) {

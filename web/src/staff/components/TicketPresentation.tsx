@@ -149,8 +149,7 @@ export function TicketDrawer({
       ref={dialog}
       aria-labelledby={titleId}
       onCancel={(event) => {
-        event.preventDefault()
-        if (!busy) onDismiss()
+        if (busy && event.cancelable) event.preventDefault()
       }}
       onClose={(event) => {
         const el = event.currentTarget
@@ -164,7 +163,7 @@ export function TicketDrawer({
       onPointerUp={(event) => {
         const dismiss = backdropPointer.current === event.pointerId && onBackdrop(event)
         backdropPointer.current = null
-        if (dismiss && !busy) onDismiss()
+        if (dismiss && !busy) event.currentTarget.close()
       }}
       onPointerCancel={() => {
         backdropPointer.current = null
@@ -182,7 +181,7 @@ export function TicketDrawer({
           className="tw-icon-btn"
           aria-label={lang === 'de' ? 'Schließen' : 'Dismiss'}
           disabled={busy}
-          onClick={onDismiss}
+          onClick={() => dialog.current?.close()}
         >
           <TicketIcon name="close" />
         </button>

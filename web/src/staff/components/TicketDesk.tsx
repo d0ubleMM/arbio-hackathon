@@ -31,6 +31,7 @@ interface DeskProps {
   now: Date
   caseHref: (id: string) => string
   readOnly: boolean
+  onConfirmedClose: () => void
 }
 
 export function TicketDesk(props: DeskProps) {
@@ -49,7 +50,7 @@ export function TicketDesk(props: DeskProps) {
   </>
 }
 
-function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onNotice}: DeskProps & {mode: DeskMode; onNotice: (message: string) => void}) {
+function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onNotice,onConfirmedClose}: DeskProps & {mode: DeskMode; onNotice: (message: string) => void}) {
   const {t,lang} = useI18n()
   const l = (de:string,en:string) => lang === 'de' ? de : en
   const [data,setData] = useState<DeskData>()
@@ -123,6 +124,7 @@ function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onNotice}: De
         const action = {kind,...(kind === 'transfer' ? {team:str('team')} : kind === 'priority' ? {priority:str('priority')} :
           kind === 'deadline' ? {dueBy:due} : kind === 'link' ? {caseId:str('caseId')} : {})}
         await request(base+'/'+encodeURIComponent(ticket.ticketId)+'/actions',{requestId,revision:ticket.revision ?? 0,note:str('note'),action})
+        if (kind === 'close') onConfirmedClose()
         if (mounted.current) select(null)
         refresh();onNotice(l('Änderung gespeichert.','Change saved.'))
       }
@@ -155,7 +157,7 @@ function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onNotice}: De
         if(latest) setRecord(latest)
         else {setRecord(undefined);setLoad(n=>n+1)}
         setLatest(undefined)
-      }}>{l('Aktuellen Stand öffnen','Review latest ticket')}</button> : (mode === 'guest' || mode === 'archive' || (editing && !currentRecord && !editOpen)) && <button className="link-button" onClick={()=>{setError('');setLoad(n=>n+1)}}>{t('common.retry')}</button>}</p>}
+      }}>{l('Aktuellen Stand öffnen','Review latest ticket')}</button> : (mode === 'guest' || mode === 'archive' || (editing && !currentRecord && (!editOpen || !ticket))) && <button className="link-button" onClick={()=>{setError('');setLoad(n=>n+1)}}>{t('common.retry')}</button>}</p>}
       {mode === 'archive' ? data ? data.archive.length ? <ul className="tw-archive">{data.archive.map(row=><li key={row.ticketId}>
         <button type="button" onClick={() => select(row)}><span><strong>{row.title}</strong><small>{row.scopeLabel}</small></span><TicketPriority priority={row.priority}/><TicketIcon name="chevron" size={14}/></button>
       </li>)}</ul> : <p className="quiet">{l('Noch keine geschlossenen Tickets.','No closed tickets yet.')}</p> : !error && <p>{t('common.loading')}</p> :
