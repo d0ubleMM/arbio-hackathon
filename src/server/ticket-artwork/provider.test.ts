@@ -2,10 +2,11 @@ import { readFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { TICKET_ARTWORK_SHEET } from '../../shared/ticket-artwork'
 import { artworkCacheNamespace, createArtworkProvider, MAX_TICKET_ARTWORK_IMAGE_BYTES } from './provider'
+import { artworkDescription, type ArtworkBrief } from './subjects'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR0sAAAAASUVORK5CYII=', 'base64')
-const positive = 'Subject: radiator fault. Action: approve heating repair quote.'
-const noFit = 'Category: appliance. Subject: oven door hinge snapped.'
+const positive: ArtworkBrief = { category: 'heating', subject: ['radiator'], work: [], action: ['repair quote'], stage: 'approval' }
+const noFit: ArtworkBrief = { category: 'appliance', subject: ['oven door', 'hinge', 'broken'], work: [], action: [] }
 
 function decision(choice: string, confidence: number, fit: number, probability = confidence) {
   return Response.json({ answers: {
@@ -41,7 +42,7 @@ describe('Gemini ticket artwork', () => {
     const sheet = await readFile(new URL('../../../web/src/assets/ticket-action.webp', import.meta.url), 'base64')
     const body = JSON.parse(String(request?.body))
     expect(body.input).toEqual([
-      { type: 'text', text: JSON.stringify({ ticket_description: positive }) },
+      { type: 'text', text: artworkDescription(positive) },
       { type: 'image', mime_type: 'image/webp', data: sheet, resolution: 'high' },
     ])
     expect(body.model).toBe('gemini-decision-1')
@@ -74,7 +75,27 @@ describe('Gemini ticket artwork', () => {
       store: false,
       response_format: { type: 'image', aspect_ratio: '1:1', image_size: '512' },
     })
-    expect(body.input).toContain(JSON.stringify({ ticket_description: noFit }))
+    expect(body.input).toContain(artworkDescription(noFit))
+  })
+
+  it('rebuilds both provider payloads from drawing terms even for an untyped caller', async () => {
+    const send = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(decision('generate_new', 0.99, 0.01))
+      .mockResolvedValueOnce(generated(inlineImage()))
+    const artwork = createArtworkProvider('test-artwork-key', undefined, send)
+    const unexpected = {
+      ...noFit, category: 'Private Surname', subject: ['hinge', 'another-person@example.test'],
+      action: ['replacement', 'sensitive-code'], stage: 'Guest Name', options: ['private operator memo'],
+    }
+    await artwork(unexpected as unknown as ArtworkBrief)
+    for (const [, request] of send.mock.calls) {
+      const body = String(request?.body)
+      expect(body).toContain('hinge')
+      expect(body).toContain('replacement')
+      for (const raw of ['Private Surname', 'example.test', 'sensitive-code', 'Guest Name', 'private operator memo']) {
+        expect(body).not.toContain(raw)
+      }
+    }
   })
 
   it('does not spend on generation when matching fails or answers are malformed', async () => {
