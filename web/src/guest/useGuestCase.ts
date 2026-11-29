@@ -259,7 +259,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
         }, DEMO_LIVE_MS)
         return true
       }
-      if (!view?.whatsappVideoAvailable || view.resolved || videoRequest.current) return false
+      if (!(view?.browserVideoAvailable || view?.whatsappVideoAvailable) || view.resolved || videoRequest.current) return false
       const controller = new AbortController()
       videoRequest.current = controller
       setLiveState('starting')
@@ -271,6 +271,10 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
         if (!entry) {
           setLiveState('unavailable')
           return false
+        }
+        if (entry.step === 'browser') {
+          const invite = new URLSearchParams(new URL(entry.url, location.origin).hash.slice(1)).get('invite')
+          sessionStorage.setItem('live-browser-case', JSON.stringify({ invite, token, caseId }))
         }
         setLiveState(entry.step === 'pair' ? 'pairing' : 'idle')
         if (entry.sandboxJoinUrl) setVideoSetup({ ...entry, sandboxJoinUrl: entry.sandboxJoinUrl })
@@ -294,7 +298,8 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     notice,
     humanAsked,
     videoSetup: !fixture && view?.whatsappVideoAvailable && !view.resolved ? videoSetup : null,
-    liveState: fixture && liveState === 'idle' ? 'demo' : !fixture && !view?.whatsappVideoAvailable ? 'disabled' : liveState,
+    liveState: fixture && liveState === 'idle' ? 'demo' : !fixture && !(view?.browserVideoAvailable || view?.whatsappVideoAvailable) ? 'disabled'
+      : liveState === 'idle' && view?.whatsappVideoAvailable && !view.browserVideoAvailable ? 'whatsapp' : liveState,
     demo: fixture?.name ?? null,
     now: fixture?.now,
     actions,

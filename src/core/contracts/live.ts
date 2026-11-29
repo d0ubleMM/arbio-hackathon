@@ -59,6 +59,8 @@ export interface LiveSessionBrief {
   trigger: 'guest_called' | 'clarify_recording' | 'assistant_suggested'
   /** For 'clarify_recording': what the recording left unclear, as short lines. */
   openPoints: string[]
+  /** Redacted guest-visible messages from this case before the call. */
+  recentChat?: { role: 'guest' | 'agent'; text: string }[]
   wantedFacts: LiveFactSpec[]
   knownFacts: { key: string; value: LiveFactValue }[]
   /** Steps the assistant may walk the guest through in real time, in order of preference. */

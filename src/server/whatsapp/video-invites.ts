@@ -12,7 +12,7 @@ export interface VideoInviteBinding {
   unitId: UnitId
   phoneHash: string
 }
-type Issue = Omit<VideoInviteBinding, 'phoneHash'> & { phone: string }
+type Issue = Omit<VideoInviteBinding, 'phoneHash'> & ({ phone: string } | { guestLinkHash: string })
 type Validator = (binding: VideoInviteBinding) => boolean
 type Session = { sessionId: string; sessionToken: string }
 export type VideoInviteClaim =
@@ -40,7 +40,7 @@ function bindingOf(row: Row): VideoInviteBinding {
 }
 
 /** An independent SQLite file. Reopening it never resets pending claims or opens the WhatsApp outbox. */
-export function openVideoInvites(path: string, appSecret: string, now: () => number = Date.now) {
+export function openVideoInvites(path: string, appSecret: string, now: () => number = Date.now, audience: 'whatsapp' | 'browser' = 'whatsapp') {
   if (!appSecret) throw new Error('Video invitations require the application secret')
   const db = path === ':memory:' ? new DatabaseSync(path) : new PrivateSqliteDatabase(path, { timeout: 3000 })
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -56,7 +56,7 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
       binding TEXT NOT NULL, expires INTEGER NOT NULL);`)
   const mac = (purpose: string, input: string) =>
     createHmac('sha256', appSecret)
-      .update('arbio/whatsapp/video-invite/v1/' + purpose + '\0' + input)
+      .update('arbio/' + audience + '/video-invite/v1/' + purpose + '\0' + input)
       .digest('base64url')
   const spool = guestCodeSpool(mac('key', 'replay'))
   const byRef = db.prepare('SELECT * FROM video_invites WHERE outboxRef=?')
@@ -87,6 +87,7 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
   expire.run(now())
   pruneHandoffs.run(now())
   const mask = (outboxRef: string, phone: string | undefined) => {
+    if (audience === 'browser') return phone && /^[a-f0-9]{64}$/.test(phone) ? mac('guest-link', outboxRef + '\0' + phone) : undefined
     const digits = phone?.replace(/^\+/, '')
     return digits && /^[1-9]\d{6,14}$/.test(digits) ? mac('peer', outboxRef + '\0' + digits) : undefined
   }
@@ -108,8 +109,10 @@ export function openVideoInvites(path: string, appSecret: string, now: () => num
     if (!row || row.state === 'failed' || row.state === 'expired' || row.expires <= now()) return
     return valid(bindingOf(row)) && row.expires > now() ? row : undefined
   }
-  function issue({ phone, ...ids }: Issue): string | undefined {
-    const phoneHash = mask(ids.outboxRef, phone)
+  function issue(input: Issue): string | undefined {
+    const { outboxRef, caseId, reservationId, guestId, unitId } = input
+    const ids = { outboxRef, caseId, reservationId, guestId, unitId }
+    const phoneHash = mask(outboxRef, 'phone' in input ? input.phone : input.guestLinkHash)
     if (!phoneHash || Object.values(ids).some((id) => typeof id !== 'string' || !id || id.length > 256))
       return
     const binding = { ...ids, phoneHash }

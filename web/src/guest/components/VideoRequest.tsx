@@ -3,7 +3,7 @@ import { useI18n } from '../../app/i18n'
 import { IconLive } from '../../app/icons'
 import { videoRequestCopy, type LiveState } from '../logic'
 
-/** Opens WhatsApp for the guest's case. The isolated training flow simulates the request. */
+/** Opens the camera call for the guest's case. The isolated training flow simulates the request. */
 export function VideoRequest({ state, onRequest, busy }: { state: LiveState; onRequest: () => void; busy?: boolean }) {
   const { t } = useI18n()
   const hint = useId()
@@ -17,7 +17,7 @@ export function VideoRequest({ state, onRequest, busy }: { state: LiveState; onR
         {t(copy.label)}
       </button>
       {state === 'unavailable'
-        ? <p id={hint} className="field-hint live-entry__sub" role="alert">{t('guest.whatsAppUnavailable')}</p>
+        ? <p id={hint} className="field-hint live-entry__sub" role="alert">{t('guest.liveStartFailed')}</p>
         : <p id={hint} className="quiet live-entry__sub">{t(copy.hint)}</p>}
     </div>
   )

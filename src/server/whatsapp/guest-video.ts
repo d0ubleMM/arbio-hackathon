@@ -120,9 +120,11 @@ export function guestVideoStart(
   invites: VideoInvites,
   valid: (binding: VideoInviteBinding) => boolean,
   teamAudio?: VideoTeamAudio,
+  base: '/api/guest-video/whatsapp' | '/api/guest-video/browser' = '/api/guest-video/whatsapp',
+  mayAssist: (binding: VideoInviteBinding) => boolean = () => true,
 ) {
   const app = new Hono<AppEnv>()
-  const base = '/api/guest-video/whatsapp'
+  const validStart = (binding: VideoInviteBinding) => valid(binding) && mayAssist(binding)
   app.use(base + '/*', async (c, next) => {
     c.header('cache-control', 'no-store')
     c.header('referrer-policy', 'no-referrer')
@@ -163,11 +165,11 @@ export function guestVideoStart(
     const body = await readJson(c, input)
     if (!body.ok) return body.response
     const { invite, attempt } = body.data
-    const bindingForLimit = invites.inspect(invite, valid)
+    const bindingForLimit = invites.inspect(invite, validStart)
     if (!bindingForLimit) return c.json({ ok: false }, 403)
     const limited = limit(c, deps, 'guest:' + bindingForLimit.reservationId, 1)
     if (limited) return limited
-    const claim = invites.claim(invite, attempt, valid)
+    const claim = invites.claim(invite, attempt, validStart)
     if (claim.kind === 'denied') return c.json({ ok: false }, 403)
     if (claim.kind === 'pending') return c.json({ ok: false }, 503)
     const { binding } = claim
@@ -187,9 +189,10 @@ export function guestVideoStart(
       result = await deps.engine.startLiveSession({
         caseId: binding.caseId,
         onlyIfIdle: true,
-        requestsTeamAudio: audioSelection === undefined ? undefined : text => requestsHumanCall(text) && mayOfferAudio(),
-        authorized: () => valid(binding),
-        shouldStart: () => !!invites.inspect(invite, valid),
+        requestsTeamAudio: base === '/api/guest-video/browser' ? requestsHumanCall :
+          audioSelection === undefined ? undefined : text => requestsHumanCall(text) && mayOfferAudio(),
+        authorized: () => validStart(binding),
+        shouldStart: () => !!invites.inspect(invite, validStart),
         finalizeStart: (session) => invites.settle(invite, attempt, session, audioSelection),
       })
     } catch {

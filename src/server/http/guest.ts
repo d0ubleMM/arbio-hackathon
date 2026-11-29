@@ -59,8 +59,9 @@ const guestActor = (reservationId: ReservationId): Actor => ({ kind: 'guest', re
 
 function withVideoAvailability(deps: HttpDeps, world: WorldState, view: GuestCaseView): GuestCaseView {
   const item = own(world.cases, view.caseId)
-  return item && deps.config.features.liveInspection && liveCaseAccessible(item, deps.directory, deps.clock.now()) &&
-    deps.guestWhatsApp?.videoEntry && deps.guestWhatsApp.available(item.reservationId) ? { ...view, whatsappVideoAvailable: true } : view
+  if (!item || !deps.config.features.liveInspection || !liveCaseAccessible(item, deps.directory, deps.clock.now())) return view
+  if (deps.guestBrowserVideo) return handedToTeam(item) ? view : { ...view, browserVideoAvailable: true }
+  return deps.guestWhatsApp?.videoEntry && deps.guestWhatsApp.available(item.reservationId) ? { ...view, whatsappVideoAvailable: true } : view
 }
 
 function caseView(deps: HttpDeps, world: WorldState, caseId: CaseId): GuestCaseView {
@@ -234,9 +235,8 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!grant.ok) return grant.response
     const world = deps.engine.world()
     const home = deps.core.visibility.guestHome(world, grant.reservationId, viewDeps(deps))
-    return c.json(deps.guestWhatsApp?.available(grant.reservationId)
-      ? { ...home, whatsappAvailable: true, cases: home.cases.map(view => withVideoAvailability(deps, world, view)) }
-      : home)
+    return c.json({ ...home, ...(deps.guestWhatsApp?.available(grant.reservationId) && { whatsappAvailable: true }),
+      cases: home.cases.map(view => withVideoAvailability(deps, world, view)) })
   })
 
   on(app, 'guestWhatsApp', c => {
@@ -415,9 +415,10 @@ function registerVerificationAndLive(app: Hono<AppEnv>, ctx: RouteContext): void
     const { caseId, reservationId } = grant
     const denied = currentCaseAccessError(c, deps, reservationId, caseId)
     if (denied) return denied
-    if (!liveCaseAccessible(own(deps.engine.world().cases, caseId), deps.directory, deps.clock.now()) ||
-        !deps.guestWhatsApp?.available(reservationId)) return fail(c, 'unavailable')
-    const entry = deps.guestWhatsApp.videoEntry?.(reservationId, caseId)
+    if (!liveCaseAccessible(own(deps.engine.world().cases, caseId), deps.directory, deps.clock.now())) return fail(c, 'unavailable')
+    const entry = deps.guestBrowserVideo
+      ? deps.guestBrowserVideo(c.req.param('token') ?? '', caseId)
+      : deps.guestWhatsApp?.available(reservationId) && deps.guestWhatsApp.videoEntry?.(reservationId, caseId)
     return entry ? c.json<GuestVideoEntry>(entry) : fail(c, 'unavailable')
   })
 }

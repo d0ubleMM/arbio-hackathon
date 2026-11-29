@@ -3312,6 +3312,12 @@ it('invites the guest to show a dirty spot in its room with one private camera l
   expect(availableLive.create).not.toHaveBeenCalled()
 })
 
+it('offers the real browser call when the guest asks to speak to the AI', async () => {
+  const h = await service(undefined, {testLanguage:'de'}, undefined, false, {browserAssistant:true}, true, availableLive)
+  await h.callback('inbound',h.incoming('Ich möchte mit dem KI-Assistenten sprechen.'))
+  expect(h.sent.filter(row => row.text.includes('/live/') && row.text.includes('#invite='))).toHaveLength(1)
+})
+
 it.each([
   'Die Heizung funktioniert nicht, aber bitte kein Video. Ich möchte nur schreiben.',
   'Die Heizung funktioniert nicht. Ich möchte die Kamera nicht einschalten.',
