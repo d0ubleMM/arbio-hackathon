@@ -52,6 +52,20 @@ export function whatsAppCallMedia(o: Options) {
     stopping = false,
     announced = false
   const headers = { 'x-bridge-attempt': o.attempt, 'x-requested-with': 'backoffice' }
+  async function readState(path: string) {
+    const read = () => fetch(o.base + path, {
+      headers,
+      cache: 'no-store',
+      signal: AbortSignal.any([sig, AbortSignal.timeout(5000)]),
+    })
+    try {
+      const response = await read()
+      if (response.status < 500 && response.status !== 429) return response
+    } catch {
+      sig.throwIfAborted()
+    }
+    return read()
+  }
   const segments = new VoiceSegments((blob) => {
     if (!notes || !revision || !connected || sig.aborted) return
     if (pending >= 8) {
@@ -132,7 +146,8 @@ export function whatsAppCallMedia(o: Options) {
       try {
         if (!human) {
           flushModel()
-          await post(o.base + '/end', { attempt: o.attempt }, AbortSignal.timeout(5000))
+          const response = await post(o.base + '/end', { attempt: o.attempt }, AbortSignal.timeout(5000))
+          if (!response.ok) throw Error()
           return
         }
         await transfer?.catch(() => {})
@@ -142,6 +157,10 @@ export function whatsAppCallMedia(o: Options) {
           headers,
           signal: AbortSignal.timeout(16000),
         })
+        if (r.status === 409 && phase === 'transfer') {
+          const response = await post(o.base + '/end', { attempt: o.attempt }, AbortSignal.timeout(5000))
+          if (response.ok) return
+        }
         if (!r.ok) throw Error()
       } catch {
         o.status('Das Gespräch ist getrennt. Bitte den Abschluss im Mitarbeiterdesk prüfen.')
@@ -153,9 +172,8 @@ export function whatsAppCallMedia(o: Options) {
   }
   function leave() {
     if (phase === 'ended') return
-    const team = phase === 'team' || phase === 'transfer'
     // On navigation the last audio segment cannot be guaranteed complete.
-    void fetch(o.base + (team ? '/guest/end?incomplete=1' : '/end'), {
+    void fetch(o.base + '/end', {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
       body: JSON.stringify({ attempt: o.attempt }),
@@ -181,7 +199,7 @@ export function whatsAppCallMedia(o: Options) {
         o.output('handover')
       }
       const status = async () => {
-        const f = await fetch(o.base + '/guest/state', { headers, cache: 'no-store', signal: sig })
+        const f = await readState('/guest/state')
         if (!f.ok) throw Error()
         const data = await f.json()
         if (data.state !== 'waiting') {
@@ -202,7 +220,7 @@ export function whatsAppCallMedia(o: Options) {
           checking = true
           void status()
             .catch(() => {
-              release()
+              leave()
             })
             .finally(() => {
               checking = false
@@ -282,14 +300,10 @@ export function whatsAppCallMedia(o: Options) {
       presence = setInterval(() => {
         if (pendingPresence) return
         pendingPresence = true
-        void fetch(o.base + '/presence', {
-          headers,
-          cache: 'no-store',
-          signal: AbortSignal.any([sig, AbortSignal.timeout(5000)]),
-        })
+        void readState('/presence')
           .then(async (res) => {
             if (!res.ok) {
-              release()
+              leave()
               return
             }
             const v = await res.json()
@@ -297,7 +311,7 @@ export function whatsAppCallMedia(o: Options) {
               void handover().catch(() => {})
           })
           .catch(() => {
-            if (!sig.aborted) release()
+            if (!sig.aborted) leave()
           })
           .finally(() => {
             pendingPresence = false

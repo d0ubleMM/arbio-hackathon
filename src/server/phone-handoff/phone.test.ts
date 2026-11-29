@@ -1127,6 +1127,14 @@ it('calls staff from the recorded urgent Gemini result even if the relay tab mis
     expect(f.deps.engine.eventsOfCase(f.id).filter((e) => e.payload.type === 'case.handed_over')).toHaveLength(
       1,
     )
+    const end = base + '/' + ref + '/end'
+    expect((await f.post(end, { attempt: randomUUID() }, f.staff)).status).toBe(409)
+    const headers = { ...f.staff, 'x-bridge-attempt': attempt }
+    expect((await f.get(base + '/' + ref + '/guest/state', headers)).status).toBe(200)
+    expect((await f.post(end, { attempt }, f.staff)).status).toBe(204)
+    expect((await f.get(base + '/' + ref + '/guest/state', headers)).status).toBe(409)
+    expect(await f.parse(f.get('/api/staff/cases/' + f.id + '/phone', f.staff))).toMatchObject({ state: 'unrecorded' })
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
   } finally {
     await f.close()
     vi.useRealTimers()

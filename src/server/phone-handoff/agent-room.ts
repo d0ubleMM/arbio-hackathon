@@ -234,10 +234,10 @@ export function createAgentRooms(
       (de
         ? 'Hier erreichst du den KI-Assistenten in WhatsApp. Gemini hilft dir mit deiner Stimme' +
           media +
-          '. Ein Mitarbeiter kann im selben Anruf dazukommen. Wenn die KI dann mitschreiben darf, antworte direkt auf diese Nachricht mit „Ja“. Mit „Nein“ kannst du das jederzeit zurücknehmen.\n'
+          '. Ein Mitarbeiter kann im selben Anruf dazukommen. Wenn die KI dann mitschreiben darf, antworte direkt auf diese Nachricht mit „Ja“. Antworte später direkt auf dieselbe Nachricht mit „Nein“, um die Mitschrift zu stoppen.\n'
         : 'Call the AI assistant in WhatsApp. Gemini helps using your voice' +
           media +
-          '. A team member can join the same call. Reply directly to this message with “Yes” to allow notes during the handover. Reply “No” to withdraw.\n') +
+          '. A team member can join the same call. Reply directly to this message with “Yes” to allow notes during the handover. To stop the notes, reply directly to this same message with “No”.\n') +
       row.link
     )
   }
@@ -563,11 +563,13 @@ export function createAgentRooms(
       !row ||
       row.owner !== (auth.sessionRef ?? auth.staffId) ||
       row.attempt !== body.data.attempt ||
-      row.case_id !== c.req.param('id') ||
-      (row.phase === 'handover' && !!row.call_id)
+      row.case_id !== c.req.param('id')
     )
       return c.body(null, 409)
     db.prepare("UPDATE whatsapp_agent_rooms SET phase='ended',link='',live_token=NULL WHERE id=?").run(row.id)
+    // A server-initiated transfer may have opened the team room before the relay tab saw it.
+    // This endpoint has no flushed human turns. Close that same room as incomplete.
+    if (row.phase === 'handover') await browser.disconnectBridge(row.id)
     return c.body(null, 204)
   })
   return {
