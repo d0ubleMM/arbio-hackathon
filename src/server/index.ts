@@ -84,6 +84,7 @@ import { mockOutbox } from './http/wiring/outbox'
 import { keepServing } from './http/wiring/process-guard'
 import { stopEngineAfterLive } from './http/wiring/shutdown'
 import { deskCallsPresent } from './voice-handover/room'
+import { relayCallsPresent } from './phone-handoff/audio-relay'
 
 const TICK_MS = 30_000
 /** Shared token bucket: generous for a single-page app, tight for login and uploads (see COST in http/guards). */
@@ -334,7 +335,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     httpDeps.phoneCallsWaiting = runtime.phone.callsWaiting
   }
   // "Team anrufen" from the guest page: a desk call with the guest connected appears in the "Anrufe" folder.
-  httpDeps.deskCallsWaiting = () => deskCallsPresent().map(call => ({
+  httpDeps.deskCallsWaiting = () => [...deskCallsPresent(), ...relayCallsPresent()].map(call => ({
     caseId: call.caseId as import('@core/contracts').CaseId, kind: 'browser' as const,
     state: call.staff ? 'connected' as const : 'waiting' as const, since: new Date(call.since).toISOString() as import('@core/contracts').IsoTime,
   }))
