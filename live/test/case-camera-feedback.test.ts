@@ -59,6 +59,7 @@ for (const scenario of [
           received.emit('image')
         }
         const text: string | undefined = message.clientContent?.turns?.[0]?.parts?.[0]?.text
+        if (text) provider.send(JSON.stringify({ serverContent: { turnComplete: true } }))
         if (!text || !frames.length || text === 'The guest turned the camera off.') return
         prompts.push(text)
         received.emit('observation', text)
