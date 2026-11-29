@@ -123,9 +123,9 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
   const { deps } = ctx
   const streams = createStreamSlots(MAX_STREAMS_PER_SESSION)
 
-  on(app, 'staffInbox', staffOnly(deps, (c) => c.json(deps.core.visibility.staffInbox(deps.engine.world(), viewDeps(deps)))))
+  on(app, 'staffInbox', staffOnly(deps, (c, _staffId, owner) => c.json(deps.core.visibility.staffInbox(deps.engine.world(), viewDeps(deps, owner)))))
 
-  on(app, 'staffInboxStream', staffOnly(deps, (c) => {
+  on(app, 'staffInboxStream', staffOnly(deps, (c, _staffId, owner) => {
     // The session this stream was opened with: a logout in another tab or the session's expiry ends the stream
     // before the next batch or ping, not only at the client's next reconnect.
     const sessionId = getCookie(c, STAFF_COOKIE) ?? ''
@@ -134,7 +134,7 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
       logger: deps.logger,
       event: 'inbox',
       pingMs: ctx.options.pingMs,
-      render: (world) => deps.core.visibility.staffInbox(world, viewDeps(deps)),
+      render: (world) => deps.core.visibility.staffInbox(world, viewDeps(deps, owner)),
       touches: () => true,
       stillAllowed: () => deps.tokens.verifyStaffSession(sessionId) !== undefined,
       slot: { slots: streams, key: sessionId },

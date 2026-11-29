@@ -44,4 +44,12 @@ describe('staff ticket instructions', () => {
     }
     expect(ticketNextStep(follow, 'de')).toContain('replacement valve 2A')
   })
+  it('replaces a legacy contractor ID only in a recognized instruction', () => {
+    const id = sample.contractorId!
+    const row: TicketRow = { ...sample, owner: 'contractor', status: 'accepted', contractorName: id, nextStep: id + ' has to give a time' }
+    expect(ticketNextStep(row, 'en')).toBe('The contractor has to give a time')
+    expect(ticketNextStep(row, 'de')).toBe('Der Dienstleister gibt einen Termin an.')
+    const note = id + ' called about a second job'
+    expect(ticketNextStep({ ...row, nextStep: note }, 'en')).toBe(note)
+  })
 })

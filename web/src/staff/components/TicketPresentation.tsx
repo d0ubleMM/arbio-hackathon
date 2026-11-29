@@ -1,9 +1,9 @@
-import { ticketNextStep } from '../ticket-next-step'
+import { contractorDisplayName, ticketNextStep } from '../ticket-next-step'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { StaffCaseRow, TicketRow } from '@core/contracts'
 import { formatWhen, formatWindow } from '../../app/format'
-import { useI18n } from '../../app/i18n'
+import { useI18n, type Translate } from '../../app/i18n'
 import { ownerGroup } from '../logic'
 import { useOwnerLabel } from './Running'
 
@@ -89,6 +89,42 @@ export function TicketPriority({ priority }: { priority: TicketRow['priority'] }
       </i>
       {t(`prio.${priority}`)}
     </span>
+  )
+}
+
+function caseHandler(row: StaffCaseRow | undefined, resolved: boolean, t: Translate): string {
+  if (!row) return t(resolved ? 'case.resolved' : 'board.handlerUnknown')
+  if (row.status === 'resolved') return t('case.resolved')
+  if (row.handledBy === 'team') {
+    const handler = row.staffHandler
+    if (handler?.kind === 'self') return t('board.handlerSelf')
+    if (handler?.kind === 'available') return t('board.handlerAvailable')
+    if (handler?.kind === 'named' && handler.name.trim()) return handler.name
+    return t('board.teamHasCase')
+  }
+  return t(row.status === 'handed_over' ? 'board.handoverPending' : 'board.agent')
+}
+
+export function TicketResponsibility({ ticket, cases }: { ticket: TicketRow; cases: StaffCaseRow[] }) {
+  const { t } = useI18n()
+  const ownerLabel = useOwnerLabel()
+  const names = [...new Set(ticket.caseIds.map(id => caseHandler(
+    cases.find(row => row.caseId === id), ticket.resolvedCases?.some(row => row.caseId === id) ?? false, t,
+  )))]
+  let nextOwner = ownerLabel(ownerGroup(ticket))
+  if (ticket.owner === 'agent') nextOwner = t('board.agent')
+  if (ticket.owner === 'contractor') nextOwner = contractorDisplayName(ticket) ?? nextOwner
+  return (
+    <dl className="tw-responsibility">
+      {names.length > 0 && <div>
+        <dt>{t('board.caseHandling')}</dt>
+        <dd>{names.slice(0, 2).join(' · ')}{names.length > 2 && ` +${names.length - 2}`}</dd>
+      </div>}
+      <div>
+        <dt>{t('board.nextOwner')}</dt>
+        <dd>{nextOwner}</dd>
+      </div>
+    </dl>
   )
 }
 
@@ -206,6 +242,7 @@ export function TicketDetails({
   const owner = useOwnerLabel()(ownerGroup(ticket))
   const l = (de: string, en: string) => (lang === 'de' ? de : en)
   const team = t(`team.${ticket.team}`)
+  const contractor = contractorDisplayName(ticket)
   const change = ticket.lastChange
   return (
     <>
@@ -225,23 +262,19 @@ export function TicketDetails({
             {ticket.attention.by && ' · ' + formatWhen(ticket.attention.by, now, lang)}
           </p>
         )}
+        {ticket.status !== 'closed' && <TicketResponsibility ticket={ticket} cases={cases} />}
       </section>
       <dl className="tw-facts">
-        <dt>{l('Jetzt zuständig', 'Next owner')}</dt>
-        <dd>
-          {owner}
-          {ticket.owner === 'contractor' && ticket.contractorName && <small>{ticket.contractorName}</small>}
-        </dd>
-        {team !== owner && (
+        {(team !== owner || ticket.status === 'closed') && (
           <>
             <dt>Team</dt>
             <dd>{team}</dd>
           </>
         )}
-        {ticket.owner !== 'contractor' && ticket.contractorName && (
+        {(ticket.owner !== 'contractor' || ticket.status === 'closed') && contractor && (
           <>
             <dt>{l('Dienstleister', 'Contractor')}</dt>
-            <dd>{ticket.contractorName}</dd>
+            <dd>{contractor}</dd>
           </>
         )}
         <dt>{t(`scope.${ticket.scope.level}`)}</dt>
@@ -287,12 +320,15 @@ export function TicketDetails({
         <section className="tw-detail-group">
           <h3>{l('Verknüpfte Fälle', 'Linked cases')}</h3>
           <ul className="tw-linked">
-            {ticket.caseIds.map((id) => {
+            {ticket.caseIds.map((id, index) => {
               const row = cases.find((c) => c.caseId === id)
+              const resolved = ticket.resolvedCases?.find(c => c.caseId === id)
               return (
                 <li key={id}>
                   <Link to={caseHref(id)}>
-                    <span>{row ? row.unitLabel + ' · ' + row.headline : id}</span>
+                    <span>{row ? row.unitLabel + ' · ' + row.headline : (resolved?.unitLabel ?? l('Fall ', 'Case ') + (index + 1))}
+                      {(ticket.caseIds.length > 1 || resolved) && <small className="tw-linked-handler">{caseHandler(row, !!resolved, t)}</small>}
+                    </span>
                     <TicketIcon name="chevron" size={15} />
                   </Link>
                 </li>

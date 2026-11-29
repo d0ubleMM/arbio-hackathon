@@ -2,11 +2,24 @@ import type { TicketRow } from '@core/contracts'
 import type { Lang } from '../app/format'
 import { de, en } from '../app/strings'
 
+export function contractorDisplayName(ticket: Pick<TicketRow, 'contractorName' | 'contractorId'>): string | undefined {
+  const name = ticket.contractorName?.trim()
+  return name && name !== ticket.contractorId ? name : undefined
+}
+
 /** Legacy staff views supply a formatted English sentence. Only translate the templates emitted for
  * the matching owner and status. A team's question, job instructions and quoted parts stay verbatim. */
 export function ticketNextStep(ticket: TicketRow, lang: Lang): string {
   const { nextStep, owner, team, status } = ticket
-  if (lang === 'en') return nextStep
+  const who = ticket.contractorName ?? 'The contractor'
+  const contractor = contractorDisplayName(ticket)
+  if (lang === 'en') {
+    if (contractor || who !== ticket.contractorId) return nextStep
+    if (owner !== 'contractor') {
+      return owner === 'agent' && status === 'dispatching' && nextStep === 'Sending the job to ' + who
+        ? 'Sending the job to the contractor' : nextStep
+    }
+  }
 
   if (owner === 'staff' && status === 'open') {
     const englishTeam = en[`team.${team}`]
@@ -18,29 +31,29 @@ export function ticketNextStep(ticket: TicketRow, lang: Lang): string {
   if (owner === 'guest' && status === 'done_unconfirmed' && nextStep === 'The guest has to confirm that it works') {
     return 'Der Gast bestätigt, ob wieder alles funktioniert.'
   }
-  const who = ticket.contractorName ?? 'The contractor'
-  const displayName = ticket.contractorName ?? 'Der Dienstleister'
+  const displayName = contractor ?? 'Der Dienstleister'
   if (owner === 'agent') {
     if (status === 'open' && nextStep === 'Find a contractor and send the job')
       return 'Dienstleister auswählen und Auftrag senden.'
     if (status === 'declined' && nextStep === 'Find another contractor (the last one declined)')
       return 'Nach der Absage einen anderen Dienstleister anfragen.'
     if (status === 'dispatching' && nextStep === 'Sending the job to ' + who)
-      return ticket.contractorName ? 'Der Auftrag geht an ' + who + '.' : 'Der Auftrag geht an den Dienstleister.'
+      return contractor ? 'Der Auftrag geht an ' + contractor + '.' : 'Der Auftrag geht an den Dienstleister.'
     if (status === 'closed' && nextStep === 'Nothing, closed') return 'Das Ticket ist geschlossen.'
   }
   if (owner !== 'contractor' || !nextStep.startsWith(who + ' ')) return nextStep
   const instruction = nextStep.slice(who.length + 1)
-  if (status === 'accepted' && instruction === 'has to give a time') return displayName + ' gibt einen Termin an.'
+  const translated = (german: string) => lang === 'de' ? german : 'The contractor ' + instruction
+  if (status === 'accepted' && instruction === 'has to give a time') return translated(displayName + ' gibt einen Termin an.')
   if (status === 'awaiting_follow_up') {
-    if (instruction === 'has to come back') return displayName + ' muss noch einmal vor Ort kommen.'
+    if (instruction === 'has to come back') return translated(displayName + ' muss noch einmal vor Ort kommen.')
     const part = /^has to come back \(part: (.+)\)$/.exec(instruction)
-    if (part) return displayName + ' muss noch einmal vor Ort kommen. Benötigtes Teil: ' + part[1]
+    if (part) return translated(displayName + ' muss noch einmal vor Ort kommen. Benötigtes Teil: ' + part[1])
   }
   if (status === 'dispatched') {
     const response = /^has to accept the job \(reminders sent: (\d+)(?:, escalation at (\d{2}:\d{2}))?\)$/.exec(instruction)
     if (response)
-      return (
+      return translated(
         `${displayName} muss den Auftrag annehmen. Erinnerungen: ${response[1]}.` +
         (response[2] ? ` Eskalation um ${response[2]} Uhr.` : '')
       )
@@ -48,7 +61,7 @@ export function ticketNextStep(ticket: TicketRow, lang: Lang): string {
   if (status === 'scheduled') {
     const visit = /^comes(?: (\d{2}:\d{2}–\d{2}:\d{2}))?( \(window passed, no report yet\))?$/.exec(instruction)
     if (visit)
-      return (
+      return translated(
         displayName +
         ' kommt' +
         (visit[1] ? ' ' + visit[1] + ' Uhr' : '') +

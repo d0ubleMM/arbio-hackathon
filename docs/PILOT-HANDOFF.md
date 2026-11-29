@@ -458,6 +458,14 @@ The independent Codex review found that tabbing away from a held microphone coul
 
 Claude's independent review request is pending due to its usage limit. The ticket workspace owner requested review of `git diff 566d36e HEAD -- src web` at source patch SHA-256 `dc034af9e877502e9ebe38492a00bfb4afa2f7603b81ccb99d0b3111111afaf2`. Review the dictation route guards and decoder budget, microphone cancellation, interim-to-final ordering and the editable transcript before handoff.
 
+### Ticket responsibility on November 29
+
+The next-action card and ticket detail show who handles the linked case and who has the next ticket action. The signed-in inbox and its event stream identify the viewer's own takeover, named staff, pending handovers and cases available to claim. A shared staff login with no recorded personal name displays team ownership to other viewers.
+
+Independent Codex review found that resolved cases could appear unknown, a guest alert could obscure the next instruction, and an older view could print a contractor ID as a name. The ticket workspace owner fixed all three. Re-review included older German and English views, two separate sessions over HTTP and SSE, and the card and drawer at mobile and desktop widths. The production build passed a browser exercise covering takeover, return, and release after sign-out. Both type checks, 92 web tests and 6,698 root tests passed, with six conditional skips.
+
+Claude review remains pending at its usage limit. The exact source review request on `design/arbio-ticket-workspace` covers `git diff 702adb6 HEAD -- src web` at SHA-256 `1d0c581fe14d78d54db50764439a9b02b336b3e2f3915ce76226517bb364180c`. Review viewer-specific ownership in the inbox and stream, action teams in the ticket view, and the linked, resolved and legacy states in the card and drawer.
+
 ### Operational ticket desk and guest WhatsApp on November 28
 
 This checkout runs the native desk, crew and field service with `npm run tickets`. The guest channel commits inbound messages to SQLite before acknowledging Vonage. The application links a conversation to its verified reservation and guest, creates the first service ticket, forwards guest-visible replies and records provider delivery receipts. The same case grants access to a camera visit or an audio handoff. Follow-up work, schedules, ownership, guest confirmation and explicit refund requests use the case ledger. [Operational setup and test sequence](TICKET-DESK.md)

@@ -1,4 +1,4 @@
-import { ticketNextStep } from './ticket-next-step'
+import { contractorDisplayName, ticketNextStep } from './ticket-next-step'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import type { StaffCaseRow, TicketRow } from '@core/contracts'
@@ -12,6 +12,7 @@ import {
   TicketAttention,
   TicketIcon,
   TicketPriority,
+  TicketResponsibility,
   TicketStatus,
   teamIcon,
   type TicketIconName,
@@ -296,15 +297,13 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
                   {next.scopeLabel}
                 </p>
                 <h3>{next.title}</h3>
-                <p className="tw-context-step">
-                  {next.attention ? <TicketAttention ticket={next} /> : ticketNextStep(next, lang)}
-                </p>
+                <p className="tw-context-step">{ticketNextStep(next, lang)}</p>
+                {next.attention && <p className="tw-context-attention">
+                  <TicketIcon name="flag" size={13} /><TicketAttention ticket={next} />
+                </p>}
               </div>
               <div className="tw-context-foot">
-                <span>
-                  <span className="tw-owner-dot" />
-                  {ownerLabel(ownerGroup(next))}
-                </span>
+                <TicketResponsibility ticket={next} cases={cases} />
                 <button type="button" onClick={() => selectDesk(next)}>
                   {l('Ticket öffnen', 'Open ticket')}
                   <TicketIcon name="arrow" size={15} />
@@ -431,10 +430,10 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
                       <span className={`tw-person-mark tw-person-mark--${row.owner}`} aria-hidden="true" />
                       <span>
                         {ownerLabel(ownerGroup(row))}
-                        {row.contractorName && (
+                        {contractorDisplayName(row) && (
                           <small>
                             {row.owner !== 'contractor' && l('Auftrag an ', 'Assigned to ')}
-                            {row.contractorName}
+                            {contractorDisplayName(row)}
                           </small>
                         )}
                       </span>

@@ -22,7 +22,7 @@ export function filterQuestions<Q extends QuestionCard>(questions: readonly Q[],
 /** Who has to act next on a ticket, as a column of the board. */
 export type OwnerGroup = 'agent' | 'technician' | 'cleaning' | 'guest' | `team:${Team}`
 
-export function ownerGroup(ticket: Pick<TicketRow, 'owner' | 'team'>): OwnerGroup {
+export function ownerGroup(ticket: Pick<TicketRow, 'owner' | 'team' | 'actionTeam'>): OwnerGroup {
   switch (ticket.owner) {
     case 'agent':
       return 'agent'
@@ -31,7 +31,10 @@ export function ownerGroup(ticket: Pick<TicketRow, 'owner' | 'team'>): OwnerGrou
     case 'contractor':
       return ticket.team === 'cleaning' ? 'cleaning' : 'technician'
     case 'staff':
-      // A staff ticket of the technicians or cleaners is handled by Property Management, who steers them.
+      if (ticket.actionTeam === 'maintenance') return 'technician'
+      if (ticket.actionTeam === 'cleaning') return 'cleaning'
+      if (ticket.actionTeam) return `team:${ticket.actionTeam}`
+      // Older views give only the service team. Property Management steers its field partners.
       return ticket.team === 'maintenance' || ticket.team === 'cleaning' ? 'team:local_ops' : `team:${ticket.team}`
   }
 }

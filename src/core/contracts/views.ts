@@ -153,6 +153,8 @@ export interface StaffCaseRow {
   status: CaseStatus
   headline: string
   handledBy: 'assistant' | 'team'
+  /** Additional information available to staff about a personal takeover. */
+  staffHandler?: { kind: 'self' | 'available' } | { kind: 'named'; name: string }
   signals: SignalKind[]
   openedAt: IsoTime
   waitingSince?: IsoTime
@@ -192,6 +194,10 @@ export interface TicketRow {
   /** Who has to do something next, in one line. */
   nextStep: string
   owner: 'agent' | 'contractor' | 'staff' | 'guest'
+  /** Team responsible for a staff action, which may differ from the ticket's service team. */
+  actionTeam?: Team
+  /** Resolved links are absent from the open-case list but can still belong to a shared ticket. */
+  resolvedCases?: { caseId: CaseId; unitLabel: string }[]
   contractorId?: ContractorId
   contractorName?: string
   dueBy?: IsoTime

@@ -36,6 +36,7 @@ import {
   openQuestionsOf,
   playbookOf,
   scopeLabel,
+  staffName,
   unitLabelOf,
 } from './shared'
 import { addMinutes, clockText, dayPrefix, isAfter } from './time'
@@ -180,8 +181,19 @@ export function caseHeadline(c: CaseState, deps: Pick<ViewDeps, 'playbooks'>): s
   return lastGuest === undefined ? 'New case' : oneLine(lastGuest.text, 120)
 }
 
+function staffHandler(owner: CaseState['owner'], deps: ViewDeps): StaffCaseRow['staffHandler'] {
+  if (owner.kind !== 'staff') return
+  const { staffId } = owner
+  const viewer = deps.staffViewer
+  if (viewer?.ownerId === staffId) return { kind: 'self' }
+  const name = viewer?.members.find(person => person.id === staffId)?.name || staffName(deps.directory, staffId)
+  if (name && name !== staffId) return { kind: 'named', name }
+  if (viewer?.canReclaim(staffId)) return { kind: 'available' }
+}
+
 export function caseRow(world: WorldState, c: CaseState, deps: ViewDeps): StaffCaseRow {
   const since = waitingSince(world, c)
+  const handler = staffHandler(c.owner, deps)
   return {
     caseId: c.id,
     unitLabel: unitLabelOf(deps.directory, c.unitId),
@@ -190,6 +202,7 @@ export function caseRow(world: WorldState, c: CaseState, deps: ViewDeps): StaffC
     status: c.status,
     headline: caseHeadline(c, deps),
     handledBy: takenOverByStaff(c) ? 'team' : 'assistant',
+    ...(handler && { staffHandler: handler }),
     signals: [...new Set(c.signals.map((s) => s.kind))],
     openedAt: c.openedAt,
     ...(since === undefined ? {} : { waitingSince: since }),
@@ -211,16 +224,17 @@ export function compareCaseRows(a: StaffCaseRow, b: StaffCaseRow): number {
 
 interface NextStep {
   owner: TicketRow['owner']
+  actionTeam?: TicketRow['team']
   text: string
 }
 
 function nextStep(world: WorldState, t: TicketState, directory: Directory, rules: PolicyRules, now: Date): NextStep {
   const question = Object.values(world.questions).find((q) => q.ticketId === t.id && q.status === 'open')
-  if (question !== undefined) return { owner: 'staff', text: `${teamLabel(question.team, L)}: ${oneLine(question.text, 120)}` }
+  if (question !== undefined) return { owner: 'staff', actionTeam: question.team, text: `${teamLabel(question.team, L)}: ${oneLine(question.text, 120)}` }
   if (t.status === 'open' && (t.deskProgress || ['guest_comms','central_ops','guest_experience','finance'].includes(t.team))) {
     const team = teamLabel(t.team,L)
     const next = t.deskProgress === 'working' ? 'is working on this ticket' : t.deskProgress === 'blocked' ? 'is waiting for a follow-up' : 'has the next action'
-    return {owner:'staff',text:team + ' ' + next}
+    return {owner:'staff',actionTeam:t.team,text:team + ' ' + next}
   }
   const who = contractorName(directory, t.contractorId) ?? 'The contractor'
   const tz = directory.getBuilding(t.scope.buildingId)?.timezone ?? rules.backOffice.timezone
@@ -321,6 +335,10 @@ export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, eve
   const attention = guestAttention(world,t,deps.clock.now())
   const name = contractorName(deps.directory, t.contractorId)
   const change = lastChange(world, t, deps, events)
+  const resolvedCases = t.caseIds.flatMap(caseId => {
+    const linked = lookup(world.cases, caseId)
+    return linked?.status === 'resolved' ? [{ caseId, unitLabel: unitLabelOf(deps.directory, linked.unitId) }] : []
+  })
   return {
     ticketId: t.id,
     ...(attention ? {attention} : {}),
@@ -336,11 +354,13 @@ export function ticketRow(world: WorldState, t: TicketState, deps: ViewDeps, eve
     status: t.status,
     nextStep: step.text,
     owner: step.owner,
+    ...(step.actionTeam && { actionTeam: step.actionTeam }),
     ...(t.contractorId === undefined ? {} : { contractorId: t.contractorId }),
     ...(name === undefined ? {} : { contractorName: name }),
     ...(t.dueBy === undefined ? {} : { dueBy: t.dueBy }),
     ...(t.window === undefined ? {} : { window: { ...t.window } }),
     caseIds: [...t.caseIds],
+    ...(resolvedCases.length > 0 && { resolvedCases }),
     ...(t.externalId === undefined ? {} : { externalId: t.externalId }),
     ...(change === undefined ? {} : { lastChange: change }),
   }
