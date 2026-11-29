@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { asId } from '@core/contracts'
+import { asId, RESERVED_FACTS } from '@core/contracts'
+import { cleaningVisitStep, mayDispatchCleaning } from '@core/live-cleanliness'
 import type { CaseId, ContractorId, EffectId, EventPayload, InboundChannelMessage, IsoTime, NewEvent, TicketId } from '@core/contracts'
 import { createEngineIoWith } from './index'
 import { createHarness, Log, opened, S01, ticketCreated, type Harness } from './test-support'
@@ -78,6 +79,62 @@ describe('intakeContractorMessages', () => {
     const events = await io.intakeContractorMessages([inbound({ text: 'Komme morgen um 9 Uhr vorbei.' })], log.world)
     expect(ofType(events, 'ticket.accepted')).toHaveLength(1)
     expect(ofType(events, 'ticket.scheduled')[0]).toMatchObject({ ticketId: TICKET, source: 'contractor', window: { from: '2026-11-29T08:00:00.000Z' } })
+  })
+
+  it('holds a crew schedule outside a confirmed live cleaning visit for review and accepts a time inside it', async () => {
+    const harness = createHarness({ now: AT })
+    const log = new Log(harness)
+    const window = { from: asId<IsoTime>('2026-11-29T07:00:00.000Z'), to: asId<IsoTime>('2026-11-29T09:00:00.000Z') }
+    log.add(opened(CASE, S01.reservationId, S01.unitId, S01.buildingId))
+    const job = ticketCreated(TICKET, CASE, { team: 'cleaning', category: 'cleanliness',
+      derivedFrom: { playbookId: 'cleanliness', playbookVersion: 1, workRuleId: 'live_spot_cleaning' } })
+    job.brief.access = { mode: 'guest_present', window }
+    log.add(job)
+    const planId = harness.deps.ids.next('plan')
+    log.add({ type: 'plan.proposed', caseId: CASE, planId, version: 1, understanding: [],
+      steps: [{ id: 'visit', label: 'Clean', kind: 'dispatch', workRuleId: cleaningVisitStep(log.world.tickets[TICKET]!) }],
+      asks: [{ id: 'entry', kind: 'entry_consent', question: 'Access?' }, { id: 'time', kind: 'presence_window', question: 'When?' }],
+      basedOnFacts: [], findingMediaIds: [] })
+    const confirmation = log.add({ type: 'plan.confirmed', caseId: CASE, planId, version: 1,
+      answers: { entry: 'guest_present', time: window.from + '/' + window.to } }, { kind: 'guest', reservationId: S01.reservationId })
+    log.add({ type: 'facts.asserted', caseId: CASE, source: 'guest_answer', assertions: [
+      { key: RESERVED_FACTS.accessMode, value: 'guest_present', provenance: 'guest_confirmed', at: AT, sourceEventId: confirmation.id },
+    ] })
+    expect(mayDispatchCleaning(log.world, log.world.tickets[TICKET]!, harness.clock.now())).toBe(true)
+    dispatched(log, TICKET, S01.kowalczyk, 'cleaning-card')
+    log.add({ type:'ticket.accepted', ticketId:TICKET, contractorId:S01.kowalczyk })
+    const io = createEngineIoWith(harness.deps, { mediaTools: harness.tools })
+    const reply = async (from: IsoTime, to: IsoTime, id: string) => io.intakeContractorMessages([inbound({
+      providerMessageId: id, contractorId: S01.kowalczyk, ticketId: TICKET,
+      crewAction: {kind:'schedule',window:{from,to}}, text:'Terminangebot',
+    })], log.world)
+    const outside = asId<IsoTime>('2026-11-29T10:00:00.000Z')
+    const rejected = await reply(window.from, outside, 'outside')
+    expect(ofType(rejected, 'ticket.scheduled')).toEqual([])
+    expect(ofType(rejected, 'question.asked')).toMatchObject([{ticketId:TICKET,team:'local_ops'}])
+    log.addAll(rejected)
+    expect(log.world.tickets[TICKET]?.status).toBe('accepted')
+    expect(ofType(await reply(window.from, outside, 'repeat'), 'question.asked')).toEqual([])
+    const allowed = await reply(window.from, window.to, 'agreed')
+    expect(ofType(allowed, 'ticket.scheduled')).toMatchObject([{ticketId:TICKET,window}])
+    expect(ofType(allowed, 'question.withdrawn')).toMatchObject([{ questionId: ofType(rejected, 'question.asked')[0]!.questionId }])
+    log.addAll(allowed)
+    for (const end of [outside, window.to]) {
+      const proposed = { from: window.from, to: end }
+      harness.deps.models.perception.interpretContractorMessage = async () => ({
+        intent: 'report', outcome: 'partial', details: { workDone: 'Waschbecken gereinigt.', followUpWindow: proposed },
+        confidence: 1, suspectedInjection: false,
+      })
+      const events = await io.intakeContractorMessages([inbound({ providerMessageId: 'partial-' + end,
+        text: 'Waschbecken gereinigt, ich komme für den Rest wieder.' })], log.world)
+      const report = ofType(events, 'ticket.work_reported')[0]!
+      expect(report, JSON.stringify(events.map(e => e.payload.type))).toBeDefined()
+      expect(report.details.workDone).toBe('Waschbecken gereinigt.')
+      expect(report.details.followUpWindow).toEqual(end === outside ? undefined : proposed)
+      expect(ofType(events, 'question.asked')).toHaveLength(end === outside ? 1 : 0)
+      log.addAll(events)
+      expect(log.world.tickets[TICKET]?.window).toEqual(window)
+    }
   })
 
   it('asks a person when the reply is unclear', async () => {

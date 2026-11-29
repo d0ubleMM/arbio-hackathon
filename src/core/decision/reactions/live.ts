@@ -1,3 +1,4 @@
+import { cleaningOutcome } from './live-cleanliness'
 import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
 import type {
   CaseId,
@@ -21,6 +22,7 @@ import type {
   UnitAttributeValue,
   WorldState,
 } from '@core/contracts'
+import { checkedCleanliness } from '../../live-cleanliness'
 import { sameValue } from '../../playbook/conditions'
 import { caseOf, LIVE_ACTOR, nowIso, playbookOf } from './context'
 import { clampConfidence, hasValue, LIVE_RESERVED_SPECS, looksPersonal, validValue } from './facts'
@@ -231,6 +233,7 @@ function liveAssertions(c: CaseState, result: LiveInspectionResult, playbook: Pl
   for (const reported of Array.isArray(result.facts) ? result.facts : []) {
     const spec = typeof reported.key === 'string' ? specs.get(reported.key) : undefined
     if (playbook?.id === 'wifi' && spec?.key === 'wifi.restored') continue
+    if (playbook?.id === 'cleanliness' && spec?.key === 'cleanliness.media_verdict') continue
     const value = spec === undefined ? undefined : validValue(spec, reported.value)
     if (spec === undefined || value === undefined) continue
     const previous = c.facts[spec.key]
@@ -292,11 +295,15 @@ export function absorbLiveResult(
   const c = caseOf(world, caseId)
   // A result for another case is never absorbed into this one.
   if (c === undefined || result.caseRef !== caseId) return []
+  if (result.cleanlinessComparison && (c.liveSession?.status !== 'started' || c.liveSession.sessionId !== result.sessionId)) return []
   const playbook = playbookOf(c, deps)
   const { assertions, contradicted } = liveAssertions(c, result, playbook, nowIso(deps))
   const guestText = condensedGuestLines(result)
+  const comparison = checkedCleanliness(world, c, result, deps)
+  const completion = completed(c, result, mediaIds, playbook)
+  if (comparison) completion.cleanlinessComparison = comparison
   const payloads: EventPayload[] = [
-    completed(c, result, mediaIds, playbook),
+    ...(!comparison ? [completion] : []),
     ...(contradicted ? [{ type: 'security.flagged' as const, caseId, kind: 'model_output_rejected' as const, detail: 'fact_already_confirmed' }] : []),
     ...(assertions.length === 0 ? [] : [{ type: 'facts.asserted' as const, caseId: c.id, assertions, source: 'live_session' as const }]),
     ...selfHelpEvents(c, result, playbook),
@@ -304,5 +311,8 @@ export function absorbLiveResult(
       ? []
       : [{ type: 'guest.message_received' as const, caseId: c.id, messageId: deps.ids.next('message'), text: guestText, via: 'live_session' as const, mediaIds: [] }]),
   ]
-  return payloads.map((payload) => ({ actor: LIVE_ACTOR, payload }))
+  // Evaluate an inspection after this call’s guest transcript and consent-related events are folded.
+  if (comparison) payloads.push(completion)
+  const events = payloads.map(payload => ({ actor: LIVE_ACTOR, payload }))
+  return comparison ? [...events, ...cleaningOutcome(world, completion, deps)] : events
 }

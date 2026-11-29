@@ -42,6 +42,8 @@ export interface Building {
 export type UnitAttributeValue = string | number | boolean
 
 export interface ReferenceMedia {
+  /** A staff-curated clean baseline cleared for model comparison. Before-work documentation is separate. */
+  cleaningComparisonApproved?: true
   mediaId: MediaId
   room: string
   takenAt: IsoTime

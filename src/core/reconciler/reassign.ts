@@ -164,10 +164,12 @@ export function onSilentAnswer(world: WorldState, ticket: TicketState, question:
   if (chosen === undefined) return [note(ticket, say('reasonReassignNobody', L, { name, said }))]
   const language = operatingLanguage(ticket.scope, deps)
   const reason = say('reasonReassigned', L, { to: chosen.contractor.name, from: name, said })
+  const dispatch = dispatchEvents(world, ticket, chosen.contractor, deps, chosen.window === undefined ? {} : { window: chosen.window, windowReason: reason })
+  if (!dispatch.some(event => event.payload.type === 'ticket.dispatch_requested')) return dispatch
   return [
     { actor: RECONCILER, payload: { type: 'ticket.declined', ticketId: ticket.id, contractorId: holderId, reason: say('declineWithdrawn', L) } },
     ...(chosen.window === undefined ? [note(ticket, reason)] : []),
-    ...dispatchEvents(world, ticket, chosen.contractor, deps, chosen.window === undefined ? {} : { window: chosen.window, windowReason: reason }),
+    ...dispatch,
     contractorNote(world, ticket, holderId, say('jobReassigned', language, { title: shortTitle(ticket.title), unit: placeLabel(world, ticket, deps) }), deps),
   ]
 }
