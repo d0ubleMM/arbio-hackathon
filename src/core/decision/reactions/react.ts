@@ -1,3 +1,4 @@
+import { detectGuestEmergency } from '../../guest-emergency'
 import { viewOf } from '../case-view'
 import { keyBoxUnavailable } from '../execute-office'
 import { instructGuest } from '../execute-guest'
@@ -9,7 +10,7 @@ import type { CaseReopened, CaseState, CoreDeps, EventEnvelope, EventPayload, Fa
 import { agentMaySpeak, caseOf, emit, factsAsserted, guestMessage, nowOf, playbookOf, timeZoneOf, type ReactionInput } from './context'
 import { notifyOtherStaysOfOverrun } from './heating-notice'
 import { onDeviceEvent, onExternalMessageInterpreted } from './external'
-import { onFactsAssertedHandover, onHumanOfferAnswered, onHumanRequested, onMediaAnalyzedHandover, onSignalRaised } from './handover'
+import { emergencyHandover, onFactsAssertedHandover, onHumanOfferAnswered, onHumanRequested, onMediaAnalyzedHandover, onSignalRaised } from './handover'
 import {
   onClassifiedLookup,
   onGuestMessageLookup,
@@ -164,9 +165,15 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
     case 'case.opened':
     case 'case.classified':
       return onClassifiedLookup(input(payload))
-    case 'guest.message_received':
+    case 'guest.message_received': {
+      const emergency = detectGuestEmergency(payload.text)
+      const c = caseOf(world, payload.caseId)
+      if (c && emergency) {
+        return emit(input(payload), emergencyHandover(world, c, deps, emergency.kind, emergency.language))
+      }
       if (payload.arrivalReply) return []
       return [...onGuestMessage(input(payload)), ...onGuestMessageLookup(input(payload))]
+    }
     case 'stay.changed':
       return onStayChangedLookup(input(payload))
     case 'reservation.upserted':

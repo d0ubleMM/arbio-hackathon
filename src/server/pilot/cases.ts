@@ -13,7 +13,7 @@ import { latestReview } from '../voice-handover/proposal'
 import { disputedRepairEvents } from './repair-learning'
 import { hotWaterEvidence } from './workload-operations'
 import type { PilotStore } from './store'
-import type { createPilotIntelligence, PilotAssessment } from './intelligence'
+import { pilotEmergencyAssessment, type createPilotIntelligence, type PilotAssessment } from './intelligence'
 
 const bot = { kind: 'agent', component: 'decision' } as const
 const guest = (c: CaseState) => ({ kind: 'guest', reservationId: c.reservationId }) as const
@@ -45,7 +45,7 @@ export function createPilotCases(
   const message = (
     c: CaseState,
     text: string,
-    kind: 'info' | 'status' | 'check' | 'instruction' | 'question' | 'holding' = 'info',
+    kind: 'info' | 'status' | 'check' | 'instruction' | 'question' | 'holding' | 'safety' = 'info',
     mediaStep?: string,
   ): NewEvent => ({
     actor: bot,
@@ -142,14 +142,24 @@ export function createPilotCases(
     ...store.engine,
     async submit(events: NewEvent[], when?: (world: WorldState) => boolean) {
       const first = events.find((e) => e.payload.type === 'guest.message_received')
-      if (
-        first?.payload.type !== 'guest.message_received' ||
-        events.some((e) => e.payload.type === 'case.handed_over')
-      )
-        return store.engine.submit(events, when)
+      if (first?.payload.type !== 'guest.message_received') return store.engine.submit(events, when)
       const p = first.payload,
         c = store.engine.world().cases[p.caseId]
       if (!c) throw new PilotConflict()
+      const emergency = pilotEmergencyAssessment(c, p.text, directory)
+      if (emergency) return store.transact(w => {
+        if (when && !when(w)) return []
+        const current = w.cases[p.caseId]
+        if (!current) throw new PilotConflict()
+        // The call coordinator may already have prepared an ordinary handover for this same guest turn.
+        const turn = events.filter(({ actor, payload }) => !(actor.kind === 'agent' && actor.component === 'signals' &&
+          payload.type === 'case.handed_over' && payload.caseId === p.caseId &&
+          (payload.reason === 'guest_requested' || payload.reason === 'guest_distress')))
+        if (current.status === 'resolved') turn.unshift({ actor: guest(current), payload: { type: 'case.reopened', caseId: p.caseId, reason: 'guest_reported_again' } })
+        return [...turn, message(current, emergency.reply, 'safety'),
+          { actor: bot, payload: { type: 'case.handed_over', caseId: p.caseId, reason: 'safety', summary: [emergency.staffTip] } }]
+      }, 'pilot.turn/' + p.messageId)
+      if (events.some(e => e.payload.type === 'case.handed_over')) return store.engine.submit(events, when)
       const recurrence = c.status === 'resolved' && c.playbookId === 'wifi' && reportsWifiFault(p.text)
       const episode = (state: CaseState): CaseState => recurrence ? {
         ...state, ...freshWifiEpisode(state), status:'open', resolution:{reopenCount:state.resolution.reopenCount + 1},

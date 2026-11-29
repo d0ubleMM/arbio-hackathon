@@ -408,10 +408,10 @@ it('drops a queued discount after withdrawal and never sends it for a later unre
   expect(delivered.join(' ')).not.toContain('Nachlass')
 })
 
-async function whatsappPlanScenario() {
-  const h = await service()
+async function whatsappPlanScenario(fullDecision = false) {
+  const h = fullDecision ? await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true) : await service()
   await h.callback('inbound', h.incoming('Die Heizung bleibt kalt.'))
-  const cs = Object.values(h.engine.world().cases)[0]!
+  const cs = Object.values(h.engine.world().cases).find(c => c.channel === 'whatsapp' && c.reservationId === h.stay.id)!
   const planId = h.http.ids.next('plan')
   const base = +h.clock.now()
   const slot = (a: number, b: number) =>
@@ -1098,6 +1098,101 @@ it('starts only the chosen web case after its paired handset sends the prepared 
   expect(next.sandboxJoinUrl).toBeUndefined()
   expect(new URL(next.url).searchParams.get('text')).not.toMatch(/^START /)
   expect(create).toHaveBeenCalledTimes(1)
+})
+
+it('sends one emergency reply while an earlier ordinary WhatsApp delivery is still in flight', async () => {
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { release = resolve })
+  const attempts: string[] = []
+  const h = await service(undefined, { testLanguage: 'de' }, async (_phone, body) => {
+    attempts.push(body)
+    if (attempts.length === 1) await waiting
+    return randomUUID()
+  }, false, {}, true)
+  const webhook = (value: ReturnType<typeof h.incoming>) =>
+    h.app.request('/webhooks/whatsapp/inbound', signedWebhookFixture(value, { secret: TEST_SIGNATURE_SECRET }))
+  h.channel.start()
+  try {
+    expect((await webhook(h.incoming('Das WLAN ist langsam.'))).status).toBe(200)
+    await vi.waitFor(() => expect(attempts).toHaveLength(1))
+    const fire = h.incoming('es brennt in der wohnung')
+    expect((await webhook(fire)).status).toBe(200)
+    expect((await webhook(fire)).status).toBe(200)
+    await vi.waitFor(() => expect(attempts.filter(text => /\b112\b/.test(text))).toHaveLength(1))
+  } finally {
+    release()
+  }
+  await h.channel.flush()
+  expect(attempts.filter(text => /\b112\b/.test(text))).toHaveLength(1)
+})
+
+it('flags unconfirmed emergency delivery on the booking case for immediate staff review', async () => {
+  const attempt = vi.fn(async () => { throw new SendError('unknown') })
+  const h = await service(undefined, {}, attempt, false, {}, true)
+  const report = h.incoming('Hier riecht es nach Gas.')
+  await h.callback('inbound', report)
+  await h.callback('inbound', report)
+  const active = Object.values(h.engine.world().cases).find(c => c.reservationId === h.stay.id && c.channel === 'whatsapp')
+  expect(active).toBeDefined()
+  const status = await h.app.request('/api/staff/whatsapp', { headers: h.headers })
+  const body = await status.json() as { issues: { caseId?: string; emergency?: number; state: string }[] }
+  expect(body.issues[0]).toMatchObject({ caseId: active!.id, emergency: 1, state: 'uncertain' })
+  expect(attempt).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a private code out of the emergency case while delivering safety advice', async () => {
+  const h = await service(undefined, {}, undefined, false, {}, true)
+  const report = h.incoming('Mein Code ist 468532. Es brennt in der Wohnung!')
+  await h.callback('inbound', report)
+  expect(h.sent[0]?.text).toMatch(/\b112\b/)
+  expect(JSON.stringify(h.engine.world())).not.toContain('468532')
+  expect(JSON.stringify(h.sent)).not.toContain('468532')
+})
+
+it.each(['text', 'image'] as const)('protects a door code and private call link throughout a signed fire report (%s)', async kind => {
+  const offer = vi.fn(() => undefined)
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {
+    agentRooms: { offer, invitation: () => undefined, consent: () => false, waitForLink: () => false, deliverReady: () => {} },
+  }, true)
+  const secret = '786471'
+  const token = 'AbcdEfghIjklMnopQrstUv'
+  const text = 'Es brennt! https://call.whatsapp.com/voice/' + token + ' Türcode ' + secret + '.'
+  const report = kind === 'text' ? h.incoming(text) : {
+    ...h.incoming(''), message_type: 'image', image: { url: 'https://media.test/fire', caption: text },
+  }
+  const result = await h.app.request('/webhooks/whatsapp/inbound', signedWebhookFixture(report))
+  expect(result.status).toBe(200)
+  const db = new DatabaseSync(join(h.dir, 'whatsapp.sqlite'), { readOnly: true })
+  try {
+    const row = db.prepare('SELECT body FROM inbound WHERE ref=?').get(fingerprint(handset + '|' + report.message_uuid))
+    expect(row).toBeDefined()
+    const queued = String(row!.body)
+    expect(queued).not.toContain(secret)
+    expect(queued).not.toContain(token)
+  } finally { db.close() }
+  await h.channel.flush()
+  expect(h.sent[0]?.text).toMatch(/\b112\b/)
+  const [active] = Object.values(h.engine.world().cases)
+  const events = h.engine.eventsOfCase(active!.id).map(e => e.payload)
+  expect(events).toContainEqual(expect.objectContaining({ type: 'case.handed_over', reason: 'safety' }))
+  expect(JSON.stringify([events, h.sent])).not.toContain(secret)
+  expect(JSON.stringify([events, h.sent])).not.toContain(token)
+  expect(offer).not.toHaveBeenCalled()
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
+it('recovers accepted emergency guidance once across a restart before the first send', async () => {
+  const h = await service()
+  const report = h.incoming('Hier riecht es nach Gas.')
+  const accepted = await h.app.request('/webhooks/whatsapp/inbound', signedWebhookFixture(report, { secret: TEST_SIGNATURE_SECRET }))
+  expect(accepted.status).toBe(200)
+  expect(h.sent).toHaveLength(0)
+  await h.close()
+  const recovered = await service(h.dir, {}, undefined, false, {}, true)
+  await recovered.callback('inbound', report)
+  await recovered.callback('inbound', report)
+  expect(recovered.sent.filter(m => /\b112\b/.test(m.text))).toHaveLength(1)
+  expect(recovered.sent[0]?.text).toMatch(/von draußen/)
 })
 
 async function openHeatingVisit(attempt?: Parameters<typeof service>[2],crewPhones?:Map<string,ContractorId>,transport?:Parameters<typeof openWhatsApp>[3]) {
@@ -2617,6 +2712,136 @@ it('keeps each WhatsApp menu page and each complete case selection below the pro
   expect(last).toMatch(/\(Arbio [A-Za-z0-9_-]{16}\)$/)
   await h.callback('inbound', h.incoming(last))
   expect(h.sent.filter(message => message.text.includes('#invite='))).toHaveLength(1)
+})
+
+const evacuation = /verlass|verlassen|(?:geh|bring|begib|bleib).{0,100}(?:ins freie|nach draußen|hinaus|raus|in sicherheit|außerhalb)/i
+const callForHelp = /ruf|wähl|notruf|verständig/i
+
+it.each([
+  { scene: 'first fire report', text: 'es brennt in der wohnung', previous: false },
+  { scene: 'fire after the desk asks a question', text: 'es brennt in der wohnung', previous: true },
+  { scene: 'current gas smell reported to the desk', text: 'Hier in der Wohnung riecht es nach Gas.', previous: true },
+])('sends immediate emergency instructions as the first WhatsApp reply: $scene', async ({ text, previous }) => {
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true)
+  const guestCases = () => Object.values(h.engine.world().cases).filter(c => c.channel === 'whatsapp' && c.reservationId === h.stay.id)
+  let quoted: string | undefined
+  if (previous) {
+    await h.callback('inbound', h.incoming('Das WLAN ist langsam.'))
+    const [active] = guestCases()
+    await h.staff(active!.id, 'Leuchtet der Router grün?')
+    await h.channel.flush()
+    quoted = h.sent.at(-1)?.id
+    expect(quoted).toBeDefined()
+  }
+  const before = h.sent.length
+  const report = h.incoming(text, randomUUID(), quoted ? { context: { message_uuid: quoted } } : {})
+  expect((await h.callback('inbound', report)).status).toBe(200)
+  const first = h.sent[before]?.text ?? '(no guest reply)'
+  expect(first).toMatch(/\b112\b/)
+  expect(first).toMatch(evacuation)
+  expect(first).toMatch(callForHelp)
+  if (text.includes('Gas')) {
+    expect(first).toMatch(/schalter|elektrisch/i)
+  }
+  const [active] = guestCases()
+  expect(guestCases()).toHaveLength(1)
+  if (previous) expect(active!.owner).toMatchObject({ kind: 'staff' })
+  await h.callback('inbound', report)
+  expect(h.sent.slice(before).filter(m => /\b112\b/.test(m.text))).toHaveLength(1)
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
+it('recognizes a short emergency reply quoted against an outstanding access question', async () => {
+  const s = await whatsappPlanScenario(true)
+  await s.propose(1)
+  const prior = s.latest('Darf die Technik')
+  const before = s.h.sent.length
+  await s.reply('Feuer!', prior)
+  const first = s.h.sent[before]?.text ?? '(no guest reply)'
+  expect(first).toMatch(/\b112\b/)
+  expect(first).toMatch(evacuation)
+  expect(s.events().some(event => event.type === 'plan.confirmed' || event.type === 'plan.correction_requested')).toBe(false)
+})
+
+it('gives general emergency help to an unpaired WhatsApp sender without opening or disclosing a booking', async () => {
+  const h = await service(undefined, { sandbox: false, testPhone: undefined, testStay: undefined }, undefined, false, {}, true)
+  const report = h.incoming('es brennt in der wohnung')
+  expect((await h.callback('inbound', report, 'wrong signature')).status).toBe(401)
+  expect(h.sent).toHaveLength(0)
+  expect((await h.callback('inbound', report)).status).toBe(200)
+  const first = h.sent[0]?.text ?? '(no guest reply)'
+  expect(first).toMatch(/\b112\b/)
+  expect(first).toMatch(evacuation)
+  expect(first).not.toMatch(/https?:|\/c\/|(?:rsv|unt|bld)-/i)
+  const unit = h.http.directory.getUnit(h.stay.unitId)!
+  const building = h.http.directory.getBuilding(unit.buildingId)!
+  expect(first).not.toContain(building.address.street)
+  expect(first).not.toContain(building.name)
+  expect(h.engine.world().cases).toEqual({})
+  expect(h.engine.world().tickets).toEqual({})
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
+it('prioritizes an acute threat over a guest request for a member of staff on WhatsApp', async () => {
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true)
+  const report = 'Ein Mann bedroht mich mit einem Messer. Ich will mit einem Mitarbeiter sprechen.'
+  expect((await h.callback('inbound', h.incoming(report))).status).toBe(200)
+  const first = h.sent[0]?.text ?? '(no guest reply)'
+  expect(first).toMatch(/\b110\b/)
+  expect(first).toMatch(/polizei/i)
+  expect(first).toMatch(/sicherheit|abstand|nicht.{0,40}(?:konfrontier|eingreifen)|distanz/i)
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
+it.each([
+  { country: 'DE', number: '110', taken: false }, { country: 'AT', number: '133', taken: false },
+  { country: 'DE', number: '112', taken: true },
+])('uses the booked country for immediate guest guidance over the web in $country (staff-owned=$taken)', async ({ country, number, taken }) => {
+  const h = await service(undefined, {}, undefined, false, {}, true)
+  const directory = h.http.directory
+  const stay = directory.listReservations().find(r => {
+    const unit = directory.getUnit(r.unitId)
+    return unit && r.status === 'in_house' && Date.parse(r.checkOut) > +h.clock.now() &&
+      directory.getBuilding(unit.buildingId)?.address.country === country
+  })
+  if (!stay) throw new Error('Missing in-house synthetic reservation in ' + country)
+  const token = h.http.tokens.issueGuestToken(stay.id).token
+  const path = '/api/g/' + token + '/cases'
+  const post = (url: string, text: string) => h.app.request(url, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify(url === path ? { text, language: 'de' } : { text }) })
+  let target = path
+  if (taken) {
+    const opened = await post(path, 'Das WLAN ist langsam.')
+    const { caseId } = await opened.json() as { caseId: CaseId }
+    await h.staff(caseId, 'Leuchtet der Router grün?')
+    target = path + '/' + caseId + '/messages'
+  }
+  const report = taken ? 'es brennt in der wohnung' : 'Jemand bricht gerade in unsere Wohnung ein. Wir brauchen sofort die Polizei!'
+  const response = await post(target, report)
+  expect(response.status).toBe(200)
+  const view = await response.json() as { messages: { from: string; text: string }[] }
+  const position = view.messages.findLastIndex(turn => turn.from === 'guest' && turn.text === report)
+  expect(position).toBeGreaterThanOrEqual(0)
+  const first = view.messages.slice(position + 1).find(turn => turn.from !== 'guest')?.text ?? '(no guest reply)'
+  expect(first).toMatch(new RegExp('\\b' + number + '\\b'))
+  expect(first).toMatch(taken ? evacuation : /polizei/i)
+  expect(first).toMatch(taken ? callForHelp : /sicherheit|abstand|nicht.{0,40}(?:konfrontier|eingreifen)|distanz/i)
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
+it.each([
+  'Das Licht brennt in der Wohnung. Wo ist der Schalter?',
+  'In der Küche brennt das Licht nicht.',
+  'Do I need police registration for my stay?',
+  'Es brennt nicht in der Wohnung. Nur die Lampe ist kaputt.',
+  'Der Rauchmelder piept einmal alle paar Minuten, kein Rauch und kein Feuer.',
+])('keeps non-emergency reports available for ordinary handling: %s', async (text) => {
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true)
+  await h.callback('inbound', h.incoming(text))
+  const active = Object.values(h.engine.world().cases).find(c => c.channel === 'whatsapp' && c.reservationId === h.stay.id)
+  expect(active?.transcript.some(turn => turn.from === 'guest' && turn.text === text)).toBe(true)
+  expect(h.engine.eventsOfCase(active!.id).some(e => e.payload.type === 'case.handed_over' && e.payload.reason === 'safety')).toBe(false)
+  expect(h.sent.some(message => /\b112\b/.test(message.text) && evacuation.test(message.text))).toBe(false)
 })
 
 it('delivers a private native call when the desk prepares it after the signed WhatsApp request and requires a quoted note choice', async () => {
