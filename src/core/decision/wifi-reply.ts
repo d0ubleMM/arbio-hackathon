@@ -30,19 +30,19 @@ const FAILED = new RegExp(
   'iu',
 )
 
-/** It works again, said plainly; a "not", "but" or "only" anywhere in the sentence takes the meaning away. */
+/** Short complete recovery reports. Longer messages, including a second request after a
+ * working connection, are assessed as a whole by perception before they can close the case. */
 const RESTORED_AGAIN = new RegExp(
-  [
-    // German
-    '(?:geht|gehen|läuft|funktioniert|klappt|funzt|lädt)\\b[^.!?]{0,20}?\\bwieder\\b',
-    '\\bwieder\\b[^.!?]{0,12}?\\b(?:da|online|verbunden|drin|im netz)\\b',
-    '(?:hat|es hat|das hat) (?:jetzt |nun |endlich |super |prima )*(?:geklappt|funktioniert|geholfen)',
-    // English
-    '(?:works?|working|loads?|connected)\\b[^.!?]{0,12}?\\b(?:again|now)\\b',
-    '(?:it.s|it is|is|are|we.re|we are|i.m|i am) (?:working|back|online|connected)\\b',
+  '^(?:(?:ja|yes|danke|thanks|super|top|endlich|jetzt|nun|alles gut|great|now)[ ,.!]+)*' +
+  '(?:' + [
+    '(?:(?:das wlan|das internet|die verbindung|wlan|internet|es|alles) )?(?:geht|gehen|läuft|funktioniert|klappt|funzt|lädt) (?:es |alles )?(?:(?:jetzt|nun|endlich|inzwischen) )?wieder',
+    '(?:(?:das wlan|das internet|die verbindung|es) ist )?wieder (?:da|online|verbunden|im netz)',
+    '(?:(?:es|das) )?hat (?:jetzt |nun |endlich |super |prima )*(?:geklappt|funktioniert|geholfen)',
+    '(?:(?:the (?:internet|wi[ -]?fi)|wi[ -]?fi|it) )?(?:works?|is working|loads?|is connected) (?:again|now)',
+    '(?:(?:it.s|it is|we.re|we are|i.m|i am) (?:working|back|online|connected)|back online)',
     'that (?:worked|helped|did it|fixed it|did the trick)',
-    '\\bback online\\b',
-  ].join('|'),
+  ].join('|') + ')' +
+  '(?: (?:now|again|prima|super|gut|bestens))*[,.! ]*(?:(?:vielen dank|danke(?: dir| euch| schön)?|merci|thanks|thank you)[,.! ]*)?$',
   'iu',
 )
 
@@ -73,15 +73,15 @@ export function wifiReply(text: string): WifiReply | undefined {
   if (no !== null) {
     const rest = said.slice(no[0].length)
     if (FAILED.test(rest)) return 'failed'
-    if (RESTORED_AGAIN.test(rest)) return NEGATED.test(rest) ? undefined : 'restored'
+    if (RESTORED_AGAIN.test(rest)) return !leftOut && !NEGATED.test(rest) ? 'restored' : undefined
     // "Nein, geht": the no and the bare "it works" contradict each other. "Nein." before a sentence about
     // something else answers we do not know what. Both are left to the classified facts.
-    if (RESTORED_BARE.test(rest) || (leftOut && rest === '')) return undefined
+    if (RESTORED_BARE.test(rest) || /(?:geht|funktioniert|läuft|works?|working)\b[^.!?]{0,24}\b(?:wieder|again|now)\b/iu.test(rest) || (leftOut && rest === '')) return undefined
     return 'failed'
   }
   const plain = said.replace(NO_PROBLEM, '')
   if (FAILED.test(plain)) return 'failed'
-  if ((RESTORED_AGAIN.test(plain) || RESTORED_BARE.test(plain)) && !NEGATED.test(plain)) return 'restored'
+  if ((RESTORED_AGAIN.test(plain) || RESTORED_BARE.test(plain)) && !leftOut && !NEGATED.test(plain)) return 'restored'
   return undefined
 }
 
