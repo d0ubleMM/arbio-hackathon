@@ -4,6 +4,7 @@ import { keyBoxUnavailable } from '../execute-office'
 import { instructGuest } from '../execute-guest'
 import { effectiveFacts } from '../facts'
 import { nightLineFor, nightPhone } from '../night-phone'
+import { currentCompensationEntry, guestPlanSteps } from '../../compensation-request'
 import { promptBefore, wifiReply } from '../wifi-reply'
 import { explainRouterLight, reportsFailedWifiStep, saysStillBroken, shortWifiAnswer, WIFI_CHECK, WIFI_FIRST_STEP } from '../../wifi'
 import type { CaseReopened, CaseState, CoreDeps, EventEnvelope, EventPayload, FactsAsserted, GuestMessageReceived, NewEvent, ResolutionReported, SelfHelpResult, TranscriptEntry, WorldState } from '@core/contracts'
@@ -32,6 +33,18 @@ import { onCompensationAnswered, onVerificationCompleted } from './verification'
  * world after it; no model is involved. Every reaction checks the world, so that the same situation never
  * produces the same reaction twice.
  */
+
+/** The connection can recover while a different job, proposed visit or refund still needs attention. */
+function reportWifiRecovery(c: CaseState, world: WorldState, deps: CoreDeps): EventPayload[] {
+  const openJob = deps.state.ticketsOfCase(world, c.id).some(ticket => ticket.status !== 'closed' && ticket.derivedFrom.playbookId !== 'wifi')
+  const openClaim = c.compensation.some(item =>
+    (item.status === 'proposed' || item.status === 'approved' || item.status === 'offered') && currentCompensationEntry(c, item))
+  const playbook = playbookOf(c, deps)
+  const openPlan = c.plan?.status === 'proposed' && guestPlanSteps(c, playbook).some(step =>
+    step.kind === 'compensation' || (step.kind === 'dispatch' && !playbook?.work.some(rule => rule.id === step.workRuleId)))
+  if (c.resolution.reportedWorked === true || openJob || openClaim || openPlan) return []
+  return [{ type: 'resolution.reported', caseId: c.id, worked: true }]
+}
 
 function onGuestMessage(input: ReactionInput<GuestMessageReceived>): NewEvent[] {
   const c = caseOf(input.world, input.event.payload.caseId)
@@ -66,7 +79,7 @@ function onGuestMessage(input: ReactionInput<GuestMessageReceived>): NewEvent[] 
     } else if (said === 'restored' && c.resolution.reportedWorked !== true) {
       return emit(input, [
         factsAsserted(c.id, 'guest_answer', [{key:'wifi.restored',value:true,provenance:'guest_confirmed',at:input.event.at}]),
-        {type:'resolution.reported',caseId:c.id,worked:true},
+        ...reportWifiRecovery(c, input.world, input.deps),
       ])
     }
   }
@@ -118,7 +131,7 @@ function onSelfHelpResult(input: ReactionInput<SelfHelpResult>): NewEvent[] {
     if (resolves !== undefined && c.facts[resolves.fact]?.value !== resolves.value) {
       out.push(factsAsserted(c.id, 'guest_answer', [{ key: resolves.fact, value: resolves.value, provenance: 'guest_confirmed', at: input.event.at }]))
     }
-    if (c.playbookId === 'wifi' && c.resolution.reportedWorked !== true) out.push({ type: 'resolution.reported', caseId: c.id, worked: true })
+    if (c.playbookId === 'wifi') out.push(...reportWifiRecovery(c, input.world, input.deps))
     return emit(input, out)
   }
   if (c.playbookId !== 'wifi' || resolves === undefined || typeof resolves.value !== 'boolean' || c.facts[resolves.fact]?.value === !resolves.value) return []
@@ -127,21 +140,32 @@ function onSelfHelpResult(input: ReactionInput<SelfHelpResult>): NewEvent[] {
 
 /**
  * The classified facts of a guest message: perception says the internet works again (or still does not)
- * while a Wi-Fi step waits for its result. This is what reads every wording no pattern knows.
+ * in their own words. A pending step can receive a result, or the guest can report recovery independently.
  */
 function wifiResultFromFacts(input: ReactionInput<FactsAsserted>, c: CaseState): NewEvent[] {
   const p = input.event.payload
-  if (p.source !== 'perception' || !agentMaySpeak(c)) return []
+  if (p.source !== 'perception' || !agentMaySpeak(c) || c.resolution.reportedWorked === true) return []
   const restored = p.assertions.find(a => a.key === 'wifi.restored' && typeof a.value === 'boolean' && (a.confidence ?? 1) >= 0.6)
   const step = c.selfHelp.at(-1)
   const last = c.transcript.at(-1)
-  if (restored === undefined || step === undefined || step.worked !== undefined || last?.from !== 'guest') return []
-  // Words that are plain on their own were recorded with the message already (onGuestMessage runs first and
-  // cannot wait for the classification); the fact decides every reply the wording leaves open.
-  if (wifiReply(last.text) !== undefined || (step.stepId === WIFI_FIRST_STEP && shortWifiAnswer(last.text) !== undefined)) return []
+  if (last?.from !== 'guest' || last.historical) return []
+  // A working connection is only one fact. Closing also requires a report about the whole
+  // request in this turn. A previous positive fact can persist when only the guest's intent changes.
+  const onlyRecovery = p.assertions.some(a => a.key === 'wifi.recovery_only' && a.value === true && (a.confidence ?? 1) >= 0.8)
+  const connection = c.facts['wifi.restored']
+  const confirmsRecovery = onlyRecovery && connection?.value === true && (connection.confidence ?? 1) >= 0.6 && !c.wantsHuman
+  if (!confirmsRecovery && restored?.value !== false) return []
+
   const prompt = promptBefore(c, last.id, routerLightNote)
-  if (prompt?.from !== 'agent' || prompt.kind !== 'instruction' || prompt.relatesTo?.stepId !== step.stepId) return []
-  return emit(input, [{ type: 'self_help.result', caseId: c.id, stepId: step.stepId, worked: restored.value === true, via: 'guest_report' }])
+  const direct = step !== undefined && step.worked === undefined && prompt?.from === 'agent' &&
+    prompt.kind === 'instruction' && prompt.relatesTo?.stepId === step.stepId
+  // Short answers to a step or an existing check were already recorded on guest.message_received.
+  if ((step || c.ticketIds.length) && (wifiReply(last.text) !== undefined ||
+      (direct && step.stepId === WIFI_FIRST_STEP && shortWifiAnswer(last.text) !== undefined))) return []
+  if (direct) return emit(input, [{ type: 'self_help.result', caseId: c.id, stepId: step.stepId, worked: confirmsRecovery, via: 'guest_report' }])
+  return confirmsRecovery && c.source === 'guest'
+    ? emit(input, reportWifiRecovery(c, input.world, input.deps))
+    : []
 }
 
 /** The guest's last message of this Wi-Fi episode says in its own words that the connection is still down. */
