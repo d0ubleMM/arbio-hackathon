@@ -156,7 +156,13 @@ export const de = {
   'cap.pttSending': 'Sprachnachricht wird gesendet …',
 
   // staff: shell and login
-  'staff.product': 'Back Office',
+  'staff.product': 'Backoffice',
+  'staff.nav.team': 'Partnerzugang',
+  'staff.nav.manage': 'Verwaltung',
+  'staff.nav.workspace': 'Arbeitsbereich',
+  'staff.nav.menu': 'Navigation',
+  'staff.nav.choose': 'Arbeitsbereich wechseln',
+  'staff.caseLabel': 'Gastfall',
   'staff.nav.inbox': 'Fragen',
   'staff.nav.tickets': 'Tickets',
   'staff.nav.knowledge': 'Wissen',
@@ -543,6 +549,12 @@ export const en: Record<MsgKey, string> = {
   'cap.pttSending': 'Sending voice message …',
 
   'staff.product': 'Back office',
+  'staff.nav.team': 'Partner access',
+  'staff.nav.manage': 'Management',
+  'staff.nav.workspace': 'Workspace',
+  'staff.nav.menu': 'Navigation',
+  'staff.nav.choose': 'Switch workspace',
+  'staff.caseLabel': 'Guest case',
   'staff.nav.inbox': 'Questions',
   'staff.nav.tickets': 'Tickets',
   'staff.nav.knowledge': 'Knowledge',

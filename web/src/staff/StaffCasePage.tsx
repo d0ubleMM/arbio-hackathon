@@ -1,20 +1,24 @@
 import { MessageAttachment } from '../app/MessageAttachment'
-import { useId, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
 import { Link, useParams } from 'react-router'
 import type { AgentAction, FactValue, StaffCaseView } from '@core/contracts'
 import { api, type ApiError } from '../api/client'
 import { NowProvider, useDemoName, useMediaUrl, useNow } from '../app/context'
-import { formatDateTime, formatPercent, formatTime, formatWhen, type Lang } from '../app/format'
+import { categoryLabel, formatDateTime, formatPercent, formatTime, formatWhen, type Lang } from '../app/format'
 import { errorText, useI18n, type Translate } from '../app/i18n'
-import { IconArrowLeft } from '../app/icons'
+import { IconArrowLeft, IconChevron, IconHome, IconPerson } from '../app/icons'
 import { StaffPhone } from '../voice/PhoneHandoff'
 import type { CallComposerSend } from '../voice/VoiceHandover'
 import { PolicyChip, ProvenanceChip } from './components/Chips'
-import { TicketItem } from './components/Running'
+import { TicketItem, useOwnerLabel } from './components/Running'
 import { waitingText } from './components/QuestionQueue'
 import { StaffMedia, StaffPage } from './StaffPage'
 import { staffHref } from './StaffShell'
 import { useStaffCase } from './useStaff'
+import { ownerGroup, sortQuestions } from './logic'
+import { compareTicketUrgency } from '../../../src/core/ticket-urgency'
+import { FIXTURES } from '../fixtures'
+import './case-workspace.css'
 
 /** /staff/case/:caseId */
 export function StaffCasePage() {
@@ -112,6 +116,15 @@ function actionText(action: AgentAction, t: Translate): string {
   }
 }
 
+const NEXT_BY_STATUS: Record<StaffCaseView['status'], Record<Lang, string>> = {
+  open: { de: 'Noch kein nächster Schritt erfasst.', en: 'No next step recorded yet.' },
+  waiting_guest: { de: 'Die Antwort des Gasts steht aus.', en: 'Waiting for the guest to reply.' },
+  waiting_staff: { de: 'Die Rückmeldung des Teams steht aus.', en: 'Waiting for the team to respond.' },
+  waiting_contractor: { de: 'Die Rückmeldung des Servicepartners steht aus.', en: 'Waiting for the service partner to respond.' },
+  handed_over: { de: 'Der Fall wurde ans Team übergeben.', en: 'The case has been handed over to the team.' },
+  resolved: { de: 'Fall abgeschlossen.', en: 'Case resolved.' },
+}
+
 interface ScreenProps {
   view: StaffCaseView
   demo: string | null
@@ -142,26 +155,44 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
   }
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, demo)
 
+  const ownerLabel = useOwnerLabel()
+  const questions = sortQuestions(view.questions)
+  const nextQuestion = questions[0]
+  const nextTicket = view.tickets.filter(ticket => ticket.status !== 'closed').sort(compareTicketUrgency)[0]
+  const status = t(`case.${view.status}`)
+  const guestIssue = view.messages.find(message => message.from === 'guest' && message.text.trim())?.text
+  const summary = view.summary.length ? view.summary : guestIssue ? [guestIssue] : []
+  const questionHref = (id: string) => {
+    const params = new URLSearchParams({ question: id })
+    if (demo) {
+      const fixture = FIXTURES.find(item => item.kind === 'staffInbox' && item.view.questions.some(question => question.questionId === id))
+      params.set('demo', fixture?.name ?? 'staff-inbox')
+    }
+    return `/staff?${params}`
+  }
+
   return (
-    <main className="case-page">
+    <main className="case-page case-workspace">
       {notice && (
         <p className="toast toast--staff" role="status">
           {notice}
         </p>
       )}
       <header className="case-head">
-        <Link to={staffHref('/staff', demo)} className="link case-head__back">
-          <IconArrowLeft size={18} /> {t('case.backToInbox')}
+        <Link to={staffHref('/staff', demo)} className="workspace-back">
+          <IconArrowLeft size={15} /> {lang === 'de' ? 'Posteingang' : 'Inbox'}
         </Link>
         <div className="case-head__row">
           <div>
-            <h1 className="page-title">{view.unitLabel}</h1>
+            <div className="case-heading-line">
+              <h1 className="page-title">{view.category ? categoryLabel(view.category, lang) : (lang === 'de' ? 'Gastanliegen' : 'Guest case')}</h1>
+              <span className={['tag', view.status === 'resolved' ? 'tag--done' : view.status.startsWith('waiting') || view.status === 'handed_over' ? 'tag--wait' : 'tag--neutral'].join(' ')}>{status}</span>
+            </div>
             <p className="case-head__meta">
-              <span>{view.buildingName}</span>
-              <span>{view.guestName}</span>
-              <span className="quiet">{view.language.toUpperCase()}</span>
-              <span className={['tag', view.status === 'resolved' ? 'tag--done' : view.status.startsWith('waiting') || view.status === 'handed_over' ? 'tag--wait' : 'tag--neutral'].join(' ')}>{t(`case.${view.status}`)}</span>
-              <span className="tag tag--outline tag--neutral">{view.handledBy === 'team' ? t('case.byTeam') : t('case.byAssistant')}</span>
+              <span><IconHome size={16} />{view.unitLabel}</span>
+              {view.buildingName && <span>{view.buildingName}</span>}
+              {view.guestName && <span><IconPerson size={16} />{view.guestName}</span>}
+              <span>{view.language.toUpperCase()}</span>
             </p>
           </div>
           <div className="case-head__actions">
@@ -188,13 +219,14 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
       </header>
 
       <div className="case-grid">
-        <div className="case-main">
-          <section className="panel" aria-labelledby="sum-title">
+        <div className="case-overview">
+          <section className="panel case-problem" aria-labelledby="sum-title">
             <h2 id="sum-title" className="panel__title">
-              {t('case.summary')}
+              {lang === 'de' ? 'Anliegen' : 'Guest issue'}
             </h2>
+            {summary.length === 0 && <p className="quiet">{lang === 'de' ? 'Noch keine Beschreibung.' : 'No description yet.'}</p>}
             <ul className="summary">
-              {view.summary.map((line, index) => (
+              {summary.map((line, index) => (
                 <li key={index}>{line}</li>
               ))}
             </ul>
@@ -209,26 +241,31 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
             )}
           </section>
 
-          <section className="panel" aria-labelledby="facts-title">
-            <h2 id="facts-title" className="panel__title">
-              {t('case.facts')}
-            </h2>
-            <table className="table table--facts">
-              <tbody>
-                {view.facts.map((fact) => (
-                  <tr key={fact.key}>
-                    <th scope="row">{humanKey(fact.key)}</th>
-                    <td>{factValueText(fact.value, t)}</td>
-                    <td>
-                      <ProvenanceChip provenance={fact.provenance} />
-                    </td>
-                    <td className="num quiet">{formatWhen(fact.at, now, lang)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <section className="panel case-next" aria-labelledby="next-title">
+            <h2 id="next-title" className="panel__title">{lang === 'de' ? 'Nächster Schritt' : 'Next step'}</h2>
+            {nextQuestion ? (
+              <>
+                <p className="case-next__text">{nextQuestion.text}</p>
+                <p className="case-next__owner"><IconPerson size={15} /> {t(`team.${nextQuestion.team}`)}</p>
+                <Link className="case-next__link" to={questionHref(nextQuestion.questionId)}>
+                  {lang === 'de' ? 'Frage beantworten' : 'Answer question'} <IconChevron size={15} />
+                </Link>
+              </>
+            ) : nextTicket ? (
+              <>
+                <p className="case-next__text">{nextTicket.nextStep || nextTicket.title}</p>
+                <p className="case-next__owner"><IconPerson size={15} /> {nextTicket.owner === 'contractor' && nextTicket.contractorName ? nextTicket.contractorName : ownerLabel(ownerGroup(nextTicket))}</p>
+                <a href="#t-title" className="case-next__link">{t('case.tickets')} <IconChevron size={15} /></a>
+              </>
+            ) : (
+              <p className="case-next__text">{NEXT_BY_STATUS[view.status][lang]}</p>
+            )}
           </section>
+        </div>
 
+        <div className="case-main">
+          <CaseConversation view={view} lang={lang} busy={busy} onMessage={onMessage}
+            draft={draft} setDraft={setDraft} composer={composer} composerSend={composerSend} />
           <section className="panel" aria-labelledby="timeline-title">
             <h2 id="timeline-title" className="panel__title">
               {t('case.timeline')}
@@ -250,6 +287,26 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
                 </li>
               ))}
             </ol>
+          </section>
+
+          <section className="panel" aria-labelledby="facts-title">
+            <h2 id="facts-title" className="panel__title">
+              {t('case.facts')}
+            </h2>
+            <table className="table table--facts">
+              <tbody>
+                {view.facts.map((fact) => (
+                  <tr key={fact.key}>
+                    <th scope="row">{fact.label ?? humanKey(fact.key)}</th>
+                    <td>{factValueText(fact.value, t)}</td>
+                    <td>
+                      <ProvenanceChip provenance={fact.provenance} />
+                    </td>
+                    <td className="num quiet">{formatWhen(fact.at, now, lang)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </section>
 
           <section className="panel" aria-labelledby="decisions-title">
@@ -275,12 +332,13 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
               ))}
             </ol>
           </section>
-
-          <CaseConversation view={view} lang={lang} busy={busy} onMessage={onMessage}
-            draft={draft} setDraft={setDraft} composer={composer} composerSend={composerSend} />
         </div>
 
         <aside className="case-side">
+          <section className="panel case-ownership">
+            <h2 className="panel__title">{lang === 'de' ? 'Fallführung' : 'Case owner'}</h2>
+            <p><IconPerson size={17} /> {t(view.handledBy === 'team' ? 'case.from.staff' : 'case.from.agent')}</p>
+          </section>
           <section className="panel panel--call" aria-labelledby="call-title">
             <h2 id="call-title" className="panel__title" ref={callTitle} tabIndex={-1}>
               {t('case.call')}
@@ -289,15 +347,15 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
               returnFormId={returnFormId} returnFormRef={setReturnForm} onCallChange={onCallChange} />}
           </section>
 
-          {view.questions.length > 0 && (
+          {questions.length > 1 && (
             <section className="panel" aria-labelledby="q-title">
               <h2 id="q-title" className="panel__title">
-                {t('case.questions')}
+                {lang === 'de' ? 'Weitere offene Fragen' : 'Other open questions'}
               </h2>
               <ul className="side-list">
-                {view.questions.map((question) => (
+                {questions.slice(1).map((question) => (
                   <li key={question.questionId}>
-                    <Link className="link" to={staffHref('/staff', demo)}>
+                    <Link className="link" to={questionHref(question.questionId)}>
                       {question.text}
                     </Link>
                     <p className="quiet">{waitingText(t, question.waitingGuests)}</p>
@@ -382,6 +440,14 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
   const now = useNow()
   const mediaUrl = useMediaUrl()
   const kinds = new Map(view.media.map(item => [item.mediaId, item.kind]))
+  const transcript = useRef<HTMLOListElement>(null)
+  const followingLatest = useRef(true)
+  const lastId = view.messages.at(-1)?.id
+  useLayoutEffect(() => {
+    const list = transcript.current
+    if (list && followingLatest.current) list.scrollTop = list.scrollHeight
+  }, [lastId])
+
   const pending = useRef<{ key: string; target: CallComposerSend } | null>(null)
   const submitting = useRef(false)
   const [sending, setSending] = useState(false)
@@ -412,7 +478,10 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
       <h2 id="conv-title" className="panel__title">
         {t('case.conversation')}
       </h2>
-      <ol className="transcript">
+      <ol className="transcript" ref={transcript} onScroll={event => {
+        const list = event.currentTarget
+        followingLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 32
+      }}>
         {view.messages.map((message) => (
           <li key={message.id} className={['transcript__item', `from-${message.from}`, message.historical && 'is-earlier'].filter(Boolean).join(' ')}>
             <p className="transcript__meta">

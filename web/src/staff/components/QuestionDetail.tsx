@@ -50,6 +50,7 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
   const choices = scopeChoices(question.scopeHint)
   const [scope, setScope] = useState<ScopeChoice>(choices[0]!)
   const [error, setError] = useState<string | null>(null)
+  const article = useRef<HTMLElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const approval = question.kind === 'approval'
   const media = mediaOf(question)
@@ -115,6 +116,7 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
   // Enter takes the proposal (or confirms the restatement), Escape steps back.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (!article.current?.getClientRects().length) return
       if (event.metaKey || event.ctrlKey || event.altKey || typingInField(event.target)) return
       const target = event.target as HTMLElement | null
       // A focused button keeps its own Enter, except the question cards of the queue.
@@ -143,7 +145,7 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
   }, [mode])
 
   return (
-    <article className="detail" aria-labelledby="detail-question">
+    <article ref={article} className="detail" aria-labelledby="detail-question">
       <div className="detail__meta">
         <TeamChip team={question.team} />
         {question.urgency === 'now' ? <span className="tag tag--urgent">{t('staff.urgentNow')}</span> : <span className="tag tag--quiet">{t('staff.nextShift')}</span>}
@@ -151,7 +153,7 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
         <span className="quiet num">{formatSince(question.waitingSince, now, lang)}</span>
       </div>
 
-      <h2 id="detail-question" className="detail__question">
+      <h2 id="detail-question" tabIndex={-1} className="detail__question">
         {question.text}
       </h2>
 

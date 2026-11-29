@@ -25,20 +25,21 @@ export function QuestionQueue({ questions, allCount, teamCounts, selectedId, tea
   return (
     <section className="queue" aria-labelledby="queue-title">
       <header className="queue__head">
-        <h1 id="queue-title" className="column-title">
-          {t('staff.queueTitle')}
-        </h1>
+        <h2 id="queue-title" className="column-title">
+          {t('case.questions')} <span className="workspace-count">{questions.length}</span>
+        </h2>
         <p className="quiet queue__sort">{t('staff.queueSort')}</p>
-        <div className="filter" role="group" aria-label={t('staff.filterAll')}>
-          <button type="button" className="filter__item" aria-pressed={team === 'all'} onClick={() => onTeam('all')}>
-            {t('staff.filterAll')} <span className="num">{allCount}</span>
-          </button>
-          {QUEUE_TEAMS.map((value) => (
-            <button key={value} type="button" className="filter__item" aria-pressed={team === value} onClick={() => onTeam(value)} disabled={!teamCounts[value]}>
-              {t(`team.${value}`)} <span className="num">{teamCounts[value] ?? 0}</span>
-            </button>
-          ))}
-        </div>
+        <label className="queue-team">
+          <span className="visually-hidden">{lang === 'de' ? 'Nach Team filtern' : 'Filter by team'}</span>
+          <select value={team} onChange={event => onTeam(event.target.value as Team | 'all')}>
+            <option value="all">{lang === 'de' ? 'Alle Teams' : 'All teams'} ({allCount})</option>
+            {QUEUE_TEAMS.map(value => (
+              <option key={value} value={value} disabled={!teamCounts[value]}>
+                {t(`team.${value}`)} ({teamCounts[value] ?? 0})
+              </option>
+            ))}
+          </select>
+        </label>
       </header>
       {questions.length === 0 ? (
         <p className="queue__empty">{t('staff.empty')}</p>
@@ -56,6 +57,7 @@ export function QuestionQueue({ questions, allCount, teamCounts, selectedId, tea
                   onClick={() => onSelect(question.questionId)}
                   data-question={question.questionId}
                 >
+                  <span className="qcard__scope">{question.scopeLabel}</span>
                   <span className="qcard__text">{question.text}</span>
                   <span className="qcard__meta">
                     <span className={['qcard__waiting', question.waitingGuests > 0 && 'is-waiting'].filter(Boolean).join(' ')}>{waitingText(t, question.waitingGuests)}</span>

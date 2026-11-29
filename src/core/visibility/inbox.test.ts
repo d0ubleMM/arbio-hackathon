@@ -131,6 +131,9 @@ describe('staff inbox', () => {
     m.story.add('2026-11-28T09:40:00.000Z', { type: 'question.answered', questionId: m.questions.boilerCost, staffId: asId('ee1603d1d91df0af67ac0065'), via: 'tap', answerText: 'Yes', understoodAs: 'Approved', decision: 'approve', store: { as: 'none', scope: { level: 'case' } } })
     const inbox = visibilityApi.staffInbox(m.story.world(), viewDeps(fixedClock('2026-11-28T10:00:00.000Z')))
     expect(inbox.tickets[0]).toMatchObject({ owner: 'contractor', nextStep: 'Haustechnik Kowalczyk comes 16:00–18:00' })
+    const detail = visibilityApi.staffCase(m.story.world(), m.ids.caseId, m.story.events, viewDeps())
+    expect(detail.questions.map(question => question.questionId)).not.toContain(m.questions.boilerCost)
+    expect(detail.timeline.some(entry => entry.type === 'question.answered')).toBe(true)
   })
 
   it('S02/S06/S09: case rows put the cases waiting for people first and show where they came from', () => {

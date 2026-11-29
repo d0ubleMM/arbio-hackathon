@@ -1,129 +1,151 @@
-import { WhatsAppInvite } from './components/WhatsAppInvite'
-import { useState } from 'react'
-import type { TicketRow } from '@core/contracts'
-import { TicketDesk } from './components/TicketDesk'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
+import type { StaffCaseRow, TicketRow } from '@core/contracts'
+import { compareTicketUrgency } from '../../../src/core/ticket-urgency'
 import { NowProvider, useDemoName, useNow } from '../app/context'
-import { categoryLabel, formatSince } from '../app/format'
+import { categoryLabel, formatSince, formatWhen } from '../app/format'
 import { errorText, useI18n } from '../app/i18n'
-import { TicketItem, useOwnerLabel } from './components/Running'
-import { groupTickets, type OwnerGroup } from './logic'
+import { TicketDesk, type DeskMode } from './components/TicketDesk'
+import { useOwnerLabel } from './components/Running'
+import { TicketAttention, TicketIcon, TicketPriority, TicketStatus, teamIcon, type TicketIconName } from './components/TicketPresentation'
+import { OWNER_ORDER, ownerGroup, type OwnerGroup } from './logic'
 import { StaffPage, usePublishCounts } from './StaffPage'
 import { staffHref } from './StaffShell'
 import { useInbox } from './useStaff'
+import './ticket-workspace.css'
 
-const ALWAYS: OwnerGroup[] = ['agent', 'technician', 'cleaning', 'team:local_ops', 'guest']
-
-/** /staff/tickets: columns by who has to act next. */
 export function TicketsPage() {
   const demo = useDemoName()
-  return <StaffPage demo={demo}>{(signedIn, signedOut) => <Board demo={demo} enabled={signedIn} onSignedOut={signedOut} />}</StaffPage>
+  return <StaffPage demo={demo}>{(signedIn, signedOut) => <Board key={demo ?? 'live'} demo={demo} enabled={signedIn} onSignedOut={signedOut} />}</StaffPage>
 }
 
 function Board({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
   const inbox = useInbox(demo, enabled, 'staffTickets', onSignedOut)
   usePublishCounts(inbox.view?.counts)
-  return (
-    <NowProvider frozen={inbox.now}>
-      <BoardScreen inbox={inbox} />
-    </NowProvider>
-  )
+  return <NowProvider frozen={inbox.now}><BoardScreen inbox={inbox}/></NowProvider>
 }
 
-function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
-  const { t, lang } = useI18n()
+type QueueFilter = 'all' | 'priority' | 'contractor' | 'guest'
+const filters: QueueFilter[] = ['all', 'priority', 'contractor', 'guest']
+function matchesFilter(ticket: TicketRow, filter: QueueFilter) {
+  if (filter === 'priority') return ticket.priority === 'high' || ticket.priority === 'emergency'
+  return filter === 'all' || ticket.owner === filter
+}
+
+function ToolsMenu({select}: {select: (mode: DeskMode) => void}) {
+  const {lang} = useI18n()
+  const menu = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const closeOutside = (e: PointerEvent) => {if (menu.current && !menu.current.contains(e.target as Node)) menu.current.open = false}
+    document.addEventListener('pointerdown', closeOutside)
+    return () => document.removeEventListener('pointerdown', closeOutside)
+  }, [])
+  const choose = (mode: DeskMode) => {if (menu.current) {menu.current.open = false; menu.current.querySelector('summary')?.focus()} select(mode)}
+  return <details ref={menu} className="tw-tools" onKeyDown={e => {if (e.key === 'Escape' && menu.current?.open) {menu.current.open = false; menu.current.querySelector('summary')?.focus()}}}>
+    <summary className="tw-icon-btn" aria-label={lang === 'de' ? 'Weitere Aktionen' : 'More actions'}><TicketIcon name="more"/></summary>
+    <div className="tw-tool-list">
+      <button type="button" onClick={() => choose('guest')}>{lang === 'de' ? 'Gästelink & WhatsApp' : 'Guest link & WhatsApp'}</button>
+      <button type="button" onClick={() => choose('archive')}>{lang === 'de' ? 'Geschlossene Tickets' : 'Closed tickets'}</button>
+      <a href="/workload">{lang === 'de' ? 'Einsatzplanung öffnen' : 'Open field planning'} ↗</a>
+    </div>
+  </details>
+}
+
+function BoardScreen({inbox}: {inbox: ReturnType<typeof useInbox>}) {
+  const {t, lang} = useI18n()
+  const l = (de: string, en: string) => lang === 'de' ? de : en
   const now = useNow()
   const ownerLabel = useOwnerLabel()
-  const [manage,setManage] = useState<'new'|'archive'|'guest'|TicketRow|null>(null)
-  const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, inbox.demo)
-  if (!inbox.view) {
-    return (
-      <main className="staff-center" role={inbox.error ? 'alert' : undefined}>
-        <p className="quiet">{inbox.error ? errorText(t, inbox.error) : t('common.loading')}</p>
-        {inbox.error && (
-          <button type="button" className="btn btn--secondary" onClick={inbox.reload}>
-            {t('common.retry')}
-          </button>
-        )}
-      </main>
-    )
+  const [mode, setMode] = useState<DeskMode | null>(null)
+  const [tab, setTab] = useState<'tickets'|'cases'>('tickets')
+  const [query, setQuery] = useState('')
+  const [owner, setOwner] = useState<OwnerGroup | ''>('')
+  const [filter, setFilter] = useState<QueueFilter>('all')
+  const [limit, setLimit] = useState(15)
+  const queue = useRef<HTMLElement>(null)
+  const caseHref = (id: string) => staffHref('/staff/case/' + encodeURIComponent(id), inbox.demo)
+  if (!inbox.view) return <main className="staff-center" role={inbox.error ? 'alert' : undefined}>
+    <p className="quiet">{inbox.error ? errorText(t, inbox.error) : t('common.loading')}</p>
+    {inbox.error && <button className="btn btn--secondary" onClick={inbox.reload}>{t('common.retry')}</button>}
+  </main>
+  const {tickets, cases, updatedAt} = inbox.view
+  const open = tickets.filter(row => row.status !== 'closed').sort((a, b) => compareTicketUrgency(a, b) || a.title.localeCompare(b.title, lang))
+  const next = open[0]
+  const lower = (s: string) => s.toLocaleLowerCase(lang)
+  const term = lower(query.trim())
+  const matchedTickets = open.filter(row => matchesFilter(row, filter) && (!owner || ownerGroup(row) === owner)
+    && lower([row.title, row.scopeLabel, row.contractorName, row.ticketId, row.nextStep, ownerLabel(ownerGroup(row)), t(`team.${row.team}`)].join(' ')).includes(term))
+  const matchedCases = cases.filter(row => lower([row.unitLabel, row.headline, row.buildingName, categoryLabel(row.category, lang), row.caseId].join(' ')).includes(term))
+  const metricNames: Record<QueueFilter,string> = {all: l('Offene Tickets', 'Open tickets'), priority: l('Hohe Priorität', 'High priority'), contractor: l('Beim Dienstleister', 'With contractors'), guest: l('Warten auf Gast', 'Waiting on guests')}
+  const metricIcons: Record<QueueFilter,TicketIconName> = {all:'tickets', priority:'flag', contractor:'wrench', guest:'person'}
+  const count = tab === 'tickets' ? matchedTickets.length : matchedCases.length
+  const chooseTab = (value: typeof tab) => {setTab(value); setQuery(''); setLimit(15)}
+  const reset = () => {setQuery(''); setOwner(''); setFilter('all'); setLimit(15)}
+  const applyMetric = (value: QueueFilter) => {
+    chooseTab('tickets'); setOwner(''); setFilter(value)
+    queue.current?.focus({preventScroll:true}); queue.current?.scrollIntoView({block:'nearest'})
   }
-  const columns = groupTickets(inbox.view.tickets, { keepEmpty: ALWAYS })
-  return (
-    <main className="board-page">
-      <header className="page-head">
-        <h1 className="page-title">{t('board.title')}</h1>
-        <p className="quiet">{t('board.intro')}</p>
-      </header>
-      {!inbox.demo && <WhatsAppInvite/>}
-      {!inbox.demo && <TicketDesk mode={typeof manage === 'object' && manage ? inbox.view.tickets.find(row=>row.ticketId===manage.ticketId) ?? manage : manage}
-        select={setManage} cases={inbox.view.cases} refresh={inbox.reload} now={now} caseHref={caseHref}/>}
-      {inbox.error && (
-        <p className="banner banner--wait" role="alert">
-          {errorText(t, inbox.error)}{' '}
-          <button type="button" className="link-button link-button--small" onClick={inbox.reload}>
-            {t('common.retry')}
-          </button>
-        </p>
-      )}
-      <div className="board" role="list">
-        {columns.map(({ group, tickets }) => (
-          <section key={group} className="board__column" role="listitem" aria-labelledby={`col-${group}`}>
-            <h2 id={`col-${group}`} className="board__title">
-              {ownerLabel(group)} <span className="num quiet">{tickets.length}</span>
-            </h2>
-            {tickets.length === 0 ? (
-              <p className="board__empty quiet">{t('board.empty')}</p>
-            ) : (
-              <ul className="board__list">
-                {tickets.map((ticket) => (
-                  <li key={ticket.ticketId}>
-                    <TicketItem ticket={ticket} now={now} caseHref={caseHref} />
-                    {!inbox.demo && <button className="link-button desk-manage" onClick={()=>{setManage(ticket);document.querySelector('.desk-tools')?.scrollIntoView({block:'start'})}}>
-                      {lang === 'de' ? 'Ticket bearbeiten' : 'Manage ticket'}</button>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ))}
-      </div>
-
-      <section className="cases-table" aria-labelledby="cases-title">
-        <h2 id="cases-title" className="column-title">
-          {t('board.cases')}
-        </h2>
-        <table className="table">
-          <thead>
-            <tr>
-              <th scope="col">{t('an.col.unit')}</th>
-              <th scope="col">{t('board.headline')}</th>
-              <th scope="col">{t('an.col.category')}</th>
-              <th scope="col">{t('board.status')}</th>
-              <th scope="col">{t('case.signals')}</th>
-              <th scope="col">{t('board.waiting')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {inbox.view.cases.map((row) => (
-              <tr key={row.caseId}>
-                <td>
-                  <Link className="link" to={caseHref(row.caseId)}>
-                    {row.unitLabel}
-                  </Link>
-                </td>
-                <td>{row.headline}</td>
-                <td className="quiet">{categoryLabel(row.category, lang)}</td>
-                <td>
-                  <span className={['tag', row.handledBy === 'team' ? 'tag--wait' : 'tag--neutral'].join(' ')}>{t(`case.${row.status}`)}</span>
-                </td>
-                <td className="quiet">{row.signals.map((signal) => t(`signal.${signal}`)).join(', ') || '–'}</td>
-                <td className="num quiet">{row.waitingSince ? formatSince(row.waitingSince, now, lang) : '–'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+  const selected = typeof mode === 'object' && mode ? tickets.find(row => row.ticketId === mode.ticketId) ?? mode : mode
+  return <main className="ticket-workspace">
+    <header className="tw-page-head">
+      <div><h1>Tickets</h1><p>{l('Zuletzt aktualisiert', 'Last updated')} <time dateTime={updatedAt}>{formatWhen(updatedAt, now, lang)}</time></p></div>
+      {!inbox.demo && <div className="tw-head-actions"><button className="tw-primary" type="button" onClick={() => setMode('new')}><TicketIcon name="plus" size={16}/>{l('Ticket anlegen','New ticket')}</button><ToolsMenu select={setMode}/></div>}
+    </header>
+    {inbox.error && <p className="banner banner--wait" role="alert">{errorText(t, inbox.error)} <button className="link-button" onClick={inbox.reload}>{t('common.retry')}</button></p>}
+    <div className="tw-overview">
+      <div className="tw-metrics">{filters.map(key => <button key={key} type="button" className={`tw-metric tw-metric--${key}`} onClick={() => applyMetric(key)}>
+        <span className="tw-metric-name">{metricNames[key]}<TicketIcon name={metricIcons[key]} size={17}/></span>
+        <span className="tw-metric-value">{open.filter(row => matchesFilter(row, key)).length}</span>
+      </button>)}</div>
+      <section className="tw-context" aria-labelledby="tw-context-title">
+        <h2 id="tw-context-title"><span className="tw-context-mark"><TicketIcon name="spark" size={14}/></span>{l('Nächster Handlungsbedarf','Next action')}</h2>
+        {next ? <><div className="tw-context-main"><p className="tw-context-place"><TicketIcon name="pin" size={13}/>{next.scopeLabel}</p>
+          <h3>{next.title}</h3><p className="tw-context-step">{next.attention ? <TicketAttention ticket={next}/> : next.nextStep}</p></div>
+          <div className="tw-context-foot"><span><span className="tw-owner-dot"/>{ownerLabel(ownerGroup(next))}</span>
+            <button type="button" onClick={() => setMode(next)}>{l('Ticket öffnen','Open ticket')}<TicketIcon name="arrow" size={15}/></button></div></>
+          : <div className="tw-context-main"><h3>{l('Keine offenen Tickets','No open tickets')}</h3></div>}
       </section>
-    </main>
-  )
+    </div>
+    <section className="tw-queue" ref={queue} tabIndex={-1} aria-labelledby="tw-queue-title">
+      <div className="tw-queue-top"><h2 id="tw-queue-title">{l('Arbeitsliste','Work queue')}</h2>
+        <div className="tw-tabs" role="group" aria-label={l('Ansicht','View')}>
+          <button aria-pressed={tab === 'tickets'} onClick={() => chooseTab('tickets')}>Tickets <span>{open.length}</span></button>
+          <button aria-pressed={tab === 'cases'} onClick={() => chooseTab('cases')}>{l('Fälle','Cases')} <span>{cases.length}</span></button>
+        </div>
+      </div>
+      <div className="tw-filters">
+        <label className="tw-search"><TicketIcon name="search" size={17}/><input type="search" aria-label={tab === 'tickets' ? l('Tickets suchen','Search tickets') : l('Fälle suchen','Search cases')} placeholder={tab === 'tickets' ? l('Tickets suchen …','Search tickets…') : l('Fälle suchen …','Search cases…')} value={query} onChange={e => {setQuery(e.target.value); setLimit(15)}}/></label>
+        {tab === 'tickets' && <><label className="tw-select"><TicketIcon name="filters" size={15}/><select aria-label={l('Zuständigkeit', 'Owner')} value={owner} onChange={e => {setOwner(e.target.value as OwnerGroup | ''); setLimit(15)}}>
+          <option value="">{l('Alle Zuständigen','All owners')}</option>
+          {OWNER_ORDER.filter(group => owner === group || open.some(row => ownerGroup(row) === group)).map(group => <option key={group} value={group}>{ownerLabel(group)}</option>)}</select><TicketIcon name="down" size={13}/></label>
+          {filter !== 'all' && <button className="tw-filter-clear" aria-label={l('Filter entfernen', 'Clear filter') + ' · ' + metricNames[filter]} onClick={() => {setFilter('all'); setLimit(15)}}>{metricNames[filter]}<TicketIcon name="close" size={12}/></button>}</>}
+      </div>
+      {count === 0 ? <div className="tw-empty"><TicketIcon name={term ? 'search' : 'tickets'} size={24}/><p>{l('Keine passenden Einträge','No matching entries')}</p>
+        {(term || (tab === 'tickets' && (owner || filter !== 'all'))) && <button className="link-button" onClick={reset}>{l('Filter zurücksetzen','Clear filters')}</button>}</div>
+        : tab === 'tickets' ? <div className="tw-ticket-list">
+          <div className="tw-ticket-cols" aria-hidden="true"><span>Ticket</span><span>{l('Zuständig', 'Owner')}</span><span>Status</span><span>{l('Priorität','Priority')}</span><span/></div>
+          <ul>{matchedTickets.slice(0, limit).map(row => <li key={row.ticketId}><button type="button" className="tw-ticket-row" onClick={() => setMode(row)}>
+            <span className="tw-ticket-identity"><span className={`tw-team-mark tw-team-mark--${row.team}`}><TicketIcon name={teamIcon(row.team)}/></span>
+              <span className="tw-ticket-text"><strong>{row.title}</strong><small>{row.scopeLabel}</small></span></span>
+            <span className="tw-owner"><span className={`tw-person-mark tw-person-mark--${row.owner}`} aria-hidden="true"/>{ownerLabel(ownerGroup(row))}</span>
+            <span className="tw-row-status"><TicketStatus ticket={row}/></span><span className="tw-row-priority"><TicketPriority priority={row.priority}/></span>
+            <span className="tw-row-arrow"><TicketIcon name="chevron" size={15}/></span></button></li>)}</ul>
+        </div> : <CaseRows cases={matchedCases.slice(0, limit)} now={now} caseHref={caseHref}/>}
+      {count > 0 && <footer className="tw-list-foot"><span>{Math.min(limit, count)} {l('von','of')} {count} {tab === 'tickets' ? 'Tickets' : l('Fällen','cases')}</span>
+        {limit < count && <button className="link-button" type="button" onClick={() => setLimit(n => n+15)}>{l('Mehr anzeigen','Show more')}</button>}</footer>}
+    </section>
+    <TicketDesk mode={selected} select={setMode} cases={cases} refresh={inbox.reload} now={now} caseHref={caseHref} readOnly={!!inbox.demo}/>
+  </main>
+}
+
+function CaseRows({cases, now, caseHref}: {cases: StaffCaseRow[]; now: Date; caseHref: (id:string)=>string}) {
+  const {t, lang} = useI18n()
+  return <div className="tw-cases"><table><thead><tr>
+    <th scope="col">{t('an.col.unit')}</th><th scope="col">{t('board.headline')}</th><th scope="col">{t('an.col.category')}</th>
+    <th scope="col">{t('board.status')}</th><th scope="col">{t('case.signals')}</th><th scope="col">{t('board.waiting')}</th>
+  </tr></thead><tbody>{cases.map(row => <tr key={row.caseId}>
+    <td><Link to={caseHref(row.caseId)}>{row.unitLabel}</Link></td><td>{row.headline}</td><td>{categoryLabel(row.category, lang)}</td>
+    <td>{t(`case.${row.status}`)}</td><td>{row.signals.map(signal => t(`signal.${signal}`)).join(', ') || '–'}</td>
+    <td>{row.waitingSince ? formatSince(row.waitingSince, now, lang) : '–'}</td>
+  </tr>)}</tbody></table></div>
 }

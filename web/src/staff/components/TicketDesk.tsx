@@ -2,10 +2,11 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import type { StaffCaseRow, TicketRow } from '@core/contracts'
 import { DESK_PRIORITIES, DESK_TEAMS, REFUND_REVIEW_TEAMS } from '../../../../src/core/ticket-desk'
 import { useI18n } from '../../app/i18n'
-import { TicketItem } from './Running'
+import { TicketDetails, TicketDrawer, TicketIcon, TicketPriority } from './TicketPresentation'
+import { WhatsAppInvite } from './WhatsAppInvite'
 
 type Booking = {id:string;unit:string;checkIn:string;checkOut:string}
-type FormKind = 'new' | 'guest' | 'archive' | TicketRow
+export type DeskMode = 'new' | 'guest' | 'archive' | TicketRow
 type DeskData = {reservations:Booking[];archive:TicketRow[]}
 type DeskTicket = {ticket:TicketRow;refundReview:boolean;linkableCaseIds:string[]}
 const base = '/api/staff/ticket-desk'
@@ -22,15 +23,34 @@ function Field({name,children}:{name:string;children:ReactNode}) {
   return <label className="desk-field"><span>{name}</span>{children}</label>
 }
 
-export function TicketDesk({mode,select,cases,refresh,now,caseHref}:{mode:FormKind | null;select:(value:FormKind|null)=>void;
-  cases:StaffCaseRow[];refresh:()=>void;now:Date;caseHref:(id:string)=>string}) {
+interface DeskProps {
+  mode: DeskMode | null
+  select: (value: DeskMode | null) => void
+  cases: StaffCaseRow[]
+  refresh: () => void
+  now: Date
+  caseHref: (id: string) => string
+  readOnly: boolean
+}
+
+export function TicketDesk(props: DeskProps) {
+  const [notice, setNotice] = useState('')
+  const {mode, readOnly} = props
+  const key = typeof mode === 'object' ? mode?.ticketId : mode
+  useEffect(() => {if (key) setNotice('')}, [key])
+  if (!mode) return notice ? <p className="tw-toast" role="status">{notice}</p> : null
+  if (readOnly && typeof mode !== 'object') return null
+  return <DeskForm key={key} {...props} mode={mode} onSaved={setNotice}/>
+}
+
+function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onSaved}: DeskProps & {mode: DeskMode; onSaved: (message: string) => void}) {
   const {t,lang} = useI18n()
   const l = (de:string,en:string) => lang === 'de' ? de : en
   const [data,setData] = useState<DeskData>()
   const [load,setLoad] = useState(0)
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
-  const [notice,setNotice] = useState('')
+  const [editOpen, setEditOpen] = useState(false)
   const [guestLink,setGuestLink] = useState('')
   const [operation,setOperation] = useState('note')
   const [requestId,setRequestId] = useState(() => crypto.randomUUID())
@@ -41,11 +61,7 @@ export function TicketDesk({mode,select,cases,refresh,now,caseHref}:{mode:FormKi
   const [latest,setLatest] = useState<DeskTicket>()
   const modeKey = typeof mode === 'object' ? mode?.ticketId : mode
   useEffect(() => {
-    setError('');if(modeKey) setNotice('');setGuestLink('');setOperation('note');setPurpose('service');setSelectedCase('');setRequestId(crypto.randomUUID())
-    setRecord(undefined);setConflict(false);setLatest(undefined)
-  },[modeKey])
-  useEffect(() => {
-    if (!mode || mode === 'new') return
+    if (mode === 'new' || readOnly) return
     let current = true
     const failed = () => {if (current) setError(l('Laden fehlgeschlagen.','Could not load the desk.'))}
     if (typeof mode === 'object') {
@@ -55,7 +71,7 @@ export function TicketDesk({mode,select,cases,refresh,now,caseHref}:{mode:FormKi
       void request<DeskData>(base).then(v => {if (current) setData(v)}).catch(failed)
     }
     return () => {current = false}
-  },[modeKey,load])
+  },[modeKey,load,readOnly])
   const refund = purpose === 'refund_review' || record?.refundReview
   const teamOptions = (refund ? REFUND_REVIEW_TEAMS : DESK_TEAMS).map(id => <option key={id} value={id}>{t(`team.${id}`)}</option>)
   const priorityOptions = DESK_PRIORITIES.map(id => <option key={id} value={id}>{t(`prio.${id}`)}</option>)
@@ -73,7 +89,7 @@ export function TicketDesk({mode,select,cases,refresh,now,caseHref}:{mode:FormKi
     const f = new FormData(e.currentTarget)
     const str = (key:string) => String(f.get(key) ?? '')
     const due = str('due') ? new Date(str('due')).toISOString() : null
-    setBusy(true);setError('');setNotice('')
+    setBusy(true);setError('')
     try {
       if (mode === 'guest') {
         const result = await request<{url:string}>(base+'/guest-link',{reservationId:str('reservation')})
@@ -81,12 +97,12 @@ export function TicketDesk({mode,select,cases,refresh,now,caseHref}:{mode:FormKi
       } else if (mode === 'new') {
         await request(base,{requestId,caseId:str('caseId'),title:str('title'),brief:str('brief'),team:str('team'),priority:str('priority'),
           scope:str('scope'),purpose,needsAccess:f.has('access'),...(due ? {dueBy:due} : {})})
-        select(null);refresh();setNotice(l('Ticket angelegt.','Ticket created.'))
+        select(null);refresh();onSaved(l('Ticket angelegt.','Ticket created.'))
       } else if (ticket) {
         const action = {kind,...(kind === 'transfer' ? {team:str('team')} : kind === 'priority' ? {priority:str('priority')} :
           kind === 'deadline' ? {dueBy:due} : kind === 'link' ? {caseId:str('caseId')} : {})}
         await request(base+'/'+encodeURIComponent(ticket.ticketId)+'/actions',{requestId,revision:ticket.revision ?? 0,note:str('note'),action})
-        select(null);refresh();setNotice(l('Änderung gespeichert.','Change saved.'))
+        select(null);refresh();onSaved(l('Änderung gespeichert.','Change saved.'))
       }
     } catch (e) {
       const status = e instanceof DeskError ? e.status : 0
@@ -101,29 +117,24 @@ export function TicketDesk({mode,select,cases,refresh,now,caseHref}:{mode:FormKi
       refresh()
     } finally {setBusy(false)}
   }
-  return <section className="desk-tools" aria-label={l('Ticketverwaltung','Ticket management')}>
-    <div className="desk-tools__bar">
-      <button className="btn btn--primary" type="button" onClick={()=>select('new')}>{l('Ticket anlegen','New ticket')}</button>
-      <button className="btn btn--secondary" type="button" onClick={()=>select('guest')}>{l('Gästelink','Guest link')}</button>
-      <button className="link-button" type="button" onClick={()=>select('archive')}>{l('Geschlossene Tickets','Closed tickets')}</button>
-      <a className="link" href="/workload">{l('Einsatzplanung öffnen','Open field planning')} ↗</a>
-    </div>
-    {notice && <p role="status">{notice}</p>}
-    {mode && <section className="panel desk-panel" key={modeKey}>
-      <header><h2>{mode === 'new' ? l('Ticket anlegen','New ticket') : mode === 'guest' ? l('Gast zum Fall einladen','Invite a guest') :
-        mode === 'archive' ? l('Geschlossene Tickets','Closed tickets') : ticket?.title ?? (typeof mode === 'object' ? mode.title : '')}</h2>
-        <button className="link-button" type="button" disabled={busy} onClick={()=>select(null)}>{l('Schließen','Dismiss')}</button></header>
+  const shown = typeof mode === 'object' ? ticket ?? mode : undefined
+  const title = mode === 'new' ? l('Ticket anlegen','New ticket') : mode === 'guest' ? l('Gast einladen','Invite a guest')
+    : mode === 'archive' ? l('Geschlossene Tickets','Closed tickets') : mode.title
+  return <TicketDrawer title={title} label={shown ? l('Ticketdetails','Ticket details') : undefined} busy={busy} onDismiss={() => select(null)}>
+      {shown && <TicketDetails ticket={shown} cases={cases} now={now} caseHref={caseHref}/>}
+      {editing && !readOnly && !editOpen && <button type="button" className="tw-primary tw-edit-trigger" onClick={() => setEditOpen(true)}>{l('Ticket bearbeiten','Manage ticket')}<TicketIcon name="arrow" size={15}/></button>}
       {error && <p className="banner banner--wait" role="alert">{error} {conflict ? <button className="link-button" type="button" onClick={()=>{
         setConflict(false);setError('');setOperation('note');setSelectedCase('');setRequestId(crypto.randomUUID())
         if(latest) setRecord(latest)
         else {setRecord(undefined);setLoad(n=>n+1)}
         setLatest(undefined)
       }}>{l('Aktuellen Stand öffnen','Review latest ticket')}</button> : (mode === 'guest' || mode === 'archive' || (editing && !ticket)) && <button className="link-button" onClick={()=>{setError('');setLoad(n=>n+1)}}>{t('common.retry')}</button>}</p>}
-      {mode === 'archive' ? data ? data.archive.length ? <ul className="desk-archive">{data.archive.map(row=><li key={row.ticketId}>
-        <TicketItem ticket={row} now={now} caseHref={caseHref}/><button className="link-button" onClick={()=>select(row)}>{l('Ticket bearbeiten','Manage ticket')}</button>
+      {mode === 'archive' ? data ? data.archive.length ? <ul className="tw-archive">{data.archive.map(row=><li key={row.ticketId}>
+        <button type="button" onClick={() => select(row)}><span><strong>{row.title}</strong><small>{row.scopeLabel}</small></span><TicketPriority priority={row.priority}/><TicketIcon name="chevron" size={14}/></button>
       </li>)}</ul> : <p className="quiet">{l('Noch keine geschlossenen Tickets.','No closed tickets yet.')}</p> : !error && <p>{t('common.loading')}</p> :
-      editing && !ticket ? !error && <p>{t('common.loading')}</p> :
-      <form key={ticket?.revision ?? modeKey} onSubmit={submit} onChange={()=>{setRequestId(crypto.randomUUID());setNotice('');setGuestLink('')}}>
+      editing && (readOnly || !editOpen) ? null : editing && !ticket ? !error && <p>{t('common.loading')}</p> :
+      <form className="tw-desk-form" key={ticket?.revision ?? modeKey} onSubmit={submit} onChange={()=>{setRequestId(crypto.randomUUID());setGuestLink('')}}>
+        {ticket && <h3>{l('Ticket bearbeiten','Manage ticket')}</h3>}
         {mode === 'new' && <>
           {cases.length === 0 ? <p>{l('Sobald ein Gast einen Fall öffnet, kannst du hier ein Ticket anlegen.','Once a guest opens a case, you can create a ticket here.')}</p> :
           <Field name={l('Fall','Case')}><select className="input" name="caseId" required defaultValue=""><option value="" disabled>{l('Fall auswählen','Select a case')}</option>
@@ -140,8 +151,7 @@ export function TicketDesk({mode,select,cases,refresh,now,caseHref}:{mode:FormKi
         </>}
         {mode === 'guest' && (data ? <Field name={l('Buchung','Reservation')}><select className="input" name="reservation" required defaultValue=""><option value="" disabled>{l('Buchung auswählen','Select a reservation')}</option>
           {data.reservations.map(r=><option key={r.id} value={r.id}>{r.unit} · {r.checkIn.slice(0,10)} – {r.checkOut.slice(0,10)} · {r.id}</option>)}</select></Field> : !error && <p>{t('common.loading')}</p>)}
-        {ticket && <><p className="quiet">{t(`team.${ticket.team}`)} · {ticket.scopeLabel}</p>
-          {ticket.lastChange && <p className="quiet">{ticket.lastChange.reason ?? ticket.lastChange.text}</p>}
+        {ticket && <>
           <Field name={l('Aktion','Action')}><select className="input" value={kind} onChange={e=>setOperation(e.target.value)}>{choices.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></Field>
           {kind === 'transfer' && <Field name={l('Zuständiges Team','Receiving team')}><select className="input" name="team" required defaultValue=""><option value="" disabled>{l('Team auswählen','Select a team')}</option>{teamOptions.filter(el=>el.key !== ticket.team)}</select></Field>}
           {kind === 'priority' && <Field name={l('Priorität','Priority')}><select className="input" name="priority" defaultValue={ticket.priority}>{priorityOptions}</select></Field>}
@@ -154,6 +164,6 @@ export function TicketDesk({mode,select,cases,refresh,now,caseHref}:{mode:FormKi
           {busy ? l('Speichert …','Saving…') : mode === 'guest' ? l('Link erstellen','Get guest link') : mode === 'new' ? l('Ticket erstellen','Create ticket') : open && kind === 'close' ? l('Ticket schließen','Close ticket') : l('Speichern','Save changes')}</button></div>
         {guestLink && <Field name={l('Privater Link für diese Buchung','Private link for this reservation')}><input className="input" value={guestLink} readOnly onFocus={e=>e.target.select()}/><a href={guestLink} target="_blank" rel="noreferrer" className="link">{l('Gästeansicht öffnen','Open guest view')} ↗</a></Field>}
       </form>}
-    </section>}
-  </section>
+    {mode === 'guest' && <div className="tw-whatsapp"><WhatsAppInvite/></div>}
+  </TicketDrawer>
 }

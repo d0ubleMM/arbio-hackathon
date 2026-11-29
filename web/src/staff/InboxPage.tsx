@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import type { OkResponse, StaffAnswerDraft, StaffAnswerRequest, StaffInterpretRequest, Team } from '@core/contracts'
 import { api, type ApiResult } from '../api/client'
 import { NowProvider, useDemoName, useNow } from '../app/context'
+import { formatTime } from '../app/format'
+import { IconArrowLeft } from '../app/icons'
 import { errorText, useI18n } from '../app/i18n'
 import { QuestionDetail } from './components/QuestionDetail'
 import { QuestionQueue } from './components/QuestionQueue'
@@ -10,6 +13,7 @@ import { filterQuestions, QUEUE_TEAMS, sortQuestions } from './logic'
 import { StaffMedia, StaffPage, usePublishCounts } from './StaffPage'
 import { staffHref } from './StaffShell'
 import { useInbox } from './useStaff'
+import './case-workspace.css'
 
 /** /staff: question queue, the selected question, and what is running. */
 export function InboxPage() {
@@ -39,18 +43,30 @@ function Inbox({ demo, enabled, onSignedOut }: { demo: string | null; enabled: b
 }
 
 function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const now = useNow()
   const [team, setTeam] = useState<Team | 'all'>('all')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [params, setParams] = useSearchParams()
+  const selectedId = params.get('question')
+  const [mobileDetail, setMobileDetail] = useState(Boolean(selectedId))
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const view = inbox.view
   const sorted = useMemo(() => sortQuestions(view?.questions ?? []), [view?.questions])
   const visible = useMemo(() => filterQuestions(sorted, team), [sorted, team])
   const teamCounts = useMemo(() => Object.fromEntries(QUEUE_TEAMS.map((value) => [value, sorted.filter((q) => q.team === value).length])) as Partial<Record<Team, number>>, [sorted])
-  const selected = visible.find((q) => q.questionId === selectedId) ?? visible[0]
+  const selected = selectedId ? visible.find((q) => q.questionId === selectedId) : visible[0]
+  const selectionClosed = !!selectedId && !sorted.some(question => question.questionId === selectedId)
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, inbox.demo)
+
+  const selectQuestion = (id: string | null) => {
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (id) next.set('question', id)
+      else next.delete('question')
+      return next
+    }, { replace: true, preventScrollReset: true })
+  }
 
   useEffect(() => () => clearTimeout(toastTimer.current), [])
 
@@ -64,7 +80,7 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
       event.preventDefault()
       const index = Math.max(0, visible.findIndex((q) => q.questionId === selected?.questionId))
       const next = visible[Math.min(visible.length - 1, Math.max(0, index + (key === 'j' ? 1 : -1)))]!
-      setSelectedId(next.questionId)
+      selectQuestion(next.questionId)
       document.querySelector<HTMLElement>(`[data-question="${CSS.escape(next.questionId)}"]`)?.scrollIntoView({ block: 'nearest' })
     }
     window.addEventListener('keydown', onKey)
@@ -94,7 +110,7 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
       // Move on to the next card right away; the stream confirms shortly after.
       const index = visible.findIndex((q) => q.questionId === id)
       const next = visible[index + 1] ?? visible[index - 1]
-      setSelectedId(next?.questionId ?? null)
+      selectQuestion(next?.questionId ?? null)
       inbox.setView((current) => (current ? { ...current, questions: current.questions.filter((q) => q.questionId !== id), counts: { ...current.counts, questionsOpen: Math.max(0, current.counts.questionsOpen - 1) } } : current))
       flash(inbox.demo ? `${t('staff.answered')} (${t('common.demoNotSent')})` : t('staff.answered'))
     }
@@ -115,7 +131,11 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   }
 
   return (
-    <main className="inbox">
+    <main className="inbox-workspace">
+      <header className="workspace-heading">
+        <h1>{lang === 'de' ? 'Posteingang' : 'Inbox'}</h1>
+        <time dateTime={view.updatedAt}>{lang === 'de' ? 'Aktualisiert' : 'Updated'} {formatTime(view.updatedAt, lang)}</time>
+      </header>
       {toast && (
         <p className="toast toast--staff" role="status">
           {toast}
@@ -134,17 +154,38 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
           {t('common.reconnecting')}
         </p>
       )}
-      <QuestionQueue questions={visible} allCount={sorted.length} teamCounts={teamCounts} selectedId={selected?.questionId ?? null} team={team} now={now} onSelect={setSelectedId} onTeam={setTeam} />
-      <div className="inbox__detail">
-        {selected ? (
-          <QuestionDetail key={selected.questionId} question={selected} now={now} caseHref={caseHref} onInterpret={onInterpret} onAnswer={onAnswer} />
-        ) : (
-          <div className="detail detail--empty">
-            <p className="quiet">{t('staff.empty')}</p>
-          </div>
-        )}
+      {selectionClosed && <p className="banner" role="status">{lang === 'de' ? 'Diese Frage ist nicht mehr offen.' : 'This question is no longer open.'}</p>}
+      <div className="inbox-layout" data-detail={mobileDetail && !!selected}>
+        <QuestionQueue questions={visible} allCount={sorted.length} teamCounts={teamCounts} selectedId={selected?.questionId ?? null}
+          team={team} now={now} onSelect={id => {
+            selectQuestion(id)
+            setMobileDetail(true)
+            requestAnimationFrame(() => {
+              const back = document.querySelector<HTMLElement>('.inbox-list-back')
+              if (back?.getClientRects().length) document.getElementById('detail-question')?.focus()
+            })
+          }} onTeam={value => {
+            setTeam(value)
+            selectQuestion(null)
+            setMobileDetail(false)
+          }} />
+        <div className="inbox__detail">
+          <button type="button" className="workspace-back inbox-list-back" onClick={() => {
+            setMobileDetail(false)
+            requestAnimationFrame(() => document.querySelector<HTMLElement>('.qcard.is-selected')?.focus())
+          }}>
+            <IconArrowLeft size={16} /> {lang === 'de' ? 'Zur Fragenliste' : 'Back to questions'}
+          </button>
+          {selected ? (
+            <QuestionDetail key={selected.questionId} question={selected} now={now} caseHref={caseHref} onInterpret={onInterpret} onAnswer={onAnswer} />
+          ) : (
+            <div className="detail detail--empty">
+              <p className="quiet">{visible.length ? (lang === 'de' ? 'Wähle eine offene Frage.' : 'Select an open question.') : t('staff.empty')}</p>
+            </div>
+          )}
+        </div>
+        <RunningPanel tickets={view.tickets} issues={view.issues} notices={view.notices} now={now} caseHref={caseHref} />
       </div>
-      <RunningPanel tickets={view.tickets} issues={view.issues} notices={view.notices} now={now} caseHref={caseHref} />
     </main>
   )
 }
