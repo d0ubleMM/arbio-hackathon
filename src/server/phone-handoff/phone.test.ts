@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { asId, type RedactedText, type ReservationId, type StaffCaseView, type StaffId } from '@core/contracts'
+import { asId, type RedactedText, type ReservationId, type StaffCaseView, type StaffId, type StaffInboxView } from '@core/contracts'
 import { createHarness, json } from '../http/test-support'
 import { createApp } from '../http/app'
 import { deferred, testDeps } from '../engine/test-support'
@@ -1308,6 +1308,46 @@ it('keeps an unanswered carrier invitation out of the filing panel even after it
     f.advance(31 * 60_000)
     await f.svc().sync()
     expect((await panelView(f)).callTicketFiling).toBeUndefined()
+  } finally {
+    await f.close()
+  }
+})
+
+it('lists a guest waiting for a WhatsApp AI call in the inbox without changing the request', async () => {
+  const f = await fixture(false, false, true)
+  try {
+    f.deps.phoneCallsWaiting = () => f.svc().callsWaiting()
+    const inbox = () => f.parse<StaffInboxView>(f.mainApp.fetch(new Request(origin + '/api/staff/inbox', { headers: f.staff })))
+    expect((await inbox()).calls).toEqual([])
+    expect(f.svc().agentRooms.waitForLink(f.id, phone, 'voice')).toBe(true)
+    const [call] = f.svc().callsWaiting()
+    expect(call).toMatchObject({ caseId: f.id, kind: 'whatsapp_ai', state: 'waiting' })
+    expect(Math.abs(Date.parse(call!.since) - Date.now())).toBeLessThan(60_000)
+    const view = await inbox()
+    expect(view.calls).toEqual([expect.objectContaining({
+      caseId: f.id, kind: 'whatsapp_ai', state: 'waiting', joinPath: '/staff/case/' + f.id + '/whatsapp-call',
+    })])
+    expect(JSON.stringify(view.calls)).not.toContain(phone)
+    expect(f.svc().agentRooms.waiting(f.id)).toEqual(['voice'])
+    expect((await f.mainApp.fetch(new Request(origin + '/api/staff/inbox'))).status).toBe(401)
+    await f.deps.engine.submit([{ actor: { kind: 'system', component: 'test' }, payload: { type: 'case.resolved', caseId: f.id, confirmedBy: 'guest' } }])
+    expect(f.svc().callsWaiting()).toEqual([])
+  } finally {
+    await f.close()
+  }
+})
+
+it('lists a browser audio call once the guest is in the room, and as running after staff joins', async () => {
+  const f = await fixture(false)
+  try {
+    const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]!
+    // An invitation the guest has not opened keeps nobody waiting.
+    expect(f.svc().callsWaiting()).toEqual([])
+    await f.parse(f.post('/api/phone/web/' + token + '/consent', { transcription: false }))
+    expect(f.svc().callsWaiting()).toEqual([expect.objectContaining({ caseId: f.id, kind: 'browser', state: 'waiting' })])
+    expect((await f.get('/api/phone/web/' + token)).status).toBe(200)
+    await f.parse(f.post('/api/staff/cases/' + f.id + '/phone/browser/consent', { transcription: false }, f.staff))
+    expect(f.svc().callsWaiting()).toEqual([expect.objectContaining({ caseId: f.id, kind: 'browser', state: 'connected' })])
   } finally {
     await f.close()
   }

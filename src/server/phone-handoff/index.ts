@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { asId, type CallTicketFiling, type CaseId, type CaseState, type StaffId, type HttpDeps } from '@core/contracts'
+import { asId, isoTime, type CallTicketFiling, type CaseId, type CaseState, type StaffCallSignal, type StaffId, type HttpDeps } from '@core/contracts'
 import { PrivateSqliteDatabase } from '@shared/private-sqlite-file'
 import { phoneDigits } from '../../adapters/vonage/phone'
 import { staffGrant, own } from '../http/guards'
@@ -244,6 +244,31 @@ export function createCasePhoneHandoff({
       ...(web.draftReady && !pendingPhone(id) && deps.engine.world().cases[id]?.status !== 'resolved' && { draftReady: true }) }
     // A delayed carrier transcript from a previous handover must not claim this conversation.
     if (call && generation && !sameGeneration) return { ref: generation, status: 'operator', ticketIds: [] }
+  }
+  /**
+   * Read only, for the back office's calls page: per open case at most one call that waits for the team or runs
+   * with someone from it, from the same sources as the staff phone route. Newest first; no numbers or links.
+   */
+  function callsWaiting(): StaffCallSignal[] {
+    const calls: StaffCallSignal[] = []
+    for (const cs of Object.values(deps.engine.world().cases)) {
+      if (!cs || cs.status === 'resolved') continue
+      const room = browser.staffCall(cs.id)
+      if (room) {
+        calls.push({ caseId: cs.id, kind: room.whatsApp ? 'whatsapp' : 'browser', state: room.joined ? 'connected' : 'waiting',
+          since: isoTime(new Date(room.since)) })
+        continue
+      }
+      // A WhatsApp call handed to reception before its audio room opened.
+      const cloud = cloudBridge?.status(cs.id)
+      if (cloud?.state === 'connected' && (cloud as { handler?: string }).handler === 'reception') {
+        calls.push({ caseId: cs.id, kind: 'whatsapp', state: 'waiting', since: isoTime(new Date(cloud.updatedAt)) })
+        continue
+      }
+      const asked = agentRooms.available(cs.id) ? agentRooms.waitingSince(cs.id) : undefined
+      if (asked !== undefined) calls.push({ caseId: cs.id, kind: 'whatsapp_ai', state: 'waiting', since: isoTime(new Date(asked)) })
+    }
+    return calls.sort((a, b) => b.since.localeCompare(a.since))
   }
   // A delayed first exchange must respect a newer selection, even when the clock did not tick.
   function audioSelection(id: CaseId): string | null {
@@ -1195,6 +1220,7 @@ export function createCasePhoneHandoff({
     revokeCloudNotes: (ref: string) => browser.setGuestConsent(ref,false),
     startCloudHuman: (input: Omit<Parameters<typeof startNativeHuman>[0], 'browser'>) => startNativeHuman({...input, browser}),
     ticketFiling,
+    callsWaiting,
     isNativeBridge: (id: CaseId) => browser.isNativeBridge(id) || browser.hasVideo(id, true) || agentRooms.reserved(id) || reception?.busy(id) === true || cloudBridge?.busy(id) === true,
     openVideoAudio: {
       available: (id: CaseId) => browser.videoAvailable(id) && !pendingPhone(id),

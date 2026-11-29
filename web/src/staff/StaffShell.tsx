@@ -1,18 +1,21 @@
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
-import type { StaffInboxView } from '@core/contracts'
+import type { StaffCallRow, StaffInboxView } from '@core/contracts'
 import type { ApiError } from '../api/client'
 import { EntryPhoto, WorkspaceBrand } from '../app/WorkspaceBrand'
-import { IconArrowLeft, IconChart, IconChevron, IconClose, IconExit, IconHandbook, IconInbox, IconMenu, IconPartners, IconTickets } from '../app/icons'
+import { IconArrowLeft, IconChart, IconChevron, IconClose, IconExit, IconHandbook, IconInbox, IconMenu, IconPartners, IconPhone, IconTickets } from '../app/icons'
 import { DemoBar } from '../app/DemoBar'
 import { errorText, LanguageToggle, useI18n } from '../app/i18n'
 import { demoStaffLink } from '../fixtures'
 import type { SessionState } from './useStaff'
+import { callsShortText, waitingCalls } from './calls-logic'
 
 interface ShellProps {
   demo: string | null
   session: SessionState
   counts?: StaffInboxView['counts']
+  /** Calls on open cases; the waiting ones show on the calls entry from every page. */
+  calls?: StaffCallRow[]
   onLogin: (passcode: string) => Promise<ApiError | null>
   onLogout: () => void
   onRetry: () => void
@@ -23,14 +26,16 @@ export function staffHref(path: string, demo: string | null): string {
   return demo ? demoStaffLink(path) : path
 }
 
-export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, children }: ShellProps) {
+export function StaffShell({ demo, session, counts, calls, onLogin, onLogout, onRetry, children }: ShellProps) {
   const { t, lang } = useI18n()
   const { pathname } = useLocation()
   const signedIn = session.status === 'signed_in'
   const [expanded, setExpanded] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
+  const callsWaiting = waitingCalls(calls).length
   const groups = [
     { title: t('staff.nav.workspace'), links: [
+      { to: '/staff/calls', label: t('staff.nav.calls'), icon: IconPhone, count: callsWaiting, ringing: callsWaiting > 0 },
       { to: '/staff/tickets', label: t('staff.nav.tickets'), icon: IconTickets, count: counts?.openTickets },
       { to: '/staff', label: t('staff.nav.inbox'), icon: IconInbox, count: counts?.questionsOpen },
     ] },
@@ -66,6 +71,9 @@ export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, 
             <div className="rail-mast">
               <Link to="/" aria-label={t('staff.nav.choose')}><WorkspaceBrand /></Link>
               <span className="rail-product">Service Desk</span>
+              {callsWaiting > 0 && <Link className="rail-call-alert" to={staffHref('/staff/calls', demo)}>
+                <IconPhone size={15} /><span className="call-pulse" aria-hidden="true" />{callsShortText(callsWaiting, lang)}
+              </Link>}
               <button type="button" className="rail-toggle" ref={menuButton} onClick={() => setExpanded(!expanded)}
                 aria-expanded={expanded} aria-controls="workspace-navigation" aria-label={t('staff.nav.menu')}>
                 {expanded ? <IconClose size={19} /> : <IconMenu size={19} />}
@@ -78,7 +86,9 @@ export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, 
                   {group.links.map(item => <NavLink key={item.to} to={staffHref(item.to, demo)} end={item.to === '/staff'}
                     onClick={() => setExpanded(false)} className={({isActive}) => 'rail-link' + (isActive ? ' is-active' : '')}>
                     <item.icon size={18}/><span>{item.label}</span>
-                    {'count' in item && typeof item.count === 'number' && item.count > 0 && <span className="rail-count num">{item.count}</span>}
+                    {'ringing' in item && item.ringing && <span className="call-pulse rail-call-pulse" aria-hidden="true" />}
+                    {'count' in item && typeof item.count === 'number' && item.count > 0 && <span className={'rail-count num' + ('ringing' in item && item.ringing ? ' rail-count--call' : '')}
+                      {...('ringing' in item && item.ringing ? { 'aria-label': t('staff.nav.callsWaiting', { n: item.count }) } : {})}>{item.count}</span>}
                   </NavLink>)}
                 </div>)}
               </nav>

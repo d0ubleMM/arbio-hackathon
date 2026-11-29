@@ -49,6 +49,8 @@ const input = z.strictObject({ link: z.string().max(230) })
 const choice = z.strictObject({ attempt: z.uuid(), consent: z.literal(true) })
 const requestId = z.strictObject({ attempt: z.uuid() })
 const base = '/api/staff/cases/:id/phone/agent'
+/** How long a guest's request for a WhatsApp call waits for the team. */
+const REQUEST_LIFETIME = 30 * 60_000
 
 /** The desk relays exactly one WhatsApp caller. The employee joins with their own desk identity and microphone. */
 export function createAgentRooms(
@@ -191,8 +193,15 @@ export function createAgentRooms(
     db.prepare(
       `INSERT INTO whatsapp_agent_requests(case_id,mode,binding,expires) VALUES(?,?,?,?)
       ON CONFLICT(case_id,mode) DO UPDATE SET binding=excluded.binding,expires=excluded.expires`,
-    ).run(id, mode, key, Date.now() + 30 * 60_000)
+    ).run(id, mode, key, Date.now() + REQUEST_LIFETIME)
     return true
+  }
+  /** When the newest open request of the guest for a WhatsApp call started, read only. */
+  function waitingSince(id: CaseId) {
+    const row = db
+      .prepare('SELECT MAX(expires) AS expires FROM whatsapp_agent_requests WHERE case_id=? AND binding=? AND expires>?')
+      .get(id, binding(id) ?? '', Date.now())
+    return typeof row?.expires === 'number' ? row.expires - REQUEST_LIFETIME : undefined
   }
   function waiting(id: CaseId) {
     return db
@@ -602,6 +611,7 @@ export function createAgentRooms(
         )
         .get(id, Date.now()),
     waiting,
+    waitingSince,
     available: (id: CaseId) => !!binding(id),
   }
 }

@@ -327,6 +327,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
       resolveVideoSender: caseId => runtime.whatsapp?.videoSender(caseId),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
     httpDeps.phoneTicketFiling = runtime.phone.ticketFiling
+    httpDeps.phoneCallsWaiting = runtime.phone.callsWaiting
   }
   if (wa && runtime.phone) {
     runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{onContactPermission:contactCalls.receivePermission,phone:runtime.phone.invite,phoneControls:runtime.phone,videoTeamAudio:runtime.phone.openVideoAudio,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})

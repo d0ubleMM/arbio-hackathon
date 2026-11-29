@@ -542,6 +542,15 @@ export const staffInboxEvening: StaffInboxView = {
   updatedAt: at(28, 15, 52),
 }
 
+/** The calls page: one guest waits in the WhatsApp AI call, one browser call runs with a colleague. */
+export const staffCalls: StaffInboxView = {
+  ...staffInbox,
+  calls: [
+    { caseId: C.heat31, unitLabel: 'Lindenhof Loft 31', buildingName: 'Lindenhof', guestName: 'Anna Zielińska', kind: 'whatsapp_ai', state: 'waiting', since: at(28, 10, 34), joinPath: '/staff/case/' + C.heat31 + '/whatsapp-call' },
+    { caseId: C.clean41, unitLabel: 'Kanalblick Loft 4.1', buildingName: 'Kanalblick', kind: 'browser', state: 'connected', since: at(28, 10, 29), joinPath: '/staff/case/' + C.clean41 },
+  ],
+}
+
 // ---- staff case pages -----------------------------------------------------------------------------------
 
 const m = (key: string) => id<MessageId>(`msg-${key}`)
