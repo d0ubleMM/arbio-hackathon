@@ -1313,7 +1313,7 @@ export class LiveSession {
     const conversation = this.conversation
     const until = performance.now() + maxMs
     while (!this.ended && conversation === this.conversation &&
-           (this.speechLoop || this.hasNativePlayback()) && performance.now() < until) await sleep(50)
+           (this.speechLoop || this.speaking || this.hasNativePlayback()) && performance.now() < until) await sleep(50)
   }
 
   // -------------------------------------------------------------------------------------------
