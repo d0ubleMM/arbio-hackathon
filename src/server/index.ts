@@ -1,3 +1,4 @@
+import { guestReviewPhoto } from './crew/guest-review-photo'
 import { createCrewVisitAnalysis } from './crew/visit-analysis'
 import { localFrameScreen } from './pilot/realtime-privacy'
 import { checkArrivalDeadlines } from './crew/arrival'
@@ -59,6 +60,7 @@ import {
   createUploadValidator,
 } from '@server/security'
 import { createFsMediaStore, createSqliteEventStore, createVerificationRequestStore } from '@server/store'
+import { cleaningBaselines } from './directory/cleaning-baselines'
 import { createEngine, createIdGenerator, createLiveSink, createRetentionSweep, createSettableClock, DEFAULT_RETENTION_DAYS, systemClock } from '@server/engine'
 import type { EngineHandle, ResettableClock } from '@server/engine'
 import { createSimRoutes, importSnapshot } from '@server/sim'
@@ -193,7 +195,8 @@ async function build(): Promise<Runtime & { generated: string[] }> {
 
   const packDir = process.env.ARBIO_PACK_DIR?.trim()
   const source = packDir ? loadArbioSnapshot(packDir) : seedReference
-  const reference = config.demoMode ? applyDemoPhones(source, process.env) : source
+  const catalog = await cleaningBaselines(config.demoMode ? applyDemoPhones(source, process.env) : source, process.env.ARBIO_CLEANING_REFERENCE_DIR?.trim())
+  const reference = catalog.reference
   if (config.demoMode) {
     const phones = summarizeDemoPhones(source, process.env)
     logger.info('start.demo_phones', { guestPhone: phones.guestPhoneApplied, contractors: phones.contractorIds.length, ignored: phones.ignored.length })
@@ -206,6 +209,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   mkdirSync(resolve(config.dataDir), { recursive: true, mode: 0o700 })
   const store = eventStore(config, generated.includes('APP_SECRET'), ids, logger)
   const media = createFsMediaStore({ dir: join(config.dataDir, 'media'), ids, clock })
+  await catalog.install(media)
   const verificationRequests = createVerificationRequestStore()
 
   const secrets = createSecretResolver(reference.secrets)
@@ -232,7 +236,13 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   logger.info('start.verify_fixture', { bound: !!handset, reservationId: handset?.reservationId })
 
   let engine: EngineHandle | undefined
-  const sink = createLiveSink({ media, uploadValidator, logger, host: () => engine })
+  const sink = createLiveSink({
+    media, uploadValidator, logger, host: () => engine,
+    cleaningComparison: { directory, clock, redactor, perception: adapters.perception,
+      beforeWork: (c, area, world) => engine && guestReviewPhoto({engine, directory, clock}, c, area, world),
+      screenFrame: localFrameScreen(process.env.PILOT_VISION_GUARD_BIN?.trim() || resolve('var/pilot-realtime-vision')),
+    },
+  })
   const live = await liveSetup({ config, logger, sink })
 
   const wifi = openWifiMonitoring(wifiStateDir(),configuredWifiProbe(process.env.WIFI_PROBES))
@@ -304,7 +314,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
   if (settable !== undefined) {
     runtime.settable = settable
-    runtime.simDeps = simDepsOf({ journal, engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests })
+    runtime.simDeps = simDepsOf({ journal, engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests, restoreReferenceMedia: () => catalog.install(media) })
   }
   if (live !== undefined) runtime.live = live
   return runtime
@@ -321,6 +331,7 @@ function simDepsOf(input: {
   logger: Logger
   store: EventStore
   media: ReturnType<typeof createFsMediaStore>
+  restoreReferenceMedia(): Promise<void>
   verificationRequests: ReturnType<typeof createVerificationRequestStore>
 }): SimDeps & { recoverReset(): Promise<void> } {
   const { engine, directory, clock, adapters } = input
@@ -341,6 +352,7 @@ function simDepsOf(input: {
         if (!await adapters.analyticsSink.clear()) throw new Error('Could not clear demo analytics')
         await input.store.clear()
         await input.media.clear()
+        await input.restoreReferenceMedia()
         input.verificationRequests.clearAll()
         adapters.replayChannel.clear()
         directory.reset()

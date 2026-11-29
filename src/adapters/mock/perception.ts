@@ -34,6 +34,11 @@ export function createMockPerception(): PerceptionModel {
       }
     },
 
+    async compareCleaningPair({ language }) {
+      return { verdict: 'unclear', sameArea: false, observation: language.startsWith('de')
+        ? 'Die Bildprüfung ist hier nicht verfügbar.' : 'Image comparison is unavailable here.' }
+    },
+
     async analyzeMedia(input) {
       return analyzeMockMedia(input)
     },
