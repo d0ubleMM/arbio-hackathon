@@ -59,6 +59,12 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const selectionClosed = !!selectedId && !sorted.some(question => question.questionId === selectedId)
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, inbox.demo)
 
+  const ticketHref = (id: string) => {
+    const url = new URL(staffHref('/staff/tickets', inbox.demo), window.location.origin)
+    url.searchParams.set('ticket', id)
+    return url.pathname + url.search
+  }
+
   const selectQuestion = (id: string | null) => {
     setParams((current) => {
       const next = new URLSearchParams(current)
@@ -184,7 +190,7 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
             </div>
           )}
         </div>
-        <RunningPanel tickets={view.tickets} issues={view.issues} notices={view.notices} now={now} caseHref={caseHref} />
+        <RunningPanel tickets={view.tickets} issues={view.issues} notices={view.notices} now={now} caseHref={caseHref} ticketHref={ticketHref} />
       </div>
     </main>
   )

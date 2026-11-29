@@ -1,0 +1,60 @@
+import type { TicketRow } from '@core/contracts'
+import type { Lang } from '../app/format'
+import { de, en } from '../app/strings'
+
+/** Legacy staff views supply a formatted English sentence. Only translate the templates emitted for
+ * the matching owner and status. A team's question, job instructions and quoted parts stay verbatim. */
+export function ticketNextStep(ticket: TicketRow, lang: Lang): string {
+  const { nextStep, owner, team, status } = ticket
+  if (lang === 'en') return nextStep
+
+  if (owner === 'staff' && status === 'open') {
+    const englishTeam = en[`team.${team}`]
+    const displayTeam = de[`team.${team}`]
+    if (nextStep === englishTeam + ' has the next action') return displayTeam + ' übernimmt den nächsten Schritt.'
+    if (nextStep === englishTeam + ' is working on this ticket') return displayTeam + ' bearbeitet das Ticket.'
+    if (nextStep === englishTeam + ' is waiting for a follow-up') return displayTeam + ' wartet auf eine Rückmeldung.'
+  }
+  if (owner === 'guest' && status === 'done_unconfirmed' && nextStep === 'The guest has to confirm that it works') {
+    return 'Der Gast bestätigt, ob wieder alles funktioniert.'
+  }
+  const who = ticket.contractorName ?? 'The contractor'
+  const displayName = ticket.contractorName ?? 'Der Dienstleister'
+  if (owner === 'agent') {
+    if (status === 'open' && nextStep === 'Find a contractor and send the job')
+      return 'Dienstleister auswählen und Auftrag senden.'
+    if (status === 'declined' && nextStep === 'Find another contractor (the last one declined)')
+      return 'Nach der Absage einen anderen Dienstleister anfragen.'
+    if (status === 'dispatching' && nextStep === 'Sending the job to ' + who)
+      return ticket.contractorName ? 'Der Auftrag geht an ' + who + '.' : 'Der Auftrag geht an den Dienstleister.'
+    if (status === 'closed' && nextStep === 'Nothing, closed') return 'Das Ticket ist geschlossen.'
+  }
+  if (owner !== 'contractor' || !nextStep.startsWith(who + ' ')) return nextStep
+  const instruction = nextStep.slice(who.length + 1)
+  if (status === 'accepted' && instruction === 'has to give a time') return displayName + ' gibt einen Termin an.'
+  if (status === 'awaiting_follow_up') {
+    if (instruction === 'has to come back') return displayName + ' muss noch einmal vor Ort kommen.'
+    const part = /^has to come back \(part: (.+)\)$/.exec(instruction)
+    if (part) return displayName + ' muss noch einmal vor Ort kommen. Benötigtes Teil: ' + part[1]
+  }
+  if (status === 'dispatched') {
+    const response = /^has to accept the job \(reminders sent: (\d+)(?:, escalation at (\d{2}:\d{2}))?\)$/.exec(instruction)
+    if (response)
+      return (
+        `${displayName} muss den Auftrag annehmen. Erinnerungen: ${response[1]}.` +
+        (response[2] ? ` Eskalation um ${response[2]} Uhr.` : '')
+      )
+  }
+  if (status === 'scheduled') {
+    const visit = /^comes(?: (\d{2}:\d{2}–\d{2}:\d{2}))?( \(window passed, no report yet\))?$/.exec(instruction)
+    if (visit)
+      return (
+        displayName +
+        ' kommt' +
+        (visit[1] ? ' ' + visit[1] + ' Uhr' : '') +
+        '.' +
+        (visit[2] ? ' Das Zeitfenster ist vorbei, der Bericht steht aus.' : '')
+      )
+  }
+  return nextStep
+}

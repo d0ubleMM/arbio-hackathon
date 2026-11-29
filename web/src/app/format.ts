@@ -126,6 +126,7 @@ const CATEGORY_LABELS: Record<string, { de: string; en: string }> = {
   appliance: { de: 'Gerät', en: 'Appliance' },
   wifi: { de: 'WLAN', en: 'Wi-Fi' },
   access: { de: 'Zugang', en: 'Access' },
+  key_handover: { de: 'Schlüsselübergabe', en: 'Key handover' },
   cleanliness: { de: 'Sauberkeit', en: 'Cleanliness' },
   missing_item: { de: 'Fehlt etwas', en: 'Missing item' },
   item_request: { de: 'Wunsch', en: 'Item request' },
@@ -151,4 +152,15 @@ const CATEGORY_LABELS: Record<string, { de: string; en: string }> = {
 export function categoryLabel(category: string | null | undefined, lang: Lang): string {
   if (!category) return '–'
   return CATEGORY_LABELS[category]?.[lang] ?? category.replace(/_/g, ' ')
+}
+
+/** caseContext in staff-rows emits a machine-generated category in the second slot. */
+export function questionContextLine(line: string, index: number, lang: Lang): string {
+  if (index !== 1) return line
+  const match = /^Category: (not classified yet|[a-z][a-z0-9]*(?:_[a-z0-9]+)*)$/.exec(line)
+  if (!match) return line
+  const value = match[1] === 'not classified yet'
+    ? (lang === 'de' ? 'Noch nicht eingeordnet' : 'Not classified yet')
+    : categoryLabel(match[1], lang)
+  return (lang === 'de' ? 'Kategorie: ' : 'Category: ') + value
 }

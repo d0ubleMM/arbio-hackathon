@@ -152,7 +152,14 @@
 .inbox-layout .running__owner .num { font-weight: 450; margin-left: 4px; }
 .inbox-layout .running .ticket,
 .inbox-layout .running .issue { background: var(--surface-2); padding: 12px; border-radius: 11px; }
-.inbox-layout .ticket__title { font-size: 14px; }
+.inbox-layout .ticket__title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: 14px;
+}
+.inbox-layout .ticket__links { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .inbox-layout .ticket__next { font-size: 13px; }
 .inbox-layout .inbox-list-back { display: none; }
 .inbox-layout :is(.detail, .running, .qcard),

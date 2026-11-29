@@ -15,6 +15,7 @@ import { waitingText } from './components/QuestionQueue'
 import { StaffMedia, StaffPage } from './StaffPage'
 import { staffHref } from './StaffShell'
 import { useStaffCase } from './useStaff'
+import { ticketNextStep } from './ticket-next-step'
 import { ownerGroup, sortQuestions } from './logic'
 import { compareTicketUrgency } from '../../../src/core/ticket-urgency'
 import { FIXTURES } from '../fixtures'
@@ -191,8 +192,10 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
             <p className="case-head__meta">
               <span><IconHome size={16} />{view.unitLabel}</span>
               {view.buildingName && <span>{view.buildingName}</span>}
-              {view.guestName && <span><IconPerson size={16} />{view.guestName}</span>}
-              <span>{view.language.toUpperCase()}</span>
+              <span>
+                {view.guestName && <><IconPerson size={16} />{view.guestName}</>}
+                <span className="case-head__language">{view.language.toUpperCase()}</span>
+              </span>
             </p>
           </div>
           <div className="case-head__actions">
@@ -253,7 +256,7 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
               </>
             ) : nextTicket ? (
               <>
-                <p className="case-next__text">{nextTicket.nextStep || nextTicket.title}</p>
+                <p className="case-next__text">{ticketNextStep(nextTicket, lang) || nextTicket.title}</p>
                 <p className="case-next__owner"><IconPerson size={15} /> {nextTicket.owner === 'contractor' && nextTicket.contractorName ? nextTicket.contractorName : ownerLabel(ownerGroup(nextTicket))}</p>
                 <a href="#t-title" className="case-next__link">{t('case.tickets')} <IconChevron size={15} /></a>
               </>
@@ -274,7 +277,7 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
               {[...view.timeline].reverse().map((entry) => (
                 <li key={entry.seq} className="timeline__item">
                   <time className="num quiet" dateTime={entry.at}>
-                    {formatTime(entry.at, lang)}
+                    {formatWhen(entry.at, now, lang)}
                   </time>
                   <div>
                     <p className="timeline__text">{entry.text}</p>

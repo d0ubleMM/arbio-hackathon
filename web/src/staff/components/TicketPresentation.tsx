@@ -1,3 +1,4 @@
+import { ticketNextStep } from '../ticket-next-step'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { StaffCaseRow, TicketRow } from '@core/contracts'
@@ -29,8 +30,23 @@ const paths = {
 } as const
 
 export type TicketIconName = keyof typeof paths
-export function TicketIcon({name, size = 18}: {name: TicketIconName; size?: number}) {
-  return <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={name === 'more' ? 3.6 : 1.6}><path d={paths[name]}/></svg>
+export function TicketIcon({ name, size = 18 }: { name: TicketIconName; size?: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={name === 'more' ? 3.6 : 1.6}
+    >
+      <path d={paths[name]} />
+    </svg>
+  )
 }
 
 export function teamIcon(team: TicketRow['team']): TicketIconName {
@@ -41,78 +57,239 @@ export function teamIcon(team: TicketRow['team']): TicketIconName {
   return 'building'
 }
 
-export function TicketStatus({ticket}: {ticket: TicketRow}) {
-  const {t, lang} = useI18n()
+export function TicketStatus({ ticket }: { ticket: TicketRow }) {
+  const { t, lang } = useI18n()
   const progress = ticket.status === 'open' || ticket.status === 'declined' ? ticket.deskProgress : undefined
-  const label = progress === 'working' ? (lang === 'de' ? 'In Bearbeitung' : 'In progress')
-    : progress === 'blocked' ? (lang === 'de' ? 'Wartet' : 'Waiting') : t(`ticket.${ticket.status}`)
-  return <span className={`tw-status tw-status--${progress ?? ticket.status}`}><i aria-hidden="true"/>{label}</span>
+  const label =
+    progress === 'working'
+      ? lang === 'de'
+        ? 'In Bearbeitung'
+        : 'In progress'
+      : progress === 'blocked'
+        ? lang === 'de'
+          ? 'Wartet'
+          : 'Waiting'
+        : t(`ticket.${ticket.status}`)
+  return (
+    <span className={`tw-status tw-status--${progress ?? ticket.status}`}>
+      <i aria-hidden="true" />
+      {label}
+    </span>
+  )
 }
 
-export function TicketPriority({priority}: {priority: TicketRow['priority']}) {
-  const {t} = useI18n()
-  return <span className={`tw-priority tw-priority--${priority}`}><i aria-hidden="true"><b/><b/><b/></i>{t(`prio.${priority}`)}</span>
+export function TicketPriority({ priority }: { priority: TicketRow['priority'] }) {
+  const { t } = useI18n()
+  return (
+    <span className={`tw-priority tw-priority--${priority}`}>
+      <i aria-hidden="true">
+        <b />
+        <b />
+        <b />
+      </i>
+      {t(`prio.${priority}`)}
+    </span>
+  )
 }
 
-export function TicketAttention({ticket}: {ticket: TicketRow}) {
-  const {lang} = useI18n()
+export function TicketAttention({ ticket }: { ticket: TicketRow }) {
+  const { lang } = useI18n()
   if (!ticket.attention) return null
-  const reasons = lang === 'de' ? {missed_update: 'Rückmeldung überfällig', timing_conflict: 'Gast bittet um eine andere Zeit', guest_concern: 'Gast zeigt sich besorgt'}
-    : {missed_update: 'Guest update overdue', timing_conflict: 'Guest needs a different time', guest_concern: 'Guest expresses concern'}
+  const reasons =
+    lang === 'de'
+      ? {
+          missed_update: 'Rückmeldung überfällig',
+          timing_conflict: 'Gast bittet um eine andere Zeit',
+          guest_concern: 'Gast zeigt sich besorgt',
+        }
+      : {
+          missed_update: 'Guest update overdue',
+          timing_conflict: 'Guest needs a different time',
+          guest_concern: 'Guest expresses concern',
+        }
   return <>{reasons[ticket.attention.reason]}</>
 }
 
-export function TicketDrawer({title, label, onDismiss, busy = false, children}: {title: string; label?: string; onDismiss: () => void; busy?: boolean; children: ReactNode}) {
+export function TicketDrawer({
+  title,
+  label,
+  onDismiss,
+  busy = false,
+  children,
+}: {
+  title: string
+  label?: string
+  onDismiss: () => void
+  busy?: boolean
+  children: ReactNode
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  const {lang} = useI18n()
+  const { lang } = useI18n()
   useEffect(() => {
     const el = dialog.current
     const trigger = document.activeElement
     el?.showModal()
-    el?.querySelector('h2')?.focus({preventScroll: true})
+    el?.querySelector('h2')?.focus({ preventScroll: true })
     return () => {
       el?.close()
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({preventScroll: true})
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
     }
   }, [])
-  return <dialog className="tw-drawer" ref={dialog} aria-labelledby={titleId}
-    onCancel={event => {event.preventDefault(); if (!busy) onDismiss()}}
-    onClick={event => {if (!busy && event.target === dialog.current) {
-      const rect = dialog.current.getBoundingClientRect()
-      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onDismiss()
-    }}}>
-    <div className="tw-drawer-head">
-      <div>{label && <p className="tw-section-label">{label}</p>}<h2 id={titleId} tabIndex={-1}>{title}</h2></div>
-      <button type="button" className="tw-icon-btn" aria-label={lang === 'de' ? 'Schließen' : 'Dismiss'} disabled={busy} onClick={onDismiss}><TicketIcon name="close"/></button>
-    </div>
-    <div className="tw-drawer-body">{children}</div>
-  </dialog>
+  return (
+    <dialog
+      className="tw-drawer"
+      ref={dialog}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault()
+        if (!busy) onDismiss()
+      }}
+      onClick={(event) => {
+        if (!busy && event.target === dialog.current) {
+          const rect = dialog.current.getBoundingClientRect()
+          if (
+            event.clientX < rect.left ||
+            event.clientX > rect.right ||
+            event.clientY < rect.top ||
+            event.clientY > rect.bottom
+          )
+            onDismiss()
+        }
+      }}
+    >
+      <div className="tw-drawer-head">
+        <div>
+          {label && <p className="tw-section-label">{label}</p>}
+          <h2 id={titleId} tabIndex={-1}>
+            {title}
+          </h2>
+        </div>
+        <button
+          type="button"
+          className="tw-icon-btn"
+          aria-label={lang === 'de' ? 'Schließen' : 'Dismiss'}
+          disabled={busy}
+          onClick={onDismiss}
+        >
+          <TicketIcon name="close" />
+        </button>
+      </div>
+      <div className="tw-drawer-body">{children}</div>
+    </dialog>
+  )
 }
 
-export function TicketDetails({ticket, cases, caseHref, now}: {ticket: TicketRow; cases: StaffCaseRow[]; caseHref: (id:string)=>string; now: Date}) {
-  const {t, lang} = useI18n()
+export function TicketDetails({
+  ticket,
+  cases,
+  caseHref,
+  now,
+}: {
+  ticket: TicketRow
+  cases: StaffCaseRow[]
+  caseHref: (id: string) => string
+  now: Date
+}) {
+  const { t, lang } = useI18n()
   const owner = useOwnerLabel()(ownerGroup(ticket))
-  const l = (de: string, en: string) => lang === 'de' ? de : en
+  const l = (de: string, en: string) => (lang === 'de' ? de : en)
+  const team = t(`team.${ticket.team}`)
   const change = ticket.lastChange
-  return <>
-    <div className="tw-detail-pills"><TicketStatus ticket={ticket}/><TicketPriority priority={ticket.priority}/></div>
-    <section className="tw-next"><h3><TicketIcon name="arrow" size={16}/>{l('Nächster Schritt', 'Next step')}</h3><p>{ticket.nextStep}</p>
-      {ticket.attention && <p className="tw-attention"><TicketAttention ticket={ticket}/>{ticket.attention.by && ' · ' + formatWhen(ticket.attention.by, now, lang)}</p>}
-    </section>
-    <dl className="tw-facts">
-      <dt>{l('Jetzt zuständig', 'Next owner')}</dt><dd>{owner}{ticket.contractorName && <small>{ticket.contractorName}</small>}</dd>
-      <dt>{l('Team', 'Team')}</dt><dd>{t(`team.${ticket.team}`)}</dd>
-      <dt>{t(`scope.${ticket.scope.level}`)}</dt><dd>{ticket.scopeLabel}</dd>
-      {ticket.window && <><dt>{l('Zeitfenster','Time window')}</dt><dd>{formatWindow(ticket.window, now, lang)}</dd></>}
-      {ticket.dueBy && <><dt>{l('Fällig bis', 'Due by')}</dt><dd>{formatWhen(ticket.dueBy, now, lang)}</dd></>}
-      {ticket.sourceChannel === 'whatsapp' && <><dt>{l('Kanal', 'Channel')}</dt><dd>WhatsApp</dd></>}
-    </dl>
-    {!!ticket.wifiDiagnostics?.length && <section className="tw-detail-group"><h3>{l('WLAN-Diagnose','Wi-Fi diagnostics')}</h3><ul>{ticket.wifiDiagnostics.map(line => <li key={line}>{line}</li>)}</ul></section>}
-    {change && <section className="tw-detail-group"><h3>{l('Letzte Änderung', 'Latest change')}</h3><p><time dateTime={change.at}>{formatWhen(change.at, now, lang)}</time> · {change.reason ?? change.text}</p></section>}
-    {!!ticket.caseIds.length && <section className="tw-detail-group"><h3>{l('Verknüpfte Fälle', 'Linked cases')}</h3>
-      <ul className="tw-linked">{ticket.caseIds.map(id => {const row = cases.find(c => c.caseId === id)
-        return <li key={id}><Link to={caseHref(id)}><span>{row ? row.unitLabel + ' · ' + row.headline : id}</span><TicketIcon name="chevron" size={15}/></Link></li>
-      })}</ul></section>}
-  </>
+  return (
+    <>
+      <div className="tw-detail-pills">
+        <TicketStatus ticket={ticket} />
+        <TicketPriority priority={ticket.priority} />
+      </div>
+      <section className="tw-next">
+        <h3>
+          <TicketIcon name="arrow" size={16} />
+          {l('Nächster Schritt', 'Next step')}
+        </h3>
+        <p>{ticketNextStep(ticket, lang)}</p>
+        {ticket.attention && (
+          <p className="tw-attention">
+            <TicketAttention ticket={ticket} />
+            {ticket.attention.by && ' · ' + formatWhen(ticket.attention.by, now, lang)}
+          </p>
+        )}
+      </section>
+      <dl className="tw-facts">
+        <dt>{l('Jetzt zuständig', 'Next owner')}</dt>
+        <dd>
+          {owner}
+          {ticket.owner === 'contractor' && ticket.contractorName && <small>{ticket.contractorName}</small>}
+        </dd>
+        {team !== owner && (
+          <>
+            <dt>Team</dt>
+            <dd>{team}</dd>
+          </>
+        )}
+        {ticket.owner !== 'contractor' && ticket.contractorName && (
+          <>
+            <dt>{l('Dienstleister', 'Contractor')}</dt>
+            <dd>{ticket.contractorName}</dd>
+          </>
+        )}
+        <dt>{t(`scope.${ticket.scope.level}`)}</dt>
+        <dd>{ticket.scopeLabel}</dd>
+        {ticket.window && (
+          <>
+            <dt>{l('Zeitfenster', 'Time window')}</dt>
+            <dd>{formatWindow(ticket.window, now, lang)}</dd>
+          </>
+        )}
+        {ticket.dueBy && (
+          <>
+            <dt>{l('Fällig bis', 'Due by')}</dt>
+            <dd>{formatWhen(ticket.dueBy, now, lang)}</dd>
+          </>
+        )}
+        {ticket.sourceChannel === 'whatsapp' && (
+          <>
+            <dt>{l('Kanal', 'Channel')}</dt>
+            <dd>WhatsApp</dd>
+          </>
+        )}
+      </dl>
+      {!!ticket.wifiDiagnostics?.length && (
+        <section className="tw-detail-group">
+          <h3>{l('WLAN-Diagnose', 'Wi-Fi diagnostics')}</h3>
+          <ul>
+            {ticket.wifiDiagnostics.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {change && (
+        <section className="tw-detail-group">
+          <h3>{l('Letzte Änderung', 'Latest change')}</h3>
+          <p>
+            <time dateTime={change.at}>{formatWhen(change.at, now, lang)}</time> · {change.reason ?? change.text}
+          </p>
+        </section>
+      )}
+      {!!ticket.caseIds.length && (
+        <section className="tw-detail-group">
+          <h3>{l('Verknüpfte Fälle', 'Linked cases')}</h3>
+          <ul className="tw-linked">
+            {ticket.caseIds.map((id) => {
+              const row = cases.find((c) => c.caseId === id)
+              return (
+                <li key={id}>
+                  <Link to={caseHref(id)}>
+                    <span>{row ? row.unitLabel + ' · ' + row.headline : id}</span>
+                    <TicketIcon name="chevron" size={15} />
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+    </>
+  )
 }

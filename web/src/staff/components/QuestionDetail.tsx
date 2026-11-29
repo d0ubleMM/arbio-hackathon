@@ -5,7 +5,7 @@ import type { FactValue, Money, OkResponse, QuestionCard, StaffAnswerDraft, Staf
 import type { ApiResult } from '../../api/client'
 import { mediaOf } from '../../api/extensions'
 import { useMediaUrl } from '../../app/context'
-import { formatMoney, formatSince } from '../../app/format'
+import { formatMoney, formatSince, questionContextLine } from '../../app/format'
 import { errorText, useI18n } from '../../app/i18n'
 import { IconCheck } from '../../app/icons'
 import type { CaptureResult } from '../../capture/devices'
@@ -167,7 +167,7 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
           <h3 className="detail__label">{t('staff.context')}</h3>
           <ul className="detail__context">
             {question.context.slice(0, 4).map((line, index) => (
-              <li key={index}>{line}</li>
+              <li key={index}>{questionContextLine(line, index, lang)}</li>
             ))}
           </ul>
         </section>

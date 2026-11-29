@@ -3,6 +3,7 @@ import type { IssueRow, StaffNotice, TicketRow } from '@core/contracts'
 import { lastChangeOf } from '../../api/extensions'
 import { formatTime, formatWhen, formatWindow } from '../../app/format'
 import { useI18n } from '../../app/i18n'
+import { ticketNextStep } from '../ticket-next-step'
 import { groupTickets, type OwnerGroup } from '../logic'
 import { PriorityChip, ScopeChip } from './Chips'
 
@@ -21,18 +22,19 @@ interface TicketItemProps {
   ticket: TicketRow
   now: Date
   caseHref: (caseId: string) => string
+  ticketHref?: string
   /** Staff see contractor names; the board shows them, the compact panel too. */
   showContractor?: boolean
 }
 
-export function TicketItem({ ticket, now, caseHref, showContractor = true }: TicketItemProps) {
+export function TicketItem({ ticket, now, caseHref, ticketHref, showContractor = true }: TicketItemProps) {
   const { t, lang } = useI18n()
   const change = lastChangeOf(ticket)
   const overdue = ticket.dueBy ? Date.parse(ticket.dueBy) < now.getTime() : false
   return (
     <article className={['ticket', `ticket--${ticket.priority}`].join(' ')}>
       <header className="ticket__head">
-        <h3 className="ticket__title">{ticket.title}</h3>
+        <h3 className="ticket__title" title={ticketHref ? ticket.title : undefined}>{ticket.title}</h3>
         <PriorityChip priority={ticket.priority} />
       </header>
       <p className="ticket__chips">
@@ -49,22 +51,19 @@ export function TicketItem({ ticket, now, caseHref, showContractor = true }: Tic
         {missed_update:'Guest update overdue',timing_conflict:'Guest needs a different time',guest_concern:'Guest expresses concern'})[ticket.attention.reason]}</strong>
         {ticket.attention.by && ' · '+formatWhen(ticket.attention.by,now,lang)}</p>}
       {ticket.wifiDiagnostics?.length ? <ul>{ticket.wifiDiagnostics.map(line => <li key={line}>{line}</li>)}</ul> : null}
-      <p className="ticket__next">{ticket.nextStep}</p>
+      <p className="ticket__next">{ticketNextStep(ticket, lang)}</p>
       {showContractor && ticket.contractorName && <p className="ticket__contractor quiet">{ticket.contractorName}</p>}
       {change && (
         <p className="ticket__change">
           <span className="num">{t('staff.changed', { time: formatTime(change.at, lang) })}</span> {change.reason ?? change.text}
         </p>
       )}
-      {ticket.caseIds.length > 0 && (
+      {(ticketHref || ticket.caseIds.length > 0) && (
         <p className="ticket__links">
-          {ticket.caseIds.length === 1 ? (
-            <Link className="link" to={caseHref(ticket.caseIds[0]!)}>
-              {t('staff.openCase')}
-            </Link>
-          ) : (
-            <Link className="link" to={caseHref(ticket.caseIds[0]!)}>
-              {t('staff.cases', { n: ticket.caseIds.length })}
+          {ticketHref && <Link className="link" to={ticketHref}>{lang === 'de' ? 'Ticket öffnen' : 'Open ticket'}</Link>}
+          {ticket.caseIds[0] && (
+            <Link className="link" to={caseHref(ticket.caseIds[0])}>
+              {ticket.caseIds.length === 1 ? t('staff.openCase') : t('staff.cases', { n: ticket.caseIds.length })}
             </Link>
           )}
         </p>
@@ -79,10 +78,11 @@ interface RunningProps {
   notices: StaffNotice[]
   now: Date
   caseHref: (caseId: string) => string
+  ticketHref: (id: string) => string
 }
 
 /** Right column: tickets grouped by who acts next, then what the system noticed before anyone asked. */
-export function RunningPanel({ tickets, issues, notices, now, caseHref }: RunningProps) {
+export function RunningPanel({ tickets, issues, notices, now, caseHref, ticketHref }: RunningProps) {
   const { t, lang } = useI18n()
   const ownerLabel = useOwnerLabel()
   const groups = groupTickets(tickets)
@@ -101,7 +101,7 @@ export function RunningPanel({ tickets, issues, notices, now, caseHref }: Runnin
           <ul className="running__list">
             {items.map((ticket) => (
               <li key={ticket.ticketId}>
-                <TicketItem ticket={ticket} now={now} caseHref={caseHref} />
+                <TicketItem ticket={ticket} now={now} caseHref={caseHref} ticketHref={ticketHref(ticket.ticketId)} />
               </li>
             ))}
           </ul>

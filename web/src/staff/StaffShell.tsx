@@ -24,7 +24,7 @@ export function staffHref(path: string, demo: string | null): string {
 }
 
 export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, children }: ShellProps) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const { pathname } = useLocation()
   const signedIn = session.status === 'signed_in'
   const [expanded, setExpanded] = useState(false)
@@ -42,7 +42,7 @@ export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, 
   ]
   const current = groups.flatMap(group => group.links).find(link => link.to === pathname)
   return (
-    <div className={'staff workspace-theme' + (signedIn ? ' staff--workspace' : ' staff--entry')}>
+    <div lang={lang} className={'staff workspace-theme' + (signedIn ? ' staff--workspace' : ' staff--entry')}>
       {demo && <DemoBar name={demo} />}
       {signedIn ? (
         <div className="workspace-layout">

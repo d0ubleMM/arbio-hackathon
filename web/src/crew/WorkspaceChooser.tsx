@@ -11,7 +11,7 @@ export function WorkspaceChooser() {
     {to:'/crew/maintenance', icon:IconTools, title:de ? 'Haustechnik' : 'Maintenance', detail:de ? 'Reparaturen und Vor-Ort-Termine' : 'Repairs and on-site visits'},
     {to:'/crew/cleaning', icon:IconHome, title:de ? 'Reinigung' : 'Housekeeping', detail:de ? 'Reinigungsaufträge und Rückmeldungen' : 'Cleaning jobs and reports'},
   ]
-  return <main className="workspace-chooser workspace-theme">
+  return <main lang={lang} className="workspace-chooser workspace-theme">
     <div className="entry-layout">
       <div className="entry-column">
         <header className="entry-header"><WorkspaceBrand/><LanguageToggle/></header>

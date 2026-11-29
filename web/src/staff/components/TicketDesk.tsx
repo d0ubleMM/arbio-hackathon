@@ -38,6 +38,11 @@ export function TicketDesk(props: DeskProps) {
   const {mode, readOnly} = props
   const key = typeof mode === 'object' ? mode?.ticketId : mode
   useEffect(() => {if (key) setNotice('')}, [key])
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 6500)
+    return () => window.clearTimeout(timer)
+  }, [notice])
   if (!mode) return notice ? <p className="tw-toast" role="status">{notice}</p> : null
   if (readOnly && typeof mode !== 'object') return null
   return <DeskForm key={key} {...props} mode={mode} onSaved={setNotice}/>
