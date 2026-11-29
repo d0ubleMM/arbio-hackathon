@@ -132,8 +132,9 @@ async function fixture(pstn = true, native = false, agentCalling = false, operat
     setSender: (s: string) => {
       verified = s
     },
-    restart: async () => {
+    restart: async (filingMode = operatorFiling) => {
       await svc.close()
+      operatorFiling = filingMode
       svc = start()
     },
     close: async () => {
@@ -400,8 +401,36 @@ it('uses a case-scoped audio link with independent opt-in, two authenticated aud
   }
 })
 
-it('files a confirmed typed desk turn once while ordinary case messages stay outside the browser call', async () => {
-  const f = await fixture(false)
+it.each(['unopened', 'guest only', 'staff only', 'both'] as const)('honors earlier consent choices when moving a browser invitation into operator mode (%s)', async (earlier) => {
+  const f = await fixture(false, false, false, false)
+  try {
+    const invitation = (await f.svc().invite(f.id, phone))!
+    const token = invitation.match(/\/phone\/([\w.-]+)/)![1]
+    const ref = token.split('.')[0]
+    const guest = '/api/phone/web/' + token, staff = '/api/staff/cases/' + f.id + '/phone/browser'
+    const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+    if (earlier === 'guest only' || earlier === 'both') await f.parse(f.post(guest + '/consent', { transcription: true }))
+    if (earlier === 'staff only' || earlier === 'both') await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
+    expect((await panelView(f)).callTicketFiling?.status).toBe('automatic')
+    await f.restart(true)
+    expect((await panelView(f)).callTicketFiling).toEqual({ ref, status: 'operator', ticketIds: [] })
+    await f.parse(f.post(guest + '/consent', { transcription: true }))
+    await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
+    await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+    await f.parse(f.post(staff + '/call/turn', { callId, key: randomUUID(), text: 'I will send housekeeping.' }, f.staff))
+    await f.parse(f.post(guest + '/call/turn', { callId, key: randomUUID(), text: 'Yes, please.' }))
+    expect((await f.post(guest + '/end', {})).status).toBe(204)
+    expect((await panelView(f)).callTicketFiling).toEqual({
+      ref, status: 'operator', ticketIds: [], ...(earlier !== 'both' && { draftReady: true }),
+    })
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
+  } finally {
+    await f.close()
+  }
+})
+
+it.each(['automatic', 'operator', 'withdrawn'] as const)('keeps ordinary messages outside the browser call (%s)', async (mode) => {
+  const f = await fixture(false, false, false, mode !== 'automatic')
   try {
     const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
     const guest = '/api/phone/web/' + token, staff = '/api/staff/cases/' + f.id
@@ -430,8 +459,20 @@ it('files a confirmed typed desk turn once while ordinary case messages stay out
     expect(guestTurn?.payload).toMatchObject({
       via: 'chat', text: 'Yes, please.', messageId: expect.stringContaining('call-web-' + token.split('.')[0] + '-'),
     })
+    if (mode === 'withdrawn') {
+      await f.parse(f.post(guest + '/consent', { transcription: false }))
+      await f.parse(f.post(guest + '/consent', { transcription: true }))
+    }
+    expect((await panelView(f)).callTicketFiling?.draftReady).toBeUndefined()
     await f.parse(f.post(phoneCall + '/call/return', {callId}, f.staff))
-    expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id], team:'cleaning'}])
+    if (mode !== 'automatic') {
+      expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
+      expect((await panelView(f)).callTicketFiling).toEqual({
+        ref: token.split('.')[0], status: 'operator', ticketIds: [], ...(mode === 'operator' && { draftReady: true }),
+      })
+    } else {
+      expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id], team:'cleaning'}])
+    }
   } finally {
     await f.close()
   }
@@ -440,7 +481,7 @@ it('files a confirmed typed desk turn once while ordinary case messages stay out
 it.each(['room', 'ordinary chat', 'previous room', 'different reservation'] as const)(
   'files a guest confirmation only when typed in the current browser call (%s)',
   async (source) => {
-    const f = await fixture(false)
+    const f = await fixture(false, false, false, false)
     try {
       const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
       const guest = '/api/phone/web/' + token
@@ -720,8 +761,54 @@ it('relays audio without recording on the private call, rejects another operator
   }
 })
 
+function audioClients(f: Awaited<ReturnType<typeof fixture>>, guest: string, staff: string, callId: string) {
+  const connection = { guest: randomUUID(), staff: randomUUID() }
+  return (side: 'guest' | 'staff', query = '', conn = connection[side]) =>
+    f.svc().app.request(new URL((side === 'staff' ? staff : guest) + '/call/audio' + query, origin), {
+      method: 'POST',
+      headers: {
+        ...(side === 'staff' ? f.staff : {}),
+        'x-requested-with': 'backoffice',
+        'content-type': 'audio/l16;rate=24000;channels=1',
+        'x-call-id': callId,
+        'x-audio-sequence': '1',
+        'x-audio-cursor': '0',
+        'x-audio-connection': conn,
+      },
+      body: Buffer.alloc(0),
+    })
+}
+
+it.each([true, false])('remembers whether microphones were connected across a service restart (connected=%s)', async (connected) => {
+  const f = await fixture(false, false, false, true)
+  try {
+    const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
+    const guest = '/api/phone/web/' + token, staff = '/api/staff/cases/' + f.id + '/phone/browser'
+    const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+    await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
+    await f.parse(f.post(guest + '/consent', { transcription: true }))
+    await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+    await f.parse(f.post(staff + '/call/turn', { callId, key: randomUUID(), text: 'I will send housekeeping.' }, f.staff))
+    await f.parse(f.post(guest + '/call/turn', { callId, key: randomUUID(), text: 'Yes, please.' }))
+    if (connected) {
+      const packet = audioClients(f, guest, staff, callId)
+      expect((await packet('guest')).status).toBe(204)
+      expect((await packet('staff')).headers.get('x-audio-peer')).toBe('1')
+      expect((await packet('staff', '?leave=1')).status).toBe(204)
+    }
+    await f.restart()
+    expect((await f.post(guest + '/end', {})).status).toBe(204)
+    expect((await panelView(f)).callTicketFiling).toEqual({
+      ref: token.split('.')[0], status: 'operator', ticketIds: [], ...(!connected && { draftReady: true }),
+    })
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
+  } finally {
+    await f.close()
+  }
+})
+
 it('waits for the other microphone’s final authenticated turn before automatic filing', async () => {
-  const f = await fixture(false)
+  const f = await fixture(false, false, false, false)
   try {
     const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
     const guest = '/api/phone/web/' + token,
@@ -730,21 +817,7 @@ it('waits for the other microphone’s final authenticated turn before automatic
     await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
     await f.parse(f.post(guest + '/consent', { transcription: true }))
     await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
-    const connection = { guest: randomUUID(), staff: randomUUID() }
-    const packet = (side: 'guest' | 'staff', query = '', conn = connection[side]) =>
-      f.svc().app.request(new URL((side === 'staff' ? staff : guest) + '/call/audio' + query, origin), {
-        method: 'POST',
-        headers: {
-          ...(side === 'staff' ? f.staff : {}),
-          'x-requested-with': 'backoffice',
-          'content-type': 'audio/l16;rate=24000;channels=1',
-          'x-call-id': callId,
-          'x-audio-sequence': '1',
-          'x-audio-cursor': '0',
-          'x-audio-connection': conn,
-        },
-        body: Buffer.alloc(0),
-      })
+    const packet = audioClients(f, guest, staff, callId)
     await packet('guest')
     await packet('staff')
     await f.parse(
@@ -768,7 +841,7 @@ it('waits for the other microphone’s final authenticated turn before automatic
 })
 
 it('reclaims a waiting room after operator logout and service restart, requiring renewed guest consent and current ownership', async () => {
-  const f = await fixture(false)
+  const f = await fixture(false, false, false, false)
   try {
     const invite = await f.svc().invite(f.id, phone),
       guest = '/api/phone/web/' + invite!.match(/\/phone\/([\w.-]+)/)![1]

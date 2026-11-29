@@ -7,6 +7,9 @@ import { fakeIo, inHouseReservation, testDeps } from '../engine/test-support'
 import { createHarness } from '../http/test-support'
 import { createApp } from '../http/app'
 import { createCasePhoneHandoff } from '../phone-handoff'
+import { createTicketDraftRoutes } from '../ticketing/call-draft'
+import { createRuleTicketDrafter } from '../ticketing/call-draft-rules'
+import { caseCallFiling } from '../ticketing/call-filing'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { guestVideo, guestVideoStart } from './guest-video'
 import { openWhatsAppStore } from './store'
@@ -26,7 +29,7 @@ function gate() {
 }
 
 /** Public camera HTTP boundary, real engine and both SQLite stores, with a controllable offline video provider. */
-async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true) {
+async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true, operatorFiling?: boolean) {
   const running = new Set<string>(),
     finishing = new Set<string>(),
     ended: string[] = []
@@ -71,6 +74,7 @@ async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true) {
       resolveVideoSender: video.sender,
       resolveSender: video.sender,
       transcribe,
+      operatorFiling,
       config: pstn
         ? {
             origin: 'https://arbio.invalid',
@@ -91,7 +95,13 @@ async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true) {
       },
     })
   const app = guestVideoStart(http, invites, video.valid, audio?.openVideoAudio)
-  if (audio) app.route('/', audio.app)
+  if (audio) {
+    app.route('/', audio.app)
+    http.phoneTicketFiling = audio.ticketFiling
+    app.route('/', createTicketDraftRoutes(http, deps.security.redactor, {
+      drafter: createRuleTicketDrafter(),
+    }))
+  }
   const phone = '447700900041'
   const pair = (number: string) => {
     const code = db.invite(stay.id, stay.guestId, +clock.now())
@@ -191,10 +201,15 @@ async function teamEntry(h: VideoFixture) {
   return { attempt, invite, team, complete }
 }
 
-it.each(['web', 'whatsapp'] as const)(
-  'continues a long %s-origin video in its existing staff call with separate consent',
-  async (channel) => {
-    const h = await fixture(channel)
+it.each([
+  { channel: 'web', operatorFiling: false },
+  { channel: 'whatsapp', operatorFiling: false },
+  { channel: 'web', operatorFiling: true },
+  { channel: 'whatsapp', operatorFiling: true },
+] as const)(
+  'continues a long $channel-origin video with separate consent and operator filing $operatorFiling',
+  async ({ channel, operatorFiling }) => {
+    const h = await fixture(channel, true, operatorFiling)
     const { attempt, invite, team, complete } = await teamEntry(h)
     const cookie = await h.harness.staffCookie()
     const operator = h.harness.deps.tokens.verifyStaffSession(cookie.split('=')[1]!)!
@@ -272,10 +287,28 @@ it.each(['web', 'whatsapp'] as const)(
       (await post(h, guest + '/call/turn', { callId, key: randomUUID(), text: 'Yes, please.' }, capture(400)))
         .status,
     ).toBe(200)
+    expect(caseCallFiling(h.http, h.caseId)?.draftReady).toBeUndefined()
     expect((await post(h, desk + '/browser/call/return', { callId }, staff)).status).toBe(200)
     expect((await team()).status).toBe(409)
     const jobs = Object.values(h.engine().world().tickets).filter((t) => t.team === 'cleaning')
-    if (channel === 'whatsapp') expect(jobs).toMatchObject([{ caseIds: [h.caseId] }])
+    if (operatorFiling) {
+      expect(jobs).toHaveLength(0)
+      const ref = first!.token.split('.')[0]
+      expect(caseCallFiling(h.http, h.caseId)).toEqual({
+        ref, status: 'operator', ticketIds: [],
+        ...(channel === 'whatsapp' && { draftReady: true }),
+      })
+      const draft = await post(h, '/api/staff/cases/' + h.caseId + '/ticket-draft', { conversation: { ref }, automatic: true }, staff)
+      if (channel === 'web') {
+        expect(draft.status).toBe(409)
+      } else {
+        expect(draft.status).toBe(200)
+        expect(await draft.json()).toMatchObject({
+          basis: 'call', draft: { team: 'cleaning' }, heard: [{ speaker: 'staff' }, { speaker: 'guest' }],
+        })
+        expect(Object.values(h.engine().world().tickets).filter(t => t.team === 'cleaning')).toHaveLength(0)
+      }
+    } else if (channel === 'whatsapp') expect(jobs).toMatchObject([{ caseIds: [h.caseId] }])
     else expect(jobs).toHaveLength(0)
   },
 )
@@ -399,7 +432,7 @@ it('ends a video room and its note consents when the desk returns the case, incl
 it.each(['failed speech', 'successful retry', 'guest discard', 'staff discard', 'changed owner'] as const)(
   'uses only a complete record when the call has %s',
   async (condition) => {
-    const h = await fixture('web'),
+    const h = await fixture('web', true, false),
       { complete, team } = await teamEntry(h)
     await complete('needs_human')
     const { token } = (await (await team()).json()) as { token: string }

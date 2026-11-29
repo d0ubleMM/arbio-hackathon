@@ -33,6 +33,7 @@ type Row = {
   bridge: number
   operator_filing: number
   draft_ready: number
+  peer_connected: number | null
   consent_after: number
   consent_revision: number
   incomplete: number
@@ -68,6 +69,21 @@ export function createBrowserCalls({
   if (!columns.includes('consent_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_revision INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_after')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_after INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('video_scope')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN video_scope TEXT')
+  if (!columns.includes('peer_connected')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN peer_connected INTEGER')
+  // A restart drops the relay and its final microphone acknowledgements. Older rows have no connection history.
+  db.prepare(`UPDATE phone_web_sessions SET
+    incomplete=CASE WHEN peer_connected=1 OR
+      ((bridge=1 OR video_scope IS NOT NULL OR operator_filing=1) AND guest_ok IS NOT NULL AND staff_ok IS NOT NULL)
+      THEN 1 ELSE incomplete END, peer_connected=0
+    WHERE state='waiting' AND expires>? AND (peer_connected=1 OR peer_connected IS NULL)`).run(+deps.clock.now())
+  if (operatorFiling) {
+    // Bring open legacy invitations into operator mode. Plain rooms could accept notes only after staff chose.
+    // A lone first staff choice also predates any recording; a replacement may have cleared an earlier guest choice.
+    db.prepare(`UPDATE phone_web_sessions SET operator_filing=1,
+      incomplete=CASE WHEN video_scope IS NULL AND staff_ok IS NOT NULL AND (guest_ok IS NOT NULL OR consent_revision<>1)
+        THEN 1 ELSE incomplete END
+      WHERE bridge=0 AND operator_filing=0 AND state='waiting' AND expires>?`).run(+deps.clock.now())
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS phone_pending_voice_turns (
     room TEXT NOT NULL, side TEXT NOT NULL, turn TEXT NOT NULL, PRIMARY KEY(room,side,turn))`)
   const rememberTurn = db.prepare(`INSERT OR IGNORE INTO phone_pending_voice_turns
@@ -90,7 +106,7 @@ export function createBrowserCalls({
     finished: Promise<void>
   }
   const closing = new Map<CaseId, Closing>()
-  const connectedScopedCalls = new Set<string>()
+  const markPeerConnected = db.prepare("UPDATE phone_web_sessions SET peer_connected=1 WHERE id=? AND state='waiting' AND peer_connected=0")
   let transfers = 0
   const unsubscribe = deps.engine.subscribe((events) => {
     for (const { payload } of events) {
@@ -104,7 +120,7 @@ export function createBrowserCalls({
           db.prepare(`UPDATE phone_web_sessions SET
             incomplete=CASE WHEN guest_ok=1 AND staff_ok=1 THEN 1 ELSE incomplete END,
             staff_id=?, staff_ok=NULL, guest_ok=NULL, consent_revision=consent_revision+1
-            WHERE case_id=? AND video_scope IS NOT NULL AND state='waiting' AND call_id=?
+            WHERE case_id=? AND (video_scope IS NOT NULL OR (operator_filing=1 AND bridge=0)) AND state='waiting' AND call_id=?
               AND staff_id IS NOT NULL AND staff_id<>?`).run(
             payload.staffId, payload.caseId, callLifecycle(deps.engine.eventsOfCase(payload.caseId)).callId ?? null, payload.staffId,
           )
@@ -152,7 +168,7 @@ export function createBrowserCalls({
   function setGuestConsent(ref: string, yes: boolean, sentAt?: number) {
     db.prepare(`UPDATE phone_web_sessions SET
       consent_revision=consent_revision+1,
-      incomplete=CASE WHEN (bridge=1 OR video_scope IS NOT NULL) AND guest_ok=1 AND staff_ok=1 AND ?=0 THEN 1 ELSE incomplete END,
+      incomplete=CASE WHEN (bridge=1 OR video_scope IS NOT NULL OR operator_filing=1) AND guest_ok=1 AND staff_ok=1 AND ?=0 THEN 1 ELSE incomplete END,
       guest_ok=? WHERE id=? AND state='waiting' AND guest_ok IS NOT ? AND (?=0 OR ? IS NULL OR ?>consent_after)`).run(Number(yes), Number(yes), ref, Number(yes), Number(yes), sentAt ?? null, sentAt ?? null)
   }
   function captureRevision(id: CaseId) {
@@ -184,7 +200,7 @@ export function createBrowserCalls({
     }
     const peer = relay.connection(id, row.id, guestHangup ? 'staff' : 'guest')
     if (!peer || row.guest_ok !== 1 || row.staff_ok !== 1)
-      return complete(id, who, expected, guestHangup, !(row.bridge || row.video_scope) || !connectedScopedCalls.has(row.id) || !!peer)
+      return complete(id, who, expected, guestHangup, !row.peer_connected || !!peer)
     let acknowledge!: (ok: boolean) => void
     const gate = new Promise<boolean>((resolve) => {
       acknowledge = resolve
@@ -280,11 +296,10 @@ export function createBrowserCalls({
     }
     const hasBothSpeakers = turns.some(t => t.speaker === 'guest' && t.text.trim()) && turns.some(t => t.speaker === 'staff' && t.text.trim())
     db.prepare(`UPDATE phone_web_sessions SET state=?, draft_ready=(
-      ? AND bridge=1 AND operator_filing=1 AND guest_ok=1 AND staff_ok=1 AND incomplete=0
+      ? AND operator_filing=1 AND guest_ok=1 AND staff_ok=1 AND incomplete=0
       AND consent_revision=? AND NOT EXISTS (SELECT 1 FROM phone_pending_voice_turns WHERE room=?)
     ) WHERE id=? AND state='waiting'`).run(nextState, Number(hasBothSpeakers), r.consent_revision, r.id, r.id)
     db.prepare('DELETE FROM phone_pending_voice_turns WHERE room=?').run(r.id)
-    connectedScopedCalls.delete(r.id)
   }
   const rooms =
     deps.redactor &&
@@ -394,14 +409,14 @@ export function createBrowserCalls({
     if (!available(row) || row.state !== 'waiting') {
       if (ref && db.prepare('SELECT 1 FROM phone_web_sessions WHERE id=?').get(ref)) return
       db.prepare(
-        'INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge,operator_filing,video_scope) VALUES(?,?,?,?,?,?,?)',
+        'INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge,operator_filing,video_scope,peer_connected) VALUES(?,?,?,?,?,?,?,0)',
       ).run(
         ref ?? randomUUID(),
         id,
         mac('sender', number),
         now() + roomLifetime,
         Number(!!nativeRoom),
-        Number(!!nativeRoom && operatorFiling),
+        Number(operatorFiling),
         videoRef ? videoScope(c) : null,
       )
       row = current(id)!
@@ -452,7 +467,7 @@ export function createBrowserCalls({
       transcriptionAvailable: Boolean(callTranscriber),
       notes: r.guest_ok === 1 && r.staff_ok === 1,
       ...(staffView && { tickets: cs?.facts['phone.followup.' + r.id]?.value }),
-      ...(staffView && r.bridge === 1 && { ticketFiling: r.operator_filing ? 'operator' : 'automatic' }),
+      ...(staffView && (r.bridge === 1 || r.operator_filing === 1) && { ticketFiling: r.operator_filing ? 'operator' : 'automatic' }),
     }
   }
   function staffView(id: CaseId, who: StaffId) {
@@ -502,7 +517,7 @@ export function createBrowserCalls({
       .prepare(
         `UPDATE phone_web_sessions SET
         consent_revision=consent_revision+CASE WHEN staff_id IS NOT ? OR staff_ok IS NOT ? THEN 1 ELSE 0 END,
-        incomplete=CASE WHEN (bridge=1 OR video_scope IS NOT NULL) AND guest_ok=1 AND staff_ok=1 AND (? OR ?=0) THEN 1 ELSE incomplete END,
+        incomplete=CASE WHEN (bridge=1 OR video_scope IS NOT NULL OR operator_filing=1) AND guest_ok=1 AND staff_ok=1 AND (? OR ?=0) THEN 1 ELSE incomplete END,
         consent_after=CASE WHEN ? THEN ? ELSE consent_after END,
         staff_id=?, staff_ok=?, guest_ok=CASE WHEN ? THEN NULL ELSE guest_ok END
       WHERE id=? AND state='waiting' AND staff_id IS ?`,
@@ -615,6 +630,7 @@ export function createBrowserCalls({
           relay.clear(r.case_id)
           return c.body(null, 401)
         }
+        const trackPeer = r.bridge === 1 || r.video_scope !== null || r.operator_filing === 1
         const result = relay.exchange(
           r.case_id,
           r.id,
@@ -622,9 +638,9 @@ export function createBrowserCalls({
           c.req.raw.headers,
           body.bytes,
           c.req.query('leave') === '1',
-          r.bridge || r.video_scope ? ()=>{const row=authorize();return !!row && ownsCall(row)} : undefined,
+          trackPeer ? ()=>{const row=authorize();return !!row && ownsCall(row)} : undefined,
         )
-        if ((r.bridge || r.video_scope) && result.headers.get('x-audio-peer') === '1') connectedScopedCalls.add(r.id)
+        if (trackPeer && !latest.peer_connected && result.headers.get('x-audio-peer') === '1') markPeerConnected.run(r.id)
         return result
       } finally {
         transfers--
@@ -649,9 +665,11 @@ export function createBrowserCalls({
             : '/api/staff/cases/' + r.case_id + '/call'
         // A failed or in-flight speech turn can contain a correction. A successful retry clears the same key.
         const key = c.req.header('x-turn-id')
-        if (r.video_scope && segment === '/turn' && c.req.method === 'POST' &&
+        const revision = c.req.header('x-transcription-revision')
+        if ((r.video_scope || r.operator_filing) && segment === '/turn' && c.req.method === 'POST' &&
             c.req.header('content-type')?.startsWith('audio/') && key && z.uuid().safeParse(key).success &&
-            c.req.header('x-call-id') === r.call_id && c.req.header('x-transcription-revision') === captureRevision(r.case_id) &&
+            c.req.header('x-call-id') === r.call_id &&
+            (revision === captureRevision(r.case_id) || (!r.bridge && !r.video_scope && revision === undefined)) &&
             granted(r.case_id)) {
           rememberTurn.run(r.id, side, key, r.id)
           if (!knownTurn.get(r.id, side, key)) markIncomplete.run(r.id)
