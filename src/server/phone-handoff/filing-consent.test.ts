@@ -46,11 +46,15 @@ it.each([
       expect((await staffPost('/consent', { transcription: true })).status).toBe(200)
       expect((await staffPost('/call/join', { callId })).status).toBe(200)
       headers['x-transcription-revision'] = browser.captureRevision(id)!
+      const beforeAnswer = Date.now() - 2_000
+      headers['x-turn-capture-from'] = String(beforeAnswer)
+      headers['x-turn-capture-until'] = String(beforeAnswer + 400)
       const offer = { callId, key: randomUUID(), text: 'I will send the cleaning team.' }
       expect((await staffPost('/call/turn', offer)).status).toBe(200)
       const answer = await browser.app.request(guest + '/call/turn', {
         method: 'POST',
-        headers: { 'content-type': 'audio/wav', 'x-call-id': callId, 'x-turn-id': randomUUID(), 'x-transcription-revision': headers['x-transcription-revision'] },
+        headers: { 'x-turn-capture-from': String(beforeAnswer + 600), 'x-turn-capture-until': String(beforeAnswer + 900),
+          'content-type': 'audio/wav', 'x-call-id': callId, 'x-turn-id': randomUUID(), 'x-transcription-revision': headers['x-transcription-revision'] },
         body: new Uint8Array([0, 0]),
       })
       expect(answer.status).toBe(200)

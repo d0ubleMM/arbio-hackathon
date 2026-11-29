@@ -4,7 +4,10 @@ import './handover.css'
 import { GuestChatComposer } from '../pilot/GuestChatComposer'
 import { LiveDeskCoach, type Coaching } from './LiveDeskCoach'
 import { connectHandoverAudio, type HandoverAudioState } from './handoverAudio'
-import { openCallMicrophone, staffMicrophoneSeat, type CallMicrophone } from './turnCapture'
+import {
+  captureClock, openCallMicrophone, serverCaptureInterval, staffMicrophoneSeat,
+  type CallMicrophone, type CaptureClock, type CaptureInterval,
+} from './turnCapture'
 
 type Phase = 'assistant' | 'waiting' | 'staff'
 export interface CallComposerSend {
@@ -31,7 +34,7 @@ export interface VoiceHandoverProps {
   onPhaseChange?: (phase: Phase) => void
 }
 interface CallView {
-  audio?: { transcription: boolean; consentRevision?: string; transport: 'direct' | 'turn' | 'https' | null }
+  audio?: { transcription: boolean; serverTime?: number; consentRevision?: string; transport: 'direct' | 'turn' | 'https' | null }
   iceServers?: RTCIceServer[]
   phase: Phase
   teamCallOnHold?: true
@@ -49,7 +52,7 @@ interface CallView {
     steps: { kind: 'task' | 'clarify'; team?: string; title: string; evidence: string }[]
   }
 }
-interface Turn { consentRevision?: string; ownerId?: string; key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean; composer?: 'sending' | 'retry' }
+interface Turn { captured?: CaptureInterval; consentRevision?: string; ownerId?: string; key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean; composer?: 'sending' | 'retry' }
 class TranscriptionDisabled extends Error {}
 
 const strings = {
@@ -153,6 +156,8 @@ function CallControls({
   const latest = useRef<CallView | undefined>(undefined)
   const active = useRef(true)
   const sequence = useRef(0)
+  const clock = useRef<CaptureClock | undefined>(undefined)
+  const requestTimes = useRef(new WeakMap<Response, number>())
   const captureEnabled=useRef(transcriptionAllowed)
   captureEnabled.current=transcriptionAllowed
   const [statusError, setStatusError] = useState(false)
@@ -211,10 +216,12 @@ function CallControls({
     const headers = new Headers(init.headers)
     if (role === 'staff' && init.method === 'POST') headers.set('x-requested-with', 'backoffice')
     const timeout = AbortSignal.timeout(35_000)
+    const sent = performance.now()
     const response = await fetch(url, {
       ...init, headers, credentials, redirect: 'error', cache: 'no-store',
       signal: init.signal ? AbortSignal.any([timeout, init.signal]) : timeout,
     })
+    requestTimes.current.set(response, sent)
     if (response.status === 401 && active.current) {
       ++sequence.current
       latest.current = undefined
@@ -231,8 +238,11 @@ function CallControls({
     return response
   }
 
-  function updateView(data: CallView) {
+  function updateView(data: CallView, response: Response) {
     const previous = latest.current?.callId
+    const sent = requestTimes.current.get(response)
+    const sample = sent === undefined ? undefined : captureClock(data.audio?.serverTime, sent)
+    if (sample || previous !== data.callId) clock.current = sample
     const lostOwnership = role === 'staff' && latest.current?.ownsCall &&
       (!data.ownsCall || latest.current.ownerId !== data.ownerId)
     latest.current = data
@@ -258,16 +268,17 @@ function CallControls({
     if (!['assistant', 'waiting', 'staff'].includes(data.phase)) { await refresh(); return }
     if (!active.current) return
     ++sequence.current
-    updateView(data)
+    updateView(data, response)
   }
 
   async function refresh() {
     const id = ++sequence.current
     try {
-      const data: CallView = await (await request('')).json()
+      const response = await request('')
+      const data: CallView = await response.json()
       if (!['assistant', 'waiting', 'staff'].includes(data.phase)) throw new Error('Invalid state')
       if (active.current && id === sequence.current) {
-        updateView(data)
+        updateView(data, response)
       }
     } catch {
       if (active.current && id === sequence.current) setStatusError(true)
@@ -283,6 +294,10 @@ function CallControls({
         const headers = new Headers()
         headers.set('x-turn-id', turn.key)
         if (turn.consentRevision) headers.set('x-transcription-revision', turn.consentRevision)
+        if (turn.captured) {
+          headers.set('x-turn-capture-from', String(turn.captured.from))
+          headers.set('x-turn-capture-until', String(turn.captured.until))
+        }
         if (turn.callId) headers.set('x-call-id', turn.callId)
         if (turn.questionId) headers.set('x-question-id', turn.questionId)
         if (turn.ownerId) headers.set('x-call-owner', turn.ownerId)
@@ -319,13 +334,16 @@ function CallControls({
     return inFlight.current
   }
 
-  function enqueue(body: string | Blob, options: { questionId?: string; ownerId?: string; key?: string; composer?: 'sending'; consentRevision?: string } = {}): Turn | false {
+  function enqueue(body: string | Blob, options: { questionId?: string; ownerId?: string; key?: string; composer?: 'sending'; consentRevision?: string; spoken?: CaptureInterval } = {}): Turn | false {
     const { questionId, ownerId, key = crypto.randomUUID(), composer } = options
     const previous = pending.current.find(turn => turn.key === key)
     if (previous) return previous
     if (!active.current || !captureEnabled.current || pending.current.length >= 6) return false
     const consentRevision = body instanceof Blob ? options.consentRevision : latest.current?.audio?.consentRevision
-    const turn: Turn = { body, key, consentRevision, callId: latest.current?.callId, ownerId, questionId, composer }
+    const at = performance.now()
+    const local = body instanceof Blob ? options.spoken : { from: at, until: at }
+    const captured = consentRevision ? serverCaptureInterval(clock.current, local) : undefined
+    const turn: Turn = { body, key, captured, consentRevision, callId: latest.current?.callId, ownerId, questionId, composer }
     pending.current.push(turn)
     setCount(pending.current.length)
     if (pending.current.length === 6) {
@@ -436,8 +454,8 @@ function CallControls({
     const captureCurrent = () => audioCaptureEnabled.current && stillCurrent() && (!requirePeer || peerConnected.current)
     setOpening(true); setMicError(false); setQueuePaused(false)
     try {
-      const device = await openCallMicrophone((blob, consentRevision) => {
-        if (captureCurrent()) enqueue(blob, { consentRevision, ownerId: requirePeer ? seat?.ownerId : undefined })
+      const device = await openCallMicrophone((blob, consentRevision, spoken) => {
+        if (captureCurrent()) enqueue(blob, { consentRevision, spoken, ownerId: requirePeer ? seat?.ownerId : undefined })
       }, () => {
         if (!active.current || attempt !== micGeneration.current) return
         setMicError(true); void stopMic()

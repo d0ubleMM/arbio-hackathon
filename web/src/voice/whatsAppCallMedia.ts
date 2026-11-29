@@ -1,5 +1,5 @@
 import { connectHttpsAudio } from './httpsAudio'
-import { VoiceSegments } from './turnCapture'
+import { audioCaptureInterval, captureClock, serverCaptureInterval, VoiceSegments, type CaptureClock } from './turnCapture'
 import { classifyGuestTurn } from '../../../src/shared/human-call-intent'
 
 export type CallCrop = { x: number; y: number; width: number; height: number }
@@ -45,6 +45,7 @@ export function whatsAppCallMedia(o: Options) {
     connected = false,
     failedTurn = false,
     revision: string | undefined
+  let clock: CaptureClock | undefined
   let queue: Promise<void> = Promise.resolve(),
     pending = 0
   let transfer: Promise<void> | undefined,
@@ -66,13 +67,16 @@ export function whatsAppCallMedia(o: Options) {
     }
     return read()
   }
-  const segments = new VoiceSegments((blob) => {
+  const segments = new VoiceSegments((blob, spoken) => {
     if (!notes || !revision || !connected || sig.aborted) return
     if (pending >= 8) {
       failedTurn = true
       return
     }
     pending++
+    // Order guest audio at the Mac tab input. Upstream WhatsApp delay is unknown.
+    // When the device omits latency, the capture interval includes an uncertainty allowance.
+    const captured = serverCaptureInterval(clock, spoken)
     const id = crypto.randomUUID(),
       issued = revision
     queue = queue
@@ -87,6 +91,10 @@ export function whatsAppCallMedia(o: Options) {
                 'content-type': 'audio/wav',
                 'x-turn-id': id,
                 'x-transcription-revision': issued,
+                ...(captured && {
+                  'x-turn-capture-from': String(captured.from),
+                  'x-turn-capture-until': String(captured.until),
+                }),
               },
               body: blob,
               signal: AbortSignal.any([sig, AbortSignal.timeout(12000)]),
@@ -199,9 +207,12 @@ export function whatsAppCallMedia(o: Options) {
         o.output('handover')
       }
       const status = async () => {
+        const sent = performance.now()
         const f = await readState('/guest/state')
         if (!f.ok) throw Error()
         const data = await f.json()
+        const sample = captureClock(data.serverTime, sent)
+        if (sample) clock = sample
         if (data.state !== 'waiting') {
           release()
           return
@@ -287,7 +298,7 @@ export function whatsAppCallMedia(o: Options) {
           e.data?.revision === revision &&
           e.data?.frame instanceof Float32Array
         )
-          segments.push(e.data.frame)
+          segments.push(e.data.frame, audioCaptureInterval(ctx, e.data.startFrame, e.data.frame.length, sourceTrack!))
       }
       modelMic = new AudioWorkletNode(ctx, 'mic-processor')
       source.connect(modelMic).connect(silent)

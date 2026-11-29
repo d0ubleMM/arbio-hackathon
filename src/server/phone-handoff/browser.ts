@@ -11,8 +11,12 @@ import { own, staffGrant, STAFF_COOKIE } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { callLifecycle, CallConflict } from '../voice-handover/coordinator'
 import { callIce, localCallTranscriber } from '../voice-handover/audio-config'
+import { inCaptureOrder } from '../voice-handover/capture-window'
 import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { fileAgreedTurns, type CallTurn } from './filing'
+import type { CallCaptureWindow } from '../../core/contracts/events'
+
+type CapturedTurn = CallTurn & { captureWindow?: CallCaptureWindow }
 
 type Row = {
   id: string
@@ -171,9 +175,9 @@ export function createBrowserCalls({
       (e) => e.payload.type === 'case.taken_over' && e.payload.staffId === who,
     )?.seq
     const reservationId = own(deps.engine.world().cases, id)?.reservationId
-    const turns: CallTurn[] =
+    const turns: CapturedTurn[] =
       !r.operator_filing && completeEvidence && !r.incomplete && r.guest_ok === 1 && r.staff_ok === 1 && joined
-        ? ledger.flatMap<CallTurn>((e) => {
+        ? ledger.flatMap<CapturedTurn>((e) => {
             const p = e.payload
             if (e.seq <= joined || !('messageId' in p) || !p.messageId.startsWith('call-web-' + r.id + '-'))
               return []
@@ -184,14 +188,14 @@ export function createBrowserCalls({
               e.actor.reservationId === reservationId &&
               (p.via === 'voice' || p.via === 'chat')
             )
-              return [{ speaker: 'guest' as const, text: p.text, at: e.seq, reliable: true }]
+              return [{ speaker: 'guest' as const, text: p.text, at: e.seq, reliable: true, captureWindow: p.captureWindow }]
             if (
               p.type === 'staff.message_sent' &&
               p.staffId === who &&
               e.actor.kind === 'staff' &&
               e.actor.staffId === who
             )
-              return [{ speaker: 'staff' as const, text: p.text, at: e.seq, reliable: true }]
+              return [{ speaker: 'staff' as const, text: p.text, at: e.seq, reliable: true, captureWindow: p.captureWindow }]
             return []
           })
         : []
@@ -205,7 +209,8 @@ export function createBrowserCalls({
     }
     let nextState = 'operator_review'
     if (!r.operator_filing) {
-      const result = await fileAgreedTurns(deps, id, who, r.id, turns, false, {
+      const evidence = r.bridge ? inCaptureOrder(turns) : turns
+      const result = await fileAgreedTurns(deps, id, who, r.id, evidence, false, {
         sameCall,
         mayFile: () => {
           const latest = current(id)

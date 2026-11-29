@@ -1004,6 +1004,7 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
       const staff = desk + '/browser'
       await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
       await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+      const offerTime = Date.now() - 3_000
       let revision: string | undefined
       async function say(path: string, text: string, staffSide: boolean, atRevision = revision) {
         return f.svc().app.request(new URL(path, origin), {
@@ -1013,6 +1014,8 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
             'content-type': 'audio/wav',
             'x-turn-id': randomUUID(),
             'x-call-id': callId,
+            'x-turn-capture-from': String(offerTime + (staffSide ? 0 : 1_000)),
+            'x-turn-capture-until': String(offerTime + (staffSide ? 500 : 1_300)),
             ...(atRevision ? { 'x-transcription-revision': atRevision } : {}),
             ...(staffSide ? {} : { 'x-bridge-attempt': attempt }),
           },

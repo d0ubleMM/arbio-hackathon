@@ -541,6 +541,7 @@ export function createAgentRooms(
       return c.json({
         notes: state.notes && browser.captureGranted(row.case_id),
         consentRevision: browser.captureRevision(row.case_id),
+        serverTime: Date.now(),
         state: state.state,
       })
     }
