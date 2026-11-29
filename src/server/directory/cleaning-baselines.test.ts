@@ -1,4 +1,4 @@
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -47,6 +47,30 @@ describe('private property cleaning references', () => {
 
   it('uses the supplied directory snapshot unchanged when no catalog is configured', async () => {
     expect((await cleaningBaselines(seedReference)).reference).toBe(seedReference)
+  })
+
+  it('resolves the operator-selected catalog directory once, including a configured directory alias', async () => {
+    const catalog = join(dir, 'photos')
+    const alias = join(dir, 'configured')
+    await mkdir(catalog)
+    await symlink(catalog, alias, 'dir')
+    await writeFile(join(catalog, 'references.json'), JSON.stringify([row]))
+    await writeFile(join(catalog, row.file), SAMPLE_JPEG)
+    const result = await cleaningBaselines(seedReference, alias)
+    expect(result.reference.units[0]!.referenceMedia.at(-1)).toMatchObject({ room: 'kitchen', subject: 'worktop' })
+  })
+
+  it('loads its manifest and photos only from direct entries in the configured catalog', async () => {
+    const catalog = join(dir, 'photos')
+    await mkdir(catalog)
+    await manifest([row])
+    const manifestPath = join(catalog, 'references.json')
+    await symlink(join(dir, 'references.json'), manifestPath)
+    await expect(cleaningBaselines(seedReference, catalog)).rejects.toThrow('direct catalog file')
+    await rm(manifestPath)
+    await writeFile(manifestPath, JSON.stringify([row]))
+    await symlink(join(dir, row.file), join(catalog, row.file))
+    await expect(cleaningBaselines(seedReference, catalog)).rejects.toThrow('direct catalog file')
   })
 
   it('rejects the same property image attributed to two different units', async () => {
