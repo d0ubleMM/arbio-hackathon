@@ -261,15 +261,24 @@ export const caseHandlers = {
     classificationConfidence: p.confidence,
   })),
 
-  'facts.asserted': onCase((c, p) => ({
-    ...c,
-    facts: p.assertions.reduce(withAssertion, c.facts),
-    factHistory: [...c.factHistory, ...p.assertions],
-    // An empty summary says nothing about the guest's situation, so it does not replace what is known.
-    ...(p.guestSummary !== undefined && p.guestSummary.length > 0 ? { guestSummary: [...p.guestSummary] } : {}),
-    ...optional('tone', p.tone),
-    ...optional('wantsHuman', p.wantsHuman),
-  })),
+  'facts.asserted': onCase((c, p) => {
+    const latest = c.transcript.at(-1)
+    const newOutage = c.playbookId === 'wifi' && c.owner.kind === 'agent' && c.status !== 'handed_over' &&
+      c.status !== 'resolved' && c.resolution.reportedWorked !== true && latest?.from === 'guest' && !latest.historical &&
+      c.facts['wifi.restored']?.value === true &&
+      p.source === 'perception' && p.assertions.some(a => a.key === 'wifi.restored' && a.value === false && (a.confidence ?? 0) >= 0.8)
+    const episode = newOutage ? freshWifiEpisode(c) : undefined
+    return {
+      ...c,
+      ...episode,
+      facts: p.assertions.reduce(withAssertion, episode?.facts ?? c.facts),
+      factHistory: [...c.factHistory, ...p.assertions],
+      // An empty summary says nothing about the guest's situation, so it does not replace what is known.
+      ...(p.guestSummary !== undefined && p.guestSummary.length > 0 ? { guestSummary: [...p.guestSummary] } : {}),
+      ...optional('tone', p.tone),
+      ...optional('wantsHuman', p.wantsHuman),
+    }
+  }),
 
   'media.analyzed': onCase((c, p) => {
     const media = withAnalysis(c.media, p)
