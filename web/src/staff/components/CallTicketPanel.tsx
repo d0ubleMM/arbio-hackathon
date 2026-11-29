@@ -87,7 +87,8 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
   const ref = view.callTicketFiling?.ref ?? null
   const hasWork = hasPanelWork(state) || micState.phase !== 'idle'
   const changed = !independent && state.conversation?.ref !== ref
-  const paused = !independent && (managed || changed)
+  const alreadyFiled = state.notice === 'filed'
+  const paused = !independent && (managed || changed || alreadyFiled)
   useEffect(() => {
     if (changed && !hasWork) store.bindConversation(ref)
   }, [changed, hasWork, ref, store])
@@ -123,13 +124,13 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
     return () => document.removeEventListener('keydown', onKey)
   }, [listening, mic])
 
-  if (managed && !hasWork) return null
+  if ((managed || alreadyFiled) && !hasWork) return null
   return (
     <CallTicketView
       state={state}
       independent={independent}
       paused={paused && hasWork}
-      approved={view.callTicketFiling?.status === 'approved'}
+      approved={alreadyFiled || view.callTicketFiling?.status === 'approved'}
       onDiscardStale={() => store.bindConversation(ref, true)}
       mic={micState}
       offer={draftOffer(state, mark)}
@@ -325,6 +326,7 @@ export function CallTicketView(props: CallTicketViewProps) {
         <p>{props.approved ? l('Der Gesprächsauftrag ist bereits angelegt. Deine Eingaben stehen noch im Entwurf.',
           'The primary ticket has been filed. Your entries are still in the draft.') : l('Das Gespräch hat gewechselt. Deine Eingaben stehen weiter im bisherigen Entwurf.',
           'The conversation changed. Your entries are still in the previous draft.')}</p>
+        {state.instruction.trim() && <p><strong>{l('Deine Anweisung', 'Your instruction')}</strong> {state.instruction}</p>}
         <button type="button" className="link-button" disabled={busy !== null || micActive} onClick={props.onDiscardStale}>
           {l('Bisherigen Entwurf verwerfen', 'Discard previous draft')}
         </button>
@@ -392,7 +394,7 @@ export function CallTicketView(props: CallTicketViewProps) {
             <button type="button" className="link-button link-button--small" disabled={locked} onClick={() => props.onAcceptHeld()}>
               {l('Alle Vorschläge übernehmen', 'Use all suggestions')}
             </button>
-            <button type="button" className="link-button link-button--small" onClick={props.onKeepMine}>
+            <button type="button" className="link-button link-button--small" disabled={locked} onClick={props.onKeepMine}>
               {l('Meine Eingaben behalten', 'Keep my entries')}
             </button>
           </span>
@@ -554,9 +556,9 @@ export function CallTicketView(props: CallTicketViewProps) {
               {createError}
             </p>
           )}
-          {(state.notice === 'created' || state.notice === 'filed') && (
+          {state.notice === 'created' && (
             <p className="field-hint is-done" role="status">
-              {state.notice === 'filed' ? l('Die Aufgabe ist bereits im Fall erfasst.', 'The work is already recorded in this case.') : l('Ticket angelegt. Es steht jetzt bei den Tickets dieses Falls.', 'Ticket created. It is now listed with this case\'s tickets.')}
+              {l('Ticket angelegt. Es steht jetzt bei den Tickets dieses Falls.', 'Ticket created. It is now listed with this case\'s tickets.')}
             </p>
           )}
           {props.resolved && (

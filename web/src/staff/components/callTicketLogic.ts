@@ -339,9 +339,10 @@ export function createCallTicketStore(options: StoreOptions) {
     state = { ...state, ...patch }
     if (attached) for (const listener of listeners) listener()
   }
-  /** Starts a step unless another one runs; the check and the flag are synchronous, so a double click is one request. */
+  const locked = () => state.busy !== null || state.notice === 'filed'
+  /** Starts a step unless another one runs or the conversation has a filing receipt. */
   const begin = (step: Step) => {
-    if (state.busy) return false
+    if (locked()) return false
     set({ busy: step, error: null, notice: null, outcome: null })
     return true
   }
@@ -404,8 +405,10 @@ export function createCallTicketStore(options: StoreOptions) {
     getState: () => state,
     bindConversation(ref: string | null, discard = false) {
       if (state.busy || options.independent || (!discard && (state.conversation?.ref === ref || hasPanelWork(state)))) return
+      // The receipt stays with this conversation even after the operator discards their text.
+      const notice = state.conversation?.ref === ref && state.notice === 'filed' ? 'filed' : null
       set({conversation:{ref}, form:emptyForm(), touched:[], changed:[], held:{}, previous:null, heard:[], basis:null, note:'',
-        instruction:'', requestId:options.uuid(), draftMark:null, draftSettling:false, outcome:null, error:null, notice:null})
+        instruction:'', requestId:options.uuid(), draftMark:null, draftSettling:false, outcome:null, error:null, notice})
     },
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -428,7 +431,7 @@ export function createCallTicketStore(options: StoreOptions) {
     edit<K extends Field>(field: K, value: FormState[K]) {
       // While a draft, a revision or the ticket is on its way the form is locked: the answer is merged against
       // the form that was sent, so an edit made meanwhile would be lost or undone.
-      if (state.busy || state.awaitingReceipt) return
+      if (locked() || state.awaitingReceipt) return
       if (state.form[field] === value) return
       const form = normalizeForm({ ...state.form, [field]: value })
       const held = { ...state.held }
@@ -446,6 +449,7 @@ export function createCallTicketStore(options: StoreOptions) {
       if (state.draftSettling) set({ draftMark: mark, draftSettling: false })
     },
     setInstruction(text: string) {
+      if (locked()) return
       set({ instruction: text.slice(0, INSTRUCTION_MAX) })
     },
 
@@ -467,7 +471,7 @@ export function createCallTicketStore(options: StoreOptions) {
     /** Takes back what the last draft or revision changed. */
     undo() {
       const previous = state.previous
-      if (!previous || state.busy) return
+      if (!previous || locked()) return
       // Only the fields still marked as changed go back; what the operator typed afterwards stays.
       let form = state.form
       for (const field of state.changed) form = { ...form, [field]: previous[field] }
@@ -476,7 +480,7 @@ export function createCallTicketStore(options: StoreOptions) {
     /** The operator accepts a held draft value (one field, or all). */
     acceptHeld(field?: Field) {
       const fields = (field ? [field] : FIELDS).filter((item) => item in state.held)
-      if (!fields.length || state.busy) return
+      if (!fields.length || locked()) return
       const held = { ...state.held }
       let form = state.form
       for (const item of fields) {
@@ -490,6 +494,7 @@ export function createCallTicketStore(options: StoreOptions) {
       })
     },
     keepMine() {
+      if (locked()) return
       set({ held: {} })
     },
 
@@ -510,7 +515,7 @@ export function createCallTicketStore(options: StoreOptions) {
 
     /** "Ticket anlegen": the existing ticket desk creates it; the same requestId is sent again on a retry. */
     async create() {
-      if (state.busy) return
+      if (locked()) return
       const problem = formProblem(state.form)
       if (problem) return set({ error: { step: 'create', kind: problem }, notice: null })
       if (options.demo) return set({ notice: 'demo', error: null })
@@ -518,10 +523,16 @@ export function createCallTicketStore(options: StoreOptions) {
       const source = options.independent ? { kind: 'manual' } : { kind: 'conversation', ref: state.conversation?.ref ?? null }
       const reply = await postJson(options.fetch, '/api/staff/ticket-desk', { ...createBody(state.form, options.caseId, state.requestId), source })
       if (reply.status === 200 && isRecord(reply.body) && typeof reply.body.ticketId === 'string') {
-        set({
-          awaitingReceipt:false, busy: null, notice: isRecord(reply.body) && reply.body.alreadyFiled === true ? 'filed' : 'created', form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '',
-          instruction: '', requestId: options.uuid(), draftMark: null, draftSettling: false, outcome: null,
-        })
+        if (reply.body.alreadyFiled === true) {
+          // This receipt belongs to a different submission. Its fields may differ from the draft on screen.
+          set({ awaitingReceipt: false, busy: null, notice: 'filed' })
+        } else {
+          set({
+            awaitingReceipt: false, busy: null, notice: 'created', form: emptyForm(), touched: [], changed: [], held: {},
+            previous: null, heard: [], basis: null, note: '', instruction: '', requestId: options.uuid(),
+            draftMark: null, draftSettling: false, outcome: null,
+          })
+        }
         options.onCreated()
         return
       }
