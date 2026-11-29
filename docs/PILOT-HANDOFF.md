@@ -632,9 +632,9 @@ The only generation trigger is the signed-in highlighted card. Concurrent reques
 
 The new cache starts cold after upgrading from PR #58's directory cache. A bounded SQLite file at `dataDir/ticket-artwork.sqlite` retains up to 48 results across restarts. It stores keyed description digests and either motif identifiers or raster bytes. The sheet, selection and generation settings determine which cached entries are current. A generated app secret or a SQLite failure keeps new results in process memory.
 
-Both type checks, the web build and 191 focused tests passed. Mounted Chromium exercised live card updates, stale responses, image retry, drawer cache reuse, the ticket URL and keyboard dismissal, and the fee summary at mobile width. The tests used synthetic tickets and mocked Gemini responses. Live credential verification remains pending.
+Both type checks, the web build and 211 focused tests passed. Mounted Chromium exercised live card updates, stale responses, image retry, drawer cache reuse, the ticket URL and keyboard dismissal, and the fee summary at mobile width. The automated tests used synthetic tickets and mocked Gemini responses. A separate live smoke ran the shipped provider with two synthetic descriptions. Gemini Decisions matched a radiator quote to the heating quote motif. For a broken awning crank, Decisions and Interactions returned a validated JPEG (115,557 bytes).
 
-Independent Claude review is pending for `git diff 6d44ded d42fcdc -- src web tests .env.example`. Review the staff and origin guards, safe provider inputs for building and unit tickets, response size limits, cache and generation bounds, stale image handling, and the active question and ticket-history behavior in the Desk.
+Claude reviewed the provider and guards and cleared the fixes in `9344065..acfe7b1`. The review led to stricter handling of scoped secrets and contact names, validation of model probabilities, session checks before each provider call and backoff for errors. Large scopes may use category-only art. A failed raster response follows per-card backoff, and secondary placements use cache-only reads. PR #61 records the release checks.
 
 ## Staff Voice Dock release
 
