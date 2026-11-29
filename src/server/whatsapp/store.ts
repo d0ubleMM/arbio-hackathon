@@ -151,6 +151,7 @@ export function openWhatsAppStore(path: string) {
       now: number,
       valid: (stay: ReservationId, guest: string) => boolean,
       seq: number,
+      lastMessageAt = now,
     ) {
       const h = fingerprint(code)
       db.exec('BEGIN IMMEDIATE')
@@ -189,7 +190,7 @@ export function openWhatsAppStore(path: string) {
           )
           db.prepare(
             'INSERT INTO peers VALUES(?,?,?,?) ON CONFLICT(phone) DO UPDATE SET guest=excluded.guest,seen=excluded.seen',
-          ).run(phone, r.stay, r.guest, now)
+          ).run(phone, r.stay, r.guest, lastMessageAt)
           db.prepare('UPDATE invites SET used=? WHERE hash=?').run(phone, h)
           db.prepare('DELETE FROM invites WHERE stay=? AND hash<>?').run(r.stay, h)
         }

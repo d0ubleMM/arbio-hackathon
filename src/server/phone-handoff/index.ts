@@ -102,6 +102,7 @@ export function createCasePhoneHandoff({
   provider,
   resolveSender,
   resolveVideoSender,
+  cloudBridge,
   transcribe,
 }: {
   deps: HttpDeps
@@ -115,6 +116,12 @@ export function createCasePhoneHandoff({
   provider?: PhoneProvider
   resolveSender?: (caseId: CaseId) => string | undefined
   resolveVideoSender?: (caseId: CaseId) => string | undefined
+  cloudBridge?: {
+    busy(id: CaseId): boolean
+    active(ref: string): boolean
+    sender(id: CaseId): string | undefined
+    status(id: CaseId): ReturnType<ReturnType<typeof createWhatsAppIncoming>['status']>
+  }
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
 }) {
   const app = new Hono<AppEnv>()
@@ -176,14 +183,14 @@ export function createCasePhoneHandoff({
   }
   let reception: ReturnType<typeof createNativeReception> | undefined
   const browser = createBrowserCalls({
-    deps, db, boundSender, videoSender: resolveVideoSender, transcribe, operatorFiling,
-    caseReserved: (id: CaseId): boolean => agentRooms.reserved(id) || reception?.busy(id) === true,
-    bridgeActive: (ref: string): boolean => agentRooms.active(ref) || reception?.active(ref) === true,
+    deps, db, boundSender: id => boundSender(id) ?? cloudBridge?.sender(id), videoSender: resolveVideoSender, transcribe, operatorFiling,
+    caseReserved: (id: CaseId): boolean => agentRooms.reserved(id) || reception?.busy(id) === true || cloudBridge?.busy(id) === true,
+    bridgeActive: (ref: string): boolean => agentRooms.active(ref) || reception?.active(ref) === true || cloudBridge?.active(ref) === true,
   })
   app.route('/', browser.app)
   const agentRooms = createAgentRooms(deps, db, boundSender, {
     ...browser,
-    canStartBridge: (id, ref) => !reception?.busy(id) && browser.canStartBridge(id, ref),
+    canStartBridge: (id, ref) => !cloudBridge?.busy(id) && !reception?.busy(id) && browser.canStartBridge(id, ref),
   }, agentCalling)
   app.route('/',agentRooms.app)
   const transport = provider ?? (config && phoneProvider(config, deps))
@@ -202,7 +209,7 @@ export function createCasePhoneHandoff({
   }
   const incoming = nativeCalling && resolveWhatsAppCase && createWhatsAppIncoming({
     db, config: nativeCalling, resolveCase: resolveWhatsAppCase, resolveSender, now,
-    agentBusy: reception && (id => reception?.busy(id) === true || agentRooms.reserved(id) || !browser.canStartBridge(id)),
+    agentBusy: reception && (id => cloudBridge?.busy(id) === true || reception?.busy(id) === true || agentRooms.reserved(id) || !browser.canStartBridge(id)),
     agentOffer: reception && ((binding, retry) => {
       const entitled = () => liveCaseAccessible(own(deps.engine.world().cases, binding.caseId), deps.directory, deps.clock.now())
       return reception?.offer({
@@ -589,7 +596,9 @@ export function createCasePhoneHandoff({
     if (!auth.ok) return auth.response
     const cs = own(deps.engine.world().cases, asId<CaseId>(c.req.param('id')))
     if (!cs) return c.body(null, 404)
-    const whatsAppCall = incoming?.status(cs.id)
+    const nativeStatus = incoming?.status(cs.id), cloudStatus = cloudBridge?.status(cs.id)
+    const whatsAppCall = nativeStatus && cloudStatus
+      ? (nativeStatus.startedAt > cloudStatus.startedAt ? nativeStatus : cloudStatus) : cloudStatus ?? nativeStatus
     const agentRoomAvailable = agentRooms.available(cs.id)
     const agentCallWaiting = agentRoomAvailable && agentRooms.waiting(cs.id).length > 0
     const browserInfo=browser.staffView(cs.id,asId<StaffId>(auth.sessionRef??auth.staffId))
@@ -1182,8 +1191,11 @@ export function createCasePhoneHandoff({
     app,
     agentRooms,
     nativeReception: reception,
+    cloudCaseBusy: (id: CaseId) => pendingPhone(id) || agentRooms.reserved(id) || reception?.busy(id) === true || !browser.canStartBridge(id),
+    revokeCloudNotes: (ref: string) => browser.setGuestConsent(ref,false),
+    startCloudHuman: (input: Omit<Parameters<typeof startNativeHuman>[0], 'browser'>) => startNativeHuman({...input, browser}),
     ticketFiling,
-    isNativeBridge: (id: CaseId) => browser.isNativeBridge(id) || browser.hasVideo(id, true) || agentRooms.reserved(id) || reception?.busy(id) === true,
+    isNativeBridge: (id: CaseId) => browser.isNativeBridge(id) || browser.hasVideo(id, true) || agentRooms.reserved(id) || reception?.busy(id) === true || cloudBridge?.busy(id) === true,
     openVideoAudio: {
       available: (id: CaseId) => browser.videoAvailable(id) && !pendingPhone(id),
       selection: audioSelection,
