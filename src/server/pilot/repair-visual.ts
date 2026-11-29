@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { asId, type AdapterDeps, type FactSpec, type GeminiConfig, type MediaId, type PerceptionModel } from '@core/contracts'
+import type { CrewEvidencePhase } from '../../core/contracts/crew-evidence'
 import { createGeminiPerception } from '../../adapters/gemini'
 import { stripJpegMetadata } from '../../adapters/gemini/metadata'
 import type { FrameScreen } from './realtime-privacy'
@@ -18,6 +19,7 @@ interface RepairVisualInput {
   mime: string
   durationSeconds: number
   language?: string
+  workPhase?: CrewEvidencePhase
   signal: AbortSignal
   mayAnalyzeFrame?: () => boolean | Promise<boolean>
 }
@@ -48,6 +50,16 @@ const labels = {
   red_status_light: ['Rote Geräteleuchte sichtbar', 'Red status light visible'],
   green_status_light: ['Grüne Geräteleuchte sichtbar', 'Green status light visible'],
   error_indicator: ['Störungsanzeige am Gerät sichtbar', 'Equipment fault indicator visible'],
+} as const
+
+const visitLabels = {
+  ...labels,
+  sink_and_tap: ['Becken mit Wasserhahn sichtbar', 'Sink and tap visible'],
+  stain_on_surface: ['Fleck auf der Oberfläche sichtbar', 'Stain visible on the surface'],
+  crumbs_on_surface: ['Krümel auf der Oberfläche sichtbar', 'Crumbs visible on the surface'],
+  hair_on_surface: ['Haare auf der Oberfläche sichtbar', 'Hair visible on the surface'],
+  wiping_surface: ['Oberfläche wird abgewischt', 'Surface being wiped'],
+  sweeping_floor: ['Boden wird gefegt', 'Floor being swept'],
 } as const
 
 const run = promisify(execFile)
@@ -115,11 +127,15 @@ export function createRepairVisualReader(model: Pick<PerceptionModel, 'analyzeMe
       const submitted = allowed.map((frame, i) => ({
         mediaId: asId<MediaId>('repair-frame-' + (i + 1)), mime: 'image/jpeg', bytes: frame.bytes,
       }))
+      const visibleLabels: Readonly<Record<string, readonly [string, string]>> = input.workPhase ? visitLabels : labels
+      const priority = input.workPhase
+        ? 'Prefer a visible action or visible dirt over naming the fixture. Never infer the condition of an area outside the frame.'
+        : 'Prefer a visible action over a general state.'
       const specs: FactSpec[] = allowed.map((_, i) => ({
-        key: 'repair.frame_' + (i + 1), type: 'enum', source: 'media', requiredFor: [], options: Object.keys(labels),
-        description: `Use only CRAFTSMAN ${i + 1}. Select the clearest directly visible work detail in this image. Prefer a visible action over a general state. Use unknown if none fits. Do not infer prior work, repair success, identity or readings from labels or other frames.`,
+        key: 'repair.frame_' + (i + 1), type: 'enum', source: 'media', requiredFor: [], options: Object.keys(visibleLabels),
+        description: `Use only CRAFTSMAN ${i + 1}. Select the clearest directly visible work detail in this image. ${priority} Use unknown if none fits. Do not infer prior work, repair success, identity or readings from labels or other frames.`,
       }))
-      const result = await model.analyzeMedia({ purpose: 'work_proof', submitted, reference: [], specs, language: input.language ?? 'en' })
+      const result = await model.analyzeMedia({ purpose: 'work_proof', workPhase: input.workPhase, submitted, reference: [], specs, language: input.language ?? 'en' })
       signal.throwIfAborted()
       if (!await mayAnalyzeFrame()) return unavailable()
       const observations: RepairVisualContext['observations'] = []
@@ -131,8 +147,8 @@ export function createRepairVisualReader(model: Pick<PerceptionModel, 'analyzeMe
           const matches = result.facts.filter(f => f.key === spec.key)
           if (matches.length !== 1) continue
           const { value, confidence } = matches[0]
-          if (typeof value !== 'string' || !Object.hasOwn(labels, value) || !Number.isFinite(confidence) || confidence < minConfidence || confidence > 1) continue
-          observations.push({ atSeconds: allowed[i].atSeconds, label: labels[value as keyof typeof labels][languageIndex] })
+          if (typeof value !== 'string' || !Object.hasOwn(visibleLabels, value) || !Number.isFinite(confidence) || confidence < minConfidence || confidence > 1) continue
+          observations.push({ atSeconds: allowed[i].atSeconds, label: visibleLabels[value][languageIndex] })
         }
       }
       return { status: observations.length ? 'observed' : 'unclear', observations }

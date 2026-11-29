@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import type { CrewEvidencePhase } from '../../core/contracts/crew-evidence'
 import { encodeWav } from '../../adapters/gradium/audio'
 import { convert, createFfmpegRunner, pcmArgs, type InputMode } from '../../adapters/gradium/ffmpeg'
 import { repairImportMaxSeconds } from '../../shared/repair-import'
@@ -237,6 +238,7 @@ interface RepairVideoInput {
   bytes: Uint8Array
   mime: string
   language?: string
+  workPhase?: CrewEvidencePhase
   signal?: AbortSignal
   /** Only the duration measured by the server's repair importer. */
   durationSeconds?: number
@@ -289,7 +291,7 @@ export async function processRepairVideo(input: RepairVideoInput): Promise<Repai
   const [narration, visual] = await Promise.all([
     analyzeNarration(input, durationSeconds, signal),
     reader
-      ? Promise.resolve().then(() => reader({ bytes: input.bytes, mime, durationSeconds, language: input.language, signal, mayAnalyzeFrame: input.mayAnalyzeFrame })).catch(() => unavailable)
+      ? Promise.resolve().then(() => reader({ bytes: input.bytes, mime, durationSeconds, language: input.language, workPhase: input.workPhase, signal, mayAnalyzeFrame: input.mayAnalyzeFrame })).catch(() => unavailable)
       : unavailable,
   ])
   checkAbort(signal)

@@ -84,6 +84,29 @@ describe.skipIf(!codecs)('repair evidence from decoded footage', () => {
     expect(analyzeMedia).not.toHaveBeenCalled()
   })
 
+  it('reports visible fixtures and dirt from a work visit without inferring completion from frames', async () => {
+    const analyzeMedia = vi.fn<PerceptionModel['analyzeMedia']>(async ({ specs }) => assessment([
+      { key: specs[0].key, value: 'sink_and_tap', confidence: 0.96 },
+      { key: specs[1].key, value: 'crumbs_on_surface', confidence: 0.97 },
+      { key: specs[2].key, value: 'stain_on_surface', confidence: 0.4 },
+    ]))
+    const visual = createRepairVisualReader({ analyzeMedia }, async () => true)
+    const input = { bytes, mime: 'video/mp4', durationSeconds: 42, language: 'de', visual, mayAnalyzeFrame: allow }
+    const visit = await processRepairVideo({ ...input, workPhase: 'before' })
+    expect(analyzeMedia.mock.calls[0][0].workPhase).toBe('before')
+    expect(analyzeMedia.mock.calls[0][0].specs[0].options).toContain('crumbs_on_surface')
+    expect(visit).toMatchObject({
+      draft: { result: 'unknown', workPerformed: '' },
+      visual: { status: 'observed', observations: [
+        { atSeconds: 0, label: 'Becken mit Wasserhahn sichtbar' },
+        { atSeconds: 19, label: 'Krümel auf der Oberfläche sichtbar' },
+      ] },
+    })
+    const ordinaryRepair = await processRepairVideo(input)
+    expect(analyzeMedia.mock.calls[1][0].specs[0].options).not.toContain('crumbs_on_surface')
+    expect(ordinaryRepair.visual).toEqual({ status: 'unclear', observations: [] })
+  })
+
   it('keeps uncertain, arbitrary, duplicate and suspicious observations out of the report', async () => {
     const analyzeMedia = vi.fn<PerceptionModel['analyzeMedia']>(async ({ specs }) => assessment([
       { key: specs[0].key, value: 'router password 1234', confidence: 1 },

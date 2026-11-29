@@ -6,7 +6,7 @@ export interface CrewVisitProcessing {
   speechToText?: Pick<SpeechToText, 'transcribe'>
   photo?(input: { photo: MediaInput; phase: CrewEvidencePhase; narration?: RedactedText; language: string; signal: AbortSignal; active(): boolean }): Promise<string | undefined>
   video?(input: {
-    bytes: Uint8Array; mime: string; durationSeconds: number; language?: string; signal: AbortSignal
+    bytes: Uint8Array; mime: string; durationSeconds: number; language?: string; workPhase?: CrewEvidencePhase; signal: AbortSignal
     mayAnalyzeFrame?(): boolean | Promise<boolean>
   }): Promise<{ status: 'observed' | 'unclear' | 'unavailable'; observations: { atSeconds: number; label: string }[] }>
   compareCleaningPair?(input: {
