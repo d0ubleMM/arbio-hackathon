@@ -1465,7 +1465,12 @@ it('asks for clarification before a receipt arrives for a second case instead of
   expect(h.engine.world().tickets[b.ticketIds[0]!]!.arrival?.guests[0]?.answer).toBe('fits')
 })
 
-it.each(['Ja', 'Nein', 'stale'] as const)('routes an agent-led cleaning request through staff approval, crew completion and the signed guest reply %s', async reply => {
+it.each([
+  ['Ja', [true]],
+  ['Nein', [false]],
+  ['stale', []],
+  ['second visit', [false, true]],
+] as const)('routes an agent-led cleaning request through staff approval, crew completion and the signed guest reply %s', async (reply, expectedAnswers) => {
   const h = await service(undefined, undefined, undefined, true, {}, true)
   await h.callback('inbound', h.incoming('Bitte die Reinigung der Wohnung nachholen.'))
   const c = Object.values(h.engine.world().cases)[0]!,
@@ -1504,33 +1509,31 @@ it.each(['Ja', 'Nein', 'stale'] as const)('routes an agent-led cleaning request 
   const r = await post('/api/staff/crew/' + ticket.contractorId + '/invite', {}, h.headers)
   const login = await post('/api/crew/login', await r.json(), { 'x-requested-with': 'crew' })
   const crew = { cookie: login.headers.get('set-cookie')!.split(';')[0]!, 'x-requested-with': 'crew' }
-  expect(
-    (
-      await post(
-        '/api/crew/jobs/' + id + '/arrival',
-        { requestId: randomUUID(), previousRevision: null, plan: { kind: 'window', earliest: 10, latest: 25 } },
-        crew,
-      )
-    ).status,
-  ).toBe(200)
+  const schedule = () => post('/api/crew/jobs/' + id + '/arrival', {
+    requestId: randomUUID(), previousRevision: null, plan: { kind: 'window', earliest: 10, latest: 25 },
+  }, crew)
+  expect((await schedule()).status).toBe(200)
   await h.channel.flush()
   expect(h.sent.filter((s) => s.text.includes('rechnet mit der Ankunft'))).toHaveLength(1)
 
   expect(h.engine.world().cases[c.id]?.owner.kind).toBe('agent')
-  const action = { requestId: randomUUID(), action: { kind: 'report', outcome: 'done', note: 'Wohnung gereinigt.' } }
-  const bytes = Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex')
-  const transcode = vi.spyOn(repairImport, 'prepareRepairImport').mockResolvedValue({ bytes, mime: 'video/mp4', durationSeconds: 1 })
-  try {
-    for (let delivery = 0; delivery < 2; delivery++) {
-      const proof = new FormData()
-      proof.set('action', JSON.stringify(action))
-      proof.set('video', new Blob([bytes], { type: 'video/mp4' }), 'work.mp4')
-      expect((await h.app.request('/api/crew/jobs/' + id + '/actions', { method: 'POST', headers: crew, body: proof })).status).toBe(200)
+  async function reportVisit(note: string) {
+    const action = { requestId: randomUUID(), action: { kind: 'report', outcome: 'done', note } }
+    const bytes = Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex')
+    const transcode = vi.spyOn(repairImport, 'prepareRepairImport').mockResolvedValue({ bytes, mime: 'video/mp4', durationSeconds: 1 })
+    try {
+      for (let delivery = 0; delivery < 2; delivery++) {
+        const proof = new FormData()
+        proof.set('action', JSON.stringify(action))
+        proof.set('video', new Blob([bytes], { type: 'video/mp4' }), 'work.mp4')
+        expect((await h.app.request('/api/crew/jobs/' + id + '/actions', { method: 'POST', headers: crew, body: proof })).status).toBe(200)
+      }
+    } finally {
+      transcode.mockRestore()
     }
-  } finally {
-    transcode.mockRestore()
+    await h.channel.flush()
   }
-  await h.channel.flush()
+  await reportVisit('Wohnung gereinigt.')
   const events = () => h.engine.eventsOfCase(c.id).map(event => event.payload)
   expect(events().filter(event => event.type === 'ticket.work_reported')).toHaveLength(1)
   expect(events().filter(event => event.type === 'resolution.check_sent')).toHaveLength(1)
@@ -1543,13 +1546,32 @@ it.each(['Ja', 'Nein', 'stale'] as const)('routes an agent-led cleaning request 
     await h.callback('inbound', h.incoming(issue, randomUUID(), quote))
     expect(h.engine.world().cases[c.id]?.transcript.some(turn => turn.from === 'guest' && turn.text === issue)).toBe(true)
   }
+  if (reply === 'second visit') {
+    const firstCheck = h.engine.world().cases[c.id]?.resolution.workCheck?.id
+    expect(firstCheck).toBeTruthy()
+    await h.callback('inbound', h.incoming('Nein', randomUUID(), quote))
+    expect((await schedule()).status).toBe(200)
+    await reportVisit('Nachreinigung abgeschlossen.')
+    const currentCheck = h.engine.world().cases[c.id]?.resolution.workCheck?.id
+    expect(currentCheck).toBeTruthy()
+    expect(currentCheck).not.toBe(firstCheck)
+    const staleYes = h.incoming('Ja', randomUUID(), quote)
+    await h.callback('inbound', staleYes)
+    await h.callback('inbound', staleYes)
+    const refreshed = h.sent.filter(message => message.text.includes('Abschlussfrage ist nicht mehr aktuell'))
+    expect(refreshed).toHaveLength(1)
+    expect(events().filter(event => event.type === 'resolution.check_sent')).toHaveLength(2)
+    expect(events().filter(event => event.type === 'case.resolved')).toHaveLength(0)
+    quote.context.message_uuid = refreshed[0]!.id
+  }
   const answer = h.incoming(reply === 'Nein' ? 'Nein' : 'Ja', randomUUID(), quote)
   expect((await h.callback('inbound', answer)).status).toBe(200)
   expect((await h.callback('inbound', answer)).status).toBe(200)
   expect(events().filter(event => event.type === 'resolution.reported').map(event => event.worked))
-    .toEqual(reply === 'stale' ? [] : [reply === 'Ja'])
-  expect(events().filter(event => event.type === 'case.resolved')).toHaveLength(reply === 'Ja' ? 1 : 0)
-  expect(h.engine.world().tickets[id]?.closedReason === 'guest_confirmed').toBe(reply === 'Ja')
+    .toEqual(expectedAnswers)
+  const closed = expectedAnswers.at(-1) === true
+  expect(events().filter(event => event.type === 'case.resolved')).toHaveLength(closed ? 1 : 0)
+  expect(h.engine.world().tickets[id]?.closedReason === 'guest_confirmed').toBe(closed)
 })
 
 it('does not approve a later plan when the guest quotes an earlier self-help instruction from an outbox backlog', async () => {
