@@ -385,11 +385,12 @@ export function createGuestWhatsApp(
       // perception was unavailable. A retried inbox row must never request a second takeover.
       const requests = engine.eventsOfCase(caseId)
       const turn = requests.find(e => e.payload.type === 'guest.message_received' && e.payload.messageId === messageId)
-      if (turn && !requests.some(e => e.seq >= turn.seq && e.payload.type === 'human.requested')) {
+      if (turn) {
         await engine.submit([{ actor: {kind: 'guest', reservationId: stay.id}, payload: {type:'human.requested',caseId} }], world => {
           const c = world.cases[caseId]
           return !!c && c.owner.kind === 'agent' && c.status !== 'handed_over' && c.status !== 'resolved' &&
-            c.transcript.findLast(entry => entry.from === 'guest')?.id === messageId
+            c.transcript.findLast(entry => entry.from === 'guest')?.id === messageId &&
+            !engine.eventsOfCase(caseId).some(e => e.seq >= turn.seq && e.payload.type === 'human.requested')
         })
       }
     }

@@ -442,6 +442,41 @@ it('hands a quoted WhatsApp plan to reception without confirming or changing it'
   expect(s.h.phone).not.toHaveBeenCalled()
 })
 
+async function requestReceptionFromQuote(h: Awaited<ReturnType<typeof service>>, caseId: CaseId, promptId: string) {
+  const message = h.incoming('Ich will mit einem Menschen sprechen.', randomUUID(), { context: { message_uuid: promptId } })
+  const responses = await Promise.all([h.callback('inbound', message), h.callback('inbound', message)])
+  expect(responses.map(response => response.status)).toEqual([200, 200])
+  const events = h.engine.eventsOfCase(caseId).map(event => event.payload)
+  expect(events.filter(event => event.type === 'human.requested')).toHaveLength(1)
+  expect(events.filter(event => event.type === 'compensation.answered' || event.type === 'verification.completed')).toHaveLength(0)
+  expect(h.engine.world().cases[caseId]?.wantsHuman).toBe(true)
+  expect(h.phone).not.toHaveBeenCalled()
+}
+
+it('hands a quoted WhatsApp refund offer to reception once without accepting it', async () => {
+  const h = await service(undefined, { testLanguage: 'de' })
+  await h.callback('inbound', h.incoming('Ich möchte eine Erstattung.'))
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  await offerWhatsAppRefund(h, caseId)
+  const offer = h.sent.findLast(out => out.text.includes('ANNEHMEN'))!
+  expect(offer.text).toContain('23,45 €')
+  await requestReceptionFromQuote(h, caseId, offer.id)
+  expect(h.engine.world().cases[caseId]?.compensation).toMatchObject([{ status: 'offered' }])
+})
+
+it('hands a quoted WhatsApp OTP question to reception once without using a verification attempt', async () => {
+  const h = await service(undefined, { testLanguage: 'de' })
+  await h.callback('inbound', h.incoming('Meine Heizung bleibt kalt.'))
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  const purpose = 'change_reservation'
+  expect(await h.engine.startVerification({ caseId, purpose })).toEqual({ ok: true })
+  await h.channel.flush()
+  const question = h.sent.findLast(out => out.text.includes('SMS-Code'))!
+  expect(question).toBeDefined()
+  await requestReceptionFromQuote(h, caseId, question.id)
+  expect(h.engine.world().cases[caseId]?.verifications).toMatchObject([{ purpose, status: 'requested', attempts: 0 }])
+})
+
 it('collects typed WhatsApp access and window choices and accepts only the delivered final review', async () => {
   const s = await whatsappPlanScenario()
   await s.propose(1)
