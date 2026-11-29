@@ -35,10 +35,12 @@ export function createBrowserCalls({
   boundSender,
   transcribe,
   bridgeActive,
+  caseReserved,
 }: {
   deps: HttpDeps
   db: DatabaseSync
   bridgeActive?: (ref:string)=>boolean
+  caseReserved?: (id:CaseId)=>boolean
   boundSender: (id: CaseId) => string | undefined
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
 }) {
@@ -253,13 +255,23 @@ export function createBrowserCalls({
         audioTransport: 'https',
       },
     )
+  function canStartBridge(id: CaseId, ref?: string) {
+    const room = current(id)
+    return !available(room) || room.state !== 'waiting' || room.id === ref ||
+      (!room.bridge && room.guest_ok === null && room.staff_id === null)
+  }
   async function openSession(id: CaseId, sender: string, nativeRoom?: string, allowed?: () => boolean) {
     const ownsNativeLeg = () => !nativeRoom || (bridgeActive?.(nativeRoom) === true && allowed?.() !== false)
-    if (!ownsNativeLeg()) return
+    if (!ownsNativeLeg() || (!nativeRoom && caseReserved?.(id))) return
     const c = own(deps.engine.world().cases, id),
       number = boundSender(id)
     if (!rooms || !c || !number || number !== phoneDigits(sender)) return
     let row = current(id)
+    if (nativeRoom && available(row) && row.state === 'waiting' && row.id !== nativeRoom && canStartBridge(id, nativeRoom)) {
+      // The customer selected the native leg while a previously sent web invitation remained unopened.
+      db.prepare("UPDATE phone_web_sessions SET state='unrecorded' WHERE id=? AND guest_ok IS NULL AND staff_id IS NULL").run(row.id)
+      row = current(id)
+    }
     if (available(row) && row.state === 'waiting' && (nativeRoom ? row.id !== nativeRoom : row.bridge)) return
     if (!available(row) || row.state !== 'waiting') {
       if (nativeRoom && db.prepare('SELECT 1 FROM phone_web_sessions WHERE id=?').get(nativeRoom)) return
@@ -512,6 +524,7 @@ export function createBrowserCalls({
     openSession,
     guestToken: (id: string) => id + '.' + mac('web', id),
     captureGranted: granted,
+    canStartBridge,
     captureRevision,
     setGuestConsent,
     markBridgeIncomplete(ref: string) {

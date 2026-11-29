@@ -24,7 +24,7 @@ const requestCallback = [
   /^(?:(?:could|would|can) (?:you|someone|somebody|someone from (?:your |the )?team) (?:please )?)?(?:give me a call|(?:call|phone) me(?: back)?)$/,
 ]
 const requestAssistant = [
-  /^(?:anruf|anrufen|call|telefonieren|ki[- ]?anruf|ai call)$/,
+  /^(?:ki[- ]?anruf|ai call)$/,
   /^(?:(?:wie )?(?:kann|darf) ich|ich (?:will|möchte|würde gern)) (?:dich|die ki|den (?:ki[- ]?)?assistenten) (?:jetzt |kurz )?anrufen$/,
   /^ich (?:will|möchte|würde gern) mit (?:der ki|dem (?:ki[- ]?)?assistenten|dir) (?:sprechen|telefonieren)$/,
   /^(?:can i|could i|how (?:do|can) i|i (?:want|would like) to|i'd like to) (?:call|phone|speak to|talk to) (?:you|the ai|the (?:ai )?assistant)$/,

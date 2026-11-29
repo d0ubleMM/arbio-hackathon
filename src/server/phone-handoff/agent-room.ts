@@ -33,13 +33,16 @@ type Row = {
   live_id: LiveSessionId | null
   live_token: string | null
   phase: 'ready' | 'starting' | 'agent' | 'handover' | 'ended'
+  guest_notes_seen: number
   guest_notes_at: number
   guest_notes: number
   call_id: string | null
 }
 type Browser = ReturnType<typeof createBrowserCalls>
-export type WhatsAppAgentCalls = Pick<ReturnType<typeof createAgentRooms>,
-  'offer' | 'invitation' | 'consent' | 'waitForLink' | 'deliverReady'> &
+export type WhatsAppAgentCalls = Pick<
+  ReturnType<typeof createAgentRooms>,
+  'offer' | 'invitation' | 'consent' | 'waitForLink' | 'deliverReady'
+> &
   Partial<Pick<ReturnType<typeof createAgentRooms>, 'isWaiting'>>
 const input = z.strictObject({ link: z.string().max(230) })
 const choice = z.strictObject({ attempt: z.uuid(), consent: z.literal(true) })
@@ -65,6 +68,8 @@ export function createAgentRooms(
   const fields = db.prepare('PRAGMA table_info(whatsapp_agent_rooms)').all()
   if (!fields.some((field) => field.name === 'guest_notes_at'))
     db.exec('ALTER TABLE whatsapp_agent_rooms ADD COLUMN guest_notes_at INTEGER NOT NULL DEFAULT 0')
+  if (!fields.some((field) => field.name === 'guest_notes_seen'))
+    db.exec('ALTER TABLE whatsapp_agent_rooms ADD COLUMN guest_notes_seen INTEGER NOT NULL DEFAULT 0')
   // Persist replay receipts across restarts, but never resume another tab's live media session.
   db.prepare(
     "UPDATE whatsapp_agent_rooms SET phase='ended',link='',live_token=NULL WHERE phase IN ('starting','agent','handover')",
@@ -96,7 +101,16 @@ export function createAgentRooms(
       .all())
       disconnect(String(row.id))
     for (const [ref, lease] of leases) {
-      if (Date.now() - lease.at < 30000 && lease.valid() && get(ref)) continue
+      const room = get(ref)
+      if (Date.now() - lease.at < 30000 && lease.valid() && room) {
+        const live = deps.engine.world().cases[room.case_id]?.liveSession
+        if (
+          (room.phase === 'handover' && !room.call_id) ||
+          (room.phase === 'agent' && live?.sessionId === room.live_id && live?.endReason === 'needs_human')
+        )
+          void transferToTeam(room).catch(() => deps.logger.warn('whatsapp.agent_transfer_pending'))
+        continue
+      }
       leases.delete(ref)
       db.prepare("UPDATE whatsapp_agent_rooms SET phase='ended',link='',live_token=NULL WHERE id=?").run(ref)
       db.prepare("UPDATE phone_web_sessions SET incomplete=1 WHERE id=? AND state='waiting'").run(ref)
@@ -162,7 +176,7 @@ export function createAgentRooms(
     return get(ref)
   }
   function offer(id: CaseId, phone: string, mode: Mode, link?: string) {
-    if (!binding(id, phone)) return
+    if (!binding(id, phone) || !browser.canStartBridge(id)) return
     const row = link ? register(id, link, phone) : forMode(id, mode)
     if (!row || row.mode !== mode || row.phase !== 'ready') return
     db.prepare('UPDATE whatsapp_agent_rooms SET requested=1 WHERE id=?').run(row.id)
@@ -170,7 +184,7 @@ export function createAgentRooms(
   }
   function waitForLink(id: CaseId, phone: string, mode: Mode) {
     const key = binding(id, phone)
-    if (!key) return false
+    if (!key || !browser.canStartBridge(id)) return false
     db.prepare(
       `INSERT INTO whatsapp_agent_requests(case_id,mode,binding,expires) VALUES(?,?,?,?)
       ON CONFLICT(case_id,mode) DO UPDATE SET binding=excluded.binding,expires=excluded.expires`,
@@ -224,20 +238,21 @@ export function createAgentRooms(
       row.link
     )
   }
-  function consent(id: CaseId, phone: string, ref: string, yes: boolean, sentAt: number) {
+  function consent(id: CaseId, phone: string, ref: string, yes: boolean, sentAt: number, seenAt = sentAt) {
     const row = get(ref)
     if (!row || !row.requested || row.case_id !== id || !binding(id, phone)) return false
-    if (!Number.isSafeInteger(sentAt) || sentAt <= 0) return false
+    if (!Number.isSafeInteger(sentAt) || sentAt <= 0 || !Number.isSafeInteger(seenAt) || seenAt <= 0)
+      return false
     // Out-of-order signed webhooks retain the newest decision. At equal timestamps a refusal wins.
     db.exec('BEGIN IMMEDIATE')
     try {
       const change = db
         .prepare(
-          `UPDATE whatsapp_agent_rooms SET guest_notes=?,guest_notes_at=?
+          `UPDATE whatsapp_agent_rooms SET guest_notes=?,guest_notes_at=?,guest_notes_seen=?
         WHERE id=? AND (guest_notes_at<? OR (guest_notes_at=? AND (guest_notes=1 OR ?=0)))`,
         )
-        .run(Number(yes), sentAt, ref, sentAt, sentAt, Number(yes))
-      if (change.changes) browser.setGuestConsent(ref, yes, sentAt)
+        .run(Number(yes), sentAt, Math.min(sentAt, seenAt), ref, sentAt, sentAt, Number(yes))
+      if (change.changes) browser.setGuestConsent(ref, yes, Math.min(sentAt, seenAt))
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
@@ -309,6 +324,7 @@ export function createAgentRooms(
       return c.json({ token: row.live_token })
     if (
       row.phase !== 'ready' ||
+      !browser.canStartBridge(row.case_id, row.id) ||
       db
         .prepare(
           "SELECT id FROM whatsapp_agent_rooms WHERE case_id=? AND phase IN ('starting','agent','handover') AND expires>?",
@@ -387,9 +403,46 @@ export function createAgentRooms(
       needsTeam:
         cs?.status === 'handed_over' ||
         cs?.owner.kind === 'staff' ||
-        cs?.liveSession?.endReason === 'needs_human',
+        (cs?.liveSession?.sessionId === row.live_id && cs.liveSession?.endReason === 'needs_human'),
     })
   })
+  const transferring = new Map<string, Promise<Awaited<ReturnType<typeof browser.openSession>>>>()
+  function transferToTeam(row: Row) {
+    const pending = transferring.get(row.id)
+    if (pending) return pending
+    const work = enterTeam(row).finally(() => transferring.delete(row.id))
+    transferring.set(row.id, work)
+    return work
+  }
+  async function enterTeam(row: Row) {
+    if (!active(row.id) || !browser.canStartBridge(row.case_id, row.id)) return
+    db.prepare("UPDATE whatsapp_agent_rooms SET phase='handover',live_token=NULL WHERE id=?").run(row.id)
+    const phone = sender(row.case_id)
+    if (!phone) return
+    const stillHere = () => {
+      const current = get(row.id)
+      return (
+        active(row.id) &&
+        current?.phase === 'handover' &&
+        current.attempt === row.attempt &&
+        current.owner === row.owner
+      )
+    }
+    const session = await browser.openSession(row.case_id, phone, row.id, stillHere)
+    if (!session || !stillHere()) return
+    const first = db
+      .prepare('UPDATE whatsapp_agent_rooms SET call_id=? WHERE id=? AND call_id IS NULL')
+      .run(session.callId, row.id)
+    if (first.changes) {
+      const consent = get(row.id)!
+      browser.setGuestConsent(
+        row.id,
+        consent.guest_notes === 1,
+        consent.guest_notes_seen || consent.guest_notes_at,
+      )
+    }
+    return session
+  }
   app.post(base + '/:ref/handover', async (c) => {
     const auth = staffGrant(c, deps, { mutating: true })
     if (!auth.ok) return auth.response
@@ -405,25 +458,8 @@ export function createAgentRooms(
       !['agent', 'handover'].includes(row.phase)
     )
       return c.body(null, 409)
-    db.prepare("UPDATE whatsapp_agent_rooms SET phase='handover',live_token=NULL WHERE id=?").run(row.id)
-    const phone = sender(row.case_id)
-    if (!phone) return c.body(null, 410)
-    const stillHere = () => {
-      const current = get(row.id)
-      return (
-        active(row.id) &&
-        current?.phase === 'handover' &&
-        current.attempt === body.data.attempt &&
-        current.owner === (auth.sessionRef ?? auth.staffId) &&
-        !c.req.raw.signal.aborted
-      )
-    }
-    const session = await browser.openSession(row.case_id, phone, row.id, stillHere)
-    if (!session || !stillHere()) return c.body(null, 409)
-    const first = db
-      .prepare('UPDATE whatsapp_agent_rooms SET call_id=? WHERE id=? AND call_id IS NULL')
-      .run(session.callId, row.id)
-    if (first.changes) browser.setGuestConsent(row.id, get(row.id)!.guest_notes === 1)
+    const session = await transferToTeam(row)
+    if (!session) return c.body(null, 409)
     return c.json({ callId: session.callId })
   })
   // The operator can relay live guest audio, never submit an invented guest text turn or grant guest consent.
@@ -499,7 +535,7 @@ export function createAgentRooms(
       row.owner !== (auth.sessionRef ?? auth.staffId) ||
       row.attempt !== body.data.attempt ||
       row.case_id !== c.req.param('id') ||
-      row.phase === 'handover'
+      (row.phase === 'handover' && !!row.call_id)
     )
       return c.body(null, 409)
     db.prepare("UPDATE whatsapp_agent_rooms SET phase='ended',link='',live_token=NULL WHERE id=?").run(row.id)
@@ -519,6 +555,13 @@ export function createAgentRooms(
       clearInterval(timer)
       leases.clear()
     },
+    reserved: (id: CaseId) =>
+      !!db
+        .prepare(
+          "SELECT 1 FROM whatsapp_agent_rooms WHERE case_id=? AND phase IN ('starting','agent','handover') AND expires>?",
+        )
+        .get(id, Date.now()),
+    waiting,
     available: (id: CaseId) => !!binding(id),
   }
 }

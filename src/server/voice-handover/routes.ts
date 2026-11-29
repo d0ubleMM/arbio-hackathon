@@ -306,11 +306,11 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         if (!body.success) return ctx.body(null, 400)
         if (action === 'join') {
           const previous = current(auth).owner
-          await calls.join(auth.caseId, auth.staffId!, body.data.callId)
+          await calls.join(auth.caseId, auth.staffId!, body.data.callId, auth.active)
           if (previous && previous !== auth.staffId) rooms.releaseStaff(auth.caseId, body.data.callId, previous)
         } else {
           if (options.finishCall) await options.finishCall(auth.caseId,auth.staffId!,body.data.callId)
-          else await calls.handback(auth.caseId, auth.staffId!, body.data.callId, auth.staffAccount)
+          else await calls.handback(auth.caseId, auth.staffId!, body.data.callId, auth.staffAccount, auth.active)
           rooms.close(auth.caseId, body.data.callId)
         }
         return ctx.json(responseView(auth, role))

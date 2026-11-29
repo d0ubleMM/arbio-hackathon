@@ -49,7 +49,8 @@ export function whatsAppCallMedia(o: Options) {
     pending = 0
   let transfer: Promise<void> | undefined,
     finishing: Promise<void> | undefined,
-    stopping = false, announced = false
+    stopping = false,
+    announced = false
   const headers = { 'x-bridge-attempt': o.attempt, 'x-requested-with': 'backoffice' }
   const segments = new VoiceSegments((blob) => {
     if (!notes || !revision || !connected || sig.aborted) return
@@ -165,8 +166,8 @@ export function whatsAppCallMedia(o: Options) {
   async function handover() {
     if (stopping || phase === 'opening' || phase === 'team' || phase === 'ended') return
     if (transfer) return transfer
+    if (phase !== 'transfer') flushModel()
     phase = 'transfer'
-    flushModel()
     o.status('Das Serviceteam wird zum laufenden WhatsApp-Anruf gerufen.')
     transfer = (async () => {
       if (ctx.state !== 'running') await ctx.resume()
@@ -175,7 +176,10 @@ export function whatsAppCallMedia(o: Options) {
       sig.throwIfAborted()
       const url = o.base + '/guest/signal'
       phase = 'team'
-      if (!stopping && !announced) { announced = true; o.output('handover') }
+      if (!stopping && !announced) {
+        announced = true
+        o.output('handover')
+      }
       const status = async () => {
         const f = await fetch(o.base + '/guest/state', { headers, cache: 'no-store', signal: sig })
         if (!f.ok) throw Error()
@@ -187,7 +191,7 @@ export function whatsAppCallMedia(o: Options) {
         const next = data.notes ? data.consentRevision : undefined
         if (revision !== next) {
           segments.discard()
-          input?.port.postMessage({type: 'consent', revision: next ?? null})
+          input?.port.postMessage({ type: 'consent', revision: next ?? null })
         }
         revision = next
         notes = data.notes === true && typeof revision === 'string'
@@ -257,7 +261,14 @@ export function whatsAppCallMedia(o: Options) {
       input = new AudioWorkletNode(ctx, 'arbio-call-microphone')
       source.connect(input).connect(silent)
       input.port.onmessage = (e) => {
-        if (!stopping && phase === 'team' && notes && connected && e.data?.revision === revision && e.data?.frame instanceof Float32Array)
+        if (
+          !stopping &&
+          phase === 'team' &&
+          notes &&
+          connected &&
+          e.data?.revision === revision &&
+          e.data?.frame instanceof Float32Array
+        )
           segments.push(e.data.frame)
       }
       modelMic = new AudioWorkletNode(ctx, 'mic-processor')
@@ -282,7 +293,8 @@ export function whatsAppCallMedia(o: Options) {
               return
             }
             const v = await res.json()
-            if (v.needsTeam && phase === 'agent') void handover().catch(() => {})
+            if ((v.needsTeam && phase === 'agent') || (phase === 'transfer' && !transfer))
+              void handover().catch(() => {})
           })
           .catch(() => {
             if (!sig.aborted) release()

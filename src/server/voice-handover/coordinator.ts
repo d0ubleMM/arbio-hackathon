@@ -205,7 +205,7 @@ export function createVoiceHandover(deps: Dependencies) {
       if (phase !== 'staff' || !owner || owner !== staffId || callId !== expected) throw new CallConflict()
       return {records: lookupRecords(c, deps.directory, group, redact, isoTime(clock.now()))}
     },
-    join: (id: CaseId, staffId: StaffId, expected: string) => serial(id, async () => {
+    join: (id: CaseId, staffId: StaffId, expected: string, authorized?: () => boolean) => serial(id, async () => {
       const s = current(id)
       if (!s.callId) {
         const review = latestReview(s.ledger)
@@ -214,20 +214,20 @@ export function createVoiceHandover(deps: Dependencies) {
         if (!unavailable(id, expected, review.staffId)) throw new CallConflict()
         const revision = createHash('sha256').update(JSON.stringify([review.revision, staffId])).digest('hex')
         await staffWrite(id, s.ledger, [reviewRecord(id, { ...review, staffId, revision }, 'review', isoTime(clock.now()))],
-          { callId: expected, from: review.staffId })
+          { callId: expected, from: review.staffId }, authorized)
         return
       }
       if (s.callId !== expected || (s.owner && s.owner !== staffId && !unavailable(id, expected, s.owner))) throw new CallConflict()
       if (s.owner !== staffId) await staffWrite(id, s.ledger, [{ actor: { kind: 'staff', staffId }, payload: { type: 'case.taken_over', caseId: id, staffId } }],
-        s.owner ? {callId:expected, from:s.owner} : undefined)
+        s.owner ? {callId:expected, from:s.owner} : undefined, authorized)
     }),
-    handback: (id: CaseId, staffId: StaffId, expected: string, staffAccount = staffId) => serial(id, async () => {
+    handback: (id: CaseId, staffId: StaffId, expected: string, staffAccount = staffId, authorized?: () => boolean) => serial(id, async () => {
       const s = current(id)
       const prior = latestReview(s.ledger)
       if (prior?.callId === expected && prior.staffId === staffId && !s.callId) return
       if (s.owner !== staffId || s.callId !== expected) throw new CallConflict()
       const review = draftCall(s.ledger, expected, staffId, s.redact, staffAccount)
-      await staffWrite(id, s.ledger, [reviewRecord(id, review, 'review', isoTime(clock.now()))])
+      await staffWrite(id, s.ledger, [reviewRecord(id, review, 'review', isoTime(clock.now()))], undefined, authorized)
     }),
     decide: (id: CaseId, staffId: StaffId, expected: string, revision: string, choice: 'approved' | 'declined') => serial(id, async () => {
       const s = current(id)

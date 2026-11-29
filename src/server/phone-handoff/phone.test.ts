@@ -952,6 +952,10 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
   async (scenario) => {
     const f = await fixture(false, false, true)
     try {
+      if (scenario === 'confirmed') {
+        const older = await f.svc().invite(f.id, phone)
+        expect(older).toContain('/phone/')
+      }
       const desk = '/api/staff/cases/' + f.id + '/phone'
       const base = desk + '/agent',
         attempt = randomUUID()
@@ -1058,3 +1062,67 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
     }
   },
 )
+
+it('keeps an already answered web phone room when a WhatsApp AI call is requested', async () => {
+  const f = await fixture(false, false, true)
+  try {
+    const previous = await f.svc().invite(f.id, phone)
+    const token = previous?.match(/\/phone\/([^\s]+)/)?.[1]
+    expect(token).toBeTruthy()
+    expect((await f.post('/api/phone/web/' + token + '/consent', { transcription: false })).status).toBe(200)
+    expect(f.svc().agentRooms.waitForLink(f.id, phone, 'voice')).toBe(false)
+    expect(
+      f.svc().agentRooms.offer(f.id, phone, 'voice', 'https://call.whatsapp.com/voice/abcdefghijklmnopqrstuv'),
+    ).toBeUndefined()
+    expect((await f.get('/api/phone/web/' + token)).status).toBe(200)
+  } finally {
+    await f.close()
+  }
+})
+
+it('calls staff from the recorded urgent Gemini result even if the relay tab misses the handover message', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const f = await fixture(false, false, true)
+  try {
+    const base = '/api/staff/cases/' + f.id + '/phone/agent'
+    const attempt = randomUUID()
+    vi.spyOn(f.deps.engine, 'startLiveSession').mockImplementation(async (req) => {
+      req.finalizeStart?.({ sessionId: 'live_escalate', sessionToken: 'fixture' })
+      return { ok: true, sessionId: 'live_escalate', sessionToken: 'fixture' }
+    })
+    const ref = f
+      .svc()
+      .agentRooms.offer(f.id, phone, 'voice', 'https://call.whatsapp.com/voice/sonlySyntheticReceiptXYZ')!
+    expect((await f.post(base + '/' + ref + '/start', { attempt, consent: true }, f.staff)).status).toBe(200)
+    const actor = { kind: 'system', component: 'live' } as const
+    await f.deps.engine.submit([
+      { actor, payload: { type: 'live.session_started', caseId: f.id, sessionId: 'live_escalate' } },
+      {
+        actor,
+        payload: {
+          type: 'live.session_completed',
+          caseId: f.id,
+          sessionId: 'live_escalate',
+          endReason: 'needs_human',
+          summary: ['The guest needs someone from the team.'],
+          stillIds: [],
+          clipIds: [],
+          missingEvidence: [],
+        },
+      },
+    ])
+    await vi.advanceTimersByTimeAsync(5000)
+    const state = await f.get(base + '/' + ref + '/guest/state', { ...f.staff, 'x-bridge-attempt': attempt })
+    expect(state.status).toBe(200)
+    expect(f.deps.engine.eventsOfCase(f.id).filter((e) => e.payload.type === 'case.handed_over')).toHaveLength(
+      1,
+    )
+    expect((await f.post(base + '/' + ref + '/handover', { attempt }, f.staff)).status).toBe(200)
+    expect(f.deps.engine.eventsOfCase(f.id).filter((e) => e.payload.type === 'case.handed_over')).toHaveLength(
+      1,
+    )
+  } finally {
+    await f.close()
+    vi.useRealTimers()
+  }
+})

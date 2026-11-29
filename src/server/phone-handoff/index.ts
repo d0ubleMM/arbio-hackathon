@@ -160,7 +160,7 @@ export function createCasePhoneHandoff({
       resolveSender ? (resolveSender(caseId) ?? '') : (deps.directory.getGuest(r.guestId)?.phoneE164 ?? ''),
     )
   }
-  const browser = createBrowserCalls({ deps, db, boundSender, transcribe, bridgeActive:(ref:string):boolean=>agentRooms.active(ref) })
+  const browser = createBrowserCalls({ deps, db, boundSender, transcribe, bridgeActive:(ref:string):boolean=>agentRooms.active(ref), caseReserved:(id:CaseId):boolean=>agentRooms.reserved(id) })
   app.route('/', browser.app)
   const agentRooms = createAgentRooms(deps,db,boundSender,browser,agentCalling)
   app.route('/',agentRooms.app)
@@ -517,17 +517,18 @@ export function createCasePhoneHandoff({
     if (!cs) return c.body(null, 404)
     const whatsAppCall = incoming?.status(cs.id)
     const agentRoomAvailable = agentRooms.available(cs.id)
+    const agentCallWaiting = agentRoomAvailable && agentRooms.waiting(cs.id).length > 0
     const browserInfo=browser.staffView(cs.id,asId<StaffId>(auth.sessionRef??auth.staffId))
     if (!config || !db || !deps.redactor || browser.isNativeBridge(cs.id))
-      return c.json({ ...browserInfo, whatsAppCall, agentRoomAvailable })
+      return c.json({ ...browserInfo, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     const call = latest(cs.id)
-    if (!call) return c.json({ configured: true, whatsAppCall, agentRoomAvailable })
+    if (!call) return c.json({ configured: true, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     const actor = asId<StaffId>(auth.sessionRef ?? auth.staffId)
     const mine =
       call.staff_id === actor && (!call.callback || (!!validCase(call) && callbackOwned(cs.id, actor)))
     return c.json({
       configured: true,
-      whatsAppCall, agentRoomAvailable,
+      whatsAppCall, agentRoomAvailable, agentCallWaiting,
       ...(call.callback
         ? { mode: 'callback', callbackId: call.id, confirmed: !!call.callback_confirmed }
         : {}),

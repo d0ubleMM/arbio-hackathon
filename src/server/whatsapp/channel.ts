@@ -321,7 +321,7 @@ export function createGuestWhatsApp(
       return
     }
     if (roomPrompt && /^(ja|nein|yes|no)[.! ]*$/iu.test(receivedText)) {
-      const accepted = !!prompted && hooks.agentRooms?.consent(prompted.id,from,lastPrompt.askKey!.slice(11),/^(ja|yes)/iu.test(receivedText), ts)
+      const accepted = !!prompted && hooks.agentRooms?.consent(prompted.id,from,lastPrompt.askKey!.slice(11),/^(ja|yes)/iu.test(receivedText), ts, acceptedAt)
       reply(accepted ? (de ? 'Deine Auswahl zur Mitschrift ist gespeichert.' : 'Your transcription choice has been saved.') :
         (de ? 'Diese Anrufeinladung ist abgelaufen.' : 'This call invitation has expired.'),peer)
       return
@@ -345,7 +345,7 @@ export function createGuestWhatsApp(
         }
       }
       reply(!target ? (de ? 'Beschreibe zuerst dein Anliegen oder antworte direkt auf die WhatsApp-Nachricht zum passenden Fall.' : 'Describe the issue first, or reply directly to the message about the correct case.') :
-        (de ? 'Schicke uns hier einen neuen WhatsApp-Anruflink für diesen Fall. Du kannst ihn in WhatsApp unter Anrufe erstellen.' : 'Send a fresh WhatsApp call link for this case. You can create one in the Calls tab.'),peer)
+        (de ? 'Der KI-Anruf ist für diesen Fall gerade nicht verfügbar. Schreib uns hier weiter oder frag nach einem Mitarbeiter.' : 'The AI call is currently unavailable for this case. Continue in chat or ask to speak to the team.'),peer)
       return
     }
     const code = callbackCode(receivedText)
