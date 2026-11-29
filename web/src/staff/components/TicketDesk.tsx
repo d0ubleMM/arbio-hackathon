@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { StaffCaseRow, TicketRow } from '@core/contracts'
 import { DESK_PRIORITIES, DESK_TEAMS, REFUND_REVIEW_TEAMS } from '../../../../src/core/ticket-desk'
 import { useI18n } from '../../app/i18n'
@@ -43,12 +43,13 @@ export function TicketDesk(props: DeskProps) {
     const timer = window.setTimeout(() => setNotice(''), 6500)
     return () => window.clearTimeout(timer)
   }, [notice])
-  if (!mode) return notice ? <p className="tw-toast" role="status">{notice}</p> : null
-  if (readOnly && typeof mode !== 'object') return null
-  return <DeskForm key={key} {...props} mode={mode} onSaved={setNotice}/>
+  return <>
+    <p className="tw-toast" role="status" aria-atomic="true">{notice}</p>
+    {mode && (!readOnly || typeof mode === 'object') && <DeskForm key={key} {...props} mode={mode} onNotice={setNotice}/>}
+  </>
 }
 
-function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onSaved}: DeskProps & {mode: DeskMode; onSaved: (message: string) => void}) {
+function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onNotice}: DeskProps & {mode: DeskMode; onNotice: (message: string) => void}) {
   const {t,lang} = useI18n()
   const l = (de:string,en:string) => lang === 'de' ? de : en
   const [data,setData] = useState<DeskData>()
@@ -64,24 +65,38 @@ function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onSaved}: Des
   const [record,setRecord] = useState<DeskTicket>()
   const [conflict,setConflict] = useState(false)
   const [latest,setLatest] = useState<DeskTicket>()
-  const modeKey = typeof mode === 'object' ? mode?.ticketId : mode
+  const modeKey = typeof mode === 'object' ? mode.ticketId : mode
+  const liveRevision = typeof mode === 'object' ? mode.revision : undefined
+  // Keep an active form pinned to the revision the person is reviewing. A newer snapshot can
+  // update the detail above it, while the server still checks the original revision on save.
+  const readRevision = editOpen ? undefined : liveRevision
+  const mounted = useRef(false)
   useEffect(() => {
-    if (mode === 'new' || readOnly) return
+    mounted.current = true
+    return () => {mounted.current = false}
+  }, [])
+  useEffect(() => {
+    if (mode === 'new' || readOnly || (editOpen && record)) return
     let current = true
     const failed = () => {if (current) setError(l('Laden fehlgeschlagen.','Could not load the desk.'))}
     if (typeof mode === 'object') {
-      void request<DeskTicket>(base+'/'+encodeURIComponent(mode.ticketId)).then(v => {if (current) setRecord(v)}).catch(failed)
+      void request<DeskTicket>(base+'/'+encodeURIComponent(mode.ticketId)).then(v => {
+        if (!current) return
+        if (v.ticket.ticketId !== mode.ticketId || (v.ticket.revision ?? 0) < (readRevision ?? 0)) {failed();return}
+        setRecord(v);setError('')
+      }).catch(failed)
     } else {
       setData(undefined)
       void request<DeskData>(base).then(v => {if (current) setData(v)}).catch(failed)
     }
     return () => {current = false}
-  },[modeKey,load,readOnly])
+  },[modeKey,load,readOnly,readRevision,editOpen])
   const refund = purpose === 'refund_review' || record?.refundReview
   const teamOptions = (refund ? REFUND_REVIEW_TEAMS : DESK_TEAMS).map(id => <option key={id} value={id}>{t(`team.${id}`)}</option>)
   const priorityOptions = DESK_PRIORITIES.map(id => <option key={id} value={id}>{t(`prio.${id}`)}</option>)
   const editing = !!mode && typeof mode === 'object'
   const ticket = editing && record?.ticket.ticketId === mode.ticketId ? record.ticket : null
+  const currentRecord = ticket && (ticket.revision ?? 0) >= (liveRevision ?? 0)
   const open = ticket && ticket.status !== 'closed'
   const choices:[string,string][] = ticket?.status === 'closed' ? [['reopen',l('Wieder öffnen','Reopen')]] : [
     ['note',l('Interne Notiz','Add internal note')],...(ticket?.status === 'open' || ticket?.status === 'declined' ? [
@@ -102,14 +117,21 @@ function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onSaved}: Des
       } else if (mode === 'new') {
         await request(base,{requestId,caseId:str('caseId'),title:str('title'),brief:str('brief'),team:str('team'),priority:str('priority'),
           scope:str('scope'),purpose,needsAccess:f.has('access'),...(due ? {dueBy:due} : {})})
-        select(null);refresh();onSaved(l('Ticket angelegt.','Ticket created.'))
+        if (mounted.current) select(null)
+        refresh();onNotice(l('Ticket angelegt.','Ticket created.'))
       } else if (ticket) {
         const action = {kind,...(kind === 'transfer' ? {team:str('team')} : kind === 'priority' ? {priority:str('priority')} :
           kind === 'deadline' ? {dueBy:due} : kind === 'link' ? {caseId:str('caseId')} : {})}
         await request(base+'/'+encodeURIComponent(ticket.ticketId)+'/actions',{requestId,revision:ticket.revision ?? 0,note:str('note'),action})
-        select(null);refresh();onSaved(l('Änderung gespeichert.','Change saved.'))
+        if (mounted.current) select(null)
+        refresh();onNotice(l('Änderung gespeichert.','Change saved.'))
       }
     } catch (e) {
+      if (!mounted.current) {
+        refresh()
+        onNotice(l('Speichern wurde nicht bestätigt. Bitte prüfe den aktuellen Ticketstand.', 'Saving was not confirmed. Check the current ticket status.'))
+        return
+      }
       const status = e instanceof DeskError ? e.status : 0
       if (ticket && status === 409) {
         setConflict(true)
@@ -122,18 +144,18 @@ function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onSaved}: Des
       refresh()
     } finally {setBusy(false)}
   }
-  const shown = typeof mode === 'object' ? ticket ?? mode : undefined
+  const shown = typeof mode === 'object' ? (ticket && (ticket.revision ?? 0) > (liveRevision ?? 0) ? ticket : mode) : undefined
   const title = mode === 'new' ? l('Ticket anlegen','New ticket') : mode === 'guest' ? l('Gast einladen','Invite a guest')
-    : mode === 'archive' ? l('Geschlossene Tickets','Closed tickets') : mode.title
+    : mode === 'archive' ? l('Geschlossene Tickets','Closed tickets') : shown?.title ?? mode.title
   return <TicketDrawer title={title} label={shown ? l('Ticketdetails','Ticket details') : undefined} busy={busy} onDismiss={() => select(null)}>
       {shown && <TicketDetails ticket={shown} cases={cases} now={now} caseHref={caseHref}/>}
-      {editing && !readOnly && !editOpen && <button type="button" className="tw-primary tw-edit-trigger" onClick={() => setEditOpen(true)}>{l('Ticket bearbeiten','Manage ticket')}<TicketIcon name="arrow" size={15}/></button>}
+      {editing && !readOnly && !editOpen && <button type="button" className="tw-primary tw-edit-trigger" disabled={!currentRecord} onClick={() => setEditOpen(true)}>{l('Ticket bearbeiten','Manage ticket')}<TicketIcon name="arrow" size={15}/></button>}
       {error && <p className="banner banner--wait" role="alert">{error} {conflict ? <button className="link-button" type="button" onClick={()=>{
         setConflict(false);setError('');setOperation('note');setSelectedCase('');setRequestId(crypto.randomUUID())
         if(latest) setRecord(latest)
         else {setRecord(undefined);setLoad(n=>n+1)}
         setLatest(undefined)
-      }}>{l('Aktuellen Stand öffnen','Review latest ticket')}</button> : (mode === 'guest' || mode === 'archive' || (editing && !ticket)) && <button className="link-button" onClick={()=>{setError('');setLoad(n=>n+1)}}>{t('common.retry')}</button>}</p>}
+      }}>{l('Aktuellen Stand öffnen','Review latest ticket')}</button> : (mode === 'guest' || mode === 'archive' || (editing && !currentRecord && !editOpen)) && <button className="link-button" onClick={()=>{setError('');setLoad(n=>n+1)}}>{t('common.retry')}</button>}</p>}
       {mode === 'archive' ? data ? data.archive.length ? <ul className="tw-archive">{data.archive.map(row=><li key={row.ticketId}>
         <button type="button" onClick={() => select(row)}><span><strong>{row.title}</strong><small>{row.scopeLabel}</small></span><TicketPriority priority={row.priority}/><TicketIcon name="chevron" size={14}/></button>
       </li>)}</ul> : <p className="quiet">{l('Noch keine geschlossenen Tickets.','No closed tickets yet.')}</p> : !error && <p>{t('common.loading')}</p> :
@@ -157,7 +179,7 @@ function DeskForm({mode,select,cases,refresh,now,caseHref,readOnly,onSaved}: Des
         {mode === 'guest' && (data ? <Field name={l('Buchung','Reservation')}><select className="input" name="reservation" required defaultValue=""><option value="" disabled>{l('Buchung auswählen','Select a reservation')}</option>
           {data.reservations.map(r=><option key={r.id} value={r.id}>{r.unit} · {r.checkIn.slice(0,10)} – {r.checkOut.slice(0,10)} · {r.id}</option>)}</select></Field> : !error && <p>{t('common.loading')}</p>)}
         {ticket && <>
-          <Field name={l('Aktion','Action')}><select className="input" value={kind} onChange={e=>setOperation(e.target.value)}>{choices.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></Field>
+          <Field name={l('Aktion','Action')}><select className="input" autoFocus value={kind} onChange={e=>setOperation(e.target.value)}>{choices.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></Field>
           {kind === 'transfer' && <Field name={l('Zuständiges Team','Receiving team')}><select className="input" name="team" required defaultValue=""><option value="" disabled>{l('Team auswählen','Select a team')}</option>{teamOptions.filter(el=>el.key !== ticket.team)}</select></Field>}
           {kind === 'priority' && <Field name={l('Priorität','Priority')}><select className="input" name="priority" defaultValue={ticket.priority}>{priorityOptions}</select></Field>}
           {kind === 'deadline' && <Field name={l('Neue Frist (leer zum Entfernen)','New deadline (leave blank to clear)')}><input type="datetime-local" className="input" name="due"/></Field>}

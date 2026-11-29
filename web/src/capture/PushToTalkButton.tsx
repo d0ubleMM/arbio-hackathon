@@ -23,16 +23,27 @@ function typingInField(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable
 }
 
+/** Hit testing includes clipping by a scroll panel as well as controls covered by an overlay. */
+export function shortcutTargetVisible(element: HTMLElement | null): boolean {
+  if (!element) return false
+  const rect = element.getBoundingClientRect()
+  if (!rect.width || !rect.height) return false
+  const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+  return hit !== null && element.contains(hit)
+}
+
 export function PushToTalkButton({ onRecorded, label, variant = 'icon', holdKey, disabled, children, className }: Props) {
   const { t } = useI18n()
   const ptt = usePushToTalk(onRecorded)
   const holding = useRef(false)
+  const button = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!holdKey || disabled) return
     const key = holdKey.toLowerCase()
     const down = (event: globalThis.KeyboardEvent) => {
       if (event.key.toLowerCase() !== key || event.repeat || event.metaKey || event.ctrlKey || event.altKey || typingInField(event.target)) return
+      if (!shortcutTargetVisible(button.current)) return
       event.preventDefault()
       holding.current = true
       void ptt.press()
@@ -80,6 +91,7 @@ export function PushToTalkButton({ onRecorded, label, variant = 'icon', holdKey,
   return (
     <span className={['ptt', `ptt--${variant}`, recording && 'is-recording', className].filter(Boolean).join(' ')}>
       <button
+        ref={button}
         type="button"
         className={variant === 'icon' ? 'icon-button' : 'btn btn--secondary btn--wide'}
         aria-label={variant === 'icon' ? label : undefined}

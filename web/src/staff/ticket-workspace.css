@@ -225,3 +225,13 @@
 @media (max-width: 670px) {
   .tw-ticket-text strong, .tw-context-main h3, .tw-context-step { -webkit-line-clamp: 3; }
 }
+
+.tw-toast:empty { padding: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tw-ticket-text .tw-row-attention { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px; color: #815624; }
+.tw-row-attention svg { align-self: center; }
+.tw-ticket-text .tw-row-step { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+.tw-owner small { display: block; color: var(--tw-muted); font-size: 11px; font-weight: 400; }
+.tw-primary:disabled { opacity: .55; cursor: wait; }
+@media (prefers-color-scheme: dark) { .tw-ticket-text .tw-row-attention { color: #e6c68c; } }
+
+.tw-unavailable { padding: 10px 14px; margin: 0 0 12px; background: var(--surface); color: var(--ink-2); border: 1px solid var(--tw-line); border-radius: 10px; font-size: 13px; }

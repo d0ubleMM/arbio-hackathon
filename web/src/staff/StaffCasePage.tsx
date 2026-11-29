@@ -161,7 +161,7 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
   const nextQuestion = questions[0]
   const nextTicket = view.tickets.filter(ticket => ticket.status !== 'closed').sort(compareTicketUrgency)[0]
   const status = t(`case.${view.status}`)
-  const guestIssue = view.messages.find(message => message.from === 'guest' && message.text.trim())?.text
+  const guestIssue = view.messages.find(message => message.from === 'guest' && !message.historical && message.text.trim())?.text
   const summary = view.summary.length ? view.summary : guestIssue ? [guestIssue] : []
   const questionHref = (id: string) => {
     const params = new URLSearchParams({ question: id })
@@ -273,7 +273,7 @@ function CaseScreen({ view, demo, busy, notice, error, onCallChange, onTakeover,
             <h2 id="timeline-title" className="panel__title">
               {t('case.timeline')}
             </h2>
-            <ol className="timeline">
+            <ol className="timeline" tabIndex={0} aria-labelledby="timeline-title">
               {[...view.timeline].reverse().map((entry) => (
                 <li key={entry.seq} className="timeline__item">
                   <time className="num quiet" dateTime={entry.at}>
@@ -481,7 +481,7 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
       <h2 id="conv-title" className="panel__title">
         {t('case.conversation')}
       </h2>
-      <ol className="transcript" ref={transcript} onScroll={event => {
+      <ol className="transcript" tabIndex={0} aria-labelledby="conv-title" ref={transcript} onScroll={event => {
         const list = event.currentTarget
         followingLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 32
       }}>
@@ -489,7 +489,7 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
           <li key={message.id} className={['transcript__item', `from-${message.from}`, message.historical && 'is-earlier'].filter(Boolean).join(' ')}>
             <p className="transcript__meta">
               <span>{message.sentBy ?? t(`case.from.${message.from}`)}</span>
-              {message.historical && <span className="quiet">{t('case.earlier')}</span>}
+              {message.historical && <span className="transcript__earlier">{lang === 'de' ? 'Früherer Kontakt' : 'Earlier contact'}</span>}
               <time className="num quiet">{formatWhen(message.at, now, lang)}</time>
             </p>
             {message.text && <p>{message.text}</p>}

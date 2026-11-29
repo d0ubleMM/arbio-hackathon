@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import type { OkResponse, StaffAnswerDraft, StaffAnswerRequest, StaffInterpretRequest, Team } from '@core/contracts'
+import type { OkResponse, QuestionCard, StaffAnswerDraft, StaffAnswerRequest, StaffInterpretRequest, Team } from '@core/contracts'
 import { api, type ApiResult } from '../api/client'
 import { NowProvider, useDemoName, useNow } from '../app/context'
 import { formatTime } from '../app/format'
@@ -47,16 +47,27 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const now = useNow()
   const [team, setTeam] = useState<Team | 'all'>('all')
   const [params, setParams] = useSearchParams()
-  const selectedId = params.get('question')
-  const [mobileDetail, setMobileDetail] = useState(Boolean(selectedId))
+  const urlId = params.get('question')
+  // URL replaces may commit after the optimistic answer removes its card.
+  const [pendingSelection, setPendingSelection] = useState<{ from: string | null; id: string | null } | null>(null)
+  const selectedId = pendingSelection?.from === urlId ? pendingSelection.id : urlId
+  const [mobileDetail, setMobileDetail] = useState(Boolean(urlId))
+  const [answering, setAnswering] = useState<QuestionCard | null>(null)
+  const selectionRevision = useRef(0)
+  const detailPanel = useRef<HTMLDivElement>(null)
+  const focusAfterSelection = useRef<'card' | 'detail' | 'list' | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const view = inbox.view
   const sorted = useMemo(() => sortQuestions(view?.questions ?? []), [view?.questions])
   const visible = useMemo(() => filterQuestions(sorted, team), [sorted, team])
   const teamCounts = useMemo(() => Object.fromEntries(QUEUE_TEAMS.map((value) => [value, sorted.filter((q) => q.team === value).length])) as Partial<Record<Team, number>>, [sorted])
-  const selected = selectedId ? visible.find((q) => q.questionId === selectedId) : visible[0]
-  const selectionClosed = !!selectedId && !sorted.some(question => question.questionId === selectedId)
+  // A stream can remove the submitted card before its HTTP acknowledgement arrives.
+  const submittingCard = answering && (team === 'all' || team === answering.team) ? answering : null
+  const selected = selectedId
+    ? visible.find(q => q.questionId === selectedId) ?? (submittingCard?.questionId === selectedId ? submittingCard : undefined)
+    : submittingCard ?? visible[0]
+  const selectionClosed = !!selectedId && !selected && !sorted.some(question => question.questionId === selectedId)
   const caseHref = (caseId: string) => staffHref(`/staff/case/${encodeURIComponent(caseId)}`, inbox.demo)
 
   const ticketHref = (id: string) => {
@@ -66,6 +77,8 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   }
 
   const selectQuestion = (id: string | null) => {
+    selectionRevision.current += 1
+    setPendingSelection(urlId === id ? null : { from: urlId, id })
     setParams((current) => {
       const next = new URLSearchParams(current)
       if (id) next.set('question', id)
@@ -75,6 +88,32 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   }
 
   useEffect(() => () => clearTimeout(toastTimer.current), [])
+
+  useLayoutEffect(() => {
+    if (pendingSelection && pendingSelection.from !== urlId) setPendingSelection(null)
+  }, [urlId, pendingSelection])
+
+  useLayoutEffect(() => {
+    if (detailPanel.current) detailPanel.current.scrollTop = 0
+  }, [selected?.questionId])
+
+  useLayoutEffect(() => {
+    if (!view) return
+    if (mobileDetail && !selected) {
+      setMobileDetail(false)
+      focusAfterSelection.current ??= 'list'
+    }
+    const intent = focusAfterSelection.current
+    if (!intent) return
+    focusAfterSelection.current = null
+    if (intent === 'detail' && selected && detailPanel.current?.getClientRects().length) {
+      document.getElementById('detail-question')?.focus()
+    } else {
+      const card = document.querySelector<HTMLElement>('.qcard.is-selected')
+      const target = card?.getClientRects().length ? card : document.getElementById('queue-title')
+      target?.focus()
+    }
+  })
 
   // J and K move through the queue.
   useEffect(() => {
@@ -86,12 +125,14 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
       event.preventDefault()
       const index = Math.max(0, visible.findIndex((q) => q.questionId === selected?.questionId))
       const next = visible[Math.min(visible.length - 1, Math.max(0, index + (key === 'j' ? 1 : -1)))]!
+      if (next.questionId === selected?.questionId) return
+      const inDetail = detailPanel.current?.contains(event.target as Node)
+      focusAfterSelection.current = inDetail ? 'detail' : 'card'
       selectQuestion(next.questionId)
-      document.querySelector<HTMLElement>(`[data-question="${CSS.escape(next.questionId)}"]`)?.scrollIntoView({ block: 'nearest' })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [visible, selected?.questionId])
+  }, [visible, selected?.questionId, urlId])
 
   const flash = (text: string) => {
     setToast(text)
@@ -111,13 +152,23 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const onAnswer = async (request: StaffAnswerRequest): Promise<ApiResult<OkResponse>> => {
     if (!selected) return { ok: false, error: { status: 0, code: 'invalid_request', message: '' } }
     const id = selected.questionId
+    const revision = selectionRevision.current
+    setAnswering(selected)
     const result: ApiResult<OkResponse> = inbox.demo ? { ok: true, data: { ok: true } } : await api.staffQuestionAnswer(id, request)
+    setAnswering(current => current?.questionId === id ? null : current)
     if (result.ok && result.data.ok) {
-      // Move on to the next card right away; the stream confirms shortly after.
-      const index = visible.findIndex((q) => q.questionId === id)
-      const next = visible[index + 1] ?? visible[index - 1]
-      selectQuestion(next?.questionId ?? null)
-      inbox.setView((current) => (current ? { ...current, questions: current.questions.filter((q) => q.questionId !== id), counts: { ...current.counts, questionsOpen: Math.max(0, current.counts.questionsOpen - 1) } } : current))
+      if (selectionRevision.current === revision) {
+        const index = visible.findIndex(q => q.questionId === id)
+        const next = visible[index + 1] ?? visible[index - 1]
+        if (!next) setMobileDetail(false)
+        focusAfterSelection.current = next ? 'detail' : 'list'
+        selectQuestion(next?.questionId ?? null)
+      }
+      inbox.setView(current => {
+        if (!current || !current.questions.some(q => q.questionId === id)) return current
+        return { ...current, questions: current.questions.filter(q => q.questionId !== id),
+          counts: { ...current.counts, questionsOpen: Math.max(0, current.counts.questionsOpen - 1) } }
+      })
       flash(inbox.demo ? `${t('staff.answered')} (${t('common.demoNotSent')})` : t('staff.answered'))
     }
     return result
@@ -164,21 +215,18 @@ function InboxScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
       <div className="inbox-layout" data-detail={mobileDetail && !!selected}>
         <QuestionQueue questions={visible} allCount={sorted.length} teamCounts={teamCounts} selectedId={selected?.questionId ?? null}
           team={team} now={now} onSelect={id => {
+            focusAfterSelection.current = 'detail'
             selectQuestion(id)
             setMobileDetail(true)
-            requestAnimationFrame(() => {
-              const back = document.querySelector<HTMLElement>('.inbox-list-back')
-              if (back?.getClientRects().length) document.getElementById('detail-question')?.focus()
-            })
           }} onTeam={value => {
             setTeam(value)
             selectQuestion(null)
             setMobileDetail(false)
           }} />
-        <div className="inbox__detail">
+        <div className="inbox__detail" ref={detailPanel}>
           <button type="button" className="workspace-back inbox-list-back" onClick={() => {
+            focusAfterSelection.current = 'list'
             setMobileDetail(false)
-            requestAnimationFrame(() => document.querySelector<HTMLElement>('.qcard.is-selected')?.focus())
           }}>
             <IconArrowLeft size={16} /> {lang === 'de' ? 'Zur Fragenliste' : 'Back to questions'}
           </button>

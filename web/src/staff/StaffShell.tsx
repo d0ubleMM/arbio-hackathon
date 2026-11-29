@@ -41,6 +41,20 @@ export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, 
     ] },
   ]
   const current = groups.flatMap(group => group.links).find(link => link.to === pathname)
+  if (session.status === 'checking') {
+    return <main className="workspace-theme workspace-loading" lang={lang} aria-busy="true">
+      <p role="status">{t('common.loading')}</p>
+    </main>
+  }
+  if (session.status === 'error') {
+    return <main className="workspace-theme workspace-loading" lang={lang}>
+      <div className="workspace-load-error">
+        <Link to="/" aria-label={t('staff.nav.choose')}><WorkspaceBrand /></Link>
+        <p role="alert">{errorText(t, session.error)}</p>
+        <button type="button" className="btn btn--secondary" onClick={onRetry}>{t('common.retry')}</button>
+      </div>
+    </main>
+  }
   return (
     <div lang={lang} className={'staff workspace-theme' + (signedIn ? ' staff--workspace' : ' staff--entry')}>
       {demo && <DemoBar name={demo} />}
@@ -86,10 +100,7 @@ export function StaffShell({ demo, session, counts, onLogin, onLogout, onRetry, 
         <div className="entry-layout">
           <div className="entry-column">
             <header className="entry-header"><Link to="/" aria-label={t('staff.nav.choose')}><WorkspaceBrand /></Link><LanguageToggle /></header>
-            {session.status === 'signed_out' ? <Login onLogin={onLogin} /> :
-              <main className="staff-center" aria-busy={session.status !== 'error'}>
-                {session.status === 'error' ? <><p role="alert">{errorText(t, session.error)}</p><button type="button" className="btn btn--secondary" onClick={onRetry}>{t('common.retry')}</button></> : <p>{t('common.loading')}</p>}
-              </main>}
+            <Login onLogin={onLogin} />
             <Link className="entry-return" to="/"><IconArrowLeft size={16}/>{t('staff.nav.choose')}</Link>
           </div>
           <div className="entry-visual"><EntryPhoto /></div>

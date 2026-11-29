@@ -1,10 +1,10 @@
 import { ticketNextStep } from './ticket-next-step'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import type { StaffCaseRow, TicketRow } from '@core/contracts'
 import { compareTicketUrgency } from '../../../src/core/ticket-urgency'
 import { NowProvider, useDemoName, useNow } from '../app/context'
-import { categoryLabel, formatSince, formatWhen } from '../app/format'
+import { categoryLabel, formatSince, formatWhen, formatWindow } from '../app/format'
 import { errorText, useI18n } from '../app/i18n'
 import { TicketDesk, type DeskMode } from './components/TicketDesk'
 import { useOwnerLabel } from './components/Running'
@@ -100,6 +100,38 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
   const location = useLocation()
   const navigate = useNavigate()
   const [localDesk, setLocalDesk] = useState<DeskMode | null>(null)
+  const [unavailable, setUnavailable] = useState(false)
+  const clearingEntry = useRef<string | null>(null)
+  const linkedId = new URLSearchParams(location.search).get('ticket')
+  const linkedTicket = linkedId
+    ? inbox.view?.tickets.find((row) => row.ticketId === linkedId && row.status !== 'closed')
+    : undefined
+  const closeLink = useCallback(() => {
+    if (location.state?.ticketBoardFrom && window.history.state?.idx > 0) {
+      void navigate(-1)
+      return
+    }
+    const updated = new URLSearchParams(location.search)
+    updated.delete('ticket')
+    void navigate(
+      { pathname: location.pathname, search: updated.toString(), hash: location.hash },
+      {
+        replace: true,
+        preventScrollReset: true,
+        state: location.state,
+      },
+    )
+  }, [location, navigate])
+  useEffect(() => {
+    if (!inbox.view || linkedId === null || linkedTicket) {
+      clearingEntry.current = null
+      return
+    }
+    if (clearingEntry.current === location.key) return
+    clearingEntry.current = location.key
+    setUnavailable(true)
+    closeLink()
+  }, [inbox.view, linkedId, linkedTicket, location.key, closeLink])
   const [tab, setTab] = useState<'tickets' | 'cases'>('tickets')
   const [query, setQuery] = useState('')
   const [owner, setOwner] = useState<OwnerGroup | ''>('')
@@ -158,7 +190,9 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     contractor: 'wrench',
     guest: 'person',
   }
+  const visibleTickets = matchedTickets.filter((row, index) => index < limit || row.attention)
   const count = tab === 'tickets' ? matchedTickets.length : matchedCases.length
+  const shownCount = tab === 'tickets' ? visibleTickets.length : Math.min(limit, count)
   const chooseTab = (value: typeof tab) => {
     setTab(value)
     setQuery('')
@@ -177,24 +211,25 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
     queue.current?.focus({ preventScroll: true })
     queue.current?.scrollIntoView({ block: 'nearest' })
   }
-  const params = new URLSearchParams(location.search)
-  const linkedId = params.get('ticket')
-  // Never request a ticket by an unverified URL id. The current staff snapshot grants access to this board.
-  const selected = linkedId ? (open.find((row) => row.ticketId === linkedId) ?? null) : localDesk
+  // Keep archived records local to the archive's authorized lookup. URL selections must remain in the board snapshot.
+  const selected = linkedId !== null ? (linkedTicket ?? null) : localDesk
   const selectDesk = (value: DeskMode | null) => {
-    // Closed records are available through the archive's own authorized lookup.
     const id = value && typeof value === 'object' && value.status !== 'closed' ? value.ticketId : undefined
     setLocalDesk(id ? null : value)
-    if (id === linkedId || (!id && !params.has('ticket'))) return
+    setUnavailable(false)
+    if (!id) {
+      if (linkedId !== null) closeLink()
+      return
+    }
+    if (id === linkedId) return
     const updated = new URLSearchParams(location.search)
-    if (id) updated.set('ticket', id)
-    else updated.delete('ticket')
+    updated.set('ticket', id)
     void navigate(
       { pathname: location.pathname, search: updated.toString(), hash: location.hash },
       {
-        replace: !id || !!linkedId,
+        replace: linkedId !== null,
         preventScrollReset: true,
-        state: location.state,
+        state: linkedId !== null ? location.state : { ...location.state, ticketBoardFrom: location.key },
       },
     )
   }
@@ -217,6 +252,14 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
           </div>
         )}
       </header>
+      {unavailable && (
+        <p className="tw-unavailable" role="status">
+          {l(
+            'Dieses Ticket ist in der aktuellen Auftragsliste nicht verfügbar.',
+            'This ticket is unavailable in your current queue.',
+          )}
+        </p>
+      )}
       {inbox.error && (
         <p className="banner banner--wait" role="alert">
           {errorText(t, inbox.error)}{' '}
@@ -359,7 +402,7 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
               <span />
             </div>
             <ul>
-              {matchedTickets.slice(0, limit).map((row) => (
+              {visibleTickets.map((row) => (
                 <li key={row.ticketId}>
                   <button type="button" className="tw-ticket-row" onClick={() => selectDesk(row)}>
                     <span className="tw-ticket-identity">
@@ -368,12 +411,32 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
                       </span>
                       <span className="tw-ticket-text">
                         <strong>{row.title}</strong>
-                        <small>{row.scopeLabel}</small>
+                        <small>
+                          {row.scopeLabel}
+                          {row.window && ' · ' + formatWindow(row.window, now, lang)}
+                        </small>
+                        {row.attention ? (
+                          <small className="tw-row-attention">
+                            <TicketIcon name="flag" size={12} />
+                            <TicketAttention ticket={row} />
+                            {row.attention.by && ' · ' + formatWhen(row.attention.by, now, lang)}
+                          </small>
+                        ) : (
+                          <small className="tw-row-step">{ticketNextStep(row, lang)}</small>
+                        )}
                       </span>
                     </span>
                     <span className="tw-owner">
                       <span className={`tw-person-mark tw-person-mark--${row.owner}`} aria-hidden="true" />
-                      {ownerLabel(ownerGroup(row))}
+                      <span>
+                        {ownerLabel(ownerGroup(row))}
+                        {row.contractorName && (
+                          <small>
+                            {row.owner !== 'contractor' && l('Auftrag an ', 'Assigned to ')}
+                            {row.contractorName}
+                          </small>
+                        )}
+                      </span>
                     </span>
                     <span className="tw-row-status">
                       <TicketStatus ticket={row} />
@@ -395,9 +458,9 @@ function BoardScreen({ inbox }: { inbox: ReturnType<typeof useInbox> }) {
         {count > 0 && (
           <footer className="tw-list-foot">
             <span>
-              {Math.min(limit, count)} {l('von', 'of')} {count} {tab === 'tickets' ? 'Tickets' : l('Fällen', 'cases')}
+              {shownCount} {l('von', 'of')} {count} {tab === 'tickets' ? 'Tickets' : l('Fällen', 'cases')}
             </span>
-            {limit < count && (
+            {shownCount < count && (
               <button className="link-button" type="button" onClick={() => setLimit((n) => n + 15)}>
                 {l('Mehr anzeigen', 'Show more')}
               </button>

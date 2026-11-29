@@ -110,6 +110,12 @@ export function TicketAttention({ ticket }: { ticket: TicketRow }) {
   return <>{reasons[ticket.attention.reason]}</>
 }
 
+function onBackdrop(event: React.PointerEvent<HTMLDialogElement>) {
+  if (event.target !== event.currentTarget) return false
+  const rect = event.currentTarget.getBoundingClientRect()
+  return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom
+}
+
 export function TicketDrawer({
   title,
   label,
@@ -124,6 +130,7 @@ export function TicketDrawer({
   children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const backdropPointer = useRef<number | null>(null)
   const titleId = useId()
   const { lang } = useI18n()
   useEffect(() => {
@@ -145,17 +152,22 @@ export function TicketDrawer({
         event.preventDefault()
         if (!busy) onDismiss()
       }}
-      onClick={(event) => {
-        if (!busy && event.target === dialog.current) {
-          const rect = dialog.current.getBoundingClientRect()
-          if (
-            event.clientX < rect.left ||
-            event.clientX > rect.right ||
-            event.clientY < rect.top ||
-            event.clientY > rect.bottom
-          )
-            onDismiss()
-        }
+      onClose={(event) => {
+        const el = event.currentTarget
+        if (el.open || !el.isConnected) return
+        if (busy) el.showModal()
+        else onDismiss()
+      }}
+      onPointerDown={(event) => {
+        backdropPointer.current = event.isPrimary && event.button === 0 && onBackdrop(event) ? event.pointerId : null
+      }}
+      onPointerUp={(event) => {
+        const dismiss = backdropPointer.current === event.pointerId && onBackdrop(event)
+        backdropPointer.current = null
+        if (dismiss && !busy) onDismiss()
+      }}
+      onPointerCancel={() => {
+        backdropPointer.current = null
       }}
     >
       <div className="tw-drawer-head">

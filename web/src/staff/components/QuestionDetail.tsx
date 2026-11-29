@@ -9,7 +9,7 @@ import { formatMoney, formatSince, questionContextLine } from '../../app/format'
 import { errorText, useI18n } from '../../app/i18n'
 import { IconCheck } from '../../app/icons'
 import type { CaptureResult } from '../../capture/devices'
-import { PushToTalkButton } from '../../capture/PushToTalkButton'
+import { PushToTalkButton, shortcutTargetVisible } from '../../capture/PushToTalkButton'
 import { FindingImage } from '../../guest/components/FindingImage'
 import { approvalAmount, scopeChoices, storeFor, suggestedScope, type ScopeChoice } from '../logic'
 import { TeamChip } from './Chips'
@@ -51,6 +51,7 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
   const [scope, setScope] = useState<ScopeChoice>(choices[0]!)
   const [error, setError] = useState<string | null>(null)
   const article = useRef<HTMLElement>(null)
+  const proposalRef = useRef<HTMLButtonElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const approval = question.kind === 'approval'
   const media = mediaOf(question)
@@ -119,16 +120,22 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
       if (!article.current?.getClientRects().length) return
       if (event.metaKey || event.ctrlKey || event.altKey || typingInField(event.target)) return
       const target = event.target as HTMLElement | null
-      // A focused button keeps its own Enter, except the question cards of the queue.
-      if (event.key === 'Enter' && (target?.tagName === 'BUTTON' || target?.tagName === 'A') && !target.classList.contains('qcard')) return
+      if (!target || (target !== document.body && !article.current.contains(target) && !target.closest('.qcard.is-selected'))) return
       if (event.key === 'Enter') {
-        if (mode === 'idle' && question.proposal) {
-          event.preventDefault()
-          take(question.proposal.answer)
-        } else if (mode === 'draft') {
-          event.preventDefault()
-          void confirm()
+        // Native controls keep their own Enter. On the list, a shortcut only acts on a visible choice.
+        const native = target.closest<HTMLElement>('button, a')
+        if (native && !native.classList.contains('qcard')) {
+          if (!shortcutTargetVisible(native)) {
+            event.preventDefault()
+            native.scrollIntoView({ block: 'nearest' })
+          }
+          return
         }
+        const control = mode === 'idle' ? proposalRef.current : mode === 'draft' ? confirmRef.current : null
+        if (!control) return
+        if (!shortcutTargetVisible(control)) return
+        event.preventDefault()
+        control.click()
       } else if (event.key === 'Escape' && (mode === 'draft' || mode === 'typing')) {
         event.preventDefault()
         setMode('idle')
@@ -214,7 +221,7 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
           )}
           <div className="answer__actions">
             {question.proposal && (
-              <button type="button" className="btn btn--primary btn--large" onClick={() => take(question.proposal!.answer)} disabled={mode !== 'idle'}>
+              <button ref={proposalRef} type="button" className="btn btn--primary btn--large" onClick={() => take(question.proposal!.answer)} disabled={mode !== 'idle'}>
                 <IconCheck />
                 {t('staff.take')}
                 <kbd>Enter</kbd>

@@ -25,7 +25,7 @@ export function QuestionQueue({ questions, allCount, teamCounts, selectedId, tea
   return (
     <section className="queue" aria-labelledby="queue-title">
       <header className="queue__head">
-        <h2 id="queue-title" className="column-title">
+        <h2 id="queue-title" className="column-title" tabIndex={-1}>
           {t('case.questions')} <span className="workspace-count">{questions.length}</span>
         </h2>
         <p className="quiet queue__sort">{t('staff.queueSort')}</p>

@@ -82,6 +82,8 @@
 .workspace-content .page-title { font-size: clamp(28px,3vw,42px); font-weight: 560; letter-spacing: -.052em; }
 .workspace-theme .lang-toggle button { min-height: 28px; min-width: 32px; }
 .workspace-theme { min-height: 100dvh; }
+.workspace-loading { display: grid; place-items: center; color: var(--muted); font-size: 14px; }
+.workspace-load-error { display: grid; gap: 18px; justify-items: center; padding: 24px; text-align: center; }
 .entry-layout { min-height: 100dvh; display: grid; grid-template-columns: minmax(0,1.03fr) minmax(0,.97fr); padding: 14px; gap: 12px; }
 .entry-column { display: flex; flex-direction: column; min-width: 0; padding: clamp(16px,3vw,50px); align-items: stretch; }
 .entry-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -110,10 +112,7 @@ main.crew:not(.staff .crew) { max-width: none; min-height: 100dvh; padding: 24px
 .crew h2, .crew h3 { font-weight: 600; }
 .crew .crew-job, .crew .crew-empty, .crew .crew-repair-detail { background: var(--surface); padding: clamp(18px,3vw,28px); border: 1px solid var(--line); border-radius: var(--radius-card); }
 .crew .crew-meta { color: var(--muted); }
-.crew button:not(.crew-link):not(.pl-text-button):not(.pl-button):not(:disabled):not(.crew-actions button+button) { background: var(--accent); color: var(--accent-ink); }
 .crew button { border-radius: 10px; }
-.crew .crew-link, .crew .crew-actions button+button { color: var(--ink-2); border-color: var(--line-strong); }
-.crew .crew-form :is(input,textarea,select) { background: var(--surface); color: var(--ink); border-color: var(--line-strong); }
 @media (max-width: 760px) {
   .workspace-layout { grid-template-columns: minmax(0,1fr); align-content: start; }
   .workspace-rail { position: sticky; height: auto; max-height: 85dvh; border-inline: 0; border-bottom: 1px solid var(--line); }
