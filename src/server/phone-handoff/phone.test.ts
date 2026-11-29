@@ -132,8 +132,9 @@ async function fixture(pstn = true, native = false, agentCalling = false, operat
     setSender: (s: string) => {
       verified = s
     },
-    restart: async () => {
+    restart: async (filingMode = operatorFiling) => {
       await svc.close()
+      operatorFiling = filingMode
       svc = start()
     },
     close: async () => {
@@ -400,8 +401,21 @@ it('uses a case-scoped audio link with independent opt-in, two authenticated aud
   }
 })
 
-it('files a confirmed typed desk turn once while ordinary case messages stay outside the browser call', async () => {
-  const f = await fixture(false)
+it('uses the current operator mode when a guest opens an older browser invitation', async () => {
+  const f = await fixture(false, false, false, false)
+  try {
+    const invitation = (await f.svc().invite(f.id, phone))!
+    const ref = invitation.match(/\/phone\/([\w-]+)\./)![1]
+    expect((await panelView(f)).callTicketFiling?.status).toBe('automatic')
+    await f.restart(true)
+    expect((await panelView(f)).callTicketFiling).toEqual({ ref, status: 'operator', ticketIds: [] })
+  } finally {
+    await f.close()
+  }
+})
+
+it.each(['automatic', 'operator', 'withdrawn'] as const)('keeps ordinary messages outside the browser call (%s)', async (mode) => {
+  const f = await fixture(false, false, false, mode !== 'automatic')
   try {
     const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
     const guest = '/api/phone/web/' + token, staff = '/api/staff/cases/' + f.id
@@ -430,8 +444,20 @@ it('files a confirmed typed desk turn once while ordinary case messages stay out
     expect(guestTurn?.payload).toMatchObject({
       via: 'chat', text: 'Yes, please.', messageId: expect.stringContaining('call-web-' + token.split('.')[0] + '-'),
     })
+    if (mode === 'withdrawn') {
+      await f.parse(f.post(guest + '/consent', { transcription: false }))
+      await f.parse(f.post(guest + '/consent', { transcription: true }))
+    }
+    expect((await panelView(f)).callTicketFiling?.draftReady).toBeUndefined()
     await f.parse(f.post(phoneCall + '/call/return', {callId}, f.staff))
-    expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id], team:'cleaning'}])
+    if (mode !== 'automatic') {
+      expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
+      expect((await panelView(f)).callTicketFiling).toEqual({
+        ref: token.split('.')[0], status: 'operator', ticketIds: [], ...(mode === 'operator' && { draftReady: true }),
+      })
+    } else {
+      expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id], team:'cleaning'}])
+    }
   } finally {
     await f.close()
   }
@@ -440,7 +466,7 @@ it('files a confirmed typed desk turn once while ordinary case messages stay out
 it.each(['room', 'ordinary chat', 'previous room', 'different reservation'] as const)(
   'files a guest confirmation only when typed in the current browser call (%s)',
   async (source) => {
-    const f = await fixture(false)
+    const f = await fixture(false, false, false, false)
     try {
       const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
       const guest = '/api/phone/web/' + token
@@ -721,7 +747,7 @@ it('relays audio without recording on the private call, rejects another operator
 })
 
 it('waits for the other microphone’s final authenticated turn before automatic filing', async () => {
-  const f = await fixture(false)
+  const f = await fixture(false, false, false, false)
   try {
     const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
     const guest = '/api/phone/web/' + token,
@@ -768,7 +794,7 @@ it('waits for the other microphone’s final authenticated turn before automatic
 })
 
 it('reclaims a waiting room after operator logout and service restart, requiring renewed guest consent and current ownership', async () => {
-  const f = await fixture(false)
+  const f = await fixture(false, false, false, false)
   try {
     const invite = await f.svc().invite(f.id, phone),
       guest = '/api/phone/web/' + invite!.match(/\/phone\/([\w.-]+)/)![1]
