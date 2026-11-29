@@ -1,20 +1,10 @@
-import { CASE_CATEGORIES, type QuestionCard, type TicketRow } from '@core/contracts'
+import type { QuestionCard, TicketRow } from '@core/contracts'
 import { useEffect, useState } from 'react'
-import { isTicketArtworkMotif, TICKET_ARTWORK_SHEET, type TicketArtworkMotif as Motif } from '../../../../src/shared/ticket-artwork'
-import { TicketSymbol } from './TicketSymbol'
+import { isTicketArtworkMotif, ticketActionMotif, ticketArtworkCategory, TICKET_ARTWORK_SHEET, type TicketArtworkMotif as Motif } from '../../../../src/shared/ticket-artwork'
+import { TicketSymbol, useArtworkOnline } from './TicketSymbol'
 
 const cells = new Map<string, { row: number; column: number }>()
 TICKET_ARTWORK_SHEET.forEach((line, row) => line.forEach((name, column) => cells.set(name, { row, column })))
-const categories: ReadonlySet<string> = new Set(CASE_CATEGORIES)
-
-function actionMotif(ticket: TicketRow, question?: QuestionCard): Motif | undefined {
-  if (question?.contactCall) return 'conversation'
-  if (question?.afterHoursCallOut || question?.kind === 'approval') return 'approval'
-  if (question) return 'conversation'
-  if (ticket.status === 'scheduled') return 'appointment'
-  if (ticket.status === 'dispatched') return 'reply'
-  if (ticket.owner === 'guest') return 'conversation'
-}
 
 function illustration(name: string, className: string) {
   const cell = cells.get(name)
@@ -24,6 +14,7 @@ function illustration(name: string, className: string) {
 type RemoteArt = { kind: 'motif'; motif: Motif } | { kind: 'image'; version: string }
 
 export function TicketArtwork({ ticket, category, question, live }: { ticket: TicketRow; category?: string; question?: QuestionCard; live: boolean }) {
+  const online = useArtworkOnline()
   const base = '/api/staff/ticket-artwork/' + encodeURIComponent(ticket.ticketId)
   const signature = JSON.stringify([base, category, ticket.revision, ticket.lastChange?.at, ticket.title, ticket.status, ticket.owner, ticket.nextStep,
     question?.questionId, question?.text, question?.kind, question?.amount, question?.afterHoursCallOut, question?.contactCall])
@@ -31,7 +22,7 @@ export function TicketArtwork({ ticket, category, question, live }: { ticket: Ti
   const [failedImage, setFailedImage] = useState<{ signature: string; url: string }>()
   const recovery = failedImage?.signature === signature
   useEffect(() => {
-    if (!live) return
+    if (!live || !online) return
     const controller = new AbortController()
     let timer: number
     let retried = false
@@ -58,15 +49,14 @@ export function TicketArtwork({ ticket, category, question, live }: { ticket: Ti
     }
     timer = window.setTimeout(resolveArt, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [base, live, signature, recovery])
+  }, [base, live, online, signature, recovery])
 
-  const remote = live && resolved?.signature === signature ? resolved.art : undefined
+  const remote = live && online && resolved?.signature === signature ? resolved.art : undefined
   const image = remote?.kind === 'image'
     ? base + '/image?version=' + encodeURIComponent(remote.version) + (resolved?.recovery ? '&retry=1' : '')
     : undefined
-  const action = actionMotif(ticket, question)
-  let subject = category === 'compensation_claim' ? 'payment' : category === 'key_handover' ? 'access' :
-    category && categories.has(category) && cells.has(category) ? category : undefined
+  const action = ticketActionMotif(ticket, question)
+  let subject = ticketArtworkCategory(category, ticket.title)
   if (subject === 'heating' && question?.afterHoursCallOut) {
     subject = 'heating_quote'
   }

@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -13,6 +13,7 @@ import { createApp } from '../http/app'
 import { createHarness, json } from '../http/test-support'
 import { createRedactor, createSecretResolver } from '../security'
 import { ArtworkProviderError, type ArtworkProvider } from './provider'
+import { artworkDescription } from './subjects'
 import { createTicketArtworkRoutes, TICKET_ARTWORK_PATH } from './routes'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGM0SpnGwMDAxAAGAA3WATDPIOc+AAAAAElFTkSuQmCC', 'base64')
@@ -62,8 +63,8 @@ const url = (id: TicketId) => `${TICKET_ARTWORK_PATH}/${encodeURIComponent(id)}`
 const writeHeaders = (cookie: string) => ({ cookie, origin: 'http://localhost', 'x-requested-with': 'backoffice' })
 const fetchArtwork = (app: ReturnType<typeof createApp>, id: TicketId, cookie: string, headers = {}, payload?: unknown) =>
   app.fetch(json('POST', url(id), payload, { ...writeHeaders(cookie), ...headers }))
-const fetchImage = (app: ReturnType<typeof createApp>, id: TicketId, cookie: string, version: string) =>
-  app.fetch(json('GET', `${url(id)}/image?version=${encodeURIComponent(version)}`, undefined, { cookie }))
+const fetchImage = (app: ReturnType<typeof createApp>, id: TicketId, cookie: string, version: string, headers = {}) =>
+  app.fetch(json('GET', `${url(id)}/image?version=${encodeURIComponent(version)}`, undefined, { cookie, ...headers }))
 const fetchCachedImage = (app: ReturnType<typeof createApp>, id: TicketId, cookie: string) =>
   app.fetch(json('GET', `${url(id)}/image?cached=1`, undefined, { cookie }))
 
@@ -82,7 +83,7 @@ it('requires staff and a same-origin write through the mounted app with local an
   expect((await fetchArtwork(app, asId('constructor'), h.cookie)).status).toBe(404)
   expect((await fetchArtwork(app, asId('absent'), h.cookie)).status).toBe(404)
   expect((await fetchImage(app, id, h.cookie, 'a'.repeat(64))).status).toBe(404)
-  expect((await fetchCachedImage(app, id, h.cookie)).status).toBe(404)
+  expect((await fetchCachedImage(app, id, h.cookie)).status).toBe(204)
   expect(provider).not.toHaveBeenCalled()
 
   const throughTunnel = await fetchArtwork(app, id, h.cookie, { origin: 'https://desk.example' })
@@ -93,19 +94,19 @@ it('requires staff and a same-origin write through the mounted app with local an
   })
   expect(await (await app.fetch(behindVite)).json()).toEqual({ kind: 'motif', motif: 'approval' })
   const world = vi.spyOn(h.deps.engine, 'world')
-  expect((await fetchCachedImage(app, id, h.cookie)).status).toBe(404)
+  expect((await fetchCachedImage(app, id, h.cookie)).status).toBe(204)
   expect(world).not.toHaveBeenCalled()
   expect(provider).toHaveBeenCalledTimes(1)
 })
 
-it('preserves a novel visual subject and the exact active instruction after redaction', async () => {
+it('illustrates the novel object and active decision using only drawing terms', async () => {
   const provider = vi.fn<ArtworkProvider>(async () => IMAGE)
   const h = await fixture({ provider })
   const app = h.app()
   const id = asId<TicketId>('ticket-private-id')
   await h.engine.submit([
-    event(ticket(id, h.caseId, `${TITLE} for Guest One at Flat A, North House, Nordweg 1, Berlin`, 'Inspect the awning fold-out arm. Door code FIXTURE-DOOR-A.')),
-    event(question(id, h.caseId, 'q-active', 'Request a specialist quote for the awning. Fee €599.91; +491555550101; guest@example.com.')),
+    event(ticket(id, h.caseId, `${TITLE} for Zora Nebelstein and Guest One at Flat A, North House, Nordweg 1, Berlin`, 'Inspect the awning fold-out arm. Door code FIXTURE-DOOR-A.')),
+    event(question(id, h.caseId, 'q-active', 'Request a specialist quote for the awning from Mira Rosenquarz. Fee €599.91; +491555550101; guest@example.com.')),
     event(question(id, h.caseId, 'q-other', 'Replace the refrigerator.')),
   ])
 
@@ -113,11 +114,13 @@ it('preserves a novel visual subject and the exact active instruction after reda
   expect(response.status).toBe(200)
   const result = await response.json() as { kind: string; version: string }
   expect(result).toEqual({ kind: 'image', version: expect.stringMatching(/^[0-9a-f]{64}$/) })
-  const [description] = provider.mock.calls[0]!
-  expect(description).toContain(TITLE)
-  expect(description).toContain('Inspect the awning fold-out arm')
-  expect(description).toContain('Request a specialist quote for the awning')
-  for (const privateText of ['Guest One', 'Flat A', 'North House', 'Nordweg', 'Berlin', 'FIXTURE-DOOR-A', '599', '491555550101', 'guest@example.com', h.caseId, id, 'private reason', 'refrigerator', 'Browser-supplied']) {
+  const [brief] = provider.mock.calls[0]!
+  expect(brief).toEqual({
+    subject: ['balcony awning', 'crank', 'jammed'], work: ['balcony awning', 'folding arm', 'inspection'],
+    action: ['balcony awning', 'repair quote'], stage: 'approval',
+  })
+  const description = artworkDescription(brief)
+  for (const privateText of ['Nebelstein', 'Rosenquarz', 'Guest One', 'Flat A', 'North House', 'Nordweg', 'Berlin', 'FIXTURE-DOOR-A', '599', '491555550101', 'guest@example.com', h.caseId, id, 'private reason', 'refrigerator', 'Browser-supplied']) {
     expect(description).not.toContain(privateText)
   }
 
@@ -126,15 +129,28 @@ it('preserves a novel visual subject and the exact active instruction after reda
   expect(image.status).toBe(200)
   expect(image.headers.get('content-type')).toBe('image/png')
   expect(image.headers.get('cross-origin-resource-policy')).toBe('same-origin')
-  expect(image.headers.get('cache-control')).toBe('private, no-store')
+  expect(image.headers.get('cache-control')).toBe('private, no-cache')
+  expect(image.headers.get('vary')).toContain('Cookie')
+  const etag = image.headers.get('etag')!
+  expect(etag).toMatch(/^"[0-9a-f]{64}"$/)
+  const conditional = { 'if-none-match': '"older", W/' + etag }
+  const hit = await fetchImage(app, id, h.cookie, result.version, conditional)
+  expect(hit.status).toBe(304)
+  expect(hit.headers.get('etag')).toBe(etag)
+  expect(hit.headers.get('cache-control')).toBe('private, no-cache')
+  expect(await hit.text()).toBe('')
+  const anonymous = await fetchImage(app, id, '', result.version, conditional)
+  expect(anonymous.status).toBe(401)
+  expect(anonymous.headers.get('etag')).toBeNull()
+  expect((await fetchImage(app, asId('absent'), h.cookie, result.version, conditional)).status).toBe(404)
   expect(Buffer.from(await image.arrayBuffer())).toEqual(PNG)
 
   await h.engine.submit([event({ type: 'question.withdrawn', questionId: asId('q-active'), reason: 'no_longer_needed' })])
-  expect((await fetchImage(app, id, h.cookie, result.version)).status).toBe(404)
+  expect((await fetchImage(app, id, h.cookie, result.version, conditional)).status).toBe(404)
   expect(provider).toHaveBeenCalledTimes(1)
   const changed = await (await fetchArtwork(app, id, h.cookie)).json() as typeof result
   expect(changed.version).not.toBe(result.version)
-  expect(provider.mock.calls[1]?.[0]).toContain('Replace the refrigerator')
+  expect(provider.mock.calls[1]?.[0].action).toEqual(['refrigerator', 'replacement'])
 })
 
 it('skips generation when redaction leaves an unclassified card only its canned next step', async () => {
@@ -153,7 +169,7 @@ it('skips generation when redaction leaves an unclassified card only its canned 
 
   await h.engine.submit([event(question(id, h.caseId, 'q-object', 'Can a specialist inspect the motorized skylight?'))])
   expect((await fetchArtwork(app, id, h.cookie)).status).toBe(200)
-  expect(provider.mock.calls[0]?.[0]).toContain('motorized skylight')
+  expect(provider.mock.calls[0]?.[0].action).toEqual(['skylight', 'motor', 'inspection'])
 })
 
 it('redacts vacant-unit credentials, other guests in scope and the selected contact label', async () => {
@@ -176,10 +192,11 @@ it('redacts vacant-unit credentials, other guests in scope and the selected cont
     bundleKey: bundle({ knowledge: { bundleKey } }, work, 'exception', 'building_management_call'),
   })])
   expect((await fetchArtwork(h.app(), id, h.cookie)).status).toBe(200)
-  const [description] = provider.mock.calls[0]!
-  expect(description).toContain('Replace the entry latch')
-  expect(description).toContain('Check the strike plate')
-  expect(description).toContain('"action":"building_management"')
+  const [brief] = provider.mock.calls[0]!
+  const description = artworkDescription(brief)
+  expect(brief.subject).toEqual(['entry latch', 'replacement'])
+  expect(brief.work).toEqual(['strike plate', 'inspection'])
+  expect(brief.action).toEqual(['building management'])
   for (const privateText of [contactName, 'VACANT-SAGE-CODE', 'Guest Two']) expect(description).not.toContain(privateText)
 
   vi.spyOn(h.deps.directory, 'listReservationsForUnit').mockReturnValue([])
@@ -189,8 +206,8 @@ it('redacts vacant-unit credentials, other guests in scope and the selected cont
     scope: buildingScope, caseIds: [],
   })])
   expect((await fetchArtwork(h.app(), vacant, h.cookie)).status).toBe(200)
-  expect(provider.mock.calls[1]?.[0]).toContain('Repair a window latch')
-  expect(provider.mock.calls[1]?.[0]).not.toContain('VACANT-SAGE-CODE')
+  expect(provider.mock.calls[1]?.[0].subject).toEqual(['window latch', 'repair'])
+  expect(artworkDescription(provider.mock.calls[1]![0])).not.toContain('VACANT-SAGE-CODE')
 })
 
 it('coalesces identical misses, caps concurrent work, and rechecks the card and session after generation', async () => {
@@ -231,7 +248,7 @@ it('reuses private persisted cache entries and atomically evicts past its bound'
   const result = await (await fetchArtwork(h.app(), original, h.cookie)).json() as { version: string }
   expect(statSync(cachePath).mode & 0o777).toBe(0o600)
   const saved = readFileSync(cachePath)
-  const digestInput = `ticket-artwork-v2\0${provider.mock.calls[0]![0]}`
+  const digestInput = `ticket-artwork-v3\0${artworkDescription(provider.mock.calls[0]![0])}`
   const keyedDigest = createHmac('sha256', h.deps.config.secrets.app).update(digestInput).digest('hex')
   expect(saved.includes(TITLE)).toBe(false)
   expect(saved.includes(createHash('sha256').update(digestInput).digest('hex'))).toBe(false)
@@ -240,7 +257,7 @@ it('reuses private persisted cache entries and atomically evicts past its bound'
   expect((await fetchImage(reopened, original, h.cookie, result.version)).status).toBe(200)
   expect((await fetchCachedImage(reopened, original, '')).status).toBe(401)
   const cachedImage = await fetchCachedImage(reopened, sameSubject, h.cookie)
-  expect(cachedImage.headers.get('cache-control')).toBe('private, no-store')
+  expect(cachedImage.headers.get('cache-control')).toBe('private, no-cache')
   expect(Buffer.from(await cachedImage.arrayBuffer())).toEqual(PNG)
   expect((await fetchImage(reopened, sameSubject, h.cookie, result.version)).status).toBe(404)
   const reused = await (await fetchArtwork(reopened, sameSubject, h.cookie)).json() as typeof result
@@ -249,7 +266,7 @@ it('reuses private persisted cache entries and atomically evicts past its bound'
 
   expect((await fetchArtwork(reopened, other, h.cookie)).status).toBe(200)
   expect((await fetchImage(reopened, original, h.cookie, result.version)).status).toBe(404)
-  expect((await fetchCachedImage(reopened, original, h.cookie)).status).toBe(404)
+  expect((await fetchCachedImage(reopened, original, h.cookie)).status).toBe(204)
   expect(provider).toHaveBeenCalledTimes(2)
 })
 
@@ -320,9 +337,36 @@ it('cools down failed generations, respects the generation budget, and returns a
   expect(recovered.headers.get('retry-after')).toBeNull()
   expect(provider).toHaveBeenCalledTimes(2)
 
-  vi.spyOn(h.deps.engine, 'world').mockImplementation(() => { throw Error('disabled route consulted the engine') })
   const disabled = createTicketArtworkRoutes(h.deps, createRedactor({ directory: h.deps.directory, secrets: createSecretResolver([]) }))
+  const thumbnail = await fetchCachedImage(disabled, one, h.cookie)
+  expect(thumbnail.status).toBe(204)
+  expect(thumbnail.headers.get('cache-control')).toBe('private, no-store')
+  expect(await thumbnail.text()).toBe('')
+  expect((await fetchCachedImage(disabled, asId('absent'), h.cookie)).status).toBe(204)
+  expect((await fetchCachedImage(disabled, one, '')).status).toBe(401)
+  expect((await fetchImage(disabled, one, h.cookie, 'a'.repeat(64))).status).toBe(404)
+  vi.spyOn(h.deps.engine, 'world').mockImplementation(() => { throw Error('disabled focus route consulted the engine') })
   const offline = await fetchArtwork(disabled, one, h.cookie)
   expect(await offline.json()).toEqual({ kind: 'unavailable' })
   expect(offline.headers.get('retry-after')).toBeNull()
+})
+
+
+it('uses memory when the fixed private database filename is a link', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ticket-artwork-private-'))
+  temporary.push(dir)
+  const sample = join(dir, 'sample.txt')
+  writeFileSync(sample, 'test fixture')
+  const cachePath = join(dir, 'artwork.sqlite')
+  symlinkSync(sample, cachePath)
+  const provider = vi.fn<ArtworkProvider>(async () => IMAGE)
+  const h = await fixture({ provider, cachePath })
+  const app = h.app()
+  const id = asId<TicketId>('awning')
+  await h.engine.submit([event(ticket(id, h.caseId))])
+  expect((await fetchCachedImage(app, id, h.cookie)).status).toBe(204)
+  const result = await (await fetchArtwork(app, id, h.cookie)).json() as { version: string }
+  expect((await fetchImage(app, id, h.cookie, result.version)).status).toBe(200)
+  expect(readFileSync(sample, 'utf8')).toBe('test fixture')
+  expect(provider).toHaveBeenCalledOnce()
 })

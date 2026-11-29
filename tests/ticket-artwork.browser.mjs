@@ -1,5 +1,6 @@
 // Run with Node 24 and Playwright Chromium. PLAYWRIGHT_MODULE can point to an existing installation.
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { createServer } from 'vite'
 
@@ -60,7 +61,7 @@ try {
   let thumbnailAvailable = false
   await page.route('**/image?cached=1&v=*', route => thumbnailAvailable
     ? route.fulfill({ contentType: 'image/png', body: png })
-    : route.fulfill({ status: 404 }))
+    : route.fulfill({ status: 204 }))
   await page.route('**/image?version=synthetic-version', r => r.fulfill({ status: 404 }))
   await page.route('**/image?version=synthetic-version&retry=1', r => {
     thumbnailAvailable = true
@@ -95,7 +96,48 @@ try {
   assert.equal(await card.evaluate(el => el.scrollWidth <= el.clientWidth), true)
   await page.waitForTimeout(300)
   assert.equal(count, 5)
-  console.log('Ticket artwork follows live updates and retries, the drawer reuses cached art, and the fee summary fits mobile.')
+  const optionalErrors = []
+  page.on('console', message => {
+    if (message.type() === 'error' && message.location().url.includes('/ticket-artwork/')) optionalErrors.push(message.text())
+  })
+  thumbnailAvailable = false
+  changeTicket('Reinigungspartner meldet: kein Warmwasser', 'cleanliness')
+  await page.locator('.tw-art-object[data-motif="hot_water"]').waitFor()
+  await page.waitForFunction(() => !document.querySelector('.ticket__symbol-img'))
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height })
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme })
+      const tile = page.locator('.ticket__symbol').first()
+      const palette = await tile.evaluate(el => ({
+        paper: getComputedStyle(el.querySelector('svg > rect')).fill,
+        tile: getComputedStyle(el).backgroundColor,
+        ink: getComputedStyle(el.querySelector('svg [fill*="--ink"]')).fill,
+      }))
+      assert.equal(palette.tile, palette.paper)
+      const brightness = rgb => rgb.match(/\d+/g).map(Number).reduce((a, b) => a + b, 0) / 3
+      assert.ok(scheme === 'dark' ? brightness(palette.paper) < 80 : brightness(palette.paper) > 210)
+      assert.ok(Math.abs(brightness(palette.ink) - brightness(palette.paper)) > 150)
+      assert.equal(await card.evaluate(el => el.scrollWidth <= el.clientWidth), true)
+      if (process.env.ARTWORK_SCREENSHOTS) {
+        await page.screenshot({ path: join(process.env.ARTWORK_SCREENSHOTS, `desk-${width}-${scheme}.png`) })
+      }
+    }
+  }
+  assert.deepEqual(optionalErrors, [])
+  await page.waitForTimeout(300)
+  assert.equal(count, 6)
+  // A browser that knows it lost connectivity should request no optional ticket artwork.
+  const requests = []
+  page.on('request', request => { if (request.url().includes('/ticket-artwork/')) requests.push(request.url()) })
+  await page.context().setOffline(true)
+  await page.waitForFunction(() => !navigator.onLine)
+  await card.getByRole('button').click()
+  await page.getByRole('dialog').waitFor()
+  assert.equal(await page.locator('.tw-detail-head .ticket__symbol-svg').count(), 1)
+  assert.equal(await page.locator('.tw-detail-head .ticket__symbol-img').count(), 0)
+  assert.deepEqual(requests, [])
+  console.log('Desk artwork: current subject, retry, cache-only drawer, thermal fallback, light/dark desktop and mobile, offline drawer.')
 } finally {
   await browser?.close()
   for (const stream of streams) stream.end()

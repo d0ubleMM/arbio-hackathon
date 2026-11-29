@@ -1,3 +1,5 @@
+import type { QuestionCard, TicketRow } from '../core/contracts'
+
 // Each entry is one square in the bundled illustration sheet, in reading order.
 export const TICKET_ARTWORK_SHEET = [
   ['heating_quote', 'heating', 'tap', 'wifi'],
@@ -16,4 +18,30 @@ const motifs: ReadonlySet<string> = new Set(TICKET_ARTWORK_SHEET.flat())
 
 export function isTicketArtworkMotif(value: unknown): value is TicketArtworkMotif {
   return typeof value === 'string' && motifs.has(value)
+}
+
+/** The named utility takes precedence over an incidental reporter such as a cleaning partner. */
+export function heatingMotif(title: string): 'heating' | 'hot_water' | undefined {
+  if (/warm[ -]?wasser|heißwasser|heisswasser|hot[ -]?water|(?:dusche|shower).{0,18}(?:kalt|cold)|(?:kalt|cold).{0,18}(?:dusche|shower)/iu.test(title)) return 'hot_water'
+  if (/heiz(?:ung|körper|kessel)|therme|radiator|heating|boiler|raum.{0,8}kalt|cold room/iu.test(title)) return 'heating'
+}
+
+/** Convert a ticket category to a sheet motif; broad categories yield to a concrete heating fault. */
+export function ticketArtworkCategory(category: string | undefined, title: string): TicketArtworkMotif | undefined {
+  if (category === 'compensation_claim') return 'payment'
+  if (category === 'key_handover') return 'access'
+  if (!category || category === 'other' || category === 'cleanliness' || category === 'heating' || category === 'hot_water') {
+    const heating = heatingMotif(title)
+    if (heating) return heating
+  }
+  return isTicketArtworkMotif(category) ? category : undefined
+}
+
+export function ticketActionMotif(ticket: Pick<TicketRow, 'status' | 'owner'>, question?: QuestionCard): TicketArtworkMotif | undefined {
+  if (question?.contactCall) return 'conversation'
+  if (question?.afterHoursCallOut || question?.kind === 'approval') return 'approval'
+  if (question) return 'conversation'
+  if (ticket.status === 'scheduled') return 'appointment'
+  if (ticket.status === 'dispatched') return 'reply'
+  if (ticket.owner === 'guest') return 'conversation'
 }
