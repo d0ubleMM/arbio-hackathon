@@ -149,7 +149,8 @@ export function serviceGuestUpdate(c: CaseState, p: GuestMessageReceived): Parti
   if (preference === 'opt_out' && follow && contactClauses(p.text).every(clause => serviceContactPreference(clause) === 'opt_out')) {
     return { ...update, serviceFollowUp: { phase: 'complete', at: follow.at, replyMessageId: p.messageId } }
   }
+  // Callback timing also recognizes a guest's own appointments. Only a contact refusal blocks recovery here.
   if (c.status !== 'resolved' && !c.serviceRecovery && !withdrawn &&
-      hasNegativeVoiceEmotion(p.voiceEmotion) && !onlyNonImmediateContact(p.text)) update.serviceRecovery = 'negative_voice'
+      hasNegativeVoiceEmotion(p.voiceEmotion) && !explicitlyRefusesContact(p.text)) update.serviceRecovery = 'negative_voice'
   return update
 }
