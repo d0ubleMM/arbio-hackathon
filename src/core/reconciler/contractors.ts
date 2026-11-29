@@ -26,7 +26,7 @@ const LOOKAHEAD_MS = 14 * DAY_HOURS * HOUR_MS
 /** Due time assumed for a ticket that has none. */
 const DEFAULT_HORIZON_MS = DAY_HOURS * HOUR_MS
 
-function compareContractors(a: Contractor, b: Contractor): number {
+export function compareContractors(a: Contractor, b: Contractor): number {
   if (a.external !== b.external) return a.external ? 1 : -1
   const rank = (c: Contractor): number => (c.kind === undefined ? 1 : KIND_RANK[c.kind])
   if (rank(a) !== rank(b)) return rank(a) - rank(b)

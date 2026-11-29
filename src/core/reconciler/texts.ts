@@ -5,6 +5,9 @@ import { fill, pick } from '@shared/i18n'
  * Every text this module writes for people, in German and English. Craftsmen read the building's operating
  * language, guests their own. Back-office questions and the reasons on tickets are written in the
  * back-office language, German, as the decision module writes its questions, so that the inbox reads as one.
+ *
+ * One form of address in German: du, for guests, for colleagues in the back office and for craftsmen (their
+ * jobs page says du as well). No text here says Sie.
  */
 
 export const BACK_OFFICE_LANGUAGE: LanguageTag = 'de'
@@ -31,12 +34,12 @@ const TEXTS = {
   },
   jobNoPromises: {
     en: 'Please do not promise the guest any dates or money; our team takes care of that.',
-    de: 'Bitte sagen Sie dem Gast keine Termine und kein Geld zu; das übernimmt unser Team.',
+    de: 'Bitte sag dem Gast keine Termine und kein Geld zu; das übernimmt unser Team.',
   },
   accept: { en: 'Accept', de: 'Annehmen' },
   decline: { en: 'Decline', de: 'Ablehnen' },
   accessGuestPresent: { en: 'the guest is at home', de: 'der Gast ist zu Hause' },
-  accessEntryConsented: { en: 'the guest agreed that you may enter', de: 'der Gast ist einverstanden, dass Sie hineingehen' },
+  accessEntryConsented: { en: 'the guest agreed that you may enter', de: 'der Gast ist einverstanden, dass du hineingehst' },
   accessUnknown: { en: 'please arrange it with our team before you go', de: 'bitte vorher mit unserem Team abstimmen' },
   accessWindow: { en: '{{access}}, {{window}}', de: '{{access}}, {{window}}' },
   outcomeWorked: { en: 'helped', de: 'hat geholfen' },
@@ -53,7 +56,7 @@ const TEXTS = {
   // Reminders and other notes for craftsmen.
   reminderAccept: {
     en: 'Reminder: can you take the job "{{title}}" in {{unit}}? Please accept or decline it on your jobs page.',
-    de: 'Erinnerung: Können Sie den Auftrag „{{title}}“ in {{unit}} übernehmen? Bitte auf der Auftragsseite annehmen oder ablehnen.',
+    de: 'Erinnerung: Kannst du den Auftrag „{{title}}“ in {{unit}} übernehmen? Bitte auf der Auftragsseite annehmen oder ablehnen.',
   },
   reminderReport: {
     en: 'How did the visit in {{unit}} go ({{window}})? Please add a report to the job.',
@@ -65,19 +68,19 @@ const TEXTS = {
   },
   jobMerged: {
     en: 'The job "{{title}}" in {{unit}} is now part of a job for the whole building. We will send you the new job if it is yours.',
-    de: 'Der Auftrag „{{title}}“ in {{unit}} ist jetzt Teil eines Auftrags für das ganze Haus. Falls er bei Ihnen bleibt, schicken wir Ihnen den neuen Auftrag.',
+    de: 'Der Auftrag „{{title}}“ in {{unit}} ist jetzt Teil eines Auftrags für das ganze Haus. Falls er bei dir bleibt, schicken wir dir den neuen Auftrag.',
   },
   entryWithdrawn: {
     en: 'Please note for "{{title}}" in {{unit}}: the guest no longer agrees that you go in alone. Please do not enter the flat without the guest; our team will arrange the time with you.',
-    de: 'Bitte beachten zu „{{title}}“ in {{unit}}: Der Gast ist nicht mehr einverstanden, dass Sie allein hineingehen. Bitte betreten Sie die Wohnung nicht ohne den Gast; unser Team stimmt die Zeit mit Ihnen ab.',
+    de: 'Bitte beachten zu „{{title}}“ in {{unit}}: Der Gast ist nicht mehr einverstanden, dass du allein hineingehst. Bitte betritt die Wohnung nicht ohne den Gast; unser Team stimmt die Zeit mit dir ab.',
   },
   costApproved: {
     en: 'Your estimate for "{{title}}" is approved. Please go ahead.',
-    de: 'Ihr Kostenvoranschlag für „{{title}}“ ist freigegeben. Bitte machen Sie weiter.',
+    de: 'Dein Kostenvoranschlag für „{{title}}“ ist freigegeben. Bitte mach weiter.',
   },
   costRejected: {
     en: 'Please do not continue with "{{title}}" for now; our team will get in touch with you.',
-    de: 'Bitte machen Sie mit „{{title}}“ vorerst nicht weiter; unser Team meldet sich bei Ihnen.',
+    de: 'Bitte mach mit „{{title}}“ vorerst nicht weiter; unser Team meldet sich bei dir.',
   },
 
   // Guests: building emergencies (HOW_WE_WORK #11: an update at least every 30 minutes). German with du.
@@ -213,7 +216,7 @@ const TEXTS = {
   },
   availabilityEnquiry: {
     en: 'Could you offer the earliest emergency visit and the next regular appointment? Please include the call-out fee, hourly rate and any surcharges. Please wait for a separate booking before travelling.',
-    de: 'Welche Termine können Sie im Notdienst und zum regulären Tarif anbieten? Bitte nennen Sie Anfahrt, Stundensatz und Zuschläge. Bitte warten Sie vor der Anfahrt auf einen gesonderten Auftrag.',
+    de: 'Welche Termine kannst du im Notdienst und zum regulären Tarif anbieten? Bitte nenne Anfahrt, Stundensatz und Zuschläge. Bitte warte vor der Anfahrt auf einen gesonderten Auftrag.',
   },
   qAfterHoursTwo: {
     en: 'For {{work}} in {{place}}, the directory lists an after-hours fee of {{fee}} for {{name}} and the next regular shift on {{slot}}. Availability is unconfirmed. Which option may we book?',
@@ -283,12 +286,12 @@ const TEXTS = {
   },
   qBuildingText: {
     en: 'Please call the building management’s emergency line{{who}} about "{{work}}" in {{place}} and note the answer here.',
-    de: 'Bitte rufen Sie den Notdienst der Hausverwaltung{{who}} wegen „{{work}}“ in {{place}} an und notieren Sie die Antwort hier.',
+    de: 'Bitte ruf den Notdienst der Hausverwaltung{{who}} wegen „{{work}}“ in {{place}} an und notiere die Antwort hier.',
   },
   // The on-call alert (questions.ts, onCallAlertPhase): urgent work of Property Management is also phoned through.
   qOnCallText: {
     en: '{{night}}Please call {{who}} now and note the answer here: "{{work}}" in {{place}}.',
-    de: '{{night}}Bitte rufen Sie sofort {{who}} an und notieren Sie die Antwort hier: „{{work}}“ in {{place}}.',
+    de: '{{night}}Bitte ruf sofort {{who}} an und notiere die Antwort hier: „{{work}}“ in {{place}}.',
   },
   qOnCallNight: { en: 'Night phone{{name}}: ', de: 'Nachtdienst{{name}}: ' },
   onCallPerson: { en: '{{name}} (on call for Property Management)', de: '{{name}} (Rufbereitschaft Property Management)' },
@@ -315,6 +318,96 @@ const TEXTS = {
     en: 'Only the building management can repair the building’s own systems and say when they work again; nobody from Arbio touches them (HOW_WE_WORK #11). Call again after 15 minutes without a plan; the guests get an update every 30 minutes.',
     de: 'Nur die Hausverwaltung kann die Anlagen des Hauses reparieren und sagen, wann sie wieder laufen; niemand von Arbio fasst sie an (HOW_WE_WORK #11). Ohne Plan nach 15 Minuten erneut anrufen; die Gäste bekommen alle 30 Minuten ein Update.',
   },
+
+  // The not-accepted question (tick.ts, silentContractor): who is next, as tap options, and what the answer did.
+  optGiveTo: { en: 'Give it to {{name}}{{when}}', de: 'An {{name}} geben{{when}}' },
+  optGiveWhen: { en: ' ({{window}})', de: ' ({{window}})' },
+  optKeepWaiting: { en: 'Leave it with {{name}}, I will call', de: 'Bei {{name}} lassen, ich rufe an' },
+  qSilentBasisNow: {
+    en: '{{name}} is next for this work in this building and can come in time.',
+    de: '{{name}} ist als Nächstes für diese Arbeit in diesem Haus eingeteilt und kann rechtzeitig kommen.',
+  },
+  qSilentBasisLater: {
+    en: '{{name}} is next for this work in this building; the earliest regular slot is {{window}}.',
+    de: '{{name}} ist als Nächstes für diese Arbeit in diesem Haus eingeteilt; der früheste reguläre Termin ist {{window}}.',
+  },
+  qSilentBasisNobody: {
+    en: 'Nobody else on the roster can take this work in this building.',
+    de: 'Sonst kann niemand aus dem Team diese Arbeit in diesem Haus übernehmen.',
+  },
+  reasonReassigned: {
+    en: 'The back office gave the job to {{to}} because {{from}} did not answer: {{said}}',
+    de: 'Das Backoffice hat den Auftrag an {{to}} gegeben, weil {{from}} nicht reagiert hat: {{said}}',
+  },
+  reasonKeptWaiting: {
+    en: 'The back office leaves the job with {{name}} and calls: {{said}}',
+    de: 'Das Backoffice lässt den Auftrag bei {{name}} und ruft an: {{said}}',
+  },
+  reasonReassignNobody: {
+    en: 'The answer names nobody who can take the job now, so it stays with {{name}}: {{said}}',
+    de: 'Die Antwort nennt niemanden, der den Auftrag jetzt übernehmen kann; er bleibt bei {{name}}: {{said}}',
+  },
+  declineWithdrawn: {
+    en: 'Withdrawn by the back office: no answer to the job.',
+    de: 'Vom Backoffice zurückgezogen: keine Reaktion auf den Auftrag.',
+  },
+  jobReassigned: {
+    en: 'The job "{{title}}" in {{unit}} has been given to someone else. There is nothing more for you to do. Thank you!',
+    de: 'Der Auftrag „{{title}}“ in {{unit}} wurde anders vergeben. Du musst nichts mehr tun. Vielen Dank!',
+  },
+
+  // Tap options of the other exception questions, from fixed terms.
+  optTakeMyself: { en: 'I take this on myself', de: 'Ich übernehme das selbst' },
+  optEngageExternal: { en: 'I engage an external firm', de: 'Ich beauftrage eine externe Firma' },
+  optBuildingRepair: { en: 'Reached, the repair is ordered', de: 'Erreicht, Reparatur ist beauftragt' },
+  optBuildingNoDate: { en: 'Reached, no date yet', de: 'Erreicht, noch kein Termin' },
+  optNobodyReached: { en: 'Nobody reached', de: 'Niemand erreicht' },
+  optOnCallTakes: { en: 'Reached, takes it on', de: 'Erreicht, übernimmt' },
+  optOnCallCannot: { en: 'Reached, cannot take it on', de: 'Erreicht, kann nicht übernehmen' },
+  optClarifyWithFirm: { en: 'I clarify this with the firm', de: 'Ich kläre das mit dem Betrieb' },
+  optTakeApproval: { en: 'I take over the approval', de: 'Ich übernehme die Freigabe' },
+  optDropOffer: { en: 'Do not pursue this offer', de: 'Angebot nicht weiterverfolgen' },
+  reasonOfficeAnswer: { en: 'Answer from the back office: {{said}}', de: 'Antwort aus dem Backoffice: {{said}}' },
+  reasonTakenByOffice: { en: 'The back office takes this on itself: {{said}}', de: 'Das Backoffice übernimmt das selbst: {{said}}' },
+  reasonReferredByOffice: {
+    en: 'The back office gave the job to {{team}}: {{said}}',
+    de: 'Das Backoffice hat den Auftrag an {{team}} gegeben: {{said}}',
+  },
+
+  // A cost that no rule could approve (react.ts, onCostEstimate).
+  qEstimateNoCaseWhy: {
+    en: 'This job has no guest case, so the cost rules cannot be checked: a person decides.',
+    de: 'Zu diesem Auftrag gibt es keinen Gastfall, an dem die Kostenregeln geprüft werden können: Eine Person entscheidet.',
+  },
+  qEstimateRefusedText: {
+    en: '{{name}} names {{amount}} for: {{work}} in {{place}}. The rules do not allow it. What happens with the estimate?',
+    de: '{{name}} nennt {{amount}} für: {{work}} in {{place}}. Die Regeln erlauben das nicht. Was passiert mit dem Kostenvoranschlag?',
+  },
+  qEstimateRefusedWhy: {
+    en: 'The rules refuse this cost{{rules}}, so the assistant cannot approve it.',
+    de: 'Die Regeln lehnen diese Kosten ab{{rules}}; der Assistent kann sie nicht freigeben.',
+  },
+
+  // Contractor offers (contractor-quotes.ts): labels from fixed terms, never the firm's own wording.
+  quoteNoPrice: { en: 'no price quoted', de: 'ohne bezifferten Preis' },
+  termSurcharge: { en: 'emergency surcharge', de: 'Notdienstzuschlag' },
+  termCallOut: { en: 'call-out fee', de: 'Anfahrtspauschale' },
+  termPlusHours: { en: 'plus working time', de: 'zzgl. Arbeitszeit' },
+  termNormalRate: { en: 'normal rate', de: 'Normaltarif' },
+  termWeekend: { en: 'weekend', de: 'Wochenende' },
+  termPlusMaterial: { en: 'plus material', de: 'zzgl. Material' },
+  qQuoteChoose: { en: 'Which offer from {{name}} should be booked?', de: 'Welches Angebot von {{name}} soll verbindlich beauftragt werden?' },
+  qQuoteMissing: {
+    en: '{{name}} has not named a bookable offer. Who gets a current offer?',
+    de: '{{name}} hat kein buchbares Angebot genannt. Wer holt ein aktuelles Angebot ein?',
+  },
+  optOtherFirm: { en: 'I engage another firm', de: 'Ich beauftrage einen anderen Betrieb' },
+  optFetchOffer: { en: 'I get a current offer by phone', de: 'Ich hole telefonisch ein aktuelles Angebot ein' },
+  qQuoteMissingBasis: {
+    en: 'Only a person can agree a date and a price with the firm.',
+    de: 'Einen Termin und einen Preis kann nur eine Person mit dem Betrieb vereinbaren.',
+  },
+  theFirm: { en: 'The firm', de: 'Der Betrieb' },
 } satisfies Record<string, LocalizedText>
 
 export type TextKey = keyof typeof TEXTS
@@ -356,6 +449,21 @@ export function teamWord(team: Team, language: LanguageTag): string {
   return pick(TEAM_WORDS[team], language)
 }
 
+/** The teams by the names the back office uses, for tap options ("Reinigung", "Property Management"). */
+const TEAM_NAMES: Record<Team, LocalizedText> = {
+  maintenance: { en: 'Maintenance', de: 'Technik' },
+  cleaning: { en: 'Cleaning', de: 'Reinigung' },
+  local_ops: { en: 'Property Management', de: 'Property Management' },
+  guest_comms: { en: 'Guest Communication', de: 'Guest Communication' },
+  guest_experience: { en: 'Guest Experience', de: 'Guest Experience' },
+  central_ops: { en: 'Central Ops', de: 'Central Ops' },
+  finance: { en: 'FinOps', de: 'FinOps' },
+}
+
+export function teamName(team: Team, language: LanguageTag): string {
+  return pick(TEAM_NAMES[team], language)
+}
+
 /** A dash between words (spaced hyphen, en or em dash), or an en or em dash on its own. */
 const DASH = /\s+[-\u2013\u2014]\s+|\s*[\u2013\u2014]\s*/
 
@@ -376,12 +484,19 @@ export function undash(text: string): string {
   return result
 }
 
+/** A title that opens with its urgency ("DRINGEND: ...", "DRINGEND für den Gast: ...", "URGENT: ..."). */
+const URGENCY_MARK = /^(?:dringend|eilt|notfall|urgent|emergency)\b/i
+
 /**
  * The first part of a long internal title, without dashes: "No heating – check and repair ..." and
  * "No heating: check and repair ..." both become "No heating" (the seed playbooks write the detail after a colon).
+ * A title that opens with its urgency keeps the words after it: "DRINGEND: keine Heizung mit kleinem Kind: heute
+ * prüfen" becomes "DRINGEND: keine Heizung mit kleinem Kind", never "DRINGEND" alone.
  */
 export function shortTitle(title: string): string {
-  const head = (title.split(DASH)[0] ?? title).split(/:\s/)[0] ?? title
+  const parts = (title.split(DASH)[0] ?? title).split(/:\s/)
+  const first = parts[0] ?? title
+  const head = URGENCY_MARK.test(first.trim()) && parts[1] !== undefined && parts[1].trim() !== '' ? `${first}: ${parts[1]}` : first
   const cut = undash(head)
   return cut.length > 120 ? `${cut.slice(0, 117)}...` : cut
 }

@@ -1,4 +1,4 @@
-import type { ContractorQuote, CoreDeps, ExternalMessageInterpreted, Money, NewEvent, QuestionAnswered, QuestionState, TicketState, WorldState } from '@core/contracts'
+import type { ContractorQuote, CoreDeps, ExternalMessageInterpreted, LanguageTag, Money, NewEvent, QuestionAnswered, QuestionState, TicketState, WorldState } from '@core/contracts'
 import { localParts } from '../decision/time'
 import { operatingLanguage, ticketCleaner } from './brief'
 import { namedContractor, timeZoneOf } from './contractors'
@@ -6,7 +6,7 @@ import { policyVerdict, ruleOf, withoutUnreachable } from './dispatch'
 import { dispatchEvents } from './dispatch-events'
 import { knowledgeScopeOf, RECONCILER, urgencyFor } from './keys'
 import { isCallOutQuestion, questionsOfTicket } from './questions'
-import { BACK_OFFICE_LANGUAGE } from './texts'
+import { BACK_OFFICE_LANGUAGE, say, type TextKey } from './texts'
 import { formatClock, formatLocal, formatMoney, formatWindow } from './time'
 
 const L = BACK_OFFICE_LANGUAGE
@@ -63,19 +63,50 @@ function sourceSupports(source: string, option: Pick<Option, 'window' | 'cost'>,
   })
 }
 
-function offeredTerms(option: Pick<Option, 'note' | 'cost'>, language: string): string {
+/** "No surcharge" names the normal rate, not a surcharge: such phrases are read first and taken out. */
+const NO_SURCHARGE = /\b(?:no|without|ohne|kein(?:e[nr]?)?)\s+(?:surcharge|zuschlag|aufschlag|aufpreis)\w*/gi
+
+/** What a note about an offer can say, as fixed terms. Anything else stays in the firm's own wording (the "why"). */
+const TERM_WORDS: readonly [RegExp, TextKey][] = [
+  [/surcharge|zuschlag|aufschlag|notdienst|emergency rate|night rate/i, 'termSurcharge'],
+  [/call[- ]?out|anfahrt/i, 'termCallOut'],
+  [/plus (?:hours|labou?r|working time|stunden)|hourly|zzgl\.? ?(?:stunden|arbeitszeit)|zuz(?:ü|ue)glich (?:stunden|arbeitszeit)|stundensatz|nach aufwand/i, 'termPlusHours'],
+  [/material|ersatzteil|\bparts\b|\bteile\b/i, 'termPlusMaterial'],
+  [/normal|regular|regul(?:ä|ae)r|standard rate|standardtarif/i, 'termNormalRate'],
+]
+
+/**
+ * The conditions of an offer for a label or a job card: the price and fixed terms in the reader's language
+ * ("180,00 EUR · Anfahrtspauschale, zzgl. Arbeitszeit"). The note itself comes from a model that read the
+ * firm's message, in whatever language; it is never shown as it is.
+ */
+export function quoteTerms(option: Pick<Option, 'note' | 'cost'>, language: LanguageTag): string {
   const price = option.cost && formatMoney(option.cost, language)
-  return [price, option.note].filter(Boolean).join(' · ') || (language.startsWith('de') ? 'Ohne bezifferten Preis' : 'No price quoted')
+  const note = option.note ?? ''
+  const plain = note.replace(NO_SURCHARGE, ' ')
+  const keys = TERM_WORDS.filter(([pattern]) => pattern.test(plain)).map(([, key]) => key)
+  if (plain !== note && !keys.includes('termNormalRate')) keys.push('termNormalRate')
+  const terms = keys.map((key) => say(key, language)).join(', ')
+  return [price, terms].filter(Boolean).join(' · ') || say('quoteNoPrice', language)
+}
+
+export function isQuoteQuestion(question: Pick<QuestionState, 'bundleKey'>): boolean {
+  return question.bundleKey.startsWith('contractor_quote|')
 }
 
 function ask(ticket: TicketState, quote: ContractorQuote, contractorId: NonNullable<TicketState['contractorId']>, deps: CoreDeps, why: string): NewEvent {
   const contractor = deps.directory.getContractor(contractorId)
-  const name = contractor?.name ?? 'Der Dienstleister'
+  const name = contractor?.name ?? say('theFirm', L)
+  const choose = quote.options.length > 0
+  // Nothing bookable was offered: one question with a proposal to tap, instead of an instruction without an answer.
+  const fetch = say('optFetchOffer', L)
   return { actor: RECONCILER, payload: {
     type: 'question.asked', questionId: deps.ids.next('question'), team: 'local_ops', urgency: urgencyFor(ticket.priority),
-    caseIds: [...ticket.caseIds], ticketId: ticket.id, kind: 'approval', subject: { kind: 'external_contractor', ticketId: ticket.id, contractorId, quote },
-    text: quote.options.length > 0 ? `Welches Angebot von ${name} soll verbindlich beauftragt werden?` : `Bitte hole von ${name} ein aktuelles Angebot ein.`,
-    why: `${why} Wortlaut des Betriebs: „${quote.source}“`, options: quote.options.map((o) => o.label), scopeHint: knowledgeScopeOf(ticket.scope),
+    caseIds: [...ticket.caseIds], ticketId: ticket.id, kind: choose ? 'approval' : 'exception', subject: { kind: 'external_contractor', ticketId: ticket.id, contractorId, quote },
+    text: say(choose ? 'qQuoteChoose' : 'qQuoteMissing', L, { name }),
+    why: `${why} Wortlaut des Betriebs: „${quote.source}“`,
+    ...(choose ? { options: quote.options.map((o) => o.label) } : { options: [fetch, say('optOtherFirm', L)], proposal: { answer: fetch, basis: say('qQuoteMissingBasis', L) } }),
+    scopeHint: knowledgeScopeOf(ticket.scope),
     bundleKey: `contractor_quote|${ticket.id}|${quote.enquiryEffectId}|${quote.messageId}`,
   } }
 }
@@ -111,7 +142,7 @@ export function receiveContractorQuote(world: WorldState, message: ExternalMessa
     const terms = { ...(offered.cost === undefined ? {} : { cost: offered.cost }), ...(note ? { note } : {}) }
     const { window } = offered
     const slot = window.from === window.to ? formatLocal(window.from, zone, L) : formatWindow(window, zone, L)
-    const label = `${slot} · ${offeredTerms(terms, L)}`
+    const label = `${slot} · ${quoteTerms(terms, L)}`
     if (!options.some((o) => o.label === label)) options.push({ label, window, ...terms })
   }
   const quote = { enquiryEffectId: enquiry.effectId, messageId: message.messageId, receivedAt: receipt.at, source, options }
@@ -125,6 +156,12 @@ export function approveContractorQuote(world: WorldState, ticket: TicketState, q
   if (question.subject.kind !== 'external_contractor' || !question.subject.quote || !question.subject.contractorId ||
       (ticket.status !== 'open' && ticket.status !== 'declined') || question.team !== 'local_ops' || answer.decision === 'reject') return []
   const { contractorId, quote } = question.subject
+  // The question offered nothing to book: the answer says who gets an offer. It is kept on the ticket, the
+  // ticket shows that a person is on it, and nobody is asked the same thing again.
+  if (quote.options.length === 0) {
+    const said = ticketCleaner(world, ticket, deps, L)(answer.understoodAs.trim() === '' ? answer.answerText.trim() : answer.understoodAs.trim())
+    return [{ actor: RECONCILER, payload: { type: 'ticket.updated', ticketId: ticket.id, changes: { deskProgress: 'working' }, reason: say('reasonTakenByOffice', L, { said }) } }]
+  }
   const contractor = namedContractor(withoutUnreachable(world, ticket), contractorId, deps)
   const current = quote.options.filter((o) => available(o, deps.clock.now().getTime()))
   const choice = current.find((o) => o.label === answer.answerText.trim())
@@ -140,10 +177,10 @@ export function approveContractorQuote(world: WorldState, ticket: TicketState, q
       'Die geltende Richtlinie erlaubt diese Beauftragung nicht. Bitte kläre die Freigabe im zuständigen Team.'
     return [{ actor: RECONCILER, payload: { type: 'question.asked', questionId: deps.ids.next('question'), kind: 'exception',
       subject: { kind: 'free' }, team: 'local_ops', caseIds: [...ticket.caseIds], ticketId: ticket.id, urgency: urgencyFor(ticket.priority),
-      text: why, why: `Angebot von ${contractor.name}: ${choice.label}`, scopeHint: knowledgeScopeOf(ticket.scope), bundleKey: `${question.bundleKey}|authorization` } }]
+      text: why, why: `Angebot von ${contractor.name}: ${choice.label}`, options: [say('optTakeApproval', L), say('optDropOffer', L)], scopeHint: knowledgeScopeOf(ticket.scope), bundleKey: `${question.bundleKey}|authorization` } }]
   }
   const language = operatingLanguage(ticket.scope, deps)
-  const terms = offeredTerms(choice, language)
+  const terms = quoteTerms(choice, language)
   return dispatchEvents(world, ticket, contractor, deps, { window: choice.window, windowReason: `Freigegebenes Angebot von ${contractor.name}: ${choice.label}`,
     quoteTerms: language.startsWith('de') ? `Bestätigte Angebotskonditionen: ${terms}` : `Confirmed quote terms: ${terms}` })
 }

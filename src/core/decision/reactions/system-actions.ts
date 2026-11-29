@@ -9,7 +9,7 @@ import type {
   SystemActionRule,
   WorldState,
 } from '@core/contracts'
-import { agentMaySpeak as agentFacingCase, caseOf, emit, evaluatePolicy, guestMessage, playbookOf, requestVerification, type ReactionInput } from './context'
+import { agentMaySpeak as agentFacingCase, caseOf, emit, evaluatePolicy, factsAsserted, guestMessage, playbookOf, requestVerification, type ReactionInput } from './context'
 import { viewOf } from '../case-view'
 import { keyBoxUnavailable } from '../execute-office'
 import { local, say } from './messages'
@@ -18,6 +18,9 @@ import { local, say } from './messages'
  * System actions (resend a code, grant a late check-out) that were waiting for a one-time code or a person's
  * approval, and what the guest is told once the action ran.
  */
+
+/** The system action that reveals the code of the backup key box (data/seed/playbooks/access.ts). */
+export const BACKUP_KEY_CODE_RULE = 'send_backup_key_code'
 
 export interface PendingSystemAction {
   rule: SystemActionRule
@@ -109,11 +112,18 @@ export function onSystemActionCompleted(input: ReactionInput<SystemActionComplet
   if (c === undefined || c.status === 'resolved') return []
   const rule = ruleOf(input, c, p.ruleId)
   if (p.ok) {
-    return rule === undefined ? [] : emit(input, [guestMessage(input.deps, c, 'info', local(rule.confirmation, c.language))])
+    if (rule === undefined) return []
+    const said = guestMessage(input.deps, c, 'info', local(rule.confirmation, c.language))
+    // The code of the backup key box is out: from now on "open the key box" may be offered (the playbook's
+    // step waits for this fact). The fact says that a code was delivered, never which one.
+    if (p.ruleId !== BACKUP_KEY_CODE_RULE) return emit(input, [said])
+    const delivered = factsAsserted(c.id, 'lookup', [{ key: 'access.backup_code_sent', value: true, provenance: 'system', at: input.event.at }])
+    return emit(input, [said, delivered])
   }
-  if (p.ruleId === 'send_backup_key_code' && p.detail === 'no_secret' && agentFacingCase(c)) {
+  // No code that may go out, or the guest's own stay is not running: the on-call team takes it from here.
+  if (p.ruleId === BACKUP_KEY_CODE_RULE && (p.detail === 'no_secret' || p.detail === 'outside_stay') && agentFacingCase(c)) {
     const view = viewOf(input.world,c.id,input.deps)
-    if (view) return keyBoxUnavailable(view)
+    if (view) return keyBoxUnavailable(view, p.detail === 'outside_stay' ? 'outside_stay' : 'no_code')
   }
   if (p.detail === 'precondition_failed' && rule?.refusal !== undefined) {
     return emit(input, [guestMessage(input.deps, c, 'info', local(rule.refusal, c.language))])

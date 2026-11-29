@@ -1,8 +1,10 @@
 import type { NewEvent, TicketPriority, TicketState } from '@core/contracts'
 import { pick } from '@shared/i18n'
 import type { CaseView } from './case-view'
-import { guestUnaware, isUrgentPriority, ticketsOf } from './case-view'
+import { guestUnaware, higherPriority, isUrgentPriority, ticketsOf } from './case-view'
 import { GUEST_TEXT, say } from './messages'
+import { verificationPending } from './menu'
+import { withNightLine } from './night-phone'
 import { casePriority, holdingMessage, questionUrgency } from './office'
 import { heatingNotice, noticeReply } from './reactions/heating-notice'
 import { guestMessage } from './say'
@@ -74,17 +76,29 @@ function knownStatus(view: CaseView): NewEvent[] | undefined {
     const ticket = ticketsOf(view).find(t => t.status !== 'closed' && t.scope.level === 'building' && t.skill === 'building_management')
     return [guestMessage(view, 'status', noticeReply(view.case, view.deps, notice), ticket && { ticketId: ticket.id })]
   }
-  if (view.case.plan?.status === 'proposed') return [guestMessage(view, 'status', say(GUEST_TEXT.statusPlanWaiting, language))]
+  // Work that is already under way is named first: "as soon as you confirm, we get started" would contradict
+  // an emergency job that started without waiting for the plan. The most urgent running job is the one told.
   const running = ticketsOf(view).filter(ticket => ON_IT.has(ticket.status))
-  const first = running[0]
+  const first = running.reduce<TicketState | undefined>(
+    (best, ticket) => (best === undefined || (ticket.priority !== best.priority && higherPriority(ticket.priority, best.priority) === ticket.priority) ? ticket : best),
+    undefined,
+  )
+  const planOpen = view.case.plan?.status === 'proposed'
   if (first !== undefined) {
-    return [guestMessage(view, 'status', ticketStatus(view, first), { ticketId: first.id })]
+    const status = ticketStatus(view, first)
+    const text = planOpen ? `${status} ${say(GUEST_TEXT.statusRunningPlanOpen, language)}` : status
+    return [guestMessage(view, 'status', withNightLine(view, text), { ticketId: first.id })]
   }
+  if (planOpen) return [guestMessage(view, 'status', withNightLine(view, say(GUEST_TEXT.statusPlanWaiting, language)))]
   return undefined
 }
 
 /** What happens next for this case, in one or two sentences, and until when. */
 export function statusReply(view: CaseView): NewEvent[] {
+  // The one-time code for a secret is out and not typed in yet: that is what the guest is waiting on.
+  if (verificationPending(view)) {
+    return [guestMessage(view, 'status', withNightLine(view, say(GUEST_TEXT.verificationWaiting, view.case.language), { repeat: true }))]
+  }
   const known = knownStatus(view)
   if (known !== undefined) return known
   const open = view.deps.state.openQuestionsOfCase(view.world, view.case.id)

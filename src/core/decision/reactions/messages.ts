@@ -25,6 +25,12 @@ export const MESSAGES = {
     de: 'Vielen Dank. Eine Kollegin oder ein Kollege aus unserem Team sieht sich dein Anliegen persönlich an und antwortet dir hier {{by}}.',
   },
 
+  // A guest writes into a case a person has
+  handoverAck: {
+    en: 'Thank you, your message has arrived. I have passed it to the colleague who has your request. You will get a reply here {{by}}.',
+    de: 'Danke, deine Nachricht ist angekommen. Ich habe sie an die Kollegin oder den Kollegen weitergegeben, bei dem dein Anliegen liegt. Du bekommst hier {{by}} eine Antwort.',
+  },
+
   // Plan
   correctionAck: {
     en: 'Thank you for the correction. I will adjust the plan and show it to you again in a moment.',

@@ -4,18 +4,32 @@ import type {
   NewEvent,
   PayloadOf,
   QuestionState,
+  Team,
   TicketState,
   TicketWorkReported,
   WorldState,
 } from '@core/contracts'
 import { operatingLanguage, ticketCleaner } from './brief'
 import { namedContractor, nextWorkingSlot, pickContractor, timeZoneOf, windowInTime } from './contractors'
-import { contractorNote, dispatchEvents, placeLabel } from './dispatch-events'
-import { approveContractorQuote, receiveContractorQuote, currentContractorQuote } from './contractor-quotes'
+import { contractorNote, dispatchEvents } from './dispatch-events'
+import { approveContractorQuote, isQuoteQuestion, receiveContractorQuote, currentContractorQuote } from './contractor-quotes'
 import { approvalLapsed, callOutHolds, dispatchApproved, dispatchEarliest, policyVerdict, withoutUnreachable } from './dispatch'
 import { referralKey, RECONCILER, REFERRAL_RULE_ID } from './keys'
-import { chosenOption, costEstimateQuestion, isBuildingSystemWork, isCallOutQuestion, isOnCallAlert, noContractorQuestion, pinnedContractorId, questionsOfTicket } from './questions'
-import { BACK_OFFICE_LANGUAGE, say, shortTitle } from './texts'
+import {
+  chosenOption,
+  costEstimateQuestion,
+  isBuildingSystemWork,
+  isCallOutQuestion,
+  isOnCallAlert,
+  isReferralQuestion,
+  pinnedContractorId,
+  questionsOfTicket,
+  referralQuestion,
+  referralTeams,
+  refusedEstimateQuestion,
+} from './questions'
+import { isSilentQuestion, onSilentAnswer } from './reassign'
+import { BACK_OFFICE_LANGUAGE, say, shortTitle, teamName } from './texts'
 import { formatMoney } from './time'
 
 const L = BACK_OFFICE_LANGUAGE
@@ -67,9 +81,13 @@ function referToOtherTeam(world: WorldState, ticket: TicketState, report: Ticket
   const name = deps.directory.getContractor(report.contractorId)?.name ?? say('theCraftsman', L)
   if (otherTeam === undefined || otherTeam === ticket.team) {
     if (questionsOfTicket(world, ticket, 'no_contractor').some((q) => q.status === 'open')) return []
-    const why = say('qReferralWhy', L, { name })
-    return [noContractorQuestion(world, ticket, undefined, why, deps, say('qReferralText', L, { name, place: placeLabel(world, ticket, deps) }))]
+    return [referralQuestion(world, ticket, name, deps)]
   }
+  return referTo(ticket, otherTeam, name, deps)
+}
+
+/** The job goes to another team: the old ticket is superseded by one for that team, with the same brief. */
+function referTo(ticket: TicketState, otherTeam: Team, name: string, deps: CoreDeps): NewEvent[] {
   const language = operatingLanguage(ticket.scope, deps)
   return [
     { actor: RECONCILER, payload: { type: 'ticket.closed', ticketId: ticket.id, reason: 'superseded' } },
@@ -99,14 +117,25 @@ function onCostEstimate(world: WorldState, ticket: TicketState, report: TicketWo
   const amount = report.details.costEstimate
   if (amount === undefined) return []
   const verdict = policyVerdict(world, ticket, { kind: 'contractor_cost', ticketId: ticket.id, amount }, deps)
-  if (verdict?.outcome !== 'needs_staff_approval') return []
+  // Within what the assistant may approve: nothing to ask.
+  if (verdict?.outcome === 'allow' || verdict?.outcome === 'allow_clipped') return []
+  // One question per estimate: a report that repeats an amount already put to the back office asks nothing new.
+  const asked = questionsOfTicket(world, ticket, 'contractor_cost').some(
+    (q) => q.status === 'open' && !isCallOutQuestion(q, ticket, deps) && q.amount?.amountMinor === amount.amountMinor && q.amount.currency === amount.currency,
+  )
+  if (asked) return []
   // What the craftsman wrote is free text: each part passes the cleaner before it is quoted in the question.
   const clean = ticketCleaner(world, ticket, deps, L)
   const note = [report.details.cause, report.details.partNeeded, report.details.workDone]
     .filter((s): s is string => s !== undefined && s.trim() !== '')
     .map(clean)
     .join('; ')
-  return [costEstimateQuestion(world, ticket, deps.directory.getContractor(report.contractorId), amount, note.slice(0, 300), verdict, deps)]
+    .slice(0, 300)
+  const contractor = deps.directory.getContractor(report.contractorId)
+  // No rule could be checked (a job without a guest case), or the rules refuse the cost: a person decides, and
+  // the cost never disappears without a question.
+  if (verdict === undefined || verdict.outcome === 'needs_staff_approval') return [costEstimateQuestion(world, ticket, contractor, amount, note, verdict, deps)]
+  return [refusedEstimateQuestion(world, ticket, contractor, amount, note, verdict, deps)]
 }
 
 function reopenDoneTickets(world: WorldState, payload: PayloadOf<'resolution.reported'>, deps: CoreDeps): NewEvent[] {
@@ -147,11 +176,19 @@ function onAnswer(world: WorldState, payload: PayloadOf<'question.answered'>, de
     case 'contractor_cost':
       return onCostAnswer(world, ticket, question, payload, said, deps)
     case 'no_contractor':
+      if (isSilentQuestion(question, ticket, deps)) return onSilentAnswer(world, ticket, question, payload, said, deps)
+      if (isReferralQuestion(question, ticket, deps)) return onReferralAnswer(ticket, payload, said, deps)
       if (payload.decision === 'approve') return dispatchEarliest(world, ticket, question, deps)
+      // "I take this on myself": the ticket shows that a person of the team is on it.
+      if (saidExactly(payload, say('optTakeMyself', L)) && (ticket.status === 'open' || ticket.status === 'declined')) {
+        return [updated(ticket, { deskProgress: 'working' }, say('reasonTakenByOffice', L, { said }))]
+      }
       return [updated(ticket, {}, say('reasonNoContractorAnswer', L, { said }))]
     case 'free':
       if (isOnCallAlert(question, ticket, deps)) return [updated(ticket, {}, say('reasonOnCallCalled', L, { said }))]
-      return isBuildingSystemWork(ticket) ? [updated(ticket, {}, say('reasonBuildingCall', L, { said }))] : []
+      if (isBuildingSystemWork(ticket)) return [updated(ticket, {}, say('reasonBuildingCall', L, { said }))]
+      // The "please take over the approval" question after a contractor's offer: the answer is kept on the ticket.
+      return isQuoteQuestion(question) ? [updated(ticket, {}, say('reasonOfficeAnswer', L, { said }))] : []
     default:
       return []
   }
@@ -166,7 +203,7 @@ function onCostAnswer(
   deps: CoreDeps,
 ): NewEvent[] {
   // Either about an after-hours call-out (only while nobody holds the job) or about a craftsman's estimate.
-  if (!isCallOutQuestion(question, ticket, deps) || (ticket.status !== 'open' && ticket.status !== 'declined')) return estimateAnswered(world, ticket, payload, said, deps)
+  if (!isCallOutQuestion(question, ticket, deps) || (ticket.status !== 'open' && ticket.status !== 'declined')) return estimateAnswered(world, ticket, question, payload, said, deps)
   const reachable = withoutUnreachable(world, ticket)
   // The answer authorizes the option it chose and nothing else: "now" the call-out fee, "next" the regular slot.
   const option = chosenOption(question, payload)
@@ -195,7 +232,33 @@ function onCostAnswer(
   return dispatchEvents(world, ticket, contractor, deps, { callOutFee: fee })
 }
 
-function estimateAnswered(world: WorldState, ticket: TicketState, payload: PayloadOf<'question.answered'>, said: string, deps: CoreDeps): NewEvent[] {
+/** The answer is exactly this tap option (tapped, or restated word for word). */
+function saidExactly(payload: PayloadOf<'question.answered'>, option: string): boolean {
+  const wanted = option.trim().toLowerCase()
+  return [payload.value, payload.understoodAs, payload.answerText].some((s) => typeof s === 'string' && s.trim().toLowerCase() === wanted)
+}
+
+/** "Which team should take the job?": a tapped or named team gets it, anything else stays a note for a person. */
+function onReferralAnswer(ticket: TicketState, payload: PayloadOf<'question.answered'>, said: string, deps: CoreDeps): NewEvent[] {
+  const chosen = referralTeams(ticket).filter((team) => saidExactly(payload, teamName(team, L)))
+  const team = chosen.length === 1 ? chosen[0] : undefined
+  if (team === undefined || (ticket.status !== 'open' && ticket.status !== 'declined')) return [updated(ticket, {}, say('reasonNoContractorAnswer', L, { said }))]
+  const from = ticket.reports.findLast((r) => r.outcome === 'wrong_team')?.contractorId
+  const name = (from === undefined ? undefined : deps.directory.getContractor(from)?.name) ?? say('theCraftsman', L)
+  return [updated(ticket, {}, say('reasonReferredByOffice', L, { team: teamName(team, L), said })), ...referTo(ticket, team, name, deps)]
+}
+
+function estimateAnswered(world: WorldState, ticket: TicketState, question: QuestionState, payload: PayloadOf<'question.answered'>, said: string, deps: CoreDeps): NewEvent[] {
+  // A cost the rules refuse (kind exception) is never approved by an answer: "Ablehnen" stops the craftsman,
+  // anything else is a note for the person who sorts it out.
+  if (question.kind === 'exception') {
+    const stop = payload.decision === 'reject' || saidExactly(payload, say('optReject', L))
+    const events: NewEvent[] = [updated(ticket, {}, say(stop ? 'reasonEstimateRejected' : 'reasonOfficeAnswer', L, { said }))]
+    if (stop && ticket.contractorId !== undefined) {
+      events.push(contractorNote(world, ticket, ticket.contractorId, say('costRejected', operatingLanguage(ticket.scope, deps), { title: shortTitle(ticket.title) }), deps))
+    }
+    return events
+  }
   if (payload.decision === undefined) return []
   const language = operatingLanguage(ticket.scope, deps)
   const approved = payload.decision === 'approve'

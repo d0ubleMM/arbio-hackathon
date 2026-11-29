@@ -113,6 +113,10 @@ function installedList(mentions: StaleMention[]): string {
   return mentions.map((mention) => mention.installed).join(', ')
 }
 
+/**
+ * A back-office text: it goes to Guest Communication as a question without a case (askToCorrect below) and
+ * is never shown to a guest. Guest texts use du; this one keeps the formal address.
+ */
 function questionText(title: string, unitLabel: string, mentions: StaleMention[]): LocalizedText {
   const named = namedList(mentions)
   const installed = installedList(mentions)
