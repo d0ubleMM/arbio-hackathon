@@ -259,8 +259,8 @@ function ScopedGuestView({
     </footer>
     {videoHelpOpen && canCall && <Modal title={liveLabel} close={() => setVideoHelpOpen(false)} t={t}>
       {whatsapp ? <>
-        <p>{t('Öffne den Arbio-WhatsApp-Chat zu deiner Buchung. Beschreibe dort kurz dein Anliegen und bitte um einen Kameralink.',
-          'Open the Arbio WhatsApp chat for your booking. Briefly describe the issue and ask for a camera link.')}</p>
+        <p>{t('Ist dein WhatsApp-Chat schon mit deiner Buchung verbunden? Bitte dort um einen Kameralink. Wenn du deinen Aufenthalt noch verbinden musst, schreib hier im Gästechat an die Rezeption.',
+          'If your WhatsApp chat is already linked to your booking, ask for a camera link there. If you still need to connect your stay, message reception here in the guest chat.')}</p>
         <a className="pl-button solid" href={whatsapp} target="_blank" rel="noopener noreferrer">{t('Arbio-Chat in WhatsApp öffnen', 'Open Arbio chat in WhatsApp')}</a>
       </> : <p>{t('Für diesen Gastzugang ist WhatsApp gerade nicht verfügbar. Schreib uns hier im Chat oder ruf das Serviceteam an.',
         'WhatsApp is unavailable for this guest link right now. You can message us here or call the service team.')}</p>}
