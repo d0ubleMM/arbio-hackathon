@@ -30,12 +30,25 @@ const counter = z
 const headers = z.object({ connection: z.uuid(), sequence: counter, cursor: counter })
 type Side = 'guest' | 'staff'
 type Frame = { sequence: number; at: number; bytes: Uint8Array }
-type Participant = { id: string; generation: string; lastSeen: number; sequence: number; frames: Frame[]; authorized?: () => boolean }
+type Participant = { id: string; generation: string; lastSeen: number; joinedAt?: number; sequence: number; frames: Frame[]; authorized?: () => boolean }
 type Room = { call: string; guest?: Participant; staff?: Participant }
+
+/** Every live relay of this process, so the back office can see a guest waiting in a desk call (read-only). */
+const relays = new Set<() => { caseId: CaseId; staff: boolean; since: number }[]>()
+/** Desk calls carried over HTTPS audio in which the guest is connected right now. */
+export function relayCallsPresent() {
+  return [...relays].flatMap(list => list())
+}
 
 /** Authenticated routes supply the case, call generation and participant role. Raw audio only exists in transit. */
 export function createCallAudioRelay(now = Date.now) {
   const rooms = new Map<CaseId, Room>()
+  relays.add(() => {
+    const time = now()
+    const live = (seat?: Participant) => !!seat && time - seat.lastSeen < peerTtl
+    return [...rooms].filter(([, room]) => live(room.guest))
+      .map(([caseId, room]) => ({ caseId, staff: live(room.staff), since: room.guest!.joinedAt ?? room.guest!.lastSeen }))
+  })
   let timer: ReturnType<typeof setInterval> | undefined
   function discard(seat?: Participant) {
     if (!seat) return
@@ -139,6 +152,7 @@ export function createCallAudioRelay(now = Date.now) {
         authorized,
         sequence: 0,
         lastSeen: time - 100,
+        joinedAt: time,
         frames: [],
       }
     if (time - seat.lastSeen < 30) return new Response(null, { status: 429 })
