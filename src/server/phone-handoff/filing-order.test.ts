@@ -18,7 +18,7 @@ const clip = {
 }
 type Side = keyof typeof phrases.en
 
-it.each([
+const scenarios = [
   ['direct answer', 'filed'],
   ['direct German answer', 'filed'],
   ['earlier answer transcribed last', 'review'],
@@ -28,7 +28,10 @@ it.each([
   ['missing capture interval', 'review'],
   ['typed staff offer then spoken answer', 'filed'],
   ['typed staff and guest in a regular web call', 'filed'],
-] as const)('uses speech order at hangup: %s', async (scenario, expected) => {
+] as const
+
+it.each(scenarios.flatMap(([scenario, expected]) => [false,true].map(deskIntake => ({scenario,expected,deskIntake}))))(
+  'uses speech order at hangup: $scenario (internal desk $deskIntake)', async ({scenario,expected,deskIntake}) => {
   const { app, deps, clock, guestToken, staffCookie } = createHarness()
   const language = scenario === 'direct German answer' ? 'de' : 'en'
   const phrase = phrases[language]
@@ -47,7 +50,7 @@ it.each([
   const delayed = scenario === 'earlier answer transcribed last' ? 'guest'
     : scenario === 'earlier offer transcribed last' ? 'staff' : undefined
   const browser = createBrowserCalls({
-    deps, db, boundSender: () => phone, bridgeActive: room => room === bridge,
+    deps, db, deskIntake, boundSender: () => phone, bridgeActive: room => room === bridge,
     transcribe: async bytes => {
       const input = Buffer.from(bytes)
       const side = input.equals(clip.staff) ? 'staff' : 'guest'
@@ -62,7 +65,7 @@ it.each([
   try {
     const id = await deps.engine.openCase({ reservationId: asId('r_now'), channel: 'whatsapp', language })
     const ordinary = scenario === 'typed staff and guest in a regular web call'
-    const session = await browser.openSession(id, phone, ordinary ? undefined : bridge)
+    const session = await browser.openSession(id, phone, ordinary || deskIntake ? undefined : bridge)
     expect(session).toBeDefined()
     const { callId, token } = session!
     const root = { staff: '/api/staff/cases/' + id + '/phone/browser', guest: '/api/phone/web/' + token }
@@ -106,7 +109,7 @@ it.each([
         {
           ...(side === 'staff' && staffHeaders),
           'x-transcription-revision': revision,
-          ...(!ordinary && {
+          ...((deskIntake || !ordinary) && {
             'x-turn-capture-from': String(Date.now()),
             'x-turn-capture-until': String(Date.now()),
           }),

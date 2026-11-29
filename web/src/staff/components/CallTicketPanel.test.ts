@@ -267,6 +267,8 @@ it('shows the persisted automatic receipt and requires a separate action before 
   expect(pending).not.toContain('<form')
   const filed = renderCase('filed', [one.ticketId, 'archived-ticket'])
   expect(filed).toContain(one.title)
+  expect(filed).toContain('href="/staff/tickets?ticket=' + encodeURIComponent(one.ticketId) + '"')
+  expect(filed).not.toContain('href="/staff/tickets?ticket=archived-ticket"')
   expect(filed).toContain(one.ticketId)
   expect(filed).toContain('archived-ticket')
   expect(filed).not.toContain('<form')
