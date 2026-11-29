@@ -12,6 +12,7 @@ export function digits(input: string) {
 const number = /^[1-9]\d{6,14}$/
 export type WhatsAppConfig = VonageConfig & {
   nativeCalling?: NativeWhatsAppCallingConfig
+  operatorFiling?: boolean
   crewPhones?:ReadonlyMap<string,ContractorId>
   testPhone?: string
   testStay?: string
@@ -39,6 +40,7 @@ export function whatsappConfig(env: NodeJS.ProcessEnv): WhatsAppConfig | undefin
     throw Error('A sandbox handset requires one explicit number and reservation')
   return {
     nativeCalling: nativeWhatsAppCallingConfig(env),
+    operatorFiling: env.ARBIO_WHATSAPP_CALL_TICKETS !== 'automatic',
     crewPhones:enrolledCrew(env.ARBIO_WHATSAPP_CREW_PHONES,testPhone),
     applicationId,
     privateKeyPath,

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  BRIEF_MAX, INSTRUCTION_MAX, MIC_MAX_SECONDS, TITLE_MAX, clock, conversationMark, createBody, createCallTicketStore, createMicToggle, draftOf, draftOffer, emptyForm,
+  BRIEF_MAX, INSTRUCTION_MAX, MIC_MAX_SECONDS, TITLE_MAX, callEnded, clock, conversationMark, createBody, createCallTicketStore, createMicToggle, draftOf, draftOffer, emptyForm,
   errorSentence, isoFromLocal, localInput, mergeDraft, micErrorSentence, normalizeForm, readDraftAnswer,
   type ErrorKind, type MicError, type Recording,
 } from './callTicketLogic'
@@ -257,7 +257,42 @@ describe('ticket by hand (plan step 1)', () => {
   })
 })
 
+const readyView = (ref: string) => ({ callTicketFiling: { ref, status: 'operator' as const, ticketIds: [], draftReady: true as const },
+  status: 'open', messages: [], handledBy: 'team' })
+
 describe('draft from the call and correction in words (plan step 3)', () => {
+  it('opens a suggestion once for the bound room and keeps a discarded suggestion empty on later polls', async () => {
+    const net = fakeFetch({ status: 200, body: heating })
+    const { store, ready } = makeStore(net)
+    store.bindConversation('room')
+    await ready()
+    await store.proposeAfterCall(readyView('different-room'))
+    await Promise.all([store.proposeAfterCall(readyView('room')), store.proposeAfterCall(readyView('room'))])
+    expect(net.calls.map(call => [call.url, call.json])).toEqual([[DRAFT_URL, { automatic:true, conversation:{ref:'room'} }]])
+    expect(store.getState().form.title).toBe('Heizung prüfen')
+    store.bindConversation('room', true)
+    await store.proposeAfterCall(readyView('room'))
+    expect(store.getState().form).toEqual(emptyForm())
+    expect(net.calls).toHaveLength(1)
+  })
+
+  it('leaves a manually started form alone and allows an explicit retry after a failed suggestion', async () => {
+    const net = fakeFetch({status:503}, {status:200, body:heating})
+    const { store, ready } = makeStore(net)
+    await ready()
+    store.bindConversation('first')
+    store.edit('title','Eigener Auftrag')
+    await store.proposeAfterCall(readyView('first'))
+    expect(net.calls).toHaveLength(0)
+    expect(store.getState().form.title).toBe('Eigener Auftrag')
+    store.bindConversation('next', true)
+    await store.proposeAfterCall(readyView('next'))
+    await store.proposeAfterCall(readyView('next'))
+    expect(net.calls).toHaveLength(1)
+    await store.draftFromCall('mark')
+    expect(net.calls[1]?.json).toEqual({conversation:{ref:'next'}})
+    expect(store.getState().form.title).toBe('Heizung prüfen')
+  })
   it('reads the capabilities with the back-office header', async () => {
     const net = fakeFetch({ status: 200, body: { draft: true, speech: false } })
     const { store } = makeStore(net)
@@ -849,4 +884,159 @@ it('resolves an uncertain separate create before its inputs or request ID can ch
   await store.create()
   expect(net.calls[1]!.json).toEqual(net.calls[0]!.json)
   expect(store.getState()).toMatchObject({notice:'created',awaitingReceipt:false})
+})
+
+describe('proposal for the next ticket after the call', () => {
+  type Filing = { ref: string; status: 'operator' | 'approved' | 'automatic' | 'filed' | 'review'; ticketIds: string[]; draftReady?: true }
+  const after = (filing: Partial<Filing> = {}, status = 'open') => ({
+    callTicketFiling: { ref: 'room-1', status: 'operator' as const, ticketIds: [], draftReady: true as const, ...filing },
+    status, handledBy: 'assistant', messages: [{ id: 'm-1' }, { id: 'm-2' }],
+  })
+  async function bound(net: ReturnType<typeof fakeFetch>, capabilities = { draft: true, speech: true }) {
+    const made = makeStore(net)
+    made.store.bindConversation('room-1')
+    await made.ready(capabilities)
+    return made
+  }
+  const drafts = (net: ReturnType<typeof fakeFetch>) => net.calls.filter((call) => call.url === DRAFT_URL)
+
+  it('recognises an ended operator call that has no primary ticket yet', () => {
+    expect(callEnded(after())).toBe(true)
+    expect(callEnded(after({ draftReady: undefined }))).toBe(false)
+    expect(callEnded(after({ status: 'approved' }))).toBe(false)
+    expect(callEnded(after({ status: 'automatic' }))).toBe(false)
+    expect(callEnded(after({}, 'resolved'))).toBe(false)
+    expect(callEnded({ status: 'open' })).toBe(false)
+  })
+
+  it('drafts the proposal by itself once the call has ended, and creates nothing', async () => {
+    const net = fakeFetch({ status: 200, body: heating })
+    const { store, onCreated } = await bound(net)
+    await store.proposeAfterCall(after())
+    expect(net.calls).toHaveLength(1)
+    expect(net.calls[0]).toMatchObject({ url: DRAFT_URL, method: 'POST' })
+    expect(net.calls[0]!.json).toEqual({ automatic: true, conversation: { ref: 'room-1' } })
+    expect(store.getState()).toMatchObject({ proposal: 'room-1', outcome: 'filled', busy: null, notice: null, draftMark: '2|m-2|assistant|open' })
+    expect(store.getState().form.title).toBe('Heizung prüfen')
+    expect(net.calls.some((call) => call.url === '/api/staff/ticket-desk')).toBe(false)
+    expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it('does not draft while the call is still running', async () => {
+    const net = fakeFetch({ status: 200, body: heating })
+    const { store } = await bound(net)
+    await store.proposeAfterCall(after({ draftReady: undefined }))
+    expect(net.calls).toHaveLength(0)
+    expect(store.getState().proposal).toBeFalsy()
+  })
+
+  it('leaves work in the form alone', async () => {
+    const net = fakeFetch({ status: 200, body: heating })
+    const { store } = await bound(net)
+    store.edit('title', 'Ventil prüfen')
+    await store.proposeAfterCall(after())
+    expect(net.calls).toHaveLength(0)
+    expect(store.getState().form.title).toBe('Ventil prüfen')
+    const typed = await bound(fakeFetch({ status: 200, body: heating }))
+    typed.store.setInstruction('dringend')
+    await typed.store.proposeAfterCall(after())
+    expect(typed.store.getState()).toMatchObject({ instruction: 'dringend', outcome: null })
+  })
+
+  it('never drafts twice for the same call, not even after the proposal was discarded', async () => {
+    const net = fakeFetch({ status: 200, body: heating }, { status: 200, body: heating })
+    const { store } = await bound(net)
+    await Promise.all([store.proposeAfterCall(after()), store.proposeAfterCall(after())])
+    await store.proposeAfterCall(after())
+    expect(drafts(net)).toHaveLength(1)
+    store.bindConversation('room-1', true)
+    expect(store.getState().form).toEqual(emptyForm())
+    await store.proposeAfterCall(after())
+    expect(drafts(net)).toHaveLength(1)
+  })
+
+  it('does not draft again after the operator drafted this call by hand', async () => {
+    const net = fakeFetch({ status: 200, body: heating }, { status: 200, body: heating })
+    const { store } = await bound(net)
+    await store.draftFromCall('m')
+    store.bindConversation('room-1', true)
+    await store.proposeAfterCall(after())
+    expect(drafts(net)).toHaveLength(1)
+  })
+
+  it('stops once the case is resolved or the primary ticket is filed', async () => {
+    const net = fakeFetch({ status: 200, body: heating })
+    const { store } = await bound(net)
+    await store.proposeAfterCall(after({}, 'resolved'))
+    await store.proposeAfterCall(after({ status: 'approved', ticketIds: ['desk-1'] }))
+    expect(net.calls).toHaveLength(0)
+  })
+
+  it('starts again for a new call, and never for a call the panel is not bound to', async () => {
+    const net = fakeFetch({ status: 200, body: heating }, { status: 200, body: heating })
+    const { store } = await bound(net)
+    await store.proposeAfterCall(after({ ref: 'room-2' }))
+    expect(net.calls).toHaveLength(0)
+    await store.proposeAfterCall(after())
+    store.bindConversation('room-2', true)
+    expect(store.getState().proposal).toBeNull()
+    await store.proposeAfterCall(after({ ref: 'room-2' }))
+    expect(drafts(net).map((call) => call.json)).toEqual([{ automatic: true, conversation: { ref: 'room-1' } }, { automatic: true, conversation: { ref: 'room-2' } }])
+    expect(store.getState().proposal).toBe('room-2')
+  })
+
+  it('waits for the capabilities and keeps the plain form without a model', async () => {
+    const net = fakeFetch({ status: 200, body: heating })
+    const { store, ready } = makeStore(net)
+    store.bindConversation('room-1')
+    await store.proposeAfterCall(after())
+    expect(net.calls).toHaveLength(0)
+    await ready({ draft: false, speech: false })
+    await store.proposeAfterCall(after())
+    expect(net.calls).toHaveLength(0)
+    expect(store.getState()).toMatchObject({ form: emptyForm(), error: null, busy: null })
+  })
+
+  it('keeps the form usable when the model fails on the proposal', async () => {
+    const unavailable = { status: 503, body: { ok: false, reason: 'model_unavailable' } }
+    const net = fakeFetch(unavailable, { status: 200, body: { draft: false, speech: true } }, { status: 200, body: { ticketId: 'desk-3' } })
+    const { store } = await bound(net)
+    await store.proposeAfterCall(after())
+    expect(store.getState()).toMatchObject({ error: { step: 'draft', kind: 'model_unavailable' }, capabilities: { draft: false }, busy: null })
+    await store.proposeAfterCall(after())
+    expect(drafts(net)).toHaveLength(1)
+  })
+
+  it('shows no error when the server no longer vouches for the call, and asks for a fresh view', async () => {
+    const net = fakeFetch({ status: 409, body: { ok: false, reason: 'conflict' } })
+    const { store, onCreated } = await bound(net)
+    await store.proposeAfterCall(after())
+    expect(store.getState()).toMatchObject({ error: null, busy: null, proposal: null, form: emptyForm() })
+    expect(onCreated).toHaveBeenCalledTimes(1)
+    await store.proposeAfterCall(after())
+    expect(drafts(net)).toHaveLength(1)
+  })
+
+  it('creates the ticket only with the click on "Ticket anlegen"', async () => {
+    const net = fakeFetch({ status: 200, body: heating }, { status: 200, body: { ticketId: 'desk-4' } })
+    const { store, onCreated } = await bound(net)
+    await store.proposeAfterCall(after())
+    expect(net.calls.map((call) => call.url)).toEqual([DRAFT_URL])
+    await store.create()
+    expect(net.calls.map((call) => call.url)).toEqual([DRAFT_URL, '/api/staff/ticket-desk'])
+    expect(net.calls[1]!.json).toMatchObject({ title: 'Heizung prüfen', team: 'maintenance', source: { kind: 'conversation', ref: 'room-1' } })
+    expect(onCreated).toHaveBeenCalledTimes(1)
+    expect(store.getState()).toMatchObject({ notice: 'created', proposal: null })
+    await store.proposeAfterCall(after())
+    expect(net.calls).toHaveLength(2)
+  })
+
+  it('does nothing for a separate ticket or in the demo', async () => {
+    const net = fakeFetch({ status: 200, body: heating })
+    const independent = createCallTicketStore({ caseId: CASE, fetch: net.fetch, uuid: () => 'u', onCreated: () => {}, independent: true, conversation: { ref: 'room-1' } })
+    const demo = createCallTicketStore({ caseId: CASE, fetch: net.fetch, uuid: () => 'u', onCreated: () => {}, demo: true, conversation: { ref: 'room-1' } })
+    await independent.proposeAfterCall(after())
+    await demo.proposeAfterCall(after())
+    expect(net.calls).toHaveLength(0)
+  })
 })

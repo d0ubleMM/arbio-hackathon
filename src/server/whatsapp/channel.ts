@@ -995,7 +995,10 @@ export function createGuestWhatsApp(
             const link = hooks.video?.invite(cs, r.phone, r.ref)
             if (!link) { db.cancel(r.ref); continue }
             const lead = r.askKey === 'live' && r.body && r.body !== cameraLabel(cs.language) ? r.body + '\n' : ''
-            body = lead + cameraLabel(cs.language) + link
+            const guidance = cs.language.startsWith('de')
+              ? 'Der Link öffnet den Arbio-Videochat im Browser. Dort sagt dir unser KI-Assistent, worauf du die Kamera richten kannst.'
+              : 'The link opens the Arbio video chat in your browser. Our AI assistant will talk you through what to show.'
+            body = lead + guidance + '\n' + cameraLabel(cs.language) + link
           } else if (r.reason === 'window' && r.caseId) {
             const cs = engine.world().cases[r.caseId]
             if (!cs) { db.cancel(r.ref); continue }

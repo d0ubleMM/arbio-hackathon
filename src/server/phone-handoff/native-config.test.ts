@@ -18,6 +18,13 @@ const env = {
 
 describe('native WhatsApp calling configuration', () => {
   it.each([
+    [undefined, true], ['operator', true], ['auto', true], ['Automatic', true], ['automatic', false],
+  ] as const)('requires operator approval for call tickets with setting %s: %s', (setting, expected) => {
+    const config = deskWhatsAppConfig({ ...env, ARBIO_WHATSAPP_CALL_TICKETS: setting }, recordingLogger())
+    expect(config?.operatorFiling).toBe(expected)
+  })
+
+  it.each([
     { overrides: { VONAGE_WHATSAPP_SANDBOX: '1' }, reason: 'sandbox' },
     { overrides: { ARBIO_WHATSAPP_CALLING_SIP_URI: '' }, reason: 'not_configured' },
   ])('reports a disabled calling opt-in once on startup ($reason)', ({ overrides, reason }) => {

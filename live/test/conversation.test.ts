@@ -201,6 +201,7 @@ test('telephone profile uses direct duplex PCM with a configured room, an audio-
   const packet = async () => JSON.parse(String((await once(provider,'message'))[0]))
   const setup = (await packet()).setup
   assert.match(setup.systemInstruction.parts[0].text,/audio-only call/i)
+  assert.match(setup.systemInstruction.parts[0].text, /reliable answer.*safe steps.*needs_human/i)
   const names = setup.tools.flatMap((group:{functionDeclarations:{name:string}[]}) => group.functionDeclarations.map(f=>f.name))
   assert.ok(names.includes('finish'))
   assert.ok(!names.some((n:string) => /camera|still|clip|highlight|guide|compare_cleanliness/.test(n)))
@@ -228,8 +229,11 @@ test('telephone profile uses direct duplex PCM with a configured room, an audio-
   assert.equal(state?.cameraOn,false)
   assert.deepEqual(room.calls,[])
   assert.ok(!guest.json().some(m=>m.type==='room' || m.type==='capture'))
-  await manager.end(sessionId,'guest_ended')
+  // The assistant can ask for reception on its own after the caller reports an unresolved issue.
+  provider.send(JSON.stringify({toolCall:{functionCalls:[{id:'reception',name:'finish',
+    args:{summary:['The tap still drips after the available checks.'],reason:'needs_human'}}]}}))
   const result = await sink.done
+  assert.equal(result.endReason,'needs_human')
   assert.deepEqual(result.stills,[])
   assert.deepEqual(result.clips,[])
   assert.deepEqual(result.transcript,[])

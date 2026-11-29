@@ -94,6 +94,7 @@ const fieldsSchema = z.strictObject({
 }).partial()
 const bodySchema = z.preprocess(withoutBlanks, z.strictObject({
   conversation: z.strictObject({ ref: z.string().max(128).nullable() }).optional(),
+  automatic: z.literal(true).optional(),
   current: z.preprocess(withoutBlanks, fieldsSchema).optional(),
   instruction: z.string().max(SPEECH_TEXT_MAX).optional(),
 }))
@@ -288,12 +289,14 @@ export function createTicketDraftRoutes(deps: HttpDeps, redactor: Redactor, opti
     const ledger = deps.engine.eventsOfCase(caseState.id)
     const filing = caseCallFiling(deps, caseState.id, ledger)
     const source = parsed.data.conversation
+    if (parsed.data.automatic && (!source?.ref || !filing?.draftReady || caseState.status === 'resolved')) return conflict(c)
     if ((filing && filing.status !== 'operator') || (source && source.ref !== (filing?.ref ?? null))) return conflict(c)
     if (drafter === undefined) return unavailable(c, 'model_unavailable')
     const note = (key: keyof typeof NOTES) => NOTES[key][panelLanguage(c)]
     const redact = redactor.forReservation(caseState.reservationId)
     const room = filing?.ref !== latestCall(ledger).generation ? filing?.ref : undefined
     const heard = callSentences(ledger, redact, room)
+    if (parsed.data.automatic && (!heard.some(s => s.speaker === 'staff') || !heard.some(s => s.speaker === 'guest'))) return conflict(c)
     const instructionText = flat(parsed.data.instruction ?? '', INSTRUCTION_MAX)
     const instruction = instructionText === '' ? undefined : redact(instructionText)
     const current = instruction === undefined ? undefined : parsed.data.current
@@ -328,7 +331,8 @@ export function createTicketDraftRoutes(deps: HttpDeps, redactor: Redactor, opti
 
     const stillCurrent = () => {
       const currentFiling = caseCallFiling(deps, caseState.id)
-      return currentFiling?.ref === filing?.ref && currentFiling?.status === filing?.status
+      return currentFiling?.ref === filing?.ref && currentFiling?.status === filing?.status &&
+        (!parsed.data.automatic || (currentFiling?.draftReady === true && deps.engine.world().cases[caseState.id]?.status !== 'resolved'))
     }
     const answer = await ask(drafter)
     if (!stillCurrent()) return conflict(c)

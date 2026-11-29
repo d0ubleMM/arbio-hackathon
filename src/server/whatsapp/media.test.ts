@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { CLEAN_TINY_JPEG } from '@adapters/gemini/media-samples'
+import { isoTime, type CoreModules } from '@core/contracts'
+import { reconcilerApi } from '@core/reconciler'
 import { createEngineWithIo } from '../engine/engine'
 import { createEngineIo } from '../engine/io'
-import { someReservation, testDeps } from '../engine/test-support'
+import { fakeCore, someReservation, testDeps } from '../engine/test-support'
 import { createSqliteEventStore } from '../store'
 import { createWhatsAppMedia, type WhatsAppMediaMessage } from './media'
 import type { WhatsAppConfig } from './provider'
@@ -27,9 +29,9 @@ function image() {
   return new Response(Buffer.from(CLEAN_TINY_JPEG), { headers: { 'content-type': 'image/jpeg' } })
 }
 
-async function fixture(limit?: number) {
+async function fixture({ limit, core }: { limit?: number; core?: CoreModules } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'arbio-wa-media-'))
-  const { deps } = testDeps()
+  const { deps } = testDeps({ core })
   if (limit)
     deps.policyRules = { ...deps.policyRules, media: { ...deps.policyRules.media, maxUploadBytes: limit } }
   function start() {
@@ -90,8 +92,49 @@ it('writes exactly one scoped photo and analysis for concurrent duplicate callba
   expect(JSON.stringify(f.engine().eventsOfCase(f.caseId))).not.toContain(message.message_uuid)
 })
 
+it('keeps the WhatsApp photo and its hygiene finding on the cleaning ticket after the guest confirms the plan', async () => {
+  const f = await fixture({ core: fakeCore({ reconcile: reconcilerApi.reconcile }) })
+  const { caseId, deps } = f
+  const engine = f.engine()
+  const guest = { kind: 'guest' as const, reservationId: engine.world().cases[caseId].reservationId }
+  const agent = { kind: 'agent' as const, component: 'perception' as const }
+  const spot = 'Haare im Waschbecken'
+  vi.spyOn(deps.models.perception, 'analyzeMedia').mockImplementation(async ({ submitted }) => ({
+    verdict: 'significant', sameRoom: null, openPoints: [], facts: [], suspectedManipulation: false,
+    findings: [{ label: spot, severity: 'hygiene', mediaId: submitted[0].mediaId, alsoInReference: null }],
+  }))
+  await engine.submit([
+    { actor: agent, payload: { type: 'case.classified', caseId, playbookId: 'cleanliness', category: 'cleanliness', confidence: 1, model: deps.models.perception.ref } },
+    { actor: guest, payload: { type: 'facts.asserted', caseId, source: 'guest_answer', assertions: [
+      { key: 'cleanliness.issue', value: 'bathroom_dirty', provenance: 'guest_confirmed', at: isoTime(deps.clock.now()) },
+    ] } },
+  ])
+
+  const photo = await f.service(async () => image())(caseId, inbound('image'), paired)
+  expect(photo.status).toBe('attached')
+  if (photo.status !== 'attached') throw Error('Expected a stored WhatsApp photo')
+  expect(engine.world().cases[caseId].media).toMatchObject([{ mediaId: photo.mediaId, kind: 'photo' }])
+  expect(Object.values(engine.world().tickets)).toHaveLength(0)
+
+  const planId = deps.ids.next('plan')
+  const rule = 'cleaning_partner_decides'
+  await engine.submit([
+    { actor: agent, payload: {
+      type: 'plan.proposed', caseId, planId, version: 1, understanding: [spot], asks: [],
+      steps: [{ id: 'ask-cleaners', kind: 'follow_up', workRuleId: rule, label: 'Reinigung anfragen' }],
+      basedOnFacts: ['cleanliness.issue'], findingMediaIds: [photo.mediaId],
+    } },
+    { actor: guest, payload: { type: 'plan.confirmed', caseId, planId, version: 1, answers: {} } },
+  ])
+  const cleaningJobs = Object.values(engine.world().tickets).filter(job => job.team === 'cleaning')
+  expect(cleaningJobs).toMatchObject([{
+    caseIds: [caseId], derivedFrom: { workRuleId: rule },
+    brief: { evidence: [{ mediaId: photo.mediaId, label: spot }] },
+  }])
+})
+
 it('bounds downloads before and during streaming, sniffs actual media, and distinguishes a retry from a rejected file', async () => {
-  const f = await fixture(1024)
+  const f = await fixture({ limit: 1024 })
   let cancelled = false
   const chunks = new ReadableStream<Uint8Array>({
     pull(controller) {

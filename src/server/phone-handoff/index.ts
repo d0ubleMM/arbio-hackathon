@@ -97,7 +97,7 @@ export function createCasePhoneHandoff({
   nativeCalling,
   agentCalling,
   nativeLive,
-  operatorFiling,
+  operatorFiling = true,
   resolveWhatsAppCase,
   provider,
   resolveSender,
@@ -240,7 +240,8 @@ export function createCasePhoneHandoff({
       return { ref: call.id, status: call.state === 'filed' ? 'filed' :
         terminal.has(call.state) ? 'review' : 'automatic', ticketIds: call.tickets ? JSON.parse(call.tickets) : [] }
     }
-    if (web) return { ref: web.ref, status: web.status, ticketIds: [] }
+    if (web) return { ref: web.ref, status: web.status, ticketIds: [],
+      ...(web.draftReady && !pendingPhone(id) && deps.engine.world().cases[id]?.status !== 'resolved' && { draftReady: true }) }
     // A delayed carrier transcript from a previous handover must not claim this conversation.
     if (call && generation && !sameGeneration) return { ref: generation, status: 'operator', ticketIds: [] }
   }

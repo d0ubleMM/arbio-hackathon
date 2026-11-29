@@ -7,7 +7,7 @@ import { IconMic } from '../../app/icons'
 import { hasGetUserMedia, hasMediaRecorder, openStream, stopStream } from '../../capture/devices'
 import { baseMime, chooseAudioMime } from '../../capture/mime'
 import {
-  BRIEF_MAX, INSTRUCTION_MAX, MIC_MAX_SECONDS, TITLE_MAX, clock, conversationMark, createCallTicketStore, createMicToggle, draftOffer,
+  BRIEF_MAX, INSTRUCTION_MAX, MIC_MAX_SECONDS, TITLE_MAX, callEnded, clock, conversationMark, createCallTicketStore, createMicToggle, draftOffer,
   errorSentence, hasNoText, hasPanelWork, micErrorSentence,
   type DeskPriority, type DeskPurpose, type DeskScope, type DeskTeam, type DraftOffer, type Field, type FormState, type MicError,
   type MicState, type PanelState, type Recording,
@@ -93,6 +93,18 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
     if (changed && !hasWork) store.bindConversation(ref)
   }, [changed, hasWork, ref, store])
 
+  // The operator's call is over: the proposal for the next ticket appears by itself (once per call, empty form only).
+  const afterCall = !independent && !paused && callEnded(view)
+  useEffect(() => {
+    if (afterCall && !hasWork) void store.proposeAfterCall(view)
+  }, [afterCall, hasWork, view, state.capabilities, store])
+  const proposalReady = afterCall && !!state.capabilities &&
+    (!state.capabilities.draft || (state.proposal === ref && state.busy === null))
+  // The heading says "Vorschlag" only over a draft the call actually produced; before that the line says it is coming.
+  const proposalPhase: ProposalPhase | undefined = !afterCall ? undefined
+    : !state.capabilities || (state.proposal === ref && state.busy === 'draft') ? 'loading'
+    : state.proposal === ref && state.busy === null && state.basis === 'call' ? 'ready' : 'open'
+
   useEffect(() => {
     store.attach(true)
     mic.revive()
@@ -130,8 +142,12 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
       state={state}
       independent={independent}
       paused={paused && hasWork}
+      afterCall={afterCall}
+      proposalPhase={proposalPhase}
+      focusKey={proposalReady ? ref : null}
       approved={alreadyFiled || view.callTicketFiling?.status === 'approved'}
       onDiscardStale={() => store.bindConversation(ref, true)}
+      onDiscardSuggestion={afterCall && state.proposal === ref && state.basis === 'call' && !state.awaitingReceipt ? () => store.bindConversation(ref, true) : undefined}
       mic={micState}
       offer={draftOffer(state, mark)}
       resolved={view.status === 'resolved'}
@@ -201,11 +217,20 @@ async function openRecording(): Promise<Recording | { error: MicError }> {
   }
 }
 
+export type ProposalPhase = 'loading' | 'ready' | 'open'
+
 export interface CallTicketViewProps {
   independent?: boolean
+  /** The operator's call has ended: the panel shows its draft as the proposal for the next ticket. */
+  afterCall?: boolean
+  /** loading: the proposal is on its way; ready: the form holds it; open: the call ended without one (no model, own entries). */
+  proposalPhase?: ProposalPhase
+  /** Changes once per call when the proposal is ready: focus then moves to the box for a correction. */
+  focusKey?: string | null
   paused?: boolean
   approved?: boolean
   onDiscardStale?: () => void
+  onDiscardSuggestion?: () => void
   state: PanelState
   mic: MicState
   offer: DraftOffer
@@ -234,6 +259,23 @@ export function CallTicketView(props: CallTicketViewProps) {
   const german = lang === 'de'
   const l = (de: string, en: string) => (german ? de : en)
   const id = useId()
+  const sectionRef = useRef<HTMLElement>(null)
+  const sayRef = useRef<HTMLTextAreaElement>(null)
+  const focused = useRef<string | null>(null)
+  useEffect(() => {
+    const key = props.focusKey
+    if (!key || focused.current === key) return
+    focused.current = key
+    // Words being typed elsewhere (the chat, for example) keep their focus.
+    const active = document.activeElement
+    if (active instanceof HTMLElement && !sectionRef.current?.contains(active) &&
+      (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return
+    ;(sayRef.current ?? sectionRef.current)?.focus({ preventScroll: true })
+    // The question at the top stays in sight (below a sticky header on a phone); the box below takes the typing.
+    const heading = sectionRef.current?.querySelector('h2')
+    const box = heading?.getBoundingClientRect()
+    if (heading && box && (box.top < 80 || box.bottom > window.innerHeight)) heading.scrollIntoView({ block: 'center' })
+  }, [props.focusKey])
   const { form, busy, error } = state
   const micActive = mic.phase !== 'idle'
   /** One thing at a time: while a request runs or the microphone is open, the other actions wait. */
@@ -314,10 +356,18 @@ export function CallTicketView(props: CallTicketViewProps) {
   )
 
   return (
-    <section className="panel call-ticket" aria-labelledby={`${id}-heading`}>
+    <section ref={sectionRef} className="panel call-ticket" aria-labelledby={`${id}-heading`} tabIndex={props.afterCall ? -1 : undefined}>
       <h2 id={`${id}-heading`} className="panel__title">
-        {props.independent ? l('Manueller Auftrag', 'Manual ticket') : l('Ticket aus dem Gespräch', 'Ticket from the call')}
+        {props.independent ? l('Manueller Auftrag', 'Manual ticket')
+          : props.afterCall && props.proposalPhase === 'ready' ? l('Vorschlag für das nächste Ticket', 'Proposed next ticket') : l('Ticket aus dem Gespräch', 'Ticket from the call')}
       </h2>
+      {props.afterCall && <p className="call-ticket__intro" role="status">
+        {props.proposalPhase === 'loading'
+          ? l('Das Gespräch ist beendet. Der Vorschlag wird erstellt …', 'The call has ended. Preparing the proposal …')
+          : props.proposalPhase === 'ready' || hasPanelWork(state)
+            ? l('Das Gespräch ist beendet. Möchtest du etwas ändern, bevor du das Ticket anlegst?', 'The call has ended. Do you want to change anything before you create the ticket?')
+            : l('Das Gespräch ist beendet.', 'The call has ended.')}
+      </p>}
       <p className="quiet call-ticket__intro">
         {l('Für diesen Fall. Ein Ticket entsteht erst mit „Ticket anlegen“.', 'For this case. A ticket is only created with "Create ticket".')}
       </p>
@@ -382,6 +432,9 @@ export function CallTicketView(props: CallTicketViewProps) {
               {l('Änderung zurücknehmen', 'Undo the change')}
             </button>
           )}
+          {props.onDiscardSuggestion && <button type="button" className="link-button link-button--small" disabled={locked} onClick={props.onDiscardSuggestion}>
+            {l('Vorschlag verwerfen', 'Discard suggestion')}
+          </button>}
         </p>
       )}
       {heldFields.length > 0 && (
@@ -494,7 +547,7 @@ export function CallTicketView(props: CallTicketViewProps) {
             <label className="field__label" htmlFor={`${id}-say`}>
               {empty ? l('Was soll ins Ticket?', 'What should the ticket say?') : l('Was soll anders sein?', 'What should be different?')}
             </label>
-            <textarea id={`${id}-say`} className="input input--area" rows={2} value={state.instruction} maxLength={INSTRUCTION_MAX}
+            <textarea ref={sayRef} id={`${id}-say`} className="input input--area" rows={2} value={state.instruction} maxLength={INSTRUCTION_MAX}
               placeholder={empty ? l('Zum Beispiel: Die Haustechnik soll morgen um neun die Heizung prüfen', 'For example: maintenance should check the heating tomorrow at nine')
                 : l('Zum Beispiel: dringend, und schon bis morgen 8 Uhr', 'For example: urgent, and already by 8 tomorrow')}
               onChange={(event) => props.onInstruction(event.target.value)} onKeyDown={onInstructionKey} />

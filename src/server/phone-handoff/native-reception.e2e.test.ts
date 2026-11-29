@@ -167,6 +167,7 @@ async function fixture() {
   const phone = createCasePhoneHandoff({
     deps,
     directory: ':memory:',
+    operatorFiling: false, // Exercise the optional automatic filing policy for native calls.
     nativeCalling: native,
     nativeLive: live,
     provider: carrier,
