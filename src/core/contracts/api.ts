@@ -1,4 +1,4 @@
-import type { CaseId, Clock, GuestId, IdGenerator, IsoTime, MediaId, MessageId, QuestionId, ReservationId, TicketId, UnitId } from './ids'
+import type { CaseId, Clock, EventId, GuestId, IdGenerator, IsoTime, MediaId, MessageId, QuestionId, ReservationId, TicketId, UnitId } from './ids'
 import type { KnowledgeScope, LanguageTag, Money, TimeWindow } from './common'
 import type { AgentAction, AllowedAction, DecisionContext, QuestionKind } from './actions'
 import type { FactSet, MediaKind } from './facts'
@@ -229,7 +229,7 @@ export interface EngineIo {
     world: WorldState,
   ): Promise<{ ok: true; mediaId: MediaId; events: NewEvent[] } | { ok: false; reason: string }>
   checkVerification(
-    input: { caseId: CaseId; purpose: VerificationPurpose; code: string },
+    input: { caseId: CaseId; purpose: VerificationPurpose; code: string; requestEventId?: EventId },
     world: WorldState,
   ): Promise<{ ok: boolean; reason?: string; events: NewEvent[] }>
   interpretStaffAnswer(
@@ -270,8 +270,8 @@ export interface Engine {
     durationSeconds?: number
   }, when?: (world: WorldState) => boolean): Promise<{ ok: true; mediaId: MediaId } | { ok: false; reason: string }>
   /** Starts a one-time-code verification for the guest of the case. */
-  startVerification(input: { caseId: CaseId; purpose: VerificationPurpose }): Promise<{ ok: boolean }>
-  checkVerification(input: { caseId: CaseId; purpose: VerificationPurpose; code: string }): Promise<{ ok: boolean; reason?: string }>
+  startVerification(input: { caseId: CaseId; purpose: VerificationPurpose }, stillAuthorized?: () => boolean): Promise<{ ok: boolean }>
+  checkVerification(input: { caseId: CaseId; purpose: VerificationPurpose; code: string; requestEventId?: EventId }, stillAuthorized?: () => boolean): Promise<{ ok: boolean; reason?: string }>
   /** Transcribes (if audio) and restates a staff answer. Stores nothing. */
   interpretStaffAnswer(input: { questionId: QuestionId; text?: string; audio?: { bytes: Uint8Array; mime: string } }): Promise<StaffAnswerDraft>
   /** Maps incoming contractor messages to contractors and tickets, downloads media, transcribes voice notes. */

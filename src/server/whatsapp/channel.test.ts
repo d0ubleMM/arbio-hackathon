@@ -14,6 +14,8 @@ import {
   type CaseId,
   type HttpDeps,
   type MessageId,
+  type MockVerificationService,
+  type VerificationPurpose,
   type StaffId,
   type TicketId,
   type ContractorId,
@@ -160,7 +162,12 @@ async function service(
     }
   }
   cleanups.push(close)
-  return { dir, app, headers, channel, engine, http, stay, callback, incoming, sent, phone, staff, close, clock }
+  function fixtureCode(id: CaseId, purpose: VerificationPurpose) {
+    const pending = deps.verificationRequests.find(id,purpose)
+    if (!pending) throw Error('The synthetic verification has no pending provider request')
+    return (deps.channels.verification as MockVerificationService).codeFor(pending.requestId)!
+  }
+  return { dir, app, headers, channel, engine, http, stay, callback, incoming, sent, phone, staff, close, clock, fixtureCode }
 }
 
 it('keeps the desk available when the optional WhatsApp channel is absent or incomplete', () => {
@@ -394,6 +401,215 @@ it('drops a queued discount after withdrawal and never sends it for a later unre
   expect(delivered.join(' ')).not.toContain('Nachlass')
 })
 
+async function whatsappPlanScenario() {
+  const h = await service()
+  await h.callback('inbound', h.incoming('Die Heizung bleibt kalt.'))
+  const cs = Object.values(h.engine.world().cases)[0]!
+  const planId = h.http.ids.next('plan')
+  const base = +h.clock.now()
+  const slot = (a: number, b: number) =>
+    new Date(base + a * 60_000).toISOString() + '/' + new Date(base + b * 60_000).toISOString()
+  const windows = [slot(1,3),slot(4,8)]
+  async function propose(version: number) {
+    await h.engine.submit([{actor:{kind:'system',component:'fixture'},payload:{
+      type:'plan.proposed',caseId:cs.id,planId,version,understanding:[],basedOnFacts:[],findingMediaIds:[],
+      steps:[{id:'visit',kind:'dispatch',label:'Heizung prüfen, Variante '+version}],
+      asks:[
+        {id:'access',kind:'entry_consent',question:'Darf die Technik in deiner Abwesenheit hinein?',options:[
+          {id:'guest_present',label:'Nur wenn ich da bin'},{id:'entry_consented',label:'Ja, auch wenn ich nicht da bin'}]},
+        {id:'presence_window',kind:'presence_window',question:'Welches Zeitfenster passt?',options:windows.map((id,i)=>({id,label:'Fenster '+(i+1)}))},
+      ],
+    }}])
+    await h.channel.flush()
+  }
+  const latest = (part:string) => {
+    const sent = h.sent.findLast(m=>m.text.includes(part))
+    expect(sent, 'missing sent prompt: '+part).toBeDefined()
+    return sent!
+  }
+  const reply = (text:string, sent:{id:string}, uuid=randomUUID()) =>
+    h.callback('inbound',h.incoming(text,uuid,{context:{message_uuid:sent.id}}))
+  const events = () => h.engine.eventsOfCase(cs.id).map(e=>e.payload)
+  return {h,cs,planId,base,windows,propose,latest,reply,events}
+}
+
+it('hands a quoted WhatsApp plan to reception without confirming or changing it', async () => {
+  const s = await whatsappPlanScenario()
+  await s.propose(1)
+  const question = s.latest('Darf die Technik')
+  const id = randomUUID()
+  await s.reply('Ich will mit einem Menschen sprechen.',question,id)
+  await s.reply('Ich will mit einem Menschen sprechen.',question,id)
+  const events = s.events()
+  expect(events.filter(e=>e.type==='human.requested')).toHaveLength(1)
+  expect(events.filter(e=>e.type==='plan.confirmed' || e.type==='plan.correction_requested')).toHaveLength(0)
+  expect(s.h.engine.world().cases[s.cs.id]?.plan?.status).toBe('proposed')
+  expect(s.h.phone).not.toHaveBeenCalled()
+})
+
+async function requestReceptionFromQuote(h: Awaited<ReturnType<typeof service>>, caseId: CaseId, promptId: string) {
+  const message = h.incoming('Ich will mit einem Menschen sprechen.', randomUUID(), { context: { message_uuid: promptId } })
+  const responses = await Promise.all([h.callback('inbound', message), h.callback('inbound', message)])
+  expect(responses.map(response => response.status)).toEqual([200, 200])
+  const events = h.engine.eventsOfCase(caseId).map(event => event.payload)
+  expect(events.filter(event => event.type === 'human.requested')).toHaveLength(1)
+  expect(events.filter(event => event.type === 'compensation.answered' || event.type === 'verification.completed')).toHaveLength(0)
+  expect(h.engine.world().cases[caseId]?.wantsHuman).toBe(true)
+  expect(h.phone).not.toHaveBeenCalled()
+}
+
+it('hands a quoted WhatsApp refund offer to reception once without accepting it', async () => {
+  const h = await service(undefined, { testLanguage: 'de' })
+  await h.callback('inbound', h.incoming('Ich möchte eine Erstattung.'))
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  await offerWhatsAppRefund(h, caseId)
+  const offer = h.sent.findLast(out => out.text.includes('ANNEHMEN'))!
+  expect(offer.text).toContain('23,45 €')
+  await requestReceptionFromQuote(h, caseId, offer.id)
+  expect(h.engine.world().cases[caseId]?.compensation).toMatchObject([{ status: 'offered' }])
+})
+
+it('hands a quoted WhatsApp OTP question to reception once without using a verification attempt', async () => {
+  const h = await service(undefined, { testLanguage: 'de' })
+  await h.callback('inbound', h.incoming('Meine Heizung bleibt kalt.'))
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  const purpose = 'change_reservation'
+  expect(await h.engine.startVerification({ caseId, purpose })).toEqual({ ok: true })
+  await h.channel.flush()
+  const question = h.sent.findLast(out => out.text.includes('SMS-Code'))!
+  expect(question).toBeDefined()
+  await requestReceptionFromQuote(h, caseId, question.id)
+  expect(h.engine.world().cases[caseId]?.verifications).toMatchObject([{ purpose, status: 'requested', attempts: 0 }])
+})
+
+it('collects typed WhatsApp access and window choices and accepts only the delivered final review', async () => {
+  const s = await whatsappPlanScenario()
+  await s.propose(1)
+  const first = s.latest('Darf die Technik')
+  await s.reply('2',first)
+  const time = s.latest('Welches Zeitfenster')
+  await s.reply('14–15',time)
+  expect(s.h.sent.at(-1)?.text).toContain('Für welchen Tag')
+  expect(s.events().some(e=>e.type==='plan.confirmed')).toBe(false)
+  await s.reply('Ja',first)
+  expect(s.events().filter(e=>e.type==='plan.confirmed')).toHaveLength(0)
+  await s.reply('1',s.latest('Welches Zeitfenster'))
+  const review = s.latest('gesamte Plan')
+  expect(review.text).toContain('Ja, auch wenn ich nicht da bin')
+  await s.reply('Ja',time)
+  expect(s.events().filter(e=>e.type==='plan.confirmed')).toHaveLength(0)
+  const current = s.latest('gesamte Plan')
+  const uuid = randomUUID()
+  await s.reply('Ja',current,uuid)
+  await s.reply('Ja',current,uuid)
+  expect(s.events().filter(e=>e.type==='plan.confirmed')).toEqual([{
+    type:'plan.confirmed',caseId:s.cs.id,planId:s.planId,version:1,answers:{access:'entry_consented',presence_window:s.windows[0]},
+  }])
+  expect(s.events().some(e=>e.type==='verification.completed' && e.ok)).toBe(false)
+  expect(s.h.engine.world().cases[s.cs.id]!.facts['access.mode']?.value).not.toBe('entry_consented')
+})
+
+it('rejects expired WhatsApp plan windows and stale versions and records a correction on the replacement', async () => {
+  const s = await whatsappPlanScenario()
+  await s.propose(1)
+  await s.reply('1',s.latest('Darf die Technik'))
+  await s.reply('1',s.latest('Welches Zeitfenster'))
+  const oldReview = s.latest('gesamte Plan')
+  s.h.clock.set(new Date(s.base + 3 * 60_000))
+  await s.reply('Ja',oldReview)
+  expect(s.events().some(e=>e.type==='plan.confirmed')).toBe(false)
+  const remaining = s.latest('Welches Zeitfenster')
+  expect(remaining.text).toMatch(/\n2\. /)
+  expect(remaining.text).not.toMatch(/\n1\. /)
+  await s.propose(2)
+  await s.reply('Ja',oldReview)
+  expect(s.events().some(e=>e.type==='plan.confirmed')).toBe(false)
+  await s.reply('1',s.latest('Darf die Technik'))
+  await s.reply('2',s.latest('Welches Zeitfenster'))
+  await s.reply('Nein',s.latest('gesamte Plan'))
+  const reason = 'Bitte erst am Dienstag kommen.'
+  await s.reply(reason,s.latest('Was soll am Plan geändert werden?'))
+  expect(s.events().filter(e=>e.type==='plan.correction_requested')).toEqual([{
+    type:'plan.correction_requested',caseId:s.cs.id,planId:s.planId,version:2,text:reason,
+  }])
+  expect(s.events().some(e=>e.type==='plan.confirmed')).toBe(false)
+})
+
+function humanFacingLedger(h: Awaited<ReturnType<typeof service>>, id: CaseId) {
+  return h.engine.eventsOfCase(id).flatMap(({payload}) => {
+    if (payload.type === 'guest.message_received' || payload.type === 'agent.message_sent' || payload.type === 'staff.message_sent')
+      return [payload.text]
+    if (payload.type === 'ticket.created') return [payload.title,payload.guestLabel,...payload.brief.problem]
+    if (payload.type === 'plan.correction_requested') return [payload.text]
+    return []
+  }).join('\n')
+}
+
+it('opens an English door-code service case while keeping the reported digits out of the ledger and title', async () => {
+  const h = await service(undefined, {testLanguage:'en'})
+  expect((await h.callback('inbound',h.incoming('The door code 1234 doesn’t work'))).status).toBe(200)
+  const cases = Object.values(h.engine.world().cases)
+  const tickets = Object.values(h.engine.world().tickets)
+  expect(cases).toHaveLength(1)
+  expect(tickets).toHaveLength(1)
+  expect(tickets[0]!.caseIds).toContain(cases[0]!.id)
+  expect(tickets[0]!.title).toMatch(/door/i)
+  expect(tickets[0]!.title).toMatch(/work/i)
+  const guest = h.engine.eventsOfCase(cases[0]!.id).map(e=>e.payload).filter(e=>e.type==='guest.message_received')
+  expect(guest).toHaveLength(1)
+  expect(guest[0]!.text).toMatch(/door.*work/i)
+  expect(humanFacingLedger(h,cases[0]!.id)).not.toContain('1234')
+  expect(tickets[0]!.title).not.toContain('1234')
+})
+
+it.each([true,false])('records a German door-code complaint in the existing case with an outstanding plan = %s', async hasPlan => {
+  const s = await whatsappPlanScenario()
+  if (hasPlan) await s.propose(1)
+  await s.h.callback('inbound',s.h.incoming('Der Code 4821 an der Tür geht nicht'))
+  const messages = s.events().filter(e=>e.type==='guest.message_received')
+  expect(messages).toHaveLength(2)
+  expect(messages.at(-1)!.text).toMatch(/Tür.*geht nicht/i)
+  expect(s.events().some(e=>e.type==='plan.confirmed' || e.type==='plan.correction_requested' || e.type==='verification.completed')).toBe(false)
+  if (hasPlan) expect(s.h.engine.world().cases[s.cs.id]!.plan?.status).toBe('proposed')
+  expect(humanFacingLedger(s.h,s.cs.id)).not.toContain('4821')
+  expect(Object.values(s.h.engine.world().tickets).map(t=>t.title).join(' ')).not.toContain('4821')
+})
+
+it.each(['en','de'] as const)('asks for context in %s for a lone 10115 and never files or echoes it', async language => {
+  const h = await service(undefined,{testLanguage:language})
+  await h.callback('inbound',h.incoming('10115'))
+  const reply = h.sent.at(-1)?.text
+  expect(reply).toBeDefined()
+  expect(reply).not.toMatch(/10115|antworte direkt auf die WhatsApp-Nachricht|reply directly to the WhatsApp message/i)
+  expect(reply).toMatch(language==='de' ? /(?:worum|welch|wofür|was|meinst|anliegen|beschreib|ziffern|zahl)/i :
+    /(?:what|which|mean|tell us|describ|number|digits)/i)
+  expect(Object.values(h.engine.world().cases)).toHaveLength(0)
+  expect(Object.values(h.engine.world().tickets)).toHaveLength(0)
+})
+
+it('keeps unknown and stale bare OTPs out of the existing case and never reuses a completed challenge', async () => {
+  const h=await service()
+  await h.callback('inbound',h.incoming('Meine Heizung bleibt kalt.'))
+  const cs=Object.values(h.engine.world().cases)[0]!
+  const read=()=>h.engine.eventsOfCase(cs.id).map(e=>e.payload)
+  const before=read().filter(e=>e.type==='guest.message_received').length
+  await h.callback('inbound',h.incoming('803617',randomUUID(),{context:{message_uuid:randomUUID()}}))
+  const purpose='change_reservation'
+  expect(await h.engine.startVerification({caseId:cs.id,purpose})).toEqual({ok:true})
+  await h.channel.flush()
+  const prompt=h.sent.findLast(out=>/SMS-Code|SMS code/i.test(out.text))!
+  expect(prompt).toBeDefined()
+  await h.callback('status',{channel:'whatsapp',from:sender,to:handset,message_uuid:prompt.id,timestamp:h.clock.now().toISOString(),status:'delivered'})
+  const code=h.fixtureCode(cs.id,purpose)
+  const sendCode=()=>h.callback('inbound',h.incoming(code,randomUUID(),{context:{message_uuid:prompt.id}}))
+  await sendCode()
+  expect(read().filter(e=>e.type==='verification.completed' && e.ok)).toHaveLength(1)
+  await sendCode()
+  expect(read().filter(e=>e.type==='verification.completed')).toHaveLength(1)
+  expect(read().filter(e=>e.type==='guest.message_received')).toHaveLength(before)
+  for (const value of [code,'803617']) expect(humanFacingLedger(h,cs.id)).not.toContain(value)
+})
+
 it('resumes a staff update and only the current plan when the same guest reopens the service window', async () => {
   const h = await service()
   const yesterday = new Date(+h.clock.now() - 23.5 * 3_600_000).toISOString()
@@ -421,6 +637,80 @@ it('resumes a staff update and only the current plan when the same guest reopens
   expect(h.sent.some(m => m.text.includes('Erstes Zeitfenster'))).toBe(false)
 })
 
+async function offerWhatsAppRefund(h: Awaited<ReturnType<typeof service>>, caseId: CaseId) {
+  const actor = { kind: 'system', component: 'compensation-fixture' } as const
+  const ruleId = 'comp_heating_per_night'
+  const amount = { currency: 'EUR', amountMinor: 2345 } as const
+  await h.engine.submit([
+    { actor, payload: { type: 'compensation.proposed', caseId, ruleId, kind: 'refund',
+      requested: { ...amount, amountMinor: 5000 }, policy: { outcome: 'allow', ruleIds: [], reasons: [] } } },
+    { actor, payload: { type: 'compensation.decided', caseId, ruleId, approved: true, by: 'policy', amount } },
+    { actor, payload: { type: 'compensation.offered', caseId, ruleId, amount } },
+    { actor, payload: { type: 'agent.message_sent', caseId, messageId: h.http.ids.next('message'), kind: 'offer',
+      relatesTo: { compensationRuleId: ruleId }, text: 'Separate Testnachricht zur Erstattung.' } },
+  ])
+  await h.channel.flush()
+}
+
+it('records one WhatsApp compensation answer for a delivered rule offer across replays and direct quotes', async () => {
+  const h = await service(undefined, { testLanguage: 'de' })
+  expect((await h.callback('inbound', h.incoming('Ich möchte eine Erstattung.'))).status).toBe(200)
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  await offerWhatsAppRefund(h, caseId)
+  const offers = h.sent.filter(m => m.text.includes('ANNEHMEN'))
+  expect(offers).toHaveLength(1)
+  expect(offers[0]!.text).toContain('23,45 €')
+  expect(h.sent.some(m => m.text.includes('Separate Testnachricht') || m.text.includes('50,00 €'))).toBe(false)
+  const offer = offers[0]!
+  expect((await h.callback('status', { channel: 'whatsapp', from: sender, to: handset,
+    message_uuid: offer.id, client_ref: offer.ref, status: 'delivered' })).status).toBe(200)
+  const answer = h.incoming('ANNEHMEN')
+  await h.callback('inbound', answer)
+  await h.callback('inbound', answer)
+  await h.callback('inbound', h.incoming('Ja', randomUUID(), { context: { message_uuid: offer.id } }))
+  const answers = h.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'compensation.answered')
+  expect(answers).toMatchObject([{ actor: { kind: 'guest', reservationId: h.stay.id }, payload: {
+    type: 'compensation.answered', caseId, ruleId: 'comp_heating_per_night', accepted: true,
+  } }])
+  expect(h.engine.world().cases[caseId]!.compensation).toMatchObject([{ status: 'accepted', amount: { amountMinor: 2345 } }])
+  expect(h.sent.filter(m => m.text === 'Deine Antwort ist im Fall erfasst.')).toHaveLength(1)
+})
+
+it('rejects an uncertain WhatsApp compensation delivery and the withdrawn offer when the same sum is reissued', async () => {
+  const attempts: { text: string; ref: string; id: string }[] = []
+  let uncertain = true
+  const h = await service(undefined, { testLanguage: 'de' }, async (_phone, text, ref) => {
+    const id = randomUUID()
+    attempts.push({ text, ref, id })
+    if (uncertain && text.includes('ANNEHMEN')) throw new SendError('unknown')
+    return id
+  })
+  await h.callback('inbound', h.incoming('Ich möchte eine Erstattung.'))
+  const caseId = Object.values(h.engine.world().cases)[0]!.id
+  const answers = () => h.engine.eventsOfCase(caseId).map(e => e.payload).filter(p => p.type === 'compensation.answered')
+  await offerWhatsAppRefund(h, caseId)
+  const original = attempts.find(m => m.text.includes('23,45 €'))!
+  expect(original).toBeDefined()
+  await h.callback('inbound', h.incoming('Ja'))
+  expect(answers()).toEqual([])
+
+  uncertain = false
+  await h.callback('status', { channel: 'whatsapp', from: sender, to: handset, message_uuid: original.id,
+    client_ref: original.ref, status: 'delivered' })
+  await h.callback('inbound', h.incoming('Ich möchte keine Erstattung mehr.'))
+  await h.callback('inbound', h.incoming('Ich möchte eine Erstattung.'))
+  await offerWhatsAppRefund(h, caseId)
+  const replacement = attempts.findLast(m => m.text === original.text)!
+  expect(replacement.ref).not.toBe(original.ref)
+  await h.callback('inbound', h.incoming('ANNEHMEN', randomUUID(), { context: { message_uuid: original.id } }))
+  await h.callback('inbound', h.incoming('Ja'))
+  expect(answers()).toEqual([])
+  expect(h.engine.world().cases[caseId]!.compensation[0]?.status).toBe('offered')
+  // A signed quote identifies the replacement even before its asynchronous provider receipt.
+  await h.callback('inbound', h.incoming('ABLEHNEN', randomUUID(), { context: { message_uuid: replacement.id } }))
+  expect(answers()).toEqual([{ type: 'compensation.answered', caseId, ruleId: 'comp_heating_per_night', accepted: false }])
+})
+
 it('keeps a withdrawn compensation-only plan out of a WhatsApp confirmation', async () => {
   const h = await service()
   await h.callback('inbound', h.incoming('Ich möchte eine Erstattung.'))
@@ -437,6 +727,31 @@ it('keeps a withdrawn compensation-only plan out of a WhatsApp confirmation', as
   await h.callback('inbound', h.incoming('Ich möchte keine Erstattung mehr.'))
   await h.callback('inbound', h.incoming('Ja', randomUUID(), {context: {message_uuid: offer.id}}))
   expect(h.engine.eventsOfCase(cs.id).some(e => e.payload.type === 'plan.confirmed')).toBe(false)
+})
+
+it.each(['delivered','undeliverable'] as const)('binds an inbound OTP to the exact %s WhatsApp verification prompt without adding it to chat', async delivery => {
+  const h=await service()
+  await h.callback('inbound',h.incoming('Meine Heizung bleibt kalt.'))
+  const c=Object.values(h.engine.world().cases)[0]!
+  const purpose='change_reservation'
+  expect(await h.engine.startVerification({caseId:c.id,purpose})).toEqual({ok:true})
+  await h.channel.flush()
+  const prompt=h.sent.findLast(out=>/SMS-Code|SMS code/i.test(out.text))!
+  expect(prompt).toBeDefined()
+  expect((await h.callback('status',{channel:'whatsapp',from:sender,to:handset,message_uuid:prompt.id,
+    timestamp:h.clock.now().toISOString(),status:delivery})).status).toBe(200)
+  const code=h.fixtureCode(c.id,purpose)
+  const postCode=(quote:string)=>h.callback('inbound',h.incoming('CODE '+code,randomUUID(),{context:{message_uuid:quote}}))
+  const passed=()=>h.engine.world().cases[c.id]!.verifications.some(v=>v.purpose===purpose&&v.status==='passed')
+  expect((await postCode(randomUUID())).status).toBe(200)
+  expect(passed()).toBe(false)
+  expect((await postCode(prompt.id)).status).toBe(200)
+  expect(passed()).toBe(delivery==='delivered')
+  if (delivery==='delivered') expect(h.sent.some(out=>/Bestätigung war erfolgreich|verification was successful/i.test(out.text))).toBe(true)
+  const chat=h.engine.eventsOfCase(c.id).flatMap(({payload})=>
+    payload.type==='guest.message_received'||payload.type==='agent.message_sent'||payload.type==='staff.message_sent' ? [payload.text] : [])
+  expect(chat.join(' ')).not.toContain(code)
+  expect(h.sent.map(out=>out.text).join(' ')).not.toContain(code)
 })
 
 it('preserves the full self-help instruction when a guest reopens the WhatsApp window', async () => {
