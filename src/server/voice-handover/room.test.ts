@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { createCallRooms, type CallPeer, type CallSignal } from './room'
+import { createCallRooms, deskCallsPresent, type CallPeer, type CallSignal } from './room'
 
 const guest: CallPeer = { caseId: 'case-1', callId: 'call-1', role: 'guest', participantId: 'res-1' }
 const staff: CallPeer = { ...guest, role: 'staff', participantId: 'operator-1' }
@@ -122,4 +122,24 @@ it('keeps the guest signaling path and only delivers staff relay candidates when
     {type:'ice',candidate:{candidate:'candidate:2 1 UDP 2 198.51.100.9 35 typ relay'}},
   ]})
   expect(JSON.stringify(received)).not.toContain('192.0.2.1')
+})
+
+describe('desk calls for the "Anrufe" folder', () => {
+  it('lists a call while the guest is connected, waiting until staff joins, and drops it when the call closes or the guest goes quiet', () => {
+    let time = 1_000_000
+    const rooms = createCallRooms({ now: () => time, leaseMs: 30_000 })
+    const guest: CallPeer = { caseId: 'case-folder', callId: 'call-folder', role: 'guest', participantId: 'res-1' }
+    const staff: CallPeer = { ...guest, role: 'staff', participantId: 'stf-1' }
+    const mine = () => deskCallsPresent().filter(call => call.caseId === guest.caseId)
+    expect(mine()).toEqual([])
+    expect(rooms.exchange(guest, join(guestDevice)).status).toBe(200)
+    expect(mine()).toEqual([{ caseId: guest.caseId, guest: true, staff: false, since: 1_000_000 }])
+    time += 5_000
+    expect(rooms.exchange(staff, join(staffDevice)).status).toBe(200)
+    expect(mine()).toEqual([{ caseId: guest.caseId, guest: true, staff: true, since: 1_000_000 }])
+    time += 31_000
+    expect(mine()).toEqual([])
+    rooms.close(guest.caseId, guest.callId)
+    expect(mine()).toEqual([])
+  })
 })
