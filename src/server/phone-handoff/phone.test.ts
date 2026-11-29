@@ -856,6 +856,9 @@ it('reclaims a waiting room after operator logout and service restart, requiring
     await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
     await f.parse(f.post(guest + '/consent', { transcription: true }))
     await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+    expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['waiting'])
+    const audio = audioClients(f, guest, staff, callId)
+    expect((await audio('staff')).status).toBe(204)
     expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['connected'])
     const previous = callLifecycle(f.deps.engine.eventsOfCase(f.id)).owner!
     expect(await f.parse(f.get(desk, inc))).toMatchObject({
@@ -865,6 +868,7 @@ it('reclaims a waiting room after operator logout and service restart, requiring
     })
     expect((await f.post(staff + '/consent', { transcription: true }, inc)).status).toBe(409)
     f.deps.tokens.revokeStaffSession(f.staff.cookie.split('=')[1]!)
+    expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['waiting'])
     await f.restart()
     expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['waiting'])
     const next = second()
@@ -886,7 +890,7 @@ it('reclaims a waiting room after operator logout and service restart, requiring
     expect((await turn()).status).toBe(403)
     expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['waiting'])
     await f.parse(f.post(staff + '/call/join', { callId }, next))
-    expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['connected'])
+    expect(f.svc().callsWaiting().map(c => c.state)).toEqual(['waiting'])
     const owner = callLifecycle(f.deps.engine.eventsOfCase(f.id)).owner
     expect(owner).not.toBe(previous)
     await f.parse(
@@ -1414,13 +1418,16 @@ it('lists a guest waiting for a WhatsApp AI call in the inbox without changing t
   }
 })
 
-it('lists only the current audio generation and distinguishes staff consent from a room join', async () => {
+it('lists only current audio participation, with a way back after a denied mic, silent tab or restart', async () => {
+  let at = Date.now()
+  const now = vi.spyOn(Date, 'now').mockImplementation(() => at)
   const f = await fixture(false, false, false, false, true)
   try {
     const casePath = '/api/staff/cases/' + f.id
     const browser = casePath + '/phone/browser'
     const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]!
-    const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId
+    const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+    const audio = audioClients(f, '/api/phone/web/' + token, browser, callId)
     const listed = () => f.svc().callsWaiting().map(call => [call.kind, call.state])
     expect(listed()).toEqual([])
     await f.parse(f.post('/api/phone/web/' + token + '/consent', { transcription: false }))
@@ -1431,8 +1438,24 @@ it('lists only the current audio generation and distinguishes staff consent from
     expect.soft(listed()).toEqual([['browser', 'waiting']])
 
     await f.parse(f.post(browser + '/call/join', { callId }, f.staff))
+    // With a denied microphone the client never opens the staff audio transport.
+    expect.soft(listed()).toEqual([['browser', 'waiting']])
+    expect((await audio('guest')).status).toBe(204)
+    expect.soft(listed()).toEqual([['browser', 'waiting']])
+    expect((await audio('staff')).ok).toBe(true)
     expect(listed()).toEqual([['browser', 'connected']])
+
+    // A suspended tab sends no leave or heartbeat.
+    at += 3_000
+    expect.soft(listed()).toEqual([['browser', 'waiting']])
+    expect((await audio('staff')).ok).toBe(true)
+    expect(listed()).toEqual([['browser', 'connected']])
+    expect((await audio('staff', '?leave=1')).ok).toBe(true)
+    expect.soft(listed()).toEqual([['browser', 'waiting']])
+    expect((await audio('staff')).ok).toBe(true)
     await f.restart()
+    expect.soft(listed()).toEqual([['browser', 'waiting']])
+    expect((await audio('staff')).ok).toBe(true)
     expect(listed()).toEqual([['browser', 'connected']])
 
     // The normal case desk can also return the conversation, outside the browser phone subrouter.
@@ -1441,6 +1464,7 @@ it('lists only the current audio generation and distinguishes staff consent from
     expect.soft(listed()).toEqual([])
     expect.soft(await f.parse(f.get(casePath + '/phone', f.staff))).not.toMatchObject({ state: 'waiting' })
   } finally {
+    now.mockRestore()
     await f.close()
   }
 })

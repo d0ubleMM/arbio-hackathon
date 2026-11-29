@@ -269,7 +269,9 @@ it.each([
     expect(calls()).toEqual([['browser', 'waiting']])
 
     expect((await post(h, desk + '/browser/call/join', { callId }, staff)).status).toBe(200)
-    expect.soft(calls()).toEqual([['browser', 'connected']])
+    expect.soft(calls()).toEqual([['browser', 'waiting']])
+    expect((await h.app.request(audioPath, packet())).status).toBe(204)
+    expect(calls()).toEqual([['browser', 'connected']])
     expect((await post(h, desk + '/browser/call/turn', update, staff)).status).toBe(403)
     expect((await post(h, guest + '/consent', { transcription: true })).status).toBe(200)
     const { audio } = (await (await h.app.request(guest + '/call')).json()) as {

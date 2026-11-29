@@ -38,7 +38,6 @@ type Row = {
   consent_revision: number
   incomplete: number
   video_scope: string | null
-  staff_join_revision: number | null
 }
 export function createBrowserCalls({
   deps,
@@ -85,9 +84,6 @@ export function createBrowserCalls({
         THEN 1 ELSE incomplete END
       WHERE bridge=0 AND operator_filing=0 AND state='waiting' AND expires>?`).run(+deps.clock.now())
   }
-  if (!columns.includes('staff_join_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN staff_join_revision INTEGER')
-  const recordStaffJoin = db.prepare(`UPDATE phone_web_sessions SET staff_join_revision=?
-    WHERE id=? AND state='waiting' AND call_id=? AND staff_id=?`)
   db.exec(`CREATE TABLE IF NOT EXISTS phone_pending_voice_turns (
     room TEXT NOT NULL, side TEXT NOT NULL, turn TEXT NOT NULL, PRIMARY KEY(room,side,turn))`)
   const rememberTurn = db.prepare(`INSERT OR IGNORE INTO phone_pending_voice_turns
@@ -682,13 +678,7 @@ export function createBrowserCalls({
           if (response.ok) acknowledgeTurn.run(r.id, side, key)
           return response
         }
-        const response = await forward(c.req.raw, to + segment)
-        if (side === 'staff' && segment === '/join' && c.req.method === 'POST' && response.ok) {
-          const state = callLifecycle(deps.engine.eventsOfCase(r.case_id))
-          if (state.callId === r.call_id && state.owner === r.staff_id)
-            recordStaffJoin.run(state.phaseRevision, r.id, r.call_id, r.staff_id)
-        }
-        return response
+        return forward(c.req.raw, to + segment)
       })
   }
   return {
@@ -779,9 +769,9 @@ export function createBrowserCalls({
       if (!r.bridge && !r.video_scope && r.guest_ok === null) return
       const state = callLifecycle(deps.engine.eventsOfCase(id))
       if (!state.callId || r.call_id !== state.callId) return
-      // An existing case owner can connect their audio directly without a second join.
-      const joined = !!r.staff_id && r.staff_id === state.owner && deps.tokens.hasActiveStaffSession?.(r.staff_id) !== false &&
-        (r.staff_join_revision === state.phaseRevision || !!relay.connection(id, r.id, 'staff'))
+      // Claiming the case and opening the microphone are separate steps in the desk.
+      const joined = !!r.staff_id && r.staff_id === state.owner &&
+        deps.tokens.hasActiveStaffSession?.(r.staff_id) !== false && !!relay.connection(id, r.id, 'staff')
       return { whatsApp: r.bridge === 1, joined, since: r.expires - roomLifetime }
     },
     app,
