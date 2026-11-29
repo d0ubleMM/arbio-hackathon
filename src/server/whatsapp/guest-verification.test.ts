@@ -51,11 +51,19 @@ async function harness(purpose: VerificationPurpose = 'change_reservation') {
 }
 
 it('recognizes explicit codes and resend commands without extracting numbers from ordinary messages', () => {
-  expect(verificationCommand('  Code 85 34 29 ')).toEqual({kind:'check',code:'853429'})
-  expect(verificationCommand('853429')).toEqual({kind:'check',code:'853429'})
+  for (const value of ['  Code 85 34 29 ', '853429', 'Code:853429', 'Code: 853429', 'Mein Code ist 853429.',
+    'My code is 853429!', 'SMS-Code 853429', 'Mein SMS-Code lautet: 853429', 'My SMS code is: 853 429',
+    'Verification code: 853429', 'Code:\u00a0853\u202f429']) {
+    expect(verificationCommand(value)).toEqual({kind:'check',code:'853429'})
+  }
+  expect(verificationCommand('0123456789')).toEqual({kind:'check',code:'0123456789'})
   expect(verificationCommand('new code')).toEqual({kind:'resend'})
   expect(verificationCommand('CODE NEU')).toEqual({kind:'resend'})
-  for (const value of ['Das Zimmer ist 4812','123','12345678901','Rückruf 853429','CODE 23A45']) expect(verificationCommand(value)).toBeUndefined()
+  for (const value of ['Das Zimmer ist 4812','123','12345678901','Rückruf 853429','CODE 23A45','My code is',
+    'Code: 853429, die Heizung bleibt kalt.', 'The Wi-Fi is down. My code is 853429', 'Mein Code ist 853429 oder 4567',
+    '1234 5678', 'Code: 12 34 5678', 'Mein Code ist 1234\n5678', 'My code is 853429, 1234', '853429?']) {
+    expect(verificationCommand(value)).toBeUndefined()
+  }
 })
 
 it('charges the same guest and resend buckets as web and binds the response to one exact request even at the same timestamp',async () => {

@@ -137,7 +137,8 @@ export function openWhatsAppStore(path: string) {
           (!r.used || (peer(phone)?.stay === r.stay && peer(phone)?.guest === r.guest))
         if (ok) {
           // A handset paired again later must receive a fresh question before it can authorize anything.
-          db.prepare(`UPDATE outbound SET askKey=NULL,answerStep=NULL WHERE askKey IS NOT NULL AND EXISTS (
+          db.prepare(`UPDATE outbound SET askKey=NULL,answerStep=NULL WHERE askKey IS NOT NULL
+            AND state IN ('submitted','delivered','read','sending','uncertain') AND EXISTS (
             SELECT 1 FROM peers p WHERE p.phone=outbound.phone AND p.stay=outbound.stay AND
             (p.phone=? OR p.stay=?) AND NOT (p.phone=? AND p.stay=? AND p.guest=?))`).run(phone,r.stay,phone,r.stay,r.guest)
           db.prepare(
@@ -217,7 +218,7 @@ export function openWhatsAppStore(path: string) {
     },
     latestAnswerStep(phone: string, stay: string, caseId: CaseId, askKey: string): string | null {
       const row = db.prepare(`SELECT answerStep FROM outbound WHERE phone=? AND stay=? AND caseId=? AND askKey=?
-        AND state <> 'cancelled' ORDER BY rowid DESC LIMIT 1`).get(phone,stay,caseId,askKey)
+        AND state <> 'cancelled' AND (reason IS NULL OR reason <> 'handset_changed') ORDER BY rowid DESC LIMIT 1`).get(phone,stay,caseId,askKey)
       return typeof row?.answerStep === 'string' ? row.answerStep : null
     },
     enqueue(

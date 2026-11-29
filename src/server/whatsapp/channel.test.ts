@@ -478,6 +478,81 @@ it('rejects expired WhatsApp plan windows and stale versions and records a corre
   expect(s.events().some(e=>e.type==='plan.confirmed')).toBe(false)
 })
 
+function humanFacingLedger(h: Awaited<ReturnType<typeof service>>, id: CaseId) {
+  return h.engine.eventsOfCase(id).flatMap(({payload}) => {
+    if (payload.type === 'guest.message_received' || payload.type === 'agent.message_sent' || payload.type === 'staff.message_sent')
+      return [payload.text]
+    if (payload.type === 'ticket.created') return [payload.title,payload.guestLabel,...payload.brief.problem]
+    if (payload.type === 'plan.correction_requested') return [payload.text]
+    return []
+  }).join('\n')
+}
+
+it('opens an English door-code service case while keeping the reported digits out of the ledger and title', async () => {
+  const h = await service(undefined, {testLanguage:'en'})
+  expect((await h.callback('inbound',h.incoming('The door code 1234 doesn’t work'))).status).toBe(200)
+  const cases = Object.values(h.engine.world().cases)
+  const tickets = Object.values(h.engine.world().tickets)
+  expect(cases).toHaveLength(1)
+  expect(tickets).toHaveLength(1)
+  expect(tickets[0]!.caseIds).toContain(cases[0]!.id)
+  expect(tickets[0]!.title).toMatch(/door/i)
+  expect(tickets[0]!.title).toMatch(/work/i)
+  const guest = h.engine.eventsOfCase(cases[0]!.id).map(e=>e.payload).filter(e=>e.type==='guest.message_received')
+  expect(guest).toHaveLength(1)
+  expect(guest[0]!.text).toMatch(/door.*work/i)
+  expect(humanFacingLedger(h,cases[0]!.id)).not.toContain('1234')
+  expect(tickets[0]!.title).not.toContain('1234')
+})
+
+it.each([true,false])('records a German door-code complaint in the existing case with an outstanding plan = %s', async hasPlan => {
+  const s = await whatsappPlanScenario()
+  if (hasPlan) await s.propose(1)
+  await s.h.callback('inbound',s.h.incoming('Der Code 4821 an der Tür geht nicht'))
+  const messages = s.events().filter(e=>e.type==='guest.message_received')
+  expect(messages).toHaveLength(2)
+  expect(messages.at(-1)!.text).toMatch(/Tür.*geht nicht/i)
+  expect(s.events().some(e=>e.type==='plan.confirmed' || e.type==='plan.correction_requested' || e.type==='verification.completed')).toBe(false)
+  if (hasPlan) expect(s.h.engine.world().cases[s.cs.id]!.plan?.status).toBe('proposed')
+  expect(humanFacingLedger(s.h,s.cs.id)).not.toContain('4821')
+  expect(Object.values(s.h.engine.world().tickets).map(t=>t.title).join(' ')).not.toContain('4821')
+})
+
+it.each(['en','de'] as const)('asks for context in %s for a lone 10115 and never files or echoes it', async language => {
+  const h = await service(undefined,{testLanguage:language})
+  await h.callback('inbound',h.incoming('10115'))
+  const reply = h.sent.at(-1)?.text
+  expect(reply).toBeDefined()
+  expect(reply).not.toMatch(/10115|antworte direkt auf die WhatsApp-Nachricht|reply directly to the WhatsApp message/i)
+  expect(reply).toMatch(language==='de' ? /(?:worum|welch|wofür|was|meinst|anliegen|beschreib|ziffern|zahl)/i :
+    /(?:what|which|mean|tell us|describ|number|digits)/i)
+  expect(Object.values(h.engine.world().cases)).toHaveLength(0)
+  expect(Object.values(h.engine.world().tickets)).toHaveLength(0)
+})
+
+it('keeps unknown and stale bare OTPs out of the existing case and never reuses a completed challenge', async () => {
+  const h=await service()
+  await h.callback('inbound',h.incoming('Meine Heizung bleibt kalt.'))
+  const cs=Object.values(h.engine.world().cases)[0]!
+  const read=()=>h.engine.eventsOfCase(cs.id).map(e=>e.payload)
+  const before=read().filter(e=>e.type==='guest.message_received').length
+  await h.callback('inbound',h.incoming('803617',randomUUID(),{context:{message_uuid:randomUUID()}}))
+  const purpose='change_reservation'
+  expect(await h.engine.startVerification({caseId:cs.id,purpose})).toEqual({ok:true})
+  await h.channel.flush()
+  const prompt=h.sent.findLast(out=>/SMS-Code|SMS code/i.test(out.text))!
+  expect(prompt).toBeDefined()
+  await h.callback('status',{channel:'whatsapp',from:sender,to:handset,message_uuid:prompt.id,timestamp:h.clock.now().toISOString(),status:'delivered'})
+  const code=h.fixtureCode(cs.id,purpose)
+  const sendCode=()=>h.callback('inbound',h.incoming(code,randomUUID(),{context:{message_uuid:prompt.id}}))
+  await sendCode()
+  expect(read().filter(e=>e.type==='verification.completed' && e.ok)).toHaveLength(1)
+  await sendCode()
+  expect(read().filter(e=>e.type==='verification.completed')).toHaveLength(1)
+  expect(read().filter(e=>e.type==='guest.message_received')).toHaveLength(before)
+  for (const value of [code,'803617']) expect(humanFacingLedger(h,cs.id)).not.toContain(value)
+})
+
 it('resumes a staff update and only the current plan when the same guest reopens the service window', async () => {
   const h = await service()
   const yesterday = new Date(+h.clock.now() - 23.5 * 3_600_000).toISOString()

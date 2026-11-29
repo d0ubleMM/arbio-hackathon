@@ -16,6 +16,21 @@ export function mayContainGuestCode(text: string, awaitingCode = false): boolean
     /^\s*(?:(?:hier|here)(?:\s+ist\s+er|\s+it\s+is)?[ :]+)?\d(?:[ -]?\d){3,9}[.! ]*$/iu.test(text) ||
     /^(?:it['’]s|it is|das ist|er lautet|sie lautet|lautet|here you go)\s*[: ]\s*\d(?:[ -]?\d){3,9}[.! ]*$/iu.test(text)
 }
+// An ordinary complaint can include the digits printed on a keypad. File its meaning
+// and remove the private value before any ticket, transcript or model sees the text.
+export function publicPartOfCodeMessage(text: string): string | undefined {
+  if (verificationCommand(text) || /^(?:rückruf|callback)\s+\d+[.! ]*$/iu.test(text)) return
+  const protectedText = text.replace(/(?<!\d)\d(?:[ -]?\d){3,9}(?!\d)/gu, '••••')
+  if (text === protectedText) return
+  // Only a number, or a phrase introducing a PIN, is insufficient to open a service request.
+  const rest = protectedText.replace(/••••|[\p{P}\p{S}]/gu, ' ').toLowerCase()
+    .split(/\s+/u).filter(Boolean)
+  const introduction = new Set(['der','die','das','mein','meine','unser','dem','den','ein','ich','hier','habe','ist','er','lautet',
+    'the','my','our','a','i','have','here','is','it','your','was','received','got','just','an','and','und','von','from','für','for',
+    'code','otp','pin','sms','tan','einmalcode','einmalpasswort','bestätigungscode','verification','passcode','number','nummer','ziffern','digits'])
+  return rest.some(word => !introduction.has(word)) ? protectedText : undefined
+}
+
 const decisive = /^(?:ja|nein|yes|no|confirm|bestätigen|annehmen|ablehnen|accept|decline|ändern|change|link|\d{1,2})[. !]*$/iu
 
 export function guestAnswerTurns(deps: HttpDeps, db: WhatsAppStore, valid: (stay: Peer['stay'], guest: string) => boolean) {
@@ -44,6 +59,11 @@ export function guestAnswerTurns(deps: HttpDeps, db: WhatsAppStore, valid: (stay
       const first = cs && answers.question(cs)
       const q = cs && first ? answers.question(cs, answers.viewOf(cs), db.latestAnswerStep(peer.phone,peer.stay,cs.id,first.key)) : undefined
       say(q ? missing + '\n' + q.text : missing, q)
+    }
+    if (privateInput && !current && !quoted && !isGuestDecision(prompt?.askKey)) {
+      say(l('Wofür steht die Zahl? Beschreib uns bitte kurz dein Anliegen. Einen Bestätigungscode kannst du direkt auf unsere zugehörige Frage senden.',
+        'What does the number refer to? Please tell us briefly how we can help. For a verification code, reply to the corresponding question.'))
+      return true
     }
     if (!active || !current || !prompt || !prompt.delivered || prompt.ambiguous || input.capturedRef !== prompt.ref ||
         prompt.caseId !== active.id || prompt.askKey !== current.key) {

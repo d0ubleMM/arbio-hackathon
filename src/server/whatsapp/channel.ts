@@ -1,5 +1,5 @@
 import { guestAnswers, isGuestDecision } from './guest-answers'
-import { guestAnswerTurns, mayContainGuestCode } from './guest-answer-turn'
+import { guestAnswerTurns, mayContainGuestCode, publicPartOfCodeMessage } from './guest-answer-turn'
 import { guestCodeSpool } from './guest-code-spool'
 import { compensationOffer } from './guest-compensation'
 import type { CallbackNotice } from '../phone-handoff'
@@ -113,10 +113,15 @@ export function createGuestWhatsApp(
     const ref = fingerprint(m.from + '|' + m.message_uuid)
     const received = now()
     const seen = paired && db.prompt(m.from,paired.stay,Math.min(at,received),m.context?.message_uuid)
-    const privateText = !crewScope && m.message_type === 'text' && m.text && mayContainGuestCode(m.text,seen?.askKey?.startsWith('verification/'))
+    const awaitingCode = seen?.askKey?.startsWith('verification/')
+    const privateText = !crewScope && m.message_type === 'text' && m.text && mayContainGuestCode(m.text,awaitingCode)
+    const attachmentKind = m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video' ? m.message_type : undefined
+    const attachment = attachmentKind && m[attachmentKind]
+    const safeAttachment = !crewScope && attachmentKind && attachment?.caption && mayContainGuestCode(attachment.caption,awaitingCode)
+      ? {[attachmentKind]: {...attachment,caption:publicPartOfCodeMessage(attachment.caption)}} : {}
     db.accept(
       ref,
-      JSON.stringify({ ...m, ...(privateText ? {text: undefined, sealedCode: codeSpool.seal(m.text!,ref)} : {}),
+      JSON.stringify({ ...m, ...safeAttachment, ...(privateText ? {text: undefined, sealedCode: codeSpool.seal(m.text!,ref)} : {}),
         decisionPrompt: seen?.delivered ? seen.ref : null, ...(crewScope ? {crewScope} : {}), ...(paired ? { acceptedStay: paired.stay, acceptedGuest: paired.guest } : {}) }),
       received,
     )
@@ -132,7 +137,9 @@ export function createGuestWhatsApp(
     const messageId = asId<MessageId>('wa-' + reception.slice(0, 40))
     const reply = (s: string, p?: Peer, cs?: CaseId, key?:string, notice?:CallbackNotice) =>
       db.enqueue('reply:' + reception, from, p?.stay ?? '', s, cs ?? null,null,undefined,key,notice)
-    const original = m.message_type === 'text' ? ((m.sealedCode ? codeSpool.open(m.sealedCode,reception) : m.text)?.trim() ?? '') : ''
+    const receivedText = m.message_type === 'text' ? ((m.sealedCode ? codeSpool.open(m.sealedCode,reception) : m.text)?.trim() ?? '') : ''
+    const publicReport = m.sealedCode ? publicPartOfCodeMessage(receivedText) : undefined
+    const original = publicReport ?? receivedText
     if (cfg.sandbox && cfg.testPhone && from !== cfg.testPhone) return
     if (cfg.sandbox && cfg.joinPhrase && original.toLowerCase() === cfg.joinPhrase.toLowerCase()) return
     const start = /^START\s+([A-Za-z0-9_-]{20,90})$/i.exec(original)
@@ -234,7 +241,7 @@ export function createGuestWhatsApp(
       video = videoRequest.test(original)
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
-    if (!previous && (original || m.sealedCode) && !call && !video) {
+    if (!previous && !publicReport && (original || m.sealedCode) && !call && !video) {
       const quoted = !!m.context?.message_uuid
       if ((!lastPrompt?.tag || m.sealedCode) && await answerTurn({peer,active,prompt:lastPrompt,capturedRef:m.decisionPrompt,quoted,
         text:original,messageId,receipt:reception,language,codeProtected:!!m.sealedCode,link:id=>web(stay.id,id),histories})) return

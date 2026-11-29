@@ -11,10 +11,21 @@ export type VerificationCommand = {kind: 'check'; code: string} | {kind: 'resend
 export type VerificationAnswer = 'verified' | 'sent' | 'wrong_code' | 'limited' | 'stale' | 'unavailable' | 'private_web'
 
 export function verificationCommand(value: string): VerificationCommand | undefined {
-  const input = value.trim()
+  const input = value.trim().replace(/[\p{Zs}\t]+/gu, ' ')
   if (/^(?:code neu|neuer code|new code|resend code)$/iu.test(input)) return {kind: 'resend'}
-  const digits = /^(?:code\s+)?(\d(?:\s*\d){3,9})$/iu.exec(input)
-  return digits ? {kind: 'check', code: digits[1]!.replace(/\s/g, '')} : undefined
+  const label = /^(?:(?:mein|der|my|the) )?(?:(?:sms[- ]?)?code|bestätigungscode|einmalcode|verification code)(?: (?:ist|lautet|is))?(?: *: *| )/iu
+  const match = /^(\d+(?: \d+)*)[.!]?$/u.exec(input.replace(label, ''))
+  if (!match) return
+  const groups = match[1]!.split(' ')
+  const code = groups.join('')
+  if (code.length < 4 || code.length > 10) return
+  // Two complete codes separated by whitespace must never become a single code.
+  let prefix = 0
+  for (const group of groups) {
+    prefix += group.length
+    if (prefix >= 4 && code.length - prefix >= 4) return
+  }
+  return {kind: 'check', code}
 }
 
 function lastRequest(engine: Engine, cs: CaseState, purpose: VerificationPurpose) {
