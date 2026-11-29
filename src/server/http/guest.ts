@@ -20,6 +20,7 @@ import { mediaType, readJson, readLimited } from './body'
 import { COST, guestCaseGrant, guestGrant, limit, own, viewDeps } from './guards'
 import { guestOwnsCase } from '@core/guest-access'
 import { liveCaseAccessible } from '@core/live-access'
+import { detectGuestEmergency } from '@core/guest-emergency'
 import { requestsHumanCall } from '@shared/human-call-intent'
 import { handedToTeam } from '@core/visibility/shared'
 import { callLifecycle } from '../voice-handover/coordinator'
@@ -97,7 +98,7 @@ function callRequestRevision(deps: HttpDeps, world: WorldState, caseId: CaseId):
 
 async function submitGuestText(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, text: string) {
   const message: EventPayload = { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text, via: 'chat', mediaIds: [] }
-  const revision = requestsHumanCall(text) ? callRequestRevision(deps, deps.engine.world(), caseId) : undefined
+  const revision = !detectGuestEmergency(text) && requestsHumanCall(text) ? callRequestRevision(deps, deps.engine.world(), caseId) : undefined
   if (revision !== undefined) {
     const stillEligible = (world: WorldState) => callRequestRevision(deps, world, caseId) === revision
     // Request first: schedule the handover before any secondary inference from this message.

@@ -1,3 +1,4 @@
+import { emergencyHandover } from './reactions/handover'
 import { guestRequestedCompensation } from '../compensation-request'
 import { isoTime } from '@core/contracts'
 import type {
@@ -373,6 +374,7 @@ function handoverUrgency(view: CaseView, reason: HandoverReason): Urgency {
 }
 
 export function handover(view: CaseView, reason: HandoverReason): NewEvent[] {
+  if (view.playbook?.id === 'gas_or_fire') return emergencyHandover(view.world, view.case, view.deps, 'fire_or_gas').map(emit)
   const note = view.playbook?.safety.guestSafetyNote
   const safety = note !== undefined && (reason === 'safety' || reason === 'always_human') ? pick(note, view.case.language) : undefined
   return [

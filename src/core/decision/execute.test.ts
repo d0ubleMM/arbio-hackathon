@@ -403,11 +403,12 @@ describe('handover', () => {
     expect(only(events, 'agent.message_sent').text).toMatch(/colleague from our guest team .* urgent request now/)
   })
 
-  it('gas or fire: the playbook’s safety note comes first', () => {
-    const builder = new WorldBuilder().openCase({ ref: S01 }).guestSays('I smell gas', S01.reservationId).classify('gas_or_fire')
-    const text = only(run(builder, { type: 'handover', reason: 'safety' }), 'agent.message_sent').text
-    expect(text).toMatch(/urgent request now/)
-    expect(text.indexOf('colleague')).toBeGreaterThan(20)
+  it('a gas-or-fire classification supplies conditional emergency advice without a desk deadline', () => {
+    const builder = new WorldBuilder().openCase({ ref: S01 }).guestSays('There is an unusual smell and haze.', S01.reservationId).classify('gas_or_fire')
+    const events = run(builder, { type: 'handover', reason: 'safety' })
+    expect(only(events, 'agent.message_sent')).toMatchObject({ kind: 'safety', text: expect.stringMatching(/if you notice fire.*112/is) })
+    expect(only(events, 'agent.message_sent').text).not.toMatch(/colleague|urgent request|minutes|by \d/i)
+    expect(only(events, 'case.handed_over').reason).toBe('safety')
   })
 
   it('Kanalblick 1.2 double booking: a guest who knows nothing yet gets no message', () => {
