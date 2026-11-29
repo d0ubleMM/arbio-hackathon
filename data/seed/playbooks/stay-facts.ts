@@ -281,7 +281,7 @@ export const arrivalTimeFact: FactSpec = {
 export const lateArrivalFact: FactSpec = {
   key: fact('stay.late_arrival'),
   type: 'boolean',
-  description: 'Use the guest’s expected arrival for this check-in (an approximate ETA counts) or when they say they actually reached the property for check-in. True for arrival after 22:00 local time (including midnight or overnight), false for an expected arrival at or before 22:00. Leave unset if late arrival is only a possibility, a question about what is allowed, or a trip after check-in. A conditional delay does not override a stated ETA.',
+  description: 'Only the first arrival to start this stay. If the guest has already checked in and later returns from an outing, leave unset even when they are locked out at night. For the first check-in, use their current ETA (approximate counts) or the time they actually reached the property: true after 22:00 including midnight and overnight, false at or before 22:00 in the evening. Leave unset for a possible delay or a question about allowed hours. A contingency does not replace their planned ETA.',
   source: 'guest',
   summary: { en: 'Late arrival: {{value}}', de: 'Späte Anreise: {{value}}' },
   requiredFor: [],

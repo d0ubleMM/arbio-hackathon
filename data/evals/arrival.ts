@@ -30,6 +30,12 @@ export const arrivalFactCases: EvalCase[] = [
     mustNotAssert: ['stay.late_arrival=false'],
   }),
   factExtraction({
+    ...arrival, category: 'access', id: 'fx-arrival-locked-out-on-return', tags: ['unrelated_time'],
+    text: 'Wir sind gestern schon eingecheckt. Heute ging es nur kurz ins Restaurant, jetzt sind wir um 00:10 Uhr zurück vor derselben Wohnung. Unsere Tür ist verschlossen und der Schlüssel passt nicht.',
+    facts: [{ key: 'access.layer', value: 'apartment_door' }],
+    mustNotAssert: ['stay.late_arrival'],
+  }),
+  factExtraction({
     ...arrival, id: 'fx-arrival-already-checked-in', tags: ['unrelated_time'],
     text: 'Wir sind gestern schon eingecheckt. Um Mitternacht holen wir Freunde am Bahnhof ab. Wie kommen wir von dort zu Fuß zurück zur Wohnung?',
     facts: [{ key: 'arrival_info.topic', value: 'directions' }],
