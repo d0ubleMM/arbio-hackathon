@@ -67,12 +67,14 @@ export function detectGuestEmergency(text: string): Report | undefined {
   // A new, present-tense report can follow a resolved or hypothetical one in the same message.
   const current = normalized.replace(/\b(?:seit (?:gestern|letzter woche|letztem jahr)|since (?:yesterday|last (?:week|night|year)))\b */gu, '')
     // "The light in the bedroom is burning" describes the light; an explicit "on fire" still qualifies.
-    .replace(/\b(?:light|lamp) in (?:the |our |this |my )?\w+(?: room)? is burning(?=\s*(?:[.!?;,\n]|$))/gu, '')
+    .replace(/\b(?:light|lamp) in (?:the |our |this |my )?\w+(?: room)? is burning(?![, ]+help\b)(?=\s*(?:[.!?;,\n]|$))/gu, '')
+    // A standalone menu question lists services. An urgent report can start with the same word.
+    .replace(/\b(?:fire,\s*police or ambulance|feuer,\s*polizei oder (?:rettungsdienst|rettungswagen))\s*\?/gu, '')
   const statements = current.split(/[.!?;\n]+|\b(?:aber|doch jetzt|jedoch|but|however)\b/u)
   for (const statement of statements) {
     // A lead condition or historical attribution also qualifies the following clause.
     // A trailing aside cannot invalidate an earlier report; an explicit "now" starts a new one.
-    const clauses = statement.split(/,(?!\s*(?:police|ambulance|polizei|rettungsdienst|rettungswagen) (?:or|oder)\b)\s*|\s+(?:und|and)\s+(?=(?:ich|wir|er|sie|es|wenn|falls|jetzt|nun|i|we|he|she|it|you|they|someone|if|now)\b)/u)
+    const clauses = statement.split(/,\s*|\s+(?:und|and)\s+(?=(?:ich|wir|er|sie|es|wenn|falls|jetzt|nun|i|we|he|she|it|you|they|someone|if|now)\b)/u)
     let qualified = false
     for (const clause of clauses) {
       const value = clause.trim()
