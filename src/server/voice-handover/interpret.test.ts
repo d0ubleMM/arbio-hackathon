@@ -1,3 +1,5 @@
+import { guestCallRequest } from '../../shared/human-call-entry'
+import { requestsHumanCall } from '../../shared/human-call-intent'
 import { describe, expect, it } from 'vitest'
 import type { RedactedText } from '../../core/contracts/security'
 import { classifyGuestTurn, interpretStaffSteps, interpretStaffTurn } from './interpret'
@@ -6,8 +8,20 @@ import { classifyGuestTurn, interpretStaffSteps, interpretStaffTurn } from './in
 const safe = (fixture: string) => fixture as RedactedText
 
 describe('guest requests and emotion', () => {
+  it.each(Object.values(guestCallRequest))('routes the localized button message from both web and pilot: %s', text => {
+    expect(requestsHumanCall(text)).toBe(true)
+  })
   it.each([
     'I want to speak to a real person please.',
+    'Kann mich jemand vom Team bitte anrufen?',
+    'Können wir kurz telefonieren?',
+    'Ich würde gerne mit der Rezeption telefonieren.',
+    'Kannst du mich kurz durchstellen?',
+    'Ich will euch anrufen.', 'Bitte einen Rückruf.', 'Ich bitte um einen Rückruf.',
+    'Could someone please give me a call?',
+    'Please call me back.',
+    'Can I call you?', 'Can I call you now?', 'My friend will call tomorrow. Could someone give me a call?',
+    'I’d like to speak to someone from your team.',
     'Can I talk to a human?',
     'Please transfer me to a supervisor.',
     'I am not upset, but I want a human.',
@@ -23,6 +37,14 @@ describe('guest requests and emotion', () => {
     'recognizes explicitly intense emotion: %s', text => expect(classifyGuestTurn(safe(text))).toBe('severe_upset'),
   )
   it.each([
+    'Ich möchte den Vermieter anrufen.', 'Can I call my partner from this room?',
+    'Can I call you tomorrow?', 'When can I call reception?', 'I need to make a call.', 'Can I call?',
+    'Könnte ich kurz telefonieren?', 'Ich möchte mit meiner Familie telefonieren.',
+    'Ich möchte mit einem Mitarbeiter morgen sprechen.', 'Please call me back later.',
+    'Can I call you Helen?', 'Can I call you? Actually I do not want a call.',
+    'Ich bin stinksauer, bitte nicht anrufen.', 'My phone cannot make calls.', 'Please call me Max.', 'Ich rufe morgen den Techniker an.',
+    'Kannst du mich bitte nicht anrufen?', 'No need to call me back.',
+    'If I start a call, does the microphone turn on?', 'Can I call you? Never mind.',
     'WLAN STILL DOWN!!!', 'Ich bin etwas genervt.', "I don't want a human.", 'Ich bin nicht wütend.',
     'Ich bin sauer.', 'I have no hot water and I do not want a human.',
     'Er sagte: Ich möchte mit einem Menschen sprechen.', 'My friend says she wants to talk to a human.',

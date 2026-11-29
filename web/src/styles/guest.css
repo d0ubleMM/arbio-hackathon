@@ -20,6 +20,34 @@
   padding: 0 10px;
 }
 
+.guest-header__call {
+  flex-shrink: 0;
+  gap: 6px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+@media (max-width: 365px) {
+  .guest-header__call { position: relative; width: 44px; padding: 0; }
+  .guest-header__call span { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .guest-header__inner { gap: 4px; padding-inline: 6px; }
+  .guest-header__place { display: none; }
+}
+
+.case-card.guest-call-choice {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 20px;
+}
+
+.guest-call-choice__topic {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .guest-header__spacer {
   width: 6px;
 }

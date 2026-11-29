@@ -65,6 +65,7 @@ function ScopedGuestView({
   }, [guestLanguage, prefer])
   const [liveOpen, setLiveOpen] = useState(false)
   const [attachment, setAttachment] = useState<'camera' | 'menu'>()
+  const [phoneSlot, setPhoneSlot] = useState<HTMLSpanElement | null>(null)
   const [phase, setPhase] = useState<'assistant' | 'waiting' | 'staff'>('assistant')
   const resumeAttempted = useRef(false)
   const resume = useAction()
@@ -110,10 +111,13 @@ function ScopedGuestView({
     <header className="gc-header">
       <span className="gc-avatar" aria-hidden="true"><span className="pl-mark"><i/><i/><i/></span></span>
       <div className="gc-contact"><h1>{t('Arbio Gästeservice', 'Arbio Guest Service')}</h1><p>{owner}</p></div>
-      {canCall && <button type="button" className="gc-live-start"
-        aria-label={t('Live-Assistenten anrufen', 'Call live assistant')} onClick={openLive}>
-        <IconVideo size={22}/><span>{t('Anrufen', 'Call')}</span>
-      </button>}
+      {!readOnly && data.status !== 'resolved' && <div className="gc-call-actions">
+        {canCall && <button type="button" className="gc-live-start" disabled={!!attachment}
+          title={t('Live-Assistenten anrufen', 'Call live assistant')} aria-label={t('Live-Assistenten anrufen', 'Call live assistant')} onClick={openLive}>
+          <IconVideo size={22}/><span>{t('Live-Assistent', 'Live assistant')}</span>
+        </button>}
+        <span ref={setPhoneSlot}/>
+      </div>}
       <details className="gc-details"><summary aria-label={t('Falldetails und Einstellungen', 'Case details and settings')} title={t('Falldetails', 'Case details')}>
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>
       </summary><div className="gc-info">
@@ -234,7 +238,7 @@ function ScopedGuestView({
         {attachment && <GuestChatAttachment api={api} t={t} routerPhoto={data.routerPhoto} openCamera={attachment === 'camera'}
           onSent={() => void refresh()} onClose={() => setAttachment(undefined)}/>}
         <VoiceHandover caseId={id} token={token} language={language} basePath={api + '/call'} onPhaseChange={setPhase}
-          guestChat={{ attach: () => setAttachment('menu'), attachmentOpen: liveOpen || !!attachment, delivered: () => void refresh() }}/>
+          guestChat={{ phoneSlot, attach: () => setAttachment('menu'), attachmentOpen: liveOpen || !!attachment, delivered: () => void refresh() }}/>
       </>}
     </footer>
     {liveOpen && canCall && <RealtimeGuestCall api={api} t={t}

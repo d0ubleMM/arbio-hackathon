@@ -1,8 +1,9 @@
 import { useRef, type FormEvent } from 'react'
-import { IconMic, IconSend } from '../app/icons'
+import { createPortal } from 'react-dom'
+import { IconMic, IconPhone, IconSend } from '../app/icons'
 import type { Text } from './api'
 
-export function GuestChatComposer({ t, message, change, send, attach, disabled, microphone, opening, start, stop, suspend, humanCall, micAction, micHint }: {
+export function GuestChatComposer({ t, message, change, send, attach, disabled, microphone, opening, start, stop, suspend, humanCall, micAction, micHint, phoneSlot, ring, ringDisabled, teamCallOnHold }: {
   t: Text
   message: string
   change: (text: string) => void
@@ -17,11 +18,24 @@ export function GuestChatComposer({ t, message, change, send, attach, disabled, 
   start: () => void
   stop: () => void
   suspend: boolean
+  phoneSlot?: HTMLElement | null
+  ring: () => void
+  ringDisabled: boolean
+  teamCallOnHold?: boolean
 }) {
   const form = useRef<HTMLFormElement>(null)
+  const teamCall = useRef<HTMLDivElement>(null)
   const typing = Boolean(message.trim())
+  const phoneLabel = teamCallOnHold ? t('Teamgespräch derzeit nicht verfügbar', 'Team call currently unavailable')
+    : humanCall ? t('Teamgespräch öffnen', 'Open team call') : t('Serviceteam anrufen', 'Call service team')
   return <>
-    {humanCall && !suspend && <div className="gc-team-call">
+    {phoneSlot && createPortal(<button type="button" className="gc-live-start gc-phone" title={phoneLabel} aria-label={phoneLabel}
+      disabled={suspend || teamCallOnHold || (!humanCall && ringDisabled)} onClick={() => humanCall ? teamCall.current?.focus() : ring()}>
+      <IconPhone size={21}/><span>{humanCall ? t('Teamgespräch', 'Team call') : t('Team anrufen', 'Call team')}</span>
+    </button>, phoneSlot)}
+    {teamCallOnHold && <p role="status">{t('Das Team kümmert sich um dein Anliegen. Im Moment ist kein Anruf verfügbar. Du kannst hier weiterschreiben.',
+      'The team is working on your case. A call is currently unavailable. You can still send messages here.')}</p>}
+    {humanCall && !suspend && <div className="gc-team-call" tabIndex={-1} ref={teamCall}>
       <strong role="status">{humanCall === 'waiting' ? t('Das Serviceteam wird gerufen …', 'Ringing the service team …')
         : t('Das Serviceteam hat angenommen.', 'The service team has answered.')}</strong>
       {micAction && <>
