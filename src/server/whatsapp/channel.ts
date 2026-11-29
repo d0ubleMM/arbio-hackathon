@@ -401,13 +401,17 @@ export function createGuestWhatsApp(
       const nativeInvite = !quoted && contact === 'cancel_callback' && histories.some(c =>
         c.status !== 'resolved' && db.callbackInvitation(from, stay.id, c.id, at))
       const preference = serviceContactPreference(original)
-      const faultWithPreference = isServiceFaultReply(intended) && preference !== undefined
+      const quotedReply = quoted ? interpretServiceReply('callback_offered', { text: original }) : undefined
+      const faultWithPreference = isServiceFaultReply(intended ?? quotedReply) && preference !== undefined
+      const standaloneWithdrawal = intended === 'opt_out'
       const serviceContact = preference === 'opt_out' || faultWithPreference || context?.phase === 'callback_offered' &&
         (intended === 'asap' || intended === 'decline' && !nativeInvite)
       const competing = histories.some(c => c.id !== target?.id && c.status !== 'resolved')
-      const eligible = target && context && (audio || intended !== undefined &&
+      const currentPrompt = target && currentServiceKey(target) === servicePrompt.askKey
+      const preserveAsGuestMessage = (preference === 'opt_out' || faultWithPreference) && !currentPrompt
+      const eligible = target && context && !preserveAsGuestMessage && (audio || intended !== undefined &&
         (!contact || serviceContact) &&
-        (quoted || !competing && (intended !== 'reported_fault' || faultWithPreference)) &&
+        (quoted || standaloneWithdrawal || !competing && (intended !== 'reported_fault' || faultWithPreference)) &&
         serviceReplyTo(target, { type: 'guest.message_received', caseId: target.id, messageId,
           text: original, via: 'chat', mediaIds: [], serviceReply: context }) !== undefined)
       if (target && context && eligible) {
@@ -439,16 +443,16 @@ export function createGuestWhatsApp(
         }
         return
       }
-      if (!quoted && competing && intended !== undefined && intended !== 'reported_fault' &&
-          intended !== 'repair_failed' && (!contact || serviceContact)) {
+      if (!quoted && competing && !preserveAsGuestMessage && !standaloneWithdrawal &&
+          intended !== undefined && !isServiceFaultReply(intended) && (!contact || serviceContact)) {
         reply(target?.language.startsWith('de') ? 'Bitte antworte direkt auf die passende Frage.' :
           'Please use WhatsApp Reply on the question you are answering.', peer)
         return
       }
       const quotedCallback = quoted && servicePrompt.askKey?.startsWith(servicePrefix + 'callback_offered/') &&
-        (preferredCallbackChoice(interpretServiceReply('callback_offered', { text: original })) || preference !== undefined)
-      if (quotedCallback || quoted && !contact && (audio || yes.test(original) || no.test(original) ||
-          typeof interpretServiceReply('awaiting_rating', { text: original }) === 'object')) {
+        preferredCallbackChoice(quotedReply)
+      if (!preserveAsGuestMessage && (quotedCallback || quoted && !contact && (audio || yes.test(original) || no.test(original) ||
+          typeof interpretServiceReply('awaiting_rating', { text: original }) === 'object'))) {
         reply(target?.language.startsWith('de') ? 'Bitte antworte direkt auf unsere aktuelle Frage.' :
           'Please reply directly to our current question.', peer, target?.id)
         return
