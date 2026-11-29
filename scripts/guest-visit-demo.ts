@@ -120,7 +120,7 @@ async function inbound(handset: Handset, text: string, quoted?: string) {
   await channel.flush()
 }
 await inbound('guest', 'Hallo, die Heizung in meiner Ferienwohnung bleibt kalt. Wann kann jemand vorbeikommen?')
-const cs = Object.values(engine.world().cases)[0]!,
+const cs = Object.values(engine.world().cases).find(c => c.channel === 'whatsapp' && c.reservationId === stay.id)!,
   ticketId = cs.ticketIds[0]!
 const assigned = deps.directory.listContractors({ team: 'maintenance', buildingId: cs.buildingId })[0]!
 crewPhones.set(crewNumber, assigned.id)
@@ -206,6 +206,10 @@ app.post('/training/crew', async (c) => {
   if (!login.ok) return c.body(null, 503)
   c.header('Set-Cookie', login.headers.get('set-cookie')!)
   return c.redirect('/crew/maintenance', 303)
+})
+app.get('/gast', c => {
+  const token = http.tokens.issueGuestToken(stay.id).token
+  return c.redirect('/c/' + encodeURIComponent(token))
 })
 app.post('/training/guest', c => {
   const token = http.tokens.issueGuestToken(stay.id).token
