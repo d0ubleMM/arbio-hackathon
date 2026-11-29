@@ -126,6 +126,36 @@ describe('staff inbox', () => {
     expect(inbox.tickets[1]?.nextStep).toBe('Haustechnik Kowalczyk has to accept the job (reminders sent: 0, escalation at 10:45)')
   })
 
+  it('lists resident conversations without tickets and distinguishes an internal case with no messages', () => {
+    const story = new Story()
+    const when = '2026-11-28T09:30:00.000Z'
+    const chat = story.openCase(S02, when)
+    const internal = story.openCase(S05, when, { source: 'proactive', history: false })
+    const live = story.openCase(S09, when, { source: 'guest', history: false })
+    story.add(when, { type: 'guest.message_received', caseId: live, messageId: story.ids.next('message'),
+      text: '', via: 'chat', mediaIds: [story.ids.next('media')] }, guestActor(S09))
+    const deps = viewDeps()
+    const world = story.world()
+    const detail = visibilityApi.staffCase(world, chat, story.events, deps)
+    const last = detail.messages.at(-1)!
+    const inbox = visibilityApi.staffInbox(world, deps)
+    expect(inbox.tickets).toHaveLength(0)
+    expect(detail.guestName).toBe('Daniel Okafor')
+    expect(inbox.cases.find(row => row.caseId === chat)?.chat).toMatchObject({
+      guestName: 'Daniel Okafor', at: last.at, from: last.from, hasAttachment: last.mediaIds.length > 0,
+    })
+    expect(inbox.cases.find(row => row.caseId === live)?.chat).toEqual({
+      guestName: 'Henrik Lund', at: when, from: 'guest', preview: '', hasAttachment: true,
+    })
+    expect(inbox.cases.find(row => row.caseId === internal)?.chat).toBeUndefined()
+    const priorResident = deps.directory.getReservation(S05.reservationId)!.guestId
+    for (const [guestId, expected] of [[priorResident, 'Tobias Keller'], [null, '']] as const) {
+      const rebound = { ...world, cases: { ...world.cases, [chat]: { ...world.cases[chat]!, guestId } } }
+      expect(visibilityApi.staffInbox(rebound, deps).cases.find(row => row.caseId === chat)?.chat?.guestName).toBe(expected)
+      expect(visibilityApi.staffCase(rebound, chat, story.events, deps).guestName).toBe(expected)
+    }
+  })
+
   it('retains the resolved case label on a ticket after the case leaves the open list', () => {
     const m = morning()
     const world = m.story.world()

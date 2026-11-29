@@ -149,3 +149,18 @@ main.crew:not(.staff .crew) { max-width: none; min-height: 100dvh; padding: 24px
   .entry-photo { object-position: 50% 67%; }
   main.crew:not(.staff .crew) { padding: 18px 16px 40px; }
 }
+
+/* A call waits for the team: a small pulsing dot, still for people who prefer reduced motion. */
+.call-pulse { position: relative; display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--urgent-dot, #e0561b); }
+.call-pulse::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: inherit; animation: call-pulse 1.6s ease-out infinite; }
+@keyframes call-pulse { from { transform: scale(1); opacity: .65; } to { transform: scale(2.8); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .call-pulse::after { animation: none; opacity: 0; } }
+.rail-call-pulse { margin-inline-start: auto; }
+.rail-call-pulse + .rail-count { margin-inline-start: 8px; }
+.rail-count--call { background: var(--urgent-dot, #e0561b); color: #fff; font-weight: 650; }
+.rail-mast > .rail-call-alert { display: none; }
+@media (max-width: 760px) {
+  .rail-mast > .rail-call-alert { display: inline-flex; align-items: center; gap: 7px; margin-inline-start: auto; min-height: 36px; padding: 6px 11px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+  .rail-call-alert + .rail-toggle { margin-inline-start: 8px; }
+  .rail-mast:has(.rail-call-alert) .rail-product { display: none; }
+}

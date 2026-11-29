@@ -34,7 +34,7 @@ export function TicketsPage() {
 
 function Board({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
   const inbox = useInbox(demo, enabled, 'staffTickets', onSignedOut)
-  usePublishCounts(inbox.view?.counts)
+  usePublishCounts(inbox.view?.counts, inbox.view ? inbox.view.calls ?? [] : undefined)
   return (
     <NowProvider frozen={inbox.now}>
       <BoardScreen inbox={inbox} />

@@ -1,6 +1,6 @@
 import { MessageAttachment } from '../app/MessageAttachment'
-import { useId, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
-import { Link, useParams } from 'react-router'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type RefObject, type SetStateAction } from 'react'
+import { Link, useLocation, useParams } from 'react-router'
 import type { AgentAction, FactValue, StaffCaseView } from '@core/contracts'
 import { api, type ApiError } from '../api/client'
 import { NowProvider, useDemoName, useMediaUrl, useNow } from '../app/context'
@@ -143,9 +143,19 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
   const composer = useRef<HTMLInputElement>(null)
   const composerSend = useRef<CallComposerSend | null>(null)
   const callTitle = useRef<HTMLHeadingElement>(null)
+  // "Jetzt beitreten" from the calls folder opens the case at #call: the call box comes into view with focus, once.
+  const jumpedToCall = useRef(false)
+  useEffect(() => {
+    if (jumpedToCall.current || typeof window === 'undefined' || window.location.hash !== '#call' || !callTitle.current) return
+    jumpedToCall.current = true
+    callTitle.current.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    callTitle.current.focus({ preventScroll: true })
+  })
   const returnFormId = useId()
   const [returnForm, setReturnForm] = useState<HTMLFormElement | null>(null)
   const [chatReturned, setChatReturned] = useState(false)
+  const { hash } = useLocation()
+  const [fromChats] = useState(() => hash === '#conv-title')
   const canInsert = !busy && !draft.trim()
   const canTake = view.staffControl === 'available' || (!view.staffControl && view.handledBy === 'assistant')
   function insertSuggestion(text: string) {
@@ -175,8 +185,8 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
   return (
     <main className="case-page case-workspace">
       <header className="case-head">
-        <Link to={staffHref('/staff', demo)} className="workspace-back">
-          <IconArrowLeft size={15} /> {lang === 'de' ? 'Posteingang' : 'Inbox'}
+        <Link to={staffHref(fromChats ? '/staff/chats' : '/staff', demo)} className="workspace-back">
+          <IconArrowLeft size={15} /> {t(fromChats ? 'staff.nav.chats' : 'staff.nav.inbox')}
         </Link>
         <div className="case-head__row">
           <div>
@@ -268,7 +278,7 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
         </div>
 
         <div className="case-main">
-          <CaseConversation view={view} lang={lang} busy={busy} example={!!demo} onTakeover={canTake ? onTakeover : undefined} onMessage={onMessage}
+          <CaseConversation view={view} lang={lang} busy={busy} example={!!demo} fromChats={fromChats} onTakeover={canTake ? onTakeover : undefined} onMessage={onMessage}
             draft={draft} setDraft={setDraft} composer={composer} composerSend={composerSend} />
           <section className="panel" aria-labelledby="timeline-title">
             <h2 id="timeline-title" className="panel__title">
@@ -436,8 +446,8 @@ function CaseScreen({ view, demo, busy, error, onCallChange, onTakeover, onRetur
   )
 }
 
-function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, draft, setDraft, composer, composerSend }: {
-  view: StaffCaseView; lang: Lang; busy: boolean; example: boolean; onTakeover?: () => void
+function CaseConversation({ view, lang, busy, example, fromChats, onTakeover, onMessage, draft, setDraft, composer, composerSend }: {
+  view: StaffCaseView; lang: Lang; busy: boolean; example: boolean; fromChats: boolean; onTakeover?: () => void
   onMessage: (text: string, requestId: string) => Promise<boolean>
   draft: string; setDraft: Dispatch<SetStateAction<string>>; composer: RefObject<HTMLInputElement | null>
   composerSend: RefObject<CallComposerSend | null>
@@ -447,6 +457,14 @@ function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, dr
   const mediaUrl = useMediaUrl()
   const kinds = new Map(view.media.map(item => [item.mediaId, item.kind]))
   const transcript = useRef<HTMLOListElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const { hash } = useLocation()
+  useLayoutEffect(() => {
+    if (hash === '#conv-title') {
+      heading.current?.focus({ preventScroll: true })
+      heading.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [hash, view.caseId])
   const followingLatest = useRef(true)
   const lastId = view.messages.at(-1)?.id
   useLayoutEffect(() => {
@@ -493,8 +511,8 @@ function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, dr
   }
   return (
     <section className="panel" aria-labelledby="conv-title">
-      <h2 id="conv-title" className="panel__title">
-        {t('case.conversation')}
+      <h2 id="conv-title" className="panel__title" ref={heading} tabIndex={-1}>
+        {fromChats && view.guestName ? t('chats.withResident', { name: view.guestName }) : t('case.conversation')}
       </h2>
       <ol className="transcript" tabIndex={0} aria-labelledby="conv-title" ref={transcript} onScroll={event => {
         const list = event.currentTarget
