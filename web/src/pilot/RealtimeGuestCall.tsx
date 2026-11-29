@@ -33,8 +33,8 @@ const endRequest = (url: string, sessionId: string) => fetch(url + '/end', {
   keepalive:true, credentials:'omit', cache:'no-store', redirect:'error',
 }).catch(() => {})
 
-export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
-  api: string; t: Text; onClose(): void; onHandoff(): void
+export function RealtimeGuestCall({ api, practiceApi, t, onClose, onHandoff }: {
+  api: string; practiceApi?: string; t: Text; onClose(): void; onHandoff(): void
 }) {
   const url = api + '/pilot/realtime'
   const dialog = useRef<HTMLDialogElement>(null)
@@ -56,7 +56,7 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
   const [soundPaused, setSoundPaused] = useState(false)
   const [sentPicture, setSentPicture] = useState(false)
   const [stillOpen, setStillOpen] = useState(false)
-  const [withCamera, setWithCamera] = useState(true)
+  const [withCamera, setWithCamera] = useState(!!practiceApi)
   const [sendingText, setSendingText] = useState(false)
   const active = (s:Session) => !s.stopped && session.current === s
   const stopCamera = (s:Session) => {
@@ -159,6 +159,7 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
   }
 
   async function openCamera(s:Session) {
+    if (!practiceApi) return
     const version = ++s.cameraVersion
     setCamera('opening')
     setSentPicture(false)
@@ -254,15 +255,15 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
     soundState()
     setStage('connecting')
     void resumed.catch(() => { if (active(s)) setNotice(t('Der Browser hat die Tonausgabe pausiert.', 'Your browser paused audio playback.')) })
-    void openMic(s)
-    if (withCamera) void openCamera(s)
     try {
-      const {sessionId,target:goal} = await request<{sessionId:string; target?:string}>(url + '/start', {
-        method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({consent:true,key:crypto.randomUUID()}),
+      const {sessionId,target:goal} = await request<{sessionId:string; target?:string}>((practiceApi ?? api) + '/pilot/realtime/start', {
+        method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({consent:true,key:crypto.randomUUID(),mode:practiceApi?'camera':'audio'}),
         signal:AbortSignal.timeout(20000),
       })
       if (!active(s)) { void endRequest(url, sessionId); return }
       s.id = sessionId
+      void openMic(s)
+      if (practiceApi && withCamera) void openCamera(s)
       setTarget(goal ?? '')
       setStage('live')
       void poll(s)
@@ -307,19 +308,24 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
     ? t('Anruf beendet', 'Call ended') : speaking ? t('Assistent spricht', 'Assistant speaking')
     : hearing ? t('Du sprichst', 'You’re speaking') : t('Verbunden', 'Connected')
   return <dialog ref={dialog} className="rt-call" aria-labelledby="rt-title" onCancel={closeCall}>
-    <header><div><span className="rt-wordmark">arbio</span><h2 id="rt-title">{t('Live-Assistent', 'Live assistant')}</h2></div>
+    <header><div><span className="rt-wordmark">arbio</span><h2 id="rt-title">{practiceApi ? t('Live-Assistent', 'Live assistant') : t('Sprachassistent', 'Voice assistant')}</h2></div>
       <button type="button" className="rt-close" onClick={closeCall} aria-label={t('Schließen', 'Close')}><IconClose size={20}/></button></header>
     {stage==='ready' && <div className="rt-consent">
-      <p>{t('Zeig mir das Gerät und sag mir, was passiert. Ich schlage dir während des Gesprächs den nächsten Schritt für deinen Fall vor.', 'Show me the device and tell me what happens. I’ll guide you through the next step for your case while we talk.')}</p>
-      <label><input type="checkbox" checked={withCamera} onChange={e=>setWithCamera(e.target.checked)}/>{t('Mit Kamera starten', 'Start with camera')}</label>
-      <p className="rt-note">{t('Bei aktiver Kamera erhält die KI laufend Gerätebilder. Halte Personen, private Unterlagen und Zugangscodes aus dem Bild. Deine Sprache wird auf dem Arbio-Server transkribiert.', 'While the camera is on, the AI receives live device images. Keep people, personal documents and access codes out of view. Your speech is transcribed on the Arbio server.')}</p>
+      {practiceApi ? <>
+        <p>{t('Zeig mir das Gerät und sag mir, was passiert. Ich schlage dir während des Gesprächs den nächsten Schritt für deinen Fall vor.', 'Show me the device and tell me what happens. I’ll guide you through the next step for your case while we talk.')}</p>
+        <label><input type="checkbox" checked={withCamera} onChange={e=>setWithCamera(e.target.checked)}/>{t('Mit Kamera starten', 'Start with camera')}</label>
+        <p className="rt-note">{t('Bei aktiver Kamera erhält die KI laufend Gerätebilder. Halte Personen, private Unterlagen und Zugangscodes aus dem Bild. Deine Sprache wird auf dem Arbio-Server transkribiert.', 'While the camera is on, the AI receives live device images. Keep people, personal documents and access codes out of view. Your speech is transcribed on the Arbio server.')}</p>
+      </> : <>
+        <p>{t('Erzähl dem Sprachassistenten, was passiert ist. Du kannst im Gespräch auch tippen oder um eine Person bitten.', 'Tell the voice assistant what happened. During the call you can also type or ask for a person.')}</p>
+        <p className="rt-note">{t('Arbio transkribiert deine Sprache für das Gespräch.', 'Arbio transcribes your speech for this call.')}</p>
+      </>}
       <button type="button" className="rt-main" onClick={()=>void start()}>{withCamera?<IconVideo size={20}/>:<IconMic size={20}/>}
         {withCamera?t('Videoanruf starten','Start video call'):t('Sprachanruf starten','Start voice call')}</button>
     </div>}
-    <div className={'rt-preview' + (camera==='on' || camera==='opening' ? ' visible' : '')} aria-hidden={camera!=='on'}>
+    {practiceApi && <div className={'rt-preview' + (camera==='on' || camera==='opening' ? ' visible' : '')} aria-hidden={camera!=='on'}>
       <video ref={preview} muted playsInline autoPlay aria-label={t('Live-Kamerabild', 'Live camera preview')}/>
       {camera==='on' && <span>{sentPicture ? t('Kamera live','Camera live') : t('Kamera startet …','Starting camera …')}</span>}
-    </div>
+    </div>}
     {stage!=='ready' && <>
       <div className="rt-status" role="status"><i data-mode={speaking?'speaking':stage}/>{label}</div>
       {running && soundPaused && <button type="button" onClick={() => { void session.current?.output.resume().catch(() => {}) }}>{t('Gesprächston einschalten', 'Enable call audio')}</button>}
@@ -328,16 +334,16 @@ export function RealtimeGuestCall({ api, t, onClose, onHandoff }: {
       {running && caption && <p className="rt-caption" aria-label={t('Antwort des Assistenten', 'Assistant reply')}>{caption}</p>}
       {running && <div className="rt-controls">
         <button type="button" onClick={toggleMic} aria-pressed={mic==='on'} disabled={stage==='connecting'}><IconMic size={20}/>{mic==='on'?t('Stumm','Mute'):mic==='opening'?t('Öffnet …','Opening …'):t('Mikro an','Mic on')}</button>
-        <button type="button" onClick={toggleCamera} aria-pressed={camera==='on'} disabled={stage==='connecting' || stillOpen}><IconVideo size={20}/>{camera==='on'?t('Kamera aus','Camera off'):camera==='opening'?t('Öffnet …','Opening …'):t('Live-Kamera an','Live camera on')}</button>
+        {practiceApi && <button type="button" onClick={toggleCamera} aria-pressed={camera==='on'} disabled={stage==='connecting' || stillOpen}><IconVideo size={20}/>{camera==='on'?t('Kamera aus','Camera off'):camera==='opening'?t('Öffnet …','Opening …'):t('Live-Kamera an','Live camera on')}</button>}
         <button type="button" className="rt-end" onClick={closeCall}>{t('Auflegen','Hang up')}</button>
       </div>}
       {running && (notice || camera==='failed' || mic==='failed') && <p className="rt-notice" role="alert">{notice || (mic==='failed'
         ? t('Mikrofon nicht verfügbar. Du kannst deine Frage auch tippen.', 'Microphone unavailable. You can also type your question.')
         : t('Kamera nicht verfügbar. Du kannst im Gespräch bleiben.', 'Camera unavailable. You can stay on the call.'))}</p>}
-      {stage==='live' && stillOpen && session.current?.id && <AssistantCallCamera url={url} callId={session.current.id} t={t}
+      {practiceApi && stage==='live' && stillOpen && session.current?.id && <AssistantCallCamera url={url} callId={session.current.id} t={t}
         onClose={()=>setStillOpen(false)} onShared={() => {setStillOpen(false); setNotice('')}}/>}
       {stage==='live' && <div className="rt-secondary">
-        {!stillOpen && (camera==='off' || camera==='failed') && <button type="button" onClick={()=>setStillOpen(true)}>{t('Einzelbild zeigen','Share one picture')}</button>}
+        {practiceApi && !stillOpen && (camera==='off' || camera==='failed') && <button type="button" onClick={()=>setStillOpen(true)}>{t('Einzelbild zeigen','Share one picture')}</button>}
         <button type="button" onClick={()=>setFallback(value=>!value)} aria-expanded={fallback}>{t('Frage tippen', 'Type a question')}</button>
         <button type="button" onClick={()=>void handoff()} disabled={askingTeam}><IconPerson size={16}/>{t('Person hinzuholen','Ask for a person')}</button></div>}
       {stage==='live' && fallback && <form className="rt-input" onSubmit={sendText}><input aria-label={t('Frage an den Assistenten', 'Question for the assistant')} value={text} maxLength={1200} onChange={e=>setText(e.target.value)}/><button disabled={sendingText || !text.trim()}>{t('Senden','Send')}</button></form>}

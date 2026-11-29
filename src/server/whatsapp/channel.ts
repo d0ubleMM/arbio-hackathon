@@ -178,7 +178,7 @@ export function createGuestWhatsApp(
         p = db.peer(from)
       }
     }
-    if (m.acceptedStay && (m.acceptedStay !== p?.stay || m.acceptedGuest !== p?.guest)) return
+    if (!(start && videoRef) && m.acceptedStay && (m.acceptedStay !== p?.stay || m.acceptedGuest !== p?.guest)) return
     if (!p || !acceptedFor(p.stay, p.guest)) {
       reply(
         'Arbio · Öffne bitte den WhatsApp-Link aus deiner Buchung, um deinen Aufenthalt zuzuordnen. / Please use the WhatsApp link for your booking.',

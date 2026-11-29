@@ -35,6 +35,7 @@ type Output =
 type Packet = Output & { seq: number }
 type Terminal = 'handoff' | 'ended' | 'unavailable'
 type Session = {
+  mode: 'audio' | 'camera'
   id: string; key: string; caseId: CaseId; reservation: ReservationId; token: string; language: Language
   revision: number; target: string; controller: AbortController; ready: Promise<void>; connection?: RealtimeProvider
   created: number; touched: number; terminal?: Terminal; retire?: ReturnType<typeof setTimeout>
@@ -45,7 +46,7 @@ type Session = {
 
 const marker = z.uuid()
 const who = z.strictObject({ sessionId: marker })
-const startInput = z.strictObject({ consent: z.literal(true), key: marker })
+const startInput = z.strictObject({ consent: z.literal(true), key: marker, mode: z.enum(['audio', 'camera']).default('camera') })
 const pollInput = who.extend({ after: z.number().int().nonnegative().safe() })
 const maxAudio = 1024 * 1024, maxFrame = 128 * 1024
 const sendInput = z.discriminatedUnion('kind', [
@@ -61,6 +62,7 @@ class Rejected extends Error {
 }
 
 export function createRealtimeRoutes(deps: {
+  allowCameraStart(request: Request): boolean
   store: PilotStore; origin: string; redactor: Redactor; realtime?: PilotRealtimeOptions
   refreshOwnership(id: CaseId): Promise<void>; getUnit(id: Unit['id']): Unit | undefined
 }) {
@@ -230,14 +232,16 @@ export function createRealtimeRoutes(deps: {
     if (!input.success) return ctx.body(null,400)
     const id=asId<CaseId>(ctx.req.param('caseId')!), token=ctx.req.param('token')!
     const cs = assistant(id,token)
-    if (!realtime) return ctx.body(null,503)
+    const mode = input.data.mode
     let s = [...sessions.values()].find(s=>s.caseId===id && !s.terminal)
     if (s) {
-      if (s.token !== token || s.key !== input.data.key) return ctx.body(null,409)
+      if (s.token !== token || s.key !== input.data.key || s.mode !== mode) return ctx.body(null,409)
     } else {
+      if (mode === 'camera' && !deps.allowCameraStart(ctx.req.raw)) return ctx.json({error:'whatsapp_video_required'},403)
+      if (!realtime) return ctx.body(null,503)
       if (!starts.take(cs.reservationId).ok || sessions.size >= 24) return ctx.body(null,429)
       const facts = getRealtimeTicketContext(cs,store.engine.world(),deps.getUnit(cs.unitId))
-      s = {id:randomUUID(),key:input.data.key,caseId:id,reservation:cs.reservationId,token,
+      s = {id:randomUUID(),mode,key:input.data.key,caseId:id,reservation:cs.reservationId,token,
         revision:stage(id).phaseRevision,language:cs.language.startsWith('de')?'de':'en', target:facts.target,
         controller:new AbortController(),ready:Promise.resolve(),created:now(),touched:now(),caption:'',seq:0,packets:[],
         chars:0,selections:new Map(),inputRevision:0,polling:false,frameBusy:false,voiceBusy:false,handingOff:false}
@@ -245,11 +249,14 @@ export function createRealtimeRoutes(deps: {
       const current=s
       s.retire=setInterval(()=>{ try { active(current) } catch { /* active retires inaccessible calls */ } },1500)
       s.retire.unref()
-      s.ready=open(s,deps.redactor.forReservation(cs.reservationId)(facts.guidance))
+      const guidance = mode === 'audio'
+        ? facts.guidance + ' This is an audio-only call. Ask the guest to describe observations. You cannot see the guest or their device.'
+        : facts.guidance
+      s.ready=open(s,deps.redactor.forReservation(cs.reservationId)(guidance))
     }
     await s.ready
     active(s)
-    return ctx.json({sessionId:s.id, target:s.target})
+    return ctx.json({sessionId:s.id, ...(s.mode === 'camera' && {target:s.target})})
   })
   app.post(base+'/poll',async ctx=>{
     const input=pollInput.safeParse(await ctx.req.json().catch(()=>null))
@@ -286,6 +293,7 @@ export function createRealtimeRoutes(deps: {
     if (!call.success || !key.success) return ctx.body(null,400)
     const s = lookup(call.data, ctx.req.param('caseId')!, ctx.req.param('token')!)
     active(s)
+    if (s.mode !== 'camera') return ctx.body(null,403)
     if (!s.connection) return ctx.body(null,409)
     if (pendingStills >= 4 || s.frameBusy) return ctx.body(null,429)
     const revision = s.inputRevision
@@ -319,7 +327,9 @@ export function createRealtimeRoutes(deps: {
     const input=sendInput.safeParse(await ctx.req.json().catch(()=>null))
     if (!input.success) return ctx.body(null,400)
     const body=input.data, s=lookup(body.sessionId,ctx.req.param('caseId')!,ctx.req.param('token')!)
-    active(s); s.touched=now()
+    active(s)
+    if (body.kind === 'frame' && s.mode !== 'camera') return ctx.body(null,403)
+    s.touched=now()
     if (!s.connection) return ctx.body(null,409)
     if (body.kind==='handoff') {
       await handoff(s,'guest_requested')

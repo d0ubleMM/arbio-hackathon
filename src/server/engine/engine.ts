@@ -15,6 +15,7 @@ import type {
   EngineIo,
   EventEnvelope,
   LanguageTag,
+  LiveEndReason,
   LiveInspectionResult,
   MediaId,
   NewEvent,
@@ -291,18 +292,19 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     return deps.extensions.live?.hasSession?.(session.sessionId) === false ? undefined : session.sessionId
   }
 
-  async function endLiveSession(live: NonNullable<EngineDeps['extensions']['live']>, caseId: CaseId, sessionId: string): Promise<void> {
+  async function endLiveSession(live: NonNullable<EngineDeps['extensions']['live']>, caseId: CaseId, sessionId: string, reason: LiveEndReason = 'guest_ended'): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      let timer: ReturnType<typeof setTimeout> | undefined
       const waited = new Promise<void>((resolve) => {
         timer = setTimeout(resolve, END_PREVIOUS_SESSION_MS)
         timer.unref?.()
       })
-      await Promise.race([live.end(sessionId, 'guest_ended'), waited])
-      if (timer !== undefined) clearTimeout(timer)
+      await Promise.race([live.end(sessionId, reason), waited])
     } catch (error) {
       // A session the service no longer knows has ended already.
-      logger.warn('engine: previous live session could not be ended', { caseId, error: describeError(error) })
+      logger.warn('engine: live session could not be ended', { caseId, error: describeError(error) })
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
     }
   }
 
@@ -314,17 +316,23 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
    */
   async function startLiveSession(input: Parameters<Engine['startLiveSession']>[0]): ReturnType<Engine['startLiveSession']> {
     const service = deps.extensions.live
+    const active = () => liveCaseAccessible(caseOf(input.caseId), deps.directory, deps.clock.now()) && (input.authorized?.() ?? true)
+    const mayStart = () => active() && (input.shouldStart?.() ?? true)
     const previous = runningLiveSession(input.caseId)
     if (input.onlyIfIdle && previous !== undefined) return { ok: false, reason: 'already_active' }
-    if (!stopped && deps.config.features.liveInspection && service !== undefined && previous !== undefined) await endLiveSession(service, input.caseId, previous)
+    if (!stopped && deps.config.features.liveInspection && service !== undefined && previous !== undefined) {
+      if (!mayStart()) return { ok: false, reason: 'not_available' }
+      await endLiveSession(service, input.caseId, previous)
+    }
     return serial(async () => {
       const live = deps.extensions.live
       if (!deps.config.features.liveInspection) return { ok: false, reason: 'feature_off' }
       if (live === undefined) return { ok: false, reason: 'not_available' }
       const caseState = caseOf(input.caseId)
       if (caseState === undefined) return { ok: false, reason: 'unknown_case' }
-      const active = () => liveCaseAccessible(caseOf(input.caseId), deps.directory, deps.clock.now()) && (input.authorized?.() ?? true)
-      if (!active()) return { ok: false, reason: 'not_available' }
+      if (!mayStart()) return { ok: false, reason: 'not_available' }
+      let unclaimedRoom: string | undefined
+      let cleanupReason: LiveEndReason = 'error'
       try {
         const redact = deps.security.redactor.forReservation(caseState.reservationId)
         const brief = briefForProvider(core.decision.liveBrief(loop.world(), input.caseId, coreDeps), input.caseId, redact)
@@ -334,15 +342,43 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
         if (raced !== undefined && input.onlyIfIdle) return { ok: false, reason: 'already_active' }
         if (raced !== undefined) void endLiveSession(live, input.caseId, raced)
         const session = await live.create(brief, { redact, active })
-        if (!active()) {
-          void endLiveSession(live, input.caseId, session.sessionId)
+        unclaimedRoom = session.sessionId
+        if (!mayStart()) {
+          cleanupReason = 'timeout'
           return { ok: false, reason: 'not_available' }
         }
-        await loop.run([{ actor: LIVE_ACTOR, payload: { type: 'live.session_started', caseId: input.caseId, sessionId: session.sessionId } }])
+        const saved = await loop.run([{
+          actor: LIVE_ACTOR,
+          payload: { type: 'live.session_started', caseId: input.caseId, sessionId: session.sessionId },
+        }], { atomic: true })
+        if (!saved.some(e => e.payload.type === 'live.session_started' &&
+            e.payload.caseId === input.caseId && e.payload.sessionId === session.sessionId)) {
+          return { ok: false, reason: 'live_failed' }
+        }
+        if (!mayStart()) {
+          cleanupReason = 'timeout'
+          return { ok: false, reason: 'not_available' }
+        }
+        if (input.finalizeStart && !input.finalizeStart({ sessionId: session.sessionId, sessionToken: session.sessionToken })) {
+          return { ok: false, reason: 'not_available' }
+        }
+        unclaimedRoom = undefined
         return { ok: true, sessionId: session.sessionId, sessionToken: session.sessionToken }
       } catch (error) {
         logger.error('engine: live session could not start', { caseId: input.caseId, error: describeError(error) })
         return { ok: false, reason: 'live_failed' }
+      } finally {
+        // Completing a room re-enters this queue through its sink. Only release the room this call created.
+        if (unclaimedRoom !== undefined) {
+          void endLiveSession(live, input.caseId, unclaimedRoom, cleanupReason)
+          const recorded = caseOf(input.caseId)?.liveSession
+          if (!loop.needsReplay() && recorded?.status === 'started' && recorded.sessionId === unclaimedRoom) {
+            await loop.run([{ actor: LIVE_ACTOR, payload: {
+              type: 'live.session_completed', caseId: input.caseId, sessionId: unclaimedRoom, endReason: cleanupReason,
+              summary: [], stillIds: [], clipIds: [], missingEvidence: [],
+            } }], { atomic: true })
+          }
+        }
       }
     })
   }

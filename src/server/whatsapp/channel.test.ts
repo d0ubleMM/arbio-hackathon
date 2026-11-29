@@ -14,6 +14,7 @@ import {
   isoTime,
   type CaseId,
   type HttpDeps,
+  type GuestVideoEntry,
   type LiveInspectionService,
   type MessageId,
   type MockVerificationService,
@@ -1023,6 +1024,67 @@ it.each(['open', 'resolved', 'checkout'] as const)('rechecks a legacy outbound c
     if (status === 'open') expect(links[0]!.text).toMatch(/^Live-Kamera öffnen: https:\/\/arbio\.test\/live\//)
     expect(db.prepare('SELECT state FROM outbound WHERE ref=?').get('legacy-live-test')?.state).toBe(status === 'open' ? 'submitted' : 'cancelled')
   } finally { db.close() }
+})
+
+it('starts only the chosen web case after its paired handset sends the prepared WhatsApp message', async () => {
+  const create = vi.fn(async () => ({
+    sessionId: 'room-one',
+    sessionToken: 'private-session',
+    expiresAt: '2040-01-01T00:00:00Z',
+  }))
+  const h = await service(undefined, { joinPhrase: 'join fixture' }, undefined, false, {}, true, {
+    create,
+    attach: () => false,
+    end: async () => {},
+    hasSession: () => true,
+  })
+  const first = await h.engine.openCase({ reservationId: h.stay.id, channel: 'web' })
+  const second = await h.engine.openCase({ reservationId: h.stay.id, channel: 'web' })
+  const { token } = h.http.tokens.issueGuestToken(h.stay.id)
+  const post = (path: string, body: unknown) =>
+    h.app.request(path, {
+      method: 'POST',
+      headers: {
+        origin: 'https://arbio.test',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+  const webPath = '/api/g/' + token + '/cases/' + first + '/live'
+  const web = await post(webPath, {})
+  expect(web.status).toBe(200)
+  const entry = (await web.json()) as GuestVideoEntry
+  expect(entry.step).toBe('pair')
+  expect(new URL(entry.sandboxJoinUrl!).searchParams.get('text')).toBe('join fixture')
+  expect(entry).not.toHaveProperty('sessionToken')
+  const prepared = new URL(entry.url).searchParams.get('text')!
+  expect(prepared).toMatch(/^START /)
+  expect(create).not.toHaveBeenCalled()
+  expect(h.sent).toHaveLength(0)
+  await h.callback('inbound', h.incoming(prepared))
+  const delivered = h.sent.filter((s) => s.text.includes('#invite='))
+  expect(delivered).toHaveLength(1)
+  const u = new URL(delivered[0]!.text.split(' ').at(-1)!)
+  const invite = new URLSearchParams(u.hash.slice(1)).get('invite')!
+  const attempt = randomUUID(),
+    start = '/api/guest-video/whatsapp/start'
+  expect(h.http.tokens.verifyGuestToken(invite)).toBeUndefined()
+  expect(create).not.toHaveBeenCalled()
+  const started = await post(start, { invite, attempt })
+  expect(started.status).toBe(200)
+  expect(await started.json()).toEqual({ ok: true, sessionToken: 'private-session' })
+  expect(await (await post(start, { invite, attempt })).json()).toEqual({
+    ok: true,
+    sessionToken: 'private-session',
+  })
+  expect((await post(start, { invite, attempt: randomUUID() })).status).toBe(403)
+  expect(h.engine.world().cases[first]?.liveSession?.sessionId).toBe('room-one')
+  expect(h.engine.world().cases[second]?.liveSession).toBeUndefined()
+  const next = (await (await post(webPath, {})).json()) as GuestVideoEntry
+  expect(next.step).toBe('request')
+  expect(next.sandboxJoinUrl).toBeUndefined()
+  expect(new URL(next.url).searchParams.get('text')).not.toMatch(/^START /)
+  expect(create).toHaveBeenCalledTimes(1)
 })
 
 async function openHeatingVisit(attempt?: Parameters<typeof service>[2],crewPhones?:Map<string,ContractorId>,transport?:Parameters<typeof openWhatsApp>[3]) {

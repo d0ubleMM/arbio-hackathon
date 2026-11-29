@@ -278,5 +278,14 @@ export interface Engine {
   handleContractorMessages(messages: InboundChannelMessage[], when?: (world: WorldState) => boolean): Promise<void>
   /** Starts a live session for a case if the feature is on. */
   isLiveSessionActive?(caseId: CaseId, sessionId: string): boolean
-  startLiveSession(input: { caseId: CaseId; onlyIfIdle?: boolean; authorized?: () => boolean }): Promise<{ ok: true; sessionId: string; sessionToken: string } | { ok: false; reason: string }>
+  startLiveSession(input: {
+    caseId: CaseId
+    onlyIfIdle?: boolean
+    /** Admission only, e.g. whether the invitation is still in time to start a session. */
+    shouldStart?: () => boolean
+    /** Save the caller's redemption receipt synchronously before releasing newly issued credentials. */
+    finalizeStart?: (session: { sessionId: string; sessionToken: string }) => boolean
+    /** The room also checks this permission when a guest joins or uses its camera. */
+    authorized?: () => boolean
+  }): Promise<{ ok: true; sessionId: string; sessionToken: string } | { ok: false; reason: string }>
 }

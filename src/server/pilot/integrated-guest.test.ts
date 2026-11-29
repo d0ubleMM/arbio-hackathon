@@ -9,7 +9,7 @@ import { createPilotCases } from './cases'
 import { createDirectory } from '../directory'
 import { createRedactor, createSecretResolver } from '../security'
 import { loadPilotReference } from './reference'
-import { asId, type StaffId } from '../../core/contracts/ids'
+import { asId, type CaseId, type StaffId } from '../../core/contracts/ids'
 import { PILOT_DIRECT_COOKIE } from './login-transport'
 
 const upstream = 'http://127.0.0.1:8801'
@@ -79,12 +79,19 @@ it.each(['ask_guest','diagnose_wifi'] as const)('rechecks the guest grant before
   } finally { store.close() }
 })
 
-it.each([undefined, upstream, outside])('shares case and job links on the configured origin and authorizes both Pilot namespaces independently (%s)', async shareBaseUrl => {
+it.each([
+  {shareBaseUrl:undefined,localPractice:false},
+  {shareBaseUrl:undefined,localPractice:true},
+  {shareBaseUrl:upstream,localPractice:true},
+  {shareBaseUrl:outside,localPractice:true},
+])('scopes guest and technician links, joins the staff call and gates guest cameras (shared $shareBaseUrl, practice $localPractice)', async ({shareBaseUrl,localPractice}) => {
   const store = openPilotStore(':memory:')
   const mediaDir = mkdtempSync(join(tmpdir(), 'pilot-integrated-'))
   try {
     const passcode = 'one-pilot-staff-password'
-    const pilot = createPilotApp({origin:upstream, shareBaseUrl, store, mediaDir, passcode})
+    const provider = vi.fn(async () => ({close() {}, frame() {}, selectedFrame() {}, text() {}}))
+    const pilot = createPilotApp({origin:upstream, shareBaseUrl, localPractice, store, mediaDir, passcode,
+      guestWhatsAppNumber:'447700900100',realtime:{open:provider}})
     const call = (path: string, init: RequestInit = {}) => pilot.app.request(upstream + path, init)
     const json = (path: string, data: unknown, headers: Record<string,string> = {}) => call(path, {
       method:'POST', headers:{origin:upstream, 'content-type':'application/json', ...headers},body:JSON.stringify(data),
@@ -120,10 +127,40 @@ it.each([undefined, upstream, outside])('shares case and job links on the config
       expect((await call(guest.api.replace(guest.caseId,other.caseId) + path, {headers:staff})).status).toBe(404)
     }
     expect((await json(guest.api + '/pilot/inspection/start', {}, {origin:outside})).status).toBe(403)
-    const started = await json(guest.api + '/pilot/inspection/start', {})
-    expect(started.status).toBe(200)
-    const {sessionId} = await started.json() as {sessionId:string}
-    expect((await json(guest.api + '/pilot/inspection/finish', {sessionId,observation:'cancel',stillIds:[],askTeam:false})).status).toBe(204)
+    const realtimeInput = {consent:true,key:randomUUID()}
+    for (const path of [guest.api,oldGuest]) {
+      for (const [suffix,body] of [['inspection/start',{}],['realtime/start',realtimeInput]] as const) {
+        expect((await json(path+'/pilot/'+suffix,body)).status).toBe(403)
+        expect((await json(path.replace(guest.caseId,other.caseId)+'/pilot/'+suffix,body)).status).toBe(404)
+      }
+    }
+    expect(provider).not.toHaveBeenCalled()
+    expect(store.engine.world().cases[asId<CaseId>(guest.caseId)].liveSession).toBeUndefined()
+    const practice = guest.api.replace('/api/pilot/g/', '/api/local-practice/g/') + '/pilot/'
+    const viewBefore = await (await call(guest.api + '/pilot')).json() as {cameraEntry: unknown}
+    if (localPractice && !shareBaseUrl) {
+      expect(viewBefore.cameraEntry).toEqual({kind:'practice'})
+      const guided = await json(practice+'inspection/start',{})
+      expect(guided.status).toBe(200)
+      const {sessionId} = await guided.json() as {sessionId:string}
+      expect((await json(oldGuest+'/pilot/inspection/start',{})).status).toBe(403)
+      expect((await json(guest.api+'/pilot/inspection/finish',{sessionId,observation:'cancel',stillIds:[],askTeam:false})).status).toBe(204)
+      const rt = await json(practice+'realtime/start',realtimeInput)
+      expect(rt.status).toBe(200)
+      const live = await rt.json() as {sessionId:string}
+      expect(provider).toHaveBeenCalledOnce()
+      expect((await json(guest.api+'/pilot/realtime/start',{consent:true,key:randomUUID()})).status).toBe(409)
+      expect((await json(guest.api+'/pilot/realtime/end',{sessionId:live.sessionId})).status).toBe(204)
+    } else {
+      expect(viewBefore.cameraEntry).toEqual({kind:'whatsapp',url:'https://wa.me/447700900100'})
+      expect((await json(practice+'inspection/start',{})).status).toBe(404)
+      expect((await json(practice+'realtime/start',realtimeInput)).status).toBe(404)
+      expect(provider).not.toHaveBeenCalled()
+    }
+    const audio = await json(guest.api+'/pilot/realtime/start',{...realtimeInput,key:randomUUID(),mode:'audio'})
+    expect(audio.status).toBe(200)
+    const audioSession = await audio.json() as {sessionId:string}
+    expect((await json(guest.api+'/pilot/realtime/end',{sessionId:audioSession.sessionId})).status).toBe(204)
     // The actual media handler checks the format; these >32 KiB requests must bypass the staff JSON limit.
     expect((await call(guest.api + '/pilot/media', {method:'POST',headers:{origin:upstream,'content-type':'image/png'},body:new Uint8Array(40_000)})).status).toBe(415)
     expect((await json(guest.api + '/appointments/select', {})).status).toBe(400)
