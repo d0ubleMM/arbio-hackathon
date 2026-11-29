@@ -19,9 +19,9 @@ export function createCrewVisitAnalysis(
   return {
     speechToText,
     video:createGeminiRepairVisualReader(config,deps,screen),
-    async photo({photo,language,signal,active}) {
+    async photo({photo,phase,narration,language,signal,active}) {
       if (!active() || !await screen(photo.bytes,signal) || !active()) return
-      const result = await forUpload(active,signal).analyzeMedia({purpose:'general',submitted:[photo],reference:[],specs:[],language})
+      const result = await forUpload(active,signal).analyzeMedia({purpose:'work_proof',workPhase:phase,narration,submitted:[photo],reference:[],specs:[],language})
       if (!active() || result.suspectedManipulation || result.verdict === 'suspicious') return
       return result.findings.filter(f => f.mediaId === photo.mediaId).map(f => f.label).slice(0,8).join('\n') || undefined
     },

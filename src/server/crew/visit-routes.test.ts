@@ -78,6 +78,7 @@ it('records two authenticated crew photos against the selected visit and compare
     const replay = await evidence(await upload(cookie,'before',key))
     expect(replay.evidence.mediaId).toBe(before.evidence.mediaId)
     expect(photoReader).toHaveBeenCalledTimes(1)
+    expect(photoReader).toHaveBeenCalledWith(expect.objectContaining({phase:'before',narration:'Sink basin\nInspection note'}))
     expect((await upload(cookie,'after',randomUUID(),'unknown-image')).status).toBe(409)
     const after = await evidence(await upload(cookie,'after',randomUUID(),before.evidence.mediaId))
     expect(after.evidence.comparison).toMatchObject({referenceMediaId:before.evidence.mediaId,referencePurpose:'before_work',verdict:'unclear'})

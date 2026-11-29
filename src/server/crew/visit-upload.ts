@@ -92,7 +92,8 @@ export async function submitCrewVisitUpload(
     if (!active()) return forbidden
     if (analysis.photo) {
       const photo = {mediaId:asId<MediaId>(sha(bytes)),bytes,mime}
-      visualSummary = clean(await analysis.photo({photo,language,signal,active}).catch(() => undefined),8000)
+      const narration = redact([subject, input.text, transcript].filter(Boolean).join('\n'))
+      visualSummary = clean(await analysis.photo({photo,phase,narration,language,signal,active}).catch(() => undefined),8000)
     }
   } else {
     const clip = await prepareRepairImport(Buffer.from(media.bytes),media.mime,signal)
