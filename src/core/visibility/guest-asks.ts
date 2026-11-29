@@ -1,4 +1,4 @@
-import { sameCompletedWork } from '../ticket-desk'
+import { guestInputCount, sameCompletedWork } from '../ticket-desk'
 import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation } from '../compensation-request'
 import type { CaseState, FactSpec, GuestAsk, LanguageTag, Playbook, PolicyRules, TranscriptEntry, WorldState } from '@core/contracts'
 import { pick } from '@shared/i18n'
@@ -62,7 +62,7 @@ const selfHelpAsk: AskFinder = (c, { language, playbook }) => {
 const resolutionAsk: AskFinder = (c, { language, world }) => {
   if (!c.resolution.checkSentAt || c.resolution.reportedWorked !== undefined) return undefined
   const check = c.resolution.workCheck
-  if (check && (check.guestContactCount !== c.guestContactCount || !sameCompletedWork(world, c))) return undefined
+  if (check && (check.guestInputCount !== guestInputCount(c) || !sameCompletedWork(world, c))) return undefined
   return { kind: 'resolution', question: text('ask.resolution', language), ...(check && { checkId: check.id }) }
 }
 

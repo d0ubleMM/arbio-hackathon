@@ -215,7 +215,11 @@ export interface CaseState {
   handover?: { reason: HandoverReason; summary: string[]; at: IsoTime }
   resolution: {
     checkSentAt?: IsoTime
-    workCheck?: { id: EventId; ticketIds: TicketId[]; guestContactCount: number }
+    workCheck?: {
+      id: EventId
+      jobs: { ticketId: TicketId; reportCount: number }[]
+      guestInputCount: number
+    }
     reportedWorked?: boolean
     resolvedAt?: IsoTime
     confirmedBy?: 'guest' | 'staff' | 'timeout'

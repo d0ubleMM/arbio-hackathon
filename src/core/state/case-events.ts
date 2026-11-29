@@ -1,4 +1,5 @@
 import { compensationRequestTurn, currentCompensationEntry, requestReference } from '../compensation-request'
+import { guestInputCount } from '../ticket-desk'
 import { freshWifiEpisode } from '../wifi'
 import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
 import type {
@@ -353,11 +354,10 @@ export const caseHandlers = {
   })),
 
   // reportedWorked carries no time of its own, so it always means "the answer to the latest check".
-  'resolution.check_sent': onCase((c, p, at, id) => {
+  'resolution.check_sent': (world, p, at, id) => changeCase(world, p.caseId, c => {
     const { reportedWorked: _previousAnswer, workCheck: _previousWork, ...resolution } = c.resolution
-    const workCheck = p.ticketIds.length
-      ? { id, ticketIds: [...p.ticketIds], guestContactCount: c.guestContactCount }
-      : undefined
+    const jobs = p.ticketIds.map(ticketId => ({ ticketId, reportCount: world.tickets[ticketId]?.reports.length ?? 0 }))
+    const workCheck = jobs.length ? { id, jobs, guestInputCount: guestInputCount(c) } : undefined
     return { ...c, resolution: { ...resolution, checkSentAt: at, ...optional('workCheck', workCheck) }, lastAgentActivityAt: at }
   }),
 

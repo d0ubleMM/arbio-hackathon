@@ -79,6 +79,24 @@ describe('S01 guest view, stage by stage (Lindenhof Loft 31, boiler F.28)', () =
     expect(view.messages.at(-1)).toMatchObject({ from: 'assistant', text: 'The technician says the boiler works again. Are the radiators warm?' })
   })
 
+  it('only accepts a check for the current visit to the same job, even when timestamps match', () => {
+    const { story, ids: { caseId, ticketId } } = s01Until('check')
+    const ask = () => visibilityApi.guestCase(story.world(), caseId, viewDeps()).pendingAsk
+    const previous = ask()
+    const at = '2026-11-28T15:46:00.000Z'
+    story.add(at, { type: 'ticket.reopened', ticketId, reason: 'Follow-up visit' })
+    expect(ask()).toBeUndefined()
+    story.add(at, { type: 'ticket.work_reported', ticketId, contractorId: asId('crew'), outcome: 'done',
+      details: {}, sourceMessageId: asId('follow-up-report'), confidence: 1 })
+    expect(ask()).toBeUndefined()
+    story.add(at, { type: 'resolution.check_sent', caseId, ticketIds: [ticketId] })
+    expect(ask()).toMatchObject({ kind: 'resolution' })
+    expect(ask()).not.toEqual(previous)
+    story.add(at, { type: 'guest.media_received', caseId, mediaId: asId('new-concern'), kind: 'photo', origin: 'guest',
+      mime: 'image/jpeg', bytes: 1000, sha256: 'fixture', capturedLive: false })
+    expect(ask()).toBeUndefined()
+  })
+
   it('S01 resolved: done only once the guest confirmed the fix', () => {
     const view = viewAt('resolved', '2026-11-28T16:15:00.000Z')
     expect(view.resolved).toBe(true)

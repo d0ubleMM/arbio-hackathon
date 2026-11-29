@@ -59,10 +59,16 @@ export function fieldWorkComplete(world: WorldState, c: CaseState): boolean {
     work.every(t => t && (t.status === 'closed' || t.status === 'done_unconfirmed' || isIntakeTicket(t)))
 }
 
+/** Each new guest message or piece of guest evidence supersedes an unanswered work check. */
+export function guestInputCount(c: CaseState): number {
+  return c.guestContactCount + c.media.filter(m => m.origin === 'guest' || m.origin === 'live_session').length
+}
+
 /** A completion answer covers exactly the jobs that were reported to this guest. */
 export function sameCompletedWork(world: WorldState, c: CaseState): boolean {
   const check = c.resolution.workCheck
   if (!check || !fieldWorkComplete(world, c)) return false
-  const done = c.ticketIds.filter(id => world.tickets[id]?.status === 'done_unconfirmed')
-  return done.length === check.ticketIds.length && done.every(id => check.ticketIds.includes(id))
+  const done = new Set(c.ticketIds.filter(id => world.tickets[id]?.status === 'done_unconfirmed'))
+  return done.size === check.jobs.length && check.jobs.every(({ ticketId, reportCount }) =>
+    done.has(ticketId) && world.tickets[ticketId]?.reports.length === reportCount)
 }
