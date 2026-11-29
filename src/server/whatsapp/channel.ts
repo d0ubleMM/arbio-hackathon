@@ -1,3 +1,7 @@
+import { guestAnswers, isGuestDecision } from './guest-answers'
+import { guestAnswerTurns, mayContainGuestCode, publicPartOfCodeMessage } from './guest-answer-turn'
+import { guestCodeSpool } from './guest-code-spool'
+import { compensationOffer } from './guest-compensation'
 import type { CallbackNotice } from '../phone-handoff'
 import {
   asId,
@@ -21,6 +25,7 @@ import { viewDeps } from '../http/guards'
 import { callbackNotice, fingerprint, type Peer, type WhatsAppStore } from './store'
 import { SendError, type WhatsAppConfig } from './provider'
 
+import { classifyGuestTurn } from '../voice-handover/interpret'
 import {createCrewChat,type CrewSpeech} from './crew'
 import type {CrewScope} from './crew-state'
 
@@ -64,6 +69,9 @@ export function createGuestWhatsApp(
   const { directory, engine } = deps
   const crew=createCrewChat(deps,db,cfg.crewPhones ?? new Map(),hooks.crewSpeech)
   const now = () => +deps.clock.now()
+  const decisions = guestAnswers(deps)
+  const answerTurn = guestAnswerTurns(deps, db, valid)
+  const codeSpool = guestCodeSpool(deps.config.secrets.app)
   function valid(id: ReservationId, guest: string, at = now()) {
     const r = directory.getReservation(id)
     return (
@@ -91,18 +99,8 @@ export function createGuestWhatsApp(
     const ask = view.pendingAsk
     const de = cs.language.startsWith('de')
     if (!ask) return
-    if (ask.kind === 'plan' && view.plan)
-      return [
-        ...view.plan.steps.map((s) => '• ' + s.label),
-        view.plan.asks.length
-          ? (de ? 'Bitte bestätige die Details hier: ' : 'Please confirm the details here: ') +
-            web(cs.reservationId, cs.id)
-          : de
-            ? 'Passt dieser Plan? Antworte mit Ja oder Nein.'
-            : 'Does this plan work for you? Reply Yes or No.',
-      ].join('\n')
-    if (ask.kind === 'compensation' || ask.kind === 'verification')
-      return (de ? 'Persönliche Bestätigung: ' : 'Personal confirmation: ') + web(cs.reservationId, cs.id)
+    const decision = decisions.question(cs,view)
+    if (decision) return decision.text
     if (ask.kind === 'self_help_result' || ask.kind === 'resolution')
       return ask.question + (de ? ' (Ja/Nein)' : ' (Yes/No)')
     return undefined
@@ -113,13 +111,23 @@ export function createGuestWhatsApp(
     if (!Number.isFinite(at) || at > now() + 300_000 || at < now() - day) return
     const crewScope=crew.capture(m)
     const paired = db.peer(m.from)
+    const ref = fingerprint(m.from + '|' + m.message_uuid)
+    const received = now()
+    const seen = paired && db.prompt(m.from,paired.stay,Math.min(at,received),m.context?.message_uuid)
+    const awaitingCode = seen?.askKey?.startsWith('verification/') || (!!m.context?.message_uuid && !seen)
+    const privateText = !crewScope && m.message_type === 'text' && m.text && mayContainGuestCode(m.text,awaitingCode)
+    const attachmentKind = m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video' ? m.message_type : undefined
+    const attachment = attachmentKind && m[attachmentKind]
+    const safeAttachment = !crewScope && attachmentKind && attachment?.caption && mayContainGuestCode(attachment.caption,awaitingCode)
+      ? {[attachmentKind]: {...attachment,caption:publicPartOfCodeMessage(attachment.caption)}} : {}
     db.accept(
-      fingerprint(m.from + '|' + m.message_uuid),
-      JSON.stringify({ ...m, ...(crewScope ? {crewScope} : {}), ...(paired ? { acceptedStay: paired.stay, acceptedGuest: paired.guest } : {}) }),
-      now(),
+      ref,
+      JSON.stringify({ ...m, ...safeAttachment, ...(privateText ? {text: undefined, sealedCode: codeSpool.seal(m.text!,ref)} : {}),
+        decisionPrompt: seen?.delivered ? seen.ref : null, ...(crewScope ? {crewScope} : {}), ...(paired ? { acceptedStay: paired.stay, acceptedGuest: paired.guest } : {}) }),
+      received,
     )
   }
-  async function ingest(m: Inbound & { crewScope?:CrewScope; acceptedStay?: string; acceptedGuest?: string }, acceptedAt: number) {
+  async function ingest(m: Inbound & { crewScope?:CrewScope; acceptedStay?: string; acceptedGuest?: string; decisionPrompt?: string | null; sealedCode?: string }, acceptedAt: number) {
     const from = m.from,
       ts = Date.parse(m.timestamp)
     if(m.crewScope) return crew.ingest(m,m.crewScope)
@@ -130,7 +138,9 @@ export function createGuestWhatsApp(
     const messageId = asId<MessageId>('wa-' + reception.slice(0, 40))
     const reply = (s: string, p?: Peer, cs?: CaseId, key?:string, notice?:CallbackNotice) =>
       db.enqueue('reply:' + reception, from, p?.stay ?? '', s, cs ?? null,null,undefined,key,notice)
-    const original = m.message_type === 'text' ? (m.text?.trim() ?? '') : ''
+    const receivedText = m.message_type === 'text' ? ((m.sealedCode ? codeSpool.open(m.sealedCode,reception) : m.text)?.trim() ?? '') : ''
+    const publicReport = m.sealedCode ? publicPartOfCodeMessage(receivedText) : undefined
+    const original = publicReport ?? receivedText
     if (cfg.sandbox && cfg.testPhone && from !== cfg.testPhone) return
     if (cfg.sandbox && cfg.joinPhrase && original.toLowerCase() === cfg.joinPhrase.toLowerCase()) return
     const start = /^START\s+([A-Za-z0-9_-]{20,90})$/i.exec(original)
@@ -227,12 +237,18 @@ export function createGuestWhatsApp(
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
     const attachmentLabel = mediaKind ? labels[mediaKind] : de ? 'Nachricht' : 'Message'
     const text = original || [attachmentLabel + ' · WhatsApp', caption].filter(Boolean).join(' — ')
+    const human = !!original && classifyGuestTurn(deps.redactor!.forReservation(stay.id)(original)) === 'human_requested'
     const callback = callbackRequest.test(original),
       call = callback || callRequest.test(original),
       video = videoRequest.test(original)
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
-    if (!previous && active && original && !call && !video) {
+    if (!previous && !publicReport && (original || m.sealedCode) && !human && !call && !video) {
+      const quoted = !!m.context?.message_uuid
+      if ((!lastPrompt?.tag || m.sealedCode) && await answerTurn({peer,active,prompt:lastPrompt,capturedRef:m.decisionPrompt,quoted,
+        text:original,statedAt:new Date(Math.min(ts,acceptedAt)),messageId,receipt:reception,language,codeProtected:!!m.sealedCode,link:id=>web(stay.id,id),histories})) return
+    }
+    if (!previous && active && original && !human && !call && !video) {
       if(lastPrompt?.ambiguous && !m.context?.message_uuid && looksLikeVisitReply(original)) {
         reply(de ? 'Damit wir den richtigen Einsatz aktualisieren: Bitte antworte über die WhatsApp-Antwortfunktion direkt auf die Nachricht mit der Zeitangabe.' :
           'To update the right visit, please use WhatsApp Reply on the message that contains the arrival time.',peer)
@@ -243,7 +259,8 @@ export function createGuestWhatsApp(
       // A quote which cannot be tied to this booking must never answer a different case's question.
       if (!prompted && !m.context?.message_uuid && (yes.test(original) || no.test(original))) {
         const view=deps.core.visibility.guestCase(engine.world(),caseId,viewDeps(deps))
-        const again=prompt(view,active)
+        const decision=decisions.question(active,view)
+        const again=decision?.text ?? prompt(view,active)
         reply(again ?? (de ? 'Worauf bezieht sich deine Antwort? Bitte schreib uns kurz, was du bestätigen möchtest.' :
           'What are you replying to? Please tell us what you would like to confirm.'),peer,caseId,askKey(view.pendingAsk,active))
         return
@@ -329,10 +346,6 @@ export function createGuestWhatsApp(
         if (ask.kind === 'self_help_result')
           effect = { type: 'self_help.result', caseId, stepId: ask.stepId, worked: yes.test(text), via: 'guest_report' }
         if (ask.kind === 'resolution') effect = { type: 'resolution.reported', caseId, worked: yes.test(text) }
-        if (ask.kind === 'plan' && active?.plan && !active.plan.asks.length && yes.test(text))
-          effect = { type: 'plan.confirmed', caseId, planId: ask.planId, version: ask.version, answers: {} }
-        if (ask.kind === 'plan' && no.test(text))
-          effect = { type: 'plan.correction_requested', caseId, planId: ask.planId, version: ask.version, text }
         if (effect) events.push({ actor: guest, payload: effect })
         if (
           effect?.type === 'resolution.reported' &&
@@ -358,7 +371,6 @@ export function createGuestWhatsApp(
           )
         }
       }
-      if (call) events.push({ actor: guest, payload: { type: 'human.requested', caseId } })
       db.chat(caseId, peer, engine.world().seq)
       const written = await engine.submit(
         events,
@@ -368,6 +380,20 @@ export function createGuestWhatsApp(
       if (!written.length) throw Error('Case changed during WhatsApp intake')
     }
     if (db.hasReply('reply:' + reception)) return
+    if (call || human) {
+      // The normal perception/decision turn may already have handed off. Explicit requests also work if
+      // perception was unavailable. A retried inbox row must never request a second takeover.
+      const requests = engine.eventsOfCase(caseId)
+      const turn = requests.find(e => e.payload.type === 'guest.message_received' && e.payload.messageId === messageId)
+      if (turn) {
+        await engine.submit([{ actor: {kind: 'guest', reservationId: stay.id}, payload: {type:'human.requested',caseId} }], world => {
+          const c = world.cases[caseId]
+          return !!c && c.owner.kind === 'agent' && c.status !== 'handed_over' && c.status !== 'resolved' &&
+            c.transcript.findLast(entry => entry.from === 'guest')?.id === messageId &&
+            !engine.eventsOfCase(caseId).some(e => e.seq >= turn.seq && e.payload.type === 'human.requested')
+        })
+      }
+    }
     if (!original) {
       const result =
         mediaKind && hooks.attach
@@ -460,6 +486,34 @@ export function createGuestWhatsApp(
     if (!peer || !valid(peer.stay, peer.guest)) return
     const cs = engine.world().cases[p.caseId]
     if (!cs || !guestOwnsCase(cs, directory.getReservation(peer.stay))) return
+    const decisionEvent = p.type === 'plan.proposed' || p.type === 'plan.confirmed' || p.type === 'plan.correction_requested' ||
+      p.type === 'compensation.offered' || p.type === 'compensation.answered' || p.type === 'verification.requested' || p.type === 'verification.completed'
+    if (decisionEvent) {
+      const view = decisions.viewOf(cs)
+      const q = decisions.question(cs,view)
+      if (!q) return
+      if (p.type === 'plan.proposed' && q.key !== 'plan/'+p.planId+'/'+p.version) return
+      if (p.type === 'verification.requested' && !q.key.endsWith('/'+e.id)) return
+      if (p.type === 'compensation.offered' && compensationOffer(view.pendingAsk,cs,engine.eventsOfCase(cs.id))?.sourceId !== e.id) return
+      // Core may emit a line introducing the plan or verification immediately after the
+      // decision. Deliver that wording and the concrete question together so a normal
+      // reply to the last message still refers to the options the guest actually saw.
+      const events = engine.eventsOfCase(cs.id)
+      const index = events.findLastIndex(({payload:source,id}) =>
+        (source.type === 'plan.proposed' && q.key === 'plan/'+source.planId+'/'+source.version) ||
+        (source.type === 'verification.requested' && q.key.endsWith('/'+id)))
+      const source = index >= 0 ? events[index] : undefined
+      const next = index >= 0 ? events[index+1] : undefined
+      const line = next?.payload
+      const companion = line?.type === 'agent.message_sent' && !line.messageId.startsWith('call-') &&
+        ((source?.payload.type === 'plan.proposed' && line.kind === 'info' && line.relatesTo?.planId === source.payload.planId) ||
+          (source?.payload.type === 'verification.requested' && (line.kind === 'info' || line.kind === 'question') &&
+           next?.causedBy === source.causedBy && !line.relatesTo))
+      const ref = companion && next ? 'event:'+next.id : 'guest-question:'+peer.phone+':'+cs.id+':'+q.key
+      const body = companion && line && line.text.length + q.text.length < 3990 ? line.text+'\n'+q.text : q.text
+      db.enqueue(ref,peer.phone,peer.stay,body,cs.id,q.claim,undefined,q.key,undefined,q.step)
+      return
+    }
     let text: string | undefined,
       claim: string | null = null
     if (p.type === 'staff.message_sent' || p.type === 'agent.message_sent') {
@@ -476,20 +530,15 @@ export function createGuestWhatsApp(
         claim = currentClaim(cs, e) ?? null
         if (!claim) return
       }
+      // The guest already receives the actionable offer as a single amount-specific question.
+      if (p.type === 'agent.message_sent' && p.kind === 'offer' && p.relatesTo?.compensationRuleId) return
       text =
         p.type === 'agent.message_sent' && p.kind === 'check'
           ? p.text + (cs.language.startsWith('de') ? ' (Ja/Nein)' : ' (Yes/No)')
           : p.text
-    } else if (['plan.proposed', 'compensation.offered'].includes(p.type)) {
-      if (p.type === 'compensation.offered') {
-        claim = currentClaim(cs, e) ?? null
-        if (!claim || !cs.compensation.some((c) => c.ruleId === p.ruleId && currentCompensationEntry(cs, c))) return
-      }
-      text = prompt(deps.core.visibility.guestCase(engine.world(), cs.id, viewDeps(deps)), cs)
     }
     if (text) {
       let key:string|undefined
-      if (p.type==='plan.proposed') key='plan/'+p.planId+'/'+p.version
       if (p.type==='agent.message_sent' && (p.kind==='check' || p.kind==='instruction')) {
         const source=engine.eventsOfCase(cs.id).findLast(x=>x.seq<=e.seq &&
           (p.kind==='check' ? x.payload.type==='resolution.check_sent' :
@@ -566,10 +615,26 @@ export function createGuestWhatsApp(
             }
           }
           let body = r.body
+          if (isGuestDecision(r.askKey) && r.caseId) {
+            const cs = engine.world().cases[r.caseId]
+            const q = cs && decisions.question(cs,decisions.viewOf(cs),r.answerStep)
+            if (!q || q.key !== r.askKey || db.latestAnswerStep(r.phone,r.stay,r.caseId,q.key) !== r.answerStep) {
+              db.cancel(r.ref)
+              continue
+            }
+            if (q.step !== r.answerStep) {
+              // A slot can expire in the outbox. Send the question the guest can answer now.
+              db.enqueue('refresh-question:'+r.ref,r.phone,r.stay,q.text,r.caseId,q.claim,undefined,q.key,undefined,q.step)
+              db.cancel(r.ref)
+              continue
+            }
+            // On retry regenerate time-sensitive options. Initial sends keep their clarification text.
+            if (r.reason === 'window' || r.attempt > 0) body = q.text
+          }
           if (r.reason === 'window' && r.caseId) {
             const cs = engine.world().cases[r.caseId]
             if (!cs) { db.cancel(r.ref); continue }
-            if (r.askKey) {
+            if (r.askKey && !isGuestDecision(r.askKey)) {
               const view = deps.core.visibility.guestCase(engine.world(), cs.id, viewDeps(deps))
               if (cs.status === 'resolved' || askKey(view.pendingAsk, cs) !== r.askKey) {
                 db.cancel(r.ref)
