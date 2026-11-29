@@ -2,7 +2,18 @@
 
 **BIG BERLIN HACK 2026 · Arbio track.** Guests in furnished apartments run into problems: no heating, locked out, Wi-Fi down, a leaking tap. This system solves what it can without a person, hands the rest to a human with everything they need, and keeps every ticket up to date by itself.
 
-**Live demo:** [arbio.datagi.de/staff](https://arbio.datagi.de/staff) (back office, passcode `backoffice`) · [arbio.datagi.de/crew](https://arbio.datagi.de/crew) (partner portal for maintenance and cleaning). The demo runs on sample bookings from Arbio. Guest links open from a case in the back office (⋯ menu, "Gästelink & WhatsApp"). **On-site video demo:** [d0ublemm.github.io/arbio-hackathon](https://d0ublemm.github.io/arbio-hackathon/), a guest showing the problem to the live video assistant.
+## On-site video demo
+
+<a href="https://d0ublemm.github.io/arbio-hackathon/">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/d0ubleMM/arbio-hackathon/gh-pages/poster.jpg">
+    <img src="docs/media/onsite-video-preview.gif" width="208" alt="Watch a guest show the live assistant a bathroom sink using their phone camera">
+  </picture>
+</a>
+
+[▶ Watch the 27-second demo with sound](https://d0ublemm.github.io/arbio-hackathon/)
+
+**Live demo:** [arbio.datagi.de/staff](https://arbio.datagi.de/staff) (back office, passcode `backoffice`) · [arbio.datagi.de/crew](https://arbio.datagi.de/crew) (partner portal for maintenance and cleaning). The demo runs on sample bookings from Arbio. Guest links open from a case in the back office (⋯ menu, "Gästelink & WhatsApp").
 
 **Try the partner portal as a technician or cleaner:** in the back office open **Partnerzugang**, pick a person (for example "Sophie Wendt", who has an open job), press **Einladungscode erstellen**, then open [arbio.datagi.de/crew](https://arbio.datagi.de/crew) in a second browser or on a phone, choose **Haustechnik** or **Reinigung** and enter the code. A code works once and for 15 minutes.
 
