@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   asId, isConfirmed, type CaseState, type CaseId, type Clock, type ContractorId, type Directory, type LiveCleanlinessComparison, type LiveSessionSink,
-  type MediaId, type MediaStore, type PerceptionModel, type Redactor, type ReferenceMedia, type MediaInput, type UploadValidator, type UnitId, type TicketId, type WorldState,
+  type MediaId, type MediaStore, type PerceptionModel, type Redactor, type ReferenceMedia, type MediaInput, type UploadValidator, type UnitId, type TicketId, type TicketState, type WorldState,
 } from '@core/contracts'
 import { liveCaseAccessible } from '@core/live-access'
 import type { FrameScreen } from '../pilot/realtime-privacy'
@@ -26,7 +26,7 @@ export interface ApprovedBeforeWorkPhoto {
 
 type Source =
   | { purpose: 'clean_reference'; photo: ReferenceMedia }
-  | { purpose: 'before_work'; photo: ApprovedBeforeWorkPhoto }
+  | { purpose: 'before_work'; photo: ApprovedBeforeWorkPhoto; team: TicketState['team']; status: TicketState['status'] }
 
 export interface CleaningComparisonDeps {
   directory: Directory
@@ -63,11 +63,13 @@ function complaintArea(c: CaseState) {
 
 function beforeWork(c: CaseState, area: TargetArea | undefined, world: WorldState, deps: CleaningComparisonDeps): Source | undefined {
   if (!deps.beforeWork) return
-  const jobs = c.ticketIds.map(id => world.tickets[id]).filter(t => t && t.team === 'cleaning' && !t.mergedInto &&
-    ['accepted', 'scheduled', 'awaiting_follow_up'].includes(t.status) && t.caseIds.includes(c.id))
+  const jobs = c.ticketIds.map(id => world.tickets[id]).filter(t => t && (t.team === 'cleaning' || t.team === 'maintenance') && !t.mergedInto &&
+    ['accepted', 'scheduled', 'awaiting_follow_up', 'done_unconfirmed'].includes(t.status) && t.caseIds.includes(c.id))
   if (jobs.length !== 1) return
   const job = jobs[0]!
-  if (!job.contractorId || job.scope.level === 'building' || job.scope.unitId !== c.unitId || job.scope.buildingId !== c.buildingId ||
+  // A fresh call may verify work already reported as done; only the crew reader can attest its last visit.
+  if (c.playbookId !== 'cleanliness' && job.status !== 'done_unconfirmed') return
+  if (job.caseIds.length !== 1 || !job.contractorId || job.scope.level === 'building' || job.scope.unitId !== c.unitId || job.scope.buildingId !== c.buildingId ||
       (job.scope.level === 'reservation' && job.scope.reservationId !== c.reservationId)) return
   const photo = deps.beforeWork(c, area, world)
   if (!photo || photo.caseId !== c.id || photo.unitId !== c.unitId || photo.ticketId !== job.id ||
@@ -75,7 +77,7 @@ function beforeWork(c: CaseState, area: TargetArea | undefined, world: WorldStat
       !photo.mime.startsWith('image/') || !/^[a-f0-9]{64}$/.test(photo.sha256)) return
   const expectedRoom = area === 'bedding' ? 'bedroom' : area
   if (expectedRoom && photo.room !== expectedRoom) return
-  return { purpose: 'before_work', photo }
+  return { purpose: 'before_work', photo, team: job.team, status: job.status }
 }
 
 function sourceRevision(source?: Source): string | undefined {
@@ -83,7 +85,7 @@ function sourceRevision(source?: Source): string | undefined {
   const p = source.photo
   return source.purpose === 'clean_reference'
     ? JSON.stringify([source.purpose, p.mediaId, p.room, p.subject, source.photo.takenAt, source.photo.source])
-    : JSON.stringify([source.purpose, p.mediaId, p.room, p.subject, source.photo.caseId, source.photo.unitId,
+    : JSON.stringify([source.purpose, source.team, source.status, p.mediaId, p.room, p.subject, source.photo.caseId, source.photo.unitId,
         source.photo.ticketId, source.photo.contractorId, source.photo.visitId, source.photo.mime, source.photo.sha256])
 }
 
@@ -121,22 +123,25 @@ export function createCleaningComparison(
     const original = world()?.cases[id]
     const fallback = unclear(original?.language ?? 'en')
     if (!original || !deps.perception.compareCleaningPair) return fallback
-    const targetArea = complaintArea(original)
+    const targetArea = original.playbookId === 'cleanliness' ? complaintArea(original) : undefined
     const select = (): { source?: Source } | undefined => {
       if (!input.active()) return
       const state = world()
       if (!state) return
       const c = state.cases[id]
-      if (!c || c.playbookId !== 'cleanliness' || c.owner.kind !== 'agent' || c.status === 'handed_over' ||
+      if (!c || c.playbookId !== original.playbookId || c.owner.kind !== 'agent' || c.status === 'handed_over' ||
           c.liveSession?.status !== 'started' || c.liveSession.sessionId !== input.sessionId ||
           c.reservationId !== original.reservationId || c.guestId !== original.guestId || c.unitId !== original.unitId ||
-          complaintArea(c) !== targetArea || !liveCaseAccessible(c, deps.directory, deps.clock.now())) return
+          (c.playbookId === 'cleanliness' && complaintArea(c) !== targetArea) || !liveCaseAccessible(c, deps.directory, deps.clock.now())) return
       const unit = deps.directory.getUnit(c.unitId)
       if (!unit || unit.id !== c.unitId) return
       if (input.referenceMediaId === undefined) {
         const source = beforeWork(c, targetArea, state, deps)
-        return source ? { source } : {}
+        if (source) return { source }
+        if (c.playbookId === 'cleanliness') return {}
+        return
       }
+      if (c.playbookId !== 'cleanliness') return
       const eligible = unit.referenceMedia.filter(r =>
         r.cleaningComparisonApproved === true && (r.source === 'cleaning' || r.source === 'inspection') && !!r.room.trim() &&
         r.mediaId === input.referenceMediaId)

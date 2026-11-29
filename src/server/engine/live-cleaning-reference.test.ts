@@ -221,6 +221,47 @@ describe('explicitly approved photo from the active cleaning visit', () => {
       if (scenario !== 'visit changed') expect(f.model.mock.calls.every(([call]) => !call.reference)).toBe(true)
     })
 
+  it('uses the still-unconfirmed completed visit only while its own receipt is current', async () => {
+    const f = await crewBefore()
+    f.job.status = 'done_unconfirmed'
+    expect(await f.compare(f.input)).toMatchObject({ verdict: 'dirty', sourceTicketId: f.job.id, referencePurpose: 'before_work' })
+    f.result.verdict = 'clean'
+    expect(await f.compare(f.input)).toMatchObject({ verdict: 'clean', sourceTicketId: f.job.id })
+    f.beforeWork.mockReturnValue(undefined)
+    expect((await f.compare(f.input)).sourceTicketId).toBeUndefined()
+    f.beforeWork.mockReturnValue(f.photo)
+    f.job.status = 'closed'
+    expect((await f.compare(f.input)).sourceTicketId).toBeUndefined()
+  })
+
+  it.each(['multiple cases', 'building', 'merged', 'changed team', 'other ongoing job'] as const)(
+    'never uses a completed receipt from %s', async reason => {
+      const f = await crewBefore()
+      f.job.status = 'done_unconfirmed'
+      if (reason === 'multiple cases') f.job.caseIds.push(asId('second-case'))
+      if (reason === 'building') f.job.scope = {level: 'building', buildingId: f.job.scope.buildingId}
+      if (reason === 'merged') f.job.mergedInto = asId('merge')
+      if (reason === 'changed team') f.job.team = 'finance'
+      if (reason === 'other ongoing job') f.addJob()
+      expect((await f.compare(f.input)).sourceTicketId).toBeUndefined()
+      expect(f.model.mock.calls.every(([input]) => !input.reference)).toBe(true)
+    })
+
+  it('enables a maintenance case only for an approved surface of the completed job', async () => {
+    const f = await crewBefore()
+    f.update({ playbookId: 'heating' })
+    f.job.team = 'maintenance'
+    expect((await f.compare(f.input)).sourceTicketId).toBeUndefined()
+    expect(f.model).not.toHaveBeenCalled()
+    f.job.status = 'done_unconfirmed'
+    expect(await f.compare(f.input)).toMatchObject({ verdict: 'dirty', referencePurpose: 'before_work', sourceTicketId: f.job.id })
+    expect(f.model.mock.calls[0]![0].targetArea).toBeUndefined()
+    expect((await f.compare({ ...f.input, referenceMediaId: f.approved.mediaId })).referenceMediaId).toBeUndefined()
+    f.beforeWork.mockReturnValue(undefined)
+    expect((await f.compare(f.input)).sourceTicketId).toBeUndefined()
+    expect(f.model).toHaveBeenCalledTimes(1)
+  })
+
   it('can compare the precise surface of this assigned job even with no prior room category', async () => {
     const f = await crewBefore()
     f.confirm('stains')
