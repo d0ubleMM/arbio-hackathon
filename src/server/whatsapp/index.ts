@@ -5,7 +5,7 @@ import {crewSpeechReader} from './crew-speech'
 import { Hono } from 'hono'
 import { openVideoInvites } from './video-invites'
 import { guestVideo, guestVideoStart, type VideoTeamAudio } from './guest-video'
-import { guestOwnsCase } from '@core/guest-access'
+import { incomingGuestCase, guestSender } from './caller-binding'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { asId, type CaseId, type EventStore, type HttpDeps, type ReservationId } from '@core/contracts'
@@ -169,16 +169,7 @@ export function openWhatsApp(
       },
     },
     caseForIncomingCall(phone: string) {
-      if (closing) return
-      const peer = db.peer(phone)
-      if (!peer || cfg.crewPhones?.has(phone)) return
-      const stay = deps.directory.getReservation(peer.stay)
-      if (!stay || stay.guestId !== peer.guest || !['upcoming', 'in_house'].includes(stay.status) ||
-          !(Date.parse(stay.checkOut) > +deps.clock.now())) return
-      const matches = Object.values(deps.engine.world().cases).filter(c =>
-        c.channel === 'whatsapp' && c.status !== 'resolved' && guestOwnsCase(c, stay) &&
-        c.unitId === stay.unitId && db.destination(c.id, Number.MAX_SAFE_INTEGER)?.phone === phone)
-      return matches.length === 1 ? matches[0] : undefined
+      if (!closing && !cfg.crewPhones?.has(phone)) return incomingGuestCase(deps, db, phone)
     },
     crewJobLink(member:import('@core/contracts').ContractorId,ticket:import('@core/contracts').TicketId) {
       const phone=[...(cfg.crewPhones ?? [])].find(([,id])=>id===member)?.[0]
@@ -187,12 +178,8 @@ export function openWhatsApp(
     },
     senderForCase(id: CaseId) {
       if (closing) return
-      const p = db.destination(id, Number.MAX_SAFE_INTEGER)
-      return p && !cfg.crewPhones?.has(p.phone) &&
-        channel.valid(p.stay, p.guest) &&
-        guestOwnsCase(deps.engine.world().cases[id], deps.directory.getReservation(p.stay))
-        ? p.phone
-        : undefined
+      const sender = guestSender(deps, db, id, channel.valid)
+      if (sender && !cfg.crewPhones?.has(sender)) return sender
     },
     async stop() {
       closing = true
