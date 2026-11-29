@@ -8,6 +8,7 @@ import { IconChevron } from '../../app/icons'
 import { ticketNextStep } from '../ticket-next-step'
 import { groupTickets, type OwnerGroup } from '../logic'
 import { PriorityChip, ScopeChip } from './Chips'
+import { TicketSymbol } from './TicketSymbol'
 
 export function useOwnerLabel() {
   const { t } = useI18n()
@@ -34,20 +35,25 @@ export function TicketItem({ ticket, now, caseHref, ticketHref, showContractor =
   const change = lastChangeOf(ticket)
   const overdue = ticket.dueBy ? Date.parse(ticket.dueBy) < now.getTime() : false
   return (
-    <article className={['ticket', `ticket--${ticket.priority}`].join(' ')}>
-      <header className="ticket__head">
-        <h3 className="ticket__title" title={ticketHref ? ticket.title : undefined}>{ticket.title}</h3>
-        <PriorityChip priority={ticket.priority} />
+    <article data-ticket={ticket.ticketId} className={['ticket', `ticket--${ticket.priority}`].join(' ')}>
+      <header className="ticket__top">
+        <TicketSymbol ticket={ticket} size="md" />
+        <div className="ticket__meta">
+          <div className="ticket__meta-row">
+            <PriorityChip priority={ticket.priority} />
+            {ticket.sourceChannel === 'whatsapp' && <span className="quiet">WhatsApp</span>}
+          </div>
+          {ticket.window ? (
+            <p className="ticket__due num">{t('staff.window', { window: formatWindow(ticket.window, now, lang) })}</p>
+          ) : ticket.dueBy ? (
+            <p className={['ticket__due', 'num', overdue && 'is-overdue'].filter(Boolean).join(' ')}>{t('staff.due', { time: formatWhen(ticket.dueBy, now, lang) })}</p>
+          ) : null}
+        </div>
       </header>
       <p className="ticket__chips">
-        {ticket.sourceChannel === 'whatsapp' && <span className="quiet">WhatsApp</span>}
         <ScopeChip level={ticket.scope.level} label={ticket.scopeLabel} />
-        {ticket.window ? (
-          <span className="ticket__due num">{t('staff.window', { window: formatWindow(ticket.window, now, lang) })}</span>
-        ) : ticket.dueBy ? (
-          <span className={['ticket__due', 'num', overdue && 'is-overdue'].filter(Boolean).join(' ')}>{t('staff.due', { time: formatWhen(ticket.dueBy, now, lang) })}</span>
-        ) : null}
       </p>
+      <h3 className="ticket__title" title={ticketHref ? ticket.title : undefined}>{ticket.title}</h3>
       {ticket.attention && <p className="ticket__next"><strong>{(lang==='de' ?
         {missed_update:'Rückmeldung überfällig',timing_conflict:'Gast bittet um eine andere Zeit',guest_concern:'Gast zeigt sich besorgt'} :
         {missed_update:'Guest update overdue',timing_conflict:'Guest needs a different time',guest_concern:'Guest expresses concern'})[ticket.attention.reason]}</strong>
@@ -83,8 +89,8 @@ interface RunningProps {
   ticketHref: (id: string) => string
 }
 
-function ActivityGroup({ label, count, urgent = 0, overdue = 0, children }: {
-  label: string; count: number; urgent?: number; overdue?: number; children: ReactNode
+function ActivityGroup({ label, count, titleId, urgent = 0, overdue = 0, children }: {
+  titleId?: string; label: string; count: number; urgent?: number; overdue?: number; children: ReactNode
 }) {
   const { lang } = useI18n()
   const details = useRef<HTMLDetailsElement>(null)
@@ -98,7 +104,7 @@ function ActivityGroup({ label, count, urgent = 0, overdue = 0, children }: {
   ].filter(Boolean).join(' · ')
   return (
     <details ref={details} className="running-fold">
-      <summary>
+      <summary id={titleId}>
         <span className="running-fold__name">{label} <span className="workspace-count">{count}</span></span>
         <IconChevron size={15} />
         {alerts && <span className="running-fold__alerts">{alerts}</span>}
@@ -135,12 +141,12 @@ export function RunningPanel({ tickets, issues, notices, now, caseHref, ticketHr
       ))}
 
       {openIssues.length > 0 && (
-        <ActivityGroup label={t('staff.proactive')} count={openIssues.length}
+        <ActivityGroup titleId="issues-title" label={t('staff.proactive')} count={openIssues.length}
           urgent={openIssues.filter(issue => issue.priority === 'emergency').length}
           overdue={openIssues.filter(issue => issue.actBy && Date.parse(issue.actBy) < now.getTime()).length}>
           <ul className="running__list">
             {openIssues.map((issue) => (
-              <li key={issue.issueKey} className="issue">
+              <li key={issue.issueKey} className="issue" data-issue={issue.issueKey}>
                 <p className="issue__summary">{issue.summary}</p>
                 <p className="ticket__chips">
                   <PriorityChip priority={issue.priority} />
@@ -159,10 +165,10 @@ export function RunningPanel({ tickets, issues, notices, now, caseHref, ticketHr
       )}
 
       {notices.length > 0 && (
-        <ActivityGroup label={t('staff.notices')} count={notices.length}>
+        <ActivityGroup titleId="notices-title" label={t('staff.notices')} count={notices.length}>
           <ul className="notices">
             {notices.map((notice) => (
-              <li key={notice.id} className={`notice notice--${notice.kind}`}>
+              <li key={notice.id} className={`notice notice--${notice.kind}`} data-notice={notice.id}>
                 <span className="num quiet">{formatTime(notice.at, lang)}</span> {notice.text}
               </li>
             ))}

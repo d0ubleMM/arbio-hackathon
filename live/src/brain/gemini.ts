@@ -441,7 +441,7 @@ export function createGeminiBrain(brief: LiveSessionBrief, cfg: GeminiConfig, lo
           const label = String(args.label ?? what).slice(0, 60)
           // Freeze-frame highlight: locate the object on exactly this frame, then deliver the box late.
           const t1 = Date.now()
-          void locateBox(cfg, frame.jpegBase64, what, AbortSignal.timeout(10_000), anchor)
+          void locateBox(cfg, frame.jpegBase64, what, AbortSignal.any([signal, AbortSignal.timeout(10_000)]), anchor)
             .then((box) => {
               log.info('gemini box', { ms: Date.now() - t1, found: !!box })
               if (box) emit([{ tool: 'highlight', box, label, ttlMs: 6000 }])

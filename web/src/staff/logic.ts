@@ -13,7 +13,7 @@ export function sortQuestions<Q extends QuestionCard>(questions: readonly Q[]): 
   )
 }
 
-export const QUEUE_TEAMS: readonly Team[] = ['guest_comms', 'local_ops', 'guest_experience', 'central_ops', 'finance']
+export const QUEUE_TEAMS: readonly Team[] = ['guest_comms', 'local_ops', 'guest_experience', 'central_ops', 'finance', 'maintenance', 'cleaning']
 
 export function filterQuestions<Q extends QuestionCard>(questions: readonly Q[], team: Team | 'all'): Q[] {
   return team === 'all' ? [...questions] : questions.filter((question) => question.team === team)

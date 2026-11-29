@@ -1,3 +1,6 @@
+import { seedPolicyRules } from '../../../data/seed/policy'
+import { policyApi } from '../../core/policy'
+import type { PolicyRules } from '../../core/contracts/policy'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { practiceRoutes } from '../practice/routes'
@@ -48,12 +51,15 @@ import { externalTicketIntent, createPilotTicketBridge, type PilotTicketConnecto
 import type { PilotStore } from './store'
 import { AppointmentConflict } from './appointments'
 import { extractVisitOptions } from './appointment-times'
+import { createPilotServiceActions } from './service-actions'
 import { createPilotEntryConsent, EntryConsentError } from './entry-consent'
 import type { PilotVerifyProvider } from './verify-provider'
 import { toPcm24k } from '../../adapters/gradium/guest-audio'
 import { transcribeLocally } from '../../adapters/gradium/local-stt'
 
 export interface PilotConfig {
+  /** Applied to both service decisions and voucher delivery. */
+  policyRules?: PolicyRules
   realtime?: PilotRealtimeOptions
   repairFrameScreen?: FrameScreen
   origin: string
@@ -123,6 +129,8 @@ export function createPilotApp(config: PilotConfig) {
   const { reference, partnerJobs, scopeRedactor, conversationHistory } = loadPilotReference(config.packDir)
   const directory = createDirectory(reference)
   store.bindGuestDirectory(directory)
+  const servicePolicyRules = policyApi.parseRules(config.policyRules ?? seedPolicyRules)
+  store.configureServiceRecovery({ directory, policyRules: servicePolicyRules })
   const redactor = scopeRedactor(
     createRedactor({ directory, secrets: createSecretResolver(reference.secrets) }),
   )
@@ -140,7 +148,7 @@ export function createPilotApp(config: PilotConfig) {
     createPilotIntelligence({ directory, redactor, logger, config: config.gemini }),
     {...config.wifi,localJobs:!config.external},
   )
-  const mainYield = createMainYield(store, config.mainOwnsReservation)
+  const mainYield = createMainYield(store, config.mainOwnsReservation, directory.snapshotGuestAt)
   async function ownershipUnknown(id?: CaseId) {
     try { await mainYield.refresh(id); return false }
     catch (error) {
@@ -245,6 +253,7 @@ export function createPilotApp(config: PilotConfig) {
     return {
       ...summary,
       speechAvailable: Boolean(config.speech),
+      serviceVoucher: serviceActions.voucherView(c, w),
       attachments: ledger.flatMap(({ payload, at, seq }) =>
         payload.type === 'guest.media_received' && payload.origin === 'guest' &&
         (payload.kind === 'photo' || payload.kind === 'video') && !store.repairs.isRetired(payload.mediaId)
@@ -268,6 +277,10 @@ export function createPilotApp(config: PilotConfig) {
       })),
     }
   }
+  const serviceActions = createPilotServiceActions({
+    store, directory, redactor, rateLimiter, origin: url.origin, policyRules: servicePolicyRules,
+    verification: config.verifyProvider, refreshOwnership: id => mainYield.refresh(id, true), guestView,
+  })
   const voiceDeps = {
     ids: store.ids,
     clock,
@@ -714,7 +727,7 @@ export function createPilotApp(config: PilotConfig) {
       questions: cs.questionIds
         .map((id) => w.questions[id])
         .filter((q) => q?.status === 'open')
-        .map((q) => ({ id: q.id, text: q.text })),
+        .map((q) => ({ id: q.id, text: q.text, service: serviceActions.questionView(q, cs, c.get('staffId')) })),
     })
   })
   app.use('/api/g/:token/cases/:caseId/*', async (c, next) => {
@@ -795,6 +808,7 @@ export function createPilotApp(config: PilotConfig) {
       }
       return guestReply(c)
     })
+  app.route('/', serviceActions.routes)
   app.route('/', createRealtimeRoutes({store, origin:url.origin, allowCameraStart: request => browserCamera || allowCameraStart(request), redactor, realtime:config.realtime,
     getUnit:directory.getUnit, refreshOwnership:id=>mainYield.refresh(id,true)}))
   app.route('/', createPilotInspectionRoutes({ store, origin: url.origin, rateLimiter, allowCameraStart }))

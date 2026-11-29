@@ -1,10 +1,13 @@
 import { asId, type StaffId } from '../../core/contracts/ids'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { describe, expect, it, vi } from 'vitest'
 import { createVoiceHandoverDemo } from './demo-engine'
 import { createVoiceCallRoutes } from './routes'
 import { deferred } from '../engine/test-support'
+import { encodeWav } from '../../adapters/gradium/audio'
+import { heldOutDfa, heldOutGerman, publicEvaluationAudio, publicGermanEvaluationAudio } from '../../adapters/voice-emotion/test-support'
 
 const wire = z.object({
   phase: z.enum(['assistant', 'waiting', 'staff']), callId: z.string().optional(),
@@ -16,10 +19,10 @@ async function staffView(response: Response) {
   return wire.parse(await response.json())
 }
 
-function setup() {
-  const f = createVoiceHandoverDemo({ language: 'en' })
+function setup(options?: Parameters<typeof createVoiceCallRoutes>[2], language: 'en' | 'de' = 'en') {
+  const f = createVoiceHandoverDemo({ language })
   const transcribe = vi.fn(async () => 'I am extremely upset.')
-  const app = createVoiceCallRoutes(f, f.redactor, { transcribe })
+  const app = createVoiceCallRoutes(f, f.redactor, { transcribe, ...options })
   const guest = '/api/g/' + f.guestToken + '/cases/' + f.caseId + '/call'
   const staff = '/api/staff/cases/' + f.caseId + '/call'
   const staffHeaders = { cookie: 'arbio_staff=' + f.staffSession, 'x-requested-with': 'backoffice' }
@@ -36,6 +39,126 @@ function setup() {
   }
   return { ...f, post, app, call, guest, staff, staffHeaders, transcribe }
 }
+
+function postAudio(f: ReturnType<typeof setup>, wave: Uint8Array<ArrayBuffer>, callId?: string, role: 'guest' | 'staff' = 'guest') {
+  const base = f[role]
+  return f.app.request(base + '/turn', { method: 'POST', headers: {
+    ...(role === 'staff' ? f.staffHeaders : {}), 'x-turn-id': randomUUID(), 'content-type': 'audio/wav',
+    ...(callId ? { 'x-call-id': callId } : {}),
+  }, body: wave })
+}
+
+it('authenticates guest-only acoustic evidence, even when local STT fails or a staff member speaks', async () => {
+  const recognize = vi.fn(() => ({ label: 'upset', confidence: 0.93, model: 'fixture' } as const))
+  const f = setup({ voiceEmotion: { recognize }, transcribe: async () => { throw Error('Local STT unavailable') } })
+  const wave = new Uint8Array(encodeWav(new Uint8Array(48_000), 24_000))
+  expect((await f.post(f.guest, '/turn', { key: randomUUID(), text: 'hello', voiceSource: 'call', voiceEmotion: recognize() })).status).toBe(400)
+  recognize.mockClear()
+  const response = await postAudio(f, wave)
+  expect(response.status).toBe(200)
+  const { callId } = await response.json() as { callId: string }
+  expect(recognize).toHaveBeenCalledOnce()
+  const guestEvents = f.engine.eventsOfCase(f.caseId).filter(e => e.payload.type === 'guest.message_received' && e.payload.voiceSource === 'call')
+  expect(guestEvents).toMatchObject([{ actor: { kind: 'guest' }, payload: { text: '', voiceSource: 'call', voiceEmotion: { label: 'upset' } } }])
+  expect((await f.post(f.staff, '/join', { callId })).status).toBe(200)
+  expect((await postAudio(f, wave, callId, 'staff')).status).toBe(503)
+  expect(recognize).toHaveBeenCalledOnce()
+  expect((await postAudio(f, wave, callId)).status).toBe(503)
+  expect(f.engine.eventsOfCase(f.caseId).filter(e => e.payload.type === 'guest.message_received' && e.payload.voiceSource === 'call')).toHaveLength(1)
+  expect(f.engine.eventsOfCase(f.caseId).filter(e => e.payload.type === 'case.handed_over')).toMatchObject([{ payload: { reason: 'guest_distress' } }])
+})
+
+it('keeps an STT error visible when the acoustic evidence alone cannot justify handover', async () => {
+  const f = setup({ voiceEmotion: { recognize: () => ({ label: 'upset', confidence: 0.7, model: 'fixture' }) },
+    transcribe: async () => { throw Error('Local STT unavailable') } })
+  const wave = new Uint8Array(encodeWav(new Uint8Array(48_000), 24_000))
+  expect((await postAudio(f, wave)).status).toBe(503)
+  expect(f.engine.eventsOfCase(f.caseId).some(e => e.payload.type === 'guest.message_received' && e.payload.voiceSource === 'call')).toBe(false)
+})
+
+it.each(['[BLANK_AUDIO]', '[coughing]'])('the no-speech transcript %s produces no guest turn', async marker => {
+  const recognize = vi.fn(() => ({ label: 'upset', confidence: 0.99, model: 'fixture' } as const))
+  const f = setup({ voiceEmotion: { recognize }, transcribe: async () => marker })
+  const wave = new Uint8Array(encodeWav(new Uint8Array(48_000), 24_000))
+  expect((await postAudio(f, wave)).status).toBe(204)
+  expect(recognize).not.toHaveBeenCalled()
+  expect(f.engine.eventsOfCase(f.caseId).some(e => e.payload.type === 'case.handed_over')).toBe(false)
+})
+
+it.skipIf(!publicEvaluationAudio)('hands a guest call over using the trained local model despite a neutral transcript', async () => {
+  const f = setup({ transcribe: async () => 'I see the display.' })
+  const response = await postAudio(f, new Uint8Array(heldOutDfa('ANG', 24_000)))
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({ phase: 'waiting' })
+  expect(f.engine.eventsOfCase(f.caseId).filter(e => e.payload.type === 'guest.message_received' && e.payload.voiceSource === 'call')).toMatchObject([{
+    actor: { kind: 'guest' }, payload: { text: 'I see the display.', voiceSource: 'call', voiceEmotion: { label: 'upset' } },
+  }])
+})
+
+it.skipIf(!publicGermanEvaluationAudio)('uses the trained German model in an authenticated German guest call', async () => {
+  const f = setup({ transcribe: async () => 'Ich sehe die Anzeige.' }, 'de')
+  const response = await postAudio(f, new Uint8Array(heldOutGerman('anger', 24_000)))
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({ phase: 'waiting' })
+  expect(f.engine.eventsOfCase(f.caseId).filter(e => e.payload.type === 'guest.message_received' && e.payload.voiceSource === 'call')).toMatchObject([{
+    payload: { text: 'Ich sehe die Anzeige.', voiceEmotion: { label: 'upset', model: 'emodb-acoustic-v1' } },
+  }])
+})
+
+it.skipIf(!publicGermanEvaluationAudio)('uses verified spoken German instead of the booking’s English when local detection is confident', async () => {
+  const f = setup({ transcribe: async () => ({ text: 'Ich sehe die Anzeige.', detectedLanguage: { language: 'de', confidence: 0.98 } }) }, 'en')
+  expect((await postAudio(f, new Uint8Array(heldOutGerman('anger', 24_000)))).status).toBe(200)
+  expect(f.engine.eventsOfCase(f.caseId).filter(e => e.payload.type === 'guest.message_received' && e.payload.voiceSource === 'call')).toMatchObject([{
+    payload: { voiceEmotion: { model: 'emodb-acoustic-v1', label: 'upset' } },
+  }])
+})
+it.skipIf(!publicGermanEvaluationAudio || !process.env.LOCAL_WHISPER_MODEL)(
+  'recognizes and attributes real German audio through the configured Voice Calls mount',
+  async () => {
+    const f = setup({ transcribe: undefined }, 'en')
+    expect(await (await f.app.request(f.guest)).json()).toMatchObject({ audio: { transcription: true } })
+    expect((await postAudio(f, new Uint8Array(heldOutGerman('anger', 24_000)))).status).toBe(200)
+    expect(f.engine.eventsOfCase(f.caseId).filter(e => e.payload.type === 'guest.message_received' && e.payload.voiceSource === 'call'))
+      .toMatchObject([{ actor: { kind: 'guest' }, payload: {
+        text: expect.stringMatching(/wochenenden|besucht/i), voiceEmotion: { model: 'emodb-acoustic-v1', label: 'upset' },
+      } }])
+    expect(f.engine.eventsOfCase(f.caseId).filter(e => e.payload.type === 'case.handed_over')).toHaveLength(1)
+  },
+  90_000,
+)
+
+const whisperedRequest = process.env.ARBIO_VOICE_WHISPERED_REQUEST_WAV
+it.skipIf(!whisperedRequest || !process.env.LOCAL_WHISPER_MODEL)(
+  'recognizes a locally synthesized whispered guest request and rings the team once',
+  async () => {
+    const f = setup({ transcribe: undefined })
+    const response = await postAudio(f, new Uint8Array(readFileSync(whisperedRequest!)))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ phase: 'waiting' })
+    const events = f.engine.eventsOfCase(f.caseId)
+    expect(events.filter(e => e.payload.type === 'guest.message_received' && e.payload.voiceSource === 'call')).toMatchObject([{
+      payload: { text: expect.stringMatching(/speak.*person/i), via: 'voice' },
+    }])
+    expect(events.filter(e => e.payload.type === 'case.handed_over')).toMatchObject([{
+      payload: { reason: 'guest_requested' },
+    }])
+  },
+  90_000,
+)
+
+it.each(['Please do not call me.', 'Bitte rufen Sie mich nicht an.'])('records distress without ringing after refusal %s', async refusal => {
+  const f = setup({ transcribe: async () => refusal, voiceEmotion: {
+    recognize: () => ({ label: 'upset', confidence: 0.96, model: 'fixture' }),
+  } })
+  const wave = new Uint8Array(encodeWav(new Uint8Array(48_000), 24_000))
+  const response = await postAudio(f, wave)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({ phase: 'assistant' })
+  const events = f.engine.eventsOfCase(f.caseId)
+  expect(events.filter(e => e.payload.type === 'case.handed_over')).toHaveLength(0)
+  expect(events.filter(e => e.payload.type === 'signal.raised')).toMatchObject([{ payload: { signal: 'negative_tone' } }])
+})
+
 describe('A human-led call and the approved work after it', () => {
   it('keeps the call authenticated when consent is withdrawn during transcription', async () => {
     const f = setup()

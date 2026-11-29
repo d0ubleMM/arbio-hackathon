@@ -174,7 +174,7 @@ function fixture(refreshOwnership?: (caseId: CaseId) => Promise<void>) {
         },
       },
     ])
-  return { store, media, routes, post, get, job, base, grant, uploadResponse, upload, merge, mirror, staff }
+  return { dir, store, media, routes, post, get, job, base, grant, uploadResponse, upload, merge, mirror, staff }
 }
 
 it('revokes apartment grants after merge, isolates proof audiences and requests each open guest’s confirmation without copying private data', async () => {
@@ -360,6 +360,9 @@ it('rejects a recording already confirmed on a losing ticket throughout its merg
 
 it.skipIf(spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0)('stores sanitized narrated technician media and rejects the cleaned file as proof of another job', async () => {
   const f = fixture(), a = await f.job(1), b = await f.job(2)
+  // This fixture owns a separate pilot installation, including its cross-process encoder lock.
+  vi.stubEnv('DATA_DIR', f.dir)
+  cleanup.push(() => vi.unstubAllEnvs())
   await f.mirror(a.ticketId)
   await f.mirror(b.ticketId)
   const first = await f.grant(a.caseId, a.ticketId), second = await f.grant(b.caseId, b.ticketId)

@@ -1,13 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { asId } from '@core/contracts'
 import type { CaseId, MessageId, NewEvent, ReservationId, StaffId } from '@core/contracts'
+import { encodeWav } from '@adapters/gradium/audio'
 import type { TicketDraftInput, TicketDraftResult, TicketDrafter } from '@adapters/gemini/ticket-draft'
 import { buildTinyReference } from '@server/directory/test-support'
 import { createRedactor, createSecretResolver } from '@server/security'
 import { deferred } from '../engine/test-support'
 import { createApp } from '../http/app'
 import { createHarness, json } from '../http/test-support'
-import { createTicketDraftRoutes, splitSpeech, type DraftCapabilities, type DraftResponse, type SpeechResponse, type TicketDraftOptions } from './call-draft'
+import { createTicketDraftRoutes, splitSpeech, ticketDraftMount, type DraftCapabilities, type DraftResponse, type SpeechResponse, type TicketDraftOptions } from './call-draft'
 import { createRuleTicketDrafter, spokenDue } from './call-draft-rules'
 
 const SENTENCE = 'Ich schicke morgen um neun die Haustechnik wegen der Heizung, das ist dringend'
@@ -348,6 +349,27 @@ describe('ticket draft: speech to text', () => {
     expect(lengths.length).toBeGreaterThanOrEqual(3)
     expect(Math.max(...lengths)).toBeLessThanOrEqual(30)
     expect(lengths.reduce((sum, length) => sum + length, 0)).toBeCloseTo(90)
+  })
+
+  it('keeps unattributed speech on the local-only composition root even with a Gradium key', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => { throw Error('Ticket draft audio must not use cloud ASR') })
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const http = createHarness({ env: { GRADIUM_API_KEY: 'fixture-gradium', LOCAL_WHISPER_MODEL: '/missing-test-whisper-model' } })
+      const redactor = createRedactor({ directory: http.deps.directory, secrets: createSecretResolver([]) })
+      const mount = ticketDraftMount(http.deps, redactor)
+      const app = createApp({ ...http.deps, mount: [mount] })
+      const cookie = await http.staffCookie()
+      const caseId = await http.engine.openCase({ channel: 'web', reservationId: asId<ReservationId>('r_now'), language: 'en' })
+      const response = await app.request(`/api/staff/cases/${caseId}/ticket-draft/speech`, {
+        method: 'POST',
+        headers: { cookie, 'x-requested-with': 'backoffice', 'content-type': 'audio/wav' },
+        body: new Uint8Array(encodeWav(new Uint8Array(48_000), 24_000)),
+      })
+      expect(response.status).toBe(503)
+      expect(await response.json()).toMatchObject({ ok: false, reason: 'transcription_unavailable' })
+      expect(fetch).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('answers 503 without local speech to text or when it fails, and refuses what is no recording', async () => {

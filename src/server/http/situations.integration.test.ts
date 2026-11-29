@@ -3,7 +3,7 @@ import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
  * The HTTP layer on Arbio's real situations: the real engine, the real core modules, the seed reference and
  * playbooks and the mock adapters, driven only through app.fetch.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { asId, SIM_ROUTES } from '@core/contracts'
 import type {
   CaseId,
@@ -14,6 +14,7 @@ import type {
   HttpDeps,
   ReservationId,
   SimDeps,
+  SpeechToText,
   StaffCaseView,
   StaffInboxView,
 } from '@core/contracts'
@@ -30,6 +31,14 @@ import { proactiveApi } from '@core/proactive'
 import { seedReference } from '@data/seed'
 import { createMemoryAnalytics, createMemorySink, createMockMessaging } from '@adapters/mock'
 import { createEngine } from '@server/engine'
+import { createEngineWithIo } from '@server/engine/engine'
+import { createEngineIoWith } from '@server/engine/io'
+import { encodeWav } from '@adapters/gradium/audio'
+import { createGradiumSpeechToText } from '@adapters/gradium/stt'
+import { createLocalSpeechToText } from '@adapters/gradium/offline-stt'
+import { localVoiceEmotion } from '@adapters/voice-emotion'
+import { heldOutGerman, publicGermanEvaluationAudio } from '@adapters/voice-emotion/test-support'
+import type { VoiceEmotionRecognizer } from '@core/contracts'
 import { testDeps } from '@server/engine/test-support'
 import { createRateLimiter } from '@server/security'
 import { createSimRoutes, importSnapshot } from '@server/sim'
@@ -43,6 +52,8 @@ const S01_RESERVATION = 'rsv-3eeb36b503f1'
 const S03_RESERVATION = 'rsv-02979f46a940'
 const PASSCODE = 'situations-passcode-1234'
 
+afterEach(() => vi.unstubAllGlobals())
+
 const core: CoreModules = {
   state: stateApi,
   playbook: playbookApi,
@@ -55,11 +66,23 @@ const core: CoreModules = {
   proactive: proactiveApi,
 }
 
-async function rig() {
+async function rig(voiceEmotion?: VoiceEmotionRecognizer, guestSpeechFetch?: typeof fetch, local?: SpeechToText) {
   const base = testDeps({ core })
   const messaging = createMockMessaging({ clock: base.clock })
   const engineDeps = { ...base.deps, channels: { ...base.deps.channels, contractor: messaging } }
-  const engine = createEngine(engineDeps)
+  if (guestSpeechFetch) {
+    engineDeps.models.speechToText = createGradiumSpeechToText({ apiKey: 'fixture-gradium' }, { logger: base.logger, fetch: guestSpeechFetch })
+  }
+  if (voiceEmotion) {
+    engineDeps.models.voiceEmotion = voiceEmotion
+    engineDeps.models.localSpeechToText = local
+  }
+  const engine = voiceEmotion ? createEngineWithIo(engineDeps, createEngineIoWith(engineDeps, {
+    mediaTools: {
+      async extractAudio(input) { return { ok: true, bytes: input.bytes, mime: 'audio/wav' } },
+      async stripVideo() { throw Error('Only audio is used by this fixture') },
+    },
+  })) : createEngine(engineDeps)
   await engine.start()
   const simDeps: SimDeps = {
     engine,
@@ -72,7 +95,8 @@ async function rig() {
     logger: base.logger,
   }
   const imported = await importSnapshot(simDeps)
-  const config = loadConfig({ DEMO_MODE: '1', STAFF_PASSCODE: PASSCODE, APP_SECRET: 'a'.repeat(40), PSEUDONYM_SECRET: 'p'.repeat(40) })
+  const config = loadConfig({ DEMO_MODE: '1', STAFF_PASSCODE: PASSCODE, APP_SECRET: 'a'.repeat(40), PSEUDONYM_SECRET: 'p'.repeat(40),
+    ...(guestSpeechFetch && { GRADIUM_API_KEY: 'fixture-gradium' }) })
   const sink = createMemorySink()
   const tokens = engineDeps.security.tokens
   const deps: HttpDeps = {
@@ -96,6 +120,65 @@ async function rig() {
   const app = createApp(deps, { webDistDir: '/nonexistent-web-dist' })
   return { app, engine, simDeps, tokens, imported, staffPasscode: '2468', voice: () => createVoiceCallRoutes(deps, engineDeps.security.redactor) }
 }
+
+it('accepts a current booking’s voice reply on a resolved case with an active follow-up and offers a callback', async () => {
+  const cloud = vi.fn<typeof fetch>(async () => { throw new Error('Guest voice note must not leave the server') })
+  const { app, engine, tokens } = await rig({ recognize: () => ({ label: 'upset', confidence: 0.93, model: 'fixture' }) }, cloud)
+  try {
+    const reservationId = asId<ReservationId>(S01_RESERVATION)
+    const caseId = await engine.openCase({ reservationId, channel: 'web', language: 'en' })
+    const token = tokens.issueGuestToken(reservationId).token
+    const other = tokens.issueGuestToken(asId<ReservationId>(S03_RESERVATION)).token
+    const actor = { kind: 'system', component: 'test' } as const
+    const record = () => engine.eventsOfCase(caseId)
+    const upload = (grant: string, kind: 'audio' | 'photo') => app.request(`/api/g/${grant}/cases/${caseId}/media`, {
+      method: 'POST',
+      headers: { 'content-type': kind === 'audio' ? 'audio/wav' : 'image/jpeg', 'x-media-kind': kind, 'x-captured-live': '1' },
+      body: new Uint8Array(kind === 'audio' ? encodeWav(new Uint8Array(32_000), 16_000) : JPEG),
+    })
+    await engine.submit([{ actor, payload: { type: 'case.resolved', caseId, confirmedBy: 'staff' } }])
+    expect(await (await upload(token, 'audio')).json()).toMatchObject({ ok: false })
+    await engine.submit([{ actor, payload: { type: 'agent.message_sent', caseId, messageId: asId('m_follow_up'),
+      kind: 'check', text: 'Is everything working now?', serviceFollowUp: { phase: 'awaiting_response' } } }])
+    expect((await upload(other, 'audio')).status).toBe(404)
+    expect(await (await upload(token, 'photo')).json()).toMatchObject({ ok: false })
+    expect(await (await upload(token, 'audio')).json()).toMatchObject({ ok: true })
+    expect(record().find(e => e.payload.type === 'guest.message_received')).toMatchObject({
+      actor: { kind: 'guest', reservationId }, payload: { text: '', via: 'voice', voiceEmotion: { label: 'upset' } },
+    })
+    expect(engine.world().cases[caseId]).toMatchObject({ status: 'resolved', serviceFollowUp: { phase: 'callback_offered' } })
+    expect(record().filter(e => e.payload.type === 'case.handed_over')).toHaveLength(0)
+    expect(cloud).not.toHaveBeenCalled()
+  } finally {
+    await engine.stop()
+  }
+})
+
+it.skipIf(!publicGermanEvaluationAudio || !process.env.LOCAL_WHISPER_MODEL)(
+  'recognizes a guest voice note on-host with a raw Gradium adapter also configured', async () => {
+    const cloud = vi.fn<typeof fetch>(async () => { throw Error('Guest voice note must not use cloud ASR') })
+    vi.stubGlobal('fetch', cloud)
+    const local = createLocalSpeechToText({ modelPath: process.env.LOCAL_WHISPER_MODEL!, executable: process.env.LOCAL_WHISPER_BIN },
+      { logger: { info() {}, warn() {}, error() {} } })
+    const { app, engine, tokens } = await rig(localVoiceEmotion, cloud, local)
+    try {
+      const reservationId = asId<ReservationId>(S01_RESERVATION)
+      const caseId = await engine.openCase({ reservationId, channel: 'web', language: 'en' })
+      const token = tokens.issueGuestToken(reservationId).token
+      const response = await app.request(`/api/g/${token}/cases/${caseId}/media`, {
+        method: 'POST', headers: { 'content-type': 'audio/wav', 'x-media-kind': 'audio', 'x-captured-live': '1' },
+        body: new Uint8Array(heldOutGerman('anger', 24_000)),
+      })
+      expect(await response.json()).toMatchObject({ ok: true })
+      expect(engine.eventsOfCase(caseId)).toContainEqual(expect.objectContaining({
+        actor: { kind: 'guest', reservationId },
+        payload: expect.objectContaining({ type: 'guest.message_received', via: 'voice',
+          text: expect.stringMatching(/wochenenden|besucht/i) }),
+      }))
+      expect(cloud).not.toHaveBeenCalled()
+    } finally { await engine.stop() }
+  }, 90_000,
+)
 
 function request(method: string, path: string, init: { body?: unknown; headers?: Record<string, string> } = {}): Request {
   return new Request(`http://localhost${path}`, {

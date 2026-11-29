@@ -1,11 +1,13 @@
-import { declinesApproval } from '../../../../src/core/call-out-choice'
+import { chosenOption, declinesApproval } from '../../../../src/core/call-out-choice'
+import { quoteWindowAvailable } from '../../../../src/core/quote-window'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import type { FactValue, Money, OkResponse, QuestionCard, StaffAnswerDraft, StaffAnswerRequest, StaffInterpretRequest } from '@core/contracts'
 import { api, type ApiResult } from '../../api/client'
 import { mediaOf } from '../../api/extensions'
+import { isSessionLost } from '../../api/scope'
 import { useMediaUrl } from '../../app/context'
-import { formatMoney, formatSince, questionContextLine } from '../../app/format'
+import { formatMoney, formatSince, formatWindow, questionContextLine } from '../../app/format'
 import { errorText, useI18n } from '../../app/i18n'
 import { IconCheck } from '../../app/icons'
 import type { CaptureResult } from '../../capture/devices'
@@ -21,12 +23,18 @@ import { waitingText } from './QuestionQueue'
 interface Props {
   question: QuestionCard
   now: Date
+  quoteTime: number
+  voicePending: boolean
   caseHref: (caseId: string) => string
   demo: boolean
   onCallAccept?: (call: string) => Promise<ApiResult<OkResponse>>
   onInterpret: (input: StaffInterpretRequest) => Promise<ApiResult<StaffAnswerDraft>>
   onAnswer: (request: StaffAnswerRequest) => Promise<ApiResult<OkResponse>>
+  onRequestQuote: () => Promise<ApiResult<OkResponse>>
+  onSignedOut: () => void
 }
+
+type QuoteOption = NonNullable<QuestionCard['quoteOptions']>[number]
 
 interface Draft {
   via: StaffAnswerRequest['via']
@@ -35,6 +43,9 @@ interface Draft {
   value?: FactValue
   decision?: 'approve' | 'reject'
   amount?: Money
+  callOutChoice?: boolean
+  quote?: QuoteOption
+  quoteDecision?: 'decline' | 'manual'
   suggestedAs?: 'fact' | 'precedent' | 'none'
 }
 
@@ -55,7 +66,7 @@ export function QuestionDetail(props: Props) {
   return <StandardQuestionDetail {...props}/>
 }
 
-function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, onAnswer }: Props) {
+function StandardQuestionDetail({ question, now, quoteTime, voicePending, caseHref, demo, onInterpret, onAnswer, onRequestQuote, onSignedOut }: Props) {
   const { t, lang } = useI18n()
   const mediaUrl = useMediaUrl()
   const transcribe = api.staffDictation
@@ -65,6 +76,7 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
   const [listening, setListening] = useState(false)
   const [partial, setPartial] = useState('')
   const finalPass = useRef<AbortController | null>(null)
+  const quoteInFlight = useRef(false)
   const transcriptLabel = useRef<HTMLSpanElement>(null)
   const caption = useRef<HTMLParagraphElement>(null)
   const choices = scopeChoices(question.scopeHint)
@@ -74,24 +86,102 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
   const proposalRef = useRef<HTMLButtonElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const submitting = useRef(false)
+  const [requestingQuote, setRequestingQuote] = useState(false)
+  const [requestedQuote, setRequestedQuote] = useState<QuestionCard | null>(null)
+  const approvalRef = useRef<HTMLButtonElement>(null)
   const approval = question.kind === 'approval'
   const directProposal = question.kind === 'knowledge' && !question.amount && !question.afterHoursCallOut
   const directSaving = mode === 'saving' && !draft
   const media = mediaOf(question)
-  const amount = draft ? approvalAmount(question,draft) : undefined
-  const pickedCallOut = question.afterHoursCallOut && draft?.via === 'tap' && question.options?.includes(draft.answerText)
+  const amount = draft?.quote ? draft.quote.cost : draft ? approvalAmount(question, draft) : undefined
+  const pickedCallOut = draft?.callOutChoice === true
+  const quoteOptions = question.quoteOptions
+  const availableQuotes = quoteOptions?.filter((option) => quoteWindowAvailable(option.window, quoteTime))
+  const expiredOffer = Boolean(quoteOptions?.length && !availableQuotes?.length)
+  const waitingForQuote = question.awaitingOffer || requestedQuote === question
+  const canRequestQuote = question.canRequestQuote && requestedQuote !== question
+  const inQuoteFlow = waitingForQuote || quoteOptions !== undefined
+  const plainAnswer = !waitingForQuote && !requestingQuote && quoteOptions === undefined
+  const quoteStillOffered = (quote: QuoteOption) => !waitingForQuote && Boolean(availableQuotes?.some((option) =>
+    option.label === quote.label && option.window.from === quote.window.from &&
+    option.window.to === quote.window.to && option.cost?.currency === quote.cost?.currency &&
+    option.cost?.amountMinor === quote.cost?.amountMinor
+  ))
+  const manualChoiceAvailable = (answerText: string) =>
+    !waitingForQuote && quoteOptions?.length === 0 && Boolean(question.options?.includes(answerText))
+  const quoteDraftCurrent = !draft?.quote && !draft?.quoteDecision ||
+    (draft.quote ? quoteStillOffered(draft.quote) : draft.quoteDecision === 'decline'
+      ? inQuoteFlow : manualChoiceAvailable(draft.answerText))
+  const eligible = (answer: Draft) => {
+    if (demo || quoteInFlight.current) return false
+    if (answer.quote || answer.quoteDecision) return quoteDraftCurrent
+    if (!plainAnswer || (approval && !answer.decision)) return false
+    if (!answer.callOutChoice) return true
+    const capturedCost = answer.amount
+    return Boolean(question.afterHoursCallOut && question.options?.includes(answer.answerText) &&
+      capturedCost?.currency === question.amount?.currency && capturedCost?.amountMinor === question.amount?.amountMinor)
+  }
+  const canConfirm = draft != null && eligible(draft)
 
-  const fromProposal = (answer: string): Draft => ({
-    via: 'tap',
-    answerText: answer,
-    understoodAs: answer,
-    value: question.kind === 'knowledge' ? answer : undefined,
-    decision: approval ? (declinesApproval(answer) ? 'reject' : 'approve') : undefined,
-    amount: question.amount,
-  })
+  const requestQuote = async () => {
+    if (quoteInFlight.current || submitting.current || listening || !canRequestQuote) return
+    quoteInFlight.current = true
+    setRequestingQuote(true)
+    setError(null)
+    const result = await onRequestQuote()
+    quoteInFlight.current = false
+    setRequestingQuote(false)
+    if (result.ok && result.data?.ok === true) {
+      setRequestedQuote(question)
+      setDraft(null)
+      setMode('idle')
+    } else setError(result.ok ? (result.data?.reason ?? t('err.invalid_request')) : errorText(t, result.error))
+  }
 
-  const take = (answer: string) => {
-    setDraft(fromProposal(answer))
+  const declineQuote = () => {
+    const answer = t('staff.quoteDecline')
+    setDraft({ via: 'tap', answerText: answer, understoodAs: answer, decision: 'reject', quoteDecision: 'decline' })
+    setError(null)
+    setMode('draft')
+  }
+
+  const takeManualQuoteAction = (answer: string) => {
+    setDraft({ via: 'tap', answerText: answer, understoodAs: answer, quoteDecision: 'manual' })
+    setError(null)
+    setMode('draft')
+  }
+
+  const takeQuote = (quote: QuoteOption) => {
+    setDraft({
+      via: 'tap',
+      answerText: quote.label,
+      understoodAs: quote.label,
+      decision: 'approve',
+      amount: quote.cost,
+      quote,
+    })
+    setError(null)
+    setMode('draft')
+  }
+
+  const fromProposal = (answer: string, explicitOption = false): Draft => {
+    const next: Draft = {
+      via: 'tap',
+      answerText: answer,
+      understoodAs: answer,
+      value: question.kind === 'knowledge' ? answer : undefined,
+      amount: question.amount,
+    }
+    if (approval && explicitOption) {
+      if (declinesApproval(answer)) next.decision = 'reject'
+      else if (question.afterHoursCallOut && chosenOption(question, next)) next.decision = 'approve'
+      if (question.afterHoursCallOut && next.decision) next.callOutChoice = true
+    }
+    return next
+  }
+
+  const take = (answer: string, explicitOption = false) => {
+    setDraft(fromProposal(answer, explicitOption))
     setError(null)
     setMode('draft')
   }
@@ -100,13 +190,13 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
     setMode('interpreting')
     setError(null)
     const result = await onInterpret(input)
-    if (!result.ok) {
+    const d = result.ok ? result.data : undefined
+    if (!d || typeof d.answerText !== 'string' || typeof d.understoodAs !== 'string' || !d.suggestedStore) {
       setError(t('staff.interpretFailed'))
       setMode(via === 'voice' ? 'transcript' : 'typing')
       return
     }
-    const d = result.data
-    setDraft({ via, answerText: d.answerText, understoodAs: d.understoodAs, value: d.value, decision: d.decision ?? (approval && via !== 'voice' ? 'approve' : undefined), amount: d.amount ?? question.amount, suggestedAs: d.suggestedStore.as })
+    setDraft({ via, answerText: d.answerText, understoodAs: d.understoodAs, value: d.value, decision: d.decision, amount: d.amount ?? question.amount, suggestedAs: d.suggestedStore.as })
     setMode('draft')
   }
 
@@ -117,7 +207,9 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
     signal.addEventListener('abort', () => setListening(false), { once: true })
     if (source) void previewDictation(source, signal, async blob => {
       const result = await transcribe(blob, lang, true, signal)
-      if (!signal.aborted && result.ok && result.data.text) {
+      if (signal.aborted) return
+      if (!result.ok && isSessionLost(result.error)) onSignedOut()
+      else if (result.ok && typeof result.data?.text === 'string' && result.data.text) {
         setPartial(previous => [previous, result.data.text].filter(Boolean).join(' '))
       }
     }).catch(() => { /* The complete take is available on release. */ })
@@ -130,12 +222,17 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
     try {
       const result = await transcribe(blob, lang, false, take.signal)
       if (take.signal.aborted) return
-      if (!result.ok || !result.data.text.trim()) {
-        setError(t(result.ok ? 'staff.noSpeech' : 'staff.transcriptionFailed'))
+      if (!result.ok && isSessionLost(result.error)) {
+        onSignedOut()
+        return
+      }
+      const line = result.ok && typeof result.data?.text === 'string' ? result.data.text.trim() : undefined
+      if (!line) {
+        setError(t(line === '' ? 'staff.noSpeech' : 'staff.transcriptionFailed'))
         setMode('idle')
         return
       }
-      setText(result.data.text.trim())
+      setText(line)
       setMode('transcript')
     } catch {
       if (!take.signal.aborted) {
@@ -165,7 +262,7 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
   }
 
   const confirm = async (answer: Draft) => {
-    if (submitting.current || (approval && !answer.decision)) return
+    if (submitting.current || !eligible(answer)) return
     submitting.current = true
     setMode('saving')
     setError(null)
@@ -175,13 +272,16 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
       understoodAs: answer.understoodAs,
       value: answer.value,
       decision: answer.decision,
-      amount: approvalAmount(question, answer),
-      store: storeFor(question, scope, answer.suggestedAs),
+      amount: answer.quote ? answer.quote.cost : answer.quoteDecision ? undefined : approvalAmount(question, answer),
+      store: answer.quote || answer.quoteDecision
+        ? { as: 'none', scope: { level: 'case' } }
+        : storeFor(question, scope, answer.suggestedAs),
     }
     const result = await onAnswer(request)
     submitting.current = false
     if (!result.ok || result.data?.ok !== true) {
-      setError(result.ok ? (result.data?.reason ?? t('err.unavailable')) : errorText(t, result.error))
+      setError(result.ok ? (result.data?.reason ?? t('err.unavailable')) :
+        result.error.status === 409 && (answer.quote || answer.quoteDecision) ? t('staff.quoteChanged') : errorText(t, result.error))
       setMode(draft ? 'draft' : 'idle')
     }
   }
@@ -189,6 +289,7 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
   // Enter takes the proposal (or confirms the restatement), Escape steps back.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (voicePending || event.defaultPrevented) return
       if (!article.current?.getClientRects().length) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return
       if (typingInField(event.target) && event.key !== 'Escape') return
@@ -226,11 +327,32 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
   })
 
   useEffect(() => {
-    if (mode === 'draft') confirmRef.current?.focus({ preventScroll: false })
-  }, [mode])
+    const incompatible = mode === 'typing' || mode === 'transcribing' || mode === 'transcript' || mode === 'interpreting' ||
+      (mode === 'draft' && !draft?.quote && !draft?.quoteDecision)
+    const quoteUnavailable = mode === 'draft' && !quoteDraftCurrent
+    if ((inQuoteFlow && incompatible) || quoteUnavailable) {
+      finalPass.current?.abort()
+      setText('')
+      setMode('idle')
+      setDraft(null)
+      if (quoteUnavailable) setError(expiredOffer ? null : t(draft?.quote && !quoteWindowAvailable(draft.quote.window, quoteTime)
+        ? 'staff.quoteSlotExpired' : 'staff.quoteChanged'))
+    }
+  }, [draft, expiredOffer, inQuoteFlow, mode, quoteDraftCurrent, quoteTime, t])
+
+  useEffect(() => {
+    if (mode === 'draft') {
+      const target = canConfirm ? confirmRef : approvalRef
+      target.current?.focus({ preventScroll: false })
+    }
+  }, [canConfirm, mode])
 
   return (
-    <article ref={article} className="detail" aria-labelledby="detail-question">
+    <article ref={article}
+      className="detail"
+      aria-labelledby="detail-question"
+      onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault() }}
+    >
       <div className="detail__meta">
         <TeamChip team={question.team} />
         {question.urgency === 'now' ? <span className="tag tag--urgent">{t('staff.urgentNow')}</span> : <span className="tag tag--quiet">{t('staff.nextShift')}</span>}
@@ -268,13 +390,13 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
         </section>
       )}
 
-      {question.amount && (!question.afterHoursCallOut || !draft || amount) && (
+      {plainAnswer && question.amount && (!question.afterHoursCallOut || !draft || amount) && (
         <p className="detail__amount">
           <span className="detail__label">{t('staff.amount')}</span> <span className="num">{formatMoney(question.amount, lang)}</span>
         </p>
       )}
 
-      {question.proposal && !(question.afterHoursCallOut && draft) && (
+      {plainAnswer && question.proposal && !(question.afterHoursCallOut && draft) && (
         <section className="proposal" aria-labelledby="proposal-title">
           <h3 id="proposal-title" className="detail__label">
             {t('staff.proposal')}
@@ -295,12 +417,56 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
       )}
 
       {demo && <Link to="/staff" className="btn btn--primary">{lang === 'de' ? 'Aktuellen Posteingang öffnen' : 'Open current inbox'}</Link>}
-      {!demo && (mode === 'idle' || mode === 'transcribing' || mode === 'interpreting' || directSaving) && (
+      {!demo && waitingForQuote && (
+        <p className="banner banner--wait" role="status">
+          {t(canRequestQuote ? 'staff.quoteRetryHint' : 'staff.quoteWaiting')}
+        </p>
+      )}
+
+      {!demo && canRequestQuote && mode === 'idle' && (
+        <div className="answer">
+          {!waitingForQuote && !expiredOffer && <p>{t('staff.quoteRequestHint')}</p>}
+          <button type="button" className="btn btn--secondary" onClick={() => void requestQuote()} disabled={requestingQuote || listening}>
+            {requestingQuote ? t('common.loading') : t('staff.quoteRequest')}
+          </button>
+        </div>
+      )}
+
+      {!demo && inQuoteFlow && mode === 'idle' && (
+        <div className="answer">
+          <button type="button" className="btn btn--secondary" onClick={declineQuote} disabled={requestingQuote}>
+            {t('staff.quoteDecline')}
+          </button>
+        </div>
+      )}
+
+      {!demo && !waitingForQuote && quoteOptions && mode === 'idle' && (
+        <div className="answer">
+          <h3 className="detail__label">{t('staff.quoteOptions')}</h3>
+          {expiredOffer && <p role="status">{t('staff.quoteExpired')}</p>}
+          {quoteOptions.length === 0 && <p>{t('staff.quoteNoTerms')}</p>}
+          <div className="answer__options">
+            {quoteOptions.length === 0 && question.options?.map((option) => (
+              <button key={option} type="button" className="btn btn--secondary" onClick={() => takeManualQuoteAction(option)}>
+                {option}
+              </button>
+            ))}
+            {availableQuotes?.map((quote) => (
+              <button key={quote.label} type="button" className="btn btn--secondary" onClick={() => takeQuote(quote)}>
+                <span>{quote.label}</span>
+                <span>{formatWindow(quote.window, now, lang)} · {quote.cost ? formatMoney(quote.cost, lang) : t('staff.quoteNoCost')}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!demo && plainAnswer && (mode === 'idle' || mode === 'transcribing' || mode === 'interpreting' || directSaving) && (
         <div className="answer">
           {question.options && question.options.length > 0 && (
             <div className="answer__options" role="group" aria-label={t('staff.options')}>
               {question.options.map((option) => (
-                <button key={option} type="button" className="btn btn--secondary" onClick={() => take(option)} disabled={mode !== 'idle' || listening}>
+                <button key={option} type="button" className="btn btn--secondary" onClick={() => take(option, true)} disabled={mode !== 'idle' || listening}>
                   {option}
                 </button>
               ))}
@@ -340,7 +506,7 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
         </div>
       )}
 
-      {(mode === 'typing' || mode === 'transcript') && (
+      {plainAnswer && (mode === 'typing' || mode === 'transcript') && (
         <form className="answer answer--typing" onSubmit={submitTyping}>
           <label className="field">
             <span className="field__label" ref={transcriptLabel} tabIndex={mode === 'transcript' ? -1 : undefined}>{t(mode === 'transcript' ? 'staff.transcript' : 'staff.typeLabel')}</span>
@@ -358,37 +524,47 @@ function StandardQuestionDetail({ question, now, caseHref, demo, onInterpret, on
         </form>
       )}
 
-      {(mode === 'draft' || mode === 'saving') && draft && (
+      {(!waitingForQuote || draft?.quoteDecision === 'decline') && (mode === 'draft' || mode === 'saving') && draft && (
         <section className="restate" aria-labelledby="restate-title">
           <p id="restate-title" className="restate__line">
             <span className="restate__label">{t('staff.understood')}</span> {draft.understoodAs}
           </p>
-          {approval && !pickedCallOut && (
+          {draft.quote && (
+            <p>
+              {formatWindow(draft.quote.window, now, lang)} · {draft.amount ? formatMoney(draft.amount, lang) : t('staff.quoteNoCost')}
+              {' · '}{t('staff.scope.case')}
+            </p>
+          )}
+          {draft.quoteDecision && <p>{t('staff.scope.case')}</p>}
+          {approval && !draft.quote && !draft.quoteDecision && !pickedCallOut && (
             <div className="segmented" role="radiogroup" aria-label={t('staff.approve')}>
               {(['approve', 'reject'] as const).map((value) => (
-                <button key={value} type="button" role="radio" aria-checked={draft.decision === value} disabled={mode === 'saving'} className="segmented__item" onClick={() => setDraft({ ...draft, decision: value })}>
+                <button key={value} type="button" role="radio" ref={value === 'approve' ? approvalRef : undefined} aria-checked={draft.decision === value} disabled={mode === 'saving'} className="segmented__item" onClick={() => setDraft({ ...draft, decision: value })}>
                   {value === 'approve' ? t('staff.approve') : t('staff.reject')}
                   {value === 'approve' && amount ? <span className="num"> · {formatMoney(amount, lang)}</span> : null}
                 </button>
               ))}
             </div>
           )}
-          <fieldset className="scope-choice" disabled={mode === 'saving'}>
+          {!draft.quote && !draft.quoteDecision && <fieldset className="scope-choice" disabled={mode === 'saving'}>
             <legend className="detail__label">{t('staff.scope')}</legend>
             {choices.map((choice) => (
               <label key={choice} className={['scope-choice__item', scope === choice && 'is-selected'].filter(Boolean).join(' ')}>
                 <input type="radio" name="scope" value={choice} checked={scope === choice} onChange={() => setScope(choice)} />
-                <span>{t(`staff.scope.${choice}`)}</span>
+                <span>
+                  {t(`staff.scope.${choice}`)}
+                  {choice !== 'case' && choice === question.scopeHint.level && <> · {question.scopeLabel}</>}
+                </span>
                 {choice !== 'case' && choice === suggestedScope(question.scopeHint) && (
                   <span className="scope-choice__hint">
-                    {t('staff.scopeSuggested')}: {question.scopeLabel}
+                    {t('staff.scopeSuggested')}
                   </span>
                 )}
               </label>
             ))}
-          </fieldset>
+          </fieldset>}
           <div className="answer__actions">
-            <button ref={confirmRef} type="button" className="btn btn--primary btn--large" onClick={() => void confirm(draft)} disabled={mode === 'saving' || (approval && !draft.decision)}>
+            <button ref={confirmRef} type="button" className="btn btn--primary btn--large" onClick={() => void confirm(draft)} disabled={mode === 'saving' || !canConfirm}>
               <IconCheck /> {t(mode === 'saving' ? 'staff.handingOff' : 'staff.confirm')}
               <kbd>Enter</kbd>
             </button>

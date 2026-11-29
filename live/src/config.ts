@@ -42,6 +42,7 @@ function pick(env: NodeJS.ProcessEnv, name: string): string {
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env, overrides: Partial<LiveConfig> = {}): LiveConfig {
   const geminiKey = pick(env, 'GEMINI_API_KEY')
   const gradiumKey = pick(env, 'GRADIUM_API_KEY')
+  const localModel = pick(env, 'LOCAL_WHISPER_MODEL')
   const wantBrain = pick(env, 'LIVE_BRAIN') || 'auto'
   const wantVoice = pick(env, 'LIVE_VOICE') || 'auto'
 
@@ -58,6 +59,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env, overrides: P
     voice,
     ...(brain === 'gemini' && pick(env, 'GEMINI_LIVE_ENABLED') !== '0'
       ? { realtime: { apiKey: geminiKey, model: pick(env, 'GEMINI_MODEL_REALTIME') || 'gemini-3.8-live' } } : {}),
+    ...(localModel ? { localWhisper: { modelPath: localModel, executable: pick(env, 'LOCAL_WHISPER_BIN') || undefined } } : {}),
     verifyEvidence: pick(env, 'LIVE_VERIFY_EVIDENCE') === '1',
     recordRoom: pick(env, 'LIVE_RECORD_ROOM') === '1',
     ...(Number(pick(env, 'LIVE_RETENTION_DAYS')) > 0 ? { retentionDays: Math.floor(Number(pick(env, 'LIVE_RETENTION_DAYS'))) } : {}),

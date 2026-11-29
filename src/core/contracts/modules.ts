@@ -36,6 +36,7 @@ import type {
   VerificationRequestStore,
   VerificationService,
 } from './ports'
+import type { VoiceEmotionRecognizer } from './voice-emotion'
 import type {
   Building,
   Contractor,
@@ -140,6 +141,9 @@ export interface EngineDeps {
     perception: PerceptionModel
     decision: DecisionModel
     speechToText: SpeechToText
+    /** Optional on-host transcriber required for private staff answer recordings. */
+    localSpeechToText?: SpeechToText
+    voiceEmotion?: VoiceEmotionRecognizer
     textToSpeech?: TextToSpeech
   }
   channels: {
@@ -171,6 +175,8 @@ export interface EngineDeps {
 }
 
 export interface HttpDeps {
+  /** Local transcription and decoding passed startup readiness checks. */
+  localSpeechAvailable?: boolean
   /** Read only: calls on open cases that wait for the team or run with someone from it. Never changes call state. */
   phoneCallsWaiting?: () => import('./views').StaffCallSignal[]
   /** Desk calls (guest "Team anrufen" in the browser) with the guest connected; read-only. */
@@ -179,6 +185,7 @@ export interface HttpDeps {
   crewVisitAnalysis?: import('./crew-visit-processing').CrewVisitProcessing
   guestBrowserVideo?: (token: string, caseId: CaseId) => import('./http').GuestVideoEntry | undefined
   guestWhatsApp?: {
+    pendingCallback?(id: ReservationId): boolean
     available(stay: ReservationId): boolean
     invite(stay: ReservationId): string | undefined
     videoEntry?(stay: ReservationId, caseId: CaseId): {step: 'request' | 'pair'; url: string; sandboxJoinUrl?: string} | undefined

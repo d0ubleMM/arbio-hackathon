@@ -11,6 +11,7 @@ import { InboxPage } from '../staff/InboxPage'
 import { ResidentChatsPage } from '../staff/ResidentChatsPage'
 import { KnowledgePage } from '../staff/KnowledgePage'
 import { StaffCasePage } from '../staff/StaffCasePage'
+import { StaffLayout } from '../staff/StaffPage'
 import { TicketsPage } from '../staff/TicketsPage'
 import { scopeOf } from '../api/scope'
 import { findFixture, fixturePath } from '../fixtures'
@@ -95,13 +96,16 @@ function MissingExample() {
 const workspacePages = <>
   <Route path="c/:token" element={<GuestHomeRoute />} />
   <Route path="c/:token/case/:caseId" element={<GuestCaseRoute />} />
-  <Route path="staff" element={<InboxPage />} />
-  <Route path="staff/chats" element={<ResidentChatsPage />} />
-  <Route path="staff/tickets" element={<TicketsPage />} />
-  <Route path="staff/calls" element={<CallsPage />} />
-  <Route path="staff/knowledge" element={<KnowledgePage />} />
-  <Route path="staff/analytics" element={<AnalyticsPage />} />
-  <Route path="staff/case/:caseId" element={<StaffCaseRoute />} />
+  <Route path="staff" element={<StaffLayout />}>
+    <Route index element={<InboxPage />} />
+    <Route path="chats" element={<ResidentChatsPage />} />
+    <Route path="tickets" element={<TicketsPage />} />
+    <Route path="calls" element={<CallsPage />} />
+    <Route path="knowledge" element={<KnowledgePage />} />
+    <Route path="analytics" element={<AnalyticsPage />} />
+    <Route path="crew" element={<CrewInvites />} />
+    <Route path="case/:caseId" element={<StaffCaseRoute />} />
+  </Route>
 </>
 
 /** The pilot's guest links are "/g/:token/:caseId"; they live under /pilot here. */
@@ -128,7 +132,6 @@ export function App() {
       <Route path="/phone/:grant" element={<Suspense fallback={null}><GuestPhone /></Suspense>} />
       <Route path="/crew" element={<CrewLanding />} />
       <Route path="/crew/:role" element={<CrewRoleRoute />} />
-      <Route path="/staff/crew" element={<CrewInvites />} />
       <Route path="/practice" element={<Suspense fallback={null}><PracticeCall /></Suspense>} />
       <Route element={<OperationalWorkspace />}>{workspacePages}</Route>
       <Route path="/demo">

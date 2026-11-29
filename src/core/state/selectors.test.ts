@@ -93,6 +93,7 @@ const EXPECTED_REFS: Record<EventType, EventRefs> = {
   // The ticket the question belongs to and the ticket its subject names.
   'question.asked': refs([C1, C2], [T1, T2], [Q2]),
   'question.case_added': refs([C1, C2], [], [Q1]),
+  'question.quote_requested': refs([C1], [], [Q1]),
   'question.answered': refs([C1], [], [Q1]),
   'question.withdrawn': refs([C1], [], [Q1]),
   'knowledge.stored': refs([], [T1], [Q1]),

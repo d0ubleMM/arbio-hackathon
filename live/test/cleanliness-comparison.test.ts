@@ -5,7 +5,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
 import { geminiConversation } from '../src/brain/conversation.ts'
 import { CleanlinessComparison } from '../src/cleanliness-comparison.ts'
-import type { LiveSessionSink } from '../src/types.ts'
+import type { LiveSessionSink, VoiceOut } from '../src/types.ts'
 import { FakeSocket, makeManager, memorySink } from './helpers.ts'
 
 function cleaningBrief() {
@@ -161,17 +161,18 @@ function signal() {
   return { promise, resolve }
 }
 
-async function openVisitCall(t: TestContext, category: string, approved = true) {
+async function openVisitCall(t: TestContext, category: string, approved = true, heard?: string,
+  options: { voiceOut?: VoiceOut; requestsTeamAudio?: (text: string) => boolean } = {}) {
   const upstream = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(upstream, 'listening')
   t.after(() => upstream.close())
   const address = upstream.address()
   assert.ok(address && typeof address === 'object')
-  const openConversation = geminiConversation({ apiKey: 'fixture', model: 'fixture' }, () => new WebSocket('ws://127.0.0.1:' + address.port))
-  const { manager, sink } = makeManager({ openConversation })
+  const openConversation = geminiConversation({ apiKey: 'fixture', model: 'fixture' }, () => new WebSocket('ws://127.0.0.1:' + address.port), heard ? async () => heard : undefined)
+  const { manager, sink } = makeManager({ openConversation, voiceOut: options.voiceOut })
   t.after(() => manager.close())
   const brief = { ...cleaningBrief(), category, wantedFacts: [] }
-  const { sessionId, sessionToken } = await manager.create(brief)
+  const { sessionId, sessionToken } = await manager.create(brief, { requestsTeamAudio: options.requestsTeamAudio })
   sink.canReviewCompletedWork = (caseRef, id) => approved && caseRef === brief.caseRef && id === sessionId
   const connected = once(upstream, 'connection')
   const guest = new FakeSocket()
@@ -247,8 +248,8 @@ for (const [category, approved] of [['heating', false], ['heating', true], ['cle
 }
 
 test('completed cleaning runs one comparison on a fresh view and relays its observation without a model tool request', { timeout: 6000 }, async t => {
-  const call = await openVisitCall(t, 'cleanliness')
   const observation = 'An der Spülenkante ist ein Fleck sichtbar.'
+  const call = await openVisitCall(t, 'cleanliness', true, observation)
   let comparisons = 0
   call.sink.compareCleanliness = async input => {
     comparisons++
@@ -270,9 +271,10 @@ test('completed cleaning runs one comparison on a fresh view and relays its obse
   } }))
   const caption = await call.guest.waitFor('caption', msg => msg.speaker === 'assistant')
   assert.equal(caption.text, observation)
+  await call.guest.waitFor('state', message => message.state.phase === 'speaking')
   assert.ok(call.guest.sent.some(item => item instanceof Uint8Array && Buffer.from(item).toString('base64') === 'AwAEAA=='))
-  // If the provider subsequently calls the tool for the same scene, reuse the result.
-  assert.equal((await call.tool('compare_cleanliness', {})).verdict, 'dirty')
+  // The guest already received this finding. A late tool call gets a receipt only.
+  assert.deepEqual(await call.tool('compare_cleanliness', {}), { accepted: true, alreadyPresented: true })
   assert.equal(comparisons, 1)
 })
 
@@ -400,4 +402,24 @@ test('a heating repair with an approved before-work photo can finish its technic
   await call.frame(1)
   assert.equal((await call.finish('complete')).ended, 'complete')
   assert.equal((await call.sink.done).cleanlinessComparison, undefined)
+})
+
+
+test('a guest handoff waits for a safety reader whose first audio takes 350 ms', { timeout: 3000 }, async t => {
+  const samples = Uint8Array.of(4, 0, 8, 0)
+  const voiceOut: VoiceOut = {
+    name: 'slow fixture', sampleRate: 24000,
+    speak(_text, _options, onAudio) {
+      const completed = signal()
+      const timer = setTimeout(() => { onAudio(samples); completed.resolve() }, 350)
+      return { done: completed.promise, cancel() { clearTimeout(timer); completed.resolve() } }
+    },
+  }
+  const call = await openVisitCall(t, 'cleanliness', true, undefined, { voiceOut, requestsTeamAudio: text => text.includes('Rezeption') })
+  call.guest.deliver({ type: 'text', text: 'Es riecht nach Gas. Ich möchte mit der Rezeption sprechen.' })
+  assert.equal((await call.sink.done).endReason, 'needs_human')
+  const packets = call.guest.sent
+  const firstAudio = packets.findIndex(packet => packet instanceof Uint8Array && Buffer.from(packet).equals(samples))
+  const end = packets.findIndex(packet => !(packet instanceof Uint8Array) && packet.type === 'ended')
+  assert.ok(firstAudio >= 0 && firstAudio < end, 'the guest receives the safety audio before the handoff')
 })

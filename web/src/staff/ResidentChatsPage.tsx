@@ -1,23 +1,12 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import type { StaffCallRow, StaffCaseRow } from '@core/contracts'
-import { useDemoName } from '../app/context'
+import type { StaffCaseRow } from '@core/contracts'
 import { categoryLabel, formatDateTime } from '../app/format'
 import { errorText, useI18n } from '../app/i18n'
 import { IconChevron } from '../app/icons'
-import { StaffPage, usePublishCounts } from './StaffPage'
+import { useStaffWorkspace } from './StaffPage'
 import { staffHref } from './StaffShell'
-import { useInbox } from './useStaff'
 import './resident-chats.css'
-
-export function ResidentChatsPage() {
-  const demo = useDemoName()
-  return <StaffPage demo={demo}>{(enabled, onSignedOut) =>
-    <Chats demo={demo} enabled={enabled} onSignedOut={onSignedOut} />
-  }</StaffPage>
-}
-
-const noCalls: StaffCallRow[] = []
 
 type ChatRow = StaffCaseRow & { chat: NonNullable<StaffCaseRow['chat']> }
 
@@ -25,10 +14,9 @@ function searchable(text: string): string {
   return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 }
 
-function Chats({ demo, enabled, onSignedOut }: { demo: string | null; enabled: boolean; onSignedOut: () => void }) {
+export function ResidentChatsPage() {
   const { t, lang } = useI18n()
-  const { view, error, reload } = useInbox(demo, enabled, 'staffChats', onSignedOut)
-  usePublishCounts(view?.counts, view ? view.calls ?? noCalls : undefined)
+  const { demo, inbox: { view, error, reload } } = useStaffWorkspace()
   const [query, setQuery] = useState('')
   const chats = (view?.cases ?? []).filter((row): row is ChatRow => !!row.chat)
     .sort((a, b) => Date.parse(b.chat.at) - Date.parse(a.chat.at) || a.caseId.localeCompare(b.caseId))

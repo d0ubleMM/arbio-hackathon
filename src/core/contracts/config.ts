@@ -11,6 +11,8 @@ export interface GeminiConfig {
   modelStrong: string
   /** Model for closed-choice decisions (Decisions API). Falls back to modelFast with a schema if unset. */
   modelDecision?: string
+  /** Native image generation model for staff Desk artwork. */
+  modelImage?: string
 }
 
 export interface GradiumConfig {
@@ -89,6 +91,8 @@ export interface AppConfig {
     /** Keys the pseudonyms in the analytics store. */
     pseudonym: string
     staffPasscode: string
+    /** Independent authenticator key for sensitive staff voice confirmations, when configured. */
+    staffVoiceTotp?: string
   }
   gemini?: GeminiConfig
   gradium?: GradiumConfig

@@ -306,6 +306,7 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
     expect(c.owner).toStrictEqual({ kind: 'agent' })
     expect(c.status).toBe('open')
     expect(c.wantsHuman).toBe(false)
+    expect(c.notes.at(-1)).toMatchObject({ kind: 'staff_return', text: 'plumber is informed' })
   },
 
   'staff.message_sent': ({ before, next, at }) => {
@@ -522,6 +523,7 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
     expect(next.cases[C2].status).toBe('open')
   },
 
+  'question.quote_requested': ({ before, next }) => expect(next.questions[Q1]).toEqual(before.questions[Q1]),
   'question.answered': ({ before, next, at }) => {
     expect(next.questions[Q1]).toStrictEqual({
       ...before.questions[Q1],
@@ -781,8 +783,8 @@ describe('the base world of these tests', () => {
     expect(world.cases[C2].notes).toHaveLength(1)
   })
 
-  it('has a sample for each of the 75 event types', () => {
-    expect(EVENT_TYPES).toHaveLength(75)
+  it('has a sample for each of the 76 event types', () => {
+    expect(EVENT_TYPES).toHaveLength(76)
     for (const type of EVENT_TYPES) expect(SAMPLES[type].type).toBe(type)
   })
 })

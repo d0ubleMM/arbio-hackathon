@@ -32,6 +32,7 @@ export const seedPolicyRules: PolicyRules = {
     seniorApprovalTeam: 'finance',
     // HOW_WE_WORK: "Fix first, compensate second." A threat of a bad review never changes the amount.
     fixFirst: true,
+    serviceRecoveryVoucher: eur(5),
   },
   systemActions: {
     // A door code goes only to the person on the booking: one-time code first.

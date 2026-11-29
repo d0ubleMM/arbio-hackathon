@@ -7,6 +7,7 @@ import { IconArrowLeft, IconChart, IconChat, IconChevron, IconClose, IconExit, I
 import { DemoBar } from '../app/DemoBar'
 import { errorText, LanguageToggle, useI18n } from '../app/i18n'
 import { demoStaffLink } from '../fixtures'
+import { StaffVoiceDock, StaffVoicePlacement, type StaffVoiceDockProps } from '../staff-voice-nav/backoffice'
 import type { SessionState } from './useStaff'
 import { callsShortText, waitingCalls } from './calls-logic'
 
@@ -20,17 +21,19 @@ interface ShellProps {
   onLogout: () => void
   onRetry: () => void
   children: ReactNode
+  voice?: StaffVoiceDockProps
 }
 
 export function staffHref(path: string, demo: string | null): string {
   return demo ? demoStaffLink(path) : path
 }
 
-export function StaffShell({ demo, session, counts, calls, onLogin, onLogout, onRetry, children }: ShellProps) {
+export function StaffShell({ demo, session, counts, calls, onLogin, onLogout, onRetry, children, voice }: ShellProps) {
   const { t, lang } = useI18n()
   const { pathname } = useLocation()
   const signedIn = session.status === 'signed_in'
   const [expanded, setExpanded] = useState(false)
+  const [voiceSlot, setVoiceSlot] = useState<HTMLDivElement | null>(null)
   const menuButton = useRef<HTMLButtonElement>(null)
   const callsWaiting = waitingCalls(calls).length
   const groups = [
@@ -104,7 +107,10 @@ export function StaffShell({ demo, session, counts, calls, onLogin, onLogout, on
               <span>{t('staff.product')}</span><IconChevron size={13}/><strong>{current?.label ?? t('staff.caseLabel')}</strong>
               {counts && counts.waitingGuests > 0 && <span className="workspace-wait">{t('staff.countWaiting', {n: counts.waitingGuests})}</span>}
             </header>
-            {children}
+            <StaffVoicePlacement.Provider value={voice ? setVoiceSlot : null}>
+              {children}
+            </StaffVoicePlacement.Provider>
+            {voice && <StaffVoiceDock key={session.me.staffId} slot={voiceSlot} {...voice} />}
           </div>
         </div>
       ) : (

@@ -70,6 +70,8 @@ export const ROUTES = {
    */
   staffQuestionInterpret: { method: 'POST', path: '/api/staff/questions/:questionId/interpret' },
   staffDictation: { method: 'POST', path: '/api/staff/dictation' },
+  /** -> OkResponse. Request availability and a quote from the named business before answering. */
+  staffQuestionRequestQuote: { method: 'POST', path: '/api/staff/questions/:questionId/request-quote' },
   /** StaffAnswerRequest -> OkResponse. Appends question.answered. */
   staffQuestionAnswer: { method: 'POST', path: '/api/staff/questions/:questionId/answer' },
   /** StaffTakeoverRequest -> OkResponse. Appends case.taken_over. */
@@ -112,7 +114,7 @@ export type RouteName = keyof typeof ROUTES
 
 /** Error body for every non-2xx JSON response. message is safe to show; it never contains internals. */
 export interface ErrorResponse {
-  error: { code: 'not_found' | 'unauthorized' | 'forbidden' | 'invalid_request' | 'completion_unavailable' | 'completion_changed' | 'rate_limited' | 'too_large' | 'unavailable' | 'internal'; message: string }
+  error: { code: 'not_found' | 'unauthorized' | 'forbidden' | 'invalid_request' | 'completion_unavailable' | 'completion_changed' | 'speech_unavailable' | 'rate_limited' | 'too_large' | 'unavailable' | 'internal'; message: string }
 }
 
 export interface OkResponse {

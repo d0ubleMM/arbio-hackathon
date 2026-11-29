@@ -1,3 +1,4 @@
+import { isServiceVoucherApproval, isServiceVoucherDelivery } from '../contracts/service-recovery'
 import type {
   CaseState,
   EffectId,
@@ -33,7 +34,9 @@ function hasOpenQuestion(world: WorldState, c: CaseState): boolean {
 function closeQuestion(world: WorldState, questionId: QuestionId, close: (open: QuestionState) => QuestionState): WorldState {
   const question = lookup(world.questions, questionId)
   if (question === undefined || question.status !== 'open') return world
-  const closed = putQuestion(world, close(question))
+  const next = close(question)
+  if (next === question) return world
+  const closed = putQuestion(world, next)
   return changeCases(closed, question.caseIds, (c) => {
     const status = caseStatusAfterQuestionClosed(c.status, hasOpenQuestion(closed, c))
     return status === c.status ? c : { ...c, status }
@@ -92,8 +95,12 @@ export const officeHandlers = {
     return changeCase(joined, p.caseId, (c) => listOnCase(c, question.id))
   },
 
+  // A quote request is recorded in the log and keeps the booking question open.
+  'question.quote_requested': (world) => world,
+
   'question.answered': (world, p, at) =>
-    closeQuestion(world, p.questionId, (open) => ({
+    closeQuestion(world, p.questionId, (open) => (!p.decision && isServiceVoucherApproval(open.subject) ||
+      isServiceVoucherDelivery(open) && (!p.decision && p.value !== 'offer' || p.store.as !== 'none' || p.store.scope.level !== 'case')) ? open : ({
       ...open,
       status: 'answered',
       answer: {

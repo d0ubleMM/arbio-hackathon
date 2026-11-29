@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { encodeWav } from '../../adapters/gradium/audio'
+import { confirmedReplacement, issueResponse } from '../../core/service-recovery/guest-offers'
+import { offersPaidExtra } from '../../core/service-recovery/paid-offers'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
@@ -20,13 +23,19 @@ import { recentGuestChat } from '../voice/recent-guest-chat'
 import type { RealtimeProvider, RealtimeProviderEvent } from './realtime-provider'
 import type { FrameScreen } from './realtime-privacy'
 import type { PilotStore } from './store'
+import { realtimePcm, RealtimeTranscriptionBusy } from './realtime-transcribe'
+import { matchesSpokenCaption } from '../../shared/spoken-caption'
+import { speechLanguage, spokenWords, type LocalSpeechResult } from '../../adapters/gradium/local-stt'
+import { localVoiceEmotion, recognizeVoiceEmotion } from '../../adapters/voice-emotion'
+import { acousticDistress, acousticDistressSignal, hasNegativeVoiceEmotion, type VoiceEmotionRecognizer, type VoiceEmotionResult } from '../../core/contracts/voice-emotion'
 
 type Language = 'en' | 'de'
 type ConnectionOptions = { language: Language; context: RedactedText; signal: AbortSignal; onEvent(event: RealtimeProviderEvent): void }
 export interface PilotRealtimeOptions {
   open(options: ConnectionOptions): Promise<RealtimeProvider>
   screenFrame?: FrameScreen
-  transcribe?(wave: Uint8Array, language: Language): Promise<string>
+  transcribe?(wave: Uint8Array, language: Language, detectLanguage?: boolean, signal?: AbortSignal): Promise<string | LocalSpeechResult>
+  voiceEmotion?: VoiceEmotionRecognizer
 }
 
 type Output =
@@ -37,9 +46,10 @@ type Packet = Output & { seq: number }
 type Terminal = 'handoff' | 'ended' | 'unavailable'
 type Session = {
   mode: 'audio' | 'camera'
-  id: string; key: string; caseId: CaseId; reservation: ReservationId; token: string; language: Language
+  id: string; key: string; caseId: CaseId; reservation: ReservationId; token: string; language: Language; languageTag: string
   revision: number; target: string; controller: AbortController; ready: Promise<void>; connection?: RealtimeProvider
   created: number; touched: number; terminal?: Terminal; retire?: ReturnType<typeof setTimeout>
+  pendingAudio: string[]; audioChars: number; outputEpoch: number; outputQueue: Promise<void>; queuedTurns: number; muteTurn: boolean; outputAbort: AbortController
   caption: string; seq: number; packets: Packet[]; chars: number; wait?: () => void
   selections: Map<string, { digest: string; shared: boolean }>
   inputRevision: number; polling: boolean; frameBusy: boolean; voiceBusy: boolean; handingOff: boolean; lastFrame?: number; frameHeld?: boolean
@@ -100,7 +110,7 @@ export function createRealtimeRoutes(deps: {
     clearInterval(s.retire)
     s.packets = [{ type: reason, seq: ++s.seq }]
     s.chars = 0
-    s.caption = ''
+    discardOutput(s)
     s.selections.clear()
     s.controller.abort()
     try { s.connection?.close() } catch { /* already disconnected */ }
@@ -127,20 +137,21 @@ export function createRealtimeRoutes(deps: {
     grant(s.caseId, s.token)
     return s
   }
-  function guestEvent(s: Session, text: RedactedText): NewEvent {
+  function guestEvent(s: Session, text: RedactedText, voiceEmotion?: VoiceEmotionResult): NewEvent {
     return { actor: { kind:'guest', reservationId:s.reservation }, payload: { type:'guest.message_received',
-      caseId:s.caseId, messageId:store.ids.next('message'), text, via:'live_session', mediaIds:[] } }
+      caseId:s.caseId, messageId:store.ids.next('message'), text, via:'live_session', mediaIds:[], serviceReply:false,
+      ...(voiceEmotion === undefined ? {} : { voiceEmotion, voiceSource: 'call' as const }) } }
   }
   function assistantEvent(s: Session, text: RedactedText): NewEvent {
     return { actor:agent, payload: { type:'agent.message_sent', caseId:s.caseId, messageId:store.ids.next('message'), kind:'info', text } }
   }
-  async function handoff(s: Session, reason: HandoverReason, phrase?: RedactedText) {
+  async function handoff(s: Session, reason: HandoverReason, turn?: { text: RedactedText; voiceEmotion?: VoiceEmotionResult }) {
     if (s.terminal || s.handingOff) return
     active(s)
     s.handingOff = true
     s.packets = []
     s.chars = 0
-    s.caption = ''
+    discardOutput(s)
     push(s,{type:'interrupted'})
     try {
       await deps.refreshOwnership(s.caseId)
@@ -149,8 +160,11 @@ export function createRealtimeRoutes(deps: {
         const cs = assistant(s.caseId,s.token,s.revision,w), de = cs.language.startsWith('de')
         const text = de ? 'Ich hole jemanden aus dem Serviceteam in dieses Gespräch.' : 'I’m asking a member of the service team to join this call.'
         const redact = deps.redactor.forReservation(s.reservation)
-        const summary = [s.target, ...cs.transcript.filter(m => m.from === 'guest' || m.from === 'agent').slice(-4).map(m => m.text), ...(phrase ? [phrase] : [])]
-        const events: NewEvent[] = phrase ? [guestEvent(s, phrase)] : []
+        const acoustic = hasNegativeVoiceEmotion(turn?.voiceEmotion)
+        const summary = [s.target, ...cs.transcript.filter(m => m.from === 'guest' || m.from === 'agent').slice(-4).map(m => m.text),
+          ...(turn?.text ? [turn.text] : []), ...(acoustic ? [acousticDistress] : [])]
+        const events: NewEvent[] = turn ? [guestEvent(s, turn.text, turn.voiceEmotion)] : []
+        if (acoustic) events.push(...acousticDistressSignal(cs))
         if (reason === 'guest_requested') events.push({actor:{kind:'guest',reservationId:s.reservation},payload:{type:'human.requested',caseId:s.caseId}})
         events.push(assistantEvent(s, redact(text)), { actor:{kind:'agent',component:'signals'},
           payload:{type:'case.handed_over',caseId:s.caseId,reason,summary:summary.map(line=>redact(line).slice(0,480))} })
@@ -159,17 +173,63 @@ export function createRealtimeRoutes(deps: {
       finish(s,'handoff')
     } catch (err) { finish(s,'unavailable'); throw err }
   }
-  async function receiveTurn(s: Session) {
-    const raw = s.caption
+  function resetTurn(s: Session) {
     s.caption = ''
-    if (!raw.trim()) { push(s,{type:'turn_end'}); return }
-    const text = deps.redactor.forReservation(s.reservation)(raw)
-    await store.transact(w => {
-      if (s.terminal || s.handingOff) return []
-      assistant(s.caseId,s.token,s.revision,w)
+    s.pendingAudio = []
+    s.audioChars = 0
+    s.muteTurn = false
+  }
+
+  function discardOutput(s: Session) {
+    s.outputEpoch++
+    s.outputAbort.abort()
+    s.outputAbort = new AbortController()
+    resetTurn(s)
+  }
+
+  function receiveTurn(s: Session) {
+    const raw = s.caption
+    const chunks = s.pendingAudio
+    resetTurn(s)
+    if (!raw.trim()) return
+    if (s.queuedTurns >= 4) return finish(s, 'unavailable')
+    const epoch = s.outputEpoch
+    s.queuedTurns++
+    s.outputQueue = s.outputQueue.then(() => releaseTurn(s, raw, chunks, epoch))
+      .catch(() => finish(s, 'unavailable')).finally(() => { s.queuedTurns-- })
+  }
+
+  async function releaseTurn(s: Session, raw: string, chunks: string[], epoch: number) {
+    if (s.terminal || s.handingOff || epoch !== s.outputEpoch) return
+    const redact = deps.redactor.forReservation(s.reservation)
+    const safeCaption = redact(raw)
+    const remedy = confirmedReplacement(store.engine.world().cases[s.caseId])
+    let spoken: string | undefined
+    // Caption and audio are independent upstream fields. Check the actual waveform before playing it.
+    if (!offersPaidExtra(raw, remedy) && raw === safeCaption && chunks.length && realtime?.transcribe) {
+      try {
+        const pcm = Buffer.concat(chunks.map(data => Buffer.from(data, 'base64')))
+        const signal = AbortSignal.any([s.controller.signal, s.outputAbort.signal])
+        const result = await realtime.transcribe(encodeWav(pcm, 24_000), s.language, false, signal)
+        spoken = (typeof result === 'string' ? result : result.text).trim()
+      } catch { /* Fall back to the text on this turn. */ }
+    }
+    if (s.terminal || s.handingOff || s.outputEpoch !== epoch) return
+    await deps.refreshOwnership(s.caseId)
+    const saved = await store.transact(w => {
+      if (s.terminal || s.handingOff || s.outputEpoch !== epoch) return []
+      const currentRemedy = confirmedReplacement(assistant(s.caseId,s.token,s.revision,w))
+      const prohibited = offersPaidExtra(raw, currentRemedy) || spoken !== undefined && offersPaidExtra(spoken, currentRemedy)
+      const text = prohibited ? redact(issueResponse(s.language, safeCaption, currentRemedy)) : safeCaption
       return [assistantEvent(s,text)]
     })
-    if (s.terminal || s.handingOff) return
+    if (s.terminal || s.handingOff || s.outputEpoch !== epoch) return
+    const reply = saved.find(event => event.payload.type === 'agent.message_sent')?.payload
+    if (reply?.type !== 'agent.message_sent') return
+    const text = reply.text
+    if (spoken !== undefined && text === raw && redact(spoken) === spoken && matchesSpokenCaption(text, spoken, s.language)) {
+      for (const data of chunks) push(s,{type:'audio',rate:24000,data})
+    }
     push(s,{type:'text',text}); push(s,{type:'turn_end'})
   }
   function inputEvent(s: Session, ev: RealtimeProviderEvent) {
@@ -177,10 +237,19 @@ export function createRealtimeRoutes(deps: {
     switch (ev.type) {
       case 'closed': finish(s,'unavailable'); break
       case 'handoff': void handoff(s,'low_confidence').catch(()=>finish(s,'unavailable')); break
-      case 'interrupted': s.caption = ''; push(s,{type:'interrupted'}); break
-      case 'turn_end': void receiveTurn(s).catch(()=>finish(s,'unavailable')); break
+      case 'interrupted': discardOutput(s); push(s,{type:'interrupted'}); break
+      case 'turn_end': receiveTurn(s); break
       case 'caption': if (s.caption.length + ev.text.length <= 4_000) s.caption += ev.text; else finish(s,'unavailable'); break
-      case 'audio': if (ev.data.length <= 512 * 1024) push(s,{type:'audio',rate:24000,data:ev.data}); else finish(s,'unavailable'); break
+      case 'audio':
+        if (s.muteTurn) break
+        if (ev.data.length > 512 * 1024 || s.audioChars + ev.data.length > 1_344_000 || s.pendingAudio.length >= 512) {
+          s.pendingAudio = []
+          s.muteTurn = true
+          break
+        }
+        s.pendingAudio.push(ev.data)
+        s.audioChars += ev.data.length
+        break
     }
   }
   function open(s: Session, context: RedactedText) {
@@ -243,8 +312,9 @@ export function createRealtimeRoutes(deps: {
       if (!starts.take(cs.reservationId).ok || sessions.size >= 24) return ctx.body(null,429)
       const facts = getRealtimeTicketContext(cs,store.engine.world(),deps.getUnit(cs.unitId))
       s = {id:randomUUID(),mode,key:input.data.key,caseId:id,reservation:cs.reservationId,token,
-        revision:stage(id).phaseRevision,language:cs.language.startsWith('de')?'de':'en', target:facts.target,
+        revision:stage(id).phaseRevision,language:cs.language.startsWith('de')?'de':'en',languageTag:cs.language,target:facts.target,
         controller:new AbortController(),ready:Promise.resolve(),created:now(),touched:now(),caption:'',seq:0,packets:[],
+        pendingAudio:[],audioChars:0,outputEpoch:0,outputQueue:Promise.resolve(),queuedTurns:0,muteTurn:false,outputAbort:new AbortController(),
         chars:0,selections:new Map(),inputRevision:0,polling:false,frameBusy:false,voiceBusy:false,handingOff:false}
       sessions.set(s.id,s)
       const current=s
@@ -319,7 +389,10 @@ export function createRealtimeRoutes(deps: {
       active(s)
       if (signal.aborted) return ctx.body(null,408)
       if (s.inputRevision !== revision || s.voiceBusy) return ctx.json({error:'speech_changed'},409)
-      if (clean) s.connection.selectedFrame(clean)
+      if (clean) {
+        discardOutput(s)
+        s.connection.selectedFrame(clean)
+      }
       s.selections.set(key.data, {digest, shared:!!clean})
       return ctx.json({shared:!!clean})
     } finally {
@@ -369,30 +442,47 @@ export function createRealtimeRoutes(deps: {
       const voiceRevision = ++s.inputRevision
       s.voiceBusy=true
       try {
-        let value: string
+        let value = ''
+        let voiceEmotion: VoiceEmotionResult | undefined
         if (body.kind==='audio') {
-          if (!realtime?.transcribe) return ctx.body(null,503)
           const wave=Buffer.from(body.data,'base64')
           if (wave.length>maxAudio) return ctx.body(null,413)
-          if (wave.length<44 || wave.toString('ascii',0,4)!=='RIFF' || wave.toString('ascii',8,12)!=='WAVE') return ctx.body(null,415)
-          value=await realtime.transcribe(wave,s.language)
+          try { realtimePcm(wave) } catch { return ctx.body(null,415) }
+          const recognize = (hint?: string) => recognizeVoiceEmotion(wave, realtime?.voiceEmotion ?? localVoiceEmotion, hint)
+          const signal = AbortSignal.any([s.controller.signal, ctx.req.raw.signal])
+          try {
+            if (!realtime?.transcribe) throw new Rejected(503)
+            const raw = await realtime.transcribe(wave, s.language, true, signal)
+            if (signal.aborted) return ctx.body(null, s.terminal ? 410 : 408)
+            const result = typeof raw === 'string' ? { text: raw } : raw
+            value = spokenWords(result.text)
+            if (value) voiceEmotion = recognize(speechLanguage(s.languageTag, result.detectedLanguage))
+          } catch (error) {
+            if (signal.aborted) return ctx.body(null, s.terminal ? 410 : 408)
+            if (error instanceof RealtimeTranscriptionBusy) return ctx.body(null,429)
+            voiceEmotion = recognize(s.languageTag)
+            if (!hasNegativeVoiceEmotion(voiceEmotion)) throw error
+          }
         } else value=body.text
         await deps.refreshOwnership(s.caseId)
         active(s)
-        const text=deps.redactor.forReservation(s.reservation)(value.trim().slice(0,2000))
-        if (!text.trim()) {
+        const text = deps.redactor.forReservation(s.reservation)(value.trim()).slice(0, 2000) as RedactedText
+        const acoustic = hasNegativeVoiceEmotion(voiceEmotion)
+        if (!text.trim() && !acoustic) {
           if (s.inputRevision === voiceRevision) s.connection.resumeAfterSilence?.()
           return ctx.body(null,204)
         }
-        const escalation=classifyGuestTurn(text)
-        if (escalation) await handoff(s,escalation==='human_requested'?'guest_requested':'guest_distress',text)
+        const escalation=classifyGuestTurn(text, acoustic)
+        if (escalation) await handoff(s,escalation==='human_requested'?'guest_requested':'guest_distress',{text,voiceEmotion})
         else {
+          discardOutput(s)
           await store.transact(w=>{
             if (s.terminal || s.handingOff) throw new Rejected(410)
             assistant(s.caseId,s.token,s.revision,w)
-            return [guestEvent(s,text)]
+            return [guestEvent(s,text,voiceEmotion)]
           })
-          active(s); s.connection.text(text)
+          active(s)
+          if (text.trim()) s.connection.text(text)
         }
       } finally { s.voiceBusy=false }
     }

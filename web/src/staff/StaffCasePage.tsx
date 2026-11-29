@@ -14,7 +14,7 @@ import { PolicyChip, ProvenanceChip } from './components/Chips'
 import { caseHandler } from './components/TicketPresentation'
 import { TicketItem, useOwnerLabel } from './components/Running'
 import { waitingText } from './components/QuestionQueue'
-import { StaffMedia, StaffPage } from './StaffPage'
+import { StaffMedia, useStaffWorkspace } from './StaffPage'
 import { staffHref } from './StaffShell'
 import { useStaffCase } from './useStaff'
 import { ticketNextStep } from './ticket-next-step'
@@ -22,16 +22,13 @@ import { ownerGroup, sortQuestions } from './logic'
 import { compareTicketUrgency } from '../../../src/core/ticket-urgency'
 import { FIXTURES } from '../fixtures'
 import './case-workspace.css'
+import { isSessionLost } from '../api/scope'
 
 /** /staff/case/:caseId */
 export function StaffCasePage() {
   const { caseId = '' } = useParams()
-  const demo = useDemoName()
-  return <StaffPage demo={demo}>{(signedIn, signedOut) => <CaseLoader caseId={caseId} demo={demo} enabled={signedIn} onSignedOut={signedOut} />}</StaffPage>
-}
-
-function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; demo: string | null; enabled: boolean; onSignedOut: () => void }) {
-  const data = useStaffCase(caseId, demo, enabled, onSignedOut)
+  const { demo, signedOut, mutationVersion } = useStaffWorkspace()
+  const data = useStaffCase(caseId, demo, true, signedOut, mutationVersion)
   const { t } = useI18n()
   const [error, setError] = useState<ApiError | null>(null)
   const [busy, setBusy] = useState(false)
@@ -42,7 +39,10 @@ function CaseLoader({ caseId, demo, enabled, onSignedOut }: { caseId: string; de
     setError(null)
     const result = await call()
     setBusy(false)
-    if (!result.ok && result.error) setError(result.error)
+    if (!result.ok && result.error) {
+      if (isSessionLost(result.error)) signedOut()
+      else setError(result.error)
+    }
     if (result.ok || result.error?.status === 409) data.reload()
     return result.ok
   }

@@ -35,6 +35,8 @@ export interface PolicyRules {
      * the amount.
      */
     fixFirst: boolean
+    /** Per-issue service-recovery voucher. Absent or zero disables the gesture. */
+    serviceRecoveryVoucher?: Money
   }
   systemActions: Record<SystemActionType, { verification?: VerificationPurpose; staffApproval: boolean }>
   /** Categories in which a person always takes over. */

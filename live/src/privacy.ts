@@ -1,5 +1,5 @@
 /**
- * Protect the case brief, captions and stored text. Native live microphone audio reaches the provider before transcription.
+ * Protect the case brief, captions and stored text. Guest microphone audio is transcribed locally before provider-bound text is redacted.
  * This is a conservative pattern filter, not a guarantee: it removes e-mail addresses, phone numbers and
  * codes that follow words like "code", "PIN" or "Tür". Names cannot be detected reliably and are not handled.
  */

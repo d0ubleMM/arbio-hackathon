@@ -1,11 +1,13 @@
+import { StaffVoicePlacement } from '../../staff-voice-nav/backoffice'
 import { contractorDisplayName, ticketNextStep } from '../ticket-next-step'
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { StaffCaseRow, StaffCaseView, TicketRow } from '@core/contracts'
 import { formatWhen, formatWindow } from '../../app/format'
 import { useI18n, type Translate } from '../../app/i18n'
 import { ownerGroup } from '../logic'
 import { useOwnerLabel } from './Running'
+import { TicketSymbol } from './TicketSymbol'
 
 const paths = {
   tickets: 'M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4z M15 7.5v1 M15 11.5v1 M15 15.5v1',
@@ -107,7 +109,7 @@ export function caseHandler(row: CaseHandling | undefined, resolved: boolean, t:
   return t(row.status === 'handed_over' ? 'board.handoverPending' : 'board.agent')
 }
 
-export function TicketResponsibility({ ticket, cases }: { ticket: TicketRow; cases: StaffCaseRow[] }) {
+export function TicketResponsibility({ ticket, cases, questionTeam }: { ticket: TicketRow; cases: StaffCaseRow[]; questionTeam?: TicketRow['team'] }) {
   const { t } = useI18n()
   const ownerLabel = useOwnerLabel()
   const names = [...new Set(ticket.caseIds.map(id => caseHandler(
@@ -123,8 +125,8 @@ export function TicketResponsibility({ ticket, cases }: { ticket: TicketRow; cas
         <dd>{names.slice(0, 2).join(' · ')}{names.length > 2 && ` +${names.length - 2}`}</dd>
       </div>}
       <div>
-        <dt>{t('board.nextOwner')}</dt>
-        <dd>{nextOwner}</dd>
+        <dt>{t(questionTeam ? 'board.questionTeam' : 'board.nextOwner')}</dt>
+        <dd>{questionTeam ? t(`team.${questionTeam}`) : nextOwner}</dd>
       </div>
     </dl>
   )
@@ -159,14 +161,17 @@ export function TicketDrawer({
   label,
   onDismiss,
   busy = false,
+  allowVoice = false,
   children,
 }: {
   title: string
   label?: string
   onDismiss: () => void
   busy?: boolean
+  allowVoice?: boolean
   children: ReactNode
 }) {
+  const voiceSlot = useContext(StaffVoicePlacement)
   const dialog = useRef<HTMLDialogElement>(null)
   const backdropPointer = useRef<number | null>(null)
   const titleId = useId()
@@ -225,6 +230,7 @@ export function TicketDrawer({
         </button>
       </div>
       <div className="tw-drawer-body">{children}</div>
+      {allowVoice && voiceSlot && <div className="staff-voice-placement" ref={voiceSlot} />}
     </dialog>
   )
 }
@@ -248,9 +254,12 @@ export function TicketDetails({
   const change = ticket.lastChange
   return (
     <>
-      <div className="tw-detail-pills">
-        <TicketStatus ticket={ticket} />
-        <TicketPriority priority={ticket.priority} />
+      <div className="tw-detail-head">
+        <TicketSymbol ticket={ticket} size="md" />
+        <div className="tw-detail-pills">
+          <TicketStatus ticket={ticket} />
+          <TicketPriority priority={ticket.priority} />
+        </div>
       </div>
       <section className="tw-next">
         <h3>

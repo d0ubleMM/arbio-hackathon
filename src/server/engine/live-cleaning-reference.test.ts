@@ -36,7 +36,7 @@ async function setup() {
     perception: { ...deps.models.perception, compareCleaningPair: model } }
   const sink = createLiveSink({
     media: deps.media, logger, uploadValidator: deps.security.uploadValidator, cleaningComparison,
-    host: () => ({ world, submit: engine.submit, completeLiveSession: engine.completeLiveSession }),
+    host: () => ({ world, eventsOfCase: engine.eventsOfCase, submit: engine.submit, completeLiveSession: engine.completeLiveSession }),
   })
   let active = true
   const input = { caseRef: id, sessionId: 'live-current', jpeg: CLEAN_TINY_JPEG, referenceMediaId: stored.id as string | undefined, active: () => active }

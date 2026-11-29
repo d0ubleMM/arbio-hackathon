@@ -1,10 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api, type AnalyticsReport, type AnalyticsRows, type ApiError } from '../api/client'
-import { NowProvider, useDemoName } from '../app/context'
+import { NowProvider } from '../app/context'
 import { categoryLabel, formatNumber, formatPercent, TIME_ZONE, type Lang } from '../app/format'
 import { errorText, useI18n, type Translate } from '../app/i18n'
 import { fixtureFor } from '../fixtures'
-import { StaffPage } from './StaffPage'
+import { useStaffWorkspace } from './StaffPage'
+import { isSessionLost } from '../api/scope'
+
+type Loaded = { [R in AnalyticsReport]?: AnalyticsRows[R] }
 
 const REPORTS: AnalyticsReport[] = ['punctuality', 'coverage', 'repeats', 'questions', 'resolution']
 
@@ -14,13 +17,7 @@ function dateInput(date: Date): string {
 
 /** /staff/analytics: the five reports as readable tables. */
 export function AnalyticsPage() {
-  const demo = useDemoName()
-  return <StaffPage demo={demo}>{(signedIn) => <AnalyticsLoader demo={demo} enabled={signedIn} />}</StaffPage>
-}
-
-type Loaded = { [R in AnalyticsReport]?: AnalyticsRows[R] }
-
-function AnalyticsLoader({ demo, enabled }: { demo: string | null; enabled: boolean }) {
+  const { demo, signedOut } = useStaffWorkspace()
   const fixture = demo ? fixtureFor(demo, 'staffAnalytics') : null
   const today = fixture ? new Date(fixture.now) : new Date()
   const [range, setRange] = useState({ from: dateInput(new Date(today.getTime() - 27 * 86_400_000)), to: dateInput(today) })
@@ -33,17 +30,22 @@ function AnalyticsLoader({ demo, enabled }: { demo: string | null; enabled: bool
       setData(fixture.reports)
       return
     }
-    if (!enabled) return
+    const fromDate = new Date(`${range.from}T00:00:00`)
+    const toDate = new Date(`${range.to}T23:59:59`)
+    if (!Number.isFinite(fromDate.getTime()) || !Number.isFinite(toDate.getTime()) || fromDate >= toDate) return
     let cancelled = false
-    const from = new Date(`${range.from}T00:00:00`).toISOString()
-    const to = new Date(`${range.to}T23:59:59`).toISOString()
+    const from = fromDate.toISOString()
+    const to = toDate.toISOString()
     void Promise.all(REPORTS.map(async (report) => [report, await api.staffAnalytics(report, { from, to })] as const)).then((results) => {
       if (cancelled) return
       const next: Loaded = {}
       const problems: Partial<Record<AnalyticsReport, ApiError>> = {}
       for (const [report, result] of results) {
         if (result.ok) (next as Record<string, unknown>)[report] = result.data
-        else problems[report] = result.error
+        else if (isSessionLost(result.error)) {
+          signedOut()
+          return
+        } else problems[report] = result.error
       }
       setData(next)
       setErrors(problems)
@@ -51,7 +53,7 @@ function AnalyticsLoader({ demo, enabled }: { demo: string | null; enabled: bool
     return () => {
       cancelled = true
     }
-  }, [fixture?.name, enabled, attempt])
+  }, [fixture?.name, attempt, signedOut])
 
   return (
     <NowProvider frozen={fixture?.now}>
@@ -105,7 +107,7 @@ function AnalyticsScreen({ range, onRange, onShow, data, errors }: ScreenProps) 
       <div className="reports">
         <Report title={t('an.punctuality')} error={errors.punctuality} t={t} rows={data.punctuality}
           head={[t('an.col.contractor'), t('an.col.jobs'), t('an.col.accept'), t('an.col.onTime'), t('an.col.reopened')]}
-          render={(row) => [<span className="mono">{row.contractorKey}</span>, formatNumber(row.jobs, lang), minutes(row.medianMinutesToAccept), <Share value={row.onTimeShare} lang={lang} good />, <Share value={row.reopenedShare} lang={lang} />]}
+          render={(row) => [row.contractorName ?? <span className="mono">{row.contractorKey}</span>, formatNumber(row.jobs, lang), minutes(row.medianMinutesToAccept), <Share value={row.onTimeShare} lang={lang} good />, <Share value={row.reopenedShare} lang={lang} />]}
         />
         <Report title={t('an.coverage')} error={errors.coverage} t={t} rows={data.coverage}
           head={[t('an.col.team'), t('an.col.slot'), t('an.col.jobs'), t('an.col.accept'), t('an.col.unaccepted')]}
@@ -113,7 +115,14 @@ function AnalyticsScreen({ range, onRange, onShow, data, errors }: ScreenProps) 
         />
         <Report title={t('an.repeats')} error={errors.repeats} t={t} rows={data.repeats}
           head={[t('an.col.unit'), t('an.col.category'), t('an.col.cases'), t('an.col.reopened')]}
-          render={(row) => [`${row.buildingId} · ${row.unitId}`, categoryLabel(row.category, lang), formatNumber(row.cases, lang), formatNumber(row.reopened, lang)]}
+          render={(row) => [
+            row.buildingName && row.unitLabel
+              ? `${row.buildingName} · ${row.unitLabel}`
+              : row.unitLabel ?? row.buildingName ?? `${row.buildingId} · ${row.unitId}`,
+            categoryLabel(row.category, lang),
+            formatNumber(row.cases, lang),
+            formatNumber(row.reopened, lang),
+          ]}
         />
         <Report title={t('an.questions')} error={errors.questions} t={t} rows={data.questions}
           head={[t('an.col.week'), t('an.col.cases'), t('an.col.questions'), t('an.col.per100')]}

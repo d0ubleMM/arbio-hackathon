@@ -250,7 +250,7 @@ const CASE_ROWS: Row[] = [
   // handover, resolution and the two ways out
   { name: 'case.handed_over', events: [{ type: 'case.handed_over', caseId: C1, reason: 'low_confidence', summary: [] }], expected: TO_HANDED_OVER },
   { name: 'case.taken_over', events: [{ type: 'case.taken_over', caseId: C1, staffId: S1 }], expected: TO_HANDED_OVER },
-  { name: 'case.returned_to_agent', events: [{ type: 'case.returned_to_agent', caseId: C1, staffId: S1 }], expected: ALWAYS_OPEN },
+  { name: 'case.returned_to_agent', events: [{ type: 'case.returned_to_agent', caseId: C1, staffId: S1 }], openQuestions: [Q1], expected: { ...ALWAYS_OPEN, handed_over: 'waiting_staff' } },
   { name: 'case.resolved', events: [{ type: 'case.resolved', caseId: C1, confirmedBy: 'timeout' }], expected: TO_RESOLVED },
   { name: 'case.reopened', events: [{ type: 'case.reopened', caseId: C1, reason: 'staff' }], expected: ALWAYS_OPEN },
 ]
@@ -353,8 +353,8 @@ function baseWorldWithCaseIn(status: CaseStatus): WorldState {
 }
 
 describe('events that are not in the case status table', () => {
-  it('are the other 44 event types', () => {
-    expect(NOT_IN_CASE_TABLE).toHaveLength(44)
+  it('are the other 45 event types', () => {
+    expect(NOT_IN_CASE_TABLE).toHaveLength(45)
   })
 
   describe.each(NOT_IN_CASE_TABLE)('%s', (type) => {

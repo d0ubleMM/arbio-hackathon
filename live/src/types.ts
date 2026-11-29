@@ -115,11 +115,13 @@ export interface VoiceInHandlers {
   onSpeechStart(): void
   onPartial(text: string): void
   /** End of the guest's turn with the full text. */
-  onFinal(text: string): void
+  onFinal(text: string, emotion?: import('../../src/core/contracts/voice-emotion-types.ts').VoiceEmotionResult): void
   onError(err: Error): void
 }
 
 export interface VoiceInSession {
+  /** A local utterance is in progress or is still being transcribed. */
+  isSpeaking?(): boolean
   /** 16 kHz, 16-bit little-endian mono PCM. */
   push(pcm: Uint8Array): void
   /** The guest's turn is over (push-to-talk released): finalise what was heard. */
@@ -172,6 +174,7 @@ export interface LiveConfig {
   realtime?: { apiKey: string; model: string }
   brain: 'mock' | 'gemini'
   voice: 'mock' | 'gradium'
+  localWhisper?: { modelPath: string; executable?: string }
   gemini?: { apiKey: string; model: string; visualModel?: string; boxModel: string; thinkingLevel: string; baseUrl: string; timeoutMs: number }
   gradium?: {
     apiKey: string

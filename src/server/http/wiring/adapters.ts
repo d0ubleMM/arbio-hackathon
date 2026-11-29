@@ -53,6 +53,7 @@ export interface Adapters {
   perception: PerceptionModel
   decision: DecisionModel
   speechToText: SpeechToText
+  localSpeechToText?: SpeechToText
   textToSpeech: TextToSpeech
   contractor: MessagingChannel
   verification: VerificationService
@@ -105,16 +106,19 @@ function models(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]) {
   return { perception, decision, ...speech(config, deps, report) }
 }
 
-/** Gradium for hearing and speaking; without it, whisper.cpp on this machine can still hear. */
-function speech(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]): { speechToText: SpeechToText; textToSpeech: TextToSpeech } {
+/** Keep the local-only guest adapter available independently of the configured general speech provider. */
+function speech(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]): Pick<Adapters, 'speechToText' | 'localSpeechToText' | 'textToSpeech'> {
   const { gradium, localWhisper } = config
+  const localSpeechToText = localWhisper ? createLocalSpeechToText(localWhisper, deps) : undefined
+  report.push({ port: 'local_speech_input', adapter: localWhisper ? 'whisper.cpp' : 'unconfigured', real: !!localSpeechToText })
   if (gradium) {
-    report.push({ port: 'speech', adapter: localWhisper ? 'local whisper.cpp + gradium' : 'gradium', real: true })
-    return { speechToText: localWhisper ? createLocalSpeechToText(localWhisper, deps) : createGradiumSpeechToText(gradium, deps), textToSpeech: createGradiumTextToSpeech(gradium, deps) }
+    report.push({ port: 'speech', adapter: 'gradium', real: true })
+    return { localSpeechToText, speechToText: createGradiumSpeechToText(gradium, deps), textToSpeech: createGradiumTextToSpeech(gradium, deps) }
   }
   report.push({ port: 'speech', adapter: localWhisper ? 'local whisper.cpp (voice output mocked)' : 'mock', real: false })
   return {
-    speechToText: localWhisper ? createLocalSpeechToText(localWhisper, deps) : createMockSpeechToText(),
+    localSpeechToText,
+    speechToText: localSpeechToText ?? createMockSpeechToText(),
     textToSpeech: createMockTextToSpeech(),
   }
 }

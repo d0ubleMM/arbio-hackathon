@@ -1,3 +1,4 @@
+import { LocalVoiceBusy, LocalVoiceUnclear } from './voice/local.ts'
 /**
  * One live inspection session: state machine, tool execution, media capture, resume and limits.
  *
@@ -6,6 +7,7 @@
  * Live audio and preview frames go to the consented provider. Evidence is persisted through the sink.
  */
 import { randomUUID } from 'node:crypto'
+import { guardIssueReply } from '../../src/core/service-recovery/paid-offers.ts'
 import type {
   Brain,
   BrainContext,
@@ -235,6 +237,7 @@ export class LiveSession {
       return
     }
     if (this.socket && this.socket !== socket) {
+      this.closeVoiceIn()
       this.closeConversation()
       this.stopSpeaking()
       this.send({ type: 'audio_flush' })
@@ -276,6 +279,7 @@ export class LiveSession {
   private onSocketClosed(socket: LiveSocket): void {
     if (this.socket !== socket) return
     this.socket = null
+    this.closeVoiceIn()
     this.closeConversation()
     this.clientAudioOk = false
     if (this.helloTimer) clearTimeout(this.helloTimer)
@@ -344,8 +348,7 @@ export class LiveSession {
       if (!this.helloSeen || !this.clientAudioOk || this.roomAudio) return
       if (raw.byteLength > 16_000 || raw.byteLength % 2 !== 0) return
       if (!this.allow('audio', raw.byteLength)) return
-      if (this.deps.openConversation) this.conversation?.audio(raw)
-      else this.voiceIn?.push(raw)
+      this.voiceIn?.push(raw)
       return
     }
     if (!this.allow('message')) return
@@ -399,8 +402,7 @@ export class LiveSession {
         void this.end('guest_ended')
         break
       case 'turn_end':
-        if (this.deps.openConversation) this.conversation?.endAudio()
-        else this.voiceIn?.endTurn()
+        this.voiceIn?.endTurn()
         break
       case 'still':
         void this.onStill(m)
@@ -421,7 +423,7 @@ export class LiveSession {
       this.started = true
       this.startedAt = this.now()
       this.deps.sink.progress({ type: 'started', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.startedAt) })
-      if (!this.deps.openConversation) this.openVoiceIn()
+      this.openVoiceIn()
       this.tickTimer = setInterval(() => this.tick(), this.deps.config.tickMs)
       this.pushState()
       if (this.deps.room) {
@@ -434,7 +436,8 @@ export class LiveSession {
     this.log.info('session resumed', { sessionId: this.id })
     if (this.deps.openConversation) {
       if (!this.openingPending) this.openConversation()
-    } else if (!this.voiceIn) this.openVoiceIn()
+    }
+    if (!this.voiceIn) this.openVoiceIn()
     if (this.roomId && !this.roomFailed) void this.sendRoomToken()
     if (this.listenOnly) this.send({ type: 'colleague', present: true })
     this.pushState()
@@ -520,8 +523,7 @@ export class LiveSession {
     this.roomAudio = audio
     audio.onAudio(pcm => {
       if (this.roomAudio !== audio || !this.socket || !this.helloSeen || !this.checkAccess()) return
-      if (this.deps.openConversation) this.conversation?.audio(pcm)
-      else this.voiceIn?.push(pcm)
+      this.voiceIn?.push(pcm)
     })
     audio.onClose(() => {
       if (this.roomAudio !== audio) return
@@ -541,6 +543,8 @@ export class LiveSession {
   private setColleague(present: boolean): void {
     if (this.ended || this.listenOnly === present) return
     this.listenOnly = present
+    this.closeVoiceIn()
+    if (this.socket && this.helloSeen) this.openVoiceIn()
     this.cancelVisualTurn()
     this.send({ type: 'colleague', present })
     this.deps.sink.progress({ type: 'colleague_changed', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), present })
@@ -625,10 +629,9 @@ export class LiveSession {
     return this.roomStopping
   }
 
-  /** Camera off or consent withdrawn: nothing may keep capturing. */
   /**
    * Text passes the reservation redactor before display or storage, then the local pattern filter.
-   * Native Gemini Live receives consented microphone audio before transcription. A redactor that fails
+   * The local microphone recognizer supplies guest text. A redactor that fails
    * drops the text rather than letting it through unredacted.
    */
   private redactGuest(text: string): string {
@@ -691,16 +694,50 @@ export class LiveSession {
     const reviewWork = this.deps.sink.canReviewCompletedWork?.(this.brief.caseRef, this.id) === true
     const callbacks: Parameters<OpenConversation>[1] = {
       reviewWork,
+      replacementRemedy: () => this.deps.sink.replacementRemedy?.(this.brief.caseRef, this.id),
       context: () => this.brainContext(),
+      redact: text => this.redactGuest(text),
       cameraOn: () => this.state.cameraOn,
+      guestSpeaking: () => this.voiceIn?.isSpeaking?.() === true,
       active: current,
       ready: () => { if (current()) { this.conversationReady = true; this.pushState() } },
       audio: pcm => {
         if (current()) this.playNativeAudio(pcm, roomOutput)
       },
-      turnComplete: () => { if (current()) this.finishNativeAudioTurn() },
-      transcript: (speaker, raw) => {
+      ...(this.deps.voiceOut.name !== 'mock' && { readCheckedReply: async (text, signal) => {
+        if (!current() || signal.aborted) return false
+        const voice = this.deps.voiceOut
+        const remedy = this.deps.sink.replacementRemedy?.(this.brief.caseRef, this.id)
+        const rate = voice.supportedRates?.includes(NATIVE_AUDIO_RATE) ? NATIVE_AUDIO_RATE : voice.sampleRate
+        const resample = rate === NATIVE_AUDIO_RATE ? undefined : new Resampler(rate, NATIVE_AUDIO_RATE)
+        let played = false
+        let stream: VoiceOutStream | undefined
+        const cancel = () => stream?.cancel()
+        signal.addEventListener('abort', cancel, { once: true })
+        try {
+          stream = voice.speak(text, { language: this.brief.language, sampleRate: rate }, pcm => {
+            if (!current() || signal.aborted || !pcm.byteLength || remedy !== this.deps.sink.replacementRemedy?.(this.brief.caseRef, this.id)) return
+            played = true
+            this.playNativeAudio(resample ? resample.process(pcm) : pcm, roomOutput)
+          })
+          this.speaking = stream
+          await stream.done
+          return played
+        } catch (err) {
+          this.log.warn('checked reply synthesis failed', { sessionId: this.id, error: errorInfo(err) })
+          return played
+        } finally {
+          signal.removeEventListener('abort', cancel)
+          if (this.speaking === stream) this.speaking = null
+        }
+      } }),
+      turnComplete: played => {
         if (!current()) return
+        if (this.deps.audioOnly && played === false) void this.end('error')
+        else this.finishNativeAudioTurn()
+      },
+      transcript: (speaker, raw) => {
+        if (speaker !== 'assistant' || !current()) return
         const text = this.redactGuest(raw)
         if (!text) return
         // The telephone controller uses final guest captions for an immediate transfer.
@@ -710,7 +747,6 @@ export class LiveSession {
           this.history.push({ role: speaker, text })
         }
         this.send({ type: 'caption', speaker, text, final: true })
-        if (speaker === 'guest' && this.deps.requestsTeamAudio?.(text)) void this.end('needs_human')
       },
       interrupt: () => {
         if (!current()) return
@@ -736,13 +772,7 @@ export class LiveSession {
           (this.cleaning.busy || (!this.deps.audioOnly && reviewWork && this.brief.category === 'cleanliness' &&
             !this.cleaning.verifiedVisitSince(this.cleaningSceneChangedAt)))) return false
         if (this.brief.category === 'cleanliness' && decision.call.tool === 'report_fact' && decision.call.key === 'cleanliness.media_verdict') return false
-        // Only walk the validated, bounded tool shape. Mask identifying content in labels, observations,
-        // summaries and lists of facts before the action can update either the screen or the case.
-        const cleaned = JSON.parse(JSON.stringify(decision.call, (key, value: unknown) => {
-          if (typeof value === 'string') return this.redactGuest(value)
-          if (key === 'value' && typeof value === 'number' && this.redactGuest(String(value)) !== String(value)) return null
-          return value
-        }))
+        const cleaned = this.redactToolCall(decision.call)
         const safe = checkToolCall(cleaned, scope)
         if (!safe.ok) return false
         await this.apply(safe.call, { frameTs })
@@ -758,14 +788,28 @@ export class LiveSession {
     }
   }
 
+  private voiceEpoch = 0
+
+  private closeVoiceIn(): void {
+    this.voiceEpoch++
+    this.voiceIn?.close()
+    this.voiceIn = null
+  }
+
   private openVoiceIn(): void {
+    const speaker = this.socket
+    const epoch = this.voiceEpoch
+    const current = () => epoch === this.voiceEpoch && !!speaker && this.socket === speaker && !this.ended && this.helloSeen && this.checkAccess()
+    const active = () => current() && !this.listenOnly
     this.voiceIn = this.deps.voiceIn.open(
       { language: this.brief.language, category: this.brief.category },
       {
         onSpeechStart: () => {
+          if (!current()) return
+          this.conversation?.interrupt?.()
           this.guestSpeakingUntil = this.now() + 1800
           this.cancelVisualTurn()
-          if (this.speaking) {
+          if (this.speaking || this.hasNativePlayback()) {
             this.log.debug('barge-in', { sessionId: this.id })
             this.stopSpeaking()
             this.send({ type: 'audio_flush' })
@@ -773,12 +817,40 @@ export class LiveSession {
           }
         },
         onPartial: (text) => {
+          if (!current()) return
           this.guestSpeakingUntil = this.now() + 1800
           const clean = this.redactGuest(text)
           if (clean) this.send({ type: 'caption', speaker: 'guest', text: clean, final: false })
         },
-        onFinal: (text) => this.onGuestText(text),
-        onError: (err) => this.log.warn('voice in error', { sessionId: this.id, error: errorInfo(err) }),
+        onFinal: (text, emotion) => {
+          if (!current()) return
+          const sink = this.deps.sink
+          if (!emotion || !active() || !sink.guestVoiceTurn || this.deps.audioOnly) {
+            this.onGuestText(text)
+            return
+          }
+          const messageId = randomUUID()
+          const clean = this.onGuestText(text, messageId, false)
+          if (!clean && text.trim()) return
+          void sink.guestVoiceTurn({ caseRef: this.brief.caseRef, sessionId: this.id, messageId, text: clean ?? '', emotion }, active)
+            .then(status => {
+              if (!active()) return
+              if (status === 'handover') return this.guestHandoff(clean ?? '')
+              if (status === 'accepted' && clean) this.enqueue({ kind: 'utterance', text: clean })
+            }).catch(err => {
+              this.log.warn('guest voice turn could not be saved', { sessionId: this.id, error: errorInfo(err) })
+              if (active()) void this.end('error')
+            })
+        },
+        onError: err => {
+          this.log.warn('voice in error', { sessionId: this.id, error: errorInfo(err) })
+          if (err instanceof LocalVoiceBusy || err instanceof LocalVoiceUnclear) {
+            const prompt = this.brief.language.startsWith('de')
+              ? 'Kannst du bitte den letzten Satz wiederholen?'
+              : 'Could you repeat your last sentence, please?'
+            if (active() && !this.speechQueue.some(item => item.text === prompt)) this.queueSay(prompt)
+          } else if (this.deps.audioOnly && active()) void this.end('error')
+        },
       },
     )
   }
@@ -816,21 +888,28 @@ export class LiveSession {
     this.enqueue({ kind: 'choice', id: choice.id, label: choice.label })
   }
 
-  private onGuestText(rawText: string): void {
+  private guestHandoff(text: string): Promise<void> {
+    return this.conversation?.warnBeforeHandoff?.(text) ? this.finish([], 'needs_human') : this.end('needs_human')
+  }
+
+  private onGuestText(rawText: string, messageId?: string, dispatch = true): string | undefined {
     this.guestSpeakingUntil = 0
-    const text = this.redactGuest(rawText.trim().slice(0, this.deps.config.limits.maxTextChars))
+    const text = this.redactGuest(rawText.trim()).slice(0, this.deps.config.limits.maxTextChars)
     if (!text) return
     this.send({ type: 'caption', speaker: 'guest', text, final: true })
-    this.transcript.push({ speaker: 'guest', text, at: iso(this.now()) })
-    this.history.push({ role: 'guest', text })
+    if (!this.deps.audioOnly) {
+      this.transcript.push({ speaker: 'guest', text, at: iso(this.now()), ...(messageId && { messageId }) })
+      this.history.push({ role: 'guest', text })
+    }
     if (this.listenOnly) return // A colleague is already in this call.
     if (this.deps.requestsTeamAudio?.(text)) {
-      void this.end('needs_human')
+      void this.guestHandoff(text)
       return
     }
     // A spoken answer to an open question closes the choice card; the brain matches it.
     if (this.choices) this.choices = null
-    this.enqueue({ kind: 'utterance', text })
+    if (dispatch) this.enqueue({ kind: 'utterance', text })
+    return text
   }
 
   private onPoint(m: Extract<LiveClientMessage, { type: 'point' }>): void {
@@ -923,7 +1002,7 @@ export class LiveSession {
             : null
         try {
           raw = await this.deps.brain.decide(event, ctx, this.brainAbort.signal, (late) => {
-            if (!visual || (epoch === this.visualEpoch && this.state.cameraOn && !this.listenOnly)) void this.applyLate(late, frameTs)
+            if (epoch === this.visualEpoch && this.state.cameraOn && !this.listenOnly) void this.applyLate(late, frameTs)
           })
           if (visual && epoch !== this.visualEpoch) continue
           this.brainFailures = 0
@@ -967,7 +1046,7 @@ export class LiveSession {
             this.send({ type: 'audio_flush' })
             supersedesSpeech = false
           }
-          await this.apply(check.call, { frameTs, visual })
+          await this.apply(this.redactToolCall(check.call), { frameTs, visual })
         }
       }
     } finally {
@@ -977,6 +1056,15 @@ export class LiveSession {
         if (this.changedViewPending) this.observeCamera()
       }
     }
+  }
+
+  /** Walk a validated, bounded tool call and mask guest PII before updating the screen or the case. */
+  private redactToolCall<T>(call: T): T {
+    return JSON.parse(JSON.stringify(call, (key, value: unknown) => {
+      if (typeof value === 'string') return this.redactGuest(value)
+      if (key === 'value' && typeof value === 'number' && this.redactGuest(String(value)) !== String(value)) return null
+      return value
+    }))
   }
 
   /** Tool calls a brain delivers after decide() returned (e.g. a highlight box from a second model call). */
@@ -989,7 +1077,7 @@ export class LiveSession {
         continue
       }
       if (check.call.tool === 'finish') continue // only the main loop may end a session
-      await this.apply(check.call, { frameTs })
+      await this.apply(this.redactToolCall(check.call), { frameTs })
     }
   }
 
@@ -1112,7 +1200,9 @@ export class LiveSession {
     if (!this.speechLoop) this.speechLoop = this.runSpeech().finally(() => (this.speechLoop = null))
   }
 
-  private queueSay(text: string, visual = false): void {
+  private queueSay(copy: string, visual = false): void {
+    const text = this.redactGuest(guardIssueReply(copy, this.brief.language).text)
+    if (!text) return
     this.saysQueued++
     this.speechQueue.push({ text, filler: false, visual })
     this.history.push({ role: 'assistant', text })
@@ -1224,7 +1314,7 @@ export class LiveSession {
     const conversation = this.conversation
     const until = performance.now() + maxMs
     while (!this.ended && conversation === this.conversation &&
-           (this.speechLoop || this.hasNativePlayback()) && performance.now() < until) await sleep(50)
+           (this.speechLoop || this.speaking || this.hasNativePlayback()) && performance.now() < until) await sleep(50)
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1466,7 +1556,7 @@ export class LiveSession {
     if (this.visualTimer) clearTimeout(this.visualTimer)
     this.visualTimer = null
     this.interruptVisualSpeech()
-    this.events = this.events.filter(event => event.kind !== 'observe')
+    this.events = this.events.filter(event => event.kind !== 'observe' && event.kind !== 'point')
     if (this.activeVisualTurn) this.brainAbort?.abort()
   }
 

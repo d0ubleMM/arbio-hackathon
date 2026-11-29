@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { createReplyCache } from './reply-cache'
 import { takeSpeechBudget } from './speech-budget'
 import { callLifecycle } from '../voice-handover/coordinator'
-import { callIce, localCallTranscriber } from '../voice-handover/audio-config'
+import { callIce, configuredCallTranscriber, localCallTranscriber } from '../voice-handover/audio-config'
 import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { Hono, type Context } from 'hono'
 import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
@@ -13,7 +13,7 @@ import type { Redactor } from '../../core/contracts/security'
 
 type VoiceDeps = Pick<HttpDeps,
   'tokens' | 'engine' | 'core' | 'clock' | 'directory' | 'playbooks' | 'policyRules' |
-  'config' | 'logger' | 'rateLimiter' | 'ids'>
+  'config' | 'logger' | 'rateLimiter' | 'ids' | 'guestWhatsApp'>
 
 type Reply = { id: string; from: string; text: string }
 type ReplyDeps = Pick<HttpDeps, 'logger' | 'rateLimiter'> & {
@@ -123,7 +123,10 @@ export function createGuestReplyRoutes(deps: ReplyDeps, redactor: Redactor, getV
 
 export function createGuestVoiceRoutes(deps: VoiceDeps, redactor: Redactor, request?: typeof fetch, separateCall?: (id: CaseId) => boolean) {
   const app = createGuestReplyRoutes(deps, redactor, id => deps.core.visibility.guestCase(deps.engine.world(), id, deps), request)
+  // This guest route has no team-room transcript consent. Keep its microphone input on the host.
   app.route('/', createVoiceCallRoutes(deps, redactor, { separateCall, speech: deps.config.gradium, logger: deps.logger, fetch: request,
-    transcribe: localCallTranscriber(deps.config.localWhisper) ?? null, ice: callIce(process.env), httpsAudioFallback: true }))
+    transcribe: localCallTranscriber(deps.config.localWhisper) ?? null,
+    staffTranscribe: deps.config.gradium ? configuredCallTranscriber(deps.config, { logger: deps.logger, clock: deps.clock, fetch: request }) : undefined,
+    ice: callIce(process.env), httpsAudioFallback: true }))
   return app
 }

@@ -18,10 +18,11 @@ function setup(delivered = true) {
   log.add({ type: 'outbound.requested', effectId, purpose: 'availability_enquiry', channel: 'web',
     to: { kind: 'contractor', contractorId: enquiry.contractorId }, content: { kind: 'text', text: 'Which slots and terms can you offer?' }, relatesTo: { ticketId: ticket.id, caseId } })
   if (delivered) log.add({ type: 'outbound.delivered', effectId })
-  const offer = (id = 'quote_one', fee = 18000, raw = `Today at 16:00 for ${fee / 100} EUR call-out plus hours, or Monday at 08:00 at the normal rate.`) => {
+  const offer = (id = 'quote_one', fee = 18000, raw = `Today at 16:00 for ${fee / 100} EUR call-out plus hours, or Monday at 08:00 at the normal rate.`, replyTo = effectId) => {
+    const attributed = { ...enquiry, effectId: replyTo }
     const messageId = asId<ExternalMessageInterpreted['messageId']>(id)
-    log.add({ type: 'external.message_received', messageId, availabilityEnquiry: enquiry, party: { name: 'Kowalczyk', role: 'technician' }, channel: 'phone', text: raw, relatesTo: { ticketId: ticket.id, caseId }, mediaIds: [] })
-    const envelope = log.add({ type: 'external.message_interpreted', messageId, intent: 'availability_offer', availabilityEnquiry: enquiry, confidence: 1, requiresDecision: true, summary: 'Two slots.',
+    log.add({ type: 'external.message_received', messageId, availabilityEnquiry: attributed, party: { name: 'Kowalczyk', role: 'technician' }, channel: 'phone', text: raw, relatesTo: { ticketId: ticket.id, caseId }, mediaIds: [] })
+    const envelope = log.add({ type: 'external.message_interpreted', messageId, intent: 'availability_offer', availabilityEnquiry: attributed, confidence: 1, requiresDecision: true, summary: 'Two slots.',
       options: [{ window: saturday, cost: { amountMinor: fee, currency: 'EUR' }, note: 'call-out fee plus hours' }, { window: monday, note: 'normal rate' }] })
     const events = reconcilerApi.react(log.world, envelope, deps)
     log.addAll(events)
@@ -79,6 +80,44 @@ describe('contractor quote approval', () => {
     const q = h.current()
     h.answer(q, q.options![0]!, { decision: 'reject' })
     expect(reconcilerApi.reconcile(h.log.world, h.deps).some((e) => e.payload.type === 'ticket.dispatch_requested')).toBe(false)
+  })
+
+  it('retires the earlier enquiry on retry and leaves a declined quote closed after a late reply', () => {
+    const h = setup()
+    h.offer('missing', 1800, 'Today at 16:00 for 180 EUR.')
+    const incomplete = h.current()
+    const staffId = asId<QuestionAnswered['staffId']>('sophie')
+    const event = { ...h.log.add({ type: 'question.quote_requested', questionId: incomplete.id, staffId }),
+      actor: { kind: 'staff' as const, staffId } }
+    const next = reconcilerApi.react(h.log.world, event, h.deps)
+    h.log.addAll(next)
+    const enquiry = next.find(e => e.payload.type === 'outbound.requested')?.payload
+    if (enquiry?.type !== 'outbound.requested') throw Error('Missing replacement enquiry')
+    h.log.add({ type: 'outbound.delivered', effectId: enquiry.effectId })
+    expect(h.offer('late_prior_enquiry')).toEqual([])
+    h.offer('current_enquiry', 18000, undefined, enquiry.effectId)
+    const quote = h.current()
+    expect(quote.id).not.toBe(incomplete.id)
+    h.answer(quote, 'Decline', { decision: 'reject' })
+    expect(h.offer('late_after_rejection', 18000, undefined, enquiry.effectId)).toEqual([])
+    expect(Object.values(h.log.world.questions).filter(q => q.status === 'open' && q.subject.kind === 'external_contractor')).toEqual([])
+  })
+
+  it('records a declined retry and ignores the reply to its enquiry', () => {
+    const h = setup()
+    h.offer('missing', 1800, 'Today at 16:00 for 180 EUR.')
+    const incomplete = h.current()
+    const staffId = asId<QuestionAnswered['staffId']>('sophie')
+    const event = { ...h.log.add({ type: 'question.quote_requested', questionId: incomplete.id, staffId }),
+      actor: { kind: 'staff' as const, staffId } }
+    const next = reconcilerApi.react(h.log.world, event, h.deps)
+    h.log.addAll(next)
+    const enquiry = next.find(e => e.payload.type === 'outbound.requested')?.payload
+    if (enquiry?.type !== 'outbound.requested') throw Error('Missing replacement enquiry')
+    h.log.add({ type: 'outbound.delivered', effectId: enquiry.effectId })
+    expect(h.answer(incomplete, 'Decline', { decision: 'reject' })).toMatchObject([{ type: 'ticket.updated', ticketId: h.ticket.id }])
+    expect(h.offer('late_declined_retry', 18000, undefined, enquiry.effectId)).toEqual([])
+    expect(reconcilerApi.reconcile(h.log.world, h.deps).filter(e => e.payload.type === 'ticket.dispatch_requested')).toEqual([])
   })
 
   it('routes a quote above the owner-consent threshold to operations before dispatch', () => {

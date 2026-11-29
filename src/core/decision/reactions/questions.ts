@@ -1,4 +1,5 @@
 import { currentCompensationEntry } from '../../compensation-request'
+import { SERVICE_VOUCHER } from '../../contracts/service-recovery'
 import type {
   CaseId,
   CaseState,
@@ -99,6 +100,9 @@ export function onQuestionAnswered(input: ReactionInput<QuestionAnswered>): NewE
   const q = Object.hasOwn(input.world.questions, questionId) ? input.world.questions[questionId] : undefined
   // A second answer to a question that was already closed changes nothing in the fold, so nothing here either.
   if (q === undefined || q.status !== 'answered' || q.answer?.at !== input.event.at) return []
+  // Service questions are internal staff tasks. Only the recovery policy sends their guest-facing effects.
+  if (q.bundleKey.startsWith('service/')) return []
+  if (q.subject.kind === 'compensation' && q.subject.ruleId === SERVICE_VOUCHER) return []
   return emit(
     input,
     q.caseIds.flatMap((caseId) => forCase(input, caseId, q)),

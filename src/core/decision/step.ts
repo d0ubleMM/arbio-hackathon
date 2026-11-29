@@ -149,7 +149,7 @@ async function choose(world: WorldState, caseId: CaseId, deps: CoreDeps, model: 
   const only = menu.length === 1 ? menu[0] : undefined
   if (only !== undefined) return { entry: only, confidence: 1, rationale: 'the only move available', model: ENGINE_REF }
   const view = viewOf(world, caseId, deps)
-  const obvious = view === undefined ? undefined : obviousMove(view, menu)
+  const obvious = view === undefined || view.case.activeStaffReturnNoteId ? undefined : obviousMove(view, menu)
   if (obvious !== undefined) return { entry: obvious.entry, confidence: 1, rationale: OBVIOUS_RATIONALE[obvious.rule], model: ENGINE_REF }
   return applyConfidence(await askModel(world, caseId, deps, model, redactor, menu), menu, deps)
 }

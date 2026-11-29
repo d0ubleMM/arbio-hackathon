@@ -1,53 +1,52 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { KnowledgeRow, KnowledgeScope, RuleProposalCard } from '@core/contracts'
 import { api, type ApiError } from '../api/client'
-import { NowProvider, useDemoName, useNow } from '../app/context'
+import { NowProvider, useNow } from '../app/context'
 import { formatDateTime, formatDay } from '../app/format'
 import { errorText, useI18n } from '../app/i18n'
 import { fixtureFor } from '../fixtures'
 import { ScopeChip } from './components/Chips'
 import { factValueText, humanKey } from './StaffCasePage'
-import { StaffPage } from './StaffPage'
+import { useStaffWorkspace } from './StaffPage'
+import { isSessionLost } from '../api/scope'
 
 /** /staff/knowledge: what the team taught the assistant, and rules it proposes. */
 export function KnowledgePage() {
-  const demo = useDemoName()
-  return <StaffPage demo={demo}>{(signedIn) => <KnowledgeLoader demo={demo} enabled={signedIn} />}</StaffPage>
-}
-
-function KnowledgeLoader({ demo, enabled }: { demo: string | null; enabled: boolean }) {
+  const { demo, inbox, signedOut, mutationVersion } = useStaffWorkspace()
   const fixture = demo ? fixtureFor(demo, 'staffKnowledge') : null
   const [rows, setRows] = useState<KnowledgeRow[] | undefined>(fixture?.rows)
-  const [rules, setRules] = useState<RuleProposalCard[]>(fixture?.rules ?? [])
+  const [fixtureRules, setFixtureRules] = useState<RuleProposalCard[]>(fixture?.rules ?? [])
+  const rules = fixture ? fixtureRules : inbox.view?.ruleProposals ?? []
   const [error, setError] = useState<ApiError | null>(null)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    if (fixture) {
-      setRows(fixture.rows)
-      setRules(fixture.rules)
-      return
-    }
-    if (!enabled) return
+    if (fixture) return
     let cancelled = false
-    void Promise.all([api.staffKnowledgeList(), api.staffInbox()]).then(([list, inbox]) => {
+    void api.staffKnowledgeList().then((result) => {
       if (cancelled) return
-      if (list.ok) setRows(list.data)
-      else setError(list.error)
-      if (inbox.ok) setRules(inbox.data.ruleProposals)
+      if (result.ok) {
+        setRows(result.data)
+        setError(null)
+      } else if (isSessionLost(result.error)) signedOut()
+      else setError(result.error)
     })
     return () => {
       cancelled = true
     }
-  }, [fixture?.name, enabled, attempt])
+  }, [fixture?.name, attempt, signedOut, mutationVersion])
 
   const reload = () => setAttempt((n) => n + 1)
   const guard = async (call: () => Promise<{ ok: true; data: { ok: boolean; reason?: string } } | { ok: false; error: ApiError }>): Promise<string | null> => {
     if (fixture) return null
     const result = await call()
-    if (!result.ok) return result.error.message || result.error.code
+    if (!result.ok) {
+      if (isSessionLost(result.error)) signedOut()
+      return result.error.message || result.error.code
+    }
     if (!result.data.ok) return result.data.reason ?? 'invalid_request'
     reload()
+    inbox.reload()
     return null
   }
 
@@ -64,7 +63,7 @@ function KnowledgeLoader({ demo, enabled }: { demo: string | null; enabled: bool
           return guard(() => api.staffKnowledgeRetire(knowledgeId, { reason }))
         }}
         onDecide={(ruleProposalId, approved) => {
-          if (fixture) setRules((current) => current.filter((rule) => rule.ruleProposalId !== ruleProposalId))
+          if (fixture) setFixtureRules((current) => current.filter((rule) => rule.ruleProposalId !== ruleProposalId))
           return guard(() => api.staffRuleDecide(ruleProposalId, { approved }))
         }}
       />
@@ -130,7 +129,7 @@ function KnowledgeScreen({ rows, rules, error, onAdd, onRetire, onDecide }: Scre
           </h2>
           <ul className="rules">
             {rules.map((rule) => (
-              <li key={rule.ruleProposalId} className="rule">
+              <li key={rule.ruleProposalId} className="rule" data-rule={rule.ruleProposalId}>
                 <p className="rule__text">{rule.text}</p>
                 <p className="quiet">
                   {t('kn.basedOn', { n: rule.basedOnCount })} · <span className="num">{formatDay(rule.proposedAt, now, lang)}</span>

@@ -1,6 +1,7 @@
 import { workCheckReference } from '../guest-turns'
 import { compensationRequestTurn, currentCompensationEntry, requestReference } from '../compensation-request'
 import { guestInputCount } from '../ticket-desk'
+import { scheduleAfterResolution } from '../service-recovery/state'
 import { freshWifiEpisode } from '../wifi'
 import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
 import type {
@@ -51,6 +52,25 @@ function withoutPlanAccess(c: CaseState): FactSet {
     if (!independent || (key === RESERVED_FACTS.accessMode && fact?.value !== 'guest_present')) delete facts[key]
   }
   return facts
+}
+
+function waitBeforeHandover(c: CaseState, at: IsoTime): CaseState['waitBeforeHandover'] {
+  if (c.status === 'handed_over') return c.waitBeforeHandover
+  if (c.status !== 'waiting_guest' && c.status !== 'waiting_contractor') return undefined
+  return { on: c.status, since: at, guestMessageId: c.transcript.findLast((entry) => entry.from === 'guest')?.id }
+}
+
+function statusAfterReturn(world: WorldState, c: CaseState): CaseState['status'] {
+  if (c.status === 'handed_over' && c.questionIds.some((id) => lookup(world.questions, id)?.status === 'open')) return 'waiting_staff'
+  const waiting = c.status === 'handed_over' ? c.waitBeforeHandover : undefined
+  const guestStillWaiting = waiting !== undefined && c.lastGuestActivityAt <= waiting.since &&
+    c.transcript.findLast((entry) => entry.from === 'guest')?.id === waiting.guestMessageId
+  if (guestStillWaiting && waiting?.on === 'waiting_guest') return 'waiting_guest'
+  if (guestStillWaiting && waiting?.on === 'waiting_contractor' && c.ticketIds.some((id) => {
+    const ticket = lookup(world.tickets, id)
+    return ticket && ['dispatching', 'dispatched', 'accepted', 'scheduled'].includes(ticket.status)
+  })) return 'waiting_contractor'
+  return caseStatusAfter(c.status, 'case.returned_to_agent')
 }
 
 function newCase(p: CaseOpened, at: IsoTime): CaseState {
@@ -235,7 +255,7 @@ export const caseHandlers = {
 
   'guest.message_received': onCase((c, p, at) => {
     const workCheckKey = workCheckReference(c, p)
-    const transcript = [...c.transcript, { id: p.messageId, from: 'guest' as const, text: p.text, at, via: p.via, mediaIds: [...p.mediaIds],
+    const transcript = p.voiceEmotion && !p.text.trim() ? c.transcript : [...c.transcript, { id: p.messageId, from: 'guest' as const, text: p.text, at, via: p.via, mediaIds: [...p.mediaIds],
       ...(workCheckKey && { relatesTo: { workCheckKey } }) }]
     if (workCheckKey) return { ...c, transcript }
     return { ...c, transcript, guestContactCount: c.guestContactCount + 1, ...afterGuest(c, 'guest.message_received', at) }
@@ -300,8 +320,9 @@ export const caseHandlers = {
     return { ...c, media: c.media.map((m, i) => (i === position ? updated : m)) }
   }),
 
-  'decision.recorded': onCase((c, p, at) => ({
+  'decision.recorded': onCase(({ activeStaffReturnNoteId, ...c }, p, at) => ({
     ...c,
+    ...optional('activeStaffReturnNoteId', p.chosen.type === 'wait' ? activeStaffReturnNoteId : undefined),
     lastDecision: { decisionId: p.decisionId, chosen: p.chosen, executed: p.executed, at },
   })),
 
@@ -311,7 +332,9 @@ export const caseHandlers = {
       ...c.transcript,
       { id: p.messageId, from: 'agent', text: p.text, at, kind: p.kind, mediaIds: [], ...optional('relatesTo', p.relatesTo) },
     ],
-    status: caseStatusAfterAgentMessage(c.status, p.kind),
+    status: p.serviceFollowUp || p.makeRightAsk ? c.status : caseStatusAfterAgentMessage(c.status, p.kind),
+    ...(p.serviceFollowUp && { serviceFollowUp: { ...p.serviceFollowUp, at, ...optional('replyMessageId', c.serviceFollowUp?.replyMessageId) } }),
+    ...(p.makeRightAsk && { serviceRecovery: 'asked' as const }),
     lastAgentActivityAt: at,
   })),
 
@@ -378,16 +401,18 @@ export const caseHandlers = {
     ...afterGuest(c, 'resolution.reported', at),
   })),
 
-  'case.resolved': onCase((c, p, at) => ({
+  'case.resolved': onCase(({ activeStaffReturnNoteId: _note, waitBeforeHandover: _wait, ...c }, p, at) => ({
     ...c,
     resolution: { ...c.resolution, resolvedAt: at, confirmedBy: p.confirmedBy },
+    ...optional('serviceFollowUp', scheduleAfterResolution(c, p.confirmedBy, at)),
     status: caseStatusAfter(c.status, 'case.resolved'),
   })),
 
-  'case.reopened': onCase((c) => ({
+  'case.reopened': onCase(({ activeStaffReturnNoteId: _note, waitBeforeHandover: _wait, serviceFollowUp, ...c }, p) => ({
     ...c,
     ...(c.playbookId === 'wifi' ? freshWifiEpisode(c) : {}),
     resolution: { reopenCount: c.resolution.reopenCount + 1 },
+    ...(p.fromServiceFollowUp && serviceFollowUp?.phase === 'callback_offered' && { serviceFollowUp }),
     status: caseStatusAfter(c.status, 'case.reopened'),
   })),
 
@@ -412,26 +437,33 @@ export const caseHandlers = {
 
   'human.requested': onCase((c, _p, at) => ({ ...c, wantsHuman: true, lastGuestActivityAt: at })),
 
-  'case.handed_over': onCase((c, p, at) => ({
+  'case.handed_over': onCase(({ activeStaffReturnNoteId: _note, ...c }, p, at) => ({
     ...c,
+    ...optional('waitBeforeHandover', waitBeforeHandover(c, at)),
     handover: { reason: p.reason, summary: [...p.summary], at },
     status: caseStatusAfter(c.status, 'case.handed_over'),
   })),
 
-  'case.taken_over': onCase((c, p) => ({
+  'case.taken_over': onCase(({ activeStaffReturnNoteId: _note, ...c }, p, at) => ({
     ...c,
+    ...optional('waitBeforeHandover', waitBeforeHandover(c, at)),
     owner: { kind: 'staff', staffId: p.staffId },
     status: caseStatusAfter(c.status, 'case.taken_over'),
   })),
 
   // A person has dealt with the case, so the wish for a person is met. Without the reset the agent would
   // hand the case straight back.
-  'case.returned_to_agent': onCase((c) => ({
-    ...c,
-    owner: { kind: 'agent' },
-    wantsHuman: false,
-    status: caseStatusAfter(c.status, 'case.returned_to_agent'),
-  })),
+  'case.returned_to_agent': (world, p, at, eventId) => changeCase(world, p.caseId, (current) => {
+    const { waitBeforeHandover: _wait, activeStaffReturnNoteId: _note, ...c } = current
+    const returned: CaseState = {
+      ...c,
+      owner: { kind: 'agent' },
+      wantsHuman: false,
+      status: statusAfterReturn(world, current),
+    }
+    const note = p.note?.trim()
+    return note ? withNote({ ...returned, activeStaffReturnNoteId: eventId }, { at, kind: 'staff_return', text: note, refId: eventId }) : returned
+  }),
 
   'staff.message_sent': onCase((c, p, at) => ({
     ...c,

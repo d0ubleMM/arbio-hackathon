@@ -11,7 +11,10 @@ function show(el, on) {
 export function render(s) {
   const t = strings(s.lang)
   show($('unavailable'), s.screen === 'unavailable')
-  if (s.screen === 'unavailable') $('entry-message').textContent = t[s.entryMessage]
+  if (s.screen === 'unavailable') {
+    $('entry-message').textContent = t[s.entryMessage]
+    show($('unavailable-back'), !!s.returnPath)
+  }
   show($('consent'), s.screen === 'consent')
   show($('call'), s.screen === 'call')
   show($('ended'), s.screen === 'ended')
@@ -20,6 +23,7 @@ export function render(s) {
     $('ended-title').textContent = s.teamStatus ? t.teamTitle : t.endedTitle
     $('ended-text').textContent = s.teamStatus ? t[s.teamStatus] : t.ended[s.endedReason] ?? t.ended.error
     show($('retry-team'), s.teamStatus === 'teamRetry')
+    show($('back-to-case'), !!s.returnPath && (!s.teamStatus || s.teamStatus === 'teamUnavailable'))
     return
   }
   if (s.screen !== 'call') {
@@ -53,6 +57,10 @@ export function render(s) {
   const frozen = $('frozen')
   if (hl && hl.frozenUrl && s.cameraOn) {
     if (frozen.src !== hl.frozenUrl) frozen.src = hl.frozenUrl
+    frozen.dataset.active = '1'
+  } else if (frozen) {
+    delete frozen.dataset.active
+    if (frozen.hasAttribute('src')) frozen.removeAttribute('src')
   }
 
   show($('camera-request'), !!srv?.cameraRequested && !s.cameraOn)

@@ -61,4 +61,29 @@ describe('staff inbox dictation', () => {
     finishPreview('Preview.')
     expect(await (await preview).json()).toEqual({ text: 'Preview.' })
   })
+
+  it('uses Gradium STT whenever GRADIUM_API_KEY is configured and skips silent audio', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        `${JSON.stringify({ type: 'text', text: 'Freigabe', start_s: 0.1 })}\n${JSON.stringify({ type: 'text', text: 'erteilt', start_s: 0.3 })}\n`,
+        { status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+      ),
+    )
+    try {
+      const h = createHarness({ env: { GRADIUM_API_KEY: 'test-gradium-key' } })
+      const cookie = await h.staffCookie()
+      const silent = await post(h, 'staff/dictation?lang=de', { cookie, ...backoffice }, true)
+      expect(silent.status).toBe(200)
+      expect(await silent.json()).toEqual({ text: '' })
+      expect(fetchSpy).not.toHaveBeenCalled()
+
+      const spoken = await post(h, 'staff/dictation?lang=de', { cookie, ...backoffice }, false)
+      expect(spoken.status).toBe(200)
+      expect(await spoken.json()).toEqual({ text: 'Freigabe erteilt' })
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(recognizer).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
 })

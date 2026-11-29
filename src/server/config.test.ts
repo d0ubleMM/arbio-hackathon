@@ -152,8 +152,8 @@ describe('partner blocks', () => {
   })
 
   it('let the model names be overridden', () => {
-    const config = loadConfig({ DEMO_MODE: '1', GEMINI_API_KEY: 'key', GEMINI_MODEL_FAST: 'f', GEMINI_MODEL_STRONG: 's', GEMINI_MODEL_DECISION: 'd' })
-    expect(config.gemini).toMatchObject({ modelFast: 'f', modelStrong: 's', modelDecision: 'd' })
+    const config = loadConfig({ DEMO_MODE: '1', GEMINI_API_KEY: 'key', GEMINI_MODEL_FAST: 'f', GEMINI_MODEL_STRONG: 's', GEMINI_MODEL_DECISION: 'd', GEMINI_MODEL_IMAGE: 'img' })
+    expect(config.gemini).toMatchObject({ modelFast: 'f', modelStrong: 's', modelDecision: 'd', modelImage: 'img' })
   })
 
   it('need every required variable', () => {

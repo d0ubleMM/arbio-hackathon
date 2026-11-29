@@ -19,7 +19,6 @@ export function guestAnswers(deps: HttpDeps) {
     return currentVerificationAsk(deps.engine, cs, view.pendingAsk)
   }
   function question(cs: CaseState, view = viewOf(cs), step: string | null = null): ChatQuestion | undefined {
-    if (cs.status === 'resolved') return
     const verify = verification(cs, view)
     if (verify) {
       const key = verificationAskKey(deps.engine, cs, verify)
@@ -34,7 +33,7 @@ export function guestAnswers(deps: HttpDeps) {
       return {key, text: verify.prompt + '\n' + instruction, step: null}
     }
     const ask = view.pendingAsk
-    if (ask?.kind === 'plan' && view.plan) {
+    if (cs.status !== 'resolved' && ask?.kind === 'plan' && view.plan) {
       const result = planPrompt(view.plan, cs.language, deps.clock.now(), unpack(step), zone(cs))
       return {key: 'plan/' + ask.planId + '/' + ask.version, text: result.text, step: 'draft' in result ? JSON.stringify(result.draft) : null}
     }

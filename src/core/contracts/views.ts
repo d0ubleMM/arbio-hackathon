@@ -141,6 +141,12 @@ export interface QuestionCard {
   afterHoursCallOut?: true
   contactCall?: ContactCallTask
   amount?: Money
+  /** The named business can be asked for a quote before staff decide. */
+  canRequestQuote?: boolean
+  /** The booking decision is on hold while the business replies. */
+  awaitingOffer?: boolean
+  /** Contractor terms verified against the attributed reply to a quote enquiry. */
+  quoteOptions?: { label: string; window: TimeWindow; cost?: Money }[]
   /** Number of guests currently blocked by this question. */
   waitingGuests: number
   waitingSince: IsoTime
@@ -224,6 +230,8 @@ export interface RuleProposalCard {
 }
 
 export interface TicketRow {
+  /** Category recorded on this ticket. Older staff snapshots omit it. */
+  category?: string
   attention?: { reason:'missed_update'|'timing_conflict'|'guest_concern'; rank:number; by?:IsoTime }
   sourceChannel?: 'whatsapp'
   revision?: number
@@ -238,6 +246,8 @@ export interface TicketRow {
   status: TicketStatus
   /** Who has to do something next, in one line. */
   nextStep: string
+  /** Open question that determines this ticket's current staff action. */
+  nextQuestionId?: QuestionId
   nextCall?: { kind: ContactCallTask['kind']; contactName?: string }
   owner: 'agent' | 'contractor' | 'staff' | 'guest'
   /** Team responsible for a staff action, which may differ from the ticket's service team. */

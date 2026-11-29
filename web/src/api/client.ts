@@ -222,6 +222,8 @@ export const api = {
       { questionId },
       input instanceof Blob ? { raw: input, headers: { 'content-type': input.type || 'audio/webm' } } : { json: input },
     ),
+  staffQuestionRequestQuote: (questionId: string) =>
+    send<OkResponse, 'staffQuestionRequestQuote'>('staffQuestionRequestQuote', { questionId }),
   staffQuestionAnswer: (questionId: string, body: StaffAnswerRequest) =>
     send<OkResponse, 'staffQuestionAnswer'>('staffQuestionAnswer', { questionId }, { json: body }),
   staffTakeover: (caseId: string, body: StaffTakeoverRequest = {}) => send<OkResponse, 'staffTakeover'>('staffTakeover', { caseId }, { json: body }),

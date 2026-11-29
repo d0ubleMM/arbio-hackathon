@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
-import { localCallTranscriber, callIce } from './audio-config'
+import { encodeWav } from '../../adapters/gradium/audio'
+import { LocalCallSpeechUnavailable, localCallTranscriber, configuredCallTranscriber, callIce } from './audio-config'
 import { createVoiceCallRoutes } from './routes'
 import { createVoiceHandoverDemo } from './demo-engine'
 
@@ -86,4 +87,29 @@ it('issues usable relay credentials when the case clock is replaying an old stay
   expect(callId).toBe(state.callId)
   expect(Number(expires)).toBeGreaterThanOrEqual(earliest)
   expect(Number(expires)).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 3600)
+})
+
+it('uses Gradium only for attributed staff speech when local Whisper is unavailable', async () => {
+  const fetchMock = vi.fn<typeof fetch>(async () =>
+    new Response(
+      `${JSON.stringify({ type: 'text', text: 'Heizung', start_s: 0.1 })}\n${JSON.stringify({ type: 'text', text: 'kalt', start_s: 0.4 })}\n`,
+      { status: 200, headers: { 'content-type': 'application/x-ndjson' } },
+    ),
+  )
+  const logger = { info() {}, warn() {}, error() {} }
+  const transcribe = configuredCallTranscriber(
+    { gradium: { apiKey: 'test-gradium-key' }, localWhisper: { modelPath: '/missing-test-whisper-model' } },
+    { logger, fetch: fetchMock },
+  )
+  expect(transcribe).toBeTypeOf('function')
+  const wav = encodeWav(new Uint8Array(24_000 * 2), 24_000)
+  await expect(transcribe!(wav, 'audio/wav', 'de')).rejects.toBeInstanceOf(LocalCallSpeechUnavailable)
+  await expect(transcribe!(wav, 'audio/wav', 'de', { role: 'guest' })).rejects.toBeInstanceOf(LocalCallSpeechUnavailable)
+  expect(fetchMock).not.toHaveBeenCalled()
+  const text = await transcribe!(wav, 'audio/wav', 'de', { role: 'staff' })
+  expect(text).toBe('Heizung kalt')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  const [url, init] = fetchMock.mock.calls[0]!
+  expect(String(url)).toContain('/speech/asr')
+  expect(new Headers(init?.headers).get('x-api-key')).toBe('test-gradium-key')
 })

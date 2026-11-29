@@ -2,7 +2,9 @@ import type { CaseId, EventEnvelope, EventId, EventType, IsoTime, PayloadOf, Wor
 import { HANDLERS, isKnownEventType } from './handlers'
 import { collectRefs } from './refs'
 import { lookup } from './util'
-import { emptyWorld } from './world'
+import { changeCase, emptyWorld } from './world'
+import { authenticatedGuestEmotion, hasNegativeVoiceEmotion } from '../contracts/voice-emotion'
+import { serviceGuestUpdate } from '../service-recovery/state'
 
 function handle<T extends EventType>(type: T, world: WorldState, payload: PayloadOf<T>, at: IsoTime, id: EventId): WorldState {
   return HANDLERS[type](world, payload, at, id)
@@ -27,7 +29,17 @@ export function reduce(world: WorldState, event: EventEnvelope): WorldState {
     (event.actor.kind !== 'contractor' || event.actor.contractorId !== event.payload.contractorId)) {
     return { ...world, seq: event.seq }
   }
-  const changed = handle(event.payload.type, world, event.payload, event.at, event.id)
+  let changed = handle(event.payload.type, world, event.payload, event.at, event.id)
+  const payload = event.payload
+  if (payload.type === 'guest.message_received') {
+    const before = lookup(world.cases, payload.caseId)
+    if (before && event.actor.kind === 'guest' && event.actor.reservationId === before.reservationId) {
+      const voiceEmotion = authenticatedGuestEmotion({ ...event, payload }, before)
+      const update = serviceGuestUpdate(before, { ...payload, voiceEmotion })
+      if (hasNegativeVoiceEmotion(voiceEmotion)) update.tone = 'distressed'
+      if (Object.keys(update).length) changed = changeCase(changed, before.id, c => ({ ...c, ...update }))
+    }
+  }
   // Refs are taken from the world after the event, where a ticket created or merged by it is already linked.
   const touched = collectRefs(event.payload, changed).caseIds
   return { ...changed, cases: touch(changed.cases, touched, event.seq), seq: event.seq }

@@ -54,7 +54,7 @@ export function openWhatsApp(
     videoTeamAudio?: VideoTeamAudio
     send?: (phone: string, body: string, ref: string) => Promise<string>
     phone?: (id: CaseId, number: string, callback?: {requestId:string}) => Promise<string | undefined>
-    phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
+    phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'> & Partial<Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'pendingCallback'>>
   agentRooms?: import('../phone-handoff/agent-room').WhatsAppAgentCalls
   } = {},
 ) {
@@ -160,6 +160,7 @@ export function openWhatsApp(
     videoSender: video.sender,
     guestWhatsApp: {
       available: guestAvailable,
+      pendingCallback: channel.pendingCallback,
       videoEntry(id: ReservationId, caseId: CaseId) {
         const stay = deps.directory.getReservation(id), cs = deps.engine.world().cases[caseId]
         return stay && cs && guestAvailable(id) ? video.request(stay, cs) : undefined

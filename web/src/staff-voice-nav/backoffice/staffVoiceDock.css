@@ -1,0 +1,21 @@
+.staff-voice-placement {
+  display: contents;
+}
+
+.staff-voice-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 40;
+  padding: 0 16px 12px;
+  pointer-events: none;
+}
+
+.staff-voice-dock > * {
+  pointer-events: auto;
+}
+
+.staff [data-voice-focus='true'] {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  scroll-margin-block: 5rem;
+}

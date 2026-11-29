@@ -576,6 +576,7 @@ it('keeps capture windows on queued speech so delayed earlier affirmations canno
     return 'Yes, please.'
   })
   try {
+    f.useContinuousHandset()
     f.notes(true)
     await f.start()
     await f.join()

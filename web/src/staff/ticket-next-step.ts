@@ -1,6 +1,23 @@
-import type { TicketRow } from '@core/contracts'
-import { contactCallLabel, type Lang } from '../app/format'
+import type { QuestionCard, TicketRow } from '@core/contracts'
+import { contactCallLabel, formatMoney, staffQuestionText, type Lang } from '../app/format'
+import { makeTranslate } from '../app/i18n'
 import { de, en } from '../app/strings'
+
+export function currentTicketQuestion(ticket: TicketRow, questions: QuestionCard[]): QuestionCard | undefined {
+  if (ticket.owner !== 'staff') return
+  const linked = questions.filter(q => q.ticketId === ticket.ticketId && (!ticket.actionTeam || q.team === ticket.actionTeam))
+  if (ticket.nextQuestionId) return linked.find(q => q.questionId === ticket.nextQuestionId)
+  // Older snapshots do not say which of several questions supplies the next step.
+  return linked.length === 1 ? linked[0] : undefined
+}
+
+export function ticketDecision(question: QuestionCard, lang: Lang): string {
+  if (!question.afterHoursCallOut || question.contactCall) return staffQuestionText(question, lang)
+  const t = makeTranslate(lang)
+  return question.amount
+    ? t('board.callOutWithFee', { fee: formatMoney(question.amount, lang) })
+    : t('board.callOut')
+}
 
 export function contractorDisplayName(ticket: Pick<TicketRow, 'contractorName' | 'contractorId'>): string | undefined {
   const name = ticket.contractorName?.trim()

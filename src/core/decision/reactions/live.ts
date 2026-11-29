@@ -273,9 +273,10 @@ function selfHelpEvents(c: CaseState, result: LiveInspectionResult, playbook: Pl
 }
 
 /** The guest's own lines, whitespace folded, repeats dropped, the latest kept when it is long. */
-function condensedGuestLines(result: LiveInspectionResult): string {
+function condensedGuestLines(result: LiveInspectionResult, c: CaseState): string {
+  const recorded = new Set<string>(c.transcript.filter(line => line.from === 'guest' && line.via === 'live_session').map(line => line.id))
   const said = (Array.isArray(result.transcript) ? result.transcript : [])
-    .filter((line) => line.speaker === 'guest' && typeof line.text === 'string')
+    .filter((line) => line.speaker === 'guest' && typeof line.text === 'string' && (!line.messageId || !recorded.has(line.messageId)))
     .map((line) => line.text.replace(/\s+/g, ' ').trim())
     .filter((text, i, all) => text !== '' && text !== all[i - 1])
   const kept: string[] = []
@@ -301,7 +302,7 @@ export function absorbLiveResult(
   if (result.cleanlinessComparison && (c.liveSession?.status !== 'started' || c.liveSession.sessionId !== result.sessionId)) return []
   const playbook = playbookOf(c, deps)
   const { assertions, contradicted } = liveAssertions(c, result, playbook, nowIso(deps))
-  const guestText = condensedGuestLines(result)
+  const guestText = condensedGuestLines(result, c)
   const comparison = checkedCleanliness(world, c, result, deps)
   const completion = completed(c, result, mediaIds, playbook)
   if (comparison) completion.cleanlinessComparison = comparison

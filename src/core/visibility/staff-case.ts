@@ -213,7 +213,7 @@ export function staffCase(world: WorldState, caseId: CaseId, events: EventEnvelo
     notes: c.notes.map((n) => ({ ...n })),
     media: caseMedia(c, own),
     tickets: ticketsOf(world, c).map((t) => ticketRow(world, t, deps, own)),
-    questions: openQuestionsOf(world, c).map((q) => questionCard(world, q, deps.directory)),
+    questions: openQuestionsOf(world, c).map((q) => questionCard(world, q, deps.directory, deps.clock.now().getTime())),
     decisions: decisionRows(own, c.id),
     timeline: own.map((e) => timelineEntry(e, deps.directory)),
     signals: c.signals.map((s) => ({ ...s })),

@@ -269,6 +269,7 @@ export interface Engine {
     caseId: CaseId
     /** Stable source delivery identity for retried channel attachments. */
     sourceMessageId?: MessageId
+    serviceReply?: import('./service-recovery').ServiceReplyContext | false
     bytes: Uint8Array
     declaredMime: string
     kind: MediaKind

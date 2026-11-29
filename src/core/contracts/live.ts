@@ -257,7 +257,7 @@ export interface LiveInspectionResult {
    * LiveMediaRoom.fetchRecording and stores it as media of the case.
    */
   roomRecording?: { recordingId: string; durationSeconds?: number }
-  transcript: { speaker: 'assistant' | 'guest'; text: string; at: string }[]
+  transcript: { speaker: 'assistant' | 'guest'; text: string; at: string; messageId?: string }[]
   /** What was seen, as short lines in the guest's language. Shown back to the guest for confirmation. */
   summary: string[]
   /** Ids from wantedEvidence that could not be captured. */
@@ -277,6 +277,7 @@ export type LiveProgressEvent =
 
 /** Implemented by the case engine, called by the live engine. The only way media leaves the live engine. */
 export interface LiveSessionSink {
+  replacementRemedy?(caseRef: string, sessionId: LiveSessionId): import('./common.ts').ReplacementRemedy | undefined
   /** A completed visit on this case has a before-work photo approved for this guest review. */
   canReviewCompletedWork?(caseRef: string, sessionId: string): boolean
   /** Compare a current, consented preview without persisting the pixels. The host resolves the reference. */
@@ -287,6 +288,8 @@ export interface LiveSessionSink {
     jpeg: Uint8Array
     active: () => boolean
   }): Promise<LiveCleanlinessComparison>
+  /** A locally analyzed turn from the sole authorized guest on this connection. */
+  guestVoiceTurn?(turn: { caseRef: string; sessionId: LiveSessionId; messageId: string; text: string; emotion: import('./voice-emotion-types.ts').VoiceEmotionResult }, active: () => boolean): Promise<'accepted' | 'handover' | 'discarded'>
   storeMedia(input: { caseRef: string; bytes: Uint8Array; mime: string; kind: 'photo' | 'video' | 'audio' }): Promise<{ mediaRef: string }>
   loadMedia(mediaRef: string): Promise<{ bytes: Uint8Array; mime: string } | undefined>
   progress(event: LiveProgressEvent): void

@@ -30,7 +30,7 @@ describe('ticket responsibility', () => {
   it('distinguishes an unknown case, a resolved case and a standalone ticket', () => {
     expect(render([])).toContain('<dd>Keine Angabe</dd>')
     expect(render([], { ...ticket, resolvedCases: [{ caseId: sample.caseId, unitLabel: 'Studio' }] })).toContain('<dd>gelöst</dd>')
-    expect(render([], { ...ticket, caseIds: [] })).not.toContain('Fallbearbeitung')
+    expect(render([], { ...ticket, caseIds: [] })).not.toContain('Betreuung des Gästefalls')
   })
 
   it('uses the contractor role if an older view used the internal ID as the name', () => {

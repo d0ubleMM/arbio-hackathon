@@ -9,6 +9,7 @@ import type {
   LiveSocket,
   LiveMediaRoom,
   Logger,
+  VoiceIn,
   VoiceOut,
 } from '../src/types.ts'
 import type { OpenConversation } from '../src/brain/conversation.ts'
@@ -133,7 +134,7 @@ export class FakeSocket implements LiveSocket {
   }
 }
 
-export function makeManager(opts: { config?: LiveConfig; openConversation?: OpenConversation; brainFactory?: BrainFactory; room?: LiveMediaRoom; voiceOut?: VoiceOut } = {}) {
+export function makeManager(opts: { config?: LiveConfig; openConversation?: OpenConversation; brainFactory?: BrainFactory; room?: LiveMediaRoom; voiceIn?: VoiceIn; voiceOut?: VoiceOut } = {}) {
   const config = opts.config ?? testConfig()
   const sink = memorySink()
   const logger = memoryLogger()
@@ -144,7 +145,7 @@ export function makeManager(opts: { config?: LiveConfig; openConversation?: Open
     parts: {
       openConversation: opts.openConversation,
       brainFactory: opts.brainFactory ?? ((b) => createMockBrain(b)),
-      voiceIn: createMockVoiceIn(),
+      voiceIn: opts.voiceIn ?? createMockVoiceIn(),
       voiceOut: opts.voiceOut ?? createMockVoiceOut({ msPerChar: 0 }),
       ...(opts.room ? { room: opts.room } : {}),
     },

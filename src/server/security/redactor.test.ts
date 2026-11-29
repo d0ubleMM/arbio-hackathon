@@ -13,6 +13,18 @@ function setup(options: { secrets?: SecretResolver } = {}) {
   return { reference, redactor, redact: redactor.forReservation(RESERVATION) }
 }
 
+describe('forReservations: secret snapshots', () => {
+  it('refreshes values from an external resolver when the directory records stay the same', () => {
+    let password = 'secret-example-8453-old'
+    const secrets: SecretResolver = { resolve: (ref) => ref.name === 'wifi_password' ? password : undefined }
+    const { redactor } = setup({ secrets })
+    const redact = (text: string) => redactor.forReservations!([RESERVATION, OTHER_RESERVATION])(text)
+    expect(redact('Wi-Fi: ' + password)).toBe('Wi-Fi: [SECRET]')
+    password = 'secret-example-7192-new'
+    expect(redact('Wi-Fi: ' + password)).toBe('Wi-Fi: [SECRET]')
+  })
+})
+
 describe('forReservation: the guest name', () => {
   const { redact } = setup()
 
@@ -314,6 +326,11 @@ describe('spoken and mixed-script service intake', () => {
     expect(redact(digits.slice(2).map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
     expect(redact(national.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
     expect(redact(digits.join('x'))).toBe('[PHONE]')
+    const de = ['null', 'eins', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun']
+    const dictated = national.map((digit) => de[Number(digit)]).join(' ')
+    for (const input of [dictated, dictated.normalize('NFD'), dictated.replaceAll('fünf', 'fuenf')]) {
+      expect(redact(input)).toBe('[PHONE]')
+    }
     expect(redact(digits.map(digit => words[Number(digit)]).join(' '))).toBe('[PHONE]')
   })
   it('redacts English and German dictated addresses and explicitly announced codes', () => {

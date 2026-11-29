@@ -1,4 +1,5 @@
-import { guestRequestedCompensation } from '@core/compensation-request'
+import { canVerifyCompensation, currentServiceVoucher, serviceVoucherAcceptance } from '@core/compensation-request'
+import { serviceBookingAllows } from '@core/service-recovery/state'
 import { guestOwnsCase } from '@core/guest-access'
 import { liveCaseAccessible } from '@core/live-access'
 import { currentCleaningComparison } from '@core/live-cleanliness'
@@ -10,6 +11,7 @@ import { checkWifiTicket, wifiCheckDue } from '../wifi/ticket'
 import type {
   Actor,
   CaseId,
+  CaseState,
   CoreDeps,
   Engine,
   EngineDeps,
@@ -21,6 +23,7 @@ import type {
   MediaId,
   NewEvent,
   ReservationId,
+  VerificationPurpose,
   WorldState,
 } from '@core/contracts'
 import { briefForProvider } from './live-brief'
@@ -194,8 +197,9 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
           event.payload.caseId === input.caseId && event.payload.mediaId === stored.mediaId
         const events = asEvents(stored.events).map(e => {
           const p = e.payload
-          if (!input.sourceMessageId || p.type !== 'guest.media_received' || p.mediaId !== stored.mediaId || p.caseId !== input.caseId) return e
-          return {...e, payload:{...p, sourceMessageId:input.sourceMessageId}}
+          if (p.type !== 'guest.media_received' || p.mediaId !== stored.mediaId || p.caseId !== input.caseId) return e
+          return { ...e, payload: { ...p, ...(input.sourceMessageId && { sourceMessageId: input.sourceMessageId }),
+            ...(input.kind !== 'photo' && input.serviceReply !== undefined && { serviceReply: input.serviceReply }) } }
         })
         const records = authorized() ? await loop.run(events) : []
         if (!records.some(receipt)) {
@@ -219,21 +223,34 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     })
   }
 
+  function voucherVerification(c: CaseState, purpose: VerificationPurpose) {
+    if (purpose !== 'accept_compensation' || !currentServiceVoucher(c, 'accepted')) return
+    const history = loop.eventsOfCase(c.id)
+    const accepted = serviceVoucherAcceptance(c, history)
+    const request = history.findLast(e => e.payload.type === 'verification.requested' && e.payload.purpose === purpose)
+    if (accepted && request?.causedBy === accepted) return { accepted, requestId: request.id }
+  }
+
   async function startVerification(...[input, stillAuthorized]: Parameters<Engine['startVerification']>): Promise<{ ok: boolean }> {
     return serial(async () => {
       const caseState = caseOf(input.caseId)
-      if ((stillAuthorized && !stillAuthorized()) || !caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId)) || (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState))) return { ok: false }
+      if ((stillAuthorized && !stillAuthorized()) || !caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId)) || (input.purpose === 'accept_compensation' && !canVerifyCompensation(caseState))) return { ok: false }
       const entry = input.purpose === 'entry_consent' ? confirmedEntry(caseState, isoTime(deps.clock.now())) : undefined
       if (input.purpose === 'entry_consent' && !entry) return { ok: false }
+      const voucher = voucherVerification(caseState, input.purpose)
+      if (input.purpose === 'accept_compensation' && (caseState.status === 'resolved' || currentServiceVoucher(caseState, 'accepted')) &&
+          (!voucher || !serviceBookingAllows(caseState, deps.directory.getReservation(caseState.reservationId)))) return { ok: false }
+      const cause = entry?.confirmationId ?? voucher?.accepted
       const effectId = deps.ids.next('effect')
       const stored = await loop.run([
         {
           actor: { kind: 'guest', reservationId: caseState.reservationId },
-          ...(entry && { causedBy: entry.confirmationId }),
+          ...(cause && { causedBy: cause }),
           payload: { type: 'verification.requested', caseId: input.caseId, purpose: input.purpose, channel: 'sms', effectId },
         },
       ])
-      if (stored.length === 0) return { ok: false }
+      if (stored.length === 0 ||
+          (voucher && !serviceBookingAllows(caseState, deps.directory.getReservation(caseState.reservationId)))) return { ok: false }
       const failed = stored.some(
         ({ payload }) =>
           (payload.type === 'outbound.failed' && payload.effectId === effectId) ||
@@ -247,11 +264,19 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
     return serial(async () => {
       const caseState = caseOf(input.caseId)
       if (!caseState || !guestOwnsCase(caseState,deps.directory.getReservation(caseState.reservationId))) return { ok: false, reason: 'unknown_case' }
-      if (input.purpose === 'accept_compensation' && !guestRequestedCompensation(caseState)) return { ok: false, reason: 'not_requested' }
-      const authorized = () => guestOwnsCase(caseState, deps.directory.getReservation(caseState.reservationId)) && (!stillAuthorized || stillAuthorized())
+      if (input.purpose === 'accept_compensation' && !canVerifyCompensation(caseState)) return { ok: false, reason: 'not_requested' }
+      const voucher = voucherVerification(caseState, input.purpose)
+      if (input.purpose === 'accept_compensation' &&
+          (caseState.status === 'resolved' || currentServiceVoucher(caseState, 'accepted')) && !voucher) return { ok: false, reason: 'not_requested' }
+      if (voucher && input.requestEventId && input.requestEventId !== voucher.requestId) return { ok: false, reason: 'stale' }
+      const authorized = () => {
+        const stay = deps.directory.getReservation(caseState.reservationId)
+        return guestOwnsCase(caseState, stay) && (!voucher || serviceBookingAllows(caseState, stay)) && (!stillAuthorized || stillAuthorized())
+      }
       if (!authorized()) return { ok: false, reason: 'stale' }
       try {
-        const result = await io.checkVerification(input, loop.world())
+        const check = voucher ? { ...input, requestEventId: voucher.requestId } : input
+        const result = await io.checkVerification(check, loop.world())
         if (!authorized()) return { ok: false, reason: 'stale' }
         await loop.run(asEvents(result.events), {atomic:true})
         return result.reason === undefined ? { ok: result.ok } : { ok: result.ok, reason: result.reason }

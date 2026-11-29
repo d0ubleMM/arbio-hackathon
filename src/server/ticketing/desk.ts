@@ -149,7 +149,7 @@ export function registerTicketDesk(app:Hono<AppEnv>,deps:HttpDeps) {
           notified.add(guestCase.reservationId)
           events.push({actor:{kind:'system',component:'service-desk'},payload:{type:'agent.message_sent',kind:'status',caseId:guestCase.id,
             messageId:deps.ids.next('message'),relatesTo:{ticketId:t.id},text:guestCase.language.startsWith('de') ?
-              'Der geplante Besuch in Ihrem Apartment wurde abgesagt. Sie müssen für diesen Termin nicht vor Ort sein.' :
+              'Der geplante Besuch in deinem Apartment wurde abgesagt. Du musst für diesen Termin nicht vor Ort sein.' :
               'The scheduled visit to your apartment has been cancelled. You do not need to be there for this appointment.'}})
         }
       }
