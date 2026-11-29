@@ -1,4 +1,6 @@
+import { workCheckReference } from '../guest-turns'
 import { compensationRequestTurn, currentCompensationEntry, requestReference } from '../compensation-request'
+import { guestInputCount } from '../ticket-desk'
 import { freshWifiEpisode } from '../wifi'
 import { isConfirmed, RESERVED_FACTS } from '@core/contracts'
 import type {
@@ -111,9 +113,9 @@ function afterGuest(c: CaseState, event: CaseStatusEvent, at: IsoTime): Pick<Cas
   return { status: caseStatusAfter(c.status, event), lastGuestActivityAt: at }
 }
 
-/** The agent addressed the guest. */
-function afterAgent(c: CaseState, event: CaseStatusEvent, at: IsoTime): Pick<CaseState, 'status' | 'lastAgentActivityAt'> {
-  return { status: caseStatusAfter(c.status, event), lastAgentActivityAt: at }
+/** The agent asked for a decision. Ticket updates and status messages do not change its position. */
+function afterDecisionRequest(c: CaseState, event: CaseStatusEvent, at: IsoTime) {
+  return { status: caseStatusAfter(c.status, event), lastAgentActivityAt: at, guestInputsAtDecision: guestInputCount(c) }
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -231,12 +233,13 @@ function unproposed(c: CaseState, ruleId: string, amount: Money, at: IsoTime): C
 export const caseHandlers = {
   'case.opened': onCaseOpened,
 
-  'guest.message_received': onCase((c, p, at) => ({
-    ...c,
-    transcript: [...c.transcript, { id: p.messageId, from: 'guest', text: p.text, at, via: p.via, mediaIds: [...p.mediaIds] }],
-    guestContactCount: c.guestContactCount + 1,
-    ...afterGuest(c, 'guest.message_received', at),
-  })),
+  'guest.message_received': onCase((c, p, at) => {
+    const workCheckKey = workCheckReference(c, p)
+    const transcript = [...c.transcript, { id: p.messageId, from: 'guest' as const, text: p.text, at, via: p.via, mediaIds: [...p.mediaIds],
+      ...(workCheckKey && { relatesTo: { workCheckKey } }) }]
+    if (workCheckKey) return { ...c, transcript }
+    return { ...c, transcript, guestContactCount: c.guestContactCount + 1, ...afterGuest(c, 'guest.message_received', at) }
+  }),
 
   'guest.media_received': onCase((c, p, at) => ({
     ...c,
@@ -258,15 +261,24 @@ export const caseHandlers = {
     classificationConfidence: p.confidence,
   })),
 
-  'facts.asserted': onCase((c, p) => ({
-    ...c,
-    facts: p.assertions.reduce(withAssertion, c.facts),
-    factHistory: [...c.factHistory, ...p.assertions],
-    // An empty summary says nothing about the guest's situation, so it does not replace what is known.
-    ...(p.guestSummary !== undefined && p.guestSummary.length > 0 ? { guestSummary: [...p.guestSummary] } : {}),
-    ...optional('tone', p.tone),
-    ...optional('wantsHuman', p.wantsHuman),
-  })),
+  'facts.asserted': onCase((c, p) => {
+    const latest = c.transcript.at(-1)
+    const newOutage = c.playbookId === 'wifi' && c.owner.kind === 'agent' && c.status !== 'handed_over' &&
+      c.status !== 'resolved' && c.resolution.reportedWorked !== true && latest?.from === 'guest' && !latest.historical &&
+      c.facts['wifi.restored']?.value === true &&
+      p.source === 'perception' && p.assertions.some(a => a.key === 'wifi.restored' && a.value === false && (a.confidence ?? 0) >= 0.8)
+    const episode = newOutage ? freshWifiEpisode(c) : undefined
+    return {
+      ...c,
+      ...episode,
+      facts: p.assertions.reduce(withAssertion, episode?.facts ?? c.facts),
+      factHistory: [...c.factHistory, ...p.assertions],
+      // An empty summary says nothing about the guest's situation, so it does not replace what is known.
+      ...(p.guestSummary !== undefined && p.guestSummary.length > 0 ? { guestSummary: [...p.guestSummary] } : {}),
+      ...optional('tone', p.tone),
+      ...optional('wantsHuman', p.wantsHuman),
+    }
+  }),
 
   'media.analyzed': onCase((c, p) => {
     const media = withAnalysis(c.media, p)
@@ -329,7 +341,7 @@ export const caseHandlers = {
       answers: {},
       proposedAt: at,
     },
-    ...afterAgent(c, 'plan.proposed', at),
+    ...afterDecisionRequest(c, 'plan.proposed', at),
   })),
 
   // Only the plan that is on the table can be confirmed: a stale card, a superseded plan or a second tap
@@ -353,9 +365,11 @@ export const caseHandlers = {
   })),
 
   // reportedWorked carries no time of its own, so it always means "the answer to the latest check".
-  'resolution.check_sent': onCase((c, _p, at) => {
-    const { reportedWorked: _answerToEarlierCheck, ...resolution } = c.resolution
-    return { ...c, resolution: { ...resolution, checkSentAt: at }, lastAgentActivityAt: at }
+  'resolution.check_sent': (world, p, at, id) => changeCase(world, p.caseId, c => {
+    const { reportedWorked: _previousAnswer, workCheck: _previousWork, ...resolution } = c.resolution
+    const jobs = p.ticketIds.map(ticketId => ({ ticketId, reportCount: world.tickets[ticketId]?.reports.length ?? 0 }))
+    const workCheck = jobs.length ? { id, jobs, guestInputCount: guestInputCount(c) } : undefined
+    return { ...c, resolution: { ...resolution, checkSentAt: at, ...optional('workCheck', workCheck) }, lastAgentActivityAt: at }
   }),
 
   'resolution.reported': onCase((c, p, at) => ({
@@ -385,7 +399,7 @@ export const caseHandlers = {
   'human.offered': onCase((c, p, at) => ({
     ...c,
     humanOffer: { at, reason: p.reason },
-    ...afterAgent(c, 'human.offered', at),
+    ...afterDecisionRequest(c, 'human.offered', at),
   })),
 
   // The guest's own answer is the most reliable statement of whether they want a person.
@@ -427,7 +441,7 @@ export const caseHandlers = {
   'live.session_offered': onCase((c, p, at) => ({
     ...c,
     liveSession: { status: 'offered', openPoints: [...p.openPoints], missingEvidence: [] },
-    ...afterAgent(c, 'live.session_offered', at),
+    ...afterDecisionRequest(c, 'live.session_offered', at),
   })),
 
   'live.session_started': onCase((c, p, at) => ({
@@ -457,7 +471,7 @@ export const caseHandlers = {
       (v) => v.purpose === p.purpose,
       () => ({ purpose: p.purpose, status: 'requested', attempts: 0, at }),
     ),
-    ...afterAgent(c, 'verification.requested', at),
+    ...afterDecisionRequest(c, 'verification.requested', at),
   })),
 
   'verification.completed': onCase((c, p, at) => ({
@@ -510,7 +524,7 @@ export const caseHandlers = {
       status: 'offered',
       at,
     })),
-    ...afterAgent(c, 'compensation.offered', at),
+    ...afterDecisionRequest(c, 'compensation.offered', at),
   })),
 
   'compensation.answered': onCase((c, p, at) => ({

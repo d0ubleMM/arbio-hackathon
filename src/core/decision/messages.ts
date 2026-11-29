@@ -55,8 +55,8 @@ export const GUEST_TEXT = {
   today: { en: 'Today', de: 'Heute' },
   tomorrow: { en: 'Tomorrow', de: 'Morgen' },
   checkAfterWork: {
-    en: 'The work should be done now. Is everything working again? Please tell me briefly, then I can close this.',
-    de: 'Die Arbeiten sollten jetzt erledigt sein. Funktioniert wieder alles? Sag mir kurz Bescheid, dann kann ich das abschließen.',
+    en: 'The team has finished the work. Has that fixed the problem for you?',
+    de: 'Das Team meldet die Arbeiten als erledigt. Ist das Problem bei dir behoben?',
   },
   checkAfterSelfHelp: {
     en: 'Great that it helped. Is everything working properly now?',

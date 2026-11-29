@@ -63,6 +63,7 @@ describe('private pilot intelligence', () => {
     for (const [text, why] of [
       ['Wasser läuft auf den Boden.', 'safety'],
       ['Im Bad riecht es nach Gas.', 'safety'],
+      ['Das WLAN ist ausgefallen. Es brennt in der Wohnung.', 'safety'],
       ['Ich möchte mit einem Menschen sprechen.', 'guest_requested'],
       ['Ich bin total wütend.', 'guest_distress'],
       ['Mein Türcode ist 123456, ich komme nicht rein.', 'policy_block'],

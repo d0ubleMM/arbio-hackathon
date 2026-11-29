@@ -31,6 +31,7 @@ const GOOD = {
 interface Options {
   submitted?: MediaInput[]
   reference?: MediaInput[]
+  workPhase?: 'before' | 'progress' | 'after'
   purpose?: MediaPurpose
   narration?: string
   specs?: FactSpec[]
@@ -48,6 +49,7 @@ function analyzeWith(script: FakeApiScript, options: Options = {}) {
   })
   const result = perception.analyzeMedia({
     purpose: options.purpose ?? 'damage',
+    workPhase: options.workPhase,
     submitted: options.submitted ?? [photo('guest-photo', { room: 'bathroom' }), video('guest-video')],
     reference: options.reference ?? [photo('ref-bath', { room: 'bathroom' }), photo('ref-kitchen', { room: 'kitchen' })],
     narration: options.narration === undefined ? undefined : redacted(options.narration),
@@ -58,6 +60,17 @@ function analyzeWith(script: FakeApiScript, options: Options = {}) {
 }
 
 describe('analyzeMedia: what is sent', () => {
+  it('labels a visit-start photo as crew evidence and includes its scoped description as untrusted narration', async () => {
+    const {api,result} = analyzeWith({interactions:[answer(GOOD)]},{
+      purpose:'work_proof', workPhase:'before', reference:[], submitted:[photo('crew-sink')], narration:'Stain on the basin',
+    })
+    await result
+    const text = textsOf(api.interactions[0]!).join('\n')
+    expect(text).toContain('CRAFTSMAN 1')
+    expect(text).toContain('documents the starting condition')
+    expect(text).toContain('<<<BEGIN NARRATION>>>\nStain on the basin\n<<<END NARRATION>>>')
+  })
+
   it('interleaves reference pictures and submitted items with short labels, then the task', async () => {
     const { api, result } = analyzeWith({ interactions: [answer(GOOD)] }, { narration: 'Der Hahn tropft auch wenn er zu ist.' })
     await result

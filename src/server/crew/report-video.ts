@@ -5,6 +5,7 @@ import { fail } from '../http/respond'
 import type { AppEnv } from '../http/types'
 import { InvalidMedia, readBody } from '../pilot/media'
 import { MediaPreparationError } from '../pilot/media-sanitize'
+import { PhotoPreparationBusy } from '../engine/io/photo-capacity'
 import { prepareRepairImport, repairImportMaxBytes } from '../pilot/repair-import'
 import { RepairVideoError } from '../pilot/repair-video'
 
@@ -65,6 +66,7 @@ export function saveReportVideo(deps: HttpDeps, caseId: CaseId, clip: Prepared) 
 }
 
 export function reportMediaError(c: Context<AppEnv>, error: unknown) {
+  if (error instanceof PhotoPreparationBusy) return fail(c, 'rate_limited', 429)
   if (error instanceof MediaPreparationError || error instanceof RepairVideoError || error instanceof InvalidMedia) {
     if (error.status === 429) return fail(c, 'rate_limited', 429)
     return fail(c, error.status === 413 ? 'too_large' : error.status === 503 ? 'unavailable' : 'invalid_request', error.status)

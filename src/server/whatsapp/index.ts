@@ -52,6 +52,7 @@ export function openWhatsApp(
     send?: (phone: string, body: string, ref: string) => Promise<string>
     phone?: (id: CaseId, number: string, callback?: {requestId:string}) => Promise<string | undefined>
     phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
+  agentRooms?: import('../phone-handoff/agent-room').WhatsAppAgentCalls
   } = {},
 ) {
   if (!deps.redactor) throw Error('WhatsApp requires case redaction')
@@ -163,6 +164,7 @@ export function openWhatsApp(
       },
     },
     caseForIncomingCall(phone: string) {
+      if (closing) return
       const peer = db.peer(phone)
       if (!peer || cfg.crewPhones?.has(phone)) return
       const stay = deps.directory.getReservation(peer.stay)
@@ -179,6 +181,7 @@ export function openWhatsApp(
         'https://wa.me/'+cfg.whatsappNumber+'?text='+encodeURIComponent('AUFTRAG #'+crewTicketRef(ticket)) : undefined
     },
     senderForCase(id: CaseId) {
+      if (closing) return
       const p = db.destination(id, Number.MAX_SAFE_INTEGER)
       return p && !cfg.crewPhones?.has(p.phone) &&
         channel.valid(p.stay, p.guest) &&

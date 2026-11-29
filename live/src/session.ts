@@ -36,7 +36,7 @@ import type {
   LiveMediaRoom,
   LiveRoomAudio,
 } from './types.ts'
-import type { Conversation, OpenConversation } from './brain/conversation.ts'
+import { audioPhoneTool, type Conversation, type OpenConversation } from './brain/conversation.ts'
 import { Resampler } from './audio.ts'
 import { errorInfo } from './types.ts'
 import { checkToolCall, clientMessageSchema, parseClientMessage } from './validate.ts'
@@ -47,6 +47,7 @@ export interface SessionDeps {
   sink: LiveSessionSink
   logger: Logger
   brain: Brain
+  audioOnly?: true
   openConversation?: OpenConversation
   voiceIn: VoiceIn
   voiceOut: VoiceOut
@@ -352,6 +353,7 @@ export class LiveSession {
     }
     const m = parsed.message
     if (!this.helloSeen && m.type !== 'hello') return
+    if (this.deps.audioOnly && !['hello', 'audio_format', 'turn_end', 'end'].includes(m.type)) return
     switch (m.type) {
       case 'hello':
         if (this.deps.openConversation && !m.consent.geminiLive) {
@@ -359,7 +361,7 @@ export class LiveSession {
           this.dropSocket(socket, 4401)
           return
         }
-        this.onHello(m.consent.recording)
+        this.onHello(!this.deps.audioOnly && m.consent.recording)
         break
       case 'audio_format':
         this.clientAudioOk = m.encoding === 'pcm16' && m.sampleRate === 16000 && m.channels === 1
@@ -694,8 +696,12 @@ export class LiveSession {
         if (!current()) return
         const text = this.redactGuest(raw)
         if (!text) return
-        this.transcript.push({ speaker, text, at: iso(this.now()) })
-        this.history.push({ role: speaker, text })
+        // The telephone controller uses final guest captions for an immediate transfer.
+        // A later human call has its own consent and notes.
+        if (!this.deps.audioOnly) {
+          this.transcript.push({ speaker, text, at: iso(this.now()) })
+          this.history.push({ role: speaker, text })
+        }
         this.send({ type: 'caption', speaker, text, final: true })
       },
       interrupt: () => {
@@ -709,6 +715,7 @@ export class LiveSession {
         if (!current() || this.finishing) return false
         const scope = { brief: this.brief, instructedSteps: this.instructed }
         const decision = checkToolCall(raw, scope)
+        if (this.deps.audioOnly && decision.ok && !audioPhoneTool(decision.call.tool)) return false
         if (!decision.ok || decision.call.tool === 'say') return false
         // Only walk the validated, bounded tool shape. Mask identifying content in labels, observations,
         // summaries and lists of facts before the action can update either the screen or the case.
@@ -725,7 +732,7 @@ export class LiveSession {
       failed: () => { if (current()) void this.end('error') },
     }
     try {
-      conversation = open(this.brief, callbacks)
+      conversation = open(this.brief, callbacks, this.deps.audioOnly)
       this.conversation = conversation
     } catch {
       void this.end('error')
@@ -972,6 +979,7 @@ export class LiveSession {
       brief: this.brief,
       state: { ...this.state },
       facts: [...this.facts].map(([key, v]) => ({ key, ...v })),
+      activeStepId: this.lastInstruction?.stepId,
       instructedSteps: [...this.instructed],
       stepResults: [...this.stepResults].map(([stepId, v]) => ({ stepId, ...v })),
       capturedEvidence: [...this.evidenceDone],

@@ -1,7 +1,7 @@
 import WebSocket from 'ws'
 import { z } from 'zod'
 import type { BrainContext, BrainEvent, LiveConfig, LiveSessionBrief } from '../types.ts'
-import { contextText, describeEvent, functionDeclarations, mapCall, systemInstruction } from './gemini.ts'
+import { cameraCheck, contextText, describeEvent, functionDeclarations, mapCall, systemInstruction } from './gemini.ts'
 
 export interface Conversation {
   audio(pcm: Uint8Array): void
@@ -24,7 +24,11 @@ interface Callbacks {
   failed(): void
 }
 
-export type OpenConversation = (brief: LiveSessionBrief, callbacks: Callbacks) => Conversation
+export type OpenConversation = (brief: LiveSessionBrief, callbacks: Callbacks, audioOnly?: true) => Conversation
+
+export function audioPhoneTool(name: string): boolean {
+  return ['report_fact', 'instruct_step', 'report_step_result', 'finish'].includes(name)
+}
 
 const endpoint = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 const blob = z.object({ mimeType: z.string(), data: z.string().max(512 * 1024) })
@@ -57,21 +61,23 @@ function connectGoogle(apiKey: string): WebSocket {
 
 /** A single directly authenticated server-to-Google connection. Only bounded PCM and preview images cross it. */
 export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, connect = connectGoogle): OpenConversation {
-  return (brief, cb) => {
+  return (brief, cb, audioOnly) => {
     const socket = connect(config.apiKey)
-    const declarations = functionDeclarations(brief).filter(d => d.name !== 'say' && d.name !== 'wait').map(d => d.name === 'highlight' ? highlight : d)
+    const declarations = functionDeclarations(brief).filter(d => audioOnly ? audioPhoneTool(d.name) : d.name !== 'say' && d.name !== 'wait').map(d => d.name === 'highlight' ? highlight : d)
     const allowed = new Set(declarations.map(d => d.name))
     let ready = false
     let closed = false
     let pendingTools = 0
     let lastFrame = -Infinity
     let audioSent = false
-    let pendingFrame: { jpeg: string; ts: number; point?: string; changed: boolean } | undefined
+    let pendingFrame: { jpeg: string; ts: number; receivedAt: number; point?: string; changed: boolean } | undefined
     let frameId = 0
     let frameTs: number | undefined
     let holdFrameUntil = 0
     let frameTimer: ReturnType<typeof setTimeout> | undefined
     let observeTimer: ReturnType<typeof setTimeout> | undefined
+    let receivedFrameAt = -Infinity
+    let needsObservation = false
     let lastCue = -Infinity
     let modelSpeaking = false
     let guestSpokeAt = -Infinity
@@ -79,7 +85,9 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       clearTimeout(frameTimer)
       clearTimeout(observeTimer)
       frameTimer = undefined
+      observeTimer = undefined
       pendingFrame = undefined
+      needsObservation = false
       frameTs = undefined
       holdFrameUntil = 0
     }
@@ -113,7 +121,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     }
     socket.on('open', () => write({ setup: {
       model: 'models/' + config.model.replace(/^models\//, ''), generationConfig: { responseModalities: ['AUDIO'] },
-      systemInstruction: { parts: [{ text: systemInstruction(brief, true) }] },
+      systemInstruction: { parts: [{ text: systemInstruction(brief, true, audioOnly) }] },
       inputAudioTranscription: {}, outputAudioTranscription: {}, tools: [{ functionDeclarations: declarations }],
     } }))
     socket.on('message', raw => {
@@ -126,7 +134,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
           ready = true
           clearTimeout(timer)
           cb.ready()
-          turn(contextText({ kind: 'start' }, cb.context()))
+          turn(contextText({ kind: 'start' }, cb.context(), audioOnly))
         }
         if (!ready) return
         const data = message.serverContent
@@ -162,6 +170,23 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     })
     socket.on('error', fail)
     socket.on('close', fail)
+    function observeChangedScene() {
+      observeTimer = undefined
+      if (closed || !cb.active() || !cb.cameraOn() || frameTs === undefined) return
+      const now = Date.now()
+      // A stable camera sends heartbeats. Resume on the next frame if the feed stalled during speech.
+      if (pendingFrame || now - receivedFrameAt >= 4000) return
+      const delay = Math.max(lastCue + 4000 - now, guestSpokeAt + 2000 - now, modelSpeaking || pendingTools ? 700 : 0)
+      if (delay > 0) {
+        observeTimer = setTimeout(observeChangedScene, delay)
+        return
+      }
+      needsObservation = false
+      lastCue = now
+      const focus = cameraCheck(cb.context())
+      turn(['Look at frame ' + frameId + '. Respond briefly only if something relevant to the case has visibly changed.', focus]
+        .filter(Boolean).join(' '))
+    }
     function transmitFrame() {
       frameTimer = undefined
       const next = pendingFrame
@@ -170,25 +195,24 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       lastFrame = Date.now()
       frameId++
       frameTs = next.ts
+      receivedFrameAt = next.receivedAt
+      needsObservation ||= next.changed
       write({ realtimeInput: { video: { mimeType: 'image/jpeg', data: next.jpeg } } })
       if (next.point) {
         clearTimeout(observeTimer)
+        observeTimer = undefined
+        needsObservation = false
         holdFrameUntil = lastFrame + 4000
         turn(next.point + ' Use frame number ' + frameId + ' for a highlight on this image.')
-      } else if (next.changed && lastFrame - lastCue >= 4000) {
-        lastCue = lastFrame
-        clearTimeout(observeTimer)
-        observeTimer = setTimeout(() => {
-          if (!closed && cb.active() && cb.cameraOn() && !modelSpeaking && Date.now() - guestSpokeAt > 2000) {
-            turn('Look at frame ' + frameId + '. Respond briefly only if the visible indicator or result relevant to the case has changed.')
-          }
-        }, 700)
+      } else if (needsObservation && !observeTimer) {
+        // A scene can change during speech or the cue cooldown and then stay perfectly still.
+        observeTimer = setTimeout(observeChangedScene, 700)
       }
     }
     function frame(jpeg: string, ts: number, changed = false, point?: string) {
-      if (!ready || closed || !jpeg.startsWith('/9j/')) return
+      if (audioOnly || !ready || closed || !jpeg.startsWith('/9j/')) return
       // Keep a marked image until it has actually been sent. Previews never displace a guest gesture.
-      if (point || !pendingFrame?.point) pendingFrame = { jpeg, ts, point, changed: changed || !!pendingFrame?.changed }
+      if (point || !pendingFrame?.point) pendingFrame = { jpeg, ts, receivedAt: Date.now(), point, changed: changed || !!pendingFrame?.changed }
       if (point) { clearTimeout(frameTimer); frameTimer = undefined; holdFrameUntil = 0 }
       if (frameTimer) return
       const delay = Math.max(lastFrame + 1000, holdFrameUntil) - Date.now()
@@ -209,6 +233,11 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       },
       event(event) {
         if (!ready || event.kind === 'start' || event.kind === 'observe') return
+        if (audioOnly) {
+          if (event.kind === 'time_low') turn('The call is nearly out of time. Summarize the spoken observations and finish.')
+          else if (event.kind === 'utterance') turn(event.text)
+          return
+        }
         if (event.kind === 'camera' && !event.on) clearCamera()
         if (event.kind === 'point') return frame(event.frame.jpegBase64, event.frame.ts, false, describeEvent(event))
         if (event.kind === 'camera' && event.on) return // The first actual frame starts the visual check.

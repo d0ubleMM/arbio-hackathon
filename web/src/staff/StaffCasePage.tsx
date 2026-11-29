@@ -419,6 +419,7 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
           <li key={message.id} className={['transcript__item', `from-${message.from}`, message.historical && 'is-earlier'].filter(Boolean).join(' ')}>
             <p className="transcript__meta">
               <span>{message.sentBy ?? t(`case.from.${message.from}`)}</span>
+              {message.earlierWorkCheckFeedback && <span className="quiet">{t('case.earlierWorkCheck')}</span>}
               {message.historical && <span className="quiet">{t('case.earlier')}</span>}
               <time className="num quiet">{formatWhen(message.at, now, lang)}</time>
             </p>

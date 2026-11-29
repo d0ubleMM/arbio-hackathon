@@ -36,3 +36,27 @@
 .crew-repair-detail summary{cursor:pointer;padding:.4rem 0}
 .crew-repair-detail .pl-repair-video{width:100%;max-height:22rem;object-fit:contain}
 .crew-repair-detail .pl-repair-video[hidden]{display:none}
+
+.crew-visit {max-width:33rem;border-inline-start:3px solid #93ad9c;padding-inline-start:1rem;margin-block:1.3rem}
+.crew-visit h3 {margin:0}
+.crew-visit-form fieldset {min-width:0;display:grid;gap:.55rem;padding:0;border:0;margin:0}
+.crew-visit-form legend,.crew-case-picker {font-weight:600}
+.crew-visit-form legend {padding:0;margin-block-end:.4rem}
+.crew-visit-phases,.crew-file-actions {display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.crew-visit-phases label {display:inline-flex;align-items:center;gap:.4rem;padding:.55rem .7rem;border:1px solid #b6c6bc;border-radius:.45rem;font-size:.92rem;font-weight:500;cursor:pointer}
+.crew-visit-phases label:has(input:checked) {border-color:#234c3f;background:#e7f0e9}
+.crew-visit-phases label:has(input:disabled) {opacity:.55}
+.crew-visit-phases input {width:auto;margin:0;accent-color:#234c3f}
+.crew-visit-form .crew-file-pick {display:inline-flex;position:relative;padding:.65rem .8rem;border-radius:.45rem;border:1px solid #97a79d;color:#234c3f;font-weight:500;cursor:pointer}
+.crew-file-pick input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0}
+.crew-file-pick:focus-within {outline:3px solid #5479b0;outline-offset:2px}
+.crew-visit-preview {display:block;max-width:100%;max-height:15rem;object-fit:contain;border-radius:.45rem}
+.crew-visit-form small {color:#40564a}
+.crew-visit-form audio {max-width:100%}
+.crew-visit-saved,.crew-case-picker {display:grid;gap:.55rem;margin:1rem 0}
+.crew-case-picker select {max-width:100%;font:inherit;padding:.7rem;border:1px solid #97a79d;border-radius:.4rem;background:white}
+.crew-visit-saved p {margin:0}
+@media (min-width:360px) {
+  .crew-visit-form fieldset:first-of-type .crew-visit-phases {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.25rem}
+  .crew-visit-form fieldset:first-of-type .crew-visit-phases label {justify-content:center;gap:.25rem;padding-inline:.25rem;min-height:2.75rem;box-sizing:border-box;white-space:nowrap}
+}

@@ -1,4 +1,5 @@
 import type { CaseState, CompensationState, PlanStep, Playbook, TranscriptEntry, WorkRule } from './contracts'
+import { isGuestTurn } from './guest-turns'
 
 // Match the requested action and its financial object together. Asking for a repair in
 // a sentence that also mentions a price, a policy or someone else's refund is common.
@@ -64,7 +65,7 @@ export function compensationRequestTurn(c: Pick<CaseState, 'transcript'>): Trans
   let request: TranscriptEntry | undefined
   for (let i = c.transcript.length - 1; i >= 0; i--) {
     const entry = c.transcript[i]
-    if (entry.from !== 'guest') continue
+    if (!isGuestTurn(entry)) continue
     const stance = compensationRequest(entry.text)
     if (stance === false) break
     if (stance === true) request = entry
@@ -87,6 +88,13 @@ export function currentCompensationEntry(c: CaseState, entry: CompensationState)
   if (!turn) return false
   // Previously materialised snapshots have no reference. Only use documentary evidence predating the entry.
   return entry.requestReference === undefined ? turn.at < entry.at : entry.requestReference === requestReference(turn)
+}
+
+/** A current guest claim still awaiting a decision or their answer. */
+export function outstandingCompensation(c: CaseState): boolean {
+  if (!guestRequestedCompensation(c)) return false
+  const current = c.compensation.filter(item => currentCompensationEntry(c, item))
+  return current.length === 0 || current.some(item => item.status === 'proposed' || item.status === 'approved' || item.status === 'offered')
 }
 
 export function isCompensationWork(rule: Pick<WorkRule, 'skill'>): boolean {
