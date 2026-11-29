@@ -14,6 +14,7 @@ export type TaskName =
   | 'classify'
   | 'extract_facts'
   | 'analyze_media'
+  | 'cleaning_comparison'
   | 'contractor_message'
   | 'staff_answer'
   | 'external_message'
@@ -130,6 +131,8 @@ function isRetryable(failure: GeminiError): boolean {
 }
 
 export interface JsonCall {
+  /** Checked before each provider submission, including retries after a consent change. */
+  active?: () => boolean
   task: TaskName
   model: string
   /** The fixed instruction block of the task. */
@@ -188,6 +191,7 @@ async function interact(runtime: Runtime, call: JsonCall, signal: AbortSignal): 
 }
 
 function buildRequest(call: JsonCall, withThinking: boolean): InteractionRequest {
+  if (call.active && !call.active()) throw new GeminiError('invalid_response')
   const request: InteractionRequest = {
     model: call.model,
     system_instruction: call.system,

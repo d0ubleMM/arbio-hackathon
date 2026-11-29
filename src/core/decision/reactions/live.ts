@@ -151,7 +151,8 @@ function reference(c: CaseState, deps: CoreDeps): LiveSessionBrief['reference'] 
     .map((m) => {
       const room = clip(m.room, BRIEF_LIMITS.room)
       const label = clip(m.source, BRIEF_LIMITS.label)
-      return { mediaRef: m.mediaId, ...(room === '' ? {} : { room }), ...(label === '' ? {} : { label }) }
+      return { mediaRef: m.mediaId, ...(room === '' ? {} : { room }), ...(label === '' ? {} : { label }),
+        ...(m.cleaningComparisonApproved && (m.source === 'cleaning' || m.source === 'inspection') ? { cleaningComparisonApproved: true as const } : {}) }
     })
 }
 
