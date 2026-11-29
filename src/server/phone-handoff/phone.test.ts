@@ -1550,3 +1550,32 @@ it.each(['automatic', 'desk', 'unclear', 'withdrawn'] as const)(
     } finally { await f.close() }
   },
 )
+
+it.each([
+  ['Ja, bitte schicken Sie den Techniker.', false, true],
+  ['Ja, bitte, schicken Sie den Techniker.', false, true],
+  ['Ja, aber schicken Sie keinen Techniker.', false, false],
+  ['Ja, bitte schicken Sie die Reinigungskraft.', false, false],
+  ['Ja, bitte schicken Sie den Elektriker.', false, false],
+  ['Ja, bitte schicken Sie den Techniker, wenn ich zu Hause bin.', false, false],
+  ['Ja, bitte schicken Sie den Techniker?', false, false],
+  ['Nein.', false, false],
+  ['Danke.', false, false],
+  ['Ja, bitte schicken Sie den Techniker.', true, false],
+] as const)('matches a guest repeating the specific desk offer (%s, intervening question %s)', async (answer, question, filed) => {
+  const f = await fixture(false)
+  try {
+    const concern = 'Der Wasserhahn im Badezimmer tropft.'
+    const turn = (speaker:'guest'|'staff', text:string, at:number) => ({speaker,text,at,reliable:true})
+    const offer = 'Ich schicke heute einen Techniker, der den tropfenden Wasserhahn im Badezimmer repariert.'
+    const result = await fileAgreedTurns(f.deps,f.id,asId<StaffId>('desk'),randomUUID(),[
+      turn('guest',concern,1),turn('staff',offer,2),
+      ...(question ? [turn('staff','Können Sie mich noch hören?',3)] : []),
+      turn('guest',answer,4),turn('guest','Danke, tschüss.',5),
+    ],false,{deskIntake:true})
+    expect(result.state).toBe(filed ? 'filed' : 'review')
+    if (filed) expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{team:'guest_comms',
+      title:'Maintenance · ' + concern, brief:{problem:['Maintenance · ' + offer,'Guest: ' + concern]}}])
+    else expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
+  } finally { await f.close() }
+})

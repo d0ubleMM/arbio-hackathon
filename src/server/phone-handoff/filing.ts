@@ -44,6 +44,20 @@ const normalized = (text: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
+// An affirmative request may repeat the offered team. Match the full response so a caveat,
+// condition, question or a different trade cannot turn it into approval.
+function repeatsOffer(text: string, pending: ProposedStep[]): boolean {
+  if (text.includes('?') || !pending.length) return false
+  const request = /^(?:ja (?:bitte )?(?:schicken|senden) sie (?:bitte )?(?:den|die|das|einen|eine) |yes (?:please )?send (?:the |a )?)(techniker(?:in)?|haustechnik|technician|maintenance team|reinigung(?:skraft|steam)?|cleaner|cleaning team|team vor ort|local team|klempner|plumber|elektriker|electrician)(?: bitte| please)?$/u.exec(normalized(text))
+  if (!request) return false
+  const recipient = request[1]!
+  const task = /reinigung|clean/u.test(recipient) ? 'cleaning' : /team vor ort|local team/u.test(recipient) ? 'local_team' : 'maintenance'
+  if (!pending.every(step => step.action.kind === 'task' && step.action.task === task)) return false
+  const trade = /klempner|plumber/u.test(recipient) ? /klempner|sanitär|plumb/iu :
+    /elektriker|electrician/u.test(recipient) ? /elektrik|electric/iu : undefined
+  return !trade || pending.every(step => trade.test(step.evidence))
+}
+
 const retract =
   /\b(?:no|never mind|don't|not|cancel|instead|nein|nicht|doch nicht|stattdessen|abbrechen|stornieren)\b/i
 const commitment =
@@ -128,9 +142,11 @@ export async function fileAgreedTurns(
   const promises: ProposedStep[] = [],
     byTeam = new Set<string>()
   let ambiguous = !turns.length
+  let guestIssue: string | undefined
   if (turns.length) {
     const sentences = new Intl.Segmenter(c.language.startsWith('de') ? 'de' : 'en', { granularity: 'sentence' })
     let pending: ProposedStep[] = []
+    let priorGuestIssue: string | undefined
     for (const turn of turns) {
       const text = redact(turn.text)
       if (retract.test(text) && (pending.length || promises.length)) {
@@ -140,9 +156,13 @@ export async function fileAgreedTurns(
       }
       if (turn.speaker === 'guest') {
         if (pending.length) {
-          if (turn.reliable && yes.test(text)) promises.push(...pending)
-          else ambiguous = true
+          if (turn.reliable && (yes.test(text) || (!!guards.deskIntake && repeatsOffer(text, pending)))) {
+            promises.push(...pending)
+            guestIssue ??= priorGuestIssue
+          } else ambiguous = true
           pending = []
+        } else if (guards.deskIntake && !promises.length && turn.reliable && text.trim() && !yes.test(text)) {
+          priorGuestIssue = text.slice(0, 500)
         }
         continue
       }
@@ -192,9 +212,7 @@ export async function fileAgreedTurns(
   const result: string[] = []
   const events: NewEvent[] = []
   if (!ambiguous && guards.deskIntake) {
-    const lastIssue = turns.findLast(turn =>
-      turn.speaker === 'guest' && turn.reliable && turn.text.trim() && !yes.test(turn.text.trim()))
-    const ticket = deskIntakeTicket(deps, c, call, unique, lastIssue ? redact(lastIssue.text).slice(0, 500) : undefined)
+    const ticket = deskIntakeTicket(deps, c, call, unique, guestIssue)
     events.push({actor:{kind:'system',component:'case-phone'},payload:ticket})
     result.push(ticket.ticketId)
   } else if (!ambiguous) {
