@@ -21,7 +21,7 @@ import { selfHelpAttempts, stepAttributes } from './selfhelp'
 import { asksForOwnStep } from './wifi-reply'
 import { heatingNotice } from './reactions/heating-notice'
 import { describe } from './describe'
-import { firstVisualOffer } from './visual-intake'
+import { firstVisualOffer, guestDeclinedCamera } from './visual-intake'
 
 /**
  * THE MENU: every move the agent may make next, deterministic and ordered by preference. Each entry points
@@ -232,7 +232,7 @@ function mediaMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAc
   if (media.request === 'always' && !hasGuestMedia && asked < 2) moves.push({ type: 'request_media', purpose: media.purpose })
   // A guest who already sent a picture is not asked for one; an unclear picture leads to the live session instead.
   if (media.request === 'when_unclear' && factsMissing && asked === 0 && !hasGuestMedia) moves.push({ type: 'request_media', purpose: media.purpose })
-  if (latestAnalysis(c)?.verdict === 'unclear' && media.offerLiveSessionWhenUnclear && c.liveSession === undefined) {
+  if (latestAnalysis(c)?.verdict === 'unclear' && media.offerLiveSessionWhenUnclear && c.liveSession === undefined && !guestDeclinedCamera(c)) {
     moves.push({ type: 'offer_live_session' })
   }
   return moves

@@ -2658,6 +2658,10 @@ it('chooses a case entirely in WhatsApp, then renews the exact camera link acros
     const unrelated = Object.values(h.engine.world().cases).find(c => c.channel==='whatsapp')!
     await h.staff(unrelated.id,'Wir prüfen den Wasserhahn.')
     await h.channel.flush()
+    await receive('Ich möchte einen Videochat starten.')
+    expect(sentLinks()).toHaveLength(1)
+    expect(lastMenu().text).toContain('Der Wasserhahn im Badezimmer tropft.')
+    expect(lastMenu().text).toContain('Die Heizung bleibt kalt.')
     await h.callback('status',{channel:'whatsapp',from:sender,to:handset,message_uuid:firstLink.id,
       timestamp:h.clock.now().toISOString(),status:'rejected'})
     expect(db.prepare('SELECT state FROM outbound WHERE ref=?').get(firstLink.ref)?.state).toBe('failed')
@@ -2975,12 +2979,24 @@ it('invites the guest to show a dirty spot in its room with one private camera l
 
 it.each([
   'Die Heizung funktioniert nicht, aber bitte kein Video. Ich möchte nur schreiben.',
+  'Die Heizung funktioniert nicht. Ich möchte die Kamera nicht einschalten.',
+  "The heater is broken. I don't want a video call.",
+  'The shower is dirty. I don’t want to use the camera.',
   'Die Heizung funktioniert wieder. Es ist nicht mehr kalt.',
   'Das Bad ist nicht dreckig, es ist alles sauber.',
 ])('respects a declined camera or a resolved complaint: %s', async text => {
   const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true, availableLive)
   await h.callback('inbound', h.incoming(text))
   expect(h.sent.filter(row => row.text.includes('#invite='))).toHaveLength(0)
+})
+
+it('keeps a camera refusal when a guest describes the fault again and honours a later explicit request', async () => {
+  const h = await service(undefined, {testLanguage:'de'}, undefined, false, {}, true, availableLive)
+  await h.callback('inbound',h.incoming('Die Heizung funktioniert nicht. Ich möchte die Kamera nicht einschalten.'))
+  await h.callback('inbound',h.incoming('Es ist immer noch kalt, die Heizung funktioniert nicht.'))
+  expect(h.sent.filter(m=>m.text.includes('#invite='))).toHaveLength(0)
+  await h.callback('inbound',h.incoming('Bitte sende mir einen Kameralink.',randomUUID(),{context:{message_uuid:h.sent.at(-1)!.id}}))
+  expect(h.sent.filter(m=>m.text.includes('#invite='))).toHaveLength(1)
 })
 
 it('migrates an undelivered native camera invitation to a direct camera reply and preserves voice notes', async () => {

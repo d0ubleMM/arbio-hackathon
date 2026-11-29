@@ -33,7 +33,7 @@ import { SendError, type WhatsAppConfig } from './provider'
 import { videoRequestRef, type guestVideo } from './guest-video'
 import { classifyGuestTurn } from '../voice-handover/interpret'
 import { whatsAppCallLink } from '../phone-handoff/agent-room'
-import { callbackCode, guestContact } from './contact'
+import { callbackCode, guestContact, repeatsCameraLink } from './contact'
 import {createCrewChat,type CrewTools} from './crew'
 import type {CrewScope} from './crew-state'
 
@@ -123,10 +123,11 @@ export function createGuestWhatsApp(
   }
 
   // The previous offer may belong to an ordinary web case with no row in the WhatsApp chats table.
-  function cameraRequestCase(cases: CaseState[], peer: Peer, at: number, quote?: string, promptCase?: CaseId) {
+  function cameraRequestCase(cases: CaseState[], peer: Peer, at: number, repeat: boolean, quote?: string, promptCase?: CaseId) {
+    if (!quote && !repeat && cases.length > 1) return null
     const offers = db.cameraOffers(peer.phone, peer.stay, at, quote)
     if (quote) return cases.find(cs => cs.id === (offers[0] ?? promptCase)) ?? null
-    if (offers.length) {
+    if (repeat && offers.length) {
       const active = cases.filter(cs => offers.includes(cs.id))
       // Never substitute a different older case for a closed latest offer.
       return active.length === 1 && active[0]!.id === offers[0] ? active[0] : null
@@ -311,7 +312,8 @@ export function createGuestWhatsApp(
     const video = !urgent && (roomLink?.mode === 'video' || contact === 'video' || contact === 'video_link' || !!quotedResend)
     if (video) {
       const cases = cameraCases(stay, at)
-      const target = cameraRequestCase(cases, peer, at, m.context?.message_uuid, lastPrompt?.caseId)
+      const repeat = contact === 'video_link' && repeatsCameraLink(original)
+      const target = cameraRequestCase(cases, peer, at, repeat, m.context?.message_uuid, lastPrompt?.caseId)
       if (target !== undefined) {
         if (!target || !offerCamera(target, from, messageId)) {
           // The outbox stores only the candidate IDs. The number stays bound to its original case across delivery retries.
