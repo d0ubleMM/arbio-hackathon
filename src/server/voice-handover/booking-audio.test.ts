@@ -32,12 +32,16 @@ async function fixture(useTurn = false) {
   function command(room: typeof call, action: 'join' | 'return', cookie = staff) {
     return app.request(room.staffUrl+'/'+action, {method:'POST',headers:{cookie,'content-type':'application/json','x-requested-with':'backoffice'},body:JSON.stringify({callId:room.call})})
   }
-  const peer = (url: string, cookie = '') => ({url, cookie, connection:randomUUID(), seq:0, stream:''})
+  const peer = (url: string, cookie = '') => ({
+    url, cookie, owner: cookie && h.deps.tokens.verifyStaffSession(cookie.split('=')[1]!)?.sessionRef,
+    connection:randomUUID(), seq:0, stream:'',
+  })
   async function packet(p: ReturnType<typeof peer>, room: typeof call, bytes = new Uint8Array(), options: {
     leave?:boolean; headers?:Record<string,string>; body?:ReadableStream<Uint8Array>
   } = {}) {
     const headers = {origin:'https://desk.test','content-type':AUDIO_TYPE,'x-requested-with':'backoffice','x-audio-connection':p.connection,
-      'x-audio-sequence':String(++p.seq),'x-audio-cursor':'0','x-audio-stream':p.stream,'x-call-id':room.call,cookie:p.cookie,...options.headers}
+      'x-audio-sequence':String(++p.seq),'x-audio-cursor':'0','x-audio-stream':p.stream,'x-call-id':room.call,
+      ...(p.owner && {'x-call-owner':p.owner}), cookie:p.cookie,...options.headers}
     const url = new URL(p.url+'/audio'+(options.leave ? '?leave=1' : ''),'http://localhost')
     const req = new Request(url, {method:'POST',headers,body:options.body ?? bytes,duplex:'half'} as RequestInit)
     const response = await app.fetch(req)
@@ -87,7 +91,7 @@ it('exchanges PCM only after both sides join and acknowledge their counterpart, 
 })
 
 it('isolates active bookings, duplicate devices, staff sessions and operator replacements', async () => {
-  const { h, call, ring, staff, colleague, command, peer, packet } = await fixture()
+  const { h, app, call, ring, staff, colleague, command, peer, packet } = await fixture()
   const other = await ring('r_south')
   await command(call,'join')
   await command(other,'join',colleague)
@@ -104,6 +108,13 @@ it('isolates active bookings, duplicate devices, staff sessions and operator rep
   h.deps.tokens.revokeStaffSession(staff.split('=')[1]!)
   expect((await packet(s,call)).status).toBe(401)
   expect((await command(call,'join',colleague)).status).toBe(200)
+  // Updating the browser cookie must not enrol the already running microphone as the new owner.
+  expect((await packet({...s,cookie:colleague},call,Uint8Array.of(1,2))).status).toBe(409)
+  const lateTurn = await app.request(call.staffUrl+'/turn', {method:'POST',headers:{
+    cookie:colleague, 'x-requested-with':'backoffice', 'x-call-id':call.call, 'x-call-owner':s.owner!,
+    'content-type':'audio/wav', 'x-turn-id':randomUUID(),
+  },body:new Uint8Array(2)})
+  expect(lateTurn.status).toBe(409)
   const next = peer(call.staffUrl,colleague)
   expect((await packet(next,call)).headers.get('x-audio-peer')).toBe('0')
   // The previous occupant's speech and delayed guest packets cannot enter the new conversation.
@@ -142,4 +153,27 @@ it('rejects oversized, cross-origin or unauthorized packets and drops audio afte
   const retained=await packet(s,call)
   expect(retained.status).toBe(204)
   expect(retained.headers.get('x-audio-peer')).toBe('0')
+})
+
+it('cancels an incomplete audio upload at its server deadline and accepts the next packet', async () => {
+  const {call, command, peer, packet} = await fixture()
+  await command(call,'join')
+  const guest = peer(call.guestUrl)
+  let pendingRead!: () => void
+  const reading = new Promise<void>(resolve => { pendingRead = resolve })
+  const cancelled = vi.fn()
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(Uint8Array.of(1, 2)) },
+    pull() { pendingRead() },
+    cancel: cancelled,
+  }, {highWaterMark: 0})
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']})
+  try {
+    const response = packet(guest,call,undefined,{body})
+    await reading
+    await vi.advanceTimersByTimeAsync(3000)
+    expect((await response).status).toBe(408)
+    expect(cancelled).toHaveBeenCalledTimes(1)
+    expect((await packet(guest,call)).status).toBe(204)
+  } finally { vi.useRealTimers() }
 })

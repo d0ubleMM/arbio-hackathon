@@ -1,9 +1,25 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { CaseId } from '@core/contracts'
+import { readLimited } from '../http/body'
 
 export const AUDIO_TYPE = 'audio/l16;rate=24000;channels=1'
 export const MAX_AUDIO_PACKET = 15_360 // 320 ms of mono 24 kHz signed, network-order PCM.
+
+/** Stop the body reader too, so a stalled upload releases its transfer slot on either audio route. */
+export async function readCallAudioPacket(request: Request) {
+  const deadline = new AbortController()
+  const timer = setTimeout(() => deadline.abort(), 3000)
+  try {
+    const body = await readLimited(request, MAX_AUDIO_PACKET, AbortSignal.any([request.signal, deadline.signal]))
+    if (body.ok) return body
+    const status = deadline.signal.aborted ? 408 : body.reason === 'too_large' ? 413 : 400
+    return { ok: false, status } as const
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const packetTtl = 800
 const peerTtl = 3_000
 const maxRooms = 256

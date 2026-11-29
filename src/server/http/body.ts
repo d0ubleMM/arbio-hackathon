@@ -12,26 +12,34 @@ export type BodyResult = { ok: true; bytes: Uint8Array } | { ok: false; reason: 
  * Reads the raw body and stops as soon as it grows past maxBytes, so an oversized upload is never held in
  * memory. A declared Content-Length above the limit is refused before reading.
  */
-export async function readLimited(request: Request, maxBytes: number): Promise<BodyResult> {
+export async function readLimited(request: Request, maxBytes: number, signal?: AbortSignal): Promise<BodyResult> {
   const declared = Number(request.headers.get('content-length') ?? Number.NaN)
   if (Number.isFinite(declared) && declared > maxBytes) return { ok: false, reason: 'too_large' }
   if (request.body === null) return { ok: true, bytes: new Uint8Array(0) }
   const reader = request.body.getReader()
+  const cancel = () => { void reader.cancel().catch(() => {}) }
   const chunks: Uint8Array[] = []
   let size = 0
   try {
+    signal?.addEventListener('abort', cancel, { once: true })
+    if (signal?.aborted) cancel()
     for (;;) {
       const { done, value } = await reader.read()
+      if (signal?.aborted) return { ok: false, reason: 'unreadable' }
       if (done) break
       size += value.byteLength
       if (size > maxBytes) {
-        await reader.cancel().catch(() => undefined)
+        if (signal) cancel()
+        else await reader.cancel().catch(() => undefined)
         return { ok: false, reason: 'too_large' }
       }
       chunks.push(value)
     }
   } catch {
     return { ok: false, reason: 'unreadable' }
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+    reader.releaseLock()
   }
   return { ok: true, bytes: concat(chunks, size) }
 }

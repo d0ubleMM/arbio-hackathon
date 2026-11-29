@@ -4,7 +4,7 @@ import './handover.css'
 import { GuestChatComposer } from '../pilot/GuestChatComposer'
 import { LiveDeskCoach, type Coaching } from './LiveDeskCoach'
 import { connectHandoverAudio, type HandoverAudioState } from './handoverAudio'
-import { openCallMicrophone, type CallMicrophone } from './turnCapture'
+import { openCallMicrophone, staffMicrophoneSeat, type CallMicrophone } from './turnCapture'
 
 type Phase = 'assistant' | 'waiting' | 'staff'
 export interface CallComposerSend {
@@ -49,7 +49,7 @@ interface CallView {
     steps: { kind: 'task' | 'clarify'; team?: string; title: string; evidence: string }[]
   }
 }
-interface Turn { key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean; composer?: 'sending' | 'retry' }
+interface Turn { ownerId?: string; key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean; composer?: 'sending' | 'retry' }
 class TranscriptionDisabled extends Error {}
 
 const strings = {
@@ -166,6 +166,7 @@ function CallControls({
   const micStopping = useRef<Promise<void> | undefined>(undefined)
   const [stream, setStream] = useState<MediaStream>()
   const microphoneCall = useRef<string | undefined>(undefined)
+  const microphoneStaff = useRef<ReturnType<typeof staffMicrophoneSeat>>(undefined)
   const [captureInterrupted, setCaptureInterrupted] = useState(false)
   const [opening, setOpening] = useState(false)
   const [micError, setMicError] = useState(false)
@@ -232,7 +233,8 @@ function CallControls({
 
   function updateView(data: CallView) {
     const previous = latest.current?.callId
-    const lostOwnership = role === 'staff' && latest.current?.ownsCall && !data.ownsCall
+    const lostOwnership = role === 'staff' && latest.current?.ownsCall &&
+      (!data.ownsCall || latest.current.ownerId !== data.ownerId)
     latest.current = data
     if (micBoundToCall && previous && (data.callId !== previous || data.phase === 'assistant' || lostOwnership)) {
       // The participant authorised this microphone and its pending audio for one conversation.
@@ -282,6 +284,7 @@ function CallControls({
         headers.set('x-turn-id', turn.key)
         if (turn.callId) headers.set('x-call-id', turn.callId)
         if (turn.questionId) headers.set('x-question-id', turn.questionId)
+        if (turn.ownerId) headers.set('x-call-owner', turn.ownerId)
         const audioTurn = turn.body instanceof Blob
         headers.set('content-type', audioTurn ? 'audio/wav' : 'application/json')
         const controller = new AbortController()
@@ -315,11 +318,12 @@ function CallControls({
     return inFlight.current
   }
 
-  function enqueue(body: string | Blob, questionId?: string, key: string = crypto.randomUUID(), composer?: 'sending'): Turn | false {
+  function enqueue(body: string | Blob, options: { questionId?: string; ownerId?: string; key?: string; composer?: 'sending' } = {}): Turn | false {
+    const { questionId, ownerId, key = crypto.randomUUID(), composer } = options
     const previous = pending.current.find(turn => turn.key === key)
     if (previous) return previous
     if (!active.current || !captureEnabled.current || pending.current.length >= 6) return false
-    const turn: Turn = { body, key, callId: latest.current?.callId, questionId, composer }
+    const turn: Turn = { body, key, callId: latest.current?.callId, ownerId, questionId, composer }
     pending.current.push(turn)
     setCount(pending.current.length)
     if (pending.current.length === 6) {
@@ -371,7 +375,7 @@ function CallControls({
     const send: CallComposerSend = {
       async deliver(text, key) {
         if (composerSendRef.current !== send || !active.current || busyRef.current || !captureEnabled.current || !latest.current?.ownsCall || latest.current.callId !== callId) return false
-        const turn = enqueue(text, undefined, key, 'sending')
+        const turn = enqueue(text, {key, composer: 'sending'})
         if (!turn) return false
         turn.composer = 'sending'
         await drain()
@@ -405,7 +409,8 @@ function CallControls({
   const teamCall = !!callId && (phase === 'waiting' || phase === 'staff')
   const caseWithTeam = guestCaseHandler === 'team'
   const mainTeamCall = explicitTeamAudio && (teamCall || caseWithTeam)
-  const canUseMic = maySpeak && (!guestChat || teamCall) && (mainTeamCall ? enterRoom : canTranscribe || enterRoom)
+  const ownerId = role === 'staff' ? view?.ownerId : undefined
+  const canUseMic = maySpeak && (role !== 'staff' || !!ownerId) && (!guestChat || teamCall) && (mainTeamCall ? enterRoom : canTranscribe || enterRoom)
     && typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof AudioContext === 'function' && typeof AudioWorkletNode === 'function'
   const micAction = enterRoom ? t.joinAudio : t.dictate
   const micHint = enterRoom
@@ -414,19 +419,24 @@ function CallControls({
 
   async function startMic() {
     if (mic.current || !canUseMic || pending.current.length >= 6) return
+    const seat = role === 'staff' ? staffMicrophoneSeat(view) : undefined
+    if (role === 'staff' && !seat?.current(latest.current)) return
     const attempt = ++micGeneration.current
+    microphoneStaff.current = seat
     microphoneCall.current = callId
     const controller = new AbortController()
     micOpening.current = controller
     const stillCurrent = () => (!micBoundToCall || latest.current?.callId === callId) &&
-      (role !== 'staff' || latest.current?.ownsCall === true) && (!guestChat || latest.current?.phase !== 'assistant')
+      (!seat || seat.current(latest.current)) && (!guestChat || latest.current?.phase !== 'assistant')
     const requirePeer = standardCaseCall && enterRoom && httpsAudio
     peerConnected.current = false
     setAudioAccessLost(false)
     const captureCurrent = () => audioCaptureEnabled.current && stillCurrent() && (!requirePeer || peerConnected.current)
     setOpening(true); setMicError(false); setQueuePaused(false)
     try {
-      const device = await openCallMicrophone(blob => {if (captureCurrent()) enqueue(blob)}, () => {
+      const device = await openCallMicrophone(blob => {
+        if (captureCurrent()) enqueue(blob, { ownerId: requirePeer ? seat?.ownerId : undefined })
+      }, () => {
         if (!active.current || attempt !== micGeneration.current) return
         setMicError(true); void stopMic()
       }, undefined, captureCurrent, controller.signal)
@@ -481,7 +491,8 @@ function CallControls({
   }, [canUseMic, callId, micBoundToCall])
 
   useEffect(() => {
-    if (!enterRoom || !stream || !callId || (micBoundToCall && microphoneCall.current !== callId)) { setPeerState(undefined); return }
+    const seat = microphoneStaff.current
+    if (!enterRoom || !stream || !callId || (micBoundToCall && microphoneCall.current !== callId) || (seat && !seat.current(latest.current))) { setPeerState(undefined); return }
     let current = true
     const controller = new AbortController()
     const el = audio.current
@@ -493,7 +504,10 @@ function CallControls({
       fetch: (url, init = {}) => {
         const headers = new Headers(init.headers)
         headers.set('x-call-id', callId)
-        if (role === 'staff') headers.set('x-requested-with', 'backoffice')
+        if (role === 'staff') {
+          headers.set('x-requested-with', 'backoffice')
+          if (standardCaseCall && httpsAudio && seat) headers.set('x-call-owner', seat.ownerId)
+        }
         return fetch(url, { ...init, headers, credentials })
       },
       onState(value) {
@@ -518,7 +532,7 @@ function CallControls({
       current = false; controller.abort()
       if (el) { el.pause(); el.srcObject = null }
     }
-  }, [base, role, callId, enterRoom, stream, peerAttempt, httpsAudio, micBoundToCall, standardCaseCall])
+  }, [base, role, callId, enterRoom, stream, peerAttempt, httpsAudio, micBoundToCall, standardCaseCall, ownerId])
 
   async function command(which: 'join' | 'return', expected = callId, discardUnsent = false) {
     if (!expected || busyRef.current) return
@@ -559,7 +573,7 @@ function CallControls({
     e.preventDefault()
     const value = (questionId ? answers[questionId] ?? '' : message).trim()
     if (!value || busyRef.current || pending.current.length >= 6) return
-    if (!enqueue(value, questionId)) return
+    if (!enqueue(value, { questionId })) return
     if (questionId) setAnswers(old => ({ ...old, [questionId]: '' }))
     else setMessage('')
   }

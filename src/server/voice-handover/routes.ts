@@ -15,8 +15,7 @@ import { localCallTranscriber } from './audio-config'
 import { takeSpeechBudget } from '../voice/speech-budget'
 import { CallConflict, callLifecycle, createVoiceHandover } from './coordinator'
 import { createCallRooms } from './room'
-import { AUDIO_TYPE, createCallAudioRelay, MAX_AUDIO_PACKET } from '../phone-handoff/audio-relay'
-import { readLimited } from '../http/body'
+import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from '../phone-handoff/audio-relay'
 import { recordGroups } from './desk-records'
 
 type CallDeps = Pick<HttpDeps, 'ids' | 'clock' | 'rateLimiter'> & {
@@ -125,6 +124,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const auth = ctx.get('callAuth')
       if (ctx.req.header('x-requested-with') !== 'backoffice') return ctx.body(null, 403)
       if (ctx.req.header('content-type')?.toLowerCase() !== AUDIO_TYPE) return ctx.body(null, 415)
+      // A different tab can replace this browser's staff cookie while a microphone is running.
+      if (role === 'staff' && ctx.req.header('x-call-owner') !== auth.staffId) return ctx.body(null, 409)
       const callId = ctx.req.header('x-call-id')
       const first = current(auth)
       if (!callId || first.callId !== callId || (role === 'staff' && first.owner !== auth.staffId)) return ctx.body(null, 409)
@@ -136,8 +137,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       if (audioTransfers >= 96) return ctx.body(null, 429)
       audioTransfers++
       try {
-        const body = await readLimited(ctx.req.raw, MAX_AUDIO_PACKET)
-        if (!body.ok) return ctx.body(null, body.reason === 'too_large' ? 413 : 400)
+        const body = await readCallAudioPacket(ctx.req.raw)
+        if (!body.ok) return ctx.body(null, body.status)
         if (!auth.active()) return ctx.body(null, 401)
         const state = current(auth)
         if (state.phaseRevision !== first.phaseRevision || state.callId !== callId ||
@@ -185,6 +186,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''
       let raw: unknown
       if (mime.startsWith('audio/')) {
+        const microphoneOwner = ctx.req.header('x-call-owner')
+        if (role === 'staff' && microphoneOwner !== undefined && microphoneOwner !== auth.staffId) return ctx.body(null, 409)
         if (!transcribe) return ctx.body(null, 503)
         const meta = audioTurn.safeParse({ key: ctx.req.header('x-turn-id'), callId: ctx.req.header('x-call-id'), questionId: ctx.req.header('x-question-id') })
         if (!meta.success) return ctx.body(null, 400)
