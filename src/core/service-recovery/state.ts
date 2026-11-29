@@ -21,9 +21,11 @@ export const incidentCategories: ReadonlySet<string> = new Set([
 
 type IssueCase = Pick<CaseState, 'source' | 'guestContactCount' | 'category' | 'facts'> & Partial<Pick<CaseState, 'transcript'>>
 
+const withoutNegatedFault = (text: string) => text.replace(/[’‘]/g, "'").replace(/\b(?:nothing (?:is|was) broken|(?:is not|isn't|wasn't) (?:broken|leaking)|nichts (?:ist )?(?:kaputt|defekt)|nicht (?:kaputt|defekt))\b/giu, '')
+
 /** Administrative categories can also contain a reported fault or disputed charge. */
 export function reportsProblem(text: string): boolean {
-  const report = text.replace(/[’‘]/g, "'").replace(/\b(?:nothing (?:is|was) broken|(?:is not|isn't|wasn't) (?:broken|leaking)|nichts (?:ist )?(?:kaputt|defekt)|nicht (?:kaputt|defekt))\b/giu, '')
+  const report = withoutNegatedFault(text)
   return /\b(?:broken|(?:is |are )?leaking|water (?:is )?(?:coming|dripping|pouring) (?:in |through)|wasser (?:kommt|läuft|tropft) (?:durch|aus)|malfunction(?:ing)?|does(?:n't| not) work|not working|charged (?:twice|incorrectly)|double[- ]charged|unauthori[sz]ed charge|kaputt|defekt|funktioniert nicht|doppelt (?:berechnet|abgebucht)|falsch (?:berechnet|abgebucht))\b/iu.test(report)
 }
 
@@ -60,9 +62,9 @@ export function interpretServiceReply(phase: ServiceFollowUp['phase'], p: Pick<G
   if (negative.test(text)) return 'dissatisfied'
   if (rating) return { rating: Number(rating[1]) }
   if (/^(?:no|nein)[.! ]*$/iu.test(text)) return phase === 'awaiting_response' ? 'dissatisfied' : 'decline'
-  if (phase === 'awaiting_response' && (positive.test(text) ||
-      /^(?:nothing is broken (?:all good|everything works)|nichts (?:ist )?(?:kaputt|defekt) alles (?:gut|in ordnung))[.! ]*$/iu.test(text) ||
-      /^(?:yes[,!. ]+|ja[,!. ]+)?(?:it(?:'s| is| was) (?:great|good|fixed)|(?:everything|it) (?:is working|works) (?:again|now)|the service was (?:excellent|great|good)|(?:es (?:klappt|läuft)|alles funktioniert) wieder|der service war (?:gut|super|toll))(?:[,!. ]+(?:thank you|thanks|danke))?[.! ]*$/iu.test(text))) return 'satisfied'
+  const response = withoutNegatedFault(text).replace(/^[\s,.!;:-]+|[\s,.!;:-]+$/g, '')
+  if (phase === 'awaiting_response' && (positive.test(response) ||
+      /^(?:yes[,!. ]+|ja[,!. ]+)?(?:it(?:'s| is| was) (?:great|good|fixed)|(?:everything|it) (?:is working|works) (?:again|now)|the service was (?:excellent|great|good)|(?:es (?:klappt|läuft)|alles funktioniert) wieder|der service war (?:gut|super|toll))(?:[,!. ]+(?:thank you|thanks|danke))?[.! ]*$/iu.test(response))) return 'satisfied'
   if (hasNegativeVoiceEmotion(p.voiceEmotion) && !onlyNonImmediateContact(text)) return 'dissatisfied'
 }
 

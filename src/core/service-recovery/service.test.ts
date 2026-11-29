@@ -13,7 +13,8 @@ import { dueServiceWork } from './service'
 import { serviceReplyContext } from './state'
 import { canVerifyCompensation, currentCompensationEntry } from '../compensation-request'
 import { policyApi } from '../policy'
-import { commercialIssueOffer, guardIssueOffers } from './guest-offers'
+import { confirmedReplacement, guardIssueOffers } from './guest-offers'
+import { offersPaidExtra } from './paid-offers'
 
 const temp: string[] = []
 afterEach(() => { for (const path of temp.splice(0)) rmSync(path, { recursive: true, force: true }) })
@@ -57,11 +58,41 @@ describe('issue service recovery in the main engine', () => {
     expect(state().transcript.at(-1)?.text).toContain('focus on the issue')
     expect(state().transcript.some(t => /late checkout/i.test(t.text))).toBe(false)
   })
-  it('permits replacing a failed booked service while blocking paid versions of the same offer', () => {
-    expect(commercialIssueOffer('We can offer you a hotel room.', 'double_booking')).toBe(false)
-    expect(commercialIssueOffer('We can offer you another parking space.', 'parking')).toBe(false)
-    expect(commercialIssueOffer('We can offer you a hotel room for €50.', 'double_booking')).toBe(true)
-    expect(commercialIssueOffer('We can offer you another parking space for €20.', 'parking')).toBe(true)
+  it('uses confirmed booking remedies while keeping prices and extra acquisitions subject to the guard', async () => {
+    const { deps, engine, id, state } = await mainCase()
+    const at = isoTime(deps.clock.now())
+    const hold = { key: 'double_booking.replacement_held', value: true, at, provenance: 'staff_stated' as const }
+    const booked = { key: 'parking.booked', value: true, at, provenance: 'system' as const }
+    const failure = { key: 'parking.could_not_use', value: true, at, provenance: 'guest_confirmed' as const }
+    const accommodation = { ...state(), category: 'double_booking' as const, facts: { [hold.key]: hold } }
+    const parking = { ...state(), category: 'parking' as const, facts: { [booked.key]: booked, [failure.key]: failure } }
+    const accommodationRemedy = confirmedReplacement(accommodation)
+    const parkingRemedy = confirmedReplacement(parking)
+    expect(accommodationRemedy).toBe('accommodation')
+    expect(parkingRemedy).toBe('parking')
+    expect(confirmedReplacement({ ...accommodation, facts: { [hold.key]: { ...hold, provenance: 'inferred' } } })).toBeUndefined()
+    expect(confirmedReplacement({ ...parking, facts: { [failure.key]: failure } })).toBeUndefined()
+    const room = 'We can offer the guest a partner hotel room for tonight.'
+    const spot = 'Wir können Ihnen gern einen alternativen Stellplatz anbieten.'
+    expect(offersPaidExtra(room)).toBe(true)
+    expect(offersPaidExtra(room, accommodationRemedy)).toBe(false)
+    expect(offersPaidExtra(spot, parkingRemedy)).toBe(false)
+    expect(offersPaidExtra('Mit der Rezeption können wir einen anderen Garagenplatz anbieten.', parkingRemedy)).toBe(false)
+    expect(offersPaidExtra('We can offer another parking spot for €20.', parkingRemedy)).toBe(true)
+    expect(offersPaidExtra('We can offer a hotel room and add a breakfast package.', accommodationRemedy)).toBe(true)
+    expect(offersPaidExtra('We can offer a hotel room. It costs €50.', accommodationRemedy)).toBe(true)
+    expect(offersPaidExtra('Would you like to book a hotel room?', accommodationRemedy)).toBe(true)
+    expect(offersPaidExtra('We can offer another parking space and a luggage storage option.', parkingRemedy)).toBe(true)
+
+    const event = { actor: { kind: 'agent', component: 'decision' } as const, payload: {
+      type: 'agent.message_sent' as const, caseId: id, messageId: deps.ids.next('message'), kind: 'offer' as const, text: room,
+    } }
+    const world = { ...engine.world(), cases: { [id]: accommodation } }
+    expect(guardIssueOffers(world, [event])).toEqual([event])
+    const mixed = { ...event, payload: { ...event.payload, text: room + ' We can offer breakfast as an add-on.' } }
+    const [checked] = guardIssueOffers(world, [mixed])
+    expect(checked.payload).toMatchObject({ kind: 'status', text: room })
+    await engine.stop()
   })
   it('checks a new case, guest plans and reservation-addressed delivery in the same batch', async () => {
     const { deps, engine, stay, id } = await mainCase()
@@ -129,8 +160,8 @@ describe('issue service recovery in the main engine', () => {
       rules: deps.policyRules, now: isoTime(clock.now()), reservation: stay,
       subject: { kind: 'compensation', category: 'wifi', ruleId, amount: { amountMinor: minor, currency: 'EUR' } } }).outcome
     const limit = deps.policyRules.money.serviceRecoveryVoucher!.amountMinor
-    expect(commercialIssueOffer('Als Wiedergutmachung bieten wir dir einen Gutschein über 5,00 € an.', 'wifi')).toBe(false)
-    expect(commercialIssueOffer('We would like to offer you a €5.00 voucher to make up for the inconvenience.', 'wifi')).toBe(false)
+    expect(offersPaidExtra('Als Wiedergutmachung bieten wir dir einen Gutschein über 5,00 € an.')).toBe(false)
+    expect(offersPaidExtra('We would like to offer you a €5.00 voucher to make up for the inconvenience.')).toBe(false)
     expect(verdict(SERVICE_VOUCHER, limit)).toBe('deny')
     expect(canVerifyCompensation(state())).toBe(false)
     await engine.submit([turn('The router light is on.', 'stressed')])
@@ -234,13 +265,13 @@ describe('end-of-stay service follow-up', () => {
     expect(state().serviceFollowUp?.phase).toBe('callback_offered')
     expect(Object.values(engine.world().questions)).toContainEqual(expect.objectContaining({team:'local_ops', urgency:'now'}))
   })
-  it('preserves a low service rating when the guest declines the callback', async () => {
+  it.each(['Nein, danke!', "Please don't phone me."])('preserves a low rating when the guest declines with %s', async reply => {
     const { engine, clock, stay, turn, state, resolve } = await mainCase()
     await resolve()
     clock.set(new Date(stay.checkOut))
     await engine.tick()
     await engine.submit([turn('2 stars')])
-    await engine.submit([turn('Nein, danke!')])
+    await engine.submit([turn(reply)])
     expect(state().serviceFollowUp).toMatchObject({ phase: 'complete', rating: 2 })
     expect(state().questionIds).toEqual([])
   })

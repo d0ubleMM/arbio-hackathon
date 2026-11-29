@@ -693,6 +693,7 @@ export class LiveSession {
     const reviewWork = this.deps.sink.canReviewCompletedWork?.(this.brief.caseRef, this.id) === true
     const callbacks: Parameters<OpenConversation>[1] = {
       reviewWork,
+      replacementRemedy: () => this.deps.sink.replacementRemedy?.(this.brief.caseRef, this.id),
       context: () => this.brainContext(),
       redact: text => this.redactGuest(text),
       cameraOn: () => this.state.cameraOn,

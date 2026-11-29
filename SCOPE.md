@@ -13,6 +13,7 @@
 | Integrated operating prototype | `src/server/pilot/`, `web/src/pilot/` and `scripts/arbio-pilot.ts` connect the existing contracts, state, voice, directory, evidence and external job adapter for a real, persisted case. The shared core and live-inspection subproject keep their owners. |
 | Visit coordination and unattended entry | The pilot matches contractor visit options to guest call turns, confirms an existing job and uses the shared Vonage Verify adapter for that visit's entry permission. The main session owns general contractor-offer interpretation, dispatch and surcharge approval. |
 | Staff voice navigator | Authenticated API, staff layout and engine integration in `src/server/staff-voice-nav/`, `web/src/staff-voice-nav/` and `tests/staff-voice-nav/`. Shared contracts cover quote requests and staff handoff guidance. See the [staff voice setup](src/server/staff-voice-nav/README.md). |
+| Guest acoustic service recovery | Codex owns the on-host speech and acoustic models, authenticated guest intake, voucher policy and checkout follow-up across the case engine, WhatsApp, Live and Pilot. |
 
 ## From a fresh checkout
 

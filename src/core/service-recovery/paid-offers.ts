@@ -8,6 +8,8 @@
  * policy compensation/refunds, and end-of-stay service follow-ups.
  */
 
+import type { ReplacementRemedy } from '../contracts/common.ts'
+
 export interface PaidOfferGuardResult {
   blocked: boolean
   text: string
@@ -221,6 +223,21 @@ const FACILITY_EXTRA = word(
   ].join('|'),
 )
 
+const REMEDY_TARGET: Record<ReplacementRemedy, RegExp> = {
+  accommodation: word('(?:partner\\s+)?hotel\\s+room|hotelzimmer'),
+  parking: word('(?:another|alternative|replacement)\\s+(?:parking|garage)\\s+(?:space|spot)|(?:ander(?:er|en|em|e)|alternativ(?:er|en|em|e))\\s+(?:park|stell|garagen)platz|ersatz(?:park|stell|garagen)platz'),
+}
+
+// An instruction to buy or book a new service is commercial even when it names an eligible facility.
+const ACQUISITION = word('book(?:ing)?|purchase|rent(?:al)?|buy|add|upgrade|buchen|buchbar|mieten|kaufen|zubuchen|dazubuchen|hinzubuchen|verlängern')
+
+function mentionsOnlyRemedy(clause: string, remedy?: ReplacementRemedy): boolean {
+  const match = remedy && REMEDY_TARGET[remedy].exec(clause)
+  if (!match || ACQUISITION.test(clause)) return false
+  const other = clause.slice(0, match.index) + ' ' + clause.slice(match.index + match[0].length)
+  return !FACILITY_EXTRA.test(other)
+}
+
 /** Commercial offer / pitch wording for Tier A hotel extras, stay-time offers, and priced pitches. */
 const OFFER_PITCH = new RegExp(
   [
@@ -411,7 +428,7 @@ function analyzeClause(raw: string) {
   }
 }
 
-function clauseOffersPaidExtra(raw: string): boolean {
+function clauseOffersPaidExtra(raw: string, remedy?: ReplacementRemedy): boolean {
   const clause = raw.trim()
   if (!clause) return false
   const f = analyzeClause(clause)
@@ -429,7 +446,7 @@ function clauseOffersPaidExtra(raw: string): boolean {
   if ((f.hasHotelExtra || f.hasStayTimeExtra) && f.hasPitch && !f.hasComplimentary) return true
 
   // Rule 4: Facility extra (parking/garage/etc.) paired with an explicit booking/rental pitch (unless complimentary).
-  if (f.hasFacilityExtra && f.hasFacilityBookingPitch && !f.hasComplimentary) return true
+  if (f.hasFacilityExtra && f.hasFacilityBookingPitch && !f.hasComplimentary && !mentionsOnlyRemedy(clause, remedy)) return true
 
   // Rule 5: Commercial paid pitch or promotional discount without naming a specific extra.
   if (f.hasPaidCharge && f.hasPitch && !f.hasGoodwill) return true
@@ -510,11 +527,11 @@ function isTrailingUpsellDetail(sentence: string): boolean {
   return f.hasAnyExtra || f.hasPrice || f.hasPaidCharge || CONTINUATION_OFFER_CUE.test(sentence)
 }
 
-function markOffendingSentences(sentences: string[]): boolean[] {
+function markOffendingSentences(sentences: string[], remedy?: ReplacementRemedy): boolean[] {
   const flagged = sentences.map(sentence => {
-    if (clauseOffersPaidExtra(sentence)) return true
+    if (clauseOffersPaidExtra(sentence, remedy)) return true
     const clauses = splitClauses(sentence)
-    return clauses.length > 1 && clauses.some(clauseOffersPaidExtra)
+    return clauses.length > 1 && clauses.some(clause => clauseOffersPaidExtra(clause, remedy))
   })
 
   for (let i = 0; i + 1 < sentences.length; i++) {
@@ -533,14 +550,14 @@ function markOffendingSentences(sentences: string[]): boolean[] {
   return flagged
 }
 
-function isSubstantiveUsefulClause(clause: string): boolean {
+function isSubstantiveUsefulClause(clause: string, remedy?: ReplacementRemedy): boolean {
   const cleaned = clause.replace(LEADING_CONNECTOR, '').trim()
   if (!cleaned || FILLER_ONLY.test(cleaned)) return false
   const f = analyzeClause(cleaned)
   if (f.hasExplicitUpsell || f.hasHotelExtra || f.hasPaidCharge) return false
   if (f.hasPrice && !f.hasGoodwill) return false
   if (f.hasStayTimeExtra && f.hasPitch && !f.hasComplimentary) return false
-  if (f.hasFacilityExtra && f.hasFacilityBookingPitch && !f.hasComplimentary) return false
+  if (f.hasFacilityExtra && f.hasFacilityBookingPitch && !f.hasComplimentary && !mentionsOnlyRemedy(cleaned, remedy)) return false
   const words = cleaned.match(/[\p{L}\p{N}]+/gu) ?? []
   return cleaned.length >= 10 && words.length >= 3
 }
@@ -552,28 +569,28 @@ function tidyClause(raw: string): string {
   return /[.!?]$/.test(capitalized) ? capitalized : `${capitalized}.`
 }
 
-function salvageSentence(sentence: string): string | undefined {
+function salvageSentence(sentence: string, remedy?: ReplacementRemedy): string | undefined {
   const clauses = splitClauses(sentence)
   if (clauses.length <= 1) return undefined
 
   const kept: string[] = []
   let droppedPrior = false
   for (const clause of clauses) {
-    const offending = clauseOffersPaidExtra(clause)
+    const offending = clauseOffersPaidExtra(clause, remedy)
     if (offending) {
       droppedPrior = true
       continue
     }
     const cleaned = clause.replace(LEADING_CONNECTOR, '').trim()
     if (droppedPrior && ANAPHORIC_CONTINUATION.test(cleaned)) continue
-    if (!isSubstantiveUsefulClause(cleaned)) continue
+    if (!isSubstantiveUsefulClause(cleaned, remedy)) continue
     const tidied = tidyClause(cleaned)
     if (tidied) kept.push(tidied)
   }
 
   if (!kept.length) return undefined
   const joined = kept.join(' ')
-  return offersPaidExtra(joined) ? undefined : joined
+  return offersPaidExtra(joined, remedy) ? undefined : joined
 }
 
 /** Deterministic bilingual replacement text when no safe issue speech remains. */
@@ -585,14 +602,14 @@ export function paidOfferFallback(language?: string): string {
  * Returns true if guest-facing text offers a paid extra, upgrade, stay extension,
  * paid parking, or commercial hotel add-on in English or German.
  */
-export function offersPaidExtra(text: string): boolean {
+export function offersPaidExtra(text: string, remedy?: ReplacementRemedy): boolean {
   if (typeof text !== 'string') return false
   const normalized = normalize(text)
   if (!normalized) return false
   const sentences = splitSentences(normalized)
   if (!sentences.length) return false
-  if (markOffendingSentences(sentences).some(Boolean)) return true
-  return clauseOffersPaidExtra(normalized)
+  if (markOffendingSentences(sentences, remedy).some(Boolean)) return true
+  return clauseOffersPaidExtra(normalized, remedy)
 }
 
 /**
@@ -600,17 +617,17 @@ export function offersPaidExtra(text: string): boolean {
  * Preserves authentic issue assistance sentences/clauses where possible, and
  * falls back to a safe bilingual issue-assistance message if nothing safe remains.
  */
-export function guardIssueReply(text: string, language?: string): PaidOfferGuardResult {
+export function guardIssueReply(text: string, language?: string, remedy?: ReplacementRemedy): PaidOfferGuardResult {
   if (typeof text !== 'string' || !text.trim()) {
     return { blocked: false, text: typeof text === 'string' ? text : '', preservedUsefulSpeech: true }
   }
-  if (!offersPaidExtra(text)) {
+  if (!offersPaidExtra(text, remedy)) {
     return { blocked: false, text, preservedUsefulSpeech: true }
   }
 
   const normalized = normalize(text)
   const sentences = splitSentences(normalized)
-  const flagged = markOffendingSentences(sentences)
+  const flagged = markOffendingSentences(sentences, remedy)
   const preserved: string[] = []
 
   for (let i = 0; i < sentences.length; i++) {
@@ -623,12 +640,12 @@ export function guardIssueReply(text: string, language?: string): PaidOfferGuard
       (i + 1 < sentences.length && isSplitCommercialPair(sentences[i], sentences[i + 1])) ||
       (i > 0 && isSplitCommercialPair(sentences[i - 1], sentences[i]))
     if (inSplitPair) continue
-    const salvaged = salvageSentence(sentences[i])
+    const salvaged = salvageSentence(sentences[i], remedy)
     if (salvaged) preserved.push(salvaged)
   }
 
   const candidate = preserved.join(' ').trim()
-  if (candidate && !offersPaidExtra(candidate)) {
+  if (candidate && !offersPaidExtra(candidate, remedy)) {
     return { blocked: true, text: candidate, preservedUsefulSpeech: true }
   }
 
