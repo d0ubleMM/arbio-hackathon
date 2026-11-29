@@ -129,7 +129,7 @@ export function dispatchEvents(
   const guest = liveCleaningJob(ticket) && ticket.brief.access.window
   if (guest) {
     // An explicit offer is a commitment. Only a contractor's general working hours may be clipped.
-    window ??= ticket.window ?? windowInTime(contractor, ticket, deps)
+    window ??= windowInTime(contractor, ticket, deps)
     if (!window) return clarifyCleaningWindow(world, ticket, deps)
   }
   if (window && !mayScheduleCleaning(world, ticket, now, window)) return clarifyCleaningWindow(world, ticket, deps)

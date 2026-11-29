@@ -80,9 +80,15 @@ export function windowInTime(contractor: Contractor, ticket: TicketState, deps: 
   const now = deps.clock.now().getTime()
   const guest = liveCleaningJob(ticket) && ticket.brief.access.window
   if (guest) {
-    // The guest can choose a visit after the original target time.
-    const slot = firstWorkingWindow(contractor.workingHours, timeZoneOf(ticket, deps), Math.max(now, toMs(guest.from)), toMs(guest.to))
+    // A previously booked slot must also work for the crew taking over the visit.
+    const booked = ticket.window
+    const from = booked ? toMs(booked.from) : toMs(guest.from)
+    const to = booked ? toMs(booked.to) : toMs(guest.to)
+    if (!(from >= toMs(guest.from) && from < toMs(guest.to) && to <= toMs(guest.to) && to >= Math.max(now, from))) return undefined
+    const start = Math.max(now, from)
+    const slot = firstWorkingWindow(contractor.workingHours, timeZoneOf(ticket, deps), start, to)
     if (!slot || toMs(slot.from) >= toMs(guest.to)) return undefined
+    if (booked) return toMs(slot.from) === start && toMs(slot.to) >= to ? booked : undefined
     return { from: slot.from, to: toMs(slot.to) < toMs(guest.to) ? slot.to : guest.to }
   }
   const due = ticket.dueBy === undefined ? now + DEFAULT_HORIZON_MS : Math.max(now, toMs(ticket.dueBy))

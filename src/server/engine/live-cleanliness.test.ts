@@ -76,14 +76,18 @@ it('processes the live completion once across retransmission, then waits for acc
     // Saturday's guest window is 10:00–12:00 local time in Berlin.
     expect(access.from).toBe('2026-11-28T09:00:00.000Z')
     expect(access.to).toBe('2026-11-28T11:00:00.000Z')
-    const auto = (from: string, to: string) => {
+    const auto = (from: string, to: string, planned = ticket) => {
       const contractor = { ...cleaner, external: false, workingHours: { 6: [{ from, to }] } }
-      return dispatchPhase(ready, { ...coreDeps, directory: { ...coreDeps.directory, listContractors: () => [contractor] } }).map(e => e.payload)
+      return dispatchPhase({ ...ready, tickets: { [planned.id]: planned } },
+        { ...coreDeps, directory: { ...coreDeps.directory, listContractors: () => [contractor] } }).map(e => e.payload)
     }
     expect(auto('15:00', '16:00').map(e => e.type)).toEqual(['question.asked'])
     const available = auto('09:00', '13:00')
     expect(available).toContainEqual(expect.objectContaining({ type: 'ticket.updated', changes: { window: access } }))
     expect(available).toContainEqual(expect.objectContaining({ type: 'ticket.dispatch_requested' }))
+    const booked = { from: isoTime(new Date('2026-11-28T10:30Z')), to: isoTime(new Date('2026-11-28T10:45Z')) }
+    expect(auto('10:00', '11:00', { ...ticket, window: booked }).map(e => e.type)).toEqual(['question.asked'])
+    expect(auto('11:00', '12:00', { ...ticket, window: booked })).toContainEqual(expect.objectContaining({ type: 'ticket.updated', changes: { window: booked } }))
     const oldPlan = { ...confirmed.cases[id], plan: { ...confirmed.cases[id].plan!, confirmationEventId: asId<EventId>('superseded-confirmation') } }
     expect(dispatchEvents({ ...confirmed, cases: { ...confirmed.cases, [id]: oldPlan } }, jobs()[0], cleaner, coreDeps)).toEqual([])
   } finally { await engine.stop() }
