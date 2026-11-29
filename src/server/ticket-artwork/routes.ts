@@ -19,7 +19,7 @@ import { addressRules, nameRules, secretRules } from '../security/dictionary'
 import { applyRules, LOG_RULES, matchForm } from '../security/patterns'
 import { secretValuesForRedaction } from '../security/secrets'
 import { artworkCacheNamespace, ArtworkProviderError, createArtworkProvider, MAX_TICKET_ARTWORK_IMAGE_BYTES, type ArtworkProvider } from './provider'
-import { artworkDescription, visualTerms, type ArtworkBrief } from './subjects'
+import { artworkDescription, hasVisualSubject, visualTerms, type ArtworkBrief } from './subjects'
 
 export const TICKET_ARTWORK_PATH = '/api/staff/ticket-artwork'
 const CARD_PATH = `${TICKET_ARTWORK_PATH}/:ticketId`
@@ -166,7 +166,7 @@ function cardContext(deps: HttpDeps, redactor: Redactor, ticketId: TicketId, cac
   const subject = visualTerms(title)
   const workTerms = visualTerms(safe(work, 180))
   const action = visualTerms(safe(instruction, 180))
-  if (!category && !subject.length && !workTerms.length && !(decision && action.length)) return null
+  if (!category && !hasVisualSubject(subject) && !hasVisualSubject(workTerms) && !(decision && hasVisualSubject(action))) return null
   const stage = ticketActionMotif(row, decision)
   const brief: ArtworkBrief = { subject, work: workTerms, action, ...(category && { category }), ...(stage && { stage }) }
   const digest = createHmac('sha256', deps.config.secrets.app)
@@ -318,7 +318,7 @@ export function createTicketArtworkRoutes(deps: HttpDeps, redactor: Redactor, op
     try {
       if (cachedOnly && !cache.hasRaster()) return c.body(null, 204)
       const card = cardContext(deps, redactor, id, cacheNamespace)
-      if (card === null && cachedOnly) return c.body(null, 204)
+      if (!card && cachedOnly) return c.body(null, 204)
       if (!card || (!cachedOnly && card.version !== version)) return fail(c, 'not_found')
       const art = cache.get(card.digest)
       if (art?.kind !== 'image') return cachedOnly ? c.body(null, 204) : fail(c, 'not_found')
