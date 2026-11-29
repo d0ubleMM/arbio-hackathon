@@ -37,7 +37,7 @@ const request = z.discriminatedUnion('op', [
 ])
 export type CallSignal = z.infer<typeof signal>
 interface SignalRecord { sender: CallPeer['role']; signal: CallSignal }
-interface Slot { connection: string; written: number; lastSeen: number }
+interface Slot { connection: string; written: number; lastSeen: number; joinedAt?: number }
 interface Room {
   caseId: string
   owners: Partial<Record<CallPeer['role'], string>>
@@ -74,6 +74,14 @@ function staffRelaySignal(input: CallSignal): CallSignal | undefined {
 }
 
 /** Only ephemeral signaling data. Neither SDP/ICE nor raw audio enters case events or logs. */
+/** Every live room registry of this process, so the back office can see who waits in a desk call (read-only). */
+const registries = new Set<() => DeskCallPresence[]>()
+export interface DeskCallPresence { caseId: string; guest: boolean; staff: boolean; since: number }
+/** Desk calls in which a guest is connected right now: waiting while no staff member is in the room. */
+export function deskCallsPresent(): DeskCallPresence[] {
+  return [...registries].flatMap(list => list())
+}
+
 export function createCallRooms(options: { staffRelayOnly?: boolean; now?: () => number; ttlMs?: number; maxRooms?: number; leaseMs?: number } = {}) {
   const now = options.now ?? Date.now
   const ttlMs = options.ttlMs ?? 120_000
@@ -93,6 +101,18 @@ export function createCallRooms(options: { staffRelayOnly?: boolean; now?: () =>
     const remaining = room.slots[role === 'guest' ? 'staff' : 'guest']
     if (remaining) remaining.written = 0
   }
+
+  registries.add(() => {
+    const time = now()
+    const live = (slot: Slot | undefined) => !!slot && time - slot.lastSeen < leaseMs
+    const list: DeskCallPresence[] = []
+    for (const room of rooms.values()) {
+      if (room.ended || time - room.lastActivity >= ttlMs || !live(room.slots.guest)) continue
+      const guest = room.slots.guest!
+      list.push({ caseId: room.caseId, guest: true, staff: live(room.slots.staff), since: guest.joinedAt ?? guest.lastSeen })
+    }
+    return list
+  })
 
   return {
     releaseStaff(caseId: string, callId: string, formerOwner: string) {
@@ -127,7 +147,7 @@ export function createCallRooms(options: { staffRelayOnly?: boolean; now?: () =>
           disconnect(room, peer.role)
         }
         room.owners[peer.role] ??= peer.participantId
-        room.slots[peer.role] ??= { connection: msg.connection, written: 0, lastSeen: time }
+        room.slots[peer.role] ??= { connection: msg.connection, written: 0, lastSeen: time, joinedAt: time }
         room.lastActivity = time
         return { status: 200, body: { joined: true, epoch: room.epoch } }
       }
