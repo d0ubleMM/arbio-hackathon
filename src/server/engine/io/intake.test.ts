@@ -118,6 +118,23 @@ describe('intakeContractorMessages', () => {
     const allowed = await reply(window.from, window.to, 'agreed')
     expect(ofType(allowed, 'ticket.scheduled')).toMatchObject([{ticketId:TICKET,window}])
     expect(ofType(allowed, 'question.withdrawn')).toMatchObject([{ questionId: ofType(rejected, 'question.asked')[0]!.questionId }])
+    log.addAll(allowed)
+    for (const end of [outside, window.to]) {
+      const proposed = { from: window.from, to: end }
+      harness.deps.models.perception.interpretContractorMessage = async () => ({
+        intent: 'report', outcome: 'partial', details: { workDone: 'Waschbecken gereinigt.', followUpWindow: proposed },
+        confidence: 1, suspectedInjection: false,
+      })
+      const events = await io.intakeContractorMessages([inbound({ providerMessageId: 'partial-' + end,
+        text: 'Waschbecken gereinigt, ich komme für den Rest wieder.' })], log.world)
+      const report = ofType(events, 'ticket.work_reported')[0]!
+      expect(report, JSON.stringify(events.map(e => e.payload.type))).toBeDefined()
+      expect(report.details.workDone).toBe('Waschbecken gereinigt.')
+      expect(report.details.followUpWindow).toEqual(end === outside ? undefined : proposed)
+      expect(ofType(events, 'question.asked')).toHaveLength(end === outside ? 1 : 0)
+      log.addAll(events)
+      expect(log.world.tickets[TICKET]?.window).toEqual(window)
+    }
   })
 
   it('asks a person when the reply is unclear', async () => {

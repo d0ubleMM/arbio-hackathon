@@ -413,8 +413,11 @@ function ticketEvents(ctx: IoContext, intake: Intake, ticket: TicketState, resul
     case 'report': {
       const outcome = oneOf(result.outcome, OUTCOMES)
       if (outcome === undefined) return [questionForPerson(ctx, intake)]
+      const review = details.followUpWindow && reviewCleaningSchedule(world, ticket, ctx.deps.clock.now(), details.followUpWindow, ctx.deps.ids)
+      // Keep the crew's report even when the proposed return visit still needs the guest's agreement.
+      if (review && !review.allowed) delete details.followUpWindow
       const report = { type: 'ticket.work_reported' as const, ticketId, contractorId, outcome, details, sourceMessageId: intake.messageId, confidence, ...(intake.message.crewAction ? {} : { model: ctx.deps.models.perception.ref }) }
-      return [newEvent(actor, report)]
+      return [newEvent(actor, report), ...(review?.events ?? [])]
     }
     case 'question':
     case 'other':
