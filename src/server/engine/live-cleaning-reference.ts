@@ -61,7 +61,32 @@ function complaintArea(c: CaseState) {
   }
 }
 
-function beforeWork(c: CaseState, area: TargetArea | undefined, world: WorldState, deps: CleaningComparisonDeps): Source | undefined {
+function activeLiveCase(deps: CleaningComparisonDeps, world: WorldState, caseId: CaseId, sessionId: string) {
+  const c = world.cases[caseId]
+  if (!c || c.id !== caseId || c.owner.kind !== 'agent' || c.status === 'handed_over' ||
+      c.liveSession?.status !== 'started' || c.liveSession.sessionId !== sessionId ||
+      !liveCaseAccessible(c, deps.directory, deps.clock.now())) return
+  const unit = deps.directory.getUnit(c.unitId)
+  if (unit?.id === c.unitId) return { c, unit }
+}
+
+/** Display the optional after-work tool only for this guest's running call and its authorized job. */
+export function canReviewCompletedWork(
+  deps: CleaningComparisonDeps, world: WorldState | undefined, caseId: CaseId, sessionId: string,
+): boolean {
+  if (!world || !deps.perception.compareCleaningPair) return false
+  try {
+    const context = activeLiveCase(deps, world, caseId, sessionId)
+    if (!context) return false
+    const { c } = context
+    const area = c.playbookId === 'cleanliness' ? complaintArea(c) : undefined
+    return beforeWork(c, area, world, deps)?.status === 'done_unconfirmed'
+  } catch {
+    return false
+  }
+}
+
+function beforeWork(c: CaseState, area: TargetArea | undefined, world: WorldState, deps: CleaningComparisonDeps): Extract<Source, { purpose: 'before_work' }> | undefined {
   if (!deps.beforeWork) return
   const jobs = c.ticketIds.map(id => world.tickets[id]).filter(t => t && (t.team === 'cleaning' || t.team === 'maintenance') && !t.mergedInto &&
     ['accepted', 'scheduled', 'awaiting_follow_up', 'done_unconfirmed'].includes(t.status) && t.caseIds.includes(c.id))
@@ -128,13 +153,12 @@ export function createCleaningComparison(
       if (!input.active()) return
       const state = world()
       if (!state) return
-      const c = state.cases[id]
-      if (!c || c.playbookId !== original.playbookId || c.owner.kind !== 'agent' || c.status === 'handed_over' ||
-          c.liveSession?.status !== 'started' || c.liveSession.sessionId !== input.sessionId ||
-          c.reservationId !== original.reservationId || c.guestId !== original.guestId || c.unitId !== original.unitId ||
-          (c.playbookId === 'cleanliness' && complaintArea(c) !== targetArea) || !liveCaseAccessible(c, deps.directory, deps.clock.now())) return
-      const unit = deps.directory.getUnit(c.unitId)
-      if (!unit || unit.id !== c.unitId) return
+      const context = activeLiveCase(deps, state, id, input.sessionId)
+      if (!context) return
+      const { c, unit } = context
+      if (c.playbookId !== original.playbookId || c.reservationId !== original.reservationId ||
+          c.guestId !== original.guestId || c.unitId !== original.unitId ||
+          (c.playbookId === 'cleanliness' && complaintArea(c) !== targetArea)) return
       if (input.referenceMediaId === undefined) {
         const source = beforeWork(c, targetArea, state, deps)
         if (source) return { source }

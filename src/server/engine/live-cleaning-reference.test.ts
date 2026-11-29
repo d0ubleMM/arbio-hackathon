@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { asId, type CaseState, type LiveCleanlinessComparison, type PerceptionModel, type ReferenceMedia, type TicketState } from '@core/contracts'
 import { CLEAN_TINY_JPEG, SAMPLE_JPEG } from '@adapters/gemini/media-samples'
 import { ticketFixture } from '@core/policy/policy.fixtures'
-import type { ApprovedBeforeWorkPhoto, CleaningComparisonDeps } from './live-cleaning-reference'
+import { canReviewCompletedWork, type ApprovedBeforeWorkPhoto, type CleaningComparisonDeps } from './live-cleaning-reference'
 import { createEngineWithIo } from './engine'
 import { createLiveSink } from './live-sink'
 import { fakeIo, inHouseReservation, testDeps } from './test-support'
@@ -32,9 +32,10 @@ async function setup() {
   const result: LiveCleanlinessComparison = { sameArea: true, verdict: 'dirty', observation: 'A dark mark on enamel.' }
   const model = vi.fn<NonNullable<PerceptionModel['compareCleaningPair']>>(async () => result)
   const screenFrame = vi.fn<CleaningComparisonDeps['screenFrame']>(async () => true)
+  const cleaningComparison = { beforeWork, screenFrame, clock: deps.clock, directory, redactor: deps.security.redactor,
+    perception: { ...deps.models.perception, compareCleaningPair: model } }
   const sink = createLiveSink({
-    media: deps.media, logger, uploadValidator: deps.security.uploadValidator,
-    cleaningComparison: { beforeWork, screenFrame, clock: deps.clock, directory, redactor: deps.security.redactor, perception: { ...deps.models.perception, compareCleaningPair: model } },
+    media: deps.media, logger, uploadValidator: deps.security.uploadValidator, cleaningComparison,
     host: () => ({ world, submit: engine.submit, completeLiveSession: engine.completeLiveSession }),
   })
   let active = true
@@ -44,7 +45,7 @@ async function setup() {
       key: asId('cleanliness.issue'), value, provenance: inferred ? 'inferred' : 'guest_confirmed', at: stored.createdAt,
     } } }
   }
-  return { deps, id, stay, beforeWork, addJob, screenFrame, stored, approved, refs, result, model, input, compare: sink.compareCleanliness!, confirm,
+  return { deps, id, stay, beforeWork, addJob, cleaningComparison, world, screenFrame, stored, approved, refs, result, model, input, compare: sink.compareCleanliness!, confirm,
     revoke() { active = false }, update(patch: Partial<CaseState>) { c = { ...c, ...patch } } }
 }
 
@@ -220,6 +221,18 @@ describe('explicitly approved photo from the active cleaning visit', () => {
       expect(result.sourceTicketId).toBeUndefined()
       if (scenario !== 'visit changed') expect(f.model.mock.calls.every(([call]) => !call.reference)).toBe(true)
     })
+
+  it('offers the completed-job tool only to the current guest call with a valid grant', async () => {
+    const f = await crewBefore()
+    const canReview = (session: string) => canReviewCompletedWork(f.cleaningComparison, f.world(), f.id, session)
+    expect(canReview(f.input.sessionId)).toBe(false)
+    f.job.status = 'done_unconfirmed'
+    f.update({ playbookId: 'heating' })
+    expect(canReview('another-call')).toBe(false)
+    expect(canReview(f.input.sessionId)).toBe(true)
+    f.beforeWork.mockReturnValue(undefined)
+    expect(canReview(f.input.sessionId)).toBe(false)
+  })
 
   it('uses the still-unconfirmed completed visit only while its own receipt is current', async () => {
     const f = await crewBefore()
