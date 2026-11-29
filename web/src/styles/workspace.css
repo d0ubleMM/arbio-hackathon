@@ -158,9 +158,9 @@ main.crew:not(.staff .crew) { max-width: none; min-height: 100dvh; padding: 24px
 .rail-call-pulse { margin-inline-start: auto; }
 .rail-call-pulse + .rail-count { margin-inline-start: 8px; }
 .rail-count--call { background: var(--urgent-dot, #e0561b); color: #fff; font-weight: 650; }
-.rail-call-alert { display: none; }
+.rail-mast > .rail-call-alert { display: none; }
 @media (max-width: 760px) {
-  .rail-call-alert { display: inline-flex; align-items: center; gap: 7px; margin-inline-start: auto; min-height: 36px; padding: 6px 11px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+  .rail-mast > .rail-call-alert { display: inline-flex; align-items: center; gap: 7px; margin-inline-start: auto; min-height: 36px; padding: 6px 11px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap; }
   .rail-call-alert + .rail-toggle { margin-inline-start: 8px; }
   .rail-mast:has(.rail-call-alert) .rail-product { display: none; }
 }
