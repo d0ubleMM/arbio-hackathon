@@ -25,6 +25,7 @@ interface Callbacks {
   audio(pcm: Uint8Array): void
   transcript(speaker: 'assistant' | 'guest', text: string): void
   interrupt(): void
+  readCheckedReply?(text: string, signal: AbortSignal): Promise<boolean>
   turnComplete?(played?: boolean): void
   tool(call: unknown, frameTs?: number): Promise<boolean>
   compareCleanliness?(referenceSlot: number | undefined, frame: { jpegBase64: string; at: number } | null): Promise<ComparisonReply>
@@ -129,6 +130,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     let mutedUntilBoundary = false
     let providerTurnOpen = false
     const nextGuestTurns: string[] = []
+    const pendingControls: string[] = []
     let interruptedTimer: ReturnType<typeof setTimeout> | undefined
     let turnFinished: Promise<void> | undefined
     let signalBoundary: (() => void) | undefined
@@ -176,8 +178,10 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
         if (latest !== remedy) result = await checkReply(raw, [], brief.language, cb.redact, undefined, signal, latest)
         if (closed || !cb.active() || signal.aborted) return
         if (result.text) cb.transcript('assistant', result.text)
-        if (result.play) for (const part of copy) cb.audio(part)
-        cb.turnComplete?.(result.play)
+        let played = result.play
+        if (played) for (const part of copy) cb.audio(part)
+        else if (result.text && cb.readCheckedReply) played = await cb.readCheckedReply(result.text, signal)
+        if (!closed && cb.active() && !signal.aborted) cb.turnComplete?.(played)
       }).catch(fail).finally(() => { queued-- })
     }
     let frameId = 0
@@ -232,12 +236,12 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       guestSpokeAt = Date.now()
       interrupt()
     }
-    function turn(text: string, fromGuest = false) {
+    function turn(text: string, fromGuest = false, control = false) {
       if (mutedUntilBoundary) {
         if (fromGuest) {
           if (nextGuestTurns.length >= 4) return fail()
           nextGuestTurns.push(text)
-        }
+        } else if (control && pendingControls.length < 4) pendingControls.push(text)
         return
       }
       providerTurnOpen = true
@@ -288,7 +292,8 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
           mutedUntilBoundary = false
           clearTimeout(interruptedTimer)
           interruptedTimer = undefined
-          if (nextGuestTurns.length) turn(nextGuestTurns.splice(0).join('\n'), true)
+          const text = [...nextGuestTurns.splice(0), ...pendingControls.splice(0)].join('\n')
+          if (text) turn(text, true)
         }
         for (const call of message.toolCall?.functionCalls ?? []) {
           if (++pendingTools > 16) return fail()
@@ -397,7 +402,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       event(event) {
         if (!ready || event.kind === 'start' || event.kind === 'observe') return
         if (audioOnly) {
-          if (event.kind === 'time_low') turn('The call is nearly out of time. Summarize the spoken observations and finish.')
+          if (event.kind === 'time_low') turn('The call is nearly out of time. Summarize the spoken observations and finish.', false, true)
           else if (event.kind === 'utterance') { bargeIn(); turn(event.text, true) }
           return
         }
@@ -409,7 +414,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
         if (event.kind === 'camera' && !event.on) clearCamera()
         if (event.kind === 'point') return frame(event.frame.jpegBase64, event.frame.ts, false, describeEvent(event))
         if (event.kind === 'camera' && event.on) return // The first actual frame starts the visual check.
-        turn(describeEvent(event))
+        turn(describeEvent(event), false, event.kind === 'choice' || event.kind === 'time_low')
       },
       close,
     }

@@ -244,7 +244,9 @@ function onJson(m) {
   if (store.get().screen !== 'call') return
   if (!store.get().mediaAuthorized && ['state', 'audio_format', 'room'].includes(m.type)) {
     store.set({mediaAuthorized: true})
-    startMicrophone()
+    if (document.documentElement.dataset.localSpeechUnavailable === '1') {
+      store.set({ typing: true, toast: { text: strings(lang).speechUnavailable, until: Date.now() + 5000 } })
+    } else startMicrophone()
   }
   const t = strings(lang)
   const now = Date.now()

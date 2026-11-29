@@ -24,6 +24,7 @@ export interface LiveAssetsOptions {
   /** Serve the Vonage join helper (set when createLiveInspection gets a Vonage room). */
   vonageJoiner?: boolean
   geminiLive?: boolean
+  localSpeechUnavailable?: boolean
   /** Same as config.recordRoom: the consent text then names the continuous recording. */
   recordRoom?: boolean
   /** Same as config.retentionDays: shown in the consent text. */
@@ -154,7 +155,7 @@ export function createLiveAssets(opts: LiveAssetsOptions = {}) {
         if (!page) return null
         // What is recorded and how long it is kept, for the consent text (i18n.js reads these).
         const days = Math.max(0, Math.floor(opts.retentionDays ?? 0)) // 0 = the consent text names no period
-        const html = new TextDecoder().decode(page.body).replace('<html lang="de">', `<html lang="de" data-record-room="${opts.recordRoom ? '1' : '0'}" data-retention-days="${days}"${opts.geminiLive ? ' data-gemini-live="1"' : ''}${opts.dev ? ' data-dev="1"' : ''}>`)
+        const html = new TextDecoder().decode(page.body).replace('<html lang="de">', `<html lang="de" data-record-room="${opts.recordRoom ? '1' : '0'}" data-retention-days="${days}"${opts.geminiLive ? ' data-gemini-live="1"' : ''}${opts.localSpeechUnavailable ? ' data-local-speech-unavailable="1"' : ''}${opts.dev ? ' data-dev="1"' : ''}>`)
         return { body: new TextEncoder().encode(html), type: page.type }
       }
       if (rel === 'models/hand_landmarker.task') return handModel()

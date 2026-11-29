@@ -1,3 +1,4 @@
+import { LocalVoiceBusy } from './voice/local.ts'
 /**
  * One live inspection session: state machine, tool execution, media capture, resume and limits.
  *
@@ -702,6 +703,33 @@ export class LiveSession {
       audio: pcm => {
         if (current()) this.playNativeAudio(pcm, roomOutput)
       },
+      ...(this.deps.voiceOut.name !== 'mock' && { readCheckedReply: async (text, signal) => {
+        if (!current() || signal.aborted) return false
+        const voice = this.deps.voiceOut
+        const remedy = this.deps.sink.replacementRemedy?.(this.brief.caseRef, this.id)
+        const rate = voice.supportedRates?.includes(NATIVE_AUDIO_RATE) ? NATIVE_AUDIO_RATE : voice.sampleRate
+        const resample = rate === NATIVE_AUDIO_RATE ? undefined : new Resampler(rate, NATIVE_AUDIO_RATE)
+        let played = false
+        let stream: VoiceOutStream | undefined
+        const cancel = () => stream?.cancel()
+        signal.addEventListener('abort', cancel, { once: true })
+        try {
+          stream = voice.speak(text, { language: this.brief.language, sampleRate: rate }, pcm => {
+            if (!current() || signal.aborted || !pcm.byteLength || remedy !== this.deps.sink.replacementRemedy?.(this.brief.caseRef, this.id)) return
+            played = true
+            this.playNativeAudio(resample ? resample.process(pcm) : pcm, roomOutput)
+          })
+          this.speaking = stream
+          await stream.done
+          return played
+        } catch (err) {
+          this.log.warn('checked reply synthesis failed', { sessionId: this.id, error: errorInfo(err) })
+          return false
+        } finally {
+          signal.removeEventListener('abort', cancel)
+          if (this.speaking === stream) this.speaking = null
+        }
+      } }),
       turnComplete: played => {
         if (!current()) return
         if (this.deps.audioOnly && played === false) void this.end('error')
@@ -821,7 +849,11 @@ export class LiveSession {
         },
         onError: err => {
           this.log.warn('voice in error', { sessionId: this.id, error: errorInfo(err) })
-          if (this.deps.audioOnly && active()) void this.end('error')
+          if (err instanceof LocalVoiceBusy) {
+            if (active()) this.enqueue({ kind: 'utterance', text: this.brief.language.startsWith('de')
+              ? 'Die lokale Spracherkennung war beschäftigt. Bitte den Gast kurz bitten, seine Aussage zu wiederholen.'
+              : 'Local speech recognition was busy. Briefly ask the caller to repeat their last turn.' })
+          } else if (this.deps.audioOnly && active()) void this.end('error')
         },
       },
     )

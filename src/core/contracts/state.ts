@@ -171,6 +171,8 @@ export interface CaseState {
   /** null when an older opening predates all available booking evidence. */
   guestId?: GuestId | null
   serviceFollowUp?: import('./service-recovery').ServiceFollowUp
+  /** Guest withdrew checkout follow-up for this stay, including after the case reopens. */
+  serviceContactWithdrawn?: true
   serviceRecovery?: 'negative_voice' | 'asked'
   id: CaseId
   reservationId: ReservationId

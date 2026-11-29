@@ -497,6 +497,7 @@ function registerMedia(app: Hono<AppEnv>, ctx: RouteContext): void {
     const duration = durationHeader === undefined ? undefined : schema.durationSeconds.safeParse(durationHeader)
     const declaredMime = mediaType(c.req.header('content-type'))
     if (!kind.success || capturedLive === undefined || duration?.success === false || declaredMime === '') return fail(c, 'invalid_request')
+    if (kind.data === 'audio' && deps.localSpeechAvailable === false) return fail(c, 'speech_unavailable')
     const nativePending = () => deps.guestWhatsApp?.pendingCallback?.(grant.reservationId) === true
     const followUp = kind.data === 'audio' && serviceBookingAllows(grant.caseState, deps.directory.getReservation(grant.reservationId))
       ? serviceReplyContext(grant.caseState, nativePending()) : undefined
