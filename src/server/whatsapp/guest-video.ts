@@ -1,8 +1,9 @@
 import { createHmac } from 'node:crypto'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import type { CaseState, HttpDeps, Reservation } from '@core/contracts'
+import type { CaseId, CaseState, HttpDeps, Reservation } from '@core/contracts'
 import { liveCaseAccessible } from '@core/live-access'
+import { requestsHumanCall } from '../../shared/human-call-intent'
 import { readJson } from '../http/body'
 import { limit } from '../http/guards'
 import type { AppEnv } from '../http/types'
@@ -100,21 +101,64 @@ export function guestVideo(
       return url.href
     },
     valid,
+    sender(caseId: CaseId) {
+      const cs = deps.engine.world().cases[caseId]
+      const stay = cs && deps.directory.getReservation(cs.reservationId)
+      return stay && eligible(cs, stay) ? pairedGuestPhone(stay) : undefined
+    },
   }
 }
 
 const input = z.strictObject({ invite: z.string().regex(/^[A-Za-z0-9_-]{43}$/), attempt: z.uuid() })
+export interface VideoTeamAudio {
+  available(caseId: CaseId): boolean
+  open(caseId: CaseId, ref: string, authorized: () => boolean): Promise<string | undefined>
+}
 export function guestVideoStart(
   deps: HttpDeps,
   invites: VideoInvites,
   valid: (binding: VideoInviteBinding) => boolean,
+  teamAudio?: VideoTeamAudio,
 ) {
   const app = new Hono<AppEnv>()
-  app.post('/api/guest-video/whatsapp/start', async (c) => {
+  const base = '/api/guest-video/whatsapp'
+  app.use(base + '/*', async (c, next) => {
     c.header('cache-control', 'no-store')
     c.header('referrer-policy', 'no-referrer')
     const origin = c.req.header('origin')
-    if (origin && origin !== new URL(deps.config.publicBaseUrl).origin) return c.json({ ok: false }, 403)
+    if (c.req.header('sec-fetch-site') === 'cross-site' || (origin && origin !== new URL(deps.config.publicBaseUrl).origin))
+      return c.json({ ok: false }, 403)
+    await next()
+  })
+  app.post(base + '/team', async (c) => {
+    const body = await readJson(c, input)
+    if (!body.ok) return body.response
+    if (!teamAudio) return c.json({ ok: false }, 503)
+    const { invite, attempt } = body.data
+    const grant = invites.handoff(invite, attempt, valid)
+    if (!grant) return c.json({ ok: false }, 403)
+    const { caseId, reservationId } = grant.binding
+    const limited = limit(c, deps, 'guest:' + reservationId, 1)
+    if (limited) return limited
+    const latest = () => deps.engine.world().cases[caseId]?.liveSession
+    const live = latest()
+    if (live?.sessionId !== grant.sessionId) return c.json({ ok: false }, 409)
+    // The socket closes the camera before the inspection report enters the engine.
+    if (live.status === 'started') return c.json({ pending: true }, 202)
+    const authorized = () => {
+      const current = latest()
+      return (
+        invites.handoff(invite, attempt, valid)?.ref === grant.ref &&
+        current?.sessionId === grant.sessionId &&
+        current.status === 'completed' &&
+        current.endReason === 'needs_human'
+      )
+    }
+    if (!authorized()) return c.json({ ok: false }, 409)
+    const token = await teamAudio.open(caseId, grant.ref, authorized)
+    return token && authorized() ? c.json({ ok: true, token }) : c.json({ ok: false }, 409)
+  })
+  app.post(base + '/start', async (c) => {
     const body = await readJson(c, input)
     if (!body.ok) return body.response
     const { invite, attempt } = body.data
@@ -129,13 +173,14 @@ export function guestVideoStart(
     if (claim.kind === 'replay') {
       if (!deps.engine.isLiveSessionActive?.(binding.caseId, claim.session.sessionId))
         return c.json({ ok: false }, 409)
-      return c.json({ ok: true, sessionToken: claim.session.sessionToken })
+      return c.json({ ok: true, sessionToken: claim.session.sessionToken, ...(teamAudio?.available(binding.caseId) && { teamAudio: true }) })
     }
     let result: Awaited<ReturnType<typeof deps.engine.startLiveSession>>
     try {
       result = await deps.engine.startLiveSession({
         caseId: binding.caseId,
         onlyIfIdle: true,
+        requestsTeamAudio: teamAudio ? requestsHumanCall : undefined,
         authorized: () => valid(binding),
         shouldStart: () => !!invites.inspect(invite, valid),
         finalizeStart: (session) => invites.settle(invite, attempt, session),
@@ -148,7 +193,7 @@ export function guestVideoStart(
       invites.fail(invite, attempt)
       return c.json({ ok: false }, result.reason === 'already_active' ? 409 : 403)
     }
-    return c.json({ ok: true, sessionToken: result.sessionToken })
+    return c.json({ ok: true, sessionToken: result.sessionToken, ...(teamAudio?.available(binding.caseId) && { teamAudio: true }) })
   })
   return app
 }

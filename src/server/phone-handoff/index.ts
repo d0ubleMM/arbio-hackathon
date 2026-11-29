@@ -93,6 +93,7 @@ export function createCasePhoneHandoff({
   resolveWhatsAppCase,
   provider,
   resolveSender,
+  resolveVideoSender,
   transcribe,
 }: {
   deps: HttpDeps
@@ -104,6 +105,7 @@ export function createCasePhoneHandoff({
   resolveWhatsAppCase?: (phone: string) => CaseState | undefined
   provider?: PhoneProvider
   resolveSender?: (caseId: CaseId) => string | undefined
+  resolveVideoSender?: (caseId: CaseId) => string | undefined
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
 }) {
   const app = new Hono<AppEnv>()
@@ -163,7 +165,7 @@ export function createCasePhoneHandoff({
     )
   }
   const browser = createBrowserCalls({
-    deps, db, boundSender, transcribe, operatorFiling,
+    deps, db, boundSender, videoSender: resolveVideoSender, transcribe, operatorFiling,
     bridgeActive: (ref: string): boolean => agentRooms.active(ref),
     caseReserved: (id: CaseId): boolean => agentRooms.reserved(id),
   })
@@ -182,6 +184,11 @@ export function createCasePhoneHandoff({
         ?.prepare('SELECT * FROM phone_calls WHERE case_id=? ORDER BY started DESC,rowid DESC LIMIT 1')
         .get(caseId),
     )
+  function pendingPhone(id: CaseId) {
+    const call = latest(id)
+    return !!call && !terminal.has(call.state) &&
+      (call.expires > now() || (!!call.guest_leg && ['ringing', 'connected', 'processing'].includes(call.state)))
+  }
   const mac = (role: string, value: string) =>
     createHmac('sha256', config!.signature)
       .update(role + '/' + value)
@@ -232,7 +239,8 @@ export function createCasePhoneHandoff({
       !sender ||
       sender === config.desk ||
       sender === config.number ||
-      sender !== boundSender(caseId)
+      sender !== boundSender(caseId) ||
+      (browser.hasVideo(caseId, true) && !browser.canStartBridge(caseId))
     )
       return
     db.exec('BEGIN IMMEDIATE')
@@ -259,6 +267,7 @@ export function createCasePhoneHandoff({
           'INSERT INTO phone_calls(id,case_id,sender,expires,state,started,callback) VALUES(?,?,?,?,?,?,?)',
         ).run(id, caseId, guestId(sender), now() + 30 * 60000, 'requested', now(), Number(!!callback))
         active = row(id)!
+        if (browser.hasVideo(caseId, true)) browser.retireUnopenedInvite(caseId)
       }
       if (receipt)
         db.prepare('INSERT OR IGNORE INTO phone_callback_receipts VALUES(?,?)').run(receipt, active.id)
@@ -525,10 +534,12 @@ export function createCasePhoneHandoff({
     const agentRoomAvailable = agentRooms.available(cs.id)
     const agentCallWaiting = agentRoomAvailable && agentRooms.waiting(cs.id).length > 0
     const browserInfo=browser.staffView(cs.id,asId<StaffId>(auth.sessionRef??auth.staffId))
-    if (!config || !db || !deps.redactor || browser.isNativeBridge(cs.id))
+    if (!config || !db || !deps.redactor || browser.isNativeBridge(cs.id) || browser.hasVideo(cs.id, true))
       return c.json({ ...browserInfo, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     const call = latest(cs.id)
-    if (!call && 'state' in browserInfo && browserInfo.state === 'operator_review')
+    const videoStarted = browser.videoStartedAt(cs.id)
+    if ('state' in browserInfo && ((!call && browserInfo.state === 'operator_review') ||
+        (videoStarted !== undefined && (!call || videoStarted > call.started))))
       return c.json({ ...browserInfo, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     if (!call) return c.json({ configured: true, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     const actor = asId<StaffId>(auth.sessionRef ?? auth.staffId)
@@ -1099,7 +1110,12 @@ export function createCasePhoneHandoff({
   return {
     app,
     agentRooms,
-    isNativeBridge: (id:CaseId) => browser.isNativeBridge(id) || agentRooms.reserved(id),
+    isNativeBridge: (id:CaseId) => browser.isNativeBridge(id) || browser.hasVideo(id, true) || agentRooms.reserved(id),
+    openVideoAudio: {
+      available: (id: CaseId) => browser.videoAvailable(id) && !pendingPhone(id),
+      open: (id: CaseId, ref: string, authorized: () => boolean) =>
+        browser.openVideo(id, ref, () => authorized() && !pendingPhone(id)),
+    },
     invite,
     callbackControl,
     currentCallbackNotice,

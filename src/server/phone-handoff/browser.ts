@@ -4,7 +4,8 @@ import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import { asId, isoTime, type CaseId, type HttpDeps, type StaffId } from '@core/contracts'
+import { asId, isoTime, type CaseId, type CaseState, type HttpDeps, type StaffId } from '@core/contracts'
+import { liveCaseAccessible } from '../../core/live-access'
 import { phoneDigits } from '../../adapters/vonage/phone'
 import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from './audio-relay'
 import { own, staffGrant, STAFF_COOKIE } from '../http/guards'
@@ -33,11 +34,13 @@ type Row = {
   consent_after: number
   consent_revision: number
   incomplete: number
+  video_scope: string | null
 }
 export function createBrowserCalls({
   deps,
   db,
   boundSender,
+  videoSender,
   transcribe,
   bridgeActive,
   caseReserved,
@@ -49,6 +52,7 @@ export function createBrowserCalls({
   caseReserved?: (id:CaseId)=>boolean
   operatorFiling?: boolean
   boundSender: (id: CaseId) => string | undefined
+  videoSender?: (id: CaseId) => string | undefined
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
 }) {
   db.exec(`CREATE TABLE IF NOT EXISTS phone_web_sessions(id TEXT PRIMARY KEY,case_id TEXT NOT NULL,sender TEXT NOT NULL,expires INTEGER NOT NULL,
@@ -60,6 +64,7 @@ export function createBrowserCalls({
   if (!columns.includes('incomplete')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN incomplete INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_revision INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_after')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_after INTEGER NOT NULL DEFAULT 0')
+  if (!columns.includes('video_scope')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN video_scope TEXT')
   const relay = createCallAudioRelay()
   const callTranscriber = transcribe ?? localCallTranscriber(deps.config.localWhisper)
   type Closing = {
@@ -72,7 +77,7 @@ export function createBrowserCalls({
     finished: Promise<void>
   }
   const closing = new Map<CaseId, Closing>()
-  const connectedBridges = new Set<string>()
+  const connectedScopedCalls = new Set<string>()
   let transfers = 0
   const unsubscribe = deps.engine.subscribe((events) => {
     for (const { payload } of events) {
@@ -95,8 +100,14 @@ export function createBrowserCalls({
     db.prepare('SELECT * FROM phone_web_sessions WHERE case_id=? ORDER BY rowid DESC LIMIT 1').get(id) as
       | Row
       | undefined
+  const roomLifetime = 2 * 3600_000
+  const videoScope = (c:CaseState) => JSON.stringify([c.reservationId, c.guestId, c.unitId])
   function available(r: Row | undefined): r is Row {
-    const number = r && boundSender(r.case_id)
+    if (r?.video_scope) {
+      const c = own(deps.engine.world().cases, r.case_id)
+      if (!c || !liveCaseAccessible(c, deps.directory, deps.clock.now()) || r.video_scope !== videoScope(c)) return false
+    }
+    const number = r && (r.video_scope ? phoneDigits(videoSender?.(r.case_id) ?? '') : boundSender(r.case_id))
     return !!r && r.expires > now() && !!number && mac('sender', number) === r.sender
   }
   function tokenRow(token: string, receipt = false) {
@@ -111,7 +122,7 @@ export function createBrowserCalls({
   function setGuestConsent(ref: string, yes: boolean, sentAt?: number) {
     db.prepare(`UPDATE phone_web_sessions SET
       consent_revision=consent_revision+1,
-      incomplete=CASE WHEN bridge=1 AND guest_ok=1 AND staff_ok=1 AND ?=0 THEN 1 ELSE incomplete END,
+      incomplete=CASE WHEN (bridge=1 OR video_scope IS NOT NULL) AND guest_ok=1 AND staff_ok=1 AND ?=0 THEN 1 ELSE incomplete END,
       guest_ok=? WHERE id=? AND state='waiting' AND guest_ok IS NOT ? AND (?=0 OR ? IS NULL OR ?>consent_after)`).run(Number(yes), Number(yes), ref, Number(yes), Number(yes), sentAt ?? null, sentAt ?? null)
   }
   function captureRevision(id: CaseId) {
@@ -143,7 +154,7 @@ export function createBrowserCalls({
     }
     const peer = relay.connection(id, row.id, guestHangup ? 'staff' : 'guest')
     if (!peer || row.guest_ok !== 1 || row.staff_ok !== 1)
-      return complete(id, who, expected, guestHangup, !row.bridge || !connectedBridges.has(row.id) || !!peer)
+      return complete(id, who, expected, guestHangup, !(row.bridge || row.video_scope) || !connectedScopedCalls.has(row.id) || !!peer)
     let acknowledge!: (ok: boolean) => void
     const gate = new Promise<boolean>((resolve) => {
       acknowledge = resolve
@@ -209,7 +220,7 @@ export function createBrowserCalls({
     }
     let nextState = 'operator_review'
     if (!r.operator_filing) {
-      const evidence = r.bridge ? inCaptureOrder(turns) : turns
+      const evidence = r.bridge || r.video_scope ? inCaptureOrder(turns) : turns
       const result = await fileAgreedTurns(deps, id, who, r.id, evidence, false, {
         sameCall,
         mayFile: () => {
@@ -238,7 +249,7 @@ export function createBrowserCalls({
       )
     }
     db.prepare("UPDATE phone_web_sessions SET state=? WHERE id=? AND state='waiting'").run(nextState, r.id)
-    connectedBridges.delete(r.id)
+    connectedScopedCalls.delete(r.id)
   }
   const rooms =
     deps.redactor &&
@@ -260,7 +271,10 @@ export function createBrowserCalls({
       {
         captureAllowed: granted,
         captureRevision,
-        requireCaptureRevision: id => !!current(id)?.bridge,
+        requireCaptureRevision: id => {
+          const row = current(id)
+          return !!(row?.bridge || row?.video_scope)
+        },
         turnNamespace: (id) => 'call-web-' + current(id)!.id + '-',
         finishCall: finish,
         transcribe: callTranscriber ?? null,
@@ -270,42 +284,81 @@ export function createBrowserCalls({
     )
   function canStartBridge(id: CaseId, ref?: string) {
     const room = current(id)
-    return !available(room) || room.state !== 'waiting' || room.id === ref ||
-      (!room.bridge && room.guest_ok === null && room.staff_id === null)
+    return (
+      !available(room) ||
+      room.state !== 'waiting' ||
+      room.id === ref ||
+      (!room.bridge &&
+        room.guest_ok === null &&
+        (room.video_scope ? room.staff_ok === null : room.staff_id === null))
+    )
   }
   function retireUnopenedInvite(id: CaseId) {
-    const row=current(id)
-    return !!row && !!db.prepare(`UPDATE phone_web_sessions SET state='unrecorded'
-      WHERE id=? AND bridge=0 AND state='waiting' AND guest_ok IS NULL AND staff_id IS NULL`).run(row.id).changes
+    const row = current(id)
+    return (
+      !!row &&
+      !!db
+        .prepare(
+          `UPDATE phone_web_sessions SET state='unrecorded'
+      WHERE id=? AND bridge=0 AND state='waiting' AND guest_ok IS NULL
+        AND ((video_scope IS NULL AND staff_id IS NULL) OR (video_scope IS NOT NULL AND staff_ok IS NULL))`,
+        )
+        .run(row.id).changes
+    )
   }
-  async function openSession(id: CaseId, sender: string, nativeRoom?: string, allowed?: () => boolean) {
-    const ownsNativeLeg = () => !nativeRoom || (bridgeActive?.(nativeRoom) === true && allowed?.() !== false)
-    if (!ownsNativeLeg() || (!nativeRoom && caseReserved?.(id))) return
+  async function openSession(
+    id: CaseId,
+    sender: string,
+    nativeRoom?: string,
+    allowed?: () => boolean,
+    videoRef?: string,
+  ) {
+    const authorized = () =>
+      allowed?.() !== false && (nativeRoom ? bridgeActive?.(nativeRoom) === true : !caseReserved?.(id))
+    if (!authorized()) return
     const c = own(deps.engine.world().cases, id),
-      number = boundSender(id)
+      number = videoRef ? phoneDigits(videoSender?.(id) ?? '') : boundSender(id)
     if (!rooms || !c || !number || number !== phoneDigits(sender)) return
     let row = current(id)
-    if (nativeRoom && available(row) && row.state === 'waiting' && row.id !== nativeRoom && canStartBridge(id, nativeRoom)) {
-      // The customer selected the native leg while a previously sent web invitation remained unopened.
+    const ref = nativeRoom ?? videoRef
+    if (
+      videoRef &&
+      (!liveCaseAccessible(c, deps.directory, deps.clock.now()) ||
+        (row?.id === videoRef &&
+          (!available(row) || row.state !== 'waiting' || row.video_scope !== videoScope(c))))
+    )
+      return
+    if (ref && row?.id !== ref && db.prepare('SELECT 1 FROM phone_web_sessions WHERE id=?').get(ref)) return
+    if (
+      available(row) &&
+      row.state === 'waiting' &&
+      row.id !== ref &&
+      canStartBridge(id, ref) &&
+      (row.video_scope || ref)
+    ) {
+      // A guest's newly selected audio path may replace an invitation neither participant accepted.
       retireUnopenedInvite(id)
       row = current(id)
     }
-    if (available(row) && row.state === 'waiting' && (nativeRoom ? row.id !== nativeRoom : row.bridge)) return
+    if (available(row) && row.state === 'waiting' && (ref ? row.id !== ref : row.bridge || row.video_scope))
+      return
     if (!available(row) || row.state !== 'waiting') {
-      if (nativeRoom && db.prepare('SELECT 1 FROM phone_web_sessions WHERE id=?').get(nativeRoom)) return
-      const ref = nativeRoom ?? randomUUID()
-      db.prepare('INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge,operator_filing) VALUES(?,?,?,?,?,?)').run(
-        ref,
+      if (ref && db.prepare('SELECT 1 FROM phone_web_sessions WHERE id=?').get(ref)) return
+      db.prepare(
+        'INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge,operator_filing,video_scope) VALUES(?,?,?,?,?,?,?)',
+      ).run(
+        ref ?? randomUUID(),
         id,
         mac('sender', number),
-        now() + 2 * 3600000,
+        now() + roomLifetime,
         Number(!!nativeRoom),
         Number(!!nativeRoom && operatorFiling),
+        videoRef ? videoScope(c) : null,
       )
       row = current(id)!
     }
     let state = callLifecycle(deps.engine.eventsOfCase(id))
-    if (nativeRoom && row.call_id && row.call_id !== state.callId) return
+    if (ref && row.call_id && row.call_id !== state.callId) return
     if (!state.callId) {
       await deps.engine.submit(
         [
@@ -324,14 +377,24 @@ export function createBrowserCalls({
           },
         ],
         () =>
-          ownsNativeLeg() && (!nativeRoom || (current(id)?.id === nativeRoom && available(current(id)))) &&
-          !callLifecycle(deps.engine.eventsOfCase(id)).callId && deps.engine.world().cases[id]?.status !== 'resolved',
+          authorized() &&
+          (!ref || (current(id)?.id === ref && available(current(id)))) &&
+          !callLifecycle(deps.engine.eventsOfCase(id)).callId &&
+          deps.engine.world().cases[id]?.status !== 'resolved',
         { atomic: true },
       )
       state = callLifecycle(deps.engine.eventsOfCase(id))
     }
-    if (!state.callId || !ownsNativeLeg() || !available(current(id)) || current(id)?.id !== row.id) return
-    db.prepare("UPDATE phone_web_sessions SET call_id=? WHERE id=? AND state='waiting'").run(state.callId, row.id)
+    if (!state.callId || !authorized() || !available(current(id)) || current(id)?.id !== row.id) {
+      if (videoRef)
+        db.prepare(
+          "UPDATE phone_web_sessions SET state='unrecorded' WHERE id=? AND call_id IS NULL AND state='waiting'",
+        ).run(videoRef)
+      return
+    }
+    db.prepare(
+      "UPDATE phone_web_sessions SET call_id=?,staff_id=COALESCE(staff_id,?) WHERE id=? AND state='waiting'",
+    ).run(state.callId, videoRef ? (state.owner ?? null) : null, row.id)
     return { token: row.id + '.' + mac('web', row.id), callId: state.callId }
   }
   async function invite(id: CaseId, sender: string) {
@@ -411,7 +474,7 @@ export function createBrowserCalls({
       .prepare(
         `UPDATE phone_web_sessions SET
         consent_revision=consent_revision+CASE WHEN staff_id IS NOT ? OR staff_ok IS NOT ? THEN 1 ELSE 0 END,
-        incomplete=CASE WHEN bridge=1 AND guest_ok=1 AND staff_ok=1 AND (? OR ?=0) THEN 1 ELSE incomplete END,
+        incomplete=CASE WHEN (bridge=1 OR video_scope IS NOT NULL) AND guest_ok=1 AND staff_ok=1 AND (? OR ?=0) THEN 1 ELSE incomplete END,
         consent_after=CASE WHEN ? THEN ? ELSE consent_after END,
         staff_id=?, staff_ok=?, guest_ok=CASE WHEN ? THEN NULL ELSE guest_ok END
       WHERE id=? AND state='waiting' AND staff_id IS ?`,
@@ -511,9 +574,9 @@ export function createBrowserCalls({
           c.req.raw.headers,
           body.bytes,
           c.req.query('leave') === '1',
-          r.bridge ? ()=>{const row=authorize();return !!row && ownsCall(row)} : undefined,
+          r.bridge || r.video_scope ? ()=>{const row=authorize();return !!row && ownsCall(row)} : undefined,
         )
-        if (r.bridge && result.headers.get('x-audio-peer') === '1') connectedBridges.add(r.id)
+        if ((r.bridge || r.video_scope) && result.headers.get('x-audio-peer') === '1') connectedScopedCalls.add(r.id)
         return result
       } finally {
         transfers--
@@ -542,6 +605,21 @@ export function createBrowserCalls({
   return {
     invite,
     openSession,
+    videoAvailable(id: CaseId) {
+      return !!rooms && !!videoSender?.(id) && !caseReserved?.(id) && canStartBridge(id)
+    },
+    async openVideo(id: CaseId, ref: string, authorized: () => boolean) {
+      const phone = videoSender?.(id)
+      return phone ? (await openSession(id, phone, undefined, authorized, ref))?.token : undefined
+    },
+    videoStartedAt(id: CaseId) {
+      const row = current(id)
+      if (available(row) && row.video_scope) return row.expires - roomLifetime
+    },
+    hasVideo(id: CaseId, waitingOnly = false) {
+      const row = current(id)
+      return available(row) && !!row.video_scope && (!waitingOnly || row.state === 'waiting')
+    },
     guestToken: (id: string) => id + '.' + mac('web', id),
     captureGranted: granted,
     canStartBridge,
@@ -549,22 +627,36 @@ export function createBrowserCalls({
     captureRevision,
     setGuestConsent,
     markBridgeIncomplete(ref: string) {
-      db.prepare("UPDATE phone_web_sessions SET incomplete=1 WHERE id=? AND bridge=1 AND state='waiting'").run(ref)
+      db.prepare(
+        "UPDATE phone_web_sessions SET incomplete=1 WHERE id=? AND bridge=1 AND state='waiting'",
+      ).run(ref)
     },
-    async disconnectBridge(ref:string) {
-      const r=db.prepare("SELECT * FROM phone_web_sessions WHERE id=? AND bridge=1 AND state='waiting'").get(ref) as Row|undefined
-      if(!r)return
+    async disconnectBridge(ref: string) {
+      const r = db
+        .prepare("SELECT * FROM phone_web_sessions WHERE id=? AND bridge=1 AND state='waiting'")
+        .get(ref) as Row | undefined
+      if (!r) return
       db.prepare('UPDATE phone_web_sessions SET incomplete=1 WHERE id=?').run(ref)
       relay.clear(r.case_id)
       closing.get(r.case_id)?.acknowledge(false)
-      const state=callLifecycle(deps.engine.eventsOfCase(r.case_id))
-      if(available(r) && current(r.case_id)?.id===r.id && r.staff_id && state.owner===r.staff_id && r.call_id && state.callId===r.call_id) {
-        await complete(r.case_id,r.staff_id,r.call_id,true,false)
+      const state = callLifecycle(deps.engine.eventsOfCase(r.case_id))
+      if (
+        available(r) &&
+        current(r.case_id)?.id === r.id &&
+        r.staff_id &&
+        state.owner === r.staff_id &&
+        r.call_id &&
+        state.callId === r.call_id
+      ) {
+        await complete(r.case_id, r.staff_id, r.call_id, true, false)
       } else {
         db.prepare("UPDATE phone_web_sessions SET state='unrecorded' WHERE id=? AND state='waiting'").run(ref)
       }
     },
-    isNativeBridge:(id:CaseId)=>{const row=current(id);return available(row) && !!row.bridge && row.state==='waiting'},
+    isNativeBridge: (id: CaseId) => {
+      const row = current(id)
+      return available(row) && !!row.bridge && row.state === 'waiting'
+    },
     staffView,
     app,
     async close() {

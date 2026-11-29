@@ -58,6 +58,7 @@ export interface SessionDeps {
   redact?: (text: string) => string
   /** The host may revoke access while the camera is open (checkout, apartment move or case closure). */
   active?: () => boolean
+  requestsTeamAudio?: (guestText: string) => boolean
 }
 
 const ROOM_RATE = 16000
@@ -697,6 +698,7 @@ export class LiveSession {
         this.transcript.push({ speaker, text, at: iso(this.now()) })
         this.history.push({ role: speaker, text })
         this.send({ type: 'caption', speaker, text, final: true })
+        if (speaker === 'guest' && this.deps.requestsTeamAudio?.(text)) void this.end('needs_human')
       },
       interrupt: () => {
         if (!current()) return
@@ -797,7 +799,11 @@ export class LiveSession {
     this.send({ type: 'caption', speaker: 'guest', text, final: true })
     this.transcript.push({ speaker: 'guest', text, at: iso(this.now()) })
     this.history.push({ role: 'guest', text })
-    if (this.listenOnly) return // a colleague handles the call; keep the transcript only
+    if (this.listenOnly) return // A colleague is already in this call.
+    if (this.deps.requestsTeamAudio?.(text)) {
+      void this.end('needs_human')
+      return
+    }
     // A spoken answer to an open question closes the choice card; the brain matches it.
     if (this.choices) this.choices = null
     this.enqueue({ kind: 'utterance', text })

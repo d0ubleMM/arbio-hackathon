@@ -341,7 +341,7 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
         const raced = runningLiveSession(input.caseId, input.onlyIfIdle)
         if (raced !== undefined && input.onlyIfIdle) return { ok: false, reason: 'already_active' }
         if (raced !== undefined) void endLiveSession(live, input.caseId, raced)
-        const session = await live.create(brief, { redact, active })
+        const session = await live.create(brief, { redact, active, ...(input.requestsTeamAudio && { requestsTeamAudio: input.requestsTeamAudio }) })
         unclaimedRoom = session.sessionId
         if (!mayStart()) {
           cleanupReason = 'timeout'
