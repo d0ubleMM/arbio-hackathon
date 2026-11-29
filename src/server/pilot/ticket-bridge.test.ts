@@ -180,6 +180,31 @@ describe('external ticket bridge', () => {
     expect(s.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'resolution.check_sent')).toHaveLength(1)
   })
 
+  it('keeps a conflicting partner receipt on a previously linked live cleaning job off the guest schedule', async () => {
+    const store = database()
+    const { caseId, ticketId: template } = await add(store)
+    const created = store.engine.eventsOfCase(caseId).find(e => e.payload.type === 'ticket.created' && e.payload.ticketId === template)?.payload
+    if (created?.type !== 'ticket.created') throw Error('Missing ticket fixture')
+    const ticketId = store.ids.next('ticket'), externalId = 'EXT-CLEANING'
+    const actor = { kind: 'system', component: 'pilot-external' } as const
+    await store.engine.submit([
+      { actor, payload: { ...created, ticketId, team: 'cleaning', dedupeKey: 'existing-live-cleaning',
+        derivedFrom: { playbookId: 'cleanliness', playbookVersion: 1, workRuleId: 'live_spot_cleaning' } } },
+      { actor, payload: { type: 'ticket.external_synced', ticketId, externalId, system: 'pilot-external', operation: 'create' } },
+    ])
+    const connector = { name: 'local-partner', create: vi.fn(), update: vi.fn(), close: vi.fn() }
+    const bridge = createPilotTicketBridge({ store, directory, mode: 'external', connector })
+    const receipt = { externalId, receiptId: 'partner-revised-time', status: 'scheduled', revision: 1,
+      window: { from: '2026-11-29T07:30:00.000Z', to: '2026-11-29T08:30:00.000Z' } }
+    const seq = store.engine.world().seq
+    expect(await bridge.report(receipt)).toBe('applied')
+    expect(await bridge.report(receipt)).toBe('duplicate')
+    const events = store.engine.eventsOfCase(caseId).filter(e => e.seq > seq).map(e => e.payload)
+    expect(events.filter(e => e.type === 'question.asked')).toMatchObject([{ ticketId, team: 'local_ops' }])
+    expect(events.some(e => e.type === 'ticket.scheduled' || e.type === 'agent.message_sent')).toBe(false)
+    expect(store.engine.world().tickets[ticketId].window).toBeUndefined()
+  })
+
   it('posts each meaningful partner change in the German guest thread and preserves newer equivalent revisions', async () => {
     const s = database()
     const { ticketId, caseId } = await add(s, 'guest', undefined, 'de')

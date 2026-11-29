@@ -1,3 +1,4 @@
+import { newArrivalCleaning } from '../live-cleanliness'
 import { guestRequestedCompensation, isCompensationWork } from '../compensation-request'
 import { failedWifiCheck, WIFI_CHECK } from '../wifi'
 import type { CaseState, CoreDeps, DueRule, FactSet, FactValue, IsoTime, Playbook, Scope, WorkRule, WorldState } from '@core/contracts'
@@ -83,7 +84,7 @@ export function desiredForCase(world: WorldState, stored: CaseState, deps: CoreD
     } })
   }
   const requested = guestRequestedCompensation(c)
-  return [...rules.values()].filter(({ rule }) => requested || !isCompensationWork(rule)).map(({ rule, create }) => {
+  return [...rules.values()].filter(({ rule }) => (requested || !isCompensationWork(rule)) && !newArrivalCleaning(c, rule, world)).map(({ rule, create }) => {
     const scope = scopeFor(rule.scopeLevel, c)
     return { case: c, playbook, rule, scope, key: dedupeKey({ workRuleId: rule.id, category: playbook.category, scope }), create }
   })

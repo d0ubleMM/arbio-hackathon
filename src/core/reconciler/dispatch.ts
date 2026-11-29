@@ -1,3 +1,4 @@
+import { cleaningVisitConfirmed, liveCleaningJob, mayDispatchCleaning } from '../live-cleanliness'
 import { isoTime } from '@core/contracts'
 import type {
   Contractor,
@@ -23,6 +24,7 @@ import {
   authorizesCallOut,
   callOutQuestions,
   choseNextSlot,
+  clarifyCleaningWindow,
   externalApprovalQuestion,
   hasOpenQuestion,
   isBuildingSystemWork,
@@ -86,6 +88,13 @@ export function withoutUnreachable(world: WorldState, ticket: TicketState): Tick
 function dispatchTicket(world: WorldState, ticket: TicketState, deps: CoreDeps): NewEvent[] {
   if (!goesToCrew(ticket, deps) || waitsForEquipment(world, ticket, deps)) return []
   if (hasOpenQuestion(world, ticket, ['external_contractor', 'contractor_cost', 'no_contractor'])) return []
+  const now = deps.clock.now()
+  if (!mayDispatchCleaning(world, ticket, now)) {
+    const c = primaryCase(world, ticket)
+    const window = ticket.brief.access.window
+    if (c && window && cleaningVisitConfirmed(c, ticket) && Date.parse(window.to) <= now.getTime()) return clarifyCleaningWindow(world, ticket, deps)
+    return []
+  }
   const visitDecisions = [...questionsOfTicket(world, ticket, 'external_contractor'), ...questionsOfTicket(world, ticket, 'contractor_cost')]
     .filter(q => q.status !== 'withdrawn' && (!ticket.dispatchedAt || q.askedAt >= ticket.dispatchedAt))
   if (visitDecisions.some(q => q.subject.kind === 'external_contractor' && q.subject.quote ||
@@ -96,6 +105,7 @@ function dispatchTicket(world: WorldState, ticket: TicketState, deps: CoreDeps):
   if (answered(world, ticket, 'external_contractor', 'reject') !== undefined || costRejected) return []
   const choice = pickContractor(world, withoutUnreachable(world, ticket), deps)
   if (choice.reason === 'available' && choice.contractor !== undefined) return viaDispatchPolicy(world, ticket, choice.contractor, choice.earliest, deps)
+  if (liveCleaningJob(ticket) && ticket.brief.access.window) return clarifyCleaningWindow(world, ticket, deps)
   if (choice.contractor?.afterHours?.available === true) return afterHours(world, ticket, choice.contractor, deps)
   return nobody(world, ticket, choice, deps)
 }

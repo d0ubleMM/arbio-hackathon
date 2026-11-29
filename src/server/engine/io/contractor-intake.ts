@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { reviewCleaningSchedule } from '../../crew/cleaning-schedule'
 import type {
   AvailabilityEnquiry,
   CaseState,
@@ -402,16 +403,21 @@ function ticketEvents(ctx: IoContext, intake: Intake, ticket: TicketState, resul
       const window = checkWindow(result.window)
       // A visit that would already be over is a misread day ("Thursday" taken as last Thursday).
       if (window === undefined || window.to <= (checkIso(intake.message.at) ?? ctx.now())) return [questionForPerson(ctx, intake)]
+      const review = reviewCleaningSchedule(world, ticket, ctx.deps.clock.now(), window, ctx.deps.ids)
+      if (!review.allowed) return review.events
       const gate = details.costEstimate === undefined ? 'book' : costGate(ctx, intake, ticket, details.costEstimate, window, world)
       if (gate !== 'book') return gate
       const accepted = notYetAccepted ? [newEvent(actor, { type: 'ticket.accepted' as const, ticketId, contractorId })] : []
-      return [...accepted, newEvent(actor, { type: 'ticket.scheduled', ticketId, window, source: 'contractor' })]
+      return [...accepted, ...review.events, newEvent(actor, { type: 'ticket.scheduled', ticketId, window, source: 'contractor' })]
     }
     case 'report': {
       const outcome = oneOf(result.outcome, OUTCOMES)
       if (outcome === undefined) return [questionForPerson(ctx, intake)]
+      const review = details.followUpWindow && reviewCleaningSchedule(world, ticket, ctx.deps.clock.now(), details.followUpWindow, ctx.deps.ids)
+      // Keep the crew's report even when the proposed return visit still needs the guest's agreement.
+      if (review && !review.allowed) delete details.followUpWindow
       const report = { type: 'ticket.work_reported' as const, ticketId, contractorId, outcome, details, sourceMessageId: intake.messageId, confidence, ...(intake.message.crewAction ? {} : { model: ctx.deps.models.perception.ref }) }
-      return [newEvent(actor, report)]
+      return [newEvent(actor, report), ...(review?.events ?? [])]
     }
     case 'question':
     case 'other':
