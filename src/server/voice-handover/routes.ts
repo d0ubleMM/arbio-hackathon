@@ -11,7 +11,7 @@ import type { GradiumConfig } from '../../core/contracts/config'
 import { streamGradiumReply } from '../../adapters/gradium/guest-speech'
 import { latestReview } from './proposal'
 import type { Logger, Redactor } from '../../core/contracts/security'
-import { localCallTranscriber, type CallTranscriber } from './audio-config'
+import { LocalCallSpeechUnavailable, localCallTranscriber, type CallTranscriber } from './audio-config'
 import { toPcm24k } from '../../adapters/gradium/guest-audio'
 import { encodeWav } from '../../adapters/gradium/audio'
 import { localVoiceEmotion, recognizeVoiceEmotion } from '../../adapters/voice-emotion'
@@ -53,6 +53,8 @@ interface Options {
   logger?: Logger
   fetch?: typeof fetch
   transcribe?: CallTranscriber | null
+  /** Optional cloud-capable path for the current staff microphone owner. */
+  staffTranscribe?: CallTranscriber
   voiceEmotion?: VoiceEmotionRecognizer | null
 }
 const turnSchema = z.strictObject({ key: z.uuid(), text: z.string().trim().min(1).max(2048),
@@ -82,13 +84,14 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
   const transcribe = options.transcribe === undefined ? localCallTranscriber() : options.transcribe
   function responseView(auth: Auth, role: 'guest' | 'staff') {
     if (!auth.active()) throw new CallAccessExpired()
+    const state = calls.view(auth.caseId, role, auth.staffId)
+    const staffSpeech = role === 'staff' && 'ownsCall' in state && state.ownsCall && options.staffTranscribe
     const audio = {
-      transcription: Boolean(transcribe && (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))),
+      transcription: Boolean((transcribe || staffSpeech) && (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))),
       ...(options.requireCaptureRevision?.(auth.caseId) && { serverTime: Date.now() }),
       ...(options.captureRevision && { consentRevision: options.captureRevision(auth.caseId) }),
       transport: options.audioTransport ?? (options.ice ? 'turn' : relay ? 'https' : null),
     }
-    const state = calls.view(auth.caseId, role, auth.staffId)
     const v = { ...state, audio, ...('proposal' in state && state.proposal && {
       proposal: { ...state.proposal, speechAvailable: Boolean(options.speech && options.logger) },
     }) }
@@ -115,6 +118,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const text = spokenWords(result.text)
       return { text, voiceEmotion: text ? recognize(speechLanguage(language, result.detectedLanguage)) : undefined }
     } catch (error) {
+      if (error instanceof LocalCallSpeechUnavailable) throw error
       const voiceEmotion = recognize(language)
       if (hasNegativeVoiceEmotion(voiceEmotion)) return { text: '', voiceEmotion }
       throw error
@@ -239,7 +243,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       if (mime.startsWith('audio/')) {
         const microphoneOwner = ctx.req.header('x-call-owner')
         if (role === 'staff' && microphoneOwner !== undefined && microphoneOwner !== auth.staffId) return ctx.body(null, 409)
-        if (!transcribe) return ctx.body(null, 503)
+        const readSpeech = role === 'staff' && microphoneOwner !== undefined ? options.staffTranscribe ?? transcribe : transcribe
+        if (!readSpeech) return ctx.body(null, 503)
         const meta = audioTurn.safeParse({ key: ctx.req.header('x-turn-id'), callId: ctx.req.header('x-call-id'), questionId: ctx.req.header('x-question-id') })
         if (!meta.success) return ctx.body(null, 400)
         const state = current(auth)
@@ -264,7 +269,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
           if (!auth.active()) return ctx.body(null, 401)
           if (!canCapture()) return ctx.body(null, 403)
           if (!bytes.length) return ctx.body(null, 400)
-          const spoken = await readAudio(transcribe, bytes, mime, deps.engine.world().cases[auth.caseId].language, role)
+          const spoken = await readAudio(readSpeech, bytes, mime, deps.engine.world().cases[auth.caseId].language, role)
           if (!auth.active()) return ctx.body(null, 401)
           if (!spoken.text.trim() && !hasNegativeVoiceEmotion(spoken.voiceEmotion)) return ctx.body(null, 204)
           voiceEmotion = spoken.voiceEmotion

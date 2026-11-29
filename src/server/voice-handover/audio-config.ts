@@ -3,6 +3,8 @@ import { toPcm24k } from '../../adapters/gradium/guest-audio'
 import { canExecuteLocally, localSpeechReady, transcribeGuestLocally, transcribeLocally, type LocalSpeechResult, type LocalWhisperConfig } from '../../adapters/gradium/local-stt'
 import { createGradiumSpeechToText } from '../../adapters/gradium/stt'
 
+export class LocalCallSpeechUnavailable extends Error {}
+
 export type CallTranscriber = (
   bytes: Uint8Array, mime: string, language: string,
   turn?: { role: 'guest' | 'staff'; pcm?: Buffer },
@@ -15,28 +17,36 @@ export function localCallTranscriber(config?: LocalWhisperConfig): CallTranscrib
   const local = modelPath ? { modelPath, executable: binary } : undefined
   if (!localSpeechReady(local) || !canExecuteLocally('ffmpeg')) return
   return async (bytes, mime, language, turn) => {
-    const guest = turn?.role === 'guest'
-    const pcm = guest ? turn.pcm : await toPcm24k(bytes, mime)
+    const pcm = turn?.role === 'guest' ? turn.pcm : await toPcm24k(bytes, mime)
     if (!pcm || pcm.length > 24_000 * 2 * 35) throw new Error('Invalid call recording')
-    return guest ? transcribeGuestLocally(local, pcm, { languageHint: language }) : transcribeLocally(local, pcm, language)
+    try {
+      return turn?.role === 'staff' ? await transcribeLocally(local, pcm, language)
+        : await transcribeGuestLocally(local, pcm, { languageHint: language })
+    } catch {
+      throw new LocalCallSpeechUnavailable()
+    }
   }
 }
 
-/** Always prefers Gradium STT when GRADIUM_API_KEY is configured; falls back to local whisper.cpp otherwise. */
+/** A cloud request requires explicit staff attribution. Guest and unattributed audio stay on-host. */
 export function configuredCallTranscriber(
   config: Pick<AppConfig, 'gradium' | 'localWhisper'>,
   deps: AdapterDeps,
   options: { maxInputBytes?: number; maxAudioSeconds?: number } = {},
-) {
+): CallTranscriber | undefined {
+  const local = localCallTranscriber(config.localWhisper)
   if (config.gradium) {
     const stt = createGradiumSpeechToText(config.gradium, deps, {
       maxInputBytes: options.maxInputBytes ?? 8 * 1024 * 1024,
       maxAudioSeconds: options.maxAudioSeconds ?? 35,
     })
-    return async (bytes: Uint8Array, mime: string, language: string) =>
-      (await stt.transcribe({ audio: bytes, mime, languageHint: language })).text
+    return async (bytes, mime, language, turn) => {
+      if (turn?.role === 'staff') return (await stt.transcribe({ audio: bytes, mime, languageHint: language })).text
+      if (!local) throw new LocalCallSpeechUnavailable()
+      return local(bytes, mime, language, turn)
+    }
   }
-  return localCallTranscriber(config.localWhisper)
+  return local
 }
 
 export function callIce(env: NodeJS.ProcessEnv) {
