@@ -442,6 +442,14 @@ The implementation review covers `src/server/whatsapp/media.ts`, source receipts
 
 A waiting call can be claimed again after its assigned operator signs out or the service restarts. The replacement takes ownership and both browser participants renew their choices. A pending telephone handoff issues a new staff PIN. An independent code review and 17 regression checks verified ownership recovery, expired guest access and PIN rotation. The broader phone, WhatsApp and HTTP suite passed all 141 checks.
 
+### Staff inbox question handoff on November 29
+
+The ticket workspace owns the close-and-handoff interaction on `/staff`. A knowledge proposal submits with the displayed scope. Approvals and interpreted answers retain their review step. After acknowledgement, the question leaves the queue and its detail gives way to a persistent receipt. Staff choose when to open the next question.
+
+An independent Codex review found a receipt hidden behind the mobile header and approval choices that could still change during a save. Both fixes passed re-review in Chrome and WebKit. A browser using the production build and an isolated staff HTTP session verified one stored answer and an empty queue after reload. Both type checks, 88 web tests and 6,693 root tests passed, with six root tests skipped.
+
+Claude review is pending after the usage limit interrupted the request. On `design/arbio-ticket-workspace`, review `git diff 044cdfd3 HEAD -- web/src/app/strings.ts web/src/staff`. Check the scope of a direct knowledge answer, a failed submission, changing questions during a pending response, and the receipt after a streamed update on desktop and mobile.
+
 ### Operational ticket desk and guest WhatsApp on November 28
 
 This checkout runs the native desk, crew and field service with `npm run tickets`. The guest channel commits inbound messages to SQLite before acknowledging Vonage. The application links a conversation to its verified reservation and guest, creates the first service ticket, forwards guest-visible replies and records provider delivery receipts. The same case grants access to a camera visit or an audio handoff. Follow-up work, schedules, ownership, guest confirmation and explicit refund requests use the case ledger. [Operational setup and test sequence](TICKET-DESK.md)

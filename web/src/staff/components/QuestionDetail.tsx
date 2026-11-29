@@ -53,7 +53,10 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
   const article = useRef<HTMLElement>(null)
   const proposalRef = useRef<HTMLButtonElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
+  const submitting = useRef(false)
   const approval = question.kind === 'approval'
+  const directProposal = question.kind === 'knowledge' && !question.amount && !question.afterHoursCallOut
+  const directSaving = mode === 'saving' && !draft
   const media = mediaOf(question)
   const amount = draft ? approvalAmount(question,draft) : undefined
   const pickedCallOut = question.afterHoursCallOut && draft?.via === 'tap' && question.options?.includes(draft.answerText)
@@ -94,23 +97,25 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
     if (text.trim()) void interpret({ text: text.trim() }, 'text')
   }
 
-  const confirm = async () => {
-    if (!draft) return
+  const confirm = async (answer: Draft) => {
+    if (submitting.current) return
+    submitting.current = true
     setMode('saving')
     setError(null)
     const request: StaffAnswerRequest = {
-      via: draft.via,
-      answerText: draft.answerText,
-      understoodAs: draft.understoodAs,
-      value: draft.value,
-      decision: draft.decision,
-      amount,
-      store: storeFor(question, scope, draft.suggestedAs),
+      via: answer.via,
+      answerText: answer.answerText,
+      understoodAs: answer.understoodAs,
+      value: answer.value,
+      decision: answer.decision,
+      amount: approvalAmount(question, answer),
+      store: storeFor(question, scope, answer.suggestedAs),
     }
     const result = await onAnswer(request)
+    submitting.current = false
     if (!result.ok || !result.data.ok) {
       setError(result.ok ? (result.data.reason ?? t('err.invalid_request')) : errorText(t, result.error))
-      setMode('draft')
+      setMode(draft ? 'draft' : 'idle')
     }
   }
 
@@ -210,10 +215,18 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
           <p className="proposal__basis">
             <span>{t('staff.basis')}:</span> {question.proposal.basis}
           </p>
+          {directProposal && (mode === 'idle' || directSaving) && (
+            <label className="proposal__scope">
+              {t('staff.scope')}
+              <select value={scope} disabled={directSaving} onChange={event => setScope(event.target.value as ScopeChoice)}>
+                {choices.map(choice => <option key={choice} value={choice}>{t(`staff.scope.${choice}`)}</option>)}
+              </select>
+            </label>
+          )}
         </section>
       )}
 
-      {(mode === 'idle' || mode === 'interpreting') && (
+      {(mode === 'idle' || mode === 'interpreting' || directSaving) && (
         <div className="answer">
           {question.options && question.options.length > 0 && (
             <div className="answer__options" role="group" aria-label={t('staff.options')}>
@@ -226,9 +239,13 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
           )}
           <div className="answer__actions">
             {question.proposal && (
-              <button ref={proposalRef} type="button" className="btn btn--primary btn--large" onClick={() => take(question.proposal!.answer)} disabled={mode !== 'idle'}>
-                <IconCheck />
-                {t('staff.take')}
+              <button ref={proposalRef} type="button" className="btn btn--primary btn--large" onClick={() => {
+                const answer = question.proposal!.answer
+                if (directProposal) void confirm(fromProposal(answer))
+                else take(answer)
+              }} disabled={mode !== 'idle'}>
+                {directProposal && <IconCheck />}
+                {directSaving ? t('staff.handingOff') : directProposal ? t('staff.take') : t('staff.reviewProposal')}
                 <kbd>Enter</kbd>
               </button>
             )}
@@ -272,14 +289,14 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
           {approval && !pickedCallOut && (
             <div className="segmented" role="radiogroup" aria-label={t('staff.approve')}>
               {(['approve', 'reject'] as const).map((value) => (
-                <button key={value} type="button" role="radio" aria-checked={draft.decision === value} className="segmented__item" onClick={() => setDraft({ ...draft, decision: value })}>
+                <button key={value} type="button" role="radio" aria-checked={draft.decision === value} disabled={mode === 'saving'} className="segmented__item" onClick={() => setDraft({ ...draft, decision: value })}>
                   {value === 'approve' ? t('staff.approve') : t('staff.reject')}
                   {value === 'approve' && amount ? <span className="num"> · {formatMoney(amount, lang)}</span> : null}
                 </button>
               ))}
             </div>
           )}
-          <fieldset className="scope-choice">
+          <fieldset className="scope-choice" disabled={mode === 'saving'}>
             <legend className="detail__label">{t('staff.scope')}</legend>
             {choices.map((choice) => (
               <label key={choice} className={['scope-choice__item', scope === choice && 'is-selected'].filter(Boolean).join(' ')}>
@@ -294,8 +311,8 @@ export function QuestionDetail({ question, now, caseHref, onInterpret, onAnswer 
             ))}
           </fieldset>
           <div className="answer__actions">
-            <button ref={confirmRef} type="button" className="btn btn--primary btn--large" onClick={() => void confirm()} disabled={mode === 'saving'}>
-              {t('staff.confirm')}
+            <button ref={confirmRef} type="button" className="btn btn--primary btn--large" onClick={() => void confirm(draft)} disabled={mode === 'saving'}>
+              <IconCheck /> {t(mode === 'saving' ? 'staff.handingOff' : 'staff.confirm')}
               <kbd>Enter</kbd>
             </button>
             <button
