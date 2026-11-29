@@ -1,6 +1,7 @@
 import { callLifecycle } from '../voice-handover/coordinator'
 import { latestReview } from '../voice-handover/proposal'
 import { randomUUID } from 'node:crypto'
+import { own, permitsServiceVoucherDelivery, validServiceVoucherAnswer } from '../http/guards'
 import { awaitsQuote, canAnswerQuote, quoteEnquiryTarget } from '@core/reconciler/quote-enquiry'
 import { quoteWindowAvailable } from '@core/quote-window'
 import { chosenOption, contactCallTask, isCallOutQuestion } from '@core/reconciler/questions'
@@ -439,6 +440,15 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
         message: input.de ? 'Diese Aktion ist bei der aktuellen Zuständigkeit oder im Anruf nicht verfügbar.' :
           'This action is unavailable for the current owner or call.' }
     }
+    if (input.mutation.kind === 'answer_question') {
+      const question = own(input.world.questions, input.mutation.questionId)
+      if (!question || !validServiceVoucherAnswer(question, input.mutation) ||
+          !permitsServiceVoucherDelivery(input.world, question, input.staffId, input.ownerId ?? input.staffId, deps.hasActiveStaffSession)) {
+        return { kind: 'no_op', transcript: input.utterance, reason: 'invalid_target', telemetry: input.telemetry,
+          message: input.de ? 'Diese Antwort ist für den aktuellen Fall oder seine Zuständigkeit nicht verfügbar.' :
+            'This answer is unavailable for the current case or its owner.' }
+      }
+    }
     pruneExpired()
     // Supersede any previously staged pending action for this staff session so old IDs cannot be confirmed later.
     for (const [existingId, existing] of pendingStore) {
@@ -517,7 +527,7 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
       world.seq >= record.worldSeq && record.entityFingerprint !== undefined &&
       computeEntityFingerprint(world, m) === record.entityFingerprint &&
       (!('caseId' in m) || permitsCaseMutation(world, m, ownerId)) &&
-      (m.kind !== 'answer_question' || questionStillActionable(world, m)) &&
+      (m.kind !== 'answer_question' || questionStillActionable(world, m, input.staffId, ownerId)) &&
       (m.kind !== 'request_quote' || quoteRequestTarget(world, m.questionId) !== undefined)
     const world = deps.engine.world()
     if (input.sessionActive?.() === false || !matchesPreview(world)) {
@@ -761,11 +771,14 @@ export function createStaffVoiceNavController(deps: StaffVoiceNavDeps) {
     return q?.status === 'open' ? quoteEnquiryTarget(world, q, deps.directory, nowDate().getTime()) : undefined
   }
 
-  function questionStillActionable(world: WorldState, mutation: Extract<StagedMutation, { kind: 'answer_question' }>): boolean {
-    const q = world.questions[mutation.questionId]
+  function questionStillActionable(world: WorldState, mutation: Extract<StagedMutation, { kind: 'answer_question' }>,
+    staffId: StaffId, ownerId: StaffId): boolean {
+    const q = own(world.questions, mutation.questionId)
     if (!q || q.status !== 'open' || contactCallTask(world, q, deps.directory, { knowledge: { bundleKey } })) return false
     const now = nowDate().getTime()
-    return canAnswerQuote(q, mutation, now, awaitsQuote(world, q, deps.directory, now))
+    return validServiceVoucherAnswer(q, mutation) &&
+      permitsServiceVoucherDelivery(world, q, staffId, ownerId, deps.hasActiveStaffSession) &&
+      canAnswerQuote(q, mutation, now, awaitsQuote(world, q, deps.directory, now))
   }
 
   function isContractorCallOut(world: WorldState, question: QuestionState): boolean {

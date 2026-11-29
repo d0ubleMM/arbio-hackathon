@@ -1,7 +1,8 @@
 import { guestOwnsCase } from '@core/guest-access'
 import type { Context } from 'hono'
 import { getCookie } from 'hono/cookie'
-import type { CaseId, CaseState, HttpDeps, ReservationId, StaffId, ViewDeps } from '@core/contracts'
+import type { CaseId, CaseState, HttpDeps, QuestionAnswered, QuestionState, ReservationId, StaffId, ViewDeps, WorldState } from '@core/contracts'
+import { isServiceVoucherApproval, isServiceVoucherDelivery } from '@core/contracts/service-recovery'
 import type { AppEnv } from './types'
 import { fail, rateLimited } from './respond'
 import { ids, parseId } from './schemas'
@@ -39,6 +40,28 @@ export function viewDeps(deps: HttpDeps, ownerId?: StaffId): ViewDeps {
  */
 export function own<K extends string, V>(map: Readonly<Record<K, V>>, key: K | undefined): V | undefined {
   return key !== undefined && Object.hasOwn(map, key) ? map[key] : undefined
+}
+
+export function validServiceVoucherAnswer(question: QuestionState, answer: Pick<QuestionAnswered, 'decision' | 'amount' | 'store'>): boolean {
+  if (isServiceVoucherDelivery(question)) {
+    return answer.decision !== undefined && answer.amount === undefined &&
+      answer.store.as === 'none' && answer.store.scope.level === 'case'
+  }
+  return !isServiceVoucherApproval(question.subject) || answer.decision !== undefined
+}
+
+/** A voucher already approved by policy is offered by the operator currently responsible for its case. */
+export function permitsServiceVoucherDelivery(
+  world: WorldState,
+  question: QuestionState,
+  staffId: StaffId,
+  ownerId: StaffId,
+  hasActiveStaffSession: HttpDeps['tokens']['hasActiveStaffSession'],
+): boolean {
+  if (!isServiceVoucherDelivery(question)) return true
+  const owner = own(world.cases, question.caseIds[0])?.owner
+  return owner !== undefined && (owner.kind === 'agent' || owner.staffId === ownerId ||
+    owner.staffId === staffId || hasActiveStaffSession?.(owner.staffId) === false)
 }
 
 /** undefined when the request may go on, otherwise the 429 response. */

@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { isServiceVoucherApproval, isServiceVoucherDelivery } from '../../core/contracts/service-recovery'
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { asId, isoTime } from '@core/contracts'
@@ -27,7 +26,7 @@ import type {
 import type { z } from 'zod'
 import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
-import { LOGIN_COST, own, STAFF_COOKIE, staffGrant, viewDeps } from './guards'
+import { LOGIN_COST, own, permitsServiceVoucherDelivery, STAFF_COOKIE, staffGrant, validServiceVoucherAnswer, viewDeps } from './guards'
 import { serveMedia } from './media'
 import { conflict, fail, rateLimited } from './respond'
 import { on, type Handler } from './route'
@@ -309,10 +308,7 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
     const body = await readJson(c, schema.staffAnswer)
     if (!body.ok) return body.response
     if (question.status !== 'open') return conflict(c)
-    if (!body.data.decision && isServiceVoucherApproval(question.subject)) return fail(c, 'invalid_request')
-    if (isServiceVoucherDelivery(question) && (!body.data.decision || body.data.amount ||
-        body.data.store.as !== 'none' || body.data.store.scope.level !== 'case')) return fail(c, 'invalid_request')
-    if (!scopeFits(deps, body.data.store.scope)) return fail(c, 'invalid_request')
+    if (!validServiceVoucherAnswer(question, body.data) || !scopeFits(deps, body.data.store.scope)) return fail(c, 'invalid_request')
     const { value, decision, amount, ...rest } = body.data
     const payload: EventPayload = {
       type: 'question.answered',
@@ -327,11 +323,9 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
       const current = own(latest.questions, questionId)
       if (current?.status !== 'open') return false
       const now = deps.clock.now().getTime()
-      if (!canAnswerQuote(current, payload, now, awaitsQuote(latest, current, deps.directory, now))) return false
-      if (!isServiceVoucherDelivery(current)) return true
-      const caseOwner = own(latest.cases, current.caseIds[0])?.owner
-      return caseOwner !== undefined && (caseOwner.kind !== 'staff' || caseOwner.staffId === owner ||
-        caseOwner.staffId === staffId || deps.tokens.hasActiveStaffSession?.(caseOwner.staffId) === false)
+      return validServiceVoucherAnswer(current, payload) &&
+        permitsServiceVoucherDelivery(latest, current, staffId, owner, deps.tokens.hasActiveStaffSession) &&
+        canAnswerQuote(current, payload, now, awaitsQuote(latest, current, deps.directory, now))
     })
   }))
 }
