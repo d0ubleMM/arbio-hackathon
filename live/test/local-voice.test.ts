@@ -7,8 +7,14 @@ import { createLocalVoiceIn, LocalVoiceBusy } from '../src/voice/local.ts'
 import type { VoiceInHandlers, VoiceInSession } from '../src/types.ts'
 import { FakeSocket, hello, makeManager } from './helpers.ts'
 
-const voice = Buffer.alloc(640)
-for (let i = 0; i < 320; i++) voice.writeInt16LE(Math.round(5000 * Math.sin(i / 12)), i * 2)
+function pitchedFrame(amplitude = 5000, divisor = 12, offset = 0) {
+  const frame = Buffer.alloc(640)
+  for (let i = 0; i < 320; i++) frame.writeInt16LE(Math.round(amplitude * Math.sin((offset + i) / divisor)), i * 2)
+  return frame
+}
+
+const voice = pitchedFrame()
+const changedPitch = pitchedFrame(5000, 9)
 const quiet = Buffer.alloc(640)
 const config = { modelPath: '/fixture/model' }
 
@@ -23,8 +29,8 @@ function status() {
   return { events, handlers }
 }
 
-function utter(session: Pick<VoiceInSession, 'push'>, frame = voice) {
-  for (let i = 0; i < 20; i++) session.push(frame)
+function utter(session: Pick<VoiceInSession, 'push'>, frame = voice, change = frame) {
+  for (let i = 0; i < 20; i++) session.push(i < 10 ? frame : change)
   for (let i = 0; i < 33; i++) session.push(quiet)
 }
 
@@ -122,7 +128,7 @@ test('a single short acoustic transient does not interrupt the assistant', async
   const { events, handlers } = status()
   const capture = createLocalVoiceIn(config, async () => { assert.fail('A transient opened transcription') })
     .open({ language: 'en' }, handlers)
-  for (let i = 0; i < 10; i++) capture.push(voice)
+  for (let i = 0; i < 6; i++) capture.push(voice)
   for (let i = 0; i < 40; i++) capture.push(quiet)
   capture.endTurn()
   await setImmediate()
@@ -132,10 +138,68 @@ test('a single short acoustic transient does not interrupt the assistant', async
 
 test('a steady input above the initial floor does not generate repeated maximum-length turns', async () => {
   const { events, handlers } = status()
-  const capture = createLocalVoiceIn(config, async () => { assert.fail('A steady tone opened transcription') })
+  let transcriptions = 0
+  const capture = createLocalVoiceIn(config, async () => { transcriptions++; return '[BLANK_AUDIO]' })
     .open({ language: 'en' }, handlers)
-  for (let i = 0; i < 2400; i++) capture.push(voice)
+  for (let i = 0; i < 2_400; i++) capture.push(pitchedFrame(3400 + 500 * Math.sin(i / 5), 21, i * 320))
+  for (let i = 0; i < 33; i++) capture.push(quiet)
   await setImmediate()
+  assert.equal(transcriptions, 0)
+  assert.deepEqual(events, [])
+  capture.close()
+})
+
+test('a held vowel does not train the background floor and stays in the transcription', async () => {
+  const { events, handlers } = status()
+  const captured: Buffer[] = []
+  const capture = createLocalVoiceIn(config, async (_selected, pcm) => {
+    captured.push(pcm)
+    return 'The tap still drips.'
+  }).open({ language: 'en' }, handlers)
+  for (let i = 0; i < 40; i++) capture.push(voice)
+  assert.deepEqual(events, [])
+  assert.equal(captured.length, 0)
+  utter(capture, changedPitch)
+  await setImmediate()
+  assert.deepEqual(events, ['start', 'The tap still drips.'])
+  assert.equal(captured.length, 1)
+  assert.deepEqual(captured[0]!.subarray(0, 40 * voice.length), Buffer.concat(Array(40).fill(voice)))
+  assert.deepEqual(captured[0]!.subarray(40 * voice.length, 41 * voice.length), changedPitch)
+
+  for (let i = 0; i < 40; i++) capture.push(voice)
+  capture.endTurn()
+  await setImmediate()
+  assert.equal(captured.length, 2)
+  assert.deepEqual(captured[1], Buffer.concat(Array(40).fill(voice)))
+  capture.close()
+})
+
+test('a brief affirmation waits for words, while a similar undecodable sound does not ask for a repeat', async () => {
+  const { events, handlers } = status()
+  const results = ['Ja.', '[BLANK_AUDIO]', '[BLANK_AUDIO]', '[BLANK_AUDIO]']
+  const capture = createLocalVoiceIn(config, async () => results.shift()!).open({ language: 'de' }, handlers)
+  for (let turn = 0; turn < 4; turn++) {
+    for (let i = 0; i < 8; i++) capture.push(voice)
+    assert.deepEqual(events, turn === 0 ? [] : ['start', 'Ja.'])
+    for (let i = 0; i < 33; i++) capture.push(quiet)
+    await setImmediate()
+  }
+  assert.deepEqual(results, [])
+  assert.deepEqual(events, ['start', 'Ja.'])
+  capture.close()
+})
+
+test('fluctuating low-frequency rumble does not open a transcription slot', async () => {
+  const { events, handlers } = status()
+  let transcriptions = 0
+  const capture = createLocalVoiceIn(config, async () => { transcriptions++; return '[BLANK_AUDIO]' })
+    .open({ language: 'en' }, handlers)
+  for (let burst = 0; burst < 4; burst++) {
+    for (let i = 0; i < 18; i++) capture.push(pitchedFrame(3100 + 700 * Math.sin(i / 4), 48, i * 320))
+    for (let i = 0; i < 33; i++) capture.push(quiet)
+  }
+  await setImmediate()
+  assert.equal(transcriptions, 0)
   assert.deepEqual(events, [])
   capture.close()
 })
@@ -147,13 +211,10 @@ test('same-session utterances wait in order while Whisper is pending and overflo
   const capture = createLocalVoiceIn(config, async (_selected, pcm) => new Promise(resolve => {
     pending.push({ sample: pcm.readInt16LE(2), resolve })
   })).open({ language: 'en' }, { ...handlers, onError: error => errors.push(error) })
-  const frames = [4_000, 5_000, 6_000, 7_000].map(amplitude => {
-    const frame = Buffer.alloc(640)
-    for (let i = 0; i < 320; i++) frame.writeInt16LE(Math.round(amplitude * Math.sin(i / 12)), i * 2)
-    return frame
-  })
-  for (const frame of frames) utter(capture, frame)
-  assert.deepEqual(events, [])
+  const levels = [4_000, 5_000, 6_000, 7_000]
+  const frames = levels.map(amplitude => pitchedFrame(amplitude))
+  for (const [index, frame] of frames.entries()) utter(capture, frame, pitchedFrame(levels[index], 9))
+  assert.deepEqual(events, ['start', 'start', 'start', 'start'])
   assert.equal(pending.length, 1)
   assert.equal(errors.length, 1)
   assert(errors[0] instanceof LocalVoiceBusy)
@@ -162,7 +223,7 @@ test('same-session utterances wait in order while Whisper is pending and overflo
     pending[index]!.resolve(text)
     await setImmediate()
   }
-  assert.deepEqual(events, ['start', 'First turn', 'start', 'Second turn', 'start', 'Third turn'])
+  assert.deepEqual(events, ['start', 'start', 'start', 'start', 'First turn', 'Second turn', 'Third turn'])
   assert.equal(pending.length, 3)
   capture.close()
 })
@@ -245,7 +306,7 @@ test('a live guest receives a repeat prompt when the local recognizer cannot dec
     assert.ok(manager.attach(sessionToken, guest))
     guest.deliver(hello(sessionToken, false))
     guest.deliver({ type: 'audio_format', encoding: 'pcm16', sampleRate: 16_000, channels: 1 })
-    utter({ push: frame => guest.deliver(frame) })
+    utter({ push: frame => guest.deliver(frame) }, voice, changedPitch)
 
     const repeat = await guest.waitFor('caption', message => message.text === 'Could you repeat your last sentence, please?')
     assert.equal(repeat.speaker, 'assistant')
