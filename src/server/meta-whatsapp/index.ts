@@ -157,7 +157,8 @@ export function openMetaWhatsApp(
           ) {
             const ref = metaMessageId(m.id)
             const cs = calls.withdraw(m.from, ref, m.timestamp)
-            if (cs)
+            if (cs) {
+              db.touch(m.from, Math.min(m.timestamp, +deps.clock.now()))
               db.enqueue(
                 'meta-stopped:' + ref,
                 m.from,
@@ -167,6 +168,7 @@ export function openMetaWhatsApp(
                   : 'Call notes stopped. You can continue speaking.',
                 cs,
               )
+            }
             continue
           }
           const attachment = kind === 'image' || kind === 'video' || kind === 'audio' ? m[kind] : undefined

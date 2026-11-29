@@ -329,6 +329,7 @@ export function openMetaCalls(options: Options) {
     }
   }
   function withdraw(phone: string, message: string, at: number) {
+    if (at > Date.now() + 60_000) return
     const first = ledger
       .prepare('INSERT OR IGNORE INTO meta_note_command VALUES (?,?)')
       .run(message, Date.now()).changes
