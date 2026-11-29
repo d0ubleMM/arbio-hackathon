@@ -1,11 +1,23 @@
-import type { AgentAction, ContractorId, Directory, EventEnvelope, EventPayload, Money, PolicyVerdict, TimelineEntry } from '@core/contracts'
+import type { Actor, AgentAction, ContractorId, Directory, EventEnvelope, EventPayload, Money, PolicyVerdict, StaffId, TimelineEntry } from '@core/contracts'
 import { STAFF_LANGUAGE, priorityLabel, teamLabel } from './labels'
 import { humanize, moneyText, oneLine, staffName } from './shared'
 
 /** One readable line per event for the staff timeline, with the reason wherever the event carries one. */
 
 const L = STAFF_LANGUAGE
+const SESSION_HASH = /^[0-9a-f]{64}$/
 const money = (amount: Money): string => moneyText(amount, L)
+
+function timelineStaffName(directory: Directory, staffId: StaffId, actor: Actor): string {
+  const direct = staffName(directory, staffId)
+  if (direct !== staffId) return direct
+  if (actor.kind === 'staff') {
+    const fromActor = staffName(directory, actor.staffId)
+    if (fromActor !== actor.staffId) return fromActor
+    if (!SESSION_HASH.test(actor.staffId)) return actor.staffId
+  }
+  return SESSION_HASH.test(staffId) ? 'Back office' : staffId
+}
 
 export function actionText(action: AgentAction): string {
   switch (action.type) {
@@ -100,7 +112,7 @@ function ticketLine(p: EventPayload, directory: Directory): Line | undefined {
 }
 
 /** Lines for the events of the conversation and the agent. */
-function caseLine(p: EventPayload, directory: Directory): Line | undefined {
+function caseLine(p: EventPayload, directory: Directory, actor: Actor): Line | undefined {
   switch (p.type) {
     case 'case.opened':
       return { text: `Case opened (${p.source ?? 'guest'}, ${p.channel}, ${p.language})` }
@@ -155,11 +167,11 @@ function caseLine(p: EventPayload, directory: Directory): Line | undefined {
     case 'case.handed_over':
       return { text: `Handed over: ${p.summary.join(' / ')}`, reason: p.reason.replace(/_/g, ' ') }
     case 'case.taken_over':
-      return { text: `${staffName(directory, p.staffId)} took over` }
+      return { text: `${timelineStaffName(directory, p.staffId, actor)} took over` }
     case 'case.returned_to_agent':
-      return { text: `${staffName(directory, p.staffId)} gave the case back to the agent`, ...(p.note === undefined ? {} : { reason: p.note }) }
+      return { text: `${timelineStaffName(directory, p.staffId, actor)} gave the case back to the agent`, ...(p.note === undefined ? {} : { reason: p.note }) }
     case 'staff.message_sent':
-      return { text: `${staffName(directory, p.staffId)}: ${oneLine(p.text, 140)}` }
+      return { text: `${timelineStaffName(directory, p.staffId, actor)}: ${oneLine(p.text, 140)}` }
     case 'live.session_offered':
       return { text: 'Live session offered', reason: p.reason.replace(/_/g, ' ') }
     case 'live.session_started':
@@ -172,20 +184,20 @@ function caseLine(p: EventPayload, directory: Directory): Line | undefined {
 }
 
 /** Lines for the back office, money, verification and the world around the case. */
-function officeLine(p: EventPayload, directory: Directory): Line | undefined {
+function officeLine(p: EventPayload, directory: Directory, actor: Actor): Line | undefined {
   switch (p.type) {
     case 'question.asked':
       return { text: `Asked ${teamLabel(p.team, L)} (${p.urgency.replace('_', ' ')}): ${oneLine(p.text, 140)}`, reason: p.why }
     case 'question.case_added':
       return { text: 'Joined an open back-office question' }
     case 'question.answered':
-      return { text: `${staffName(directory, p.staffId)} answered: ${oneLine(p.understoodAs, 140)}` }
+      return { text: `${timelineStaffName(directory, p.staffId, actor)} answered: ${oneLine(p.understoodAs, 140)}` }
     case 'question.withdrawn':
       return { text: 'Back-office question withdrawn', reason: p.reason.replace(/_/g, ' ') }
     case 'knowledge.stored':
       return { text: `Stored ${p.kind} ${p.key} = ${JSON.stringify(p.value)} (${p.scope.level}, ${p.trust})` }
     case 'knowledge.retired':
-      return { text: `${staffName(directory, p.staffId)} retired a piece of knowledge`, reason: p.reason }
+      return { text: `${timelineStaffName(directory, p.staffId, actor)} retired a piece of knowledge`, reason: p.reason }
     case 'knowledge.conflict_detected':
       return { text: `Conflicting answer for ${p.key}` }
     case 'verification.requested':
@@ -195,7 +207,7 @@ function officeLine(p: EventPayload, directory: Directory): Line | undefined {
     case 'compensation.proposed':
       return { text: `Compensation ${p.ruleId} proposed: ${money(p.requested)}; policy: ${verdictText(p.policy)}`, ...(verdictReason(p.policy) === undefined ? {} : { reason: verdictReason(p.policy) }) }
     case 'compensation.decided':
-      return { text: `Compensation ${p.approved ? 'approved' : 'rejected'}: ${money(p.amount)} (by ${p.by === 'policy' ? 'policy' : staffName(directory, p.by)})` }
+      return { text: `Compensation ${p.approved ? 'approved' : 'rejected'}: ${money(p.amount)} (by ${p.by === 'policy' ? 'policy' : timelineStaffName(directory, p.by, actor)})` }
     case 'compensation.offered':
       return { text: `Compensation offered to the guest: ${money(p.amount)}` }
     case 'compensation.answered':
@@ -231,7 +243,7 @@ function officeLine(p: EventPayload, directory: Directory): Line | undefined {
     case 'rule.proposed':
       return { text: `Rule proposed: ${oneLine(p.text, 140)}` }
     case 'rule.decided':
-      return { text: `${staffName(directory, p.staffId)} ${p.approved ? 'approved' : 'rejected'} a rule` }
+      return { text: `${timelineStaffName(directory, p.staffId, actor)} ${p.approved ? 'approved' : 'rejected'} a rule` }
     default:
       return undefined
   }
@@ -239,7 +251,7 @@ function officeLine(p: EventPayload, directory: Directory): Line | undefined {
 
 export function timelineEntry(event: EventEnvelope, directory: Directory): TimelineEntry {
   const p = event.payload
-  const line = caseLine(p, directory) ?? ticketLine(p, directory) ?? officeLine(p, directory) ?? { text: humanize(p.type) }
+  const line = caseLine(p, directory, event.actor) ?? ticketLine(p, directory) ?? officeLine(p, directory, event.actor) ?? { text: humanize(p.type) }
   return {
     seq: event.seq,
     at: event.at,

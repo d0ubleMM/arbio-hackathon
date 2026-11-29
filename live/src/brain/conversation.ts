@@ -170,6 +170,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     }
     socket.on('open', () => write({ setup: {
       model: 'models/' + config.model.replace(/^models\//, ''), generationConfig: { responseModalities: ['AUDIO'] },
+      contextWindowCompression: { slidingWindow: {} },
       systemInstruction: { parts: [{ text: instructions.join('\n') }] },
       inputAudioTranscription: {}, outputAudioTranscription: {}, tools: [{ functionDeclarations: declarations }],
     } }))

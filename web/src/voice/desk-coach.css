@@ -21,3 +21,17 @@
 .voice-handover .desk-records dd { white-space: normal; line-height: 1.45; }
 
 .panel--call #call-title { scroll-margin-top: 5rem; }
+
+@media (prefers-color-scheme: dark) {
+  .voice-handover > .desk-coach {
+    background: #1d2520;
+    border-color: #36473b;
+    color: var(--ink, #f2f3ef);
+  }
+  .desk-coach header small { color: #a7b9ad; }
+  .desk-coach .desk-situation { color: #b5d9a8; }
+  .voice-handover .desk-reply { background: #26332a; }
+  .voice-handover .desk-reply button { color: #b5d9a8; }
+  .voice-handover .desk-lookup button[aria-pressed=true] { background: var(--accent, #e3e9dd); color: var(--accent-ink, #1b2119); }
+  .voice-handover .desk-records div { border-top-color: #36473b; }
+}

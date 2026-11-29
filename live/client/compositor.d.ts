@@ -58,6 +58,7 @@ export function pickLoupePlacement(
   rect: MediaRect,
   radius: number,
   bounds?: { minY: number; maxY: number },
+  avoidRect?: { x: number; y: number; w: number; h: number } | null,
 ): LivePoint
 export function deriveProgressSegments(
   steps?: LiveStep[],

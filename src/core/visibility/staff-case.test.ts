@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { asId, type StaffId } from '@core/contracts'
 import { visibilityApi } from './index'
 import { S01_TICKET_CHANGE_REASON, s01Until } from './s01-story'
 import { AGENT, S01, S02, TOMAS, Story, fixedClock, viewDeps } from './test-support'
@@ -78,6 +79,20 @@ describe('staff case view (S01)', () => {
     const { story, ids } = s01Until('resolved')
     const view = visibilityApi.staffCase(story.world(), ids.caseId, story.events, viewDeps())
     for (const entry of view.timeline) expect(entry.text).not.toBe(entry.type.replace(/[_.]+/g, ' '))
+  })
+
+  it('resolves session-hash takeovers in Verlauf to the staff actor name instead of leaking a 64-char hex hash', () => {
+    const { story, ids } = s01Until('scheduled')
+    const sessionHash = asId<StaffId>('e2f6ad1a5cebee29864905a9c4739e08888e6c87309e714d6447e0f53580e40a')
+    const unknownHash = asId<StaffId>('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')
+    story.add('2026-11-28T10:51:00.000Z', { type: 'case.taken_over', caseId: ids.caseId, staffId: sessionHash }, { kind: 'staff', staffId: TOMAS })
+    story.add('2026-11-28T10:52:00.000Z', { type: 'case.taken_over', caseId: ids.caseId, staffId: unknownHash }, { kind: 'staff', staffId: unknownHash })
+    const view = visibilityApi.staffCase(story.world(), ids.caseId, story.events, viewDeps())
+    const taken = view.timeline.filter((e) => e.type === 'case.taken_over').map((e) => e.text)
+    expect(taken).toEqual(['Tomás Ribeiro took over', 'Back office took over'])
+    for (const entry of view.timeline) {
+      expect(entry.text).not.toMatch(/[0-9a-f]{64}/)
+    }
   })
 
   it('throws for a case that does not exist', () => {

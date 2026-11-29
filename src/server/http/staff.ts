@@ -4,7 +4,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { asId, isoTime } from '@core/contracts'
 import { caseCallFiling } from '../ticketing/call-filing'
 import type {
-  Analytics,
+  BuildingId,
   CaseId,
   CaseState,
   EventPayload,
@@ -20,8 +20,10 @@ import type {
   StaffInboxView,
   StaffMeResponse,
   TimeWindow,
+  UnitId,
   WorldState,
 } from '@core/contracts'
+import { createPseudonymizer } from '@server/security'
 import type { z } from 'zod'
 import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
@@ -226,7 +228,7 @@ function registerViews(app: Hono<AppEnv>, ctx: RouteContext): void {
     const range = analyticsRange(deps, query.data)
     if (range === undefined) return fail(c, 'invalid_request')
     try {
-      return c.json(await runReport(deps.analytics, report.data, range))
+      return c.json(await runReport(deps, report.data, range))
     } catch {
       deps.logger.warn('http.analytics_failed', { report: report.data })
       return fail(c, 'unavailable')
@@ -241,18 +243,40 @@ function analyticsRange(deps: HttpDeps, query: z.infer<typeof schema.analyticsQu
   return { from: isoTime(new Date(fromMs)), to: isoTime(new Date(toMs)) }
 }
 
-function runReport(analytics: Analytics, report: z.infer<typeof schema.analyticsReport>, range: TimeWindow): Promise<unknown[]> {
+async function runReport(deps: HttpDeps, report: z.infer<typeof schema.analyticsReport>, range: TimeWindow): Promise<unknown[]> {
   switch (report) {
-    case 'punctuality':
-      return analytics.contractorPunctuality(range)
+    case 'punctuality': {
+      const rows = await deps.analytics.contractorPunctuality(range)
+      if (rows.length === 0) return rows
+      const pseudonymizer = createPseudonymizer(deps.config.secrets.pseudonym)
+      const byKey = new Map<string, string>()
+      for (const contractor of deps.directory.listContractors()) {
+        byKey.set(contractor.id, contractor.name)
+        byKey.set(pseudonymizer.pseudonym('contractor', contractor.id), contractor.name)
+      }
+      return rows.map((row) => {
+        const contractorName = row.contractorName ?? byKey.get(row.contractorKey)
+        return contractorName ? { ...row, contractorName } : row
+      })
+    }
     case 'coverage':
-      return analytics.coverageGaps(range)
-    case 'repeats':
-      return analytics.repeatReports(range)
+      return deps.analytics.coverageGaps(range)
+    case 'repeats': {
+      const rows = await deps.analytics.repeatReports(range)
+      return rows.map((row) => {
+        const building = deps.directory.getBuilding(asId<BuildingId>(row.buildingId))
+        const unit = deps.directory.getUnit(asId<UnitId>(row.unitId))
+        return {
+          ...row,
+          ...(building ? { buildingName: building.name } : {}),
+          ...(unit ? { unitLabel: unit.label } : {}),
+        }
+      })
+    }
     case 'questions':
-      return analytics.questionRate(range)
+      return deps.analytics.questionRate(range)
     case 'resolution':
-      return analytics.resolutionTimes(range)
+      return deps.analytics.resolutionTimes(range)
   }
 }
 

@@ -155,7 +155,7 @@ export function createContactCalls(deps: HttpDeps, path: string, read: ReadConta
       return number && number !== line?.config.number ? [{ id: p.id, permission: permissions.state(number) }] : []
     })
     const s = store.latest(q)
-    const out: ContactCallView = { nativeContacts, canListen: !!deps.config.localWhisper && !!deps.redactor }
+    const out: ContactCallView = { nativeContacts, canListen: !!(deps.config.gradium || deps.config.localWhisper) && !!deps.redactor }
     if (!deps.redactor) out.nativeContacts = []
     if (!s) return out
     const mine = s.owner === owner
@@ -263,7 +263,7 @@ export function createContactCalls(deps: HttpDeps, path: string, read: ReadConta
     if (
       mode === 'whatsapp'
         ? !target || target === line?.config.number || permissions.state(target) !== 'granted'
-        : !deps.config.localWhisper
+        : !(deps.config.gradium || deps.config.localWhisper)
     )
       return conflict(c)
     store.prune(Date.now())

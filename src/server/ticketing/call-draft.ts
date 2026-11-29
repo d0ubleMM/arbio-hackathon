@@ -15,7 +15,7 @@ import { conflict, errorBody, fail, rateLimited, requestLanguage } from '../http
 import { ids, parseId } from '../http/schemas'
 import type { AppEnv } from '../http/types'
 import { takeSpeechBudget } from '../voice/speech-budget'
-import { localCallTranscriber } from '../voice-handover/audio-config'
+import { configuredCallTranscriber } from '../voice-handover/audio-config'
 import { caseCallFiling, latestCall } from './call-filing'
 import { createRuleTicketDrafter } from './call-draft-rules'
 
@@ -399,8 +399,9 @@ export function createTicketDraftRoutes(deps: HttpDeps, redactor: Redactor, opti
   return app
 }
 
-/** The mount of the composition root: the model from the Gemini settings, speech from the local transcriber. */
+/** The mount of the composition root: Gemini for drafting, Gradium STT whenever configured (else local whisper.cpp). */
 export function ticketDraftMount(deps: Omit<HttpDeps, 'mount'>, redactor: Redactor): { path: string; app: HttpApp } {
   const drafter = deps.config.gemini ? createGeminiTicketDrafter(deps.config.gemini, { logger: deps.logger, clock: deps.clock }) : undefined
-  return { path: TICKET_DRAFT_PATH, app: createTicketDraftRoutes(deps, redactor, { ...(drafter ? { drafter } : {}), transcribe: localCallTranscriber(deps.config.localWhisper) ?? null }) }
+  const transcribe = configuredCallTranscriber(deps.config, { logger: deps.logger, clock: deps.clock }, { maxAudioSeconds: MAX_SPEECH_SECONDS }) ?? null
+  return { path: TICKET_DRAFT_PATH, app: createTicketDraftRoutes(deps, redactor, { ...(drafter ? { drafter } : {}), transcribe }) }
 }

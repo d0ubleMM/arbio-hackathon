@@ -105,12 +105,12 @@ function models(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]) {
   return { perception, decision, ...speech(config, deps, report) }
 }
 
-/** Gradium for hearing and speaking; without it, whisper.cpp on this machine can still hear. */
+/** Gradium for hearing and speaking whenever GRADIUM_API_KEY is set; without it, whisper.cpp on this machine can still hear. */
 function speech(config: AppConfig, deps: AdapterDeps, report: AdapterChoice[]): { speechToText: SpeechToText; textToSpeech: TextToSpeech } {
   const { gradium, localWhisper } = config
   if (gradium) {
-    report.push({ port: 'speech', adapter: localWhisper ? 'local whisper.cpp + gradium' : 'gradium', real: true })
-    return { speechToText: localWhisper ? createLocalSpeechToText(localWhisper, deps) : createGradiumSpeechToText(gradium, deps), textToSpeech: createGradiumTextToSpeech(gradium, deps) }
+    report.push({ port: 'speech', adapter: 'gradium', real: true })
+    return { speechToText: createGradiumSpeechToText(gradium, deps), textToSpeech: createGradiumTextToSpeech(gradium, deps) }
   }
   report.push({ port: 'speech', adapter: localWhisper ? 'local whisper.cpp (voice output mocked)' : 'mock', real: false })
   return {

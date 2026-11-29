@@ -72,11 +72,18 @@ export function highlightAnchor(box) {
   return { x: cx, y: cy, showBox }
 }
 
+function circleIntersectsRect(cx, cy, r, box) {
+  if (!box) return false
+  const nx = Math.max(box.x, Math.min(cx, box.x + box.w))
+  const ny = Math.max(box.y, Math.min(cy, box.y + box.h))
+  return Math.hypot(cx - nx, cy - ny) < r + 8
+}
+
 /**
- * Picks a circular zoom-loupe center inside `rect` that stays clear of the pinned point `(px, py)`
- * and clear of the top/bottom HUD cards.
+ * Picks a circular zoom-loupe center inside `rect` that stays clear of the pinned point `(px, py)`,
+ * the top/bottom HUD cards, and an optional PiP rectangle.
  */
-export function pickLoupePlacement(pin, rect, radius, bounds = { minY: 0, maxY: Infinity }) {
+export function pickLoupePlacement(pin, rect, radius, bounds = { minY: 0, maxY: Infinity }, avoidRect = null) {
   const margin = radius + 14
   const leftX = rect.ox + margin
   const rightX = rect.ox + rect.dw - margin
@@ -88,22 +95,24 @@ export function pickLoupePlacement(pin, rect, radius, bounds = { minY: 0, maxY: 
     { x: leftX, y: upperY },
     { x: rightX, y: lowerY },
     { x: leftX, y: lowerY },
-  ]
+  ].map((c) => ({
+    x: Math.max(radius + 10, Math.min(rect.ox + rect.dw - radius - 10, c.x)),
+    y: Math.max(bounds.minY + radius + 6, Math.min(bounds.maxY - radius - 6, c.y)),
+  }))
 
+  const clear = avoidRect ? candidates.filter((c) => !circleIntersectsRect(c.x, c.y, radius, avoidRect)) : candidates
+  const pool = clear.length > 0 ? clear : candidates
   const pinPx = { x: rect.ox + pin.x * rect.dw, y: rect.oy + pin.y * rect.dh }
-  let best = candidates[0]
+  let best = pool[0]
   let bestScore = -1
-  for (const c of candidates) {
+  for (const c of pool) {
     const d = Math.hypot(c.x - pinPx.x, c.y - pinPx.y)
     if (d > bestScore) {
       bestScore = d
       best = c
     }
   }
-  return {
-    x: Math.max(radius + 10, Math.min(rect.ox + rect.dw - radius - 10, best.x)),
-    y: Math.max(bounds.minY + radius + 6, Math.min(bounds.maxY - radius - 6, best.y)),
-  }
+  return best
 }
 
 /** Maps server steps + evidence into a 4-segment progress model and photo counter. */
@@ -356,7 +365,7 @@ export function renderReturnStreamFrame(ctx, w, h, state, nowMs = 0) {
     // 2. 2.2x Magnified Circular Zoom Loupe (if room allows)
     const loupeR = Math.round(Math.min(58, Math.max(42, Math.min(rect.dw, rect.dh) * 0.15)))
     if (botSafeY - topSafeY > loupeR * 2.5) {
-      const loupe = pickLoupePlacement(anchor, rect, loupeR, { minY: topSafeY + 28, maxY: botSafeY })
+      const loupe = pickLoupePlacement(anchor, rect, loupeR, { minY: topSafeY + 28, maxY: botSafeY }, hasPip ? layout.pipRect : null)
       ctx.save()
       ctx.beginPath()
       ctx.setLineDash([4, 4])
