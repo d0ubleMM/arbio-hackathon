@@ -75,7 +75,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       proposal: { ...state.proposal, speechAvailable: Boolean(options.speech && options.logger) },
     }) }
     if (options.ice && v.callId && (role === 'guest' || ('ownsCall' in v && v.ownsCall))) {
-      const expiry = Math.floor(deps.clock.now().getTime() / 1000) + 3600
+      // TURN validates the expiry against wall time even when case events use the replay clock.
+      const expiry = Math.floor(Date.now() / 1000) + 3600
       const username = expiry + ':' + role + ':' + v.callId
       const credential = createHmac('sha1', options.ice.secret).update(username).digest('base64')
       return { ...v, iceServers: [{ urls: options.ice.urls, username, credential }] }
@@ -187,6 +188,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const turn = turnSchema.safeParse(raw)
       if (!turn.success) return ctx.body(null, 400)
       await calls.turn(auth.caseId, auth.staffId, { ...turn.data, phaseRevision,
+        via: mime.startsWith('audio/') ? 'voice' : 'chat',
         questionId: turn.data.questionId ? asId<QuestionId>(turn.data.questionId) : undefined }, () => {
         if (!auth.active()) throw new CallAccessExpired()
         if (options.captureAllowed && !options.captureAllowed(auth.caseId, auth.staffId)) throw new TranscriptionDisabled()

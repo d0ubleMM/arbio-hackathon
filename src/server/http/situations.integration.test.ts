@@ -35,6 +35,8 @@ import { createSimRoutes, importSnapshot } from '@server/sim'
 import { packEvent } from '@server/sim/test-support'
 import { loadConfig } from '@server/config'
 import { createApp } from './app'
+import { createVoiceCallRoutes } from '../voice-handover/routes'
+import { callLifecycle } from '../voice-handover/coordinator'
 
 const S01_RESERVATION = 'rsv-3eeb36b503f1'
 const S03_RESERVATION = 'rsv-02979f46a940'
@@ -91,7 +93,7 @@ async function rig() {
     config,
   }
   const app = createApp(deps, { webDistDir: '/nonexistent-web-dist' })
-  return { app, engine, simDeps, tokens, imported, staffPasscode: '2468' }
+  return { app, engine, simDeps, tokens, imported, staffPasscode: '2468', voice: () => createVoiceCallRoutes(deps, engineDeps.security.redactor) }
 }
 
 function request(method: string, path: string, init: { body?: unknown; headers?: Record<string, string> } = {}): Request {
@@ -115,6 +117,96 @@ function expectNoPersonalLeak(json: string): void {
 }
 
 describe('Arbio situations through the HTTP layer', () => {
+  it('opens one human call on the guest’s case from the first or a later chat message', async () => {
+    const { app, engine, tokens, voice } = await rig()
+    try {
+      const token = tokens.issueGuestToken(asId<ReservationId>(S01_RESERVATION)).token
+      const base = `/api/g/${token}/cases`
+      const opening = async (text: string) => {
+        const response = await app.fetch(request('POST', base, { body: { text, language: 'de' } }))
+        expect(response.status).toBe(200)
+        return (await response.json() as GuestCaseView).caseId
+      }
+      const heating = 'Die Heizung ist kalt, die Therme zeigt F.28. Bitte ruf mich an.'
+      const mixed = await opening(heating)
+      const mixedEvents = engine.eventsOfCase(mixed)
+      expect(mixedEvents.filter(e => e.payload.type === 'case.handed_over')).toHaveLength(1)
+      expect(mixedEvents.filter(e => e.payload.type === 'guest.message_received' && e.payload.text === heating)).toHaveLength(1)
+      const source = mixedEvents.find(e => e.payload.type === 'guest.message_received')!.id
+      expect(engine.world().cases[mixed].facts['heating.error_code']).toMatchObject({ value: 'F.28', sourceEventId: source })
+      expect(engine.world().cases[mixed].facts['heating.status']?.value).toBe('all_cold')
+      expect(callLifecycle(mixedEvents).phase).toBe('waiting')
+
+      const german = 'Kann mich jemand vom Team bitte anrufen?'
+      const first = await opening(german)
+      const later = await opening('Die Heizung ist kalt. Bitte nicht anrufen.')
+      expect(engine.eventsOfCase(later).some(event => event.payload.type === 'human.requested')).toBe(false)
+      const english = 'Could someone please give me a call?'
+      expect((await app.fetch(request('POST', `${base}/${later}/messages`, { body: { text: english } }))).status).toBe(200)
+      const room = voice()
+      const staff = tokens.issueStaffSession(seedReference.staff[0].id)
+      const headers = { cookie: 'arbio_staff=' + staff.sessionId, 'x-requested-with': 'backoffice' }
+      for (const [id, line] of [[first, german], [later, english]] as const) {
+        const events = engine.eventsOfCase(id)
+        expect(events.filter(event => event.payload.type === 'guest.message_received' && event.payload.text === line)).toHaveLength(1)
+        const handovers = events.filter(event => event.payload.type === 'case.handed_over')
+        expect(handovers).toHaveLength(1)
+        expect(callLifecycle(events)).toMatchObject({ phase: 'waiting', callId: handovers[0].id })
+        // Pressing the header button after sending the request joins the same waiting conversation.
+        expect((await app.fetch(request('POST', `${base}/${id}/human`, { body: {} }))).status).toBe(200)
+        const after = engine.eventsOfCase(id)
+        expect(after.filter(event => event.payload.type === 'case.handed_over')).toHaveLength(1)
+        expect(callLifecycle(after).callId).toBe(handovers[0].id)
+        expect(after.filter(event => event.payload.type === 'human.requested')).toHaveLength(1)
+      }
+
+      const send = (id: CaseId, text: string) => app.fetch(request('POST', `${base}/${id}/messages`, { body: { text } }))
+      const text = 'Please call me back.'
+      const { callId } = callLifecycle(engine.eventsOfCase(first))
+      expect((await send(first, text)).status).toBe(200)
+      const teamUrl = '/api/staff/cases/' + first + '/call'
+      expect((await room.fetch(request('POST', teamUrl + '/join', { body: { callId }, headers }))).status).toBe(200)
+      const owner = callLifecycle(engine.eventsOfCase(first)).owner
+      expect(owner).toBeTruthy()
+      expect((await send(first, text)).status).toBe(200)
+      expect(callLifecycle(engine.eventsOfCase(first))).toMatchObject({ callId, owner, phase: 'staff' })
+      expect((await room.fetch(request('POST', teamUrl + '/return', { body: { callId }, headers }))).status).toBe(200)
+      expect((await send(first, text)).status).toBe(200)
+      expect(callLifecycle(engine.eventsOfCase(first)).phase).toBe('assistant')
+      await engine.submit([{ actor: { kind: 'system', component: 'test' }, payload: { type: 'case.resolved', caseId: first, confirmedBy: 'staff' } }])
+      expect((await send(first, text)).status).toBe(200)
+      // Main reopens a resolved case on any new guest text; it does not start another call.
+      expect(engine.world().cases[first].status).toBe('open')
+      expect(callLifecycle(engine.eventsOfCase(first)).callId).toBeUndefined()
+      const kept = engine.eventsOfCase(first)
+      expect(kept.filter(e => e.payload.type === 'guest.message_received' && e.payload.text === text)).toHaveLength(4)
+      expect(kept.filter(e => e.payload.type === 'human.requested')).toHaveLength(1)
+      expect(kept.filter(e => e.payload.type === 'case.handed_over')).toHaveLength(1)
+
+      // Two tab submissions start on the same assistant-owned episode. Keep both guest lines.
+      const concurrent = await opening('Die Heizung ist kalt.')
+      const sent = await Promise.all([send(concurrent, text), send(concurrent, text)])
+      expect(sent.map(r => r.status)).toEqual([200, 200])
+      const history = engine.eventsOfCase(concurrent)
+      expect(history.filter(e => e.payload.type === 'guest.message_received' && e.payload.text === text)).toHaveLength(2)
+      expect(history.filter(e => e.payload.type === 'human.requested')).toHaveLength(1)
+      expect(history.filter(e => e.payload.type === 'case.handed_over')).toHaveLength(1)
+
+      // Main folds each stored event before its reactions. Drive the coordinator on that real engine.
+      const fromTurn = await opening('Die Heizung ist kalt.')
+      expect((await room.fetch(request('POST', `${base}/${fromTurn}/call/turn`, { body: {
+        key: crypto.randomUUID(), text,
+      } }))).status).toBe(200)
+      const call = engine.eventsOfCase(fromTurn)
+      expect(call.filter(e => e.payload.type === 'case.handed_over')).toHaveLength(1)
+      const handover = call.findIndex(e => e.payload.type === 'case.handed_over')
+      expect(call.slice(handover, handover + 3).map(e => e.payload.type)).toEqual(['case.handed_over', 'human.requested', 'guest.message_received'])
+      expect(callLifecycle(call)).toMatchObject({ phase: 'waiting', callId: call[handover].id })
+    } finally {
+      await engine.stop()
+    }
+  })
+
   it('S01: the imported heating case is reachable by its guest only, the guest can write, staff can see it', async () => {
     const { app, engine, tokens, imported, staffPasscode } = await rig()
     expect(imported.casesOpened).toBeGreaterThanOrEqual(12)

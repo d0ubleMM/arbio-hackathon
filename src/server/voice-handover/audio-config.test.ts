@@ -68,3 +68,22 @@ it('describes dictation and team audio independently on both guest and staff rou
   expect((await textOnly.request(guest + '/turn', {method: 'POST', headers: {'content-type': 'application/json'},
     body: JSON.stringify({ key: randomUUID(), text: 'I would like to speak with a person.' })})).status).toBe(200)
 })
+
+it('issues usable relay credentials when the case clock is replaying an old stay', async () => {
+  const f = createVoiceHandoverDemo({ language: 'en' })
+  const app = createVoiceCallRoutes({ ...f, clock: { now: () => new Date('2000-01-01T00:00:00Z') } }, f.redactor, {
+    transcribe: null, ice: { urls: ['turn:localhost'], secret: randomUUID() },
+  })
+  const guest = '/api/g/' + f.guestToken + '/cases/' + f.caseId + '/call'
+  const earliest = Math.floor(Date.now() / 1000) + 3600
+  const response = await app.request(guest + '/turn', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: randomUUID(), text: 'Can I speak with a person?' }) })
+  expect(response.status).toBe(200)
+  const state = await (await app.request(guest)).json() as { phase: string; callId: string; iceServers: { username: string }[] }
+  expect(state.phase).toBe('waiting')
+  const [expires, role, callId] = state.iceServers[0].username.split(':')
+  expect(role).toBe('guest')
+  expect(callId).toBe(state.callId)
+  expect(Number(expires)).toBeGreaterThanOrEqual(earliest)
+  expect(Number(expires)).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 3600)
+})

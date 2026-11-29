@@ -17,6 +17,7 @@ import type {
   TranscriptEntry,
   WorldState,
 } from '@core/contracts'
+import { isStandaloneHumanCallRequest, onlyNonImmediateContact } from '@shared/human-call-intent'
 import { attempt, newEvent, PERCEPTION_ACTOR, type IoContext } from './context'
 import { flag, type FlagDetail } from './flags'
 import { guestFactSpecs, playbookOf } from './lookup'
@@ -220,7 +221,8 @@ async function extract(ctx: IoContext, reading: Reading, playbook: Playbook | un
     source: 'perception',
     guestSummary: reading.origin === 'imported_history' ? historySummary(cleanLines(result.guestSummary), reading.notGuest) : cleanLines(result.guestSummary),
     tone: oneOf(result.tone, TONES) ?? caseState.tone,
-    wantsHuman: result.wantsHuman === true,
+    wantsHuman: result.wantsHuman === true && !(reading.caseState.channel === 'web' &&
+      reading.origin === 'guest_message' && onlyNonImmediateContact(reading.text)),
     model: deps.models.perception.ref,
   }
   events.push(newEvent(PERCEPTION_ACTOR, payload, reading.cause))
@@ -312,6 +314,10 @@ export async function perceiveGuestMessage(ctx: IoContext, event: EventEnvelope<
   const caseState = world.cases[event.payload.caseId]
   if (caseState === undefined) return []
   if (event.payload.structured !== undefined) return structuredAnswer(ctx, caseState, event)
+  // The web guest already explicitly requested the desk in this batch. A pure contact command
+  // needs no provider round trip. A combined message about the incident still yields case facts.
+  if (caseState.channel === 'web' && caseState.wantsHuman &&
+      isStandaloneHumanCallRequest(event.payload.text)) return []
   return readMessage(ctx, caseState, event)
 }
 
