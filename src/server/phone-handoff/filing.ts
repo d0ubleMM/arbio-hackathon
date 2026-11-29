@@ -322,7 +322,7 @@ export async function fileAgreedTurns(
             : 'We have logged your request with the service desk. Our team will review the work and keep you updated.'
           : de ? 'Die vereinbarte Aufgabe für ' +
             names.join(' und ') +
-            ' ist im Auftrag erfasst. Wir halten Sie hier auf dem Laufenden.'
+            ' ist im Auftrag erfasst. Wir halten dich hier auf dem Laufenden.'
           : 'We have recorded the work agreed with ' +
             names.join(' and ') +
             ' on your case. We will keep you updated here.',

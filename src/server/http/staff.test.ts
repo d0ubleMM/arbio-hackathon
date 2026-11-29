@@ -417,6 +417,29 @@ describe('staff views', () => {
     expect(h.analytics.ranges).toEqual([{ from: '2026-11-01T00:00:00.000Z', to: '2026-11-28T00:00:00.000Z' }])
   })
 
+  it('enriches analytics repeats and punctuality rows with human building, unit and contractor names', async () => {
+    const h = createHarness()
+    const { createPseudonymizer } = await import('@server/security')
+    const [building] = h.deps.directory.listBuildings()
+    const [unit] = h.deps.directory.listUnitsInBuilding(building.id)
+    const [contractor] = h.deps.directory.listContractors()
+    const contractorKey = createPseudonymizer(h.deps.config.secrets.pseudonym).pseudonym('contractor', contractor.id)
+    h.deps.analytics.repeatReports = async () => [{ buildingId: building.id, unitId: unit.id, category: 'heating', cases: 3, reopened: 1 }]
+    h.deps.analytics.contractorPunctuality = async () => [{ contractorKey, jobs: 4, medianMinutesToAccept: 12, onTimeShare: 0.75, reopenedShare: 0 }]
+
+    const repeats = await staff(h, 'GET', '/api/staff/analytics/repeats?from=2026-11-01T00:00:00Z&to=2026-11-28T00:00:00Z')
+    expect(repeats.status).toBe(200)
+    expect(await repeats.json()).toEqual([
+      expect.objectContaining({ buildingId: building.id, unitId: unit.id, buildingName: building.name, unitLabel: unit.label }),
+    ])
+
+    const punctuality = await staff(h, 'GET', '/api/staff/analytics/punctuality?from=2026-11-01T00:00:00Z&to=2026-11-28T00:00:00Z')
+    expect(punctuality.status).toBe(200)
+    expect(await punctuality.json()).toEqual([
+      expect.objectContaining({ contractorKey, contractorName: contractor.name }),
+    ])
+  })
+
   it('streams the inbox after every batch', async () => {
     const h = createHarness()
     const cookie = await h.staffCookie()

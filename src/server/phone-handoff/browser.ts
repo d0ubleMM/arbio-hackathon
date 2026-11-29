@@ -11,7 +11,7 @@ import { AUDIO_TYPE, createCallAudioRelay, readCallAudioPacket } from './audio-r
 import { own, staffGrant, STAFF_COOKIE } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { callLifecycle, CallConflict } from '../voice-handover/coordinator'
-import { callIce, localCallTranscriber } from '../voice-handover/audio-config'
+import { callIce, configuredCallTranscriber } from '../voice-handover/audio-config'
 import { inCaptureOrder } from '../voice-handover/capture-window'
 import { createVoiceCallRoutes } from '../voice-handover/routes'
 import { fileAgreedTurns, type CallTurn } from './filing'
@@ -99,7 +99,7 @@ export function createBrowserCalls({
   db.prepare(`DELETE FROM phone_pending_voice_turns WHERE room NOT IN (
     SELECT id FROM phone_web_sessions WHERE state='waiting' AND expires>?)`).run(+deps.clock.now())
   const relay = createCallAudioRelay()
-  const callTranscriber = transcribe ?? localCallTranscriber(deps.config.localWhisper)
+  const callTranscriber = transcribe ?? configuredCallTranscriber(deps.config, { logger: deps.logger, clock: deps.clock })
   type Closing = {
     session: string
     call: string
@@ -456,7 +456,7 @@ export function createBrowserCalls({
     const link = new URL('/phone/' + session.token, deps.config.publicBaseUrl).href
     return (
       (c.language.startsWith('de')
-        ? 'Öffnen Sie diesen privaten Link für das Audiogespräch mit unserem Team: '
+        ? 'Öffne diesen privaten Link für das Audiogespräch mit unserem Team: '
         : 'Open this private link for an audio call with our team: ') + link
     )
   }

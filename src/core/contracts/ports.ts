@@ -304,6 +304,8 @@ export interface EventSink {
 
 export interface ContractorPunctualityRow {
   contractorKey: string
+  /** Optional display name resolved for authenticated staff views; omitted in analytics storage. */
+  contractorName?: string
   jobs: number
   medianMinutesToAccept: number
   /** Share of jobs where work was reported inside the agreed window, 0..1. */
@@ -326,6 +328,9 @@ export interface CoverageGapRow {
 export interface RepeatReportRow {
   buildingId: string
   unitId: string
+  /** Optional display labels resolved for authenticated staff views; omitted in analytics storage. */
+  buildingName?: string
+  unitLabel?: string
   category: string
   cases: number
   reopened: number

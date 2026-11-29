@@ -246,6 +246,14 @@
   .tw-next, .tw-filter-clear { background: var(--accent-soft); color: var(--ink); }
   .tw-next h3, .tw-cases a, .tw-linked a { color: var(--done); }
   .tw-attention { color: #e6c68c; }
+  .tw-status { background: #2c312a; color: #cdd3c7; }
+  .tw-status--working, .tw-status--accepted, .tw-status--scheduled, .tw-status--done_unconfirmed { background: #273826; color: #b4dca7; }
+  .tw-status--blocked, .tw-status--awaiting_follow_up, .tw-status--declined { background: #3c3020; color: #ebd0a2; }
+  .tw-status--dispatched, .tw-status--dispatching { background: #27313d; color: #b7cde4; }
+  .tw-team-mark { background: #2d332b; color: #c7d1c3; }
+  .tw-team-mark--cleaning { background: #322d37; color: #d0c3d9; }
+  .tw-team-mark--guest_comms, .tw-team-mark--guest_experience { background: #29323a; color: #bed1e2; }
+  .tw-team-mark--finance { background: #363026; color: #decba8; }
   .tw-desk-form .input, .tw-whatsapp .input { border-color: var(--line-strong); }
 }
 @media (max-width: 670px) {

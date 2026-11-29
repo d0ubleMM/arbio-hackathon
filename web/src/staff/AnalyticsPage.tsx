@@ -30,9 +30,12 @@ export function AnalyticsPage() {
       setData(fixture.reports)
       return
     }
+    const fromDate = new Date(`${range.from}T00:00:00`)
+    const toDate = new Date(`${range.to}T23:59:59`)
+    if (!Number.isFinite(fromDate.getTime()) || !Number.isFinite(toDate.getTime()) || fromDate >= toDate) return
     let cancelled = false
-    const from = new Date(`${range.from}T00:00:00`).toISOString()
-    const to = new Date(`${range.to}T23:59:59`).toISOString()
+    const from = fromDate.toISOString()
+    const to = toDate.toISOString()
     void Promise.all(REPORTS.map(async (report) => [report, await api.staffAnalytics(report, { from, to })] as const)).then((results) => {
       if (cancelled) return
       const next: Loaded = {}
@@ -104,7 +107,7 @@ function AnalyticsScreen({ range, onRange, onShow, data, errors }: ScreenProps) 
       <div className="reports">
         <Report title={t('an.punctuality')} error={errors.punctuality} t={t} rows={data.punctuality}
           head={[t('an.col.contractor'), t('an.col.jobs'), t('an.col.accept'), t('an.col.onTime'), t('an.col.reopened')]}
-          render={(row) => [<span className="mono">{row.contractorKey}</span>, formatNumber(row.jobs, lang), minutes(row.medianMinutesToAccept), <Share value={row.onTimeShare} lang={lang} good />, <Share value={row.reopenedShare} lang={lang} />]}
+          render={(row) => [row.contractorName ?? <span className="mono">{row.contractorKey}</span>, formatNumber(row.jobs, lang), minutes(row.medianMinutesToAccept), <Share value={row.onTimeShare} lang={lang} good />, <Share value={row.reopenedShare} lang={lang} />]}
         />
         <Report title={t('an.coverage')} error={errors.coverage} t={t} rows={data.coverage}
           head={[t('an.col.team'), t('an.col.slot'), t('an.col.jobs'), t('an.col.accept'), t('an.col.unaccepted')]}
@@ -112,7 +115,14 @@ function AnalyticsScreen({ range, onRange, onShow, data, errors }: ScreenProps) 
         />
         <Report title={t('an.repeats')} error={errors.repeats} t={t} rows={data.repeats}
           head={[t('an.col.unit'), t('an.col.category'), t('an.col.cases'), t('an.col.reopened')]}
-          render={(row) => [`${row.buildingId} · ${row.unitId}`, categoryLabel(row.category, lang), formatNumber(row.cases, lang), formatNumber(row.reopened, lang)]}
+          render={(row) => [
+            row.buildingName && row.unitLabel
+              ? `${row.buildingName} · ${row.unitLabel}`
+              : row.unitLabel ?? row.buildingName ?? `${row.buildingId} · ${row.unitId}`,
+            categoryLabel(row.category, lang),
+            formatNumber(row.cases, lang),
+            formatNumber(row.reopened, lang),
+          ]}
         />
         <Report title={t('an.questions')} error={errors.questions} t={t} rows={data.questions}
           head={[t('an.col.week'), t('an.col.cases'), t('an.col.questions'), t('an.col.per100')]}

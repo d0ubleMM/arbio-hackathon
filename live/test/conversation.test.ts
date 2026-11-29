@@ -148,9 +148,13 @@ test('the provider receives the marked image before a pointing prompt and stale 
   let notify!: (frameId: number) => void
   const pointed = new Promise<number>(resolve => { notify = resolve })
   let ack!: (accepted: boolean) => void
+  let setupPayload: Record<string, unknown> | undefined
   server.on('message', raw => {
     const msg = JSON.parse(raw.toString())
-    if (msg.setup) server.send(JSON.stringify({setupComplete:{}}))
+    if (msg.setup) {
+      setupPayload = msg.setup
+      server.send(JSON.stringify({setupComplete:{}}))
+    }
     if (msg.realtimeInput?.video) frames.push(msg.realtimeInput.video.data)
     const text = msg.clientContent?.turns?.[0]?.parts?.[0]?.text ?? ''
     const point = /Use frame number (\d+) for a highlight/.exec(text)
@@ -158,6 +162,7 @@ test('the provider receives the marked image before a pointing prompt and stale 
     if (msg.toolResponse) ack(msg.toolResponse.functionResponses[0].response.accepted)
   })
   await guest.waitFor('state', msg => msg.state.phase === 'listening')
+  assert.deepEqual(setupPayload?.contextWindowCompression, { slidingWindow: {} })
   guest.deliver({type:'camera',on:true})
   const frame = { width:80, height:80, ts:101, jpegBase64:TINY_JPEG_B64 }
   guest.deliver({type:'frame',...frame})
