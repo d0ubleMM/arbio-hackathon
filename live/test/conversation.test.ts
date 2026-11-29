@@ -278,11 +278,12 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
   const frame = (sceneChanged: boolean) => guest.deliver({
     type:'frame', width:80, height:80, ts:Date.now(), jpegBase64:TINY_JPEG_B64, sceneChanged,
   })
-  message({ serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]}} })
   frame(true)
   t.mock.timers.tick(1000)
   frame(false)
+  // A pending greeting must keep its turn even before the first PCM packet arrives.
   assert.deepEqual(cues, [])
+  message({ serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]}} })
   message({ serverContent:{turnComplete:true} })
   t.mock.timers.tick(700)
   assert.deepEqual(cues, [2])
@@ -310,6 +311,9 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
 
   frame(true)
   guest.deliver({type:'camera', on:false})
+  // Switching the camera off interrupts the outstanding observation with its own turn.
+  message({serverContent:{interrupted:true}})
+  message({serverContent:{turnComplete:true}})
   t.mock.timers.tick(5000)
   assert.deepEqual(cues, [2, 4, 6])
 
@@ -325,12 +329,18 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
   assert.equal(cues.length,3)
   message({voiceActivity:{voiceActivityType:'ACTIVITY_END'}})
   move(12)
+  assert.equal(cues.length,3)
+  message({serverContent:{turnComplete:true}})
+  move(4)
   assert.equal(cues.length,4)
   assert.match(visualPrompts.at(-1)!,/turned the camera on/)
   move(64)
   assert.equal(cues.length,4)
   message({toolCall:{functionCalls:[{id:'quiet-1',name:'wait',args:{}}]}})
   assert.equal(silentAck,true)
+  move(6)
+  assert.equal(cues.length,4)
+  message({serverContent:{turnComplete:true}})
   move(6)
   assert.equal(cues.length,5)
   assert.match(visualPrompts.at(-1)!,/new value/)
