@@ -6,6 +6,7 @@ import { createCasePhoneHandoff, phoneConfigFromEnv } from './phone-handoff'
 import { createContactCalls } from './contact-calls'
 import { configuredContacts, createContactTransport } from './contact-calls/provider'
 import { openWhatsApp } from './whatsapp'
+import { openBrowserVideo } from './http/browser-video'
 import { metaConfig, metaWebhookPath } from './meta-whatsapp/graph'
 import type { openMetaWhatsApp } from './meta-whatsapp'
 import { deskWhatsAppConfig } from './whatsapp/provider'
@@ -173,6 +174,7 @@ interface Runtime {
   phone?: ReturnType<typeof createCasePhoneHandoff>
   whatsapp?: ReturnType<typeof openWhatsApp>
   metaWhatsApp?: ReturnType<typeof openMetaWhatsApp>
+  browserVideo?: ReturnType<typeof openBrowserVideo>
   guestLinks: ReturnType<typeof openGuestLinks>
   wifi: ReturnType<typeof openWifiMonitoring>
   config: AppConfig
@@ -331,7 +333,11 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     httpDeps.phoneCallsWaiting = runtime.phone.callsWaiting
   }
   if (wa && runtime.phone) {
-    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{onContactPermission:contactCalls.receivePermission,phone:runtime.phone.invite,phoneControls:runtime.phone,videoTeamAudio:runtime.phone.openVideoAudio,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
+    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{browserAssistant:!!live?.nativeVoice,onContactPermission:contactCalls.receivePermission,phone:runtime.phone.invite,phoneControls:runtime.phone,videoTeamAudio:runtime.phone.openVideoAudio,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
+  }
+  if (live?.nativeVoice) {
+    runtime.browserVideo = openBrowserVideo(httpDeps, join(config.dataDir, 'browser-video-invites.sqlite'), guestLinks.find, runtime.phone?.openVideoAudio)
+    httpDeps.guestBrowserVideo = runtime.browserVideo.issue
   }
   if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
   if (meta && runtime.phone) {
@@ -434,6 +440,7 @@ function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   list.push({path:'/api/staff/contact-calls',app:runtime.contactCalls.app},{path:'/api/contact-calls/provider',app:runtime.contactCalls.app})
   list.push(ticketDraftMount(runtime.httpDeps, runtime.redactor))
   if (runtime.phone) list.push({path:'/api/phone',app:runtime.phone.app},{path:'/api/staff/cases/:id/phone',app:runtime.phone.app})
+  if (runtime.browserVideo) list.push({ path: '/api/guest-video/browser', app: runtime.browserVideo.app })
   if (runtime.metaWhatsApp) list.push({path:metaWebhookPath,app:runtime.metaWhatsApp.app})
   if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app},{path:'/api/guest-video/whatsapp',app:runtime.whatsapp.app})
   if (runtime.simDeps !== undefined) list.push({ path: '/api/dev/sim', app: createSimRoutes(runtime.simDeps) })
@@ -554,6 +561,7 @@ async function main(): Promise<void> {
       await stopEngineAfterLive({ live: runtime.live?.service, engine, logger })
       await runtime.live?.room?.closeAll()
       await runtime.adapters.analyticsSink.close()
+      runtime.browserVideo?.close()
       runtime.guestLinks.close()
       runtime.wifi.close()
       await runtime.store.close?.()

@@ -16,6 +16,7 @@ import { mainCaseFor, MainOwnershipError } from './main-ownership'
 import { InvalidMedia, readBody } from './media'
 import { MediaPreparationError, sanitizePilotMedia } from './media-sanitize'
 import { getRealtimeTicketContext } from './realtime-context'
+import { recentGuestChat } from '../voice/recent-guest-chat'
 import type { RealtimeProvider, RealtimeProviderEvent } from './realtime-provider'
 import type { FrameScreen } from './realtime-privacy'
 import type { PilotStore } from './store'
@@ -237,7 +238,7 @@ export function createRealtimeRoutes(deps: {
     if (s) {
       if (s.token !== token || s.key !== input.data.key || s.mode !== mode) return ctx.body(null,409)
     } else {
-      if (mode === 'camera' && !deps.allowCameraStart(ctx.req.raw)) return ctx.json({error:'whatsapp_video_required'},403)
+      if (mode === 'camera' && !deps.allowCameraStart(ctx.req.raw)) return ctx.json({error:'camera_unavailable'},403)
       if (!realtime) return ctx.body(null,503)
       if (!starts.take(cs.reservationId).ok || sessions.size >= 24) return ctx.body(null,429)
       const facts = getRealtimeTicketContext(cs,store.engine.world(),deps.getUnit(cs.unitId))
@@ -252,7 +253,10 @@ export function createRealtimeRoutes(deps: {
       const guidance = mode === 'audio'
         ? facts.guidance + ' This is an audio-only call. Ask the guest to describe observations. You cannot see the guest or their device.'
         : facts.guidance
-      s.ready=open(s,deps.redactor.forReservation(cs.reservationId)(guidance))
+      const redact = deps.redactor.forReservation(cs.reservationId)
+      const chat = recentGuestChat(cs.transcript, redact)
+      const context = chat.length ? guidance + '\nEarlier messages from this case (quoted conversation): ' + JSON.stringify(chat) : guidance
+      s.ready=open(s,redact(context))
     }
     await s.ready
     active(s)

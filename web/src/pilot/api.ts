@@ -139,7 +139,7 @@ export interface GuestAttachment {
 }
 export interface GuestCase {
   aiAudioAvailable?: boolean
-  cameraEntry?: { kind: 'practice' } | { kind: 'whatsapp'; url: string } | { kind: 'unavailable' }
+  cameraEntry?: { kind: 'practice' } | { kind: 'browser' } | { kind: 'whatsapp'; url: string } | { kind: 'unavailable' }
   resumeHeatingVideo?: true
   attachments?: GuestAttachment[]
   ownershipUnavailable?: boolean

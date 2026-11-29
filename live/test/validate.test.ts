@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkToolCall, clientMessageSchema, parseClientMessage } from '../src/validate.ts'
+import { briefSchema, checkToolCall, clientMessageSchema, parseClientMessage } from '../src/validate.ts'
 import { redactPersonalData, looksPersonal } from '../src/privacy.ts'
 import { box2dToLiveBox, contextText, locateBoxPrompt, mapCall } from '../src/brain/gemini.ts'
 import { originAllowed } from '../src/ws.ts'
@@ -8,6 +8,12 @@ import { defaultConfig } from '../src/config.ts'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
 
 const brief = drippingTapBrief('de')
+test('accepts the longest case reference supported by the booking HTTP API', () => {
+  const caseRef = 'case:legacy.'.padEnd(128,'a')
+  assert.equal(briefSchema.safeParse({...brief,caseRef}).success,true)
+  assert.equal(briefSchema.safeParse({...brief,caseRef:caseRef+'a'}).success,false)
+})
+
 const ctx = (instructed: string[] = []) => ({ brief, instructedSteps: new Set(instructed) })
 
 test('valid tool calls pass', () => {

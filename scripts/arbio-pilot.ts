@@ -6,8 +6,8 @@ import { createTavilyLookup } from '../src/adapters/tavily'
 import { createLogger } from '../src/server/security'
 import { deskWhatsAppConfig } from '../src/server/whatsapp/provider'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { accessSync, constants, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAdaptorServer } from '@hono/node-server'
 import { build } from 'vite'
@@ -107,14 +107,22 @@ const paidLookup = env.TAVILY_API_KEY && env.FEATURE_EXTERNAL_LOOKUP === '1'
   ? createTavilyLookup({apiKey:env.TAVILY_API_KEY},{logger:createLogger({level:'warn'})}) : undefined
 const localPractice = env.PILOT_LOCAL_PRACTICE === '1' && !shareOrigin &&
   ['localhost','127.0.0.1','::1'].includes(host) && ['localhost','127.0.0.1','[::1]'].includes(origin.hostname)
-const frameScreen = localFrameScreen(env.PILOT_VISION_GUARD_BIN?.trim() || join(root, 'var', 'pilot-realtime-vision'))
+const visionBinary = env.PILOT_VISION_GUARD_BIN?.trim() || join(root, 'var', 'pilot-realtime-vision')
+const frameScreen = localFrameScreen(visionBinary)
+function browserFrameScreen() {
+  if (process.platform !== 'darwin' || !isAbsolute(visionBinary)) return
+  try {
+    accessSync(visionBinary, constants.X_OK)
+    if (statSync(visionBinary).isFile()) return frameScreen
+  } catch { /* Audio remains available when the local image checker is missing. */ }
+}
 const pilot = createPilotApp({
   repairFrameScreen: env.CREW_REPAIR_VISUAL_ENABLED === '0' ? undefined : frameScreen,
   localPractice,
   guestWhatsAppNumber: deskWhatsAppConfig(env, createLogger({level:'warn'}))?.whatsappNumber,
   realtime: realtimeKey && env.PILOT_REALTIME_ENABLED !== '0' ? {
     open: options => openRealtimeProvider({ ...options, apiKey: realtimeKey, model: env.GEMINI_MODEL_REALTIME?.trim() || undefined }),
-    screenFrame: frameScreen,
+    screenFrame: browserFrameScreen(),
     transcribe: whisperModel ? createRealtimeTranscriber(whisperModel) : undefined,
   } : undefined,
   origin: origin.origin,

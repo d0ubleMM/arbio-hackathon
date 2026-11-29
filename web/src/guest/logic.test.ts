@@ -117,8 +117,10 @@ describe('live video call', () => {
         expect(text).not.toMatch(/[\u2013\u2014]| - /)
       }
     }
-    expect(de['guest.liveCall']).toBe('Video über WhatsApp anfragen')
-    expect(en['guest.liveCall']).toBe('Request video on WhatsApp')
+    expect(de['guest.liveCall']).toBe('KI-Videochat starten')
+    expect(en['guest.liveCall']).toBe('Start AI video chat')
+    expect(de['guest.liveWhatsApp']).toBe('Video über WhatsApp anfragen')
+    expect(en['guest.liveWhatsApp']).toBe('Request video on WhatsApp')
   })
 })
 

@@ -46,6 +46,7 @@ export function openWhatsApp(
   events: EventStore,
   cfg: WhatsAppConfig,
   opts: {
+    browserAssistant?: boolean
     onContactPermission?: (body: unknown) => boolean | 'retry'
     crewInterpret?:CrewInterpreter
     crewMediaRequest?:typeof fetch

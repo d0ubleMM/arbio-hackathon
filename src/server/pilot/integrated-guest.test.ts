@@ -89,9 +89,10 @@ it.each([
   const mediaDir = mkdtempSync(join(tmpdir(), 'pilot-integrated-'))
   try {
     const passcode = 'one-pilot-staff-password'
+    const browserCamera = shareBaseUrl === 'https://guests.example.test'
     const provider = vi.fn(async () => ({close() {}, frame() {}, selectedFrame() {}, text() {}}))
     const pilot = createPilotApp({origin:upstream, shareBaseUrl, localPractice, store, mediaDir, passcode,
-      guestWhatsAppNumber:'447700900100',realtime:{open:provider}})
+      guestWhatsAppNumber:'447700900100',realtime:{open:provider, ...(browserCamera && {screenFrame:async () => true})}})
     const call = (path: string, init: RequestInit = {}) => pilot.app.request(upstream + path, init)
     const json = (path: string, data: unknown, headers: Record<string,string> = {}) => call(path, {
       method:'POST', headers:{origin:upstream, 'content-type':'application/json', ...headers},body:JSON.stringify(data),
@@ -130,7 +131,7 @@ it.each([
     const realtimeInput = {consent:true,key:randomUUID()}
     for (const path of [guest.api,oldGuest]) {
       for (const [suffix,body] of [['inspection/start',{}],['realtime/start',realtimeInput]] as const) {
-        expect((await json(path+'/pilot/'+suffix,body)).status).toBe(403)
+        if (!browserCamera || suffix !== 'realtime/start') expect((await json(path+'/pilot/'+suffix,body)).status).toBe(403)
         expect((await json(path.replace(guest.caseId,other.caseId)+'/pilot/'+suffix,body)).status).toBe(404)
       }
     }
@@ -152,10 +153,18 @@ it.each([
       expect((await json(guest.api+'/pilot/realtime/start',{consent:true,key:randomUUID()})).status).toBe(409)
       expect((await json(guest.api+'/pilot/realtime/end',{sessionId:live.sessionId})).status).toBe(204)
     } else {
-      expect(viewBefore.cameraEntry).toEqual({kind:'whatsapp',url:'https://wa.me/447700900100'})
+      expect(viewBefore.cameraEntry).toEqual(browserCamera ? {kind:'browser'} : {kind:'whatsapp',url:'https://wa.me/447700900100'})
       expect((await json(practice+'inspection/start',{})).status).toBe(404)
       expect((await json(practice+'realtime/start',realtimeInput)).status).toBe(404)
       expect(provider).not.toHaveBeenCalled()
+    }
+    if (browserCamera) {
+      const path = guest.api+'/pilot/realtime'
+      expect((await json(path+'/start',realtimeInput,{origin:outside})).status).toBe(403)
+      const start = await json(path+'/start',realtimeInput)
+      expect(start.status).toBe(200)
+      const session = await start.json() as {sessionId:string}
+      expect((await json(path+'/end',{sessionId:session.sessionId})).status).toBe(204)
     }
     const audio = await json(guest.api+'/pilot/realtime/start',{...realtimeInput,key:randomUUID(),mode:'audio'})
     expect(audio.status).toBe(200)
