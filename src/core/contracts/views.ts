@@ -257,7 +257,7 @@ export interface DecisionRow {
 /** The conversation whose work the staff ticket panel is showing. Only staff see this reference. */
 export interface CallTicketFiling {
   ref: string
-  status: 'operator' | 'automatic' | 'filed' | 'review'
+  status: 'operator' | 'approved' | 'automatic' | 'filed' | 'review'
   ticketIds: string[]
 }
 

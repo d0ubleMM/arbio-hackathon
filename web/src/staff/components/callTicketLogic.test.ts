@@ -802,3 +802,17 @@ it('retains an unfinished draft and its source until the operator discards it', 
   expect(store.getState()).toMatchObject({conversation:{ref:'second'},form:emptyForm(),instruction:''})
   expect(store.getState().requestId).not.toBe(requestId)
 })
+
+it('resolves an uncertain separate create before its inputs or request ID can change', async () => {
+  const net = fakeFetch('offline',{status:200,body:{ticketId:'desk-original'}})
+  let serial = 0
+  const store = createCallTicketStore({caseId:CASE,independent:true,uuid:()=>String(++serial),fetch:net.fetch,onCreated:()=>{}})
+  store.edit('title','Bettwäsche abholen')
+  store.edit('brief','Aus dem Schrank.')
+  await store.create()
+  expect(store.getState().awaitingReceipt).toBe(true)
+  store.edit('brief','Aus dem Schrank!')
+  await store.create()
+  expect(net.calls[1]!.json).toEqual(net.calls[0]!.json)
+  expect(store.getState()).toMatchObject({notice:'created',awaitingReceipt:false})
+})

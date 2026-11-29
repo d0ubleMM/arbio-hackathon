@@ -3,12 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { asId, type RedactedText, type ReservationId, type StaffCaseView } from '@core/contracts'
+import { asId, type RedactedText, type ReservationId, type StaffCaseView, type StaffId } from '@core/contracts'
 import { createHarness, json } from '../http/test-support'
 import { createApp } from '../http/app'
 import { deferred, testDeps } from '../engine/test-support'
 import { createEngine } from '../engine'
 import { createSqliteEventStore } from '../store'
+import { caseCallFiling } from '../ticketing/call-filing'
 import { createCallTicketStore } from '../../../web/src/staff/components/callTicketLogic'
 import { callLifecycle } from '../voice-handover/coordinator'
 import { createCasePhoneHandoff } from './index'
@@ -1143,10 +1144,35 @@ it.each(['confirmed', 'staff withdraws', 'guest withdraws', 'operator confirmed'
         const invitation = await f.svc().invite(f.id,phone)
         expect(invitation).toMatch(withCarrier ? /\b\d{7}\b/ : /\/phone\//)
         expect((await panelView(f)).callTicketFiling).toEqual({ref,status:'operator',ticketIds:[]})
-        const panel = fillPanel(f, ref)
-        await panel.create()
-        expect(panel.getState().notice).toBe('created')
+        if (!withCarrier) {
+          const token = invitation!.match(/\/phone\/([\w.-]+)/)![1]!
+          await f.parse(f.post('/api/phone/web/'+token+'/consent',{transcription:false}))
+          expect((await panelView(f)).callTicketFiling?.ref).toBe(ref)
+        }
+        const otherSession = f.deps.tokens.issueStaffSession(asId<StaffId>('stf-second'))
+        const other = {...f, staff:{...f.staff,cookie:f.staff.cookie.split('=')[0]+'='+otherSession.sessionId}}
+        const firstTab = fillPanel(f,ref), otherTab = fillPanel(other,ref)
+        await Promise.all([firstTab.create(),otherTab.create()])
+        expect([firstTab.getState().notice,otherTab.getState().notice].sort()).toEqual(['created','filed'])
+        const [primary] = Object.values(f.deps.engine.world().tickets)
         expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id],team:'cleaning'}])
+        await f.restart()
+        expect((await panelView(other)).callTicketFiling).toEqual({ref,status:'approved',ticketIds:[primary!.id]})
+        const legacy = f.deps.engine.eventsOfCase(f.id).map(event => {
+          const p = event.payload
+          if (p.type !== 'ticket.updated' || !p.deskRequest?.primaryCall) return event
+          const {id,signature} = p.deskRequest
+          return {...event,payload:{...p,deskRequest:{id,signature}}}
+        })
+        expect(caseCallFiling(f.deps,f.id,legacy)).toMatchObject({ref,status:'approved',ticketIds:[primary!.id]})
+        const again = fillPanel(other,ref)
+        await again.create()
+        expect(again.getState().notice).toBe('filed')
+        const separate = fillPanel(other,ref,true,'Bring fresh towels','Bring a separate set of towels.')
+        await separate.create()
+        expect(separate.getState().notice).toBe('created')
+        expect(Object.keys(f.deps.engine.world().tickets)).toHaveLength(2)
+        expect((await panelView(f)).callTicketFiling?.ticketIds).toEqual([primary!.id])
         expect(f.deps.engine.eventsOfCase(f.id).some(e => e.payload.type === 'question.asked' && e.payload.bundleKey === 'phone-review/' + ref)).toBe(false)
       }
     } finally {

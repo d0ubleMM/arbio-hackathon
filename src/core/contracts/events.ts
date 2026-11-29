@@ -487,7 +487,12 @@ export interface TicketCreated {
   dedupeKey: string
 }
 
-export interface DeskRequest { id: string; signature: string }
+export interface DeskRequest {
+  id: string
+  signature: string
+  /** The primary approval is shared by staff sessions but belongs to exactly one case and conversation. */
+  primaryCall?: {caseId: CaseId; ref: string}
+}
 
 export interface TicketUpdated {
   deskRequest?: DeskRequest

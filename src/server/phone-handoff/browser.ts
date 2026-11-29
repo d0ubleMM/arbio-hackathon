@@ -662,7 +662,7 @@ export function createBrowserCalls({
     ticketFiling(id: CaseId, generation: string | null, newCallback = false) {
       let row = current(id)
       if (!row?.call_id || !generation) return
-      if (row.call_id === generation && row.state === 'waiting' && row.staff_ok === null && row.guest_ok === null) {
+      if (row.call_id === generation && row.state === 'waiting' && (row.staff_ok !== 1 || row.guest_ok !== 1)) {
         const prior = db.prepare('SELECT * FROM phone_web_sessions WHERE case_id=? ORDER BY rowid DESC LIMIT 1 OFFSET 1').get(id) as Row | undefined
         if (prior?.call_id && prior.state === 'operator_review' && previousGeneration(id, generation) === prior.call_id) row = prior
       } else if (row.call_id !== generation &&

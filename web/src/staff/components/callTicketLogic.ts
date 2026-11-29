@@ -227,6 +227,7 @@ export type Step = 'draft' | 'revise' | 'speech' | 'create'
 
 export interface PanelState {
   conversation?: {ref: string | null}
+  awaitingReceipt?: boolean
   form: FormState
   /** Fields the operator changed by hand since their value last came from a draft. */
   touched: Field[]
@@ -427,7 +428,7 @@ export function createCallTicketStore(options: StoreOptions) {
     edit<K extends Field>(field: K, value: FormState[K]) {
       // While a draft, a revision or the ticket is on its way the form is locked: the answer is merged against
       // the form that was sent, so an edit made meanwhile would be lost or undone.
-      if (state.busy) return
+      if (state.busy || state.awaitingReceipt) return
       if (state.form[field] === value) return
       const form = normalizeForm({ ...state.form, [field]: value })
       const held = { ...state.held }
@@ -516,14 +517,18 @@ export function createCallTicketStore(options: StoreOptions) {
       if (!begin('create')) return
       const source = options.independent ? { kind: 'manual' } : { kind: 'conversation', ref: state.conversation?.ref ?? null }
       const reply = await postJson(options.fetch, '/api/staff/ticket-desk', { ...createBody(state.form, options.caseId, state.requestId), source })
-      if (reply.status === 200) {
+      if (reply.status === 200 && isRecord(reply.body) && typeof reply.body.ticketId === 'string') {
         set({
-          busy: null, notice: isRecord(reply.body) && reply.body.alreadyFiled === true ? 'filed' : 'created', form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '',
+          awaitingReceipt:false, busy: null, notice: isRecord(reply.body) && reply.body.alreadyFiled === true ? 'filed' : 'created', form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '',
           instruction: '', requestId: options.uuid(), draftMark: null, draftSettling: false, outcome: null,
         })
         options.onCreated()
         return
       }
+      // A lost answer to an explicitly separate job must be resolved with its original body and request ID.
+      if (options.independent)
+        set({awaitingReceipt: reply.status === 0 || reply.status >= 500 || reply.status === 200 ||
+          (state.awaitingReceipt && (reply.status === 401 || reply.status === 403))})
       void fail('create', failure(reply))
       if (reply.status === 409) options.onCreated()
     },

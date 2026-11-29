@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { asId, isoTime, type CaseId, type HttpDeps, type NewEvent, type ReservationId, type TicketId, type TicketState, type TicketUpdated } from '@core/contracts'
@@ -6,7 +5,7 @@ import { isCompensationWork } from '@core/compensation-request'
 import { scopeFor } from '@core/reconciler/keys'
 import { DESK_PLAYBOOK, DESK_PRIORITIES, DESK_TEAMS, deskRevision, scopeCovers, validDeskRefund } from '@core/ticket-desk'
 import { readJson } from '../http/body'
-import { caseCallFiling } from './call-filing'
+import { caseCallFiling, deskDigest as hash } from './call-filing'
 import { own, staffGrant, viewDeps } from '../http/guards'
 import { conflict, fail } from '../http/respond'
 import type { AppEnv } from '../http/types'
@@ -28,7 +27,6 @@ const action = z.discriminatedUnion('kind',[
   z.strictObject({kind:z.enum(['note','working','blocked','close','reopen'])}),
 ])
 const edit = z.strictObject({requestId:z.uuid(),revision:z.number().int().nonnegative(),note,action})
-const hash = (...parts:unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 const money = /\b(?:refund(?:s|ed|ing)?|reimburs(?:e|ed|ing|ement)s?|compensat(?:e|ed|ing|ion)|money back|cash back|price reduction|(?:financial|booking|guest) credit|discount|voucher|(?:rück)?erstatt(?:ung|en|et)|entschädig(?:ung|en)|gutschrift|rabatt|preisnachlass|geld zurück|rembours(?:ement|er)|rimborso|reembolso)\b/iu
 
 function prior(deps:HttpDeps,ticket:TicketState,requestId:string) {
@@ -81,7 +79,10 @@ export function registerTicketDesk(app:Hono<AppEnv>,deps:HttpDeps) {
     const cs = own(deps.engine.world().cases,asId<CaseId>(input.caseId))
     if (!cs) return fail(c,'not_found')
     const ticketId = asId<TicketId>('desk-' + hash(auth.staffId,input.requestId).slice(0,32))
-    const receipt = {id:input.requestId,signature:hash(auth.staffId,input)}
+    const source = input.source
+    const initial = source ? undefined : caseCallFiling(deps,cs.id)
+    const ref = source?.kind === 'conversation' ? source.ref : initial?.ref
+    const receipt = {id:input.requestId, signature:hash(auth.staffId,input), ...(ref && {primaryCall:{caseId:cs.id,ref}})}
     const actor = {kind:'staff',staffId:auth.staffId} as const
     if (!deps.redactor) return fail(c,'unavailable')
     const clean = deps.redactor.forReservation(cs.reservationId)
@@ -94,20 +95,19 @@ export function registerTicketDesk(app:Hono<AppEnv>,deps:HttpDeps) {
       brief:{problem:[clean(input.brief)],tried:[],equipment:[],missingEquipment:[],evidence:[],access:{mode:'unknown'},likelyParts:[]},
       derivedFrom:{playbookId:DESK_PLAYBOOK,playbookVersion:1,workRuleId:ticketId},dedupeKey:ticketId}},
       {actor,payload:{type:'ticket.updated',ticketId,changes:{},reason:'Created by the service desk',deskRequest:receipt}}]
-    const source = input.source
     const canFile = () => {
       if (source?.kind === 'manual') return true
       const filing = caseCallFiling(deps,cs.id)
       return (!filing || filing.status === 'operator') &&
-        (!source || source.ref === (filing?.ref ?? null))
+        (ref ?? null) === (filing?.ref ?? null)
     }
     await deps.engine.submit(events,w => !own(w.tickets,ticketId) && canFile() && !!w.cases[cs.id] && w.cases[cs.id].status !== 'resolved' &&
       (!refund || validDeskRefund({...input,scope},[w.cases[cs.id]])),{atomic:true})
     const saved = own(deps.engine.world().tickets,ticketId)
     if (saved) return prior(deps,saved,input.requestId) === receipt.signature ? c.json({ticketId}) : conflict(c)
-    if (source?.kind === 'conversation') {
+    if (ref) {
       const filing = caseCallFiling(deps,cs.id)
-      if (filing?.ref === source.ref && filing.status === 'filed' && filing.ticketIds.length)
+      if (filing?.ref === ref && (filing.status === 'filed' || filing.status === 'approved') && filing.ticketIds.length)
         return c.json({ticketId:filing.ticketIds[0],ticketIds:filing.ticketIds,alreadyFiled:true})
     }
     return conflict(c)

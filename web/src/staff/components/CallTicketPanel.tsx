@@ -27,11 +27,16 @@ export function CallTicketPanel(props: PanelProps) {
 
 function CaseTicketForms(props: PanelProps) {
   const [additional, setAdditional] = useState(false)
+  const {lang} = useI18n()
   const filing = props.view.callTicketFiling
   const managed = !!filing && filing.status !== 'operator'
   return <>
     {managed && <AutomaticCallTickets {...props} filing={filing} showAdditional={!additional} onAdditional={() => setAdditional(true)} />}
     <CallTicketForm {...props} managed={managed} />
+    {filing?.status === 'operator' && !additional && props.view.status !== 'resolved' &&
+      <button type="button" className="link-button" onClick={() => setAdditional(true)}>
+        {lang === 'de' ? 'Zusätzlichen Auftrag anlegen' : 'Create a separate ticket'}
+      </button>}
     {additional && <CallTicketForm {...props} independent />}
   </>
 }
@@ -46,7 +51,8 @@ function AutomaticCallTickets({ filing, showAdditional, onAdditional, ...props }
     <section className="panel call-ticket">
       <h2 className="panel__title">{l('Ticket aus dem Gespräch', 'Ticket from the call')}</h2>
       <p className="quiet call-ticket__intro" role="status">
-        {filing.status === 'filed' ? l('Die bestätigten Aufgaben sind erfasst.', 'The agreed work is recorded.')
+        {filing.status === 'approved' ? l('Der Gesprächsauftrag wurde vom Team angelegt.', 'The team has filed the primary call ticket.')
+          : filing.status === 'filed' ? l('Die bestätigten Aufgaben sind erfasst.', 'The agreed work is recorded.')
           : review ? l('Bitte prüfe, welche Aufgabe im Gespräch vereinbart wurde.', 'Please check what work was agreed during the call.')
           : l('Nach dem Gespräch werden die bestätigten Aufgaben automatisch erfasst.', 'Agreed work will be recorded automatically after the call.')}
       </p>
@@ -123,6 +129,7 @@ function CallTicketForm({ view, demo = false, onCreated, independent = false, ma
       state={state}
       independent={independent}
       paused={paused && hasWork}
+      approved={view.callTicketFiling?.status === 'approved'}
       onDiscardStale={() => store.bindConversation(ref, true)}
       mic={micState}
       offer={draftOffer(state, mark)}
@@ -196,6 +203,7 @@ async function openRecording(): Promise<Recording | { error: MicError }> {
 export interface CallTicketViewProps {
   independent?: boolean
   paused?: boolean
+  approved?: boolean
   onDiscardStale?: () => void
   state: PanelState
   mic: MicState
@@ -307,7 +315,8 @@ export function CallTicketView(props: CallTicketViewProps) {
       </p>
 
       {props.paused && <div className="banner banner--wait" role="status">
-        <p>{l('Das Gespräch hat gewechselt. Deine Eingaben stehen weiter im bisherigen Entwurf.',
+        <p>{props.approved ? l('Der Gesprächsauftrag ist bereits angelegt. Deine Eingaben stehen noch im Entwurf.',
+          'The primary ticket has been filed. Your entries are still in the draft.') : l('Das Gespräch hat gewechselt. Deine Eingaben stehen weiter im bisherigen Entwurf.',
           'The conversation changed. Your entries are still in the previous draft.')}</p>
         <button type="button" className="link-button" disabled={busy !== null || micActive} onClick={props.onDiscardStale}>
           {l('Bisherigen Entwurf verwerfen', 'Discard previous draft')}
@@ -406,7 +415,7 @@ export function CallTicketView(props: CallTicketViewProps) {
 
       <form className="call-ticket__form" noValidate onSubmit={(event) => event.preventDefault()} aria-busy={busy !== null}>
         {/* Locked while a request runs: an edit made meanwhile would be lost when the answer arrives. */}
-        <fieldset className="call-ticket__fieldset" disabled={busy !== null || props.paused}>
+        <fieldset className="call-ticket__fieldset" disabled={busy !== null || props.paused || state.awaitingReceipt}>
         <div className="field">
           {label('title', l('Auftrag', 'Work to do'))}
           <input id={fieldId('title')} className={inputClass('title')} value={form.title} maxLength={TITLE_MAX} autoComplete="off"
@@ -529,7 +538,11 @@ export function CallTicketView(props: CallTicketViewProps) {
           </div>
         )}
 
+        </fieldset>
         <div className="call-ticket__create">
+          {state.awaitingReceipt && <p role="status" className="field-hint is-wait">
+            {l('Die Bestätigung steht aus. Prüfe den ursprünglichen Auftrag erneut.', 'Confirmation is pending. Check the original request again.')}
+          </p>}
           {createError && (
             <p className="field-hint is-urgent" role="alert">
               {createError}
@@ -546,10 +559,9 @@ export function CallTicketView(props: CallTicketViewProps) {
             </p>
           )}
           <button type="button" className="btn btn--primary btn--wide" disabled={locked || props.resolved} onClick={props.onCreate}>
-            {busy === 'create' ? l('Ticket wird angelegt …', 'Creating the ticket…') : l('Ticket anlegen', 'Create ticket')}
+            {busy === 'create' ? l('Ticket wird angelegt …', 'Creating the ticket…') : state.awaitingReceipt ? l('Anlage erneut prüfen', 'Check submission again') : l('Ticket anlegen', 'Create ticket')}
           </button>
         </div>
-        </fieldset>
       </form>
     </section>
   )
