@@ -1,6 +1,7 @@
 import { RESERVED_FACTS } from '@core/contracts'
-import type { CaseState, CoreDeps, EventEnvelope, LiveInspectionResult, TicketState, WorkRule, WorldState } from '@core/contracts'
+import type { CaseState, CoreDeps, EventEnvelope, LiveInspectionResult, TicketState, TimeWindow, WorkRule, WorldState } from '@core/contracts'
 import { cleanerFor } from './reconciler/brief'
+import { accessAnswers } from './decision/reactions/plan'
 import { scopeCovers } from './ticket-desk'
 
 export const LIVE_CLEANING_RULE = 'live_spot_cleaning'
@@ -44,9 +45,22 @@ export function mayDispatchCleaning(world: WorldState, ticket: TicketState, now:
   if (!liveCleaningJob(ticket)) return true
   const c = world.cases[ticket.caseIds[0]]
   const access = ticket.brief.access
-  return !!c && ownCleaningWork(c, ticket) && cleaningVisitConfirmed(c, ticket) &&
-    access.mode !== 'unknown' && access.mode === c.facts[RESERVED_FACTS.accessMode]?.value &&
-    (!access.window || Date.parse(access.window.to) > now.getTime())
+  if (!c?.plan || !ownCleaningWork(c, ticket) || !cleaningVisitConfirmed(c, ticket) ||
+      access.mode === 'unknown' || access.mode !== c.facts[RESERVED_FACTS.accessMode]?.value) return false
+  const agreed = accessAnswers(c.plan).window
+  return agreed ? access.window?.from === agreed.from && access.window.to === agreed.to && Date.parse(agreed.to) > now.getTime()
+    : access.mode === 'entry_consented' && !access.window && !c.plan.asks.some(ask => ask.kind === 'presence_window')
+}
+
+/** Staff offers and crew confirmations must stay inside the guest's current grant. */
+export function mayScheduleCleaning(world: WorldState, ticket: TicketState, now: Date, window: TimeWindow): boolean {
+  if (!liveCleaningJob(ticket)) return true
+  if (!mayDispatchCleaning(world, ticket, now)) return false
+  const from = Date.parse(window.from)
+  const to = Date.parse(window.to)
+  if (!(from <= to && to >= now.getTime())) return false
+  const guest = ticket.brief.access.window
+  return !guest || (from >= Date.parse(guest.from) && from < Date.parse(guest.to) && to <= Date.parse(guest.to))
 }
 
 /** A source job may never introduce evidence from a different stay or a shared building job. */

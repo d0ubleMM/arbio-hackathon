@@ -1,5 +1,6 @@
 import type { Contractor, ContractorChoice, ContractorId, CoreDeps, TicketState, TimeWindow, WorldState } from '@core/contracts'
 import { buildingOf, isFieldWork } from './keys'
+import { liveCleaningJob } from '../live-cleanliness'
 import { DAY_HOURS, firstWorkingWindow, HOUR_MS, toMs } from './time'
 
 /**
@@ -77,6 +78,13 @@ export function pickContractor(_world: WorldState, ticket: TicketState, deps: Co
 /** The contractor's first working window between now and the ticket's due time: available in time. */
 export function windowInTime(contractor: Contractor, ticket: TicketState, deps: CoreDeps): TimeWindow | undefined {
   const now = deps.clock.now().getTime()
+  const guest = liveCleaningJob(ticket) && ticket.brief.access.window
+  if (guest) {
+    // The guest can choose a visit after the original target time.
+    const slot = firstWorkingWindow(contractor.workingHours, timeZoneOf(ticket, deps), Math.max(now, toMs(guest.from)), toMs(guest.to))
+    if (!slot || toMs(slot.from) >= toMs(guest.to)) return undefined
+    return { from: slot.from, to: toMs(slot.to) < toMs(guest.to) ? slot.to : guest.to }
+  }
   const due = ticket.dueBy === undefined ? now + DEFAULT_HORIZON_MS : Math.max(now, toMs(ticket.dueBy))
   return firstWorkingWindow(contractor.workingHours, timeZoneOf(ticket, deps), now, due)
 }

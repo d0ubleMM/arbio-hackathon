@@ -6,6 +6,7 @@ import { ticketCreated } from '@core/state/fixtures'
 import { viewOf } from '@core/decision/case-view'
 import { proposePlan } from '@core/decision/plan'
 import { dispatchEvents } from '@core/reconciler/dispatch-events'
+import { dispatchPhase } from '@core/reconciler/dispatch'
 import { reconcilerApi } from '@core/reconciler'
 import { createEngineWithIo } from './engine'
 import { fakeCore, fakeIo, inHouseReservation, testDeps } from './test-support'
@@ -61,6 +62,28 @@ it('processes the live completion once across retransmission, then waits for acc
     expect(jobs()).toHaveLength(1)
     expect(jobs()[0].brief.access.mode).toBe('guest_present')
     const confirmed = engine.world()
+    const ticket = { ...jobs()[0], status: 'open' as const }
+    const ready = { ...confirmed, tickets: { [ticket.id]: ticket }, questions: {} }
+    const access = ticket.brief.access.window!
+    const later = { from: isoTime(new Date(Date.parse(access.from) + 86_400_000)), to: isoTime(new Date(Date.parse(access.to) + 86_400_000)) }
+    const partial = { from: access.from, to: later.from }
+    for (const proposed of [partial, later, { from: access.to, to: access.to }]) {
+      const answer = dispatchEvents(ready, ticket, cleaner, coreDeps, { window: proposed })
+      expect(answer.map(e => e.payload.type)).toEqual(['question.asked'])
+    }
+    expect(dispatchEvents(ready, { ...ticket, window: later }, cleaner, coreDeps).map(e => e.payload.type)).toEqual(['question.asked'])
+    expect(dispatchEvents(ready, ticket, cleaner, coreDeps, { window: access }).some(e => e.payload.type === 'ticket.dispatch_requested')).toBe(true)
+    // Saturday's guest window is 10:00–12:00 local time in Berlin.
+    expect(access.from).toBe('2026-11-28T09:00:00.000Z')
+    expect(access.to).toBe('2026-11-28T11:00:00.000Z')
+    const auto = (from: string, to: string) => {
+      const contractor = { ...cleaner, external: false, workingHours: { 6: [{ from, to }] } }
+      return dispatchPhase(ready, { ...coreDeps, directory: { ...coreDeps.directory, listContractors: () => [contractor] } }).map(e => e.payload)
+    }
+    expect(auto('15:00', '16:00').map(e => e.type)).toEqual(['question.asked'])
+    const available = auto('09:00', '13:00')
+    expect(available).toContainEqual(expect.objectContaining({ type: 'ticket.updated', changes: { window: access } }))
+    expect(available).toContainEqual(expect.objectContaining({ type: 'ticket.dispatch_requested' }))
     const oldPlan = { ...confirmed.cases[id], plan: { ...confirmed.cases[id].plan!, confirmationEventId: asId<EventId>('superseded-confirmation') } }
     expect(dispatchEvents({ ...confirmed, cases: { ...confirmed.cases, [id]: oldPlan } }, jobs()[0], cleaner, coreDeps)).toEqual([])
   } finally { await engine.stop() }

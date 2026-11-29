@@ -1,4 +1,4 @@
-import { mayDispatchCleaning } from '../live-cleanliness'
+import { liveCleaningJob, mayDispatchCleaning, mayScheduleCleaning } from '../live-cleanliness'
 import type {
   CaseId,
   CaseState,
@@ -14,7 +14,8 @@ import type {
   WorldState,
 } from '@core/contracts'
 import { accessLine, isMarkedConfirmed, operatingLanguage, ticketCleaner, type Cleaner } from './brief'
-import { timeZoneOf } from './contractors'
+import { timeZoneOf, windowInTime } from './contractors'
+import { clarifyCleaningWindow, withdrawCleaningWindowQuestions } from './questions'
 import { RECONCILER, unique, unitOf } from './keys'
 import { BACK_OFFICE_LANGUAGE, priorityWord, say, shortTitle, undash } from './texts'
 import { formatLocal, formatMoney, formatWindow } from './time'
@@ -122,13 +123,22 @@ export function dispatchEvents(
   deps: CoreDeps,
   options: { window?: TimeWindow; windowReason?: string; callOutFee?: Money; quoteTerms?: string } = {},
 ): NewEvent[] {
-  if (!mayDispatchCleaning(world, ticket, deps.clock.now())) return []
+  const now = deps.clock.now()
+  if (!mayDispatchCleaning(world, ticket, now)) return []
+  let window = options.window
+  const guest = liveCleaningJob(ticket) && ticket.brief.access.window
+  if (guest) {
+    // An explicit offer is a commitment. Only a contractor's general working hours may be clipped.
+    window ??= ticket.window ?? windowInTime(contractor, ticket, deps)
+    if (!window) return clarifyCleaningWindow(world, ticket, deps)
+  }
+  if (window && !mayScheduleCleaning(world, ticket, now, window)) return clarifyCleaningWindow(world, ticket, deps)
   const language = operatingLanguage(ticket.scope, deps)
-  const events: NewEvent[] = []
-  if (options.window !== undefined) {
+  const events: NewEvent[] = liveCleaningJob(ticket) ? withdrawCleaningWindowQuestions(world, ticket, deps) : []
+  if (window !== undefined) {
     events.push({
       actor: RECONCILER,
-      payload: { type: 'ticket.updated', ticketId: ticket.id, changes: { window: options.window }, reason: options.windowReason ?? say('reasonWindowChosen', BACK_OFFICE_LANGUAGE) },
+      payload: { type: 'ticket.updated', ticketId: ticket.id, changes: { window }, reason: options.windowReason ?? say('reasonWindowChosen', BACK_OFFICE_LANGUAGE) },
     })
   }
   const effectId = deps.ids.next('effect')
@@ -144,7 +154,7 @@ export function dispatchEvents(
       content: {
         kind: 'job_card',
         ticketId: ticket.id,
-        text: [jobCardText(world, ticket, deps, options.window, options.callOutFee), options.quoteTerms].filter(Boolean).join('\n'),
+        text: [jobCardText(world, ticket, deps, window, options.callOutFee), options.quoteTerms].filter(Boolean).join('\n'),
         mediaIds: unique(ticket.brief.evidence.map((e) => e.mediaId)),
         quickReplies: [
           { id: `accept:${ticket.id}`, label: say('accept', language) },
