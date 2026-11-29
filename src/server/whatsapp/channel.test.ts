@@ -1149,6 +1149,38 @@ it('keeps a private code out of the emergency case while delivering safety advic
   expect(JSON.stringify(h.sent)).not.toContain('468532')
 })
 
+it.each(['text', 'image'] as const)('protects a door code and private call link throughout a signed fire report (%s)', async kind => {
+  const offer = vi.fn(() => undefined)
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {
+    agentRooms: { offer, invitation: () => undefined, consent: () => false, waitForLink: () => false, deliverReady: () => {} },
+  }, true)
+  const secret = '786471'
+  const token = 'AbcdEfghIjklMnopQrstUv'
+  const text = 'Es brennt! https://call.whatsapp.com/voice/' + token + ' Türcode ' + secret + '.'
+  const report = kind === 'text' ? h.incoming(text) : {
+    ...h.incoming(''), message_type: 'image', image: { url: 'https://media.test/fire', caption: text },
+  }
+  const result = await h.app.request('/webhooks/whatsapp/inbound', signedWebhookFixture(report))
+  expect(result.status).toBe(200)
+  const db = new DatabaseSync(join(h.dir, 'whatsapp.sqlite'), { readOnly: true })
+  try {
+    const row = db.prepare('SELECT body FROM inbound WHERE ref=?').get(fingerprint(handset + '|' + report.message_uuid))
+    expect(row).toBeDefined()
+    const queued = String(row!.body)
+    expect(queued).not.toContain(secret)
+    expect(queued).not.toContain(token)
+  } finally { db.close() }
+  await h.channel.flush()
+  expect(h.sent[0]?.text).toMatch(/\b112\b/)
+  const [active] = Object.values(h.engine.world().cases)
+  const events = h.engine.eventsOfCase(active!.id).map(e => e.payload)
+  expect(events).toContainEqual(expect.objectContaining({ type: 'case.handed_over', reason: 'safety' }))
+  expect(JSON.stringify([events, h.sent])).not.toContain(secret)
+  expect(JSON.stringify([events, h.sent])).not.toContain(token)
+  expect(offer).not.toHaveBeenCalled()
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
 it('recovers accepted emergency guidance once across a restart before the first send', async () => {
   const h = await service()
   const report = h.incoming('Hier riecht es nach Gas.')

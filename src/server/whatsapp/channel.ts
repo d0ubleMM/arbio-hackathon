@@ -63,6 +63,15 @@ type Inbound = {
   audio?: Attachment
   video?: Attachment
 }
+function protectCaption<T extends Inbound>(message: T, guest: boolean, awaitingCode = false): T {
+  const kind = message.message_type
+  if (kind !== 'image' && kind !== 'audio' && kind !== 'video') return message
+  const attachment = message[kind]
+  if (!attachment?.caption) return message
+  const withoutLink = hideCallLinks(attachment.caption)
+  const caption = guest && mayContainGuestCode(withoutLink, awaitingCode) ? publicPartOfCodeMessage(withoutLink) : withoutLink
+  return caption === attachment.caption ? message : { ...message, [kind]: { ...attachment, caption } }
+}
 const day = 86_400_000
 const cameraLabel = (language: string) => language.startsWith('de') ? 'Live-Kamera öffnen: ' : 'Open the live camera: '
 // Before invitations were tagged, the outbox contained the complete generated link.
@@ -207,14 +216,9 @@ export function createGuestWhatsApp(
     const callLink = !crewScope && m.text && whatsAppCallLink(m.text)
     const safeText = callLink ? m.text : m.text && hideCallLinks(m.text)
     const privateText = !crewScope && m.message_type === 'text' && safeText && (callLink || mayContainGuestCode(safeText,awaitingCode))
-    const attachmentKind = m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video' ? m.message_type : undefined
-    const attachment = attachmentKind && m[attachmentKind]
-    const caption = attachment?.caption && hideCallLinks(attachment.caption)
-    const safeAttachment = attachmentKind && attachment?.caption
-      ? {[attachmentKind]: {...attachment,caption:!crewScope && caption && mayContainGuestCode(caption,awaitingCode) ? publicPartOfCodeMessage(caption) : caption}} : {}
     db.accept(
       ref,
-      JSON.stringify({ ...m, text:safeText, ...safeAttachment, ...(privateText ? {text: undefined, sealedCode: codeSpool.seal(safeText!,ref)} : {}),
+      JSON.stringify({ ...protectCaption(m, !crewScope, awaitingCode), text:safeText, ...(privateText ? {text: undefined, sealedCode: codeSpool.seal(safeText!,ref)} : {}),
         decisionPrompt: seen?.delivered ? seen.ref : null, ...(crewScope ? {crewScope} : {}), ...(paired ? { acceptedStay: paired.stay, acceptedGuest: paired.guest } : {}) }),
       received, emergencyReply(m, paired, at, ref),
     )
@@ -225,6 +229,7 @@ export function createGuestWhatsApp(
     if(m.crewScope) return crew.ingest(m,m.crewScope)
     // An enrollment change cannot reinterpret an already accepted guest message as a crew command.
     if(crew.member(from))return
+    m = protectCaption(m, true)
     const acceptedFor = (stay: ReservationId, guest: string) => valid(stay, guest, acceptedAt)
     const reception = fingerprint(from + '|' + m.message_uuid)
     const messageId = asId<MessageId>('wa-' + reception.slice(0, 40))
@@ -330,7 +335,7 @@ export function createGuestWhatsApp(
       m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video'
         ? m.message_type
         : undefined
-    const caption = mediaKind && m[mediaKind]?.caption ? hideCallLinks(m[mediaKind]!.caption!.trim()) : undefined
+    const caption = mediaKind ? m[mediaKind]?.caption?.trim() : undefined
     const preference = cfg.sandbox && from === cfg.testPhone && stay.id === cfg.testStay ? cfg.testLanguage : undefined
     const language =
       active?.language ??
