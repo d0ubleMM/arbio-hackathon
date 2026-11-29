@@ -1,7 +1,6 @@
 import { transcribeGuestLocally, speechLanguage, spokenWords, type LocalWhisperConfig, type LocalSpeechResult } from '../../../src/adapters/gradium/local-stt.ts'
-import type { VoiceIn } from '../types.ts'
-
 import type { VoiceEmotionResult } from '../../../src/core/contracts/voice-emotion-types.ts'
+import type { VoiceIn } from '../types.ts'
 
 export type RecognizeGuestPcm = (pcm: Uint8Array, language?: string) => VoiceEmotionResult
 type Transcribe = (config: LocalWhisperConfig, pcm: Buffer, language: string, options: {
@@ -9,20 +8,47 @@ type Transcribe = (config: LocalWhisperConfig, pcm: Buffer, language: string, op
 }) => Promise<string | LocalSpeechResult>
 
 const rate = 16_000
-const bytesPerSecond = 2 * rate
-const maximumTurn = bytesPerSecond * 20
-const finalSilence = bytesPerSecond * 0.65
-const minimumSpeech = bytesPerSecond * 0.28
-const startSpeech = bytesPerSecond * 0.14
-const baseNoise = 220 ** 2
+const frameBytes = 640 // 20 ms of mono PCM16, independent of the transport packet size.
+const maximumFrames = 1_000
+const finalSilenceFrames = 33
+const onsetFrames = 14
+const preOnsetGapFrames = 6
+const steadyToneFrames = 24
+const minimumPower = 220 ** 2
+const quietFloor = minimumPower / 4
+const maxWorkers = 2
+const maxQueued = 6
+const maxQueuedPerSession = 2
 
 export class LocalVoiceBusy extends Error {}
+export class LocalVoiceUnclear extends Error {}
 
-function powerOf(pcm: Uint8Array): number {
-  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength)
-  let power = 0
-  for (let i = 0; i < pcm.length; i += 4) power += view.getInt16(i, true) ** 2
-  return power / Math.ceil(pcm.length / 4)
+/** An inexpensive harmonic check at 4 kHz. Local maxima avoid treating low-frequency drift as voice. */
+function pitchLag(samples: Float64Array): number | undefined {
+  let previous = 0
+  let beforePrevious = 0
+  for (let lag = 8; lag <= 50; lag++) {
+    let dot = 0
+    let leftPower = 0
+    let rightPower = 0
+    for (let i = lag; i < samples.length; i++) {
+      const left = samples[i - lag]!
+      const right = samples[i]!
+      dot += left * right
+      leftPower += left ** 2
+      rightPower += right ** 2
+    }
+    const correlation = dot / Math.sqrt(Math.max(1, leftPower * rightPower))
+    if (previous >= 0.68 && previous > beforePrevious && previous >= correlation) return lag - 1
+    beforePrevious = previous
+    previous = correlation
+  }
+}
+
+interface QueuedTurn {
+  owner: symbol
+  ready(): boolean
+  run(): void
 }
 
 /** Voice detection determines turn boundaries. The WAV stays on this host and enters whisper.cpp on stdin. */
@@ -32,92 +58,178 @@ export function createLocalVoiceIn(
   recognize?: RecognizeGuestPcm,
 ): VoiceIn {
   let workers = 0
+  const queue: QueuedTurn[] = []
+  function drain() {
+    while (workers < maxWorkers) {
+      // A caller never overtakes their own older turn. Another caller can use the spare worker.
+      const index = queue.findIndex(turn => turn.ready())
+      if (index < 0) return
+      queue.splice(index, 1)[0]!.run()
+    }
+  }
+
   return {
     name: config ? 'local-whisper' : 'unavailable',
     open({ language }, handlers) {
-      let bytes = 0
+      const owner = Symbol()
+      const samples = new Float64Array(frameBytes / 8)
+      const partial = Buffer.alloc(frameBytes)
+      let partialBytes = 0
       let speech = 0
       let silence = 0
-      let noiseFloor = baseNoise / 4
-      let previousPower = 0
-      let stable = 0
+      let noiseFloor = quietFloor
+      let tonePower = 0
+      let toneLag: number | undefined
+      let toneFrames = 0
+      let onsetLag: number | undefined
+      let variedPitch = false
       let started = false
       let closed = false
       let chunks: Buffer[] = []
       let running: AbortController | undefined
-      function endTurn() {
-        const audio = chunks
-        const length = bytes
-        const heard = speech >= minimumSpeech
+
+      function resetTurn() {
         chunks = []
-        bytes = speech = silence = 0
+        speech = silence = 0
+        onsetLag = undefined
+        variedPitch = false
         started = false
-        if ((!config && !recognize) || closed || !heard) return
-        if (running || workers >= 2) {
-          handlers.onError(new LocalVoiceBusy('Local speech recognition busy'))
-          return
-        }
+      }
+
+      async function recognizeTurn(pcm: Buffer, announced: boolean) {
         const task = new AbortController()
         running = task
         workers++
-        const pcm = Buffer.concat(audio, length)
         const analyze = (hint: string | undefined) => {
           try { return recognize?.(pcm, hint) } catch { return undefined }
         }
-        const unavailable = () => {
+        try {
+          let result: string | LocalSpeechResult | undefined
+          if (config) {
+            try { result = await transcribe(config, pcm, language, { sampleRate: rate, signal: task.signal }) } catch { /* handled below */ }
+          } else await Promise.resolve()
           if (closed) return
-          const emotion = analyze(language)
-          if (emotion && (emotion.label === 'stressed' || emotion.label === 'upset') && emotion.confidence >= 0.75)
-            handlers.onFinal('', emotion)
-          handlers.onError(new Error('Local speech recognition unavailable'))
+          if (result === undefined) {
+            const emotion = analyze(language)
+            if (emotion && (emotion.label === 'stressed' || emotion.label === 'upset') && emotion.confidence >= 0.75)
+              handlers.onFinal('', emotion)
+            handlers.onError(new Error('Local speech recognition unavailable'))
+            return
+          }
+          const value = typeof result === 'string' ? { text: result } : result
+          const text = spokenWords(value.text)
+          if (text) {
+            // A short, nearly steady signal can be speech or a transient. Keep playback intact
+            // until Whisper has words when there was no convincing acoustic onset.
+            if (!announced) handlers.onSpeechStart()
+            if (!closed) handlers.onFinal(text, analyze(speechLanguage(language, value.detectedLanguage)))
+          } else handlers.onError(new LocalVoiceUnclear('Local speech was not understood'))
+        } finally {
+          running = undefined
+          workers--
+          drain()
         }
-        void (config ? transcribe(config, pcm, language, { sampleRate: rate, signal: task.signal })
-          .then(result => {
-            if (closed) return
-            const value = typeof result === 'string' ? { text: result } : result
-            const text = spokenWords(value.text)
-            if (text) handlers.onFinal(text, analyze(speechLanguage(language, value.detectedLanguage)))
-          }, unavailable) : Promise.resolve().then(unavailable))
-          .finally(() => {
-            workers--
-            running = undefined
-          })
       }
+
+      function endTurn(explicit = false) {
+        const audio = chunks
+        const heard = speech >= onsetFrames
+        const announced = started || explicit
+        const announce = explicit && !started
+        resetTurn()
+        if (closed || !heard) return
+        if (announce) handlers.onSpeechStart()
+        if (closed) return
+        if (queue.length >= maxQueued || queue.filter(turn => turn.owner === owner).length >= maxQueuedPerSession) {
+          handlers.onError(new LocalVoiceBusy('Local speech recognition busy'))
+          return
+        }
+        const pcm = Buffer.concat(audio)
+        queue.push({ owner, ready: () => !running, run: () => { void recognizeTurn(pcm, announced) } })
+        drain()
+      }
+
+      function processFrame(pcm: Uint8Array) {
+        const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength)
+        let sum = 0
+        let energy = 0
+        for (let i = 0; i < samples.length; i++) {
+          const sample = (view.getInt16(i * 8, true) + view.getInt16(i * 8 + 2, true) +
+            view.getInt16(i * 8 + 4, true) + view.getInt16(i * 8 + 6, true)) / 4
+          samples[i] = sample
+          sum += sample
+          energy += sample ** 2
+        }
+        const mean = sum / samples.length
+        const power = energy / samples.length - mean ** 2
+        const threshold = Math.max(minimumPower, noiseFloor * 3)
+        if (power >= minimumPower) {
+          for (let i = 0; i < samples.length; i++) samples[i] -= mean
+        }
+        const lag = power >= minimumPower ? pitchLag(samples) : undefined
+        // A persistent machine tone can be harmonic. Learn it from its pitch and broad power band,
+        // while broadband background can update the floor even when adjacent frames vary substantially.
+        const steady = lag !== undefined && toneLag !== undefined && Math.abs(lag - toneLag) <= 1 &&
+          power >= tonePower / 3 && power <= tonePower * 3
+        toneFrames = steady ? toneFrames + 1 : 1
+        tonePower = steady ? tonePower + (power - tonePower) * 0.12 : power
+        toneLag = lag
+        if (lag !== undefined && toneFrames >= steadyToneFrames) noiseFloor = Math.max(noiseFloor, tonePower)
+        const voiced = lag !== undefined && toneFrames < steadyToneFrames && power >= threshold
+        if (!voiced) noiseFloor = Math.max(quietFloor, noiseFloor + (power - noiseFloor) * (power > noiseFloor ? 0.2 : 0.04))
+
+        if (voiced) {
+          onsetLag ??= lag
+          variedPitch ||= Math.abs(lag - onsetLag) > 1
+          speech++
+          silence = 0
+          if (!started && variedPitch && speech >= onsetFrames) {
+            started = true
+            handlers.onSpeechStart()
+          }
+        } else {
+          silence++
+          if (!started && (toneFrames >= steadyToneFrames || speech < onsetFrames && silence >= preOnsetGapFrames)) resetTurn()
+        }
+        if (closed || speech === 0) return
+        chunks.push(Buffer.from(pcm))
+        if (silence >= finalSilenceFrames || chunks.length >= maximumFrames) endTurn()
+      }
+
       return {
         push(pcm) {
           if ((!config && !recognize) || closed || !pcm.length || pcm.length > 16_000 || pcm.length % 2) return
-          const power = powerOf(pcm)
-          // Steady sound is background. Brief transients must become sustained speech before interruption.
-          stable = previousPower > 0 && power >= previousPower * 0.9 && power <= previousPower * 1.1 ? stable + pcm.length : 0
-          previousPower = power
-          if (stable >= bytesPerSecond * 0.45) noiseFloor = Math.max(baseNoise / 4, power)
-          const voiced = power >= Math.max(baseNoise, noiseFloor * 3)
-          if (!started && !voiced) {
-            noiseFloor = Math.max(baseNoise / 4, Math.min(noiseFloor * 1.05, power))
-            chunks = []
-            bytes = speech = silence = 0
-            return
+          let offset = 0
+          if (partialBytes) {
+            offset = Math.min(frameBytes - partialBytes, pcm.length)
+            partial.set(pcm.subarray(0, offset), partialBytes)
+            partialBytes += offset
+            if (partialBytes < frameBytes) return
+            processFrame(partial)
+            partialBytes = 0
           }
-          if (voiced) {
-            speech += pcm.length
-            silence = 0
-            if (!started && speech >= startSpeech && running === undefined && workers < 2) {
-              started = true
-              handlers.onSpeechStart()
-            }
-          } else silence += pcm.length
-          chunks.push(Buffer.from(pcm))
-          bytes += pcm.length
-          if (silence >= finalSilence || bytes >= maximumTurn) endTurn()
+          while (!closed && offset + frameBytes <= pcm.length) {
+            processFrame(pcm.subarray(offset, offset + frameBytes))
+            offset += frameBytes
+          }
+          if (closed) return
+          partialBytes = pcm.length - offset
+          partial.set(pcm.subarray(offset))
         },
         endTurn() {
-          stable = 0
-          previousPower = 0
-          endTurn()
+          if (closed) return
+          if (speech >= onsetFrames && partialBytes) chunks.push(Buffer.from(partial.subarray(0, partialBytes)))
+          partialBytes = 0
+          toneFrames = 0
+          toneLag = undefined
+          endTurn(true)
         },
         close() {
           closed = true
-          chunks = []
+          resetTurn()
+          partialBytes = 0
+          const kept = queue.filter(turn => turn.owner !== owner)
+          queue.splice(0, queue.length, ...kept)
           running?.abort()
         },
       }
