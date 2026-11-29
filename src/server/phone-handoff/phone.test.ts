@@ -318,6 +318,77 @@ it('files a confirmed typed desk turn once while ordinary case messages stay out
   }
 })
 
+it.each(['room', 'ordinary chat', 'previous room', 'different reservation'] as const)(
+  'files a guest confirmation only when typed in the current browser call (%s)',
+  async (source) => {
+    const f = await fixture(false)
+    try {
+      const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
+      const guest = '/api/phone/web/' + token
+      const staff = '/api/staff/cases/' + f.id + '/phone/browser'
+      const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+      const reservationId = f.deps.engine.world().cases[f.id]!.reservationId
+      await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
+      await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+      await f.parse(f.post(guest + '/consent', { transcription: true }))
+      await f.parse(
+        f.post(
+          staff + '/call/turn',
+          { callId, key: randomUUID(), text: 'I will send the cleaning team.' },
+          f.staff,
+        ),
+      )
+      if (source === 'ordinary chat') {
+        const booking = f.deps.tokens.issueGuestToken(reservationId).token
+        expect(
+          (
+            await f.mainApp.fetch(
+              json('POST', '/api/g/' + booking + '/cases/' + f.id + '/messages', {
+                text: 'Yes, please.',
+              }),
+            )
+          ).status,
+        ).toBe(200)
+      } else {
+        // JSON turns from the call coordinator retain the room's server-generated ID and use via: 'chat'.
+        const room = source === 'previous room' ? randomUUID() : token.split('.')[0]
+        const key = createHash('sha256')
+          .update([f.id, 'guest', randomUUID()].join('/'))
+          .digest('hex')
+          .slice(0, 32)
+        await f.deps.engine.submit([
+          {
+            actor: {
+              kind: 'guest',
+              reservationId:
+                source === 'different reservation' ? asId<ReservationId>('r_elsewhere') : reservationId,
+            },
+            payload: {
+              type: 'guest.message_received',
+              caseId: f.id,
+              messageId: asId('call-web-' + room + '-' + key),
+              via: 'chat',
+              text: 'Yes, please.',
+              mediaIds: [],
+            },
+          },
+        ])
+      }
+      await f.parse(f.post(staff + '/call/return', { callId }, f.staff))
+      const tickets = Object.values(f.deps.engine.world().tickets)
+      if (source === 'room') {
+        expect(tickets).toMatchObject([{ caseIds: [f.id], team: 'cleaning' }])
+        expect(await f.parse(f.get(guest))).toMatchObject({ state: 'filed' })
+      } else {
+        expect(tickets).toHaveLength(0)
+        expect(await f.parse(f.get(guest))).toMatchObject({ state: 'review' })
+      }
+    } finally {
+      await f.close()
+    }
+  },
+)
+
 it('a second phone agreement for the same work preserves one job, while a different scope reaches staff', async () => {
   const f = await fixture()
   try {
