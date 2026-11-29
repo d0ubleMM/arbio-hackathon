@@ -20,4 +20,13 @@ Du brauchst den Arbio-Testchat in WhatsApp auf deinem Handy. Öffne am Mac den *
 
 Beginne einen eigenen Fall mit **„Neues Anliegen: Die Dusche im Bad ist dreckig. Auf dem Boden klebt Schmutz.“** Öffne den einen Kameralink aus der Antwort. Zeige den Raum und dann die betroffene Stelle. Bei einem zweiten Besuch zeige dieselbe Stelle aus ähnlicher Richtung. Ein Anfangsfoto dokumentiert den Zustand zu Beginn des Einsatzes. Für einen Vergleich muss es tatsächlich dieselbe Stelle zeigen.
 
-Externe Mitarbeitende öffnen ihren persönlichen Crew-Zugang und ihren zugewiesenen Auftrag. Das Team verwaltet die Zugänge unter **Crew** im Backoffice. Der Einsatz und die eigenen Zugangsdaten bestimmen, zu welchem Auftrag Fotos, Ton oder Video gehören.
+Wenn mehrere Anliegen zur Kamera passen, zeigt der Chat die Beschreibungen mit Nummern. Antworte zum Beispiel mit **„Video 2“**. Darauf kommt der direkte Anruflink zu diesem Anliegen.
+
+## Einen Einsatz als externer Mitarbeiter dokumentieren
+
+1. Öffne am Mac den **Partnerzugang** im Backoffice. Wähle den zuständigen Betrieb oder die Person und klicke auf **Einladungscode erstellen**. Melde dich im passenden Crew-Bereich mit diesem persönlichen Code an. Der zugewiesene Auftrag erscheint unter **Meine Aufträge**.
+2. Nimm den Auftrag an. Wähle **Einsatz dokumentieren → Vor Beginn** und trage unter **Stelle oder Bauteil** die genaue Stelle ein, etwa „Waschbecken im Bad“. Nimm ein Foto auf oder wähle es aus deinen Dateien. Ergänze einen Text oder tippe auf **Beschreibung einsprechen**. Wähle **Beleg speichern**.
+3. Für einen Arbeitsbericht mit Bild und Ton wähle **Video**, filme die Stelle und sprich deine Beobachtung ein. Nach der Verarbeitung siehst du die erkannten Bilddetails und die gesprochene Beschreibung beim Auftrag. Über **Bericht schreiben** kannst du auch den Stand der Arbeit mitteilen.
+4. Zur Kontrolle nach der Arbeit wähle **Nachher** und unter **Stelle vom Vorher-Foto** die passende Aufnahme desselben Einsatzes. Zeig dieselbe Stelle möglichst aus demselben Winkel. Mit **Im Verlauf** kannst du einen Zwischenstand festhalten.
+
+Im Reinigungsfall kannst du danach als Gast dieselbe Stelle im Kameragespräch zeigen. Bei erkennbarem Restschmutz soll der Fall Nacharbeit erhalten. Ist die gezeigte Stelle sauber, bekommst du eine Rückmeldung. Lässt sich die Stelle noch nicht vergleichen, bittet dich die KI um einen besseren Blick. Im Backoffice kannst du die Belege und die Zahl der Reinigungsaufträge vor und nach dem Gespräch vergleichen.

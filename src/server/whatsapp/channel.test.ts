@@ -2637,20 +2637,21 @@ it('chooses a case entirely in WhatsApp, then renews the exact camera link acros
     return message
   }
   const sentLinks = () => h.sent.filter(m => m.text.includes('#invite='))
-  const lastMenu = () => h.sent.findLast(m => m.text.includes('https://wa.me/'))!.text
+  const lastMenu = () => h.sent.findLast(m => m.text.includes('Für welches Anliegen brauchst du die Kamera?'))!
   const db = new DatabaseSync(join(h.dir,'whatsapp.sqlite'))
   try {
     // No prior camera link to quote. The signed handset can select either open web case in the chat.
     await receive('Bitte sende mir einen Kameralink.')
     expect(sentLinks()).toHaveLength(0)
-    const menu = lastMenu().match(/https:\/\/wa\.me\/[^\s]+/g)!
-    expect(menu).toHaveLength(2)
-    expect(lastMenu()).toContain('Die Heizung bleibt kalt.')
-    expect(lastMenu()).toContain('Der Backofen zeigt einen Fehler.')
-    const select = (url:string) => new URL(url).searchParams.get('text')!
+    const menu = lastMenu()
+    expect(menu.text).not.toContain('https://')
+    expect(menu.text).toContain('1. Die Heizung bleibt kalt.')
+    expect(menu.text).toContain('2. Der Backofen zeigt einen Fehler.')
     const caseOf = (ref:string) => db.prepare('SELECT caseId FROM outbound WHERE ref=?').get(ref)?.caseId
-    await receive(select(menu[0]!))
+    const pick = await receive('Video 1')
+    await h.callback('inbound',pick)
     const firstLink = sentLinks().at(-1)!
+    expect(sentLinks()).toHaveLength(1)
     expect(caseOf(firstLink.ref)).toBe(first)
     // A later unrelated WhatsApp case and staff note replace the latest generic prompt.
     await receive('Der Wasserhahn im Badezimmer tropft.')
@@ -2667,7 +2668,7 @@ it('chooses a case entirely in WhatsApp, then renews the exact camera link acros
     expect(caseOf(sentLinks().at(-1)!.ref)).toBe(first)
 
     // After an offer for another case, an explicit older quote still picks the original issue.
-    await receive(select(menu[1]!))
+    await receive('2',menu.id)
     const secondLink=sentLinks().at(-1)!
     expect(caseOf(secondLink.ref)).toBe(second)
     await receive('Could I have a new video link?', firstLink.id)
@@ -2677,7 +2678,7 @@ it('chooses a case entirely in WhatsApp, then renews the exact camera link acros
     const count=sentLinks().length
     await receive('Bitte schickt mir einen neuen Video-Link.')
     expect(sentLinks()).toHaveLength(count)
-    expect(lastMenu()).toContain(menu[1]!)
+    expect(lastMenu().text).toContain('Der Backofen zeigt einen Fehler.')
     await receive('Video',randomUUID())
     expect(sentLinks()).toHaveLength(count)
     expect(Object.keys(h.engine.world().cases)).toHaveLength(3)
@@ -2685,9 +2686,9 @@ it('chooses a case entirely in WhatsApp, then renews the exact camera link acros
       payload:{type:'case.resolved',caseId:first,confirmedBy:'staff'}}])
     await receive('Video',firstLink.id)
     expect(sentLinks()).toHaveLength(count)
-    expect(lastMenu()).not.toContain(menu[0]!)
-    expect(lastMenu()).toContain(menu[1]!)
-    await receive(select(menu[1]!))
+    expect(lastMenu().text).not.toContain('Die Heizung bleibt kalt.')
+    expect(lastMenu().text).toContain('Der Backofen zeigt einen Fehler.')
+    await receive('2',menu.id)
     expect(caseOf(sentLinks().at(-1)!.ref)).toBe(second)
   } finally { db.close() }
 })
@@ -2701,17 +2702,29 @@ it('keeps each WhatsApp menu page and each complete case selection below the pro
   const request = h.incoming('Could I have a new video link?')
   await h.callback('inbound', request)
   await h.callback('inbound', request)
-  const pages = h.sent.filter(message => message.text.includes('https://wa.me/'))
+  const pages = h.sent.filter(message => message.text.includes('Video 1') || message.text.includes('Video 9'))
   expect(pages).toHaveLength(3)
-  const links = pages.flatMap(message => {
-    expect(message.text.length).toBeLessThanOrEqual(3990)
-    return message.text.match(/https:\/\/wa\.me\/[^\s]+/g) ?? []
+  const labels = pages.flatMap(page => {
+    expect(page.text.length).toBeLessThanOrEqual(3990)
+    expect(page.text).not.toContain('https://')
+    return Array.from(page.text.matchAll(/^([0-9]+)\. /gm), match=>Number(match[1]))
   })
-  expect(new Set(links).size).toBe(cases.length)
-  const last = new URL(links.at(-1)!).searchParams.get('text')!
-  expect(last).toMatch(/\(Arbio [A-Za-z0-9_-]{16}\)$/)
-  await h.callback('inbound', h.incoming(last))
-  expect(h.sent.filter(message => message.text.includes('#invite='))).toHaveLength(1)
+  expect(labels).toEqual(cases.map((_,index)=>index+1))
+  // An unquoted answer may select an earlier page only from the most recently submitted menu.
+  await h.callback('inbound', h.incoming('Video 5'))
+  const link = h.sent.filter(message => message.text.includes('#invite='))
+  expect(link).toHaveLength(1)
+  const db = new DatabaseSync(join(h.dir,'whatsapp.sqlite'))
+  try {
+    expect(db.prepare('SELECT caseId FROM outbound WHERE ref=?').get(link[0]!.ref)?.caseId).toBe(cases[4])
+    await h.callback('inbound', h.incoming('19',randomUUID(),{context:{message_uuid:pages[0]!.id}}))
+    expect(h.sent.filter(m=>m.text.includes('#invite='))).toHaveLength(1)
+    await h.callback('inbound', h.incoming('19',randomUUID(),{context:{message_uuid:pages[2]!.id}}))
+    const selected = h.sent.filter(m=>m.text.includes('#invite='))
+    expect(selected).toHaveLength(2)
+    expect(db.prepare('SELECT caseId FROM outbound WHERE ref=?').get(selected[1]!.ref)?.caseId).toBe(cases[18])
+  } finally { db.close() }
+
 })
 
 const evacuation = /verlass|verlassen|(?:geh|bring|begib|bleib).{0,100}(?:ins freie|nach draußen|hinaus|raus|in sicherheit|außerhalb)/i

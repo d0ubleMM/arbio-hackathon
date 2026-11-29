@@ -237,6 +237,26 @@ export function openWhatsAppStore(path: string) {
         GROUP BY caseId ORDER BY MAX(submittedAt) DESC, MAX(rowid) DESC`).all(phone, stay, at, provider ?? null, provider ?? null)
       return rows.map(row => String(row.caseId) as CaseId)
     },
+    // A numbered choice is meaningful only inside a menu actually submitted to this handset.
+    cameraSelection(phone: string, stay: ReservationId, at: number, number: number, quote?: string): {caseId?:CaseId} | undefined {
+      const available = `FROM outbound WHERE phone=? AND stay=? AND submittedAt<=?
+        AND state IN ('submitted','delivered','read')`
+      const menu = quote
+        ? db.prepare('SELECT askKey,body '+available+' AND provider=?').get(phone,stay,at,quote)
+        : db.prepare('SELECT askKey,body '+available+' ORDER BY submittedAt DESC,rowid DESC LIMIT 1').get(phone,stay,at)
+      if (!menu || typeof menu.askKey !== 'string') return
+      const group = /^live-choice\/([a-f0-9]+)\/[0-9]+$/u.exec(menu.askKey)?.[1]
+      if (!group && menu.askKey !== 'live-choice') return
+      const index = number - 1
+      const offset = Math.floor(index / 8) * 8
+      // Include the page in a quoted choice. Unquoted responses may select any submitted page in the latest menu.
+      const pageKey = group ? 'live-choice/'+group+'/'+offset : 'live-choice'
+      if (quote && pageKey !== menu.askKey) return {}
+      const page = menu.askKey === pageKey ? menu
+        : db.prepare('SELECT body '+available+' AND askKey=?').get(phone,stay,at,pageKey)
+      const ids: CaseId[] = page && typeof page.body === 'string' ? JSON.parse(page.body) : []
+      return { caseId: ids[group ? index-offset : index] }
+    },
     callbackInvitation(phone: string, stay: ReservationId, caseId: CaseId, at: number): CallbackNotice | undefined {
       const sent = db.prepare(`SELECT pinRequest FROM outbound WHERE phone=? AND stay=? AND caseId=? AND pinRequest IS NOT NULL
         AND state IN ('submitted','delivered','read') AND submittedAt<=? AND submittedAt>? ORDER BY rowid DESC LIMIT 1`)

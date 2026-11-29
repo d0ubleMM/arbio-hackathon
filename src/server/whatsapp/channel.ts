@@ -138,23 +138,25 @@ export function createGuestWhatsApp(
     return undefined
   }
 
-  function cameraChoiceMessage(stay: Reservation, ids: CaseId[]) {
+  function cameraChoiceMessage(stay: Reservation, ids: CaseId[], offset: number) {
     const preferred = cfg.sandbox && cfg.testStay === stay.id ? cfg.testLanguage : undefined
     const de = (preferred ?? directory.getGuest(stay.guestId)?.language ?? 'de').startsWith('de')
-    const options = []
-    for (const cs of cameraCases(stay, now()).filter(c => ids.includes(c.id))) {
-      const choice = hooks.video?.request(stay, cs)
-      if (choice?.step !== 'request') continue
+    const available = new Map(cameraCases(stay, now()).map(cs => [cs.id, cs]))
+    const options: string[] = []
+    for (const [index,id] of ids.entries()) {
+      const cs = available.get(id)
+      if (!cs || !hooks.video || !deps.config.features.liveInspection) continue
       const view = deps.core.visibility.guestCase(engine.world(), cs.id, viewDeps(deps))
       const first = view.messages.find(m => m.from === 'guest' && m.text.trim())?.text ?? ''
       const title = first && !mayContainGuestCode(first) && !/https?:\/\//i.test(first) ? first : view.headline
       const label = deps.redactor!.forReservation(stay.id)(title).replace(/\s+/g, ' ').slice(0, 80)
-      options.push(label + '\n' + choice.url)
+      options.push((offset + index + 1) + '. ' + label)
     }
     if (!options.length) return de ? 'Für dieses Anliegen ist die Kamera nicht mehr verfügbar. Schreib uns hier, wobei du Hilfe brauchst.' :
       'The camera is no longer available for that issue. Tell us here what you need help with.'
-    return (de ? 'Für welches Anliegen brauchst du die Kamera? Tippe auf den passenden WhatsApp-Link und sende die vorbereitete Nachricht.' :
-      'Which issue do you need the camera for? Tap its WhatsApp link and send the prepared message.') + '\n\n' + options.join('\n\n')
+    const example = options[0]!.split('.')[0]
+    return (de ? 'Für welches Anliegen brauchst du die Kamera? Antworte mit „Video“ und der Nummer, zum Beispiel „Video ' + example + '“.' :
+      'Which issue do you need the camera for? Reply with “Video” and its number, for example “Video ' + example + '”.') + '\n\n' + options.join('\n')
   }
 
   function askKey(ask:GuestCaseView['pendingAsk'],cs:CaseState) {
@@ -287,6 +289,20 @@ export function createGuestWhatsApp(
     }
     const at = Math.min(ts, acceptedAt)
     const quoted = !!m.context?.message_uuid
+    const choice = /^(?:(video)\s+)?([1-9]\d{0,3})[.!]?$/iu.exec(original)
+    if (!urgent && choice && (choice[1] || quoted)) {
+      const selected = db.cameraSelection(from, stay.id, at, Number(choice[2]), m.context?.message_uuid)
+      if (selected || choice[1]) {
+        const target = cameraCases(stay, at).find(cs => cs.id === selected?.caseId)
+        if (!target || !offerCamera(target, from, messageId)) {
+          const preferred = cfg.sandbox && cfg.testStay === stay.id ? cfg.testLanguage : undefined
+          const de = (preferred ?? directory.getGuest(stay.guestId)?.language ?? 'de').startsWith('de')
+          reply(de ? 'Diese Auswahl ist nicht mehr verfügbar. Schreib „Video“ für die aktuelle Auswahl.' :
+            'That choice is no longer available. Send “Video” for the current options.', peer)
+        }
+        return
+      }
+    }
     const newIssue = !quoted && !privateCode && /^(?:(?:ein |mein )?neues (?:anliegen|problem)|ich habe (?:noch )?ein anderes problem|(?:a )?new (?:issue|problem)|i have (?:another|a different) (?:issue|problem))\s*[:,–—-]\s*\S/iu.test(original)
     const lastPrompt = newIssue ? undefined : db.prompt(from, stay.id, at, m.context?.message_uuid)
     const contact = urgent ? undefined : guestContact(original, Boolean(hooks.agentRooms))
@@ -298,11 +314,11 @@ export function createGuestWhatsApp(
       const target = cameraRequestCase(cases, peer, at, m.context?.message_uuid, lastPrompt?.caseId)
       if (target !== undefined) {
         if (!target || !offerCamera(target, from, messageId)) {
-          // The outbox stores only the candidate IDs. Guest-visible labels and chat links are generated at send time.
+          // The outbox stores only the candidate IDs. The number stays bound to its original case across delivery retries.
           const ids = cases.map(c => c.id)
           for (let offset = 0; offset < Math.max(1, ids.length); offset += 8) {
             db.enqueue('camera-choice:' + reception + ':' + offset, from, stay.id,
-              JSON.stringify(ids.slice(offset, offset + 8)), null, null, undefined, 'live-choice')
+              JSON.stringify(ids.slice(offset, offset + 8)), null, null, undefined, 'live-choice/'+reception+'/'+offset)
           }
         }
         return
@@ -901,10 +917,10 @@ export function createGuestWhatsApp(
               continue
             }
             body = invitation
-          } else if (r.askKey === 'live-choice' && p) {
+          } else if ((r.askKey === 'live-choice' || r.askKey?.startsWith('live-choice/')) && p) {
             const stay = directory.getReservation(p.stay)
             if (!stay) { db.cancel(r.ref); continue }
-            body = cameraChoiceMessage(stay, JSON.parse(r.body))
+            body = cameraChoiceMessage(stay, JSON.parse(r.body), Number(r.askKey.split('/')[2] ?? 0))
           } else if (r.askKey === 'live' || legacyLiveCase) {
             const cs = r.caseId && engine.world().cases[r.caseId]
             if (!cs || (legacyLiveCase && legacyLiveCase !== cs.id) ||
