@@ -38,6 +38,9 @@ export class PcmPlayer {
     this.rate = 24000
     this.next = 0
     this.sources = new Set()
+    ctx.addEventListener('statechange', () => {
+      if (ctx.state !== 'running') this.flush()
+    })
   }
   setRate(rate) {
     this.rate = rate
@@ -48,6 +51,11 @@ export class PcmPlayer {
   enqueue(arrayBuffer) {
     const n = Math.floor(arrayBuffer.byteLength / 2)
     if (!n) return
+    const queuedSeconds = Math.max(0, this.next - this.ctx.currentTime)
+    if (this.ctx.state !== 'running' || queuedSeconds + n / this.rate > 15 || this.sources.size >= 1024) {
+      this.flush()
+      return
+    }
     const pcm = new Int16Array(arrayBuffer, 0, n)
     const buf = this.ctx.createBuffer(1, n, this.rate)
     const ch = buf.getChannelData(0)

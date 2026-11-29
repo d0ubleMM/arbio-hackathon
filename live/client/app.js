@@ -4,7 +4,7 @@ import { render } from './view.js'
 import { applyStatic, pickLang, strings } from './i18n.js'
 import { Connection } from './connection.js'
 import { Camera, ClipRecorder, PcmPlayer, startMic } from './media.js'
-import { roomJoiner } from './room.js'
+import { joinGuestRoom } from './room.js'
 import {
   HandGestureTracker,
   classifyHandGesture,
@@ -29,6 +29,7 @@ const $ = (id) => document.getElementById(id)
 let ctx = null
 let player = null
 let mic = null
+let microphoneTrack = Promise.resolve(null)
 let conn = null
 let camera = null
 let cameraStarting = false
@@ -41,7 +42,7 @@ const clip = new ClipRecorder()
 let loudChunks = 0
 /** Set while the device is in the media room: audio goes through the room, not the socket. */
 let room = null
-let roomJoining = false
+let roomAttempt = null
 
 function activeMediaForHighlight(hl) {
   const frozen = $('frozen')
@@ -206,34 +207,38 @@ async function handleCapture(m) {
 
 async function joinRoom(m) {
   if (room) return room.renew(m) // fresh token after a resume
-  if (roomJoining) return
-  roomJoining = true
+  if (roomAttempt) return
+  const attempt = new AbortController()
+  roomAttempt = attempt
+  const onError = (err) => {
+    if (roomAttempt !== attempt) return
+    console.warn('[room] unavailable', err?.name ?? 'error')
+    leaveRoom()
+  }
   try {
-    const joiner = await roomJoiner()
-    if (store.get().screen !== 'call') return
-    const joined = await joiner.join(m, {
-      micTrack: mic?.track ?? null,
-      micEnabled: store.get().micMode === 'open' ? store.get().micOpen : false,
-      videoTrack: roomVideoTrack(),
-      onError: (err) => {
-        console.warn('[room] error', err)
-        leaveRoom()
+    const joined = await joinGuestRoom(m, {
+      signal: attempt.signal,
+      microphoneTrack,
+      micEnabled: () => {
+        const state = store.get()
+        return state.micMode === 'ptt' ? state.talking : state.micOpen
       },
+      videoTrack: roomVideoTrack,
+      onError,
     })
-    if (store.get().screen !== 'call') return joined.leave()
+    if (!joined || attempt.signal.aborted) return
     room = joined
     store.set({ inRoom: true })
   } catch (err) {
-    console.warn('[room] join failed, staying on the direct connection', err)
-    room = null
-  } finally {
-    roomJoining = false
+    onError(err)
   }
 }
 
 function leaveRoom() {
-  room?.leave()
+  const attempt = roomAttempt
+  roomAttempt = null
   room = null
+  attempt?.abort()
   store.set({ inRoom: false, colleague: false })
 }
 
@@ -395,6 +400,7 @@ async function start() {
     },
     onStatus: (status) => {
       if (status !== 'open' && store.get().screen === 'call') {
+        leaveRoom()
         player.flush()
         if (speakInBrowser) speechSynthesis.cancel()
       }
@@ -405,15 +411,19 @@ async function start() {
     },
   })
   store.set({ screen: 'call' })
-  conn.open()
-  // Ask for the microphone without blocking the call; typing and choice buttons work meanwhile.
-  try {
-    const input = await startMic(ctx, onMicChunk)
-    if (store.get().screen !== 'call') return input.stop()
+  // Room audio can start while permission is pending. Publish this one track when the guest grants it.
+  microphoneTrack = startMic(ctx, onMicChunk).then(input => {
+    if (store.get().screen !== 'call') {
+      input.stop()
+      return null
+    }
     mic = input
-  } catch {
-    store.set({ typing: true, toast: { text: strings(lang).micDenied, until: Date.now() + 5000 } })
-  }
+    return input.track
+  }).catch(() => {
+    if (store.get().screen === 'call') store.set({ typing: true, toast: { text: strings(lang).micDenied, until: Date.now() + 5000 } })
+    return null
+  })
+  conn.open()
 }
 
 async function toggleCamera() {

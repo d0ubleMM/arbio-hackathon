@@ -110,10 +110,13 @@ export function createVonageJoiner(opts = {}) {
       await call((cb) => session.connect(creds.token, cb))
 
       let audioPub = null
-      if (micTrack) {
-        audioPub = OT.initPublisher(own, { audioSource: micTrack, videoSource: null, publishAudio: !!micEnabled, publishVideo: false, name: 'audio', insertMode: 'append' })
+      async function setMicTrack(track, enabled) {
+        if (left || !track || audioPub) return
+        audioPub = OT.initPublisher(own, { audioSource: track, videoSource: null, publishAudio: !!enabled, publishVideo: false, name: 'audio', insertMode: 'append' })
         await call((cb) => session.publish(audioPub, cb))
       }
+
+      if (micTrack) await setMicTrack(micTrack, micEnabled)
 
       let camPub = null
       let camChain = Promise.resolve()
@@ -135,6 +138,7 @@ export function createVonageJoiner(opts = {}) {
 
       return {
         setVideo,
+        setMicTrack,
         setMicEnabled(on) {
           audioPub?.publishAudio(!!on)
         },
