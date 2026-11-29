@@ -3,7 +3,7 @@
  *
  * Trust model: the brain's output and everything from the device are untrusted. Tool calls are validated
  * (validate.ts) before they have any effect; client messages are schema-checked and rate-limited.
- * Frames and audio are only held in memory and never logged; media leaves only through the sink.
+ * Live audio and preview frames go to the consented provider. Evidence is persisted through the sink.
  */
 import { randomUUID } from 'node:crypto'
 import type {
@@ -36,6 +36,7 @@ import type {
   LiveMediaRoom,
   LiveRoomAudio,
 } from './types.ts'
+import type { Conversation, OpenConversation } from './brain/conversation.ts'
 import { Resampler } from './audio.ts'
 import { errorInfo } from './types.ts'
 import { checkToolCall, clientMessageSchema, parseClientMessage } from './validate.ts'
@@ -46,6 +47,7 @@ export interface SessionDeps {
   sink: LiveSessionSink
   logger: Logger
   brain: Brain
+  openConversation?: OpenConversation
   voiceIn: VoiceIn
   voiceOut: VoiceOut
   now?: () => number
@@ -60,6 +62,9 @@ export interface SessionDeps {
 
 const ROOM_RATE = 16000
 const ROOM_TOKEN_TTL = 2 * 60 * 60
+const NATIVE_AUDIO_RATE = 24_000
+const MAX_NATIVE_PLAYOUT_MS = 15_000
+const ROOM_PLAYOUT_TAIL_MS = 300
 
 interface PendingCapture {
   captureId: string
@@ -135,6 +140,11 @@ export class LiveSession {
   private pending = new Map<string, PendingCapture>()
   private clip: ActiveClip | null = null
 
+  private conversation: Conversation | null = null
+  private conversationReady = false
+  private nativePlaysUntil = 0
+  private nativeTurnTimer: ReturnType<typeof setTimeout> | null = null
+  private nativeRoomDrain: Promise<void> | null = null
   private voiceIn: VoiceInSession | null = null
   private speechQueue: { text: string; filler: boolean; visual?: boolean }[] = []
   /** Count of real sentences queued, to tell whether the brain already answered. */
@@ -220,6 +230,11 @@ export class LiveSession {
       return
     }
     if (this.socket && this.socket !== socket) {
+      this.closeConversation()
+      this.stopSpeaking()
+      this.send({ type: 'audio_flush' })
+      this.clientAudioOk = false
+      if (this.state.cameraOn) this.setCamera(false, false)
       const old = this.socket
       this.socket = null
       try {
@@ -256,6 +271,7 @@ export class LiveSession {
   private onSocketClosed(socket: LiveSocket): void {
     if (this.socket !== socket) return
     this.socket = null
+    this.closeConversation()
     this.clientAudioOk = false
     if (this.helloTimer) clearTimeout(this.helloTimer)
     if (this.ended) return
@@ -285,8 +301,8 @@ export class LiveSession {
 
   private computePhase(): LiveSessionState['phase'] {
     if (this.ended) return 'ended'
-    if (!this.started || !this.helloSeen) return 'connecting'
-    if (this.speaking) return 'speaking'
+    if (!this.started || !this.helloSeen || (this.deps.openConversation && !this.conversationReady && !this.listenOnly)) return 'connecting'
+    if (this.speaking || this.hasNativePlayback()) return 'speaking'
     if (this.brainBusy) return 'thinking'
     if (this.state.cameraOn) return 'inspecting'
     return 'listening'
@@ -323,7 +339,8 @@ export class LiveSession {
       if (!this.helloSeen || !this.clientAudioOk || this.roomAudio) return
       if (raw.byteLength > 16_000 || raw.byteLength % 2 !== 0) return
       if (!this.allow('audio', raw.byteLength)) return
-      this.voiceIn?.push(raw)
+      if (this.deps.openConversation) this.conversation?.audio(raw)
+      else this.voiceIn?.push(raw)
       return
     }
     if (!this.allow('message')) return
@@ -337,6 +354,11 @@ export class LiveSession {
     if (!this.helloSeen && m.type !== 'hello') return
     switch (m.type) {
       case 'hello':
+        if (this.deps.openConversation && !m.consent.geminiLive) {
+          this.send({ type: 'error', code: 'consent_required', message: 'Start the call from its consent page.' })
+          this.dropSocket(socket, 4401)
+          return
+        }
         this.onHello(m.consent.recording)
         break
       case 'audio_format':
@@ -350,7 +372,8 @@ export class LiveSession {
         this.changedViewPending ||= m.sceneChanged ?? this.frame?.jpegBase64 !== m.jpegBase64
         const detail = m.detail ?? (m.sceneChanged === false && this.changedViewPending ? this.frame?.detail : undefined)
         this.frame = { jpegBase64: m.jpegBase64, ts: m.ts, width: m.width, height: m.height, at: this.now(), changeKnown: m.sceneChanged !== undefined, ...(detail ? { detail } : {}) }
-        this.observeCamera()
+        if (this.deps.openConversation) this.conversation?.frame(m.jpegBase64, m.ts, m.sceneChanged ?? true)
+        else this.observeCamera()
         break
       }
       case 'point':
@@ -369,7 +392,8 @@ export class LiveSession {
         void this.end('guest_ended')
         break
       case 'turn_end':
-        this.voiceIn?.endTurn()
+        if (this.deps.openConversation) this.conversation?.endAudio()
+        else this.voiceIn?.endTurn()
         break
       case 'still':
         void this.onStill(m)
@@ -385,12 +409,12 @@ export class LiveSession {
     if (this.helloTimer) clearTimeout(this.helloTimer)
     if (this.consent && !recordingConsent) this.withdrawConsent()
     this.consent = recordingConsent
-    this.send({ type: 'audio_format', encoding: 'pcm16', sampleRate: this.deps.voiceOut.sampleRate, channels: 1 })
+    this.send({ type: 'audio_format', encoding: 'pcm16', sampleRate: this.deps.openConversation ? NATIVE_AUDIO_RATE : this.deps.voiceOut.sampleRate, channels: 1 })
     if (!this.started) {
       this.started = true
       this.startedAt = this.now()
       this.deps.sink.progress({ type: 'started', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.startedAt) })
-      this.openVoiceIn()
+      if (!this.deps.openConversation) this.openVoiceIn()
       this.tickTimer = setInterval(() => this.tick(), this.deps.config.tickMs)
       this.pushState()
       if (this.deps.room) {
@@ -401,7 +425,9 @@ export class LiveSession {
     }
     // Resume: replay what is on screen.
     this.log.info('session resumed', { sessionId: this.id })
-    if (!this.voiceIn) this.openVoiceIn()
+    if (this.deps.openConversation) {
+      if (!this.openingPending) this.openConversation()
+    } else if (!this.voiceIn) this.openVoiceIn()
     if (this.roomId && !this.roomFailed) void this.sendRoomToken()
     if (this.listenOnly) this.send({ type: 'colleague', present: true })
     this.pushState()
@@ -485,10 +511,15 @@ export class LiveSession {
     }
     if (this.ended || this.roomFailed) return audio.close()
     this.roomAudio = audio
-    audio.onAudio((pcm) => this.voiceIn?.push(pcm))
+    audio.onAudio(pcm => {
+      if (this.roomAudio !== audio || !this.socket || !this.helloSeen || !this.checkAccess()) return
+      if (this.deps.openConversation) this.conversation?.audio(pcm)
+      else this.voiceIn?.push(pcm)
+    })
     audio.onClose(() => {
       if (this.roomAudio !== audio) return
       this.roomAudio = null
+      this.resetNativePlayback()
       if (this.ended) return
       // The bridge may be reconnected for the same room.
       this.log.info('room audio closed, reconnecting', { sessionId: this.id })
@@ -507,12 +538,16 @@ export class LiveSession {
     this.send({ type: 'colleague', present })
     this.deps.sink.progress({ type: 'colleague_changed', sessionId: this.id, caseRef: this.brief.caseRef, at: iso(this.now()), present })
     if (present) {
+      this.closeConversation()
+      this.send({ type: 'audio_flush' })
       this.stopSpeaking()
       this.brainAbort?.abort()
       this.events = []
       this.history.push({ role: 'event', text: 'A colleague from the team joined the call. The assistant only listens.' })
     } else if (this.openingPending) {
       this.maybeOpen()
+    } else if (this.deps.openConversation) {
+      this.openConversation()
     } else {
       this.history.push({ role: 'event', text: 'The colleague left the call. The assistant continues.' })
       this.queueSay(this.brief.language.startsWith('en') ? 'I am back. Let us continue where we left off.' : 'Ich bin wieder da. Machen wir weiter, wo wir waren.')
@@ -585,8 +620,8 @@ export class LiveSession {
 
   /** Camera off or consent withdrawn: nothing may keep capturing. */
   /**
-   * Everything the guest says or types passes here before captions, transcript, history and the model:
-   * the host's redactor for this reservation first, then the session's own patterns. A redactor that fails
+   * Text passes the reservation redactor before display or storage, then the local pattern filter.
+   * Native Gemini Live receives consented microphone audio before transcription. A redactor that fails
    * drops the text rather than letting it through unredacted.
    */
   private redactGuest(text: string): string {
@@ -630,6 +665,71 @@ export class LiveSession {
 
   private recordingActive(): boolean {
     return this.pending.size > 0 || !!this.clip || !!this.roomRecording?.active
+  }
+
+  private closeConversation(): void {
+    const conversation = this.conversation
+    this.conversation = null
+    this.conversationReady = false
+    if (conversation) this.finishing = false
+    conversation?.close()
+  }
+
+  private openConversation(): void {
+    const open = this.deps.openConversation
+    if (!open || this.conversation || !this.socket || !this.helloSeen || this.ended || this.listenOnly || !this.checkAccess()) return
+    let roomOutput = new Resampler(NATIVE_AUDIO_RATE, ROOM_RATE)
+    let conversation: Conversation
+    const current = () => this.conversation === conversation && !!this.socket && !this.listenOnly && !this.ended && this.checkAccess()
+    const callbacks: Parameters<OpenConversation>[1] = {
+      context: () => this.brainContext(),
+      cameraOn: () => this.state.cameraOn,
+      active: current,
+      ready: () => { if (current()) { this.conversationReady = true; this.pushState() } },
+      audio: pcm => {
+        if (current()) this.playNativeAudio(pcm, roomOutput)
+      },
+      turnComplete: () => { if (current()) this.finishNativeAudioTurn() },
+      transcript: (speaker, raw) => {
+        if (!current()) return
+        const text = this.redactGuest(raw)
+        if (!text) return
+        this.transcript.push({ speaker, text, at: iso(this.now()) })
+        this.history.push({ role: speaker, text })
+        this.send({ type: 'caption', speaker, text, final: true })
+      },
+      interrupt: () => {
+        if (!current()) return
+        roomOutput = new Resampler(NATIVE_AUDIO_RATE, ROOM_RATE)
+        this.stopSpeaking()
+        this.send({ type: 'audio_flush' })
+        this.pushState()
+      },
+      tool: async (raw, frameTs) => {
+        if (!current() || this.finishing) return false
+        const scope = { brief: this.brief, instructedSteps: this.instructed }
+        const decision = checkToolCall(raw, scope)
+        if (!decision.ok || decision.call.tool === 'say') return false
+        // Only walk the validated, bounded tool shape. Mask identifying content in labels, observations,
+        // summaries and lists of facts before the action can update either the screen or the case.
+        const cleaned = JSON.parse(JSON.stringify(decision.call, (key, value: unknown) => {
+          if (typeof value === 'string') return this.redactGuest(value)
+          if (key === 'value' && typeof value === 'number' && this.redactGuest(String(value)) !== String(value)) return null
+          return value
+        }))
+        const safe = checkToolCall(cleaned, scope)
+        if (!safe.ok) return false
+        await this.apply(safe.call, { frameTs })
+        return true
+      },
+      failed: () => { if (current()) void this.end('error') },
+    }
+    try {
+      conversation = open(this.brief, callbacks)
+      this.conversation = conversation
+    } catch {
+      void this.end('error')
+    }
   }
 
   private openVoiceIn(): void {
@@ -730,6 +830,11 @@ export class LiveSession {
 
   private enqueue(event: BrainEvent): void {
     if (this.ended || this.finishing) return
+    if (this.deps.openConversation) {
+      if (event.kind === 'start') this.openConversation()
+      else this.conversation?.event(event)
+      return
+    }
     if (this.listenOnly && event.kind !== 'captured') return
     if (event.kind === 'utterance' || event.kind === 'choice' || event.kind === 'point') this.cancelVisualTurn()
     if (event.kind === 'observe' && this.events.some((e) => e.kind === 'observe')) return
@@ -888,6 +993,7 @@ export class LiveSession {
   /** origin.frameTs: the frame the brain looked at when it produced this call. */
   private async apply(call: LiveToolCall, origin?: { frameTs?: number; visual?: boolean }): Promise<void> {
     const t = this.now()
+    const conversation = this.conversation
     switch (call.tool) {
       case 'say':
         this.queueSay(call.text, origin?.visual)
@@ -919,12 +1025,12 @@ export class LiveSession {
         break
       case 'capture_still':
         await this.waitForSpeech(30_000) // Let “hold still” finish before taking the photograph.
-        if (this.ended || this.listenOnly) break
+        if (this.ended || this.listenOnly || conversation !== this.conversation) break
         this.requestStill(call)
         break
       case 'start_clip':
         await this.waitForSpeech(30_000)
-        if (this.ended || this.listenOnly) break
+        if (this.ended || this.listenOnly || conversation !== this.conversation) break
         this.startClip(call)
         break
       case 'stop_clip':
@@ -1024,7 +1130,56 @@ export class LiveSession {
     }
   }
 
+  private hasNativePlayback(): boolean {
+    return this.nativeTurnTimer !== null || this.nativeRoomDrain !== null || performance.now() < this.nativePlaysUntil
+  }
+
+  private playNativeAudio(pcm: Uint8Array, roomOutput: Resampler): void {
+    if (!pcm.byteLength || pcm.byteLength % 2) return
+    const wasSpeaking = this.hasNativePlayback()
+    const now = performance.now()
+    // The device's PCM player starts 40 ms ahead. A fast provider must not schedule unbounded audio there.
+    const end = Math.max(this.nativePlaysUntil, now + (this.roomAudio ? 0 : 40)) + pcm.byteLength * 1000 / (2 * NATIVE_AUDIO_RATE)
+    if (end - now > MAX_NATIVE_PLAYOUT_MS) {
+      void this.end('error')
+      return
+    }
+    this.nativePlaysUntil = end
+    if (this.roomAudio) this.roomAudio.write(roomOutput.process(pcm))
+    else this.send(pcm)
+    // A blocking tool call can precede the provider's turnComplete. A quiet stream must still drain.
+    if (this.nativeTurnTimer) clearTimeout(this.nativeTurnTimer)
+    this.nativeTurnTimer = setTimeout(() => this.finishNativeAudioTurn(), 750)
+    if (!wasSpeaking) this.pushState()
+  }
+
+  private finishNativeAudioTurn(): void {
+    if (!this.nativeTurnTimer) return
+    clearTimeout(this.nativeTurnTimer)
+    this.nativeTurnTimer = null
+    const room = this.roomAudio
+    if (!room || this.nativeRoomDrain) return
+    const drain = withTimeout(room.whenPlayed(), MAX_NATIVE_PLAYOUT_MS + 1000, 'room playback')
+    this.nativeRoomDrain = drain
+    void drain.then(() => {
+      if (this.nativeRoomDrain !== drain) return
+      this.nativeRoomDrain = null
+      // The audio connector confirms the last frame was sent. Give it time to reach the guest before CLEAR.
+      this.nativePlaysUntil = Math.max(this.nativePlaysUntil, performance.now() + ROOM_PLAYOUT_TAIL_MS)
+    }, () => {
+      if (this.nativeRoomDrain === drain) void this.end('error')
+    })
+  }
+
+  private resetNativePlayback(): void {
+    if (this.nativeTurnTimer) clearTimeout(this.nativeTurnTimer)
+    this.nativeTurnTimer = null
+    this.nativeRoomDrain = null
+    this.nativePlaysUntil = 0
+  }
+
   private stopSpeaking(): void {
+    this.resetNativePlayback()
     this.speechQueue = []
     if (this.speaking) {
       this.speaking.cancel()
@@ -1034,8 +1189,10 @@ export class LiveSession {
   }
 
   private async waitForSpeech(maxMs: number): Promise<void> {
-    const until = this.now() + maxMs
-    while (this.speechLoop && this.now() < until) await sleep(50)
+    const conversation = this.conversation
+    const until = performance.now() + maxMs
+    while (!this.ended && conversation === this.conversation &&
+           (this.speechLoop || this.hasNativePlayback()) && performance.now() < until) await sleep(50)
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1281,6 +1438,7 @@ export class LiveSession {
   }
 
   private observeCamera(): void {
+    if (this.deps.openConversation) return
     // A heartbeat refreshes the live picture for spoken questions. Seeing the same indicator again
     // does not start a new turn or repeat a previous question. Older devices have no change signal.
     if (this.frame?.changeKnown && !this.changedViewPending) return
@@ -1312,12 +1470,18 @@ export class LiveSession {
   private async finish(summary: string[], reason: LiveEndReason): Promise<void> {
     if (this.finishing || this.ended) return
     this.finishing = true
-    this.summary = summary.map((s) => s.trim()).filter(Boolean)
+    const conversation = this.conversation
     if (this.clip) await this.stopClip('finish')
     // Let pending uploads arrive and the last sentence be spoken.
     const until = this.now() + this.deps.config.captureTimeoutMs
-    while (this.pending.size && this.now() < until && this.socket) await sleep(50)
+    while (this.pending.size && this.now() < until && this.socket && conversation === this.conversation) await sleep(50)
+    if (conversation !== this.conversation) return
+    // A native tool call and its first sound chunk can arrive in adjacent provider messages.
+    if (conversation && !this.hasNativePlayback()) await sleep(150)
+    if (conversation !== this.conversation) return
     await this.waitForSpeech(20_000)
+    if (this.ended || conversation !== this.conversation) return
+    this.summary = summary.map((s) => s.trim()).filter(Boolean)
     await this.end(reason)
   }
 
@@ -1326,6 +1490,8 @@ export class LiveSession {
     if (this.archiveRetry) clearTimeout(this.archiveRetry)
     if (this.ended) return
     this.ended = true
+    if (this.conversation && (!this.finishing || this.hasNativePlayback())) this.send({ type: 'audio_flush' })
+    this.closeConversation()
     this.endReason = reason
     this.endedAt = this.now()
     this.cancelVisualTurn()

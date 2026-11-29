@@ -26,13 +26,14 @@ export class Connection {
       this.sendJson({
         type: 'hello',
         sessionToken: this.token,
-        consent: { recording: this.consent },
+        consent: { recording: this.consent, ...(document.documentElement.dataset.geminiLive === '1' ? { geminiLive: true } : {}) },
         capabilities: { camera: !!navigator.mediaDevices?.getUserMedia, microphone: !!navigator.mediaDevices?.getUserMedia },
       })
       this.sendJson({ type: 'audio_format', encoding: 'pcm16', sampleRate: 16000, channels: 1 })
       this.onStatus('open')
     }
     ws.onmessage = (e) => {
+      if (this.ended || this.ws !== ws) return
       if (e.data instanceof ArrayBuffer) this.onAudio(e.data)
       else {
         let m

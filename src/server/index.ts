@@ -160,7 +160,7 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   if (!input.config.features.liveInspection) return undefined
   const module: LivePackage = await import('../../live/src/index.ts')
   const liveConfig = module.configFromEnv(process.env)
-  if (process.env.ARBIO_TICKET_DESK==='1' && (liveConfig.brain!=='gemini' || liveConfig.voice!=='gradium')) {
+  if (process.env.ARBIO_TICKET_DESK==='1' && !liveConfig.realtime && (liveConfig.brain!=='gemini' || liveConfig.voice!=='gradium')) {
     input.config.features.liveInspection=false
     input.logger.warn('start.live_unavailable',{reason:'visual_model_or_voice_unconfigured'})
     return undefined
@@ -173,7 +173,7 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   // A continuous room recording is only named when a room exists to record it.
   const recordRoom = room !== undefined && liveConfig.recordRoom
   const retentionDays = liveConfig.retentionDays
-  const assets = module.createLiveAssets({ vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
+  const assets = module.createLiveAssets({ geminiLive: !!liveConfig.realtime, vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
   input.logger.info('start.live', { room: room === undefined ? 'none' : 'vonage', recordRoom, retentionDays })
   return room === undefined ? { module, service, assets, retentionDays } : { module, service, assets, room, retentionDays }
 }

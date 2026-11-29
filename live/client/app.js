@@ -31,6 +31,7 @@ let player = null
 let mic = null
 let conn = null
 let camera = null
+let cameraStarting = false
 let handTracker = null
 const gestureTracker = new HandGestureTracker()
 let handFeedback = null
@@ -209,7 +210,8 @@ async function joinRoom(m) {
   roomJoining = true
   try {
     const joiner = await roomJoiner()
-    room = await joiner.join(m, {
+    if (store.get().screen !== 'call') return
+    const joined = await joiner.join(m, {
       micTrack: mic?.track ?? null,
       micEnabled: store.get().micMode === 'open' ? store.get().micOpen : false,
       videoTrack: roomVideoTrack(),
@@ -218,6 +220,8 @@ async function joinRoom(m) {
         leaveRoom()
       },
     })
+    if (store.get().screen !== 'call') return joined.leave()
+    room = joined
     store.set({ inRoom: true })
   } catch (err) {
     console.warn('[room] join failed, staying on the direct connection', err)
@@ -285,12 +289,12 @@ function onJson(m) {
       store.set({ colleague: m.present })
       break
     case 'ended':
-      finish(m.reason)
+      finish(m.reason, ['complete', 'cannot_see', 'needs_human'].includes(m.reason))
       break
     case 'error':
       console.warn('server error', m.code)
       if (m.code === 'room_unavailable') leaveRoom() // back to audio over the socket
-      if (m.code === 'invalid_token' || m.code === 'token_expired') {
+      if (m.code === 'invalid_token' || m.code === 'token_expired' || m.code === 'consent_required') {
         sessionStorage.removeItem('live-token')
         finish('error')
       }
@@ -298,16 +302,24 @@ function onJson(m) {
   }
 }
 
-function finish(reason) {
+function closePlayback() {
+  player?.flush()
+  if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {})
+}
+
+function finish(reason, playLastSentence = false) {
+  if (store.get().screen === 'ended') return
   sessionStorage.removeItem('live-token')
   if (speakInBrowser) speechSynthesis.cancel()
   mic?.stop()
   stopGestures()
   camera?.stop()
-  setTimeout(() => leaveRoom(), 3000) // let the goodbye play out in the room
-  setTimeout(() => player?.flush(), 3000) // let the goodbye play out
+  leaveRoom()
   store.set({ screen: 'ended', endedReason: reason, cameraOn: false, torchOn: false, torchSupported: false })
-  setTimeout(() => conn?.close(), 3500)
+  conn?.close()
+  if (playLastSentence && player?.playing) {
+    setTimeout(closePlayback, Math.min(12_000, Math.max(0, player.next - ctx.currentTime) * 1000 + 100))
+  } else closePlayback()
 }
 
 // ---- Natural hand pointing / air-circling & direct touch/mouse pointing on the return stream ---
@@ -354,19 +366,24 @@ function onHandLandmarks(landmarks, now) {
 }
 
 async function start() {
+  if ($('start').disabled) return
+  $('start').disabled = true
   const consent = $('consent-rec').checked
   const micMode = $('opt-open-mic').checked ? 'open' : 'ptt'
   store.set({ micMode, error: '' })
-  ctx = new AudioContext()
-  await ctx.resume()
-  player = new PcmPlayer(ctx)
   let token
   try {
+    ctx = new AudioContext()
+    await ctx.resume()
+    player = new PcmPlayer(ctx)
     token = await getToken()
   } catch {
+    $('start').disabled = false
+    if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => {})
     store.set({ error: 'Session could not be created.' })
     return
   }
+  if (store.get().screen !== 'consent') return
   sessionStorage.setItem('live-token', token)
   camera = new Camera($('preview'), (f) => conn?.sendJson({ type: 'frame', ...f }))
   conn = new Connection({
@@ -377,7 +394,11 @@ async function start() {
       if (!speakInBrowser) player.enqueue(buf)
     },
     onStatus: (status) => {
-      if (status === 'gave_up') return finish('error')
+      if (status !== 'open' && store.get().screen === 'call') {
+        player.flush()
+        if (speakInBrowser) speechSynthesis.cancel()
+      }
+      if (status === 'gave_up' || (status === 'closed' && store.get().screen === 'call')) return finish('error')
       store.set({ conn: status })
       // The camera does not survive a dropped connection on the server side; tell it again on resume.
       if (status === 'open' && camera?.on) conn.sendJson({ type: 'camera', on: true })
@@ -387,14 +408,16 @@ async function start() {
   conn.open()
   // Ask for the microphone without blocking the call; typing and choice buttons work meanwhile.
   try {
-    mic = await startMic(ctx, onMicChunk)
+    const input = await startMic(ctx, onMicChunk)
+    if (store.get().screen !== 'call') return input.stop()
+    mic = input
   } catch {
     store.set({ typing: true, toast: { text: strings(lang).micDenied, until: Date.now() + 5000 } })
   }
 }
 
 async function toggleCamera() {
-  if (!camera) return
+  if (!camera || cameraStarting) return
   if (camera.on) {
     if (clip.active) await clip.stop()
     stopGestures()
@@ -404,8 +427,10 @@ async function toggleCamera() {
     conn.sendJson({ type: 'camera', on: false })
     return
   }
+  cameraStarting = true
   try {
     await camera.start()
+    if (store.get().screen !== 'call') return camera.stop()
     store.set({ cameraOn: true, torchOn: false, torchSupported: camera.torchSupported })
     room?.setVideo(roomVideoTrack())
     conn.sendJson({ type: 'camera', on: true })
@@ -414,8 +439,11 @@ async function toggleCamera() {
     gestureTracker.reset()
     void handTracker.start()
   } catch (err) {
+    camera.stop()
     console.warn('camera failed', err)
     store.set({ toast: { text: '📷 ✕', until: Date.now() + 2500 } })
+  } finally {
+    cameraStarting = false
   }
 }
 
@@ -430,9 +458,13 @@ $('start').addEventListener('click', () => void start())
 $('camera-on').addEventListener('click', () => void toggleCamera())
 $('btn-camera').addEventListener('click', () => void toggleCamera())
 $('btn-torch').addEventListener('click', () => void toggleTorch())
-$('btn-end').addEventListener('click', () => {
+$('btn-end').addEventListener('click', hangUp)
+function hangUp() {
+  if (store.get().screen === 'ended') return closePlayback()
   conn?.sendJson({ type: 'end' })
-})
+  finish('guest_ended')
+}
+window.addEventListener('pagehide', hangUp)
 $('btn-type').addEventListener('click', () => store.set((s) => ({ typing: !s.typing })))
 $('type-form').addEventListener('submit', (e) => {
   e.preventDefault()

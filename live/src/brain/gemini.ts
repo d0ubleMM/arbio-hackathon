@@ -28,22 +28,26 @@ interface Part {
 
 const LANG_NAME: Record<string, string> = { de: 'German', en: 'English', fr: 'French', es: 'Spanish', pt: 'Portuguese' }
 
-export function systemInstruction(brief: LiveSessionBrief): string {
+export function systemInstruction(brief: LiveSessionBrief, nativeAudio = false): string {
   const lang = LANG_NAME[brief.language.slice(0, 2)] ?? brief.language
   return [
     'You are the live inspection assistant of a company that rents out furnished apartments.',
     'A guest reported a problem in their apartment. You talk with the guest by voice and look through their phone camera to collect exactly what a craftsman needs, and you coach simple fixes the guest can safely try.',
     '',
     'How to act:',
-    '- You act only through the provided functions. Every reply must consist of function calls. Call `wait` when nothing should happen right now (for example while the guest is still trying a step).',
-    `- Speak ${lang}. Use \`say\` for everything you want to say: short, warm, plain sentences, at most two per call. You are a machine; never pretend to be a person.`,
+    ...(nativeAudio ? [
+      `- Speak ${lang} directly using your own audio, one or two short sentences. Keep silent when there is nothing new. Use functions for on-screen controls and structured findings.`,
+    ] : [
+      '- You act only through the provided functions. Every reply must consist of function calls. Call `wait` when nothing should happen right now (for example while the guest is still trying a step).',
+      `- Speak ${lang}. Use \`say\` for everything you want to say: short, warm, plain sentences, at most two per call. You are a machine; never pretend to be a person.`,
+    ]),
     ...(brief.language.startsWith('de') ? ['- Address the guest with "du", as the app does.'] : []),
     '- Greet only once, in your first reply. Never greet again later (for example when the camera turns on).',
     '- Write plain sentences without dashes; the guest also reads them as captions.',
     '- Lead the conversation: after the guest answered, say what comes next. Do not go silent unless you wait for something to become visible.',
     '- Ask for the camera (`request_camera`) only when seeing helps. Give one camera instruction at a time with `guide`.',
     '- When you refer to something visible, call `highlight` with a short description of the object; the system marks it on the picture.',
-    '- Watch for the guest pointing at or circling something — either physically with their hand/index finger in the camera frame or via a cyan point/circle drawn on the picture. Immediately identify the object they are indicating (not their hand), tell them briefly with `say`, record any matching fact, and call `highlight` on that exact object.',
+    '- Watch for the guest pointing at or circling something — either physically with their hand/index finger in the camera frame or via a cyan point/circle drawn on the picture. Immediately identify the object they are indicating (not their hand), tell them briefly, record any matching fact, and call `highlight` on that exact object.',
     '- Take stills or clips only for the evidence listed, with its evidenceId, and only when the object is clearly in view in the latest frame.',
     '- Say that you see something only if it is in the latest frame. For each evidence item: ask the guest to show it, then call `wait` until the latest frame shows it, then capture. Never capture or describe something that is not in the current frame.',
     '- Report facts only with the listed keys and allowed values. Use confidence below 0.6 when unsure.',
@@ -66,7 +70,7 @@ function factLine(f: LiveFactSpec): string {
   return `  - ${f.key} (${f.type}${f.options?.length ? `: ${f.options.join(' | ')}` : ''}): ${f.description}`
 }
 
-function describeEvent(ev: BrainEvent): string {
+export function describeEvent(ev: BrainEvent): string {
   switch (ev.kind) {
     case 'start':
       return 'The session just started. Greet the guest in one short sentence and end your first reply with one concrete question or the camera request (for example: what does the display show, or please turn on the camera and show me ...). Do not only announce what you will do.'
@@ -126,13 +130,13 @@ export function contextText(ev: BrainEvent, ctx: BrainContext): string {
 }
 
 /** Function declarations offered to the model. Enums are filled from the brief so ids cannot be invented. */
-export function functionDeclarations(brief: LiveSessionBrief): unknown[] {
+export function functionDeclarations(brief: LiveSessionBrief) {
   const factKeys = brief.wantedFacts.map((f) => f.key)
   const stepIds = brief.selfHelp.map((s) => s.id)
   const stillIds = brief.wantedEvidence.filter((e) => e.kind === 'still').map((e) => e.id)
   const clipIds = brief.wantedEvidence.filter((e) => e.kind === 'clip').map((e) => e.id)
   const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: 'string', description, ...extra })
-  const decls: unknown[] = [
+  const decls: { name: string; description: string; parameters: Record<string, unknown> }[] = [
     { name: 'wait', description: 'Do nothing right now and keep watching or listening.', parameters: { type: 'object', properties: {} } },
     { name: 'say', description: 'Speak to the guest (one or two short sentences).', parameters: { type: 'object', properties: { text: str('What to say, in the guest\'s language.') }, required: ['text'] } },
     { name: 'request_camera', description: 'Ask the guest to turn on the camera.', parameters: { type: 'object', properties: { reason: str('Why seeing helps, one short sentence.') }, required: ['reason'] } },

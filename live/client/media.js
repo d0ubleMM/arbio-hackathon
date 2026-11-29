@@ -5,24 +5,29 @@ export async function startMic(ctx, onChunk) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
   })
-  await ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url))
-  const src = ctx.createMediaStreamSource(stream)
-  const node = new AudioWorkletNode(ctx, 'mic-processor')
-  const sinkGain = ctx.createGain()
-  sinkGain.gain.value = 0 // keep the node pulled without hearing yourself
-  src.connect(node).connect(sinkGain).connect(ctx.destination)
-  node.port.onmessage = (e) => {
-    if (e.data?.type === 'pcm') onChunk(e.data.buffer, e.data.level)
-  }
-  return {
-    /** The raw microphone track, for publishing into a media room. */
-    track: stream.getAudioTracks()[0] ?? null,
-    stop() {
-      node.port.onmessage = null
-      stream.getTracks().forEach((t) => t.stop())
-      src.disconnect()
-      node.disconnect()
-    },
+  try {
+    await ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url))
+    const src = ctx.createMediaStreamSource(stream)
+    const node = new AudioWorkletNode(ctx, 'mic-processor')
+    const sinkGain = ctx.createGain()
+    sinkGain.gain.value = 0 // keep the node pulled without hearing yourself
+    src.connect(node).connect(sinkGain).connect(ctx.destination)
+    node.port.onmessage = (e) => {
+      if (e.data?.type === 'pcm') onChunk(e.data.buffer, e.data.level)
+    }
+    return {
+      /** The raw microphone track, for publishing into a media room. */
+      track: stream.getAudioTracks()[0] ?? null,
+      stop() {
+        node.port.onmessage = null
+        stream.getTracks().forEach((t) => t.stop())
+        src.disconnect()
+        node.disconnect()
+      },
+    }
+  } catch (error) {
+    stream.getTracks().forEach(track => track.stop())
+    throw error
   }
 }
 

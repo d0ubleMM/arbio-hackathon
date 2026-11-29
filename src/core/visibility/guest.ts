@@ -204,7 +204,7 @@ function onIt(tickets: TicketState[], ctx: StepContext): GuestCaseView['onIt'] {
 }
 
 function canStartLiveSession(c: CaseState, playbook: Playbook | undefined): boolean {
-  return c.channel === 'whatsapp' || c.liveSession?.status === 'offered' || playbook?.media?.offerLiveSessionWhenUnclear === true
+  return c.channel === 'web' || c.channel === 'whatsapp' || c.liveSession?.status === 'offered' || playbook?.media?.offerLiveSessionWhenUnclear === true
 }
 
 function safetyNote(c: CaseState, playbook: Playbook | undefined, language: LanguageTag): string | undefined {

@@ -167,6 +167,7 @@ export interface LiveLimits {
 }
 
 export interface LiveConfig {
+  realtime?: { apiKey: string; model: string }
   brain: 'mock' | 'gemini'
   voice: 'mock' | 'gradium'
   gemini?: { apiKey: string; model: string; visualModel?: string; boxModel: string; thinkingLevel: string; baseUrl: string; timeoutMs: number }

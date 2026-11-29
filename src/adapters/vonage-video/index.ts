@@ -38,6 +38,8 @@ const SOCKET_WAIT_MS = 10_000
 const RECONNECT_GRACE_MS = 3_000
 /** Frames sent ahead of real time, to ride out timer jitter (60 ms). */
 const LEAD_FRAMES = 3
+const MAX_QUEUED_AUDIO_SECONDS = 30
+const MAX_QUEUED_AUDIO_CHUNKS = 4096
 const MAX_TEXT_BYTES = 4096
 const MAX_BAD_FRAMES = 20
 const MAX_RECORDING_BYTES = 500 * 1024 * 1024
@@ -563,9 +565,12 @@ class Bridge implements LiveRoomAudio {
 
   write(pcm16: Uint8Array): void {
     if (this.closed || pcm16.byteLength === 0) return
+    if (pcm16.byteLength + this.queuedBytes > this.sampleRate * 2 * MAX_QUEUED_AUDIO_SECONDS ||
+        this.queue.length >= MAX_QUEUED_AUDIO_CHUNKS) return this.drop(1013, 'room playback buffer full')
     this.queue.push(pcm16)
     this.queuedBytes += pcm16.byteLength
-    this.padTail = false
+    // An existing drain also covers new audio that arrived before its last frame was sent.
+    this.padTail = this.playedWaiters.length > 0
     this.startTicker()
   }
 

@@ -23,7 +23,7 @@ async function serve(t: { after(fn: () => unknown): void }, opts: { maxUnattache
     http.closeAllConnections()
     await Promise.race([new Promise<void>((r) => http.close(() => r())), sleep(500)])
   })
-  return { manager, port }
+  return { manager, port, wss }
 }
 
 /** Sends a raw upgrade request with any target and returns what the server answered (or '' when it closed). */
@@ -49,6 +49,19 @@ test('requestPath never throws and cuts query and fragment', () => {
   assert.equal(requestPath('//a:b/live/ws'), '//a:b/live/ws')
   assert.equal(requestPath('http://[/live/ws'), 'http://[/live/ws')
   assert.equal(requestPath(undefined), '')
+})
+
+test('a backlogged guest socket closes before another response can be queued', async t => {
+  const { manager, port, wss } = await serve(t)
+  const { sessionToken } = await manager.create(drippingTapBrief())
+  const device = new WebSocket(`ws://127.0.0.1:${port}/live/ws`, { origin: 'http://good.test' })
+  await new Promise(resolve => device.once('open', resolve))
+  const transport = [...wss.clients][0]!
+  Object.defineProperty(transport, 'bufferedAmount', { get: () => 1024 * 1024 })
+  const closed = new Promise<number>(resolve => device.once('close', resolve))
+  device.send(JSON.stringify({ type: 'hello', sessionToken, consent: { recording: false },
+    capabilities: { microphone: true, camera: true } }))
+  assert.equal(await closed, 1006)
 })
 
 test('malformed upgrade targets do not end the process; the live socket still works', async (t) => {

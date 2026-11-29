@@ -13,12 +13,14 @@ import type {
   VoiceIn,
   VoiceOut,
 } from './types.ts'
+import type { OpenConversation } from './brain/conversation.ts'
 import { LiveSession } from './session.ts'
 import { briefSchema } from './validate.ts'
 import { looksPersonal } from './privacy.ts'
 
 export interface ServiceParts {
   brainFactory: BrainFactory
+  openConversation?: OpenConversation
   voiceIn: VoiceIn
   voiceOut: VoiceOut
   /** Optional media room (Vonage Video). */
@@ -67,6 +69,7 @@ export class LiveInspectionManager implements LiveInspectionService {
       logger: this.log,
       brain: this.parts.brainFactory(brief),
       ...opts,
+      openConversation: this.parts.openConversation,
       voiceIn: this.parts.voiceIn,
       voiceOut: this.parts.voiceOut,
       onEnded: (id) => this.scheduleRemoval(id),
