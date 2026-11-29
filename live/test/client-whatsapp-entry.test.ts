@@ -88,6 +88,8 @@ test('a new tab has its own attempt, explicit hangup clears tab access, developm
     })
     assert.equal(await access.start(signal()), 'accepted')
     access.clear()
+    assert.equal(access.invite, undefined)
+    assert.equal(access.available, false)
     assert.equal(open('/live/').access.available, false)
   }
   assert.notEqual(attempts[0], attempts[1])

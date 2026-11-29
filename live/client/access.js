@@ -58,8 +58,8 @@ export function liveAccess({ url, replace, storage, dev = false, inheritedTab = 
   if (devPass) storage.setItem('dev-pass', devPass)
 
   return {
-    available: !!(entry || token || (dev && !invites.length && !misplaced)),
-    invite: entry?.invite,
+    get available() { return !!(entry || token || (dev && !invites.length && !misplaced)) },
+    get invite() { return entry?.invite },
     clear,
     async start(signal) {
       if (entry) {
