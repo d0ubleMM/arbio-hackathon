@@ -944,3 +944,74 @@ it('uses application JWT authentication and fixed case hooks for Voice API submi
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+it.each(['confirmed', 'staff withdraws', 'guest withdraws'] as const)(
+  'keeps a WhatsApp caller on the same call and scopes the ticket to both consents (%s)', async scenario => {
+  const f=await fixture(false)
+  try {
+    const desk='/api/staff/cases/'+f.id+'/phone'
+    const base=desk+'/agent',attempt=randomUUID()
+    const link='https://call.whatsapp.com/voice/abcdefghijklmnopqrstuv'
+    const model=vi.spyOn(f.deps.engine,'startLiveSession').mockImplementation(async req=>{
+      expect(req.authorized?.()).toBe(true)
+      expect(req.onlyIfIdle).toBe(true)
+      expect(req.finalizeStart?.({sessionId:'live_test',sessionToken:'model-fixture'})).toBe(true)
+      return {ok:true,sessionId:'live_test',sessionToken:'model-fixture'}
+    })
+    expect((await f.get(base)).status).toBe(401)
+    const registered=await f.parse<{rooms:{ref:string}[]}>(f.post(base,{link},f.staff))
+    const ref=registered.rooms[0]!.ref, bridge=base+'/'+ref, input=bridge+'/guest'
+    expect((await f.post(bridge+'/start',{attempt,consent:true},f.staff)).status).toBe(404)
+    expect(f.svc().agentRooms.offer(f.id,phone,'voice')).toBe(ref)
+    expect(f.svc().agentRooms.invitation(f.id,phone,ref)).toContain(link)
+    expect(f.svc().agentRooms.invitation(f.id,'491555559111',ref)).toBeUndefined()
+    expect(await f.parse(f.post(bridge+'/start',{attempt,consent:true},f.staff))).toEqual({token:'model-fixture'})
+    expect((await f.post(bridge+'/start',{attempt:randomUUID(),consent:true},f.staff)).status).toBe(409)
+    const {callId}=await f.parse<{callId:string}>(f.post(bridge+'/handover',{attempt},f.staff))
+    expect(model).toHaveBeenCalledTimes(1)
+    expect(model.mock.calls[0]![0].authorized?.()).toBe(false)
+    expect(await f.svc().invite(f.id,phone)).toBeUndefined()
+    const h={...f.staff,'x-bridge-attempt':attempt}
+    expect(await f.parse(f.get(input+'/state',h))).toMatchObject({notes:false})
+    const staff=desk+'/browser'
+    await f.parse(f.post(staff+'/consent',{transcription:true},f.staff))
+    await f.parse(f.post(staff+'/call/join',{callId},f.staff))
+    async function say(path:string,text:string,staffSide:boolean){
+      return f.svc().app.request(new URL(path,origin),{method:'POST',headers:{
+        ...h,'content-type':'audio/wav','x-turn-id':randomUUID(),'x-call-id':callId,
+        ...(staffSide ? {} : {'x-bridge-attempt':attempt})},body:Buffer.from(text)})
+    }
+    expect((await say(input+'/turn','unconsented words',false)).status).toBe(403)
+    expect(f.svc().agentRooms.consent(f.id,'491555559111',ref,true)).toBe(false)
+    expect(f.svc().agentRooms.consent(f.id,phone,ref,true)).toBe(true)
+    expect(await f.parse(f.get(input+'/state',h))).toMatchObject({notes:true})
+    expect((await f.post(input+'/turn',{key:randomUUID(),text:'Yes.'},h)).status).toBe(415)
+    expect((await say(staff+'/call/turn','I will send the cleaning team.',true)).status).toBe(200)
+    if (scenario !== 'confirmed') {
+      const started=Promise.withResolvers<void>(), resume=Promise.withResolvers<void>()
+      f.stt.mockImplementationOnce(async bytes => {
+        started.resolve()
+        await resume.promise
+        return Buffer.from(bytes).toString()
+      })
+      const delayed=say(input+'/turn','This must never be saved.',false)
+      await started.promise
+      if (scenario === 'staff withdraws') {
+        for (const allowed of [false,true])
+          await f.parse(f.post(staff+'/consent',{transcription:allowed},f.staff))
+      } else {
+        for (const allowed of [false,true]) expect(f.svc().agentRooms.consent(f.id,phone,ref,allowed)).toBe(true)
+      }
+      resume.resolve()
+      expect((await delayed).status).toBe(403)
+      expect(f.deps.engine.eventsOfCase(f.id).some(e=>JSON.stringify(e.payload).includes('must never be saved'))).toBe(false)
+    }
+    expect((await say(input+'/turn','Yes, please.',false)).status).toBe(200)
+    expect((await f.post(input+'/end',{},h)).status).toBe(204)
+    const expected = scenario === 'confirmed' ? 1 : 0
+    if (expected) expect(Object.values(f.deps.engine.world().tickets)).toMatchObject([{caseIds:[f.id],team:'cleaning'}])
+    await f.post(input+'/end',{},h)
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(expected)
+    expect(f.stt).toHaveBeenCalledTimes(expected ? 2 : 3)
+  } finally{await f.close()}
+})

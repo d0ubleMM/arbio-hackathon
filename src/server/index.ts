@@ -112,6 +112,7 @@ function logAdapters(adapters: Adapters, logger: Logger): void {
 type LivePackage = typeof import('../../live/src/index.ts')
 
 interface LiveSetup {
+  geminiCaller: boolean
   module: LivePackage
   /** The package's own type: besides the contract's methods it has close(), which a stop needs. */
   service: LiveInspectionService & { close(): Promise<void> }
@@ -156,7 +157,7 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   const retentionDays = liveConfig.retentionDays
   const assets = module.createLiveAssets({ geminiLive: !!liveConfig.realtime, vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
   input.logger.info('start.live', { room: room === undefined ? 'none' : 'vonage', recordRoom, retentionDays })
-  return room === undefined ? { module, service, assets, retentionDays } : { module, service, assets, room, retentionDays }
+  return { module, service, assets, retentionDays, ...(room && {room}), geminiCaller:!!liveConfig.realtime && !room }
 }
 
 interface Runtime {
@@ -287,9 +288,9 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const wa = deskWhatsAppConfig(process.env, logger)
   if (wa) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
-      nativeCalling:wa.nativeCalling, resolveWhatsAppCase:phone => runtime.whatsapp?.caseForIncomingCall(phone),
+      nativeCalling:wa.nativeCalling, agentCalling:live?.geminiCaller===true, resolveWhatsAppCase:phone => runtime.whatsapp?.caseForIncomingCall(phone),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
-    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
+    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
   if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
   if (settable !== undefined) {

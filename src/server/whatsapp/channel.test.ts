@@ -2618,3 +2618,41 @@ it('keeps each WhatsApp menu page and each complete case selection below the pro
   await h.callback('inbound', h.incoming(last))
   expect(h.sent.filter(message => message.text.includes('#invite='))).toHaveLength(1)
 })
+
+it('delivers a private native call when the desk prepares it after the signed WhatsApp request and requires a quoted note choice', async () => {
+  type Controls=ReturnType<typeof createCasePhoneHandoff>['agentRooms']
+  let rooms:Controls
+  const h=await service(undefined,{},undefined,false,{agentRooms:{
+    offer:(...args)=>rooms.offer(...args),invitation:(...args)=>rooms.invitation(...args),
+    consent:(...args)=>rooms.consent(...args),waitForLink:(...args)=>rooms.waitForLink(...args),
+    deliverReady:(...args)=>rooms.deliverReady(...args),
+  }})
+  const op=createCasePhoneHandoff({deps:h.http,directory:h.dir,resolveSender:id=>h.channel.senderForCase(id)})
+  rooms=op.agentRooms
+  try {
+    await h.callback('inbound',h.incoming('Meine Heizung ist ausgefallen.'))
+    const id=Object.keys(h.engine.world().cases)[0] as CaseId
+    const path='/api/staff/cases/'+id+'/phone/agent'
+    await h.callback('inbound',h.incoming('Ich möchte die KI anrufen'))
+    expect(h.sent.at(-1)?.text).toMatch(/Anruflink|call link/)
+    const url='https://call.whatsapp.com/voice/AbcdEfghIjklMnopQrstUv'
+    const app=op.app
+    expect((await app.request(path,{method:'POST',headers:h.headers,body:JSON.stringify({link:url})})).status).toBe(200)
+    await h.channel.flush()
+    const offer=h.sent.find(m=>m.text.includes(url))
+    expect(offer).toBeDefined()
+    expect(h.sent.filter(m=>m.text.includes(url))).toHaveLength(1)
+    const save=vi.spyOn(rooms,'consent')
+    await h.callback('inbound',h.incoming('Ja'))
+    expect(save).not.toHaveBeenCalled()
+    await h.callback('inbound',h.incoming('Ja',randomUUID(),{context:{message_uuid:offer!.id}}))
+    expect(save).toHaveBeenCalledWith(id,handset,expect.any(String),true)
+    await h.callback('inbound',h.incoming('Nein',randomUUID(),{context:{message_uuid:offer!.id}}))
+    expect(save).toHaveBeenLastCalledWith(id,handset,expect.any(String),false)
+    // A genuine guest-supplied private link can contain a run of digits.
+    const video = 'https://call.whatsapp.com/video/A1234567BcDeFghIJKLmnOp'
+    await h.callback('inbound',h.incoming(video))
+    expect(h.sent.filter(m=>m.text.includes(video))).toHaveLength(1)
+    expect(h.engine.eventsOfCase(id).some(e=>JSON.stringify(e.payload).includes('call.whatsapp.com'))).toBe(false)
+  } finally {await op.close()}
+})
