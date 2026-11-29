@@ -66,12 +66,14 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     let pendingTools = 0
     let lastFrame = -Infinity
     let audioSent = false
-    let pendingFrame: { jpeg: string; ts: number; point?: string; changed: boolean } | undefined
+    let pendingFrame: { jpeg: string; ts: number; receivedAt: number; point?: string; changed: boolean } | undefined
     let frameId = 0
     let frameTs: number | undefined
     let holdFrameUntil = 0
     let frameTimer: ReturnType<typeof setTimeout> | undefined
     let observeTimer: ReturnType<typeof setTimeout> | undefined
+    let receivedFrameAt = -Infinity
+    let needsObservation = false
     let lastCue = -Infinity
     let modelSpeaking = false
     let guestSpokeAt = -Infinity
@@ -81,6 +83,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       frameTimer = undefined
       observeTimer = undefined
       pendingFrame = undefined
+      needsObservation = false
       frameTs = undefined
       holdFrameUntil = 0
     }
@@ -167,11 +170,14 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       observeTimer = undefined
       if (closed || !cb.active() || !cb.cameraOn() || frameTs === undefined) return
       const now = Date.now()
-      const delay = Math.max(lastCue + 4000 - now, guestSpokeAt + 2000 - now, modelSpeaking ? 700 : 0)
+      // A stable camera sends heartbeats. Resume on the next frame if the feed stalled during speech.
+      if (pendingFrame || now - receivedFrameAt >= 4000) return
+      const delay = Math.max(lastCue + 4000 - now, guestSpokeAt + 2000 - now, modelSpeaking || pendingTools ? 700 : 0)
       if (delay > 0) {
         observeTimer = setTimeout(observeChangedScene, delay)
         return
       }
+      needsObservation = false
       lastCue = now
       const focus = cameraCheck(cb.context())
       turn(['Look at frame ' + frameId + '. Respond briefly only if something relevant to the case has visibly changed.', focus]
@@ -185,13 +191,16 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       lastFrame = Date.now()
       frameId++
       frameTs = next.ts
+      receivedFrameAt = next.receivedAt
+      needsObservation ||= next.changed
       write({ realtimeInput: { video: { mimeType: 'image/jpeg', data: next.jpeg } } })
       if (next.point) {
         clearTimeout(observeTimer)
         observeTimer = undefined
+        needsObservation = false
         holdFrameUntil = lastFrame + 4000
         turn(next.point + ' Use frame number ' + frameId + ' for a highlight on this image.')
-      } else if (next.changed && !observeTimer) {
+      } else if (needsObservation && !observeTimer) {
         // A scene can change during speech or the cue cooldown and then stay perfectly still.
         observeTimer = setTimeout(observeChangedScene, 700)
       }
@@ -199,7 +208,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     function frame(jpeg: string, ts: number, changed = false, point?: string) {
       if (!ready || closed || !jpeg.startsWith('/9j/')) return
       // Keep a marked image until it has actually been sent. Previews never displace a guest gesture.
-      if (point || !pendingFrame?.point) pendingFrame = { jpeg, ts, point, changed: changed || !!pendingFrame?.changed }
+      if (point || !pendingFrame?.point) pendingFrame = { jpeg, ts, receivedAt: Date.now(), point, changed: changed || !!pendingFrame?.changed }
       if (point) { clearTimeout(frameTimer); frameTimer = undefined; holdFrameUntil = 0 }
       if (frameTimer) return
       const delay = Math.max(lastFrame + 1000, holdFrameUntil) - Date.now()
