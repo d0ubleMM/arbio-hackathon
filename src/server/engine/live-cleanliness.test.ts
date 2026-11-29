@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import { asId, isoTime, RESERVED_FACTS } from '@core/contracts'
-import type { EventId, LiveInspectionResult, LiveInspectionService } from '@core/contracts'
+import type { EventId, LiveCleanlinessComparison, LiveInspectionResult, LiveInspectionService } from '@core/contracts'
 import { decisionApi } from '@core/decision'
+import { ticketCreated } from '@core/state/fixtures'
 import { viewOf } from '@core/decision/case-view'
 import { proposePlan } from '@core/decision/plan'
 import { dispatchEvents } from '@core/reconciler/dispatch-events'
@@ -64,3 +65,65 @@ it('processes the live completion once across retransmission, then waits for acc
     expect(dispatchEvents({ ...confirmed, cases: { ...confirmed.cases, [id]: oldPlan } }, jobs()[0], cleaner, coreDeps)).toEqual([])
   } finally { await engine.stop() }
 })
+
+
+it.each(['same job reopened', 'other job reopened', 'unchanged'] as const)(
+  'rechecks the visit before committing a delayed live comparison: %s', async change => {
+    const received: (LiveCleanlinessComparison | undefined)[] = []
+    const core = fakeCore({
+      absorbLiveResult(world, id, result, media, deps) {
+        received.push(result.cleanlinessComparison)
+        return decisionApi.absorbLiveResult(world, id, result, media, deps)
+      },
+    })
+    const live: LiveInspectionService = {
+      create: async () => ({ sessionId: 'guest-review', sessionToken: 'fixture', expiresAt: '2026-12-01T00:00:00Z' }),
+      attach: () => false,
+      end: async () => {},
+    }
+    const { deps } = testDeps({ core, live, liveFeature: true })
+    const engine = createEngineWithIo(deps, fakeIo())
+    await engine.start()
+    try {
+      const stay = inHouseReservation(deps)
+      const caseId = await engine.openCase({ reservationId: stay.id, channel: 'web' })
+      const scope = { level: 'reservation' as const, reservationId: stay.id, unitId: stay.unitId,
+        buildingId: deps.directory.getUnit(stay.unitId)!.buildingId }
+      const job = ticketCreated(undefined, [caseId], { team: 'cleaning', scope })
+      const other = ticketCreated(asId('other-work'), [caseId], { scope })
+      const actor = { kind: 'system', component: 'test' } as const
+      await engine.submit([job, other].flatMap(ticket => [
+        { actor, payload: ticket },
+        { actor, payload: { type: 'ticket.work_reported' as const, ticketId: ticket.ticketId,
+          contractorId: asId('fixture-crew'), outcome: 'done' as const, details: { workDone: 'cleaned' },
+          sourceMessageId: asId('report-' + ticket.ticketId), confidence: 1 } },
+      ]))
+      const session = await engine.startLiveSession({ caseId })
+      if (!session.ok) throw new Error('guest inspection could not start')
+      if (change !== 'unchanged') {
+        await engine.submit([{ actor, payload: { type: 'ticket.reopened',
+          ticketId: change === 'same job reopened' ? job.ticketId : other.ticketId, reason: 'return visit' } }])
+      }
+      const comparison: LiveCleanlinessComparison = {
+        verdict: 'dirty', sameArea: true, referencePurpose: 'before_work',
+        referenceMediaId: 'before-first-visit', sourceTicketId: job.ticketId, observation: 'visible dirt',
+      }
+      const at = deps.clock.now().toISOString()
+      await engine.completeLiveSession({
+        caseRef: caseId, sessionId: session.sessionId, startedAt: at, endedAt: at, endReason: 'complete',
+        cleanlinessComparison: comparison, facts: [], transcript: [], selfHelp: [], stills: [], clips: [],
+        missingEvidence: [], summary: [],
+      })
+      expect(received).toHaveLength(1)
+      if (change === 'same job reopened') {
+        expect(received[0]).toMatchObject({ verdict: 'unclear', sameArea: false })
+        expect(received[0]).not.toHaveProperty('sourceTicketId')
+        expect(received[0]).not.toHaveProperty('referenceMediaId')
+      } else {
+        expect(received[0]).toEqual(comparison)
+      }
+    } finally {
+      await engine.stop()
+    }
+  },
+)

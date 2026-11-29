@@ -1,10 +1,14 @@
 import { RESERVED_FACTS } from '@core/contracts'
-import type { CaseState, CoreDeps, LiveInspectionResult, TicketState, WorkRule, WorldState } from '@core/contracts'
+import type { CaseState, CoreDeps, EventEnvelope, LiveInspectionResult, TicketState, WorkRule, WorldState } from '@core/contracts'
 import { cleanerFor } from './reconciler/brief'
 import { scopeCovers } from './ticket-desk'
 
 export const LIVE_CLEANING_RULE = 'live_spot_cleaning'
 const ARRIVAL_RULES = new Set(['cleaning_partner_decides', 'quick_clean', 'cleaning_quality_review'])
+const VISIT_BOUNDARIES = new Set([
+  'ticket.case_linked', 'ticket.dispatch_requested', 'ticket.dispatched', 'ticket.dispatch_failed', 'ticket.accepted',
+  'ticket.declined', 'ticket.scheduled', 'ticket.work_reported', 'ticket.reopened', 'ticket.closed',
+])
 
 /** Once the inspection has its own job, do not propose a second arrival clean or internal review for it. */
 export function newArrivalCleaning(c: CaseState, rule: WorkRule, world: WorldState): boolean {
@@ -74,6 +78,20 @@ function beforePhoto(c: CaseState, job: TicketState & { visitEvidence?: readonly
   return job.visitEvidence?.find(photo => photo.mediaId === mediaId && photo.phase === 'before' && photo.kind === 'photo' &&
     photo.caseId === c.id && photo.ticketId === job.id && photo.visitId === visit.visitId && photo.contractorId === job.contractorId &&
     (!job.acceptedAt || photo.recordedAt >= job.acceptedAt) && (!job.dispatchedAt || photo.recordedAt >= job.dispatchedAt))
+}
+
+/** A call may finish later than the image comparison. Check the job again in the serialized commit. */
+export function sameCleaningVisit(events: readonly EventEnvelope[], sessionId: string, ticketId: string): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const p = events[i].payload
+    if (p.type === 'live.session_started') return p.sessionId === sessionId
+    if (p.type === 'case.reopened') return false
+    if (p.type === 'ticket.merged' && (p.survivorTicketId === ticketId || p.mergedTicketIds.some(id => id === ticketId))) return false
+    if (!('ticketId' in p) || p.ticketId !== ticketId) continue
+    if (VISIT_BOUNDARIES.has(p.type)) return false
+    if (p.type === 'ticket.updated' && (p.changes.scope !== undefined || p.changes.window !== undefined)) return false
+  }
+  return false
 }
 
 /** The comparison adapter supplies structured observations. Text, transcripts and generic inferred facts cannot authorize work. */
