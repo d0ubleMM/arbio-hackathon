@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { WebSocket, WebSocketServer } from 'ws'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
 import { geminiConversation } from '../src/brain/conversation.ts'
@@ -17,7 +17,7 @@ function cleaningBrief() {
 
 function jpeg(n: number) { return Buffer.from([255, 216, 255, 224, n, 255, 217]).toString('base64') }
 
-test('native call compares the actual transmitted view with the selected approved slot and returns the result without archiving a preview', { timeout: 6000 }, async t => {
+async function verifyNativeSceneChange(t: TestContext, changeSignal?: boolean) {
   const upstream = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(upstream, 'listening')
   t.after(() => upstream.close())
@@ -63,7 +63,7 @@ test('native call compares the actual transmitted view with the selected approve
   assert.doesNotMatch(setup, /unapproved-media|approved-media|private source|cleanliness\.media_verdict/)
   assert.equal((await call('compare_cleanliness', { referenceSlot: 1 })).accepted, false)
   guest.deliver({ type: 'camera', on: true })
-  const camera = (n: number, sceneChanged: boolean) => guest.deliver({ type: 'frame', width: 120, height: 96, ts: n, jpegBase64: jpeg(n), sceneChanged })
+  const camera = (n: number, sceneChanged?: boolean) => guest.deliver({ type: 'frame', width: 120, height: 96, ts: n, jpegBase64: jpeg(n), sceneChanged })
   camera(1, true)
   camera(2, false) // Buffered by the 1 fps native connection. The provider has only seen the first one.
   assert.equal((await call('compare_cleanliness', { referenceMediaId: 'arbitrary' })).accepted, false)
@@ -82,7 +82,7 @@ test('native call compares the actual transmitted view with the selected approve
   while (frames.length < 2) await new Promise(resolve => setTimeout(resolve, 10))
   const late = call('compare_cleanliness', { referenceSlot: 1 })
   while (!held.length) await new Promise(resolve => setTimeout(resolve, 5))
-  camera(3, true) // The guest has turned to a different surface while the second comparison is running.
+  camera(3, changeSignal) // The guest has turned to a different surface while the second comparison is running.
   assert.equal(inputs[1].active(), false)
   held.shift()!()
   assert.equal((await late).accepted, false)
@@ -100,7 +100,10 @@ test('native call compares the actual transmitted view with the selected approve
   assert.equal(result.cleanlinessComparison?.referenceMediaId, 'approved-media')
   assert.deepEqual(result.facts, [])
   assert.deepEqual(sink.media, [])
-})
+}
+
+test('native camera compares the transmitted view and rejects a late comparison after a scene change', { timeout: 6000 }, t => verifyNativeSceneChange(t, true))
+test('legacy camera without scene flags drops the result when the transmitted image has changed', { timeout: 6000 }, t => verifyNativeSceneChange(t))
 
 test('wrong category, stale or repeated images and the three-comparison limit leave the host untouched', async () => {
   const comparison = new CleanlinessComparison()

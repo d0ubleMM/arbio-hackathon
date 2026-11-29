@@ -372,7 +372,7 @@ export class LiveSession {
         if (!this.state.cameraOn) return
         if (!this.allow('frame')) return
         if (Math.ceil(((m.jpegBase64.length + (m.detail?.jpegBase64.length ?? 0)) * 3) / 4) > this.deps.config.limits.maxFrameBytes) return
-        if (m.sceneChanged === true && this.frame && this.frame.jpegBase64 !== m.jpegBase64) this.cleaningSceneChangedAt = performance.now()
+        if (m.sceneChanged !== false && this.frame && this.frame.jpegBase64 !== m.jpegBase64) this.cleaningSceneChangedAt = performance.now()
         this.changedViewPending ||= m.sceneChanged ?? this.frame?.jpegBase64 !== m.jpegBase64
         const detail = m.detail ?? (m.sceneChanged === false && this.changedViewPending ? this.frame?.detail : undefined)
         this.frame = { jpegBase64: m.jpegBase64, ts: m.ts, width: m.width, height: m.height, at: this.now(), changeKnown: m.sceneChanged !== undefined, ...(detail ? { detail } : {}) }
