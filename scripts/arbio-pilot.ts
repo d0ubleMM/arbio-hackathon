@@ -123,7 +123,7 @@ const pilot = createPilotApp({
   realtime: realtimeKey && env.PILOT_REALTIME_ENABLED !== '0' ? {
     open: options => openRealtimeProvider({ ...options, apiKey: realtimeKey, model: env.GEMINI_MODEL_REALTIME?.trim() || undefined }),
     screenFrame: browserFrameScreen(),
-    transcribe: whisperModel ? createRealtimeTranscriber(whisperModel, env.LOCAL_WHISPER_BIN?.trim() || undefined) : undefined,
+    transcribe: whisperModel ? createRealtimeTranscriber(whisperModel, env.LOCAL_WHISPER_BIN) : undefined,
   } : undefined,
   origin: origin.origin,
   shareBaseUrl: shareOrigin?.origin,

@@ -277,12 +277,12 @@ export class Camera {
    */
   async captureMarkedFrame(mark, drawMark, frozenImg = null) {
     const source = this.stream
-    if (!source) return null
+    if (!source || !this.usable) return null
     const useFrozen = !!(frozenImg && (frozenImg.dataset?.active === '1' || !frozenImg.hidden) && frozenImg.naturalWidth && frozenImg.complete)
     const src = useFrozen ? frozenImg : this.video
     const sw = useFrozen ? frozenImg.naturalWidth : this.video.videoWidth
     const sh = useFrozen ? frozenImg.naturalHeight : this.video.videoHeight
-    if (!sw || !sh || (!useFrozen && !this.usable)) return null
+    if (!sw || !sh) return null
     const scale = Math.min(1, 640 / sw)
     const w = Math.round(sw * scale)
     const h = Math.round(sh * scale)
@@ -291,15 +291,15 @@ export class Camera {
     const c2d = this.markCanvas.getContext('2d')
     c2d.drawImage(src, 0, 0, w, h)
     const cleanBlob = await canvasJpeg(this.markCanvas, 0.72)
-    if (!cleanBlob || this.stream !== source) return null
+    if (!cleanBlob || this.stream !== source || !this.usable) return null
     const ts = Date.now()
-    this.ring.push({ ts, url: URL.createObjectURL(cleanBlob) })
-    while (this.ring.length > 12) URL.revokeObjectURL(this.ring.shift().url)
     drawMark(c2d, w, h, mark)
     const markedBlob = await canvasJpeg(this.markCanvas, 0.72)
-    if (!markedBlob || this.stream !== source) return null
+    if (!markedBlob || this.stream !== source || !this.usable) return null
     const jpegBase64 = await blobToBase64(markedBlob)
-    if (this.stream !== source) return null
+    if (this.stream !== source || !this.usable) return null
+    this.ring.push({ ts, url: URL.createObjectURL(cleanBlob) })
+    while (this.ring.length > 12) URL.revokeObjectURL(this.ring.shift().url)
     return { ts, width: w, height: h, jpegBase64 }
   }
   /** Picture the assistant referred to; falls back to a fresh grab. */
