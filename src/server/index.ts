@@ -6,6 +6,8 @@ import { createCasePhoneHandoff, phoneConfigFromEnv } from './phone-handoff'
 import { createContactCalls } from './contact-calls'
 import { configuredContacts, createContactTransport } from './contact-calls/provider'
 import { openWhatsApp } from './whatsapp'
+import { metaConfig, metaWebhookPath } from './meta-whatsapp/graph'
+import type { openMetaWhatsApp } from './meta-whatsapp'
 import { deskWhatsAppConfig } from './whatsapp/provider'
 import { openGuestLinks } from './security/guest-links'
 import { inactiveRetentionDays } from './engine/retention'
@@ -170,6 +172,7 @@ interface Runtime {
   contactCalls: ReturnType<typeof createContactCalls>
   phone?: ReturnType<typeof createCasePhoneHandoff>
   whatsapp?: ReturnType<typeof openWhatsApp>
+  metaWhatsApp?: ReturnType<typeof openMetaWhatsApp>
   guestLinks: ReturnType<typeof openGuestLinks>
   wifi: ReturnType<typeof openWifiMonitoring>
   config: AppConfig
@@ -303,23 +306,50 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   }
 
   const wa = deskWhatsAppConfig(process.env, logger)
+  const meta = metaConfig(process.env)
   const native = wa?.nativeCalling && wa.privateKeyPath ? { ...wa.nativeCalling, privateKeyPath:wa.privateKeyPath } : undefined
   const contactCalls = createContactCalls(httpDeps, join(config.dataDir, 'contact-calls.sqlite'),
     input => adapters.perception.interpretExternalMessage(input),
     native ? {config:native, transport:createContactTransport(native,logger), numbers:configuredContacts(process.env.ARBIO_WHATSAPP_CONTACT_PHONES,logger)} : undefined)
   const runtime: Runtime & { generated: string[] } = { contactCalls, guestLinks, wifi, config, logger, directory, clock, engine: created, store, adapters, redactor, httpDeps, generated }
-  if (wa) {
+  if (wa || meta) {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
       operatorFiling: process.env.ARBIO_WHATSAPP_CALL_TICKETS === 'operator',
       nativeLive: live?.nativeVoice,
-      nativeCalling: wa.nativeCalling, agentCalling: live?.geminiCaller === true,
+      nativeCalling: wa?.nativeCalling, agentCalling: live?.geminiCaller === true,
+      cloudBridge: meta && {
+        busy: id => runtime.metaWhatsApp?.busy(id) === true,
+        active: ref => runtime.metaWhatsApp?.staffActive(ref) === true,
+        status: id => runtime.metaWhatsApp?.status(id),
+        sender: id => runtime.metaWhatsApp?.senderForCase(id),
+      },
       resolveWhatsAppCase: phone => runtime.whatsapp?.caseForIncomingCall(phone),
       resolveVideoSender: caseId => runtime.whatsapp?.videoSender(caseId),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
     httpDeps.phoneTicketFiling = runtime.phone.ticketFiling
+  }
+  if (wa && runtime.phone) {
     runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{onContactPermission:contactCalls.receivePermission,phone:runtime.phone.invite,phoneControls:runtime.phone,videoTeamAudio:runtime.phone.openVideoAudio,agentRooms:live?.geminiCaller?runtime.phone.agentRooms:undefined,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
   if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
+  if (meta && runtime.phone) {
+    if (!live?.nativeVoice || !config.localWhisper || !config.gradium)
+      throw new Error('Meta WhatsApp calling needs live Gemini, local whisper.cpp and Gradium announcements')
+    const { openMetaWhatsApp } = await import('./meta-whatsapp')
+    const { createMetaPrompts } = await import('./meta-whatsapp/consent')
+    const { createLocalSpeechToText, createGradiumTextToSpeech } = await import('@adapters/gradium')
+    runtime.metaWhatsApp = openMetaWhatsApp(httpDeps, store, meta, {
+      live: live.nativeVoice, local: createLocalSpeechToText(config.localWhisper, {logger, clock}),
+      prompt: createMetaPrompts(createGradiumTextToSpeech(config.gradium, {logger, clock})),
+      human: runtime.phone.startCloudHuman, busy: runtime.phone.cloudCaseBusy, revokeNotes:runtime.phone.revokeCloudNotes,
+    })
+    const primary = runtime.metaWhatsApp.guestWhatsApp, vonage = httpDeps.guestWhatsApp
+    httpDeps.guestWhatsApp = {
+      available: stay => primary.available(stay) || vonage?.available(stay) === true,
+      invite: stay => primary.invite(stay) ?? vonage?.invite(stay),
+      videoEntry: vonage?.videoEntry,
+    }
+  }
   if (settable !== undefined) {
     runtime.settable = settable
     runtime.simDeps = simDepsOf({ journal, engine: created, directory, clock: settable, core, adapters, redactor, logger, store, media, verificationRequests, restoreReferenceMedia: () => catalog.install(media) })
@@ -402,6 +432,7 @@ function mounts(runtime: Runtime): { path: string; app: HttpApp }[] {
   list.push({path:'/api/staff/contact-calls',app:runtime.contactCalls.app},{path:'/api/contact-calls/provider',app:runtime.contactCalls.app})
   list.push(ticketDraftMount(runtime.httpDeps, runtime.redactor))
   if (runtime.phone) list.push({path:'/api/phone',app:runtime.phone.app},{path:'/api/staff/cases/:id/phone',app:runtime.phone.app})
+  if (runtime.metaWhatsApp) list.push({path:metaWebhookPath,app:runtime.metaWhatsApp.app})
   if (runtime.whatsapp) list.push({path:'/webhooks/whatsapp',app:runtime.whatsapp.app},{path:'/api/staff/whatsapp',app:runtime.whatsapp.app},{path:'/api/guest-video/whatsapp',app:runtime.whatsapp.app})
   if (runtime.simDeps !== undefined) list.push({ path: '/api/dev/sim', app: createSimRoutes(runtime.simDeps) })
   try {
@@ -443,6 +474,7 @@ async function main(): Promise<void> {
   await runtime.simDeps?.recoverReset()
   await engine.start()
   runtime.whatsapp?.start()
+  runtime.metaWhatsApp?.start()
 
   if (runtime.simDeps !== undefined && (await runtime.store.lastSeq()) === 0) {
     const imported = await importSnapshot(runtime.simDeps)
@@ -513,6 +545,7 @@ async function main(): Promise<void> {
     clearInterval(ticker)
     server.close()
     try {
+      await runtime.metaWhatsApp?.stop()
       await runtime.whatsapp?.stop()
       await runtime.phone?.close()
       await runtime.contactCalls.close()

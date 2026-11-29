@@ -39,6 +39,7 @@ import {createCrewChat,type CrewTools} from './crew'
 import type {CrewScope} from './crew-state'
 
 type Hooks = {
+  directVoice?: boolean
   video?: ReturnType<typeof guestVideo>
   crewTools?:CrewTools
   phone?: (id: CaseId, sender: string, callback?: {requestId:string}) => Promise<string | undefined>
@@ -85,7 +86,7 @@ export function createGuestWhatsApp(
   deps: HttpDeps,
   store: EventStore,
   db: WhatsAppStore,
-  cfg: WhatsAppConfig,
+  cfg: Pick<WhatsAppConfig, 'sandbox'|'testPhone'|'testStay'|'testLanguage'|'joinPhrase'|'crewPhones'|'nativeCalling'>,
   send: (phone: string, body: string, reference: string) => Promise<string>,
   hooks: Hooks = {},
 ) {
@@ -314,7 +315,7 @@ export function createGuestWhatsApp(
     }
     const newIssue = !quoted && !privateCode && /^(?:(?:ein |mein )?neues (?:anliegen|problem)|ich habe (?:noch )?ein anderes problem|(?:a )?new (?:issue|problem)|i have (?:another|a different) (?:issue|problem))\s*[:,–—-]\s*\S/iu.test(original)
     const lastPrompt = newIssue ? undefined : db.prompt(from, stay.id, at, m.context?.message_uuid)
-    const contact = urgent ? undefined : guestContact(original, Boolean(hooks.agentRooms))
+    const contact = urgent ? undefined : guestContact(original, Boolean(hooks.agentRooms || hooks.directVoice))
     const quotedResend = contact === 'resend' && m.context?.message_uuid &&
       db.cameraOffers(from, stay.id, at, m.context.message_uuid).length > 0
     const video = !urgent && (roomLink?.mode === 'video' || contact === 'video' || contact === 'video_link' || !!quotedResend)
@@ -375,6 +376,10 @@ export function createGuestWhatsApp(
       const accepted = !!prompted && hooks.agentRooms?.consent(prompted.id,from,roomRef,/^(ja|yes)/iu.test(receivedText), ts, acceptedAt)
       reply(accepted ? (de ? 'Deine Auswahl zur Mitschrift ist gespeichert.' : 'Your transcription choice has been saved.') :
         (de ? 'Diese Anrufeinladung ist abgelaufen.' : 'This call invitation has expired.'),peer)
+      return
+    }
+    if (!urgent && hooks.directVoice && (contact === 'ai_call' || contact === 'call')) {
+      reply(de ? 'Tippe oben in diesem WhatsApp-Chat auf den Hörer. Am Telefon kannst du zustimmen, mit Google Gemini zu sprechen.' : 'Tap the call icon in this WhatsApp chat. You can agree to speak to Google Gemini on the call.', peer)
       return
     }
     if (!urgent && (roomLink?.mode === 'voice' || contact === 'ai_call')) {

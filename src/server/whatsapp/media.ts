@@ -44,7 +44,7 @@ export function mediaUrl(value: string, base?: URL): URL | undefined {
     return url
 }
 
-async function readMedia(response: Response, limit: number) {
+export async function readLimitedMedia(response: Response, limit: number) {
   if (!response.body || Number(response.headers.get('content-length')) > limit) {
     await response.body?.cancel()
     return
@@ -114,7 +114,7 @@ export function createWhatsAppMediaReader(deps: MediaDeps, config: WhatsAppConfi
           await response.body?.cancel()
           return response.status >= 500 || [401, 403, 408, 425, 429].includes(response.status) ? retry : rejected
         }
-        const bytes = await readMedia(response, Math.min(limit, hardLimit, deps.policyRules.media.maxUploadBytes))
+        const bytes = await readLimitedMedia(response, Math.min(limit, hardLimit, deps.policyRules.media.maxUploadBytes))
         if (!bytes || !open()) return rejected
         const valid = deps.uploadValidator.validate({
           bytes,
@@ -139,7 +139,13 @@ export function createWhatsAppMedia(
   config: WhatsAppConfig,
   request: typeof fetch = fetch,
 ) {
-  const read = createWhatsAppMediaReader(deps, config, request)
+  return createWhatsAppAttachment(deps, createWhatsAppMediaReader(deps, config, request))
+}
+
+export function createWhatsAppAttachment(
+  deps: MediaDeps & Pick<HttpDeps, 'engine'>,
+  read: ReturnType<typeof createWhatsAppMediaReader>,
+) {
   let attaching = 0
   return async function attach(
     caseId: CaseId,
