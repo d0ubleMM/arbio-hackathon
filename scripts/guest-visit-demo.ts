@@ -28,7 +28,7 @@ const store = createSqliteEventStore({ path: join(dir, 'events.sqlite'), ids })
 const core = coreModules()
 const harness = createHarness({ demo: false, env: {
   DATA_DIR: dir, PUBLIC_BASE_URL: origin, FEATURE_VOICE_CALL: '1', FEATURE_LIVE_INSPECTION: '0',
-  ...(process.env.GEMINI_API_KEY ? { GEMINI_API_KEY: process.env.GEMINI_API_KEY } : {}),
+  ...(process.env.VISIT_DEMO_GEMINI === '1' && process.env.GEMINI_API_KEY ? { GEMINI_API_KEY: process.env.GEMINI_API_KEY } : {}),
 } }).deps
 const { deps, clock } = testDeps({ core, store })
 deps.ids = ids

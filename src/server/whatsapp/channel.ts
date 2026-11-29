@@ -232,12 +232,13 @@ export function createGuestWhatsApp(
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
     const attachmentLabel = mediaKind ? labels[mediaKind] : de ? 'Nachricht' : 'Message'
     const text = original || [attachmentLabel + ' · WhatsApp', caption].filter(Boolean).join(' — ')
+    const human = !!original && classifyGuestTurn(deps.redactor!.forReservation(stay.id)(original)) === 'human_requested'
     const callback = contact === 'callback'
     const call = callback || contact === 'call'
     const video = contact === 'video'
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
-    if (!previous && active && original && !call && !video) {
+    if (!previous && active && original && !human && !call && !video) {
       if(lastPrompt?.ambiguous && !m.context?.message_uuid && looksLikeVisitReply(original)) {
         reply(de ? 'Damit wir den richtigen Einsatz aktualisieren: Bitte antworte über die WhatsApp-Antwortfunktion direkt auf die Nachricht mit der Zeitangabe.' :
           'To update the right visit, please use WhatsApp Reply on the message that contains the arrival time.',peer)
@@ -372,7 +373,6 @@ export function createGuestWhatsApp(
       if (!written.length) throw Error('Case changed during WhatsApp intake')
     }
     if (db.hasReply('reply:' + reception)) return
-    const human = !!original && classifyGuestTurn(deps.redactor!.forReservation(stay.id)(original)) === 'human_requested'
     if (call || human) {
       // The normal perception/decision turn may already have handed off. Explicit requests also work if
       // perception was unavailable. A retried inbox row must never request a second takeover.

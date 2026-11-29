@@ -37,7 +37,7 @@ Both sides of delivery have durable receipts. A successful callback means the in
 
 ## Keeping a guest updated during a visit
 
-Run `npm run demo:guest-visit` to open a fresh local heating exercise on [the training handset](http://127.0.0.1:18841/). Open the crew and desk tabs from the handset. All roles use the same temporary ticket database. The training handset simulates the WhatsApp transport. Open **Webchat öffnen** to view the same case online, or use `/gast` for the booking home. The clock button advances the case fifteen minutes so you can try a missed promise. Stop the process with Ctrl+C to end the exercise.
+Run `npm run demo:guest-visit` to open a fresh local heating exercise on [the training handset](http://127.0.0.1:18841/). Open the crew and desk tabs from the handset. All roles use the same temporary ticket database. The training handset simulates the WhatsApp transport. Open **Webchat öffnen** to view the same case online, or use `/gast` for the booking home. The exercise runs the case decision engine with local adapters. Set both `VISIT_DEMO_GEMINI=1` and `GEMINI_API_KEY` for a deliberate Gemini rehearsal with fictional messages. The clock button advances the case fifteen minutes so you can try a missed promise. Stop the process with Ctrl+C to end the exercise.
 
 In the crew portal, open an assigned WhatsApp job and choose **Übernehmen und Gast informieren**. Enter the earliest and latest arrival in minutes, promise a time for the next update, or report that you are on site. The guest sees property-local times in their booking language (German or English). An arrival estimate is separate from a booked appointment and entry permission.
 
