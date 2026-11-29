@@ -100,7 +100,8 @@ export function openWhatsApp(
   app.get('/api/staff/whatsapp', (c) => {
     const grant = staffGrant(c, deps, { mutating: false })
     if (!grant.ok) return grant.response
-    return c.json({ number: cfg.whatsappNumber, sandbox: cfg.sandbox, deliveries: db.status(), issues: db.issues() })
+    const inboundCalling = cfg.sandbox ? 'sandbox' : cfg.nativeCalling ? 'configured' : 'off'
+    return c.json({ number: cfg.whatsappNumber, sandbox: cfg.sandbox, inboundCalling, deliveries: db.status(), issues: db.issues() })
   })
   app.post('/api/staff/whatsapp/invite', async (c) => {
     const grant = staffGrant(c, deps, { mutating: true })
@@ -123,6 +124,17 @@ export function openWhatsApp(
     app,
     start,
     flush: channel.flush,
+    caseForIncomingCall(phone: string) {
+      const peer = db.peer(phone)
+      if (!peer || cfg.crewPhones?.has(phone)) return
+      const stay = deps.directory.getReservation(peer.stay)
+      if (!stay || stay.guestId !== peer.guest || !['upcoming', 'in_house'].includes(stay.status) ||
+          !(Date.parse(stay.checkOut) > +deps.clock.now())) return
+      const matches = Object.values(deps.engine.world().cases).filter(c =>
+        c.channel === 'whatsapp' && c.status !== 'resolved' && guestOwnsCase(c, stay) &&
+        c.unitId === stay.unitId && db.destination(c.id, Number.MAX_SAFE_INTEGER)?.phone === phone)
+      return matches.length === 1 ? matches[0] : undefined
+    },
     crewJobLink(member:import('@core/contracts').ContractorId,ticket:import('@core/contracts').TicketId) {
       const phone=[...(cfg.crewPhones ?? [])].find(([,id])=>id===member)?.[0]
       return phone && !db.peer(phone) && deps.engine.world().tickets[ticket]?.contractorId===member ?

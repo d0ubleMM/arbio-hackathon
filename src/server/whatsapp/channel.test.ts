@@ -248,7 +248,9 @@ it('files WhatsApp directly into the desk, de-duplicates simultaneous deliveries
     status: 'submitted',
   })
   const status = await h.app.request('/api/staff/whatsapp', { headers: h.headers })
-  expect(((await status.json()) as { deliveries: unknown[] }).deliveries).toContainEqual({
+  const summary = await status.json() as { inboundCalling: string; deliveries: unknown[] }
+  expect(summary.inboundCalling).toBe('sandbox')
+  expect(summary.deliveries).toContainEqual({
     state: 'delivered',
     count: 1,
   })
@@ -1153,6 +1155,119 @@ it('keeps a confirmed replacement callback intact when the guest quotes an old P
   await reply('RÜCKRUF STOPP', currentConfirmation.id)
   expect((await h.state()).state).toBe('guest_cancelled')
   expect(h.provider.dialGuest).not.toHaveBeenCalled()
+})
+
+it('takes a native WhatsApp call on the paired guest case while the web team and guest continue messaging', async () => {
+  const cfg = {
+    origin: 'https://arbio.test',
+    number: sender,
+    apiKey: 'a1b2c3d',
+    signature: TEST_SIGNATURE_SECRET,
+    applicationId: 'aaaaaaaa-bbbb-cccc-dddd-0123456789ab',
+    endpoint: { type: 'app', user: 'guest-desk' } as const,
+  }
+  const h = await service(undefined, {
+    sandbox: false,
+    testPhone: undefined,
+    testStay: undefined,
+    nativeCalling: cfg,
+  })
+  const deskConfig = await h.app.request('/api/staff/whatsapp', { headers: h.headers })
+  expect(await deskConfig.json()).toMatchObject({ sandbox: false, inboundCalling: 'configured' })
+  const phone = createCasePhoneHandoff({
+    deps: h.http,
+    directory: h.dir,
+    nativeCalling: cfg,
+    resolveWhatsAppCase: h.channel.caseForIncomingCall,
+    resolveSender: h.channel.senderForCase,
+  })
+  cleanups.push(() => phone.close())
+  const app = createApp({
+    ...h.http,
+    mount: [
+      { path: '/api/phone', app: phone.app },
+      { path: '/api/staff/cases/:id/phone', app: phone.app },
+    ],
+  })
+  const post = (path: string, body: unknown) =>
+    app.request(path, signedWebhookFixture(body, { issuedAt: h.clock.now() }))
+  const answerPath = '/api/phone/answer'
+  const newCall = () => ({
+    from: handset,
+    to: sender,
+    endpoint_type: 'whatsapp',
+    uuid: randomUUID(),
+    conversation_uuid: 'CON-' + randomUUID(),
+  })
+  expect(await (await post(answerPath, newCall())).text()).not.toContain('"connect"')
+  const invite = await h.app.request('/api/staff/whatsapp/invite', {
+    method: 'POST',
+    headers: h.headers,
+    body: JSON.stringify({ reservationId: h.stay.id }),
+  })
+  const { url } = (await invite.json()) as { url: string }
+  await h.callback('inbound', h.incoming(new URL(url).searchParams.get('text')!))
+  await h.callback('inbound', h.incoming('Hallo, die Heizung bleibt kalt.'))
+  const cs = Object.values(h.engine.world().cases)[0]!
+  expect(h.channel.caseForIncomingCall(handset)?.id).toBe(cs.id)
+  const leg = newCall()
+  const unsigned = await app.request(answerPath, { method: 'POST', body: JSON.stringify(leg) })
+  expect(unsigned.status).toBe(401)
+  const actions = (await (await post(answerPath, leg)).json()) as {
+    action: string
+    endpoint?: unknown[]
+    eventUrl?: string[]
+  }[]
+  const desk = actions.find((a) => a.action === 'connect')!
+  expect(desk.endpoint).toEqual([cfg.endpoint])
+  const staffPath = '/api/staff/cases/' + cs.id + '/phone'
+  const status = async () =>
+    (
+      (await (await app.request(staffPath, { headers: h.headers })).json()) as {
+        whatsAppCall: { state: string }
+      }
+    ).whatsAppCall.state
+  expect((await app.request(staffPath)).status).toBe(401)
+  expect(await status()).toBe('ringing')
+  const staffLeg = {
+    uuid: randomUUID(),
+    conversation_uuid: leg.conversation_uuid,
+    direction: 'outbound',
+    to_user: 'guest-desk',
+    endpoint_type: 'app',
+    status: 'answered',
+  }
+  await post(new URL(desk.eventUrl![0]!).pathname, staffLeg)
+  expect(await status()).toBe('connected')
+  await h.staff(cs.id, 'Ich kläre den Heizungsbesuch mit der Haustechnik.')
+  await h.callback('inbound', h.incoming('Danke, ich bin noch im Apartment.'))
+  expect(h.sent.some((s) => s.phone === handset && s.text.includes('Heizungsbesuch'))).toBe(true)
+  expect(h.engine.world().cases[cs.id]?.transcript.some((m) => m.text.includes('noch im Apartment'))).toBe(
+    true,
+  )
+  expect(Object.keys(h.engine.world().cases)).toEqual([cs.id])
+  await post('/api/phone/events', {
+    uuid: leg.uuid,
+    conversation_uuid: leg.conversation_uuid,
+    status: 'completed',
+  })
+  expect(await status()).toBe('ended')
+
+  const missed = newCall()
+  await post(answerPath, missed)
+  await post('/api/phone/events', { ...missed, status: 'completed' })
+  await phone.sync()
+  await phone.sync()
+  const followUp = Object.values(h.engine.world().questions).filter(q => String(q.id).startsWith('wa-missed-'))
+  expect(followUp).toHaveLength(1)
+  expect(followUp[0]).toMatchObject({ status: 'open', team: 'guest_comms', caseIds: [cs.id], ticketId: cs.ticketIds[0] })
+
+  const actor = { kind: 'system', component: 'fixture' } as const
+  await h.engine.submit([{ actor, payload: { type: 'case.resolved', caseId: cs.id, confirmedBy: 'staff' } }])
+  await h.callback('inbound', h.incoming('Die Spülmaschine verliert Wasser.'))
+  await h.engine.submit([{ actor, payload: { type: 'case.reopened', caseId: cs.id, reason: 'staff' } }])
+  expect(h.channel.caseForIncomingCall(handset)).toBeUndefined()
+  expect(await (await post(answerPath, newCall())).text()).not.toContain('"connect"')
 })
 
 const tradesPhone = '447700900093'
