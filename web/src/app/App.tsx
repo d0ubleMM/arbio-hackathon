@@ -17,6 +17,8 @@ import { DemoIndex } from './DemoIndex'
 import { useI18n } from './i18n'
 
 // The pilot prototype brings its own stylesheet; load it only on /pilot so it cannot restyle this app.
+const WhatsAppDesk = lazy(() => import('../voice/WhatsAppAgentDesk'))
+const WhatsAppOutput = lazy(() => import('../voice/WhatsAppCallOutput'))
 const GuestPhone = lazy(() => import('../voice/PhoneHandoff').then(m=>({default:m.GuestPhone})))
 const PracticeCall = lazy(() => import('../practice/PracticeCall'))
 const PilotMount = lazy(() => import('./PilotMount'))
@@ -41,6 +43,11 @@ function GuestHomeRoute() {
 function GuestCaseRoute() {
   const { token = '', caseId = '' } = useParams()
   return <GuestCasePage key={scopeOf(token, caseId)} />
+}
+
+function WhatsAppCallRoute() {
+  const {caseId=''} = useParams()
+  return <Suspense fallback={null}><WhatsAppDesk key={caseId}/></Suspense>
 }
 
 function StaffCaseRoute() {
@@ -125,6 +132,8 @@ export function App() {
         <Route path="unavailable" element={<MissingExample />} />
         <Route element={<ExampleWorkspace />}>{workspacePages}</Route>
       </Route>
+      <Route path="/staff/case/:caseId/whatsapp-call" element={<WhatsAppCallRoute/>}/>
+      <Route path="/whatsapp-call-audio" element={<Suspense fallback={null}><WhatsAppOutput/></Suspense>}/>
       <Route
         path="/pilot/*"
         element={
