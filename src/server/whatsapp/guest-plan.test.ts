@@ -89,6 +89,17 @@ describe('WhatsApp plan replies', () => {
     const withoutZone = mustPrompt(planReply(plan, 'de', now, initialNoZone.draft, '1'))
     expect(planReply(plan, 'de', now, withoutZone.draft, 'tomorrow 09:00–10:00')).toEqual(withoutZone)
   })
+  it('resolves tomorrow against the signed message time while checking expiry at processing time', () => {
+    const sent = new Date('2026-11-28T23:58:00+01:00')
+    const processed = new Date('2026-11-29T00:03:00+01:00')
+    const draft = timePrompt().draft
+    const selected = mustPrompt(planReply(plan, 'de', processed, draft, 'morgen 14–15', zone, sent))
+    expect(selected.draft).toMatchObject({
+      step: 'confirm', answers: ['entry_consented', '2026-11-29T13:00:00.000Z/2026-11-29T14:00:00.000Z'],
+    })
+    const afterWindow = new Date('2026-11-29T15:01:00+01:00')
+    expect(mustPrompt(planReply(plan, 'de', afterWindow, draft, 'morgen 14–15', zone, sent)).draft.step).toBe('ask')
+  })
   it('rejects nonexistent or repeated local wall times at daylight-saving transitions', () => {
     for (const [at, input] of [
       ['2026-03-28T10:00Z', 'morgen 02:15–03:30'],

@@ -316,6 +316,7 @@ export function planReply(
   delivered: unknown,
   input: string,
   timeZone?: string,
+  statedAt: Date = now,
 ): PlanReply {
   const prompt = planPrompt(plan, language, now, delivered, timeZone)
   if (prompt.kind !== 'prompt' || !samePlanDraft(delivered, prompt.draft)) return prompt
@@ -349,7 +350,7 @@ export function planReply(
   }
   if (no.has(command)) return again({ ...state, step: 'correct' })
   if (ask.kind === 'presence_window') {
-    const window = typedWindow(text, now, zone)
+    const window = typedWindow(text, statedAt, zone)
     if (window && Date.parse(window.to) > +now) {
       const id = window.from + '/' + window.to
       if (validAnswer(ask, id, now)) return again({ ...state, answers: [...state.answers, id] })

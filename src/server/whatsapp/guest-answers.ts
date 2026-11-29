@@ -41,9 +41,9 @@ export function guestAnswers(deps: HttpDeps) {
     const offer = compensationOffer(ask, cs, deps.engine.eventsOfCase(cs.id))
     if (offer) return {key: offer.key, text: offer.prompt, step: null, claim: offer.claim}
   }
-  function answerPlan(cs: CaseState, view: GuestCaseView, delivered: string | null, text: string) {
+  function answerPlan(cs: CaseState, view: GuestCaseView, delivered: string | null, text: string, statedAt: Date) {
     if (view.pendingAsk?.kind === 'plan' && view.plan) {
-      return planReply(view.plan, cs.language, deps.clock.now(), unpack(delivered), text, zone(cs))
+      return planReply(view.plan, cs.language, deps.clock.now(), unpack(delivered), text, zone(cs), statedAt)
     }
   }
   return {question, viewOf, verification, answerPlan}

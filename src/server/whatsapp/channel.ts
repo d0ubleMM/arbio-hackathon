@@ -244,7 +244,7 @@ export function createGuestWhatsApp(
     if (!previous && !publicReport && (original || m.sealedCode) && !call && !video) {
       const quoted = !!m.context?.message_uuid
       if ((!lastPrompt?.tag || m.sealedCode) && await answerTurn({peer,active,prompt:lastPrompt,capturedRef:m.decisionPrompt,quoted,
-        text:original,messageId,receipt:reception,language,codeProtected:!!m.sealedCode,link:id=>web(stay.id,id),histories})) return
+        text:original,statedAt:new Date(Math.min(ts,acceptedAt)),messageId,receipt:reception,language,codeProtected:!!m.sealedCode,link:id=>web(stay.id,id),histories})) return
     }
     if (!previous && active && original && !call && !video) {
       if(lastPrompt?.ambiguous && !m.context?.message_uuid && looksLikeVisitReply(original)) {

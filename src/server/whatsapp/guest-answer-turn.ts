@@ -8,27 +8,28 @@ import {answerVerification, verificationCommand} from './guest-verification'
 import type {Peer, WhatsAppStore} from './store'
 
 type Delivered = ReturnType<WhatsAppStore['prompt']>
+const codeDigits = /(?<!\d)\d(?:[\p{Zs}\t.\-–—]*\d){3,9}(?!\d)/gu
+const codeWords = new Set(('der die das mein meine unser dem den ein ich wir hier habe ist er sie lautet sind danke dank vielen bitte hallo ja okay ' +
+  'the my our a i we have here you go is it s your was received got just an and und von from für for thanks thank please ok hi hello yes ' +
+  'code codes otp pin sms tan einmalcode einmalpasswort bestätigungscode verification passcode number nummer ziffern digits rückruf callback').split(' '))
+
+function onlyCodeAndCourtesy(masked: string) {
+  const words = masked.toLowerCase().match(/[\p{L}]+/gu) ?? []
+  return words.every(word => codeWords.has(word))
+}
+
 export function mayContainGuestCode(text: string, awaitingCode = false): boolean {
   if (verificationCommand(text)?.kind === 'check') return true
-  const potential = /(?<!\d)\d(?:[ -]?\d){3,9}(?!\d)/u.test(text)
-  if (!potential) return false
-  return awaitingCode || /\b(?:otp|tan|pin|code|sms|einmalcode|bestätigungscode|einmalpasswort|verification|passcode|rückruf|callback)\b/iu.test(text) ||
-    /^\s*(?:(?:hier|here)(?:\s+ist\s+er|\s+it\s+is)?[ :]+)?\d(?:[ -]?\d){3,9}[.! ]*$/iu.test(text) ||
-    /^(?:it['’]s|it is|das ist|er lautet|sie lautet|lautet|here you go)\s*[: ]\s*\d(?:[ -]?\d){3,9}[.! ]*$/iu.test(text)
+  const masked = text.replace(codeDigits, '••••')
+  return masked !== text && (awaitingCode || onlyCodeAndCourtesy(masked) ||
+    /\b(?:otp|tan|pin|code|sms|einmalcode|bestätigungscode|einmalpasswort|verification|passcode|rückruf|callback)\b/iu.test(text))
 }
-// An ordinary complaint can include the digits printed on a keypad. File its meaning
-// and remove the private value before any ticket, transcript or model sees the text.
+
+// Keep complaints useful without placing private keypad digits in any ticket, transcript or model input.
 export function publicPartOfCodeMessage(text: string): string | undefined {
-  if (verificationCommand(text) || /^(?:rückruf|callback)\s+\d+[.! ]*$/iu.test(text)) return
-  const protectedText = text.replace(/(?<!\d)\d(?:[ -]?\d){3,9}(?!\d)/gu, '••••')
-  if (text === protectedText) return
-  // Only a number, or a phrase introducing a PIN, is insufficient to open a service request.
-  const rest = protectedText.replace(/••••|[\p{P}\p{S}]/gu, ' ').toLowerCase()
-    .split(/\s+/u).filter(Boolean)
-  const introduction = new Set(['der','die','das','mein','meine','unser','dem','den','ein','ich','hier','habe','ist','er','lautet',
-    'the','my','our','a','i','have','here','is','it','your','was','received','got','just','an','and','und','von','from','für','for',
-    'code','otp','pin','sms','tan','einmalcode','einmalpasswort','bestätigungscode','verification','passcode','number','nummer','ziffern','digits'])
-  return rest.some(word => !introduction.has(word)) ? protectedText : undefined
+  if (verificationCommand(text)) return
+  const masked = text.replace(codeDigits, '••••')
+  return masked !== text && !onlyCodeAndCourtesy(masked) ? masked : undefined
 }
 
 const decisive = /^(?:ja|nein|yes|no|confirm|bestätigen|annehmen|ablehnen|accept|decline|ändern|change|link|\d{1,2})[. !]*$/iu
@@ -37,7 +38,7 @@ export function guestAnswerTurns(deps: HttpDeps, db: WhatsAppStore, valid: (stay
   const answers = guestAnswers(deps)
   return async function handle(input: {
     peer: Peer; active?: CaseState; prompt: Delivered; capturedRef?: string | null; quoted: boolean
-    text: string; messageId: MessageId; receipt: string; language: string; codeProtected: boolean
+    text: string; statedAt: Date; messageId: MessageId; receipt: string; language: string; codeProtected: boolean
     link: (id: CaseId) => string; histories: CaseState[]
   }): Promise<boolean> {
     const {peer, active, prompt, text, quoted, messageId, receipt, codeProtected} = input
@@ -125,7 +126,7 @@ export function guestAnswerTurns(deps: HttpDeps, db: WhatsAppStore, valid: (stay
     if (privateInput) { refresh(); return true }
     let effect: EventPayload | undefined
     if (view.pendingAsk?.kind === 'plan') {
-      const result = answers.answerPlan(active, view, prompt.answerStep, text)
+      const result = answers.answerPlan(active, view, prompt.answerStep, text, input.statedAt)
       if (!result) { refresh(); return true }
       if (result.kind === 'prompt') {
         const step = JSON.stringify(result.draft)

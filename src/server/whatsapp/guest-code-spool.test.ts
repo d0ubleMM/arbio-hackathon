@@ -1,7 +1,7 @@
 import {expect, it} from 'vitest'
 import {asId, type CaseId, type ReservationId} from '@core/contracts'
 import {guestCodeSpool} from './guest-code-spool'
-import {mayContainGuestCode} from './guest-answer-turn'
+import {mayContainGuestCode,publicPartOfCodeMessage} from './guest-answer-turn'
 import {fingerprint, openWhatsAppStore} from './store'
 
 it('keeps codes out of a durable WhatsApp inbox and binds decryption to the originating message', () => {
@@ -23,6 +23,18 @@ it('keeps codes out of a durable WhatsApp inbox and binds decryption to the orig
       store.received(ref)
     }
   } finally {store.close()}
+})
+
+it('keeps code-only replies with courtesy words private, while retaining a report about a broken keypad', () => {
+  for (const input of ["it's 1234", 'here you go 1234','1234 danke','Code 1234 bitte','ok 1234','1234 thanks']) {
+    expect(mayContainGuestCode(input)).toBe(true)
+    expect(publicPartOfCodeMessage(input)).toBeUndefined()
+  }
+  for (const code of ['12  34', '12\u00a034','12–34','12.34']) {
+    const report = 'Der Code '+code+' funktioniert nicht.'
+    expect(mayContainGuestCode(report)).toBe(true)
+    expect(publicPartOfCodeMessage(report)).toBe('Der Code •••• funktioniert nicht.')
+  }
 })
 
 it('requires a timely receipt or the exact signed quote, and retires old questions after handset changes', () => {
