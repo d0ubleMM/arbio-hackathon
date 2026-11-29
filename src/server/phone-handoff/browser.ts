@@ -65,6 +65,16 @@ export function createBrowserCalls({
   if (!columns.includes('consent_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_revision INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_after')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_after INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('video_scope')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN video_scope TEXT')
+  db.exec(`CREATE TABLE IF NOT EXISTS phone_pending_voice_turns (
+    room TEXT NOT NULL, side TEXT NOT NULL, turn TEXT NOT NULL, PRIMARY KEY(room,side,turn))`)
+  const rememberTurn = db.prepare(`INSERT OR IGNORE INTO phone_pending_voice_turns
+    SELECT ?,?,? WHERE (SELECT COUNT(*) FROM phone_pending_voice_turns WHERE room=?) < 32`)
+  const knownTurn = db.prepare('SELECT 1 FROM phone_pending_voice_turns WHERE room=? AND side=? AND turn=?')
+  const markIncomplete = db.prepare("UPDATE phone_web_sessions SET incomplete=1 WHERE id=? AND state='waiting'")
+  const acknowledgeTurn = db.prepare('DELETE FROM phone_pending_voice_turns WHERE room=? AND side=? AND turn=?')
+  const pendingTurn = db.prepare('SELECT 1 FROM phone_pending_voice_turns WHERE room=? LIMIT 1')
+  db.prepare(`DELETE FROM phone_pending_voice_turns WHERE room NOT IN (
+    SELECT id FROM phone_web_sessions WHERE state='waiting' AND expires>?)`).run(+deps.clock.now())
   const relay = createCallAudioRelay()
   const callTranscriber = transcribe ?? localCallTranscriber(deps.config.localWhisper)
   type Closing = {
@@ -199,7 +209,7 @@ export function createBrowserCalls({
     )?.seq
     const reservationId = own(deps.engine.world().cases, id)?.reservationId
     const turns: CapturedTurn[] =
-      !r.operator_filing && completeEvidence && !r.incomplete && r.guest_ok === 1 && r.staff_ok === 1 && joined
+      !r.operator_filing && completeEvidence && !r.incomplete && !pendingTurn.get(r.id) && r.guest_ok === 1 && r.staff_ok === 1 && joined
         ? ledger.flatMap<CapturedTurn>((e) => {
             const p = e.payload
             if (e.seq <= joined || !('messageId' in p) || !p.messageId.startsWith('call-web-' + r.id + '-'))
@@ -237,7 +247,7 @@ export function createBrowserCalls({
         sameCall,
         mayFile: () => {
           const latest = current(id)
-          return !!latest && !latest.incomplete && latest.consent_revision === r.consent_revision && granted(id, who)
+          return !!latest && !latest.incomplete && !pendingTurn.get(r.id) && latest.consent_revision === r.consent_revision && granted(id, who)
         },
       })
       nextState = result.state
@@ -261,6 +271,7 @@ export function createBrowserCalls({
       )
     }
     db.prepare("UPDATE phone_web_sessions SET state=? WHERE id=? AND state='waiting'").run(nextState, r.id)
+    db.prepare('DELETE FROM phone_pending_voice_turns WHERE room=?').run(r.id)
     connectedScopedCalls.delete(r.id)
   }
   const rooms =
@@ -505,6 +516,26 @@ export function createBrowserCalls({
   }
   for (const side of ['guest', 'staff'] as const) {
     const base = side === 'guest' ? entry + '/call' : staff + '/call'
+    app.post(base + '/incomplete', bodyLimit({ maxSize: 512 }), async (c) => {
+      const staffAuth = side === 'staff' ? staffGrant(c, deps, { mutating: true }) : undefined
+      if (staffAuth && !staffAuth.ok) return staffAuth.response
+      const data = z
+        .strictObject({ callId: z.string().min(1).max(128), consentRevision: z.string().max(128) })
+        .safeParse(await c.req.json().catch(() => null))
+      if (!data.success) return c.body(null, 400)
+      const row =
+        side === 'guest' ? tokenRow(c.req.param('token')!) : current(asId<CaseId>(c.req.param('id')!))
+      if (!available(row) || row.state !== 'waiting') return c.body(null, 404)
+      if (staffAuth && row.staff_id !== (staffAuth.sessionRef ?? staffAuth.staffId)) return c.body(null, 403)
+      if (
+        row.call_id !== data.data.callId ||
+        callLifecycle(deps.engine.eventsOfCase(row.case_id)).callId !== row.call_id ||
+        captureRevision(row.case_id) !== data.data.consentRevision
+      )
+        return c.body(null, 409)
+      markIncomplete.run(row.id)
+      return c.body(null, 204)
+    })
     app.post(base + '/audio', async (c) => {
       const origin = c.req.header('origin')
       if (
@@ -604,6 +635,18 @@ export function createBrowserCalls({
           side === 'guest'
             ? '/api/g/' + c.req.param('token') + '/cases/' + r.case_id + '/call'
             : '/api/staff/cases/' + r.case_id + '/call'
+        // A failed or in-flight speech turn can contain a correction. A successful retry clears the same key.
+        const key = c.req.header('x-turn-id')
+        if (r.video_scope && segment === '/turn' && c.req.method === 'POST' &&
+            c.req.header('content-type')?.startsWith('audio/') && key && z.uuid().safeParse(key).success &&
+            c.req.header('x-call-id') === r.call_id && c.req.header('x-transcription-revision') === captureRevision(r.case_id) &&
+            granted(r.case_id)) {
+          rememberTurn.run(r.id, side, key, r.id)
+          if (!knownTurn.get(r.id, side, key)) markIncomplete.run(r.id)
+          const response = await forward(c.req.raw, to + segment)
+          if (response.ok) acknowledgeTurn.run(r.id, side, key)
+          return response
+        }
         return forward(c.req.raw, to + segment)
       })
   }

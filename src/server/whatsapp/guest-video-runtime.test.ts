@@ -62,6 +62,7 @@ async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true) {
   const db = openWhatsAppStore(':memory:')
   const invites = openVideoInvites(':memory:', http.config.secrets.app, () => +clock.now())
   const video = guestVideo(http, db, testConfig({ sandbox: false }), invites)
+  const transcribe = vi.fn(async (bytes: Uint8Array) => Buffer.from(bytes).toString())
   const audio =
     audioChannel &&
     createCasePhoneHandoff({
@@ -69,7 +70,7 @@ async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true) {
       directory: ':memory:',
       resolveVideoSender: video.sender,
       resolveSender: video.sender,
-      transcribe: async (bytes) => Buffer.from(bytes).toString(),
+      transcribe,
       config: pstn
         ? {
             origin: 'https://arbio.invalid',
@@ -150,6 +151,7 @@ async function fixture(audioChannel?: 'web' | 'whatsapp', pstn = true) {
     harness,
     http,
     audio,
+    transcribe,
     delayCreation,
     engine: () => engine,
   }
@@ -319,59 +321,187 @@ it('an old video retry keeps the newer ordinary room usable on a browser-only de
 
 it('keeps a newer explicit browser choice even on the first delayed video handoff', async () => {
   const h = await fixture('whatsapp', false)
-  const {complete, team} = await teamEntry(h)
+  const { complete, team } = await teamEntry(h)
   await complete('needs_human')
   const link = await h.audio!.invite(h.caseId, '+447700900041')
   const token = link?.match(/\/phone\/([a-f0-9-]{36}\.[\w-]{43})/)?.[1]
   expect(token).toBeTruthy()
-  expect(h.create.mock.calls[0]?.[1]?.requestsTeamAudio?.('Ich möchte jetzt mit einem Mitarbeiter sprechen.')).toBe(false)
+  expect(
+    h.create.mock.calls[0]?.[1]?.requestsTeamAudio?.('Ich möchte jetzt mit einem Mitarbeiter sprechen.'),
+  ).toBe(false)
   expect((await team()).status).toBe(409)
-  expect((await post(h, '/api/phone/web/' + token + '/consent', {transcription: false})).status).toBe(200)
+  expect((await post(h, '/api/phone/web/' + token + '/consent', { transcription: false })).status).toBe(200)
 })
 
 it('keeps a pre-existing accepted audio call and does not arm camera handoff intent', async () => {
   const h = await fixture('whatsapp', false)
   const link = await h.audio!.invite(h.caseId, '+447700900041')
   const token = link?.match(/\/phone\/([a-f0-9-]{36}\.[\w-]{43})/)?.[1]
-  expect((await post(h, '/api/phone/web/' + token + '/consent', {transcription: false})).status).toBe(200)
-  const invite = h.invite(), attempt = randomUUID()
-  expect(await (await h.start(invite, attempt)).json()).toEqual({ok:true, sessionToken:'fixture-token-room-1'})
+  expect((await post(h, '/api/phone/web/' + token + '/consent', { transcription: false })).status).toBe(200)
+  const invite = h.invite(),
+    attempt = randomUUID()
+  expect(await (await h.start(invite, attempt)).json()).toEqual({
+    ok: true,
+    sessionToken: 'fixture-token-room-1',
+  })
   expect(h.create.mock.calls[0]?.[1]?.requestsTeamAudio).toBeUndefined()
-  expect((await post(h, '/api/guest-video/whatsapp/team', {invite,attempt})).status).toBe(403)
+  expect((await post(h, '/api/guest-video/whatsapp/team', { invite, attempt })).status).toBe(403)
 })
 
 it('keeps the host intent and guest controls off when another call opens during camera startup', async () => {
-  const h=await fixture('whatsapp',false), slow=h.delayCreation()
-  const token=h.invite(),attempt=randomUUID(),started=h.start(token,attempt)
+  const h = await fixture('whatsapp', false),
+    slow = h.delayCreation()
+  const token = h.invite(),
+    attempt = randomUUID(),
+    started = h.start(token, attempt)
   await slow.entered
-  const newer = h.audio!.invite(h.caseId,'+447700900041')
+  const newer = h.audio!.invite(h.caseId, '+447700900041')
   expect(h.audio!.openVideoAudio.selection(h.caseId)).not.toBeNull()
   slow.resume()
   await newer
-  expect(await (await started).json()).toEqual({ok:true,sessionToken:'fixture-token-room-1'})
-  expect(h.create.mock.calls[0]?.[1]?.requestsTeamAudio?.('Ich möchte jetzt mit einem Mitarbeiter sprechen.')).toBe(false)
-  expect(await (await h.start(token,attempt)).json()).toEqual({ok:true,sessionToken:'fixture-token-room-1'})
+  expect(await (await started).json()).toEqual({ ok: true, sessionToken: 'fixture-token-room-1' })
+  expect(
+    h.create.mock.calls[0]?.[1]?.requestsTeamAudio?.('Ich möchte jetzt mit einem Mitarbeiter sprechen.'),
+  ).toBe(false)
+  expect(await (await h.start(token, attempt)).json()).toEqual({
+    ok: true,
+    sessionToken: 'fixture-token-room-1',
+  })
 })
 
 it('ends a video room and its note consents when the desk returns the case, including a later claim by the same operator', async () => {
-  const h=await fixture('web'), {complete,team}=await teamEntry(h)
+  const h = await fixture('web'),
+    { complete, team } = await teamEntry(h)
   await complete('needs_human')
-  const {token}=await (await team()).json() as {token:string}
-  const guest='/api/phone/web/'+token, desk='/api/staff/cases/'+h.caseId
-  const staff={cookie:await h.harness.staffCookie(),'x-requested-with':'backoffice'}
-  const callId=callLifecycle(h.engine().eventsOfCase(h.caseId)).callId!
-  expect((await post(h, guest+'/consent', {transcription:true})).status).toBe(200)
-  expect((await post(h, desk+'/phone/browser/consent', {transcription:true}, staff)).status).toBe(200)
-  expect((await post(h, desk+'/phone/browser/call/join', {callId}, staff)).status).toBe(200)
-  const main=createApp(h.http)
-  const action=(name:string)=>main.request(desk+'/'+name,{method:'POST',headers:{'content-type':'application/json',...staff},body:'{}'})
+  const { token } = (await (await team()).json()) as { token: string }
+  const guest = '/api/phone/web/' + token,
+    desk = '/api/staff/cases/' + h.caseId
+  const staff = { cookie: await h.harness.staffCookie(), 'x-requested-with': 'backoffice' }
+  const callId = callLifecycle(h.engine().eventsOfCase(h.caseId)).callId!
+  expect((await post(h, guest + '/consent', { transcription: true })).status).toBe(200)
+  expect((await post(h, desk + '/phone/browser/consent', { transcription: true }, staff)).status).toBe(200)
+  expect((await post(h, desk + '/phone/browser/call/join', { callId }, staff)).status).toBe(200)
+  const main = createApp(h.http)
+  const action = (name: string) =>
+    main.request(desk + '/' + name, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...staff },
+      body: '{}',
+    })
   expect((await action('return')).status).toBe(200)
   expect(h.audio!.isNativeBridge(h.caseId)).toBe(false)
   expect((await action('takeover')).status).toBe(200)
   expect(callLifecycle(h.engine().eventsOfCase(h.caseId)).callId).not.toBe(callId)
-  expect((await h.app.request(guest+'/call')).status).toBe(401)
+  expect((await h.app.request(guest + '/call')).status).toBe(401)
   expect((await team()).status).toBe(409)
 })
+
+it.each(['failed speech', 'successful retry', 'guest discard', 'staff discard', 'changed owner'] as const)(
+  'uses only a complete record when the call has %s',
+  async (condition) => {
+    const h = await fixture('web'),
+      { complete, team } = await teamEntry(h)
+    await complete('needs_human')
+    const { token } = (await (await team()).json()) as { token: string }
+    const guest = '/api/phone/web/' + token,
+      desk = '/api/staff/cases/' + h.caseId + '/phone/browser'
+    const staff = { cookie: await h.harness.staffCookie(), 'x-requested-with': 'backoffice' }
+    const callId = callLifecycle(h.engine().eventsOfCase(h.caseId)).callId!
+    await post(h, guest + '/consent', { transcription: true })
+    await post(h, desk + '/consent', { transcription: true }, staff)
+    await post(h, desk + '/call/join', { callId }, staff)
+    const { audio } = (await (await h.app.request(guest + '/call')).json()) as {
+      audio: { consentRevision: string }
+    }
+    const from = Date.now() - 3000
+    const stamp = (ms: number) => ({
+      'x-transcription-revision': audio.consentRevision,
+      'x-turn-capture-from': String(from + ms),
+      'x-turn-capture-until': String(from + ms + 150),
+    })
+    expect(
+      (
+        await post(
+          h,
+          desk + '/call/turn',
+          { callId, key: randomUUID(), text: 'I will send the cleaning team.' },
+          { ...staff, ...stamp(0) },
+        )
+      ).status,
+    ).toBe(200)
+    expect(
+      (await post(h, guest + '/call/turn', { callId, key: randomUUID(), text: 'Yes, please.' }, stamp(500)))
+        .status,
+    ).toBe(200)
+    if (condition === 'failed speech' || condition === 'successful retry') {
+      const key = randomUUID()
+      const speech = () =>
+        h.app.request(guest + '/call/turn', {
+          method: 'POST',
+          headers: { ...stamp(900), 'content-type': 'audio/wav', 'x-turn-id': key, 'x-call-id': callId },
+          body: Uint8Array.of(1, 0),
+        })
+      h.transcribe.mockRejectedValueOnce(Error('Offline transcriber unavailable'))
+      expect((await speech()).status).toBe(503)
+      if (condition === 'successful retry') {
+        h.transcribe.mockResolvedValueOnce('')
+        expect((await speech()).status).toBe(204)
+      }
+    } else if (condition === 'changed owner') {
+      const cookie = await h.harness.staffCookie(),
+        principal = h.harness.deps.tokens.verifyStaffSession(cookie.split('=')[1]!)!
+      const staffId = asId<StaffId>(principal.sessionRef ?? principal.staffId)
+      await h
+        .engine()
+        .submit([
+          {
+            actor: { kind: 'staff', staffId },
+            payload: { type: 'case.taken_over', caseId: h.caseId, staffId },
+          },
+        ])
+      expect(callLifecycle(h.engine().eventsOfCase(h.caseId)).callId).toBe(callId)
+      expect(await (await h.app.request(guest)).json()).toMatchObject({
+        guestConsent: null,
+        staffConsent: null,
+        notes: false,
+      })
+      expect(
+        (
+          await post(
+            h,
+            desk + '/call/turn',
+            { callId, key: randomUUID(), text: 'Another proposal.' },
+            { ...staff, ...stamp(1000) },
+          )
+        ).status,
+      ).toBe(403)
+    } else {
+      const data = { callId, consentRevision: audio.consentRevision }
+      expect(
+        (await post(h, desk + '/call/incomplete', data, { 'x-requested-with': 'backoffice' })).status,
+      ).toBe(401)
+      expect(
+        (await post(h, guest + '/call/incomplete', { ...data, consentRevision: 'expired' })).status,
+      ).toBe(409)
+      const source = condition === 'guest discard' ? guest : desk
+      expect((await post(h, source + '/call/incomplete', data, source === desk ? staff : {})).status).toBe(
+        204,
+      )
+    }
+    expect((await post(h, guest + '/end', {})).status).toBe(204)
+    const tickets = Object.values(h.engine().world().tickets).filter((ticket) => ticket.team === 'cleaning')
+    expect(tickets).toHaveLength(condition === 'successful retry' ? 1 : 0)
+    const review = h
+      .engine()
+      .eventsOfCase(h.caseId)
+      .filter(
+        (e) =>
+          e.payload.type === 'question.asked' &&
+          e.payload.bundleKey === 'phone-review/' + token.split('.')[0],
+      )
+    expect(review).toHaveLength(condition === 'successful retry' ? 0 : 1)
+  },
+)
 
 it('withdraws an issued audio grant if the handset is reassigned', async () => {
   const h = await fixture('web'),
