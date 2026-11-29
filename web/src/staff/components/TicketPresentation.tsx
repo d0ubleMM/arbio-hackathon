@@ -1,5 +1,6 @@
+import { StaffVoicePlacement } from '../../staff-voice-nav/backoffice'
 import { contractorDisplayName, ticketNextStep } from '../ticket-next-step'
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useRef, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { StaffCaseRow, StaffCaseView, TicketRow } from '@core/contracts'
 import { formatWhen, formatWindow } from '../../app/format'
@@ -160,14 +161,17 @@ export function TicketDrawer({
   label,
   onDismiss,
   busy = false,
+  allowVoice = false,
   children,
 }: {
   title: string
   label?: string
   onDismiss: () => void
   busy?: boolean
+  allowVoice?: boolean
   children: ReactNode
 }) {
+  const voiceSlot = useContext(StaffVoicePlacement)
   const dialog = useRef<HTMLDialogElement>(null)
   const backdropPointer = useRef<number | null>(null)
   const titleId = useId()
@@ -226,6 +230,7 @@ export function TicketDrawer({
         </button>
       </div>
       <div className="tw-drawer-body">{children}</div>
+      {allowVoice && voiceSlot && <div className="staff-voice-placement" ref={voiceSlot} />}
     </dialog>
   )
 }

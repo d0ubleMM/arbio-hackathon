@@ -7,6 +7,7 @@ import { reconcilerApi } from '@core/reconciler'
 import { bundle } from '@core/reconciler/questions'
 import { ARBIO } from '@core/reconciler/test-support'
 import { buildContext } from '@core/decision/context'
+import { allowedActions } from '@core/decision/menu'
 import { visibilityApi } from '@core/visibility'
 import { createEngine } from '@server/engine'
 import { deferred, fakeCore, testDeps } from '@server/engine/test-support'
@@ -151,9 +152,86 @@ describe('staff navigator through the mounted HTTP app and real engine writer', 
     expect(h.engine.world().questions[one.id].answer?.via).toBe('voice')
 
     const two = await h.ask('q_voice_factor_again', { amount })
-    const next = await h.stage(left, 'Approve', two)
-    expect((await h.confirm(left, next.pendingActionId, RFC_CODE)).status).toBe(422)
+    const next = await h.stage(right, 'Approve', two)
+    expect((await h.confirm(right, next.pendingActionId, RFC_CODE)).status).toBe(422)
     expect(h.engine.world().questions[two.id].status).toBe('open')
+  })
+
+  it('keeps another session of the same staff account usable after a failed-code lockout', async () => {
+    const h = await rig()
+    const first = await h.login()
+    const second = await h.login()
+    const amount = { amountMinor: 40_000, currency: 'EUR' } as const
+    const one = await h.ask('q_factor_budget_one', { amount })
+    const two = await h.ask('q_factor_budget_two', { amount })
+    const failedFirst = await h.stage(first, 'Approve', one)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect((await h.confirm(first, failedFirst.pendingActionId, '000000')).status).toBe(422)
+    }
+    const failedAgain = await h.stage(first, 'Approve', one)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect((await h.confirm(first, failedAgain.pendingActionId, '000000')).status).toBe(422)
+    }
+    expect((await h.confirm(first, failedAgain.pendingActionId, RFC_CODE)).status).toBe(429)
+    const independent = await h.stage(second, 'Approve', two)
+    expect((await h.confirm(second, independent.pendingActionId, RFC_CODE)).status).toBe(200)
+    expect(h.engine.world().questions[one.id].status).toBe('open')
+    expect(h.engine.world().questions[two.id].status).toBe('answered')
+  })
+
+  it('limits total guessing across new sessions of the shared authenticator account', async () => {
+    const h = await rig()
+    const amount = { amountMinor: 40_000, currency: 'EUR' } as const
+    const question = await h.ask('q_aggregate_factor_budget', { amount })
+    for (let session = 0; session < 5; session++) {
+      const browser = await h.login()
+      const first = await h.stage(browser, 'Approve', question)
+      for (let attempt = 0; attempt < 3; attempt++) {
+        expect((await h.confirm(browser, first.pendingActionId, '000000')).status).toBe(422)
+      }
+      const second = await h.stage(browser, 'Approve', question)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect((await h.confirm(browser, second.pendingActionId, '000000')).status).toBe(422)
+      }
+    }
+    const browser = await h.login()
+    const staged = await h.stage(browser, 'Approve', question)
+    const blocked = await h.confirm(browser, staged.pendingActionId, RFC_CODE)
+    expect(blocked.status).toBe(429)
+    expect(blocked.headers.get('retry-after')).toBe('300')
+    expect(h.engine.world().questions[question.id].status).toBe('open')
+  })
+
+  it('leaves a valid code available when the queued approval loses its target', async () => {
+    const h = await rig()
+    const browser = await h.login()
+    const amount = { amountMinor: 40_000, currency: 'EUR' } as const
+    const one = await h.ask('q_factor_stale', { amount })
+    const two = await h.ask('q_factor_available', { amount })
+    const staged = await h.stage(browser, 'Approve', one)
+    const range = deferred()
+    const writer = h.engine.withMediaWriter(() => range.promise)
+    const removal = h.engine.submit([system({
+      type: 'question.withdrawn', questionId: one.id, reason: 'no_longer_needed',
+    })])
+    const conflicting = h.confirm(browser, staged.pendingActionId, RFC_CODE)
+    await h.voiceQueued.promise
+    range.resolve()
+    await writer
+    await removal
+    expect((await conflicting).status).toBe(409)
+    const current = await h.stage(browser, 'Approve', two)
+    expect((await h.confirm(browser, current.pendingActionId, RFC_CODE)).status).toBe(200)
+  })
+
+  it('rejects a guest message from a resolved case route while another case is open', async () => {
+    const h = await rig()
+    const browser = await h.login()
+    const openCase = await h.engine.openCase({ reservationId: asId<ReservationId>(ARBIO.sarahBalcony21), channel: 'web', language: 'en' })
+    await h.engine.submit([system({ type: 'case.resolved', caseId: h.caseFocus.id, confirmedBy: 'staff' })])
+    const command = await h.command(browser, 'Tell them the plumber comes at four', h.caseFocus)
+    expect(command).toMatchObject({ kind: 'no_op', reason: 'invalid_target' })
+    expect(h.engine.eventsOfCase(openCase).some(({ payload }) => payload.type === 'staff.message_sent')).toBe(false)
   })
 
   it('retains an actual staff-owned call when the same operator requests a desk handback', async () => {
@@ -233,6 +311,36 @@ describe('staff navigator through the mounted HTTP app and real engine writer', 
     const afterDecision = h.engine.world()
     expect(buildContext(afterDecision, h.caseFocus.id, { ...h.deps, ...h.deps.core }, h.deps.security.redactor, []).staffReturnNote).toBeUndefined()
     expect(afterDecision.cases[h.caseFocus.id].notes.some(({ kind }) => kind === 'staff_return')).toBe(true)
+  })
+
+  it('keeps a pending guest reply in place and carries the redacted note into the next agent turn', async () => {
+    const h = await rig()
+    const browser = await h.login()
+    const caseId = h.caseFocus.id
+    await h.engine.submit([{
+      actor: { kind: 'agent', component: 'decision' },
+      payload: { type: 'agent.message_sent', caseId, messageId: asId('message_waiting_for_guest'),
+        text: 'Is the heating working?', kind: 'question' },
+    }])
+    expect(h.engine.world().cases[caseId].status).toBe('waiting_guest')
+    const takeover = await h.stage(browser, 'Take over', h.caseFocus)
+    expect((await h.confirm(browser, takeover.pendingActionId)).status).toBe(200)
+    const guide = await h.stage(browser, 'Ask the guest for a photo. Avoid test@example.org.', h.caseFocus)
+    expect((await h.confirm(browser, guide.pendingActionId)).status).toBe(200)
+    const core = { ...h.deps, ...h.deps.core }
+    const waiting = h.engine.world()
+    expect(waiting.cases[caseId].status).toBe('waiting_guest')
+    expect(allowedActions(waiting, caseId, core)).toEqual([])
+    await h.engine.submit([{
+      actor: { kind: 'guest', reservationId: h.scenario.reservationId },
+      payload: { type: 'guest.message_received', caseId, messageId: asId('message_guest_reply'),
+        text: 'It is still cold.', via: 'chat', mediaIds: [] },
+    }])
+    const due = h.engine.world()
+    expect(allowedActions(due, caseId, core).length).toBeGreaterThan(0)
+    const context = buildContext(due, caseId, core, h.deps.security.redactor)
+    expect(context.staffReturnNote).toContain('[EMAIL]')
+    expect(context.staffReturnNote).toContain('request_media')
   })
 
   it('supersedes a slower audio command before it can replace the newer preview', async () => {
@@ -378,6 +486,67 @@ describe('staff navigator through the mounted HTTP app and real engine writer', 
     expect(selected.summary).toContain(quote.quoteOptions![0].label)
     expect((await h.confirm(browser, selected.pendingActionId)).status).toBe(200)
     expect(h.engine.world().tickets[ticketId]).toMatchObject({ contractorId, window: { from, to: from } })
+  })
+
+  it.each(['after-hours call-out', 'external contractor'] as const)('allows retrying an unanswered one-hour-old %s enquiry without dispatch or blind approval', async (kind) => {
+    const h = await rig()
+    const browser = await h.login()
+    const { ticketId, contractorId, scope } = await h.openRepair('ticket_no_quote_reply')
+    const subject = kind === 'after-hours call-out'
+      ? { kind: 'contractor_cost', ticketId, contractorId, awaitingOffer: true } as const
+      : { kind: 'external_contractor', ticketId, contractorId } as const
+    const focus = await h.ask('q_no_quote_reply', { subject,
+      ticketId, bundleKey: bundleKey({ kind: 'approval', topic: `contractor_cost_after_hours:${ticketId}`, scope }) })
+    const enquiries = () => Object.values(h.engine.world().effects).filter((effect) => effect.request.purpose === 'availability_enquiry')
+    const readCard = async () => {
+      const response = await h.request('/api/staff/inbox', { browser })
+      expect(response.status).toBe(200)
+      return (await response.json() as StaffInboxView).questions.find(({ questionId }) => questionId === focus.id)
+    }
+    const first = await h.stage(browser, 'Request a quote first', focus)
+    expect((await h.confirm(browser, first.pendingActionId)).status).toBe(200)
+    expect(enquiries()).toHaveLength(1)
+    expect(await readCard()).toMatchObject({ awaitingOffer: true })
+    expect((await readCard())?.canRequestQuote).toBeUndefined()
+    const earlier = await h.stage(browser, 'Request a quote first', focus)
+    expect(earlier.summary).toMatch(/already requested/i)
+    h.clock.set(new Date(h.clock.now().getTime() + 60 * 60_000))
+    expect((await h.confirm(browser, earlier.pendingActionId)).status).toBe(409)
+    expect(await readCard()).toMatchObject({ awaitingOffer: true, canRequestQuote: true })
+    expect((await h.request(`/api/staff/questions/${focus.id}/answer`, { browser, body: approve })).status).toBe(409)
+    expect(await h.command(browser, 'Approve', focus)).toMatchObject({
+      kind: 'no_op', reason: 'invalid_target', message: 'The business’s quote is still pending.',
+    })
+    expect(h.engine.world().questions[focus.id].status).toBe('open')
+
+    const retried = await h.stage(browser, 'Request a quote first', focus)
+    expect((await h.confirm(browser, retried.pendingActionId)).status).toBe(200)
+    expect(enquiries()).toHaveLength(2)
+    expect((await readCard())?.canRequestQuote).toBeUndefined()
+    expect(h.engine.world().tickets[ticketId].status).toBe('open')
+    expect(h.engine.eventsOfCase(h.caseFocus.id).some(({ payload }) => payload.type === 'ticket.dispatch_requested')).toBe(false)
+  })
+
+  it('requires the authenticator for a priced offer produced by the contractor quote workflow', async () => {
+    const h = await rig()
+    const browser = await h.login()
+    const { ticketId, contractorId } = await h.openRepair('ticket_quote_authenticator')
+    const focus = await h.ask('q_factor_quote', { subject: { kind: 'external_contractor', ticketId, contractorId }, ticketId })
+    expect((await h.request(`/api/staff/questions/${focus.id}/request-quote`, { browser, init: { method: 'POST' } })).status).toBe(200)
+    const effect = Object.values(h.engine.world().effects).find(({ request }) => request.purpose === 'availability_enquiry')!
+    await h.engine.submit([system({ type: 'external.message_received', messageId: asId('message_high_quote'),
+      availabilityEnquiry: { ticketId, effectId: effect.id, contractorId },
+      party: { name: 'Contractor', role: 'technician' }, channel: 'phone', text: 'Today at 16:00 for 400 EUR.', relatesTo: { ticketId }, mediaIds: [] })])
+    const inbox = await (await h.request('/api/staff/inbox', { browser })).json() as StaffInboxView
+    const quote = inbox.questions.find(({ quoteOptions }) => quoteOptions?.length)!
+    expect(quote.kind).toBe('approval')
+    const selection = await h.stage(browser, 'Select option one', { kind: 'question', id: quote.questionId })
+    expect(selection).toMatchObject({ requiresTapOnly: true, requiresSecondFactor: true,
+      effectPreview: { amount: { amountMinor: 40_000, currency: 'EUR' } } })
+    expect((await h.confirm(browser, selection.pendingActionId)).status).toBe(422)
+    expect(h.engine.world().questions[quote.questionId].status).toBe('open')
+    expect((await h.confirm(browser, selection.pendingActionId, RFC_CODE)).status).toBe(200)
+    expect(h.engine.world().questions[quote.questionId].answer?.amount).toMatchObject({ amountMinor: 40_000 })
   })
 
   it('refuses an expired selection and allows one renewed enquiry on the same desk question', async () => {
