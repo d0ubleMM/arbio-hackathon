@@ -372,6 +372,7 @@ describe('end-of-stay service follow-up', () => {
 
   it.each([
     ['The heating is still broken. Do not contact me again.', true],
+    ["The heating is still broken and don't contact me again.", true],
     ["It's still not working, but please don't phone me.", false],
     ["The window still doesn't close. No more messages, please.", true],
   ] as const)('keeps a repair actionable while respecting the contact preference in %s', async (text, withdrawn) => {
@@ -389,7 +390,15 @@ describe('end-of-stay service follow-up', () => {
     expect(state().transcript.some(t => t.from === 'guest' && t.text === text)).toBe(true)
   })
 
-  it.each(['Why did you never contact me?', 'You never text me back.'])('retains a factual complaint without treating it as withdrawal: %s', async text => {
+  it.each([
+    'Why did you never contact me?',
+    'You never text me back.',
+    'You ignore me and never contact me.',
+    'You promise updates but never contact me.',
+    "You ignore my calls and don't text me.",
+    "You ignore my calls and don't contact me anymore.",
+    'Sie versprechen Neuigkeiten und kontaktieren mich nicht mehr.',
+  ])('retains a factual complaint without treating it as withdrawal: %s', async text => {
     expect(interpretServiceReply('awaiting_response', { text })).toBeUndefined()
     const { engine, clock, stay, turn, state, resolve } = await mainCase()
     await resolve()
@@ -402,7 +411,7 @@ describe('end-of-stay service follow-up', () => {
     expect(Object.values(engine.world().questions)).toMatchObject([{ team: 'guest_comms', status: 'open' }])
   })
 
-  it.each(['Please stop.', 'Stop messaging me.', 'No more messages.', 'Bitte kontaktieren Sie mich nicht mehr.'])(
+  it.each(['Do not contact me.', 'Please stop.', 'Stop messaging me.', 'No more messages.', 'Bitte kontaktieren Sie mich nicht mehr.'])(
     'retains %s as an opt-out before a checkout prompt is sent', async text => {
       const { engine, clock, stay, turn, state, resolve, id } = await mainCase()
       await resolve()
