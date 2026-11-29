@@ -154,6 +154,7 @@ function roomVideoTrack() {
 }
 
 let pendingStart = null
+let teamTransfer = null
 if (!access?.available) store.set({screen: 'unavailable', entryMessage: 'inviteNeeded'})
 else $('start').disabled = false
 
@@ -296,6 +297,10 @@ function onJson(m) {
       store.set({ colleague: m.present })
       break
     case 'ended':
+      if (m.reason === 'needs_human' && access?.teamAudio) {
+        void transferToTeam()
+        break
+      }
       finish(m.reason, ['complete', 'cannot_see', 'needs_human'].includes(m.reason))
       break
     case 'error':
@@ -329,6 +334,34 @@ function finish(reason, playLastSentence = false, allowResume = false) {
   if (playLastSentence && player?.playing) {
     setTimeout(closePlayback, Math.min(12_000, Math.max(0, player.next - ctx.currentTime) * 1000 + 100))
   } else closePlayback()
+}
+
+async function transferToTeam() {
+  if (teamTransfer) return
+  const controller = new AbortController()
+  teamTransfer = controller
+  try {
+    finish('needs_human', false, true)
+    store.set({ teamStatus: 'teamConnecting' })
+    if (!access?.beginTransfer()) throw new LiveAccessError('teamUnavailable')
+    // The camera socket can finish before its case report is committed.
+    for (const delay of [0, 350, 700, 1200, 2000, 3000]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+      controller.signal.throwIfAborted()
+      const path = await access.teamPath(AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]))
+      if (path) {
+        location.replace(path)
+        access.clear()
+        return
+      }
+    }
+    store.set({ teamStatus: 'teamRetry' })
+  } catch (error) {
+    if (!controller.signal.aborted)
+      store.set({ teamStatus: error instanceof LiveAccessError ? error.message : 'teamRetry' })
+  } finally {
+    if (teamTransfer === controller) teamTransfer = null
+  }
 }
 
 // ---- Natural hand pointing / air-circling & direct touch/mouse pointing on the return stream ---
@@ -428,7 +461,7 @@ async function start() {
       if (status === 'open' && camera?.on) conn.sendJson({ type: 'camera', on: true })
     },
   })
-  store.set({ screen: 'call' })
+  store.set({ screen: 'call', teamAudio: access.teamAudio })
   conn.open()
 }
 
@@ -490,6 +523,9 @@ $('camera-on').addEventListener('click', () => void toggleCamera())
 $('btn-camera').addEventListener('click', () => void toggleCamera())
 $('btn-torch').addEventListener('click', () => void toggleTorch())
 $('btn-end').addEventListener('click', hangUp)
+$('btn-team').addEventListener('click', () => conn?.sendJson({type:'text', text:strings(lang).teamRequest}))
+$('retry-team').addEventListener('click', () => void transferToTeam())
+if (access?.transferring) void transferToTeam()
 function endCall(reason) {
   if (store.get().screen === 'ended') return closePlayback()
   conn?.sendJson({ type: 'end' })
@@ -498,6 +534,7 @@ function endCall(reason) {
 function hangUp() { endCall('guest_ended') }
 function leavePage() {
   pendingStart?.abort()
+  teamTransfer?.abort()
   if (store.get().screen === 'call') finish('guest_ended', false, true)
   else closePlayback()
 }

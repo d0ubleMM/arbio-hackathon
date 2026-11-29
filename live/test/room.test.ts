@@ -24,9 +24,11 @@ function toneVoice(sampleRate: number, supportedRates?: number[]): VoiceOut & { 
   }
 }
 
-async function start(opts: { room: FakeRoom; recording?: boolean; voiceOut?: VoiceOut; config?: ReturnType<typeof testConfig> }) {
+async function start(opts: { room: FakeRoom; teamRequest?: string; recording?: boolean; voiceOut?: VoiceOut; config?: ReturnType<typeof testConfig> }) {
   const { manager, sink, logger } = makeManager({ room: opts.room, voiceOut: opts.voiceOut ?? toneVoice(16000, [16000, 24000]), config: opts.config ?? testConfig({ roomConnectTimeoutMs: 500 }) })
-  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'))
+  const { sessionToken, sessionId } = await manager.create(drippingTapBrief('de'), {
+    requestsTeamAudio: opts.teamRequest ? (text) => text === opts.teamRequest : undefined,
+  })
   const sock = new FakeSocket()
   manager.attach(sessionToken, sock.asContract())
   sock.deliver(hello(sessionToken, opts.recording ?? true))
@@ -117,7 +119,8 @@ test('room: barge-in clears what the bridge still holds', async (t) => {
 
 test('room: a colleague joins, the assistant only listens; leaves, it carries on', async (t) => {
   const room = new FakeRoom()
-  const { manager, sink, sock } = await start({ room })
+  const teamRequest = 'Ich möchte jetzt mit einem Mitarbeiter sprechen.'
+  const { manager, sink, sock } = await start({ room, teamRequest })
   t.after(() => manager.close())
   await sock.waitFor('caption', (m) => m.speaker === 'assistant' && /Was ist passiert/.test(m.text))
   await sleep(20)
@@ -126,6 +129,9 @@ test('room: a colleague joins, the assistant only listens; leaves, it carries on
   await sock.waitFor('colleague', (m) => m.present)
   assert.ok(sink.events.some((e) => e.type === 'colleague_changed' && e.present))
   const assistantBefore = sock.json().filter((m) => m.type === 'caption' && m.speaker === 'assistant').length
+
+  sock.deliver({type:'text', text:teamRequest})
+  assert.ok(!sock.json().some(m=>m.type==='ended'))
 
   room.audio!.guestSpeaks()
   await sock.waitFor('caption', (m) => m.speaker === 'guest' && m.final === true)

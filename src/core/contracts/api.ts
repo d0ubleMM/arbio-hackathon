@@ -284,6 +284,8 @@ export interface Engine {
     /** Native telephone reception uses duplex audio without camera, room or evidence recording. */
     audioOnly?: true
     onlyIfIdle?: boolean
+    /** The authenticated entry can continue into a case-bound team audio room. */
+    requestsTeamAudio?: (guestText: string) => boolean
     /** Admission only, e.g. whether the invitation is still in time to start a session. */
     shouldStart?: () => boolean
     /** Save the caller's redemption receipt synchronously before releasing newly issued credentials. */

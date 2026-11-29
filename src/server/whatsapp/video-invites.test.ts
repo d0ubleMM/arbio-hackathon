@@ -199,6 +199,25 @@ describe('guest WhatsApp camera invitations', () => {
     }
   })
 
+  it('retains only the original started tab for a long session, bounded across expiration and restart', () => {
+    const h = fixture(true),
+      token = h.db.issue(request)!,
+      attempt = randomUUID()
+    expect(h.db.claim(token, attempt, yes).kind).toBe('start')
+    expect(h.db.settle(token, attempt, session)).toBe(true)
+    const handoff = h.db.handoff(token, attempt, yes)
+    expect(handoff).toMatchObject({ sessionId: session.sessionId, binding: { caseId: request.caseId } })
+    h.advance(16 * 60_000)
+    const reopened = h.connect()
+    expect(reopened.claim(token, attempt, yes).kind).toBe('denied')
+    expect(reopened.handoff(token, attempt, yes)).toEqual(handoff)
+    expect(reopened.handoff(token, randomUUID(), yes)).toBeUndefined()
+    expect(reopened.handoff(token, attempt, () => false)).toBeUndefined()
+    h.advance(104 * 60_000)
+    expect(reopened.handoff(token, attempt, yes)).toBeUndefined()
+    expect(h.connect().handoff(token, attempt, yes)).toBeUndefined()
+  })
+
   it('consumes a definitive failure without preventing a freshly requested invitation', () => {
     const h = fixture(),
       token = h.db.issue(request)!,

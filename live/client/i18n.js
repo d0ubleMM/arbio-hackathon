@@ -1,6 +1,13 @@
 // UI strings in German and English. The assistant's own words come from the server in the session language.
 const STRINGS = {
   de: {
+    teamButton: 'Mit Team sprechen',
+    teamRequest: 'Ich möchte jetzt mit einem Mitarbeiter sprechen.',
+    teamTitle: 'Audiogespräch mit dem Team',
+    teamConnecting: 'Die Kamera ist aus. Dein Audiogespräch wird vorbereitet.',
+    teamUnavailable: 'Dieses Audiogespräch ist nicht mehr verfügbar.',
+    teamRetry: 'Die Verbindung zum Team konnte noch nicht hergestellt werden.',
+    retryTeam: 'Verbindung erneut versuchen',
     inviteNeeded: 'Bitte öffne deinen WhatsApp-Chat mit Arbio und bitte dort erneut um einen Video-Link.',
     inviteUsed: 'Dieser Video-Link wird bereits verwendet. Bitte frage im WhatsApp-Chat mit Arbio nach einem neuen Link.',
     startRetry: 'Der Live-Check konnte gerade nicht starten. Tippe noch einmal auf „Gespräch starten“.',
@@ -66,6 +73,13 @@ const STRINGS = {
     },
   },
   en: {
+    teamButton: 'Speak to the team',
+    teamRequest: 'I want to speak to a person.',
+    teamTitle: 'Audio call with the team',
+    teamConnecting: 'Your camera is off. We’re preparing your audio call.',
+    teamUnavailable: 'This audio call is no longer available.',
+    teamRetry: 'We couldn’t connect you to the team yet.',
+    retryTeam: 'Try the connection again',
     inviteNeeded: 'Open your WhatsApp chat with Arbio and ask for a new video link.',
     inviteUsed: 'This video link is already in use. Ask for a new link in your WhatsApp chat with Arbio.',
     startRetry: 'The live check could not start. Tap “Start conversation” to try again.',
