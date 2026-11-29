@@ -23,6 +23,7 @@ type Row = {
   reason: string | null
   crewScope: string | null
   crewExpires: number | null
+  emergencyUntil: number | null
 }
 export function callbackNotice(row: { pinRequest?: unknown; confirmationRequest?: unknown }): CallbackNotice | undefined {
   if (typeof row.confirmationRequest === 'string') return { kind: 'confirmation', requestId: row.confirmationRequest }
@@ -76,7 +77,7 @@ export function openWhatsAppStore(path: string) {
   if (!db.prepare('PRAGMA table_info(outbound)').all().some(c => c.name === 'askKey'))
     db.exec('ALTER TABLE outbound ADD COLUMN askKey TEXT')
   db.exec("UPDATE outbound SET state='held' WHERE state='cancelled' AND reason='handset_changed'")
-  for(const [column,type] of [['crewScope','TEXT'],['crewExpires','INTEGER'],['pinRequest','TEXT'],['confirmationRequest','TEXT'],['answerStep','TEXT'],['deliveredAt','INTEGER']]) {
+  for(const [column,type] of [['crewScope','TEXT'],['crewExpires','INTEGER'],['pinRequest','TEXT'],['confirmationRequest','TEXT'],['answerStep','TEXT'],['deliveredAt','INTEGER'],['emergencyUntil','INTEGER']]) {
     if(!db.prepare('PRAGMA table_info(outbound)').all().some(c=>c.name===column)) db.exec('ALTER TABLE outbound ADD COLUMN '+column+' '+type)
   }
   if (!db.prepare('PRAGMA table_info(inbound)').all().some(c => c.name === 'verificationAttempted'))
@@ -93,9 +94,28 @@ export function openWhatsAppStore(path: string) {
     enqueueCrew(key:string,phone:string,body:string,scope:CrewScope,expires:number){
       db.prepare("INSERT OR IGNORE INTO outbound(ref,phone,stay,body,crewScope,crewExpires) VALUES(?,?,'',?,?,?)").run(fingerprint(key),phone,body,JSON.stringify(scope),expires)
     },
-    accept(key: string, body: string, now: number) {
+    accept(key: string, body: string, now: number, emergency?: { key: string; phone: string; text: string; until: number }) {
       db.prepare('DELETE FROM inbound WHERE processed=1 AND received < ?').run(now - 2 * 86_400_000)
-      db.prepare('INSERT OR IGNORE INTO inbound(ref,body,received) VALUES(?,?,?)').run(key, body, now)
+      const insert = db.prepare('INSERT OR IGNORE INTO inbound(ref,body,received) VALUES(?,?,?)')
+      if (!emergency) { insert.run(key, body, now); return }
+      // The signed inbound and its reply survive a crash together. A replay cannot change the reply.
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        if (insert.run(key, body, now).changes === 1) {
+          db.prepare("INSERT OR IGNORE INTO outbound(ref,phone,stay,body,emergencyUntil) VALUES(?,?,'',?,?)")
+            .run(fingerprint(emergency.key), emergency.phone, emergency.text, emergency.until)
+        }
+        db.exec('COMMIT')
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+    },
+    readyEmergencies(now: number) {
+      return db.prepare(`SELECT o.* FROM outbound o WHERE o.emergencyUntil IS NOT NULL AND o.state='queued'
+        AND o.retryAt<=? AND NOT EXISTS (SELECT 1 FROM outbound prior WHERE prior.phone=o.phone
+        AND prior.emergencyUntil IS NOT NULL AND prior.rowid<o.rowid AND prior.state IN ('queued','sending'))
+        ORDER BY o.rowid LIMIT 16`).all(now) as Row[]
     },
     inbox(now: number) {
       return db
@@ -202,6 +222,10 @@ export function openWhatsAppStore(path: string) {
     hasReply(key: string) {
       return !!db.prepare('SELECT 1 FROM outbound WHERE ref=?').get(fingerprint(key))
     },
+    associateEmergency(key: string, caseId: CaseId) {
+      db.prepare('UPDATE outbound SET caseId=? WHERE ref=? AND emergencyUntil IS NOT NULL AND caseId IS NULL')
+        .run(caseId, fingerprint(key))
+    },
     cameraOffers(phone: string, stay: ReservationId, at: number, provider?: string): CaseId[] {
       // A lost delivery can be re-requested. Exclude offers submitted after this inbound message.
       const rows = db.prepare(`SELECT caseId FROM outbound WHERE phone=? AND stay=? AND askKey='live'
@@ -279,8 +303,8 @@ export function openWhatsAppStore(path: string) {
     ready(now: number) {
       return db
         .prepare(
-          `SELECT o.* FROM outbound o WHERE o.state='queued' AND o.retryAt<=? AND NOT EXISTS
-       (SELECT 1 FROM outbound prior WHERE prior.phone=o.phone AND prior.rowid<o.rowid AND prior.state IN ('queued','sending'))
+          `SELECT o.* FROM outbound o WHERE o.emergencyUntil IS NULL AND o.state='queued' AND o.retryAt<=? AND NOT EXISTS
+       (SELECT 1 FROM outbound prior WHERE prior.phone=o.phone AND (prior.rowid<o.rowid OR prior.emergencyUntil IS NOT NULL) AND prior.state IN ('queued','sending'))
        ORDER BY o.rowid LIMIT 32`,
         )
         .all(now) as Row[]
@@ -313,7 +337,8 @@ export function openWhatsAppStore(path: string) {
     issues() {
       return db
         .prepare(
-          "SELECT rowid AS id,caseId,state,reason FROM outbound WHERE state IN ('held','failed','uncertain') ORDER BY rowid DESC LIMIT 20",
+          `SELECT rowid AS id,caseId,state,reason,emergencyUntil IS NOT NULL AS emergency FROM outbound
+           WHERE state IN ('held','failed','uncertain') ORDER BY emergency DESC,rowid DESC LIMIT 20`,
         )
         .all()
     },

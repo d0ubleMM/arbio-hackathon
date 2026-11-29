@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { useI18n } from '../../app/i18n'
-type DeliveryIssue = { id: number; caseId: string | null; state: string; reason: string | null }
+type DeliveryIssue = { id: number; caseId: string | null; state: string; reason: string | null; emergency?: number }
 type Booking = { id: string; unit: string; checkIn: string }
 export function WhatsAppInvite() {
   const { lang } = useI18n()
@@ -67,7 +67,8 @@ export function WhatsAppInvite() {
       {outstanding > 0 && (
         <span className="quiet">
           {' '}
-          · {outstanding} {t('Zustellungen prüfen', 'deliveries to check')}
+          · {issues.some(issue => issue.emergency) && t('Zustellung von Notfallhinweisen prüfen. ', 'Check delivery of emergency guidance. ')}
+          {outstanding} {t('Zustellungen prüfen', 'deliveries to check')}
         </span>
       )}
       {open && (
@@ -85,7 +86,9 @@ export function WhatsAppInvite() {
             <ul className="desk-delivery-issues">
               {issues.map((item) => (
                 <li key={item.id}>
-                  {item.reason === 'handset_changed'
+                  {item.emergency
+                    ? t('Notfallhinweis: Zustellung unbestätigt. Bitte sofort prüfen.', 'Emergency guidance: delivery unconfirmed. Please check immediately.')
+                    : item.reason === 'handset_changed'
                     ? t('WhatsApp-Nummer gewechselt. Bitte die offene Nachricht im Fall prüfen.', 'WhatsApp number changed. Review the pending message in the case.')
                     : item.state === 'uncertain'
                     ? t('Bestätigung von Vonage steht aus.', 'Waiting for confirmation from Vonage.')

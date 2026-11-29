@@ -12,7 +12,7 @@ type Delivered = ReturnType<WhatsAppStore['prompt']>
 const codeDigits = /(?<!\d)\d(?:[\p{Zs}\t.\-–—]*\d){3,9}(?!\d)/gu
 const codeWords = new Set(('der die das mein meine unser dem den ein ich wir hier habe ist er es sie klar gerne lautet sind danke dank vielen bitte hallo ja okay ' +
   'the my our a i we have here you go this that its sure is it s your was received got just an and und von from für for thanks thank please ok hi hello yes ' +
-  'code codes otp pin sms tan einmalcode einmalpasswort bestätigungscode verification passcode number nummer ziffern digits rückruf callback').split(' '))
+  'code codes otp pin sms tan türcode einmalcode einmalpasswort bestätigungscode verification passcode number nummer ziffern digits rückruf callback').split(' '))
 
 function onlyCodeAndCourtesy(masked: string) {
   const words = masked.toLowerCase().match(/[\p{L}]+/gu) ?? []
@@ -23,7 +23,7 @@ export function mayContainGuestCode(text: string, awaitingCode = false): boolean
   if (callbackCode(text) || verificationCommand(text)?.kind === 'check') return true
   const masked = text.replace(codeDigits, '••••')
   return masked !== text && (awaitingCode || onlyCodeAndCourtesy(masked) ||
-    /\b(?:otp|tan|pin|code|sms|fallcode|einmalcode|bestätigungscode|einmalpasswort|verification|passcode|rückruf|callback)\b/iu.test(text))
+    /\b(?:otp|tan|pin|code|sms|türcode|fallcode|einmalcode|bestätigungscode|einmalpasswort|verification|passcode|rückruf|callback)\b/iu.test(text))
 }
 
 // Keep complaints useful without placing private keypad digits in any ticket, transcript or model input.
