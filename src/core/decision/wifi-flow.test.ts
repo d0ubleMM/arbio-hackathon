@@ -5,6 +5,7 @@ import { knowledgeApi } from '@core/knowledge'
 import { reconcilerApi } from '@core/reconciler'
 import { visibilityApi } from '@core/visibility'
 import { createEngine } from '@server/engine'
+import { ticketCreated } from '@core/state/fixtures'
 import { createHarness, S06 } from '@server/engine/io/test-support'
 import { failedWifiCheck, WIFI_CHECK } from '../wifi'
 import { decisionApi } from './index'
@@ -424,4 +425,24 @@ describe('reading a reply about the Wi-Fi', () => {
     expect(asksForOwnStep('Gibt es was Neues?')).toBe(false)
     expect(asksForOwnStep('Wann kommt jemand?')).toBe(false)
   })
+})
+
+it.each(['message', 'step result'])('a Wi-Fi recovery %s cannot answer a plumber’s completion check', async source => {
+  const { engine, id, say, submit, c } = await wifiCase()
+  try {
+    const job = ticketCreated(undefined, [id])
+    const ticketId = job.ticketId
+    await submit(job)
+    await submit({ type: 'ticket.work_reported', ticketId, contractorId: asId('plumber'), outcome: 'done',
+      details: {}, sourceMessageId: asId('tap-done'), confidence: 1 })
+    expect(c().resolution.workCheck?.jobs).toMatchObject([{ ticketId }])
+    if (source === 'message') await say('Das Internet läuft wieder.')
+    else await submit({ type: 'self_help.result', caseId: id, stepId: 'reconnect_device', worked: true, via: 'guest_report' })
+    expect(c().facts['wifi.restored']?.value).toBe(true)
+    expect(c().resolution.reportedWorked).toBeUndefined()
+    expect(engine.world().tickets[ticketId]?.status).toBe('done_unconfirmed')
+    expect(c().status).not.toBe('resolved')
+  } finally {
+    await engine.stop()
+  }
 })

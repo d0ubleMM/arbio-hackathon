@@ -1,5 +1,6 @@
 import { detectGuestEmergency } from '@core/guest-emergency'
 import { RESERVED_FACTS } from '@core/contracts'
+import { isConversationTurn, workCheckReference } from '@core/guest-turns'
 import type {
   CaseClassified,
   CaseHistoryImported,
@@ -153,7 +154,8 @@ const SPEAKER_OF: Record<TranscriptEntry['from'], ExtractionContext['conversatio
 /** The transcript before the entry that is being read; all of it if the text is not a transcript entry. */
 function linesBefore(caseState: CaseState, messageId: MessageId | undefined): TranscriptEntry[] {
   const index = messageId === undefined ? -1 : caseState.transcript.findIndex(entry => entry.id === messageId)
-  return index === -1 ? caseState.transcript : caseState.transcript.slice(0, index)
+  const before = index === -1 ? caseState.transcript : caseState.transcript.slice(0, index)
+  return before.filter(isConversationTurn)
 }
 
 /**
@@ -324,7 +326,7 @@ async function structuredAnswer(ctx: IoContext, caseState: CaseState, event: Eve
 
 export async function perceiveGuestMessage(ctx: IoContext, event: EventEnvelope<GuestMessageReceived>, world: WorldState): Promise<NewEvent[]> {
   const caseState = world.cases[event.payload.caseId]
-  if (caseState === undefined || detectGuestEmergency(event.payload.text)) return []
+  if (caseState === undefined || detectGuestEmergency(event.payload.text) || workCheckReference(caseState, event.payload)) return []
   if (event.payload.structured !== undefined) return structuredAnswer(ctx, caseState, event)
   // The web guest already explicitly requested the desk in this batch. A pure contact command
   // needs no provider round trip. A combined message about the incident still yields case facts.

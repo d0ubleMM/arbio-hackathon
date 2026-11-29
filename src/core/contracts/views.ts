@@ -1,4 +1,4 @@
-import type { CaseId, ContractorId, IsoTime, KnowledgeId, MediaId, MessageId, PlanId, QuestionId, RuleProposalId, TicketId, UnitId, BuildingId } from './ids'
+import type { CaseId, ContractorId, EventId, IsoTime, KnowledgeId, MediaId, MessageId, PlanId, QuestionId, RuleProposalId, TicketId, UnitId, BuildingId } from './ids'
 import type { CaseCategory, KnowledgeScope, LanguageTag, Money, NormalizedBox, Scope, Team, TicketPriority, TimeWindow } from './common'
 import type { AgentAction, CaseStatus, HandoverReason, QuestionKind, SignalKind } from './actions'
 import type { FactProvenance, FactValue, MediaKind, MediaPurpose, MediaVerdict } from './facts'
@@ -72,7 +72,7 @@ export type GuestAsk =
   | { kind: 'media'; purpose: MediaPurpose; prompt: string; maxVideoSeconds: number }
   | { kind: 'live_session'; prompt: string; openPoints: string[] }
   | { kind: 'self_help_result'; stepId: string; question: string }
-  | { kind: 'resolution'; question: string }
+  | { kind: 'resolution'; question: string; checkId?: EventId }
   | { kind: 'plan'; planId: PlanId; version: number }
   | { kind: 'human_offer'; prompt: string }
   | { kind: 'compensation'; ruleId: string; amount: Money; prompt: string }
@@ -100,6 +100,8 @@ export interface GuestCaseView {
   plan?: GuestPlanCard
   messages: GuestMessage[]
   pendingAsk?: GuestAsk
+  /** A message the guest can send to request a fresh question about the same completed work. */
+  renewWorkCheckText?: string
   safetyNote?: string
   canRequestHuman: boolean
   /** The guest web page can open WhatsApp to request a camera invitation for this case. */
@@ -269,6 +271,7 @@ export interface StaffCaseView {
   messages: {
     id: MessageId
     from: 'guest' | 'agent' | 'staff' | 'automation'
+    earlierWorkCheckFeedback?: boolean
     sentBy?: string
     historical?: boolean
     text: string

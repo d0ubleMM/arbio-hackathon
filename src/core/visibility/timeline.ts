@@ -107,7 +107,7 @@ function caseLine(p: EventPayload, directory: Directory): Line | undefined {
     case 'case.history_imported':
       return { text: `${p.messages.length} earlier message(s) taken over from the channel manager` }
     case 'guest.message_received':
-      return { text: `Guest: ${oneLine(p.text, 140)}` }
+      return { text: `${p.supersededWorkCheck ? 'Guest feedback on an earlier completion check' : 'Guest'}: ${oneLine(p.text, 140)}` }
     case 'guest.media_received':
       if (!p.capturedLive) return { text: `Guest sent a ${p.kind}` }
       return { text: `Guest sent a ${p.kind} (${p.origin === 'live_session' ? 'recorded in the live session' : 'camera capture reported by the app'})` }

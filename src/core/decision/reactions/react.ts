@@ -1,7 +1,11 @@
 import { detectGuestEmergency } from '../../guest-emergency'
-import { viewOf } from '../case-view'
+import { isConversationTurn, isGuestTurn, workCheckReference } from '../../guest-turns'
+import { guestUnaware, viewOf } from '../case-view'
+import { handoverOnly } from '../menu'
+import { selfHelpMayResolve } from '../../ticket-desk'
 import { keyBoxUnavailable } from '../execute-office'
-import { instructGuest } from '../execute-guest'
+import { checkResolution, instructGuest } from '../execute-guest'
+import { renewWorkCheckText } from '../../visibility/guest-asks'
 import { effectiveFacts } from '../facts'
 import { nightLineFor, nightPhone } from '../night-phone'
 import { currentCompensationEntry, guestPlanSteps } from '../../compensation-request'
@@ -147,7 +151,7 @@ function wifiResultFromFacts(input: ReactionInput<FactsAsserted>, c: CaseState):
   if (p.source !== 'perception' || !agentMaySpeak(c) || c.resolution.reportedWorked === true) return []
   const restored = p.assertions.find(a => a.key === 'wifi.restored' && typeof a.value === 'boolean' && (a.confidence ?? 1) >= 0.6)
   const step = c.selfHelp.at(-1)
-  const last = c.transcript.at(-1)
+  const last = c.transcript.findLast(isConversationTurn)
   if (last?.from !== 'guest' || last.historical) return []
   // A working connection is only one fact. Closing also requires a report about the whole
   // request in this turn. A previous positive fact can persist when only the guest's intent changes.
@@ -170,7 +174,7 @@ function wifiResultFromFacts(input: ReactionInput<FactsAsserted>, c: CaseState):
 
 /** The guest's last message of this Wi-Fi episode says in its own words that the connection is still down. */
 function guestSaidWifiFailed(c: CaseState): boolean {
-  const last = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(turn => turn.from === 'guest')
+  const last = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(isGuestTurn)
   if (last === undefined) return false
   return wifiReply(last.text) === 'failed' || shortWifiAnswer(last.text) === false || reportsFailedWifiStep(last.text) || saysStillBroken(last.text)
 }
@@ -195,7 +199,14 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
       if (c && emergency) {
         return emit(input(payload), emergencyHandover(world, c, deps, emergency.kind, emergency.language))
       }
-      if (payload.arrivalReply) return []
+      if (payload.arrivalReply || payload.supersededWorkCheck) return []
+      if (workCheckReference(c, payload)) {
+        const view = viewOf(world, payload.caseId, deps)
+        if (view && agentMaySpeak(view.case) && !guestUnaware(view.case) && !handoverOnly(view) && renewWorkCheckText(view.case, { world, language: view.case.language, playbook: view.playbook ?? undefined, rules: deps.policyRules })) {
+          return checkResolution(view).map(result => ({ ...result, causedBy: event.id }))
+        }
+        return []
+      }
       return [...onGuestMessage(input(payload)), ...onGuestMessageLookup(input(payload))]
     }
     case 'stay.changed':
@@ -214,7 +225,7 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
       // Perception read "I am at the key box" from wording the pattern above does not know: after the guest was
       // sent there, their own words confirm it. The code itself still needs the one-time code.
       if (!handover.length && c?.playbookId === 'access' && c.status !== 'resolved' && payload.source === 'perception' &&
-          c.facts['access.inside']?.value !== true && c.transcript.at(-1)?.from === 'guest' &&
+          c.facts['access.inside']?.value !== true && c.transcript.findLast(isConversationTurn)?.from === 'guest' &&
           payload.assertions.some(a => a.key === 'access.at_backup_key' && a.value === true && a.provenance === 'inferred' && (a.confidence ?? 1) >= 0.6) &&
           c.facts['access.at_backup_key']?.provenance === 'inferred' &&
           (c.selfHelp.some(s => s.stepId === 'go_to_backup_key') || c.systemActions.some(s => s.ruleId === 'send_backup_key_directions'))) {
@@ -311,5 +322,11 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
 }
 
 export function react(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewEvent[] {
-  return dispatch(world, event, deps)
+  // A reaction may infer recovery from a message, a successful step or a new fact.
+  // Only an explicit guest answer may confirm a completed visit.
+  return dispatch(world, event, deps).filter(({ payload }) => {
+    if (payload.type !== 'resolution.reported' || !payload.worked) return true
+    const c = caseOf(world, payload.caseId)
+    return c !== undefined && selfHelpMayResolve(world, c)
+  })
 }
