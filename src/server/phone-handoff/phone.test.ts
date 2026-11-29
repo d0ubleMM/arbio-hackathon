@@ -746,6 +746,52 @@ it('relays audio without recording on the private call, rejects another operator
   }
 })
 
+function audioClients(f: Awaited<ReturnType<typeof fixture>>, guest: string, staff: string, callId: string) {
+  const connection = { guest: randomUUID(), staff: randomUUID() }
+  return (side: 'guest' | 'staff', query = '', conn = connection[side]) =>
+    f.svc().app.request(new URL((side === 'staff' ? staff : guest) + '/call/audio' + query, origin), {
+      method: 'POST',
+      headers: {
+        ...(side === 'staff' ? f.staff : {}),
+        'x-requested-with': 'backoffice',
+        'content-type': 'audio/l16;rate=24000;channels=1',
+        'x-call-id': callId,
+        'x-audio-sequence': '1',
+        'x-audio-cursor': '0',
+        'x-audio-connection': conn,
+      },
+      body: Buffer.alloc(0),
+    })
+}
+
+it.each([true, false])('remembers whether microphones were connected across a service restart (connected=%s)', async (connected) => {
+  const f = await fixture(false, false, false, true)
+  try {
+    const token = (await f.svc().invite(f.id, phone))!.match(/\/phone\/([\w.-]+)/)![1]
+    const guest = '/api/phone/web/' + token, staff = '/api/staff/cases/' + f.id + '/phone/browser'
+    const callId = callLifecycle(f.deps.engine.eventsOfCase(f.id)).callId!
+    await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
+    await f.parse(f.post(guest + '/consent', { transcription: true }))
+    await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
+    await f.parse(f.post(staff + '/call/turn', { callId, key: randomUUID(), text: 'I will send housekeeping.' }, f.staff))
+    await f.parse(f.post(guest + '/call/turn', { callId, key: randomUUID(), text: 'Yes, please.' }))
+    if (connected) {
+      const packet = audioClients(f, guest, staff, callId)
+      expect((await packet('guest')).status).toBe(204)
+      expect((await packet('staff')).headers.get('x-audio-peer')).toBe('1')
+      expect((await packet('staff', '?leave=1')).status).toBe(204)
+    }
+    await f.restart()
+    expect((await f.post(guest + '/end', {})).status).toBe(204)
+    expect((await panelView(f)).callTicketFiling).toEqual({
+      ref: token.split('.')[0], status: 'operator', ticketIds: [], ...(!connected && { draftReady: true }),
+    })
+    expect(Object.values(f.deps.engine.world().tickets)).toHaveLength(0)
+  } finally {
+    await f.close()
+  }
+})
+
 it('waits for the other microphone’s final authenticated turn before automatic filing', async () => {
   const f = await fixture(false, false, false, false)
   try {
@@ -756,21 +802,7 @@ it('waits for the other microphone’s final authenticated turn before automatic
     await f.parse(f.post(staff + '/consent', { transcription: true }, f.staff))
     await f.parse(f.post(guest + '/consent', { transcription: true }))
     await f.parse(f.post(staff + '/call/join', { callId }, f.staff))
-    const connection = { guest: randomUUID(), staff: randomUUID() }
-    const packet = (side: 'guest' | 'staff', query = '', conn = connection[side]) =>
-      f.svc().app.request(new URL((side === 'staff' ? staff : guest) + '/call/audio' + query, origin), {
-        method: 'POST',
-        headers: {
-          ...(side === 'staff' ? f.staff : {}),
-          'x-requested-with': 'backoffice',
-          'content-type': 'audio/l16;rate=24000;channels=1',
-          'x-call-id': callId,
-          'x-audio-sequence': '1',
-          'x-audio-cursor': '0',
-          'x-audio-connection': conn,
-        },
-        body: Buffer.alloc(0),
-      })
+    const packet = audioClients(f, guest, staff, callId)
     await packet('guest')
     await packet('staff')
     await f.parse(

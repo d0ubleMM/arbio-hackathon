@@ -33,6 +33,7 @@ type Row = {
   bridge: number
   operator_filing: number
   draft_ready: number
+  peer_connected: number | null
   consent_after: number
   consent_revision: number
   incomplete: number
@@ -68,6 +69,13 @@ export function createBrowserCalls({
   if (!columns.includes('consent_revision')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_revision INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('consent_after')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN consent_after INTEGER NOT NULL DEFAULT 0')
   if (!columns.includes('video_scope')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN video_scope TEXT')
+  if (!columns.includes('peer_connected')) db.exec('ALTER TABLE phone_web_sessions ADD COLUMN peer_connected INTEGER')
+  // A restart drops the relay and its final microphone acknowledgements. Older rows have no connection history.
+  db.prepare(`UPDATE phone_web_sessions SET
+    incomplete=CASE WHEN peer_connected=1 OR
+      ((bridge=1 OR video_scope IS NOT NULL OR operator_filing=1) AND guest_ok IS NOT NULL AND staff_ok IS NOT NULL)
+      THEN 1 ELSE incomplete END, peer_connected=0
+    WHERE state='waiting' AND expires>? AND (peer_connected=1 OR peer_connected IS NULL)`).run(+deps.clock.now())
   if (operatorFiling) {
     // Older browser invitations always stored automatic filing. An open invitation must respect the desk's mode.
     // A plain room that already accepted notes did not track every missing segment in those versions.
@@ -97,7 +105,7 @@ export function createBrowserCalls({
     finished: Promise<void>
   }
   const closing = new Map<CaseId, Closing>()
-  const connectedScopedCalls = new Set<string>()
+  const markPeerConnected = db.prepare("UPDATE phone_web_sessions SET peer_connected=1 WHERE id=? AND state='waiting' AND peer_connected=0")
   let transfers = 0
   const unsubscribe = deps.engine.subscribe((events) => {
     for (const { payload } of events) {
@@ -191,7 +199,7 @@ export function createBrowserCalls({
     }
     const peer = relay.connection(id, row.id, guestHangup ? 'staff' : 'guest')
     if (!peer || row.guest_ok !== 1 || row.staff_ok !== 1)
-      return complete(id, who, expected, guestHangup, !connectedScopedCalls.has(row.id) || !!peer)
+      return complete(id, who, expected, guestHangup, !row.peer_connected || !!peer)
     let acknowledge!: (ok: boolean) => void
     const gate = new Promise<boolean>((resolve) => {
       acknowledge = resolve
@@ -291,7 +299,6 @@ export function createBrowserCalls({
       AND consent_revision=? AND NOT EXISTS (SELECT 1 FROM phone_pending_voice_turns WHERE room=?)
     ) WHERE id=? AND state='waiting'`).run(nextState, Number(hasBothSpeakers), r.consent_revision, r.id, r.id)
     db.prepare('DELETE FROM phone_pending_voice_turns WHERE room=?').run(r.id)
-    connectedScopedCalls.delete(r.id)
   }
   const rooms =
     deps.redactor &&
@@ -401,7 +408,7 @@ export function createBrowserCalls({
     if (!available(row) || row.state !== 'waiting') {
       if (ref && db.prepare('SELECT 1 FROM phone_web_sessions WHERE id=?').get(ref)) return
       db.prepare(
-        'INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge,operator_filing,video_scope) VALUES(?,?,?,?,?,?,?)',
+        'INSERT INTO phone_web_sessions(id,case_id,sender,expires,bridge,operator_filing,video_scope,peer_connected) VALUES(?,?,?,?,?,?,?,0)',
       ).run(
         ref ?? randomUUID(),
         id,
@@ -632,7 +639,7 @@ export function createBrowserCalls({
           c.req.query('leave') === '1',
           trackPeer ? ()=>{const row=authorize();return !!row && ownsCall(row)} : undefined,
         )
-        if (trackPeer && result.headers.get('x-audio-peer') === '1') connectedScopedCalls.add(r.id)
+        if (trackPeer && !latest.peer_connected && result.headers.get('x-audio-peer') === '1') markPeerConnected.run(r.id)
         return result
       } finally {
         transfers--
