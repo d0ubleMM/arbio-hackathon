@@ -448,9 +448,10 @@ function CaseConversation({ view, lang, busy, onMessage, draft, setDraft, compos
       </form>
       {callError && <div>
         <p role="alert">{lang === 'de' ? 'Die Nachricht kann bereits angekommen sein. Prüfe den Verlauf. Du kannst den Versand erneut versuchen oder den lokalen Entwurf verwerfen.' : 'The message may already have arrived. Check the conversation, then retry or discard the local draft.'}</p>
-        <button type="button" className="btn btn--secondary" disabled={sending} onClick={() => {
+        <button type="button" className="btn btn--secondary" disabled={sending} onClick={async () => {
           const turn = pending.current
-          if (turn) turn.target.discard(turn.key)
+          if (turn && !await turn.target.discard(turn.key)) return
+          if (pending.current !== turn) return
           pending.current = null
           setCallError(false)
           setDraft('')
