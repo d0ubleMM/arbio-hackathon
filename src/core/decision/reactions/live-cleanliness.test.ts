@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { asId, isoTime } from '@core/contracts'
 import type { CaseId, ContractorId, LiveCleanlinessComparison, LiveInspectionResult, MediaId, TicketCreated, TicketId } from '@core/contracts'
+import { ticketCreated } from '../../state/fixtures'
 import { ticketPhase } from '../../reconciler/tickets'
 import { absorbLiveResult } from './live'
 import { Harness, openCase, S01, testDeps } from './test-support'
@@ -61,6 +62,44 @@ describe('live comparison into cleaning work', () => {
     expect(jobs()).toHaveLength(1)
     expect(jobs()[0].brief.problem).toContain(current.observation)
   })
+
+  it.each(['before photo arrives', 'before photo unavailable', 'different surface', 'different room', 'completed clean', 'closed clean'] as const)(
+    'matches an open cleaning finding when the reference changes: %s', scenario => {
+      const { h, inspect, jobs, finish } = fixture()
+      const sourceId = asId<TicketId>('source-visit')
+      const crewId = asId<ContractorId>('source-crew')
+      const area = 'bathroom'
+      const observation = 'Dust on the basin next to the faucet.'
+      h.given(ticketCreated(sourceId, [id], { team: 'maintenance', scope: { level: 'reservation', ...S01 } }),
+        { type: 'ticket.accepted', ticketId: sourceId, contractorId: crewId })
+      Object.assign(h.world.tickets[sourceId], { visitEvidence: [{ caseId: id, ticketId: sourceId, contractorId: crewId,
+        visitId: 'visit-before', phase: 'before', kind: 'photo', mediaId: 'crew-photo', subject: area,
+        recordedAt: '2026-11-28T09:05:00.000Z' }] })
+      const standalone: LiveCleanlinessComparison = { verdict: 'unclear', sameArea: false, observation: 'No baseline.',
+        currentDirt: { area: scenario === 'different room' ? 'kitchen' : area,
+          observation: scenario === 'different surface' ? 'Dust on the floor by the door.' : observation } }
+      const backed: LiveCleanlinessComparison = { verdict: 'dirty', sameArea: true, observation,
+        currentDirt: { area, observation }, referencePurpose: 'before_work', sourceTicketId: sourceId, referenceMediaId: 'crew-photo' }
+      const first = scenario === 'before photo unavailable' ? backed : standalone
+      const second = first === backed ? standalone : backed
+      const cleaning = () => jobs().filter(ticket => ticket.team === 'cleaning')
+      inspect(first)
+      const existing = cleaning()[0]!
+      if (scenario === 'completed clean') {
+        finish(existing.id)
+        h.at('2026-11-28T11:00:00Z')
+      } else if (scenario === 'closed clean') {
+        h.given({ type: 'ticket.closed', ticketId: existing.id, reason: 'guest_confirmed' })
+      }
+      inspect(second)
+      inspect(second)
+      if (scenario === 'before photo arrives' || scenario === 'before photo unavailable') {
+        expect(cleaning().map(ticket => ticket.id)).toEqual([existing.id])
+      } else {
+        expect(cleaning()).toHaveLength(2)
+      }
+    },
+  )
 
   it('files one job for the stay, keeps access private, and reuses it on another inspection', () => {
     const { inspect, jobs, h } = fixture()

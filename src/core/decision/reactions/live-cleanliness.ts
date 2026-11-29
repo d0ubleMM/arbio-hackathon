@@ -17,6 +17,20 @@ function relevantCleaning(c: CaseState, t: TicketState, comparison: Comparison, 
   return t.brief.evidence.some(item => item.mediaId === comparison.referenceMediaId)
 }
 
+const findingText = (text: string | undefined): string => (text ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase()
+
+/** A later comparison can gain or lose a crew reference. Reuse an open job only if
+ * both its reported location and its actual finding still identify the same spot. */
+function sameFindingAcrossSources(c: CaseState, ticket: TicketState, sourceId: string | undefined, area: string | undefined, observation: string): boolean {
+  if (!area || !observation || !ownCleaningWork(c, ticket) || !liveCleaningJob(ticket) || ticket.team !== 'cleaning' || !ticket.needsAccess ||
+      ticket.status === 'closed' || ticket.status === 'done_unconfirmed') return false
+  const [kind, recordedCase, recordedSource] = ticket.dedupeKey.split('|')
+  if (kind !== 'live-cleaning' || recordedCase !== encodeURIComponent(c.id) || recordedSource === undefined ||
+      Boolean(recordedSource) === Boolean(sourceId)) return false
+  return findingText(ticket.brief.problem[0]) === findingText(area) &&
+    findingText(ticket.brief.problem[1]) === findingText(observation)
+}
+
 export function cleaningOutcome(world: WorldState, p: LiveSessionCompleted, deps: CoreDeps): NewEvent[] {
   const emit = (payloads: EventPayload[]): NewEvent[] => payloads.map(payload => ({ actor: LIVE_ACTOR, payload }))
   const comparison = p.cleanlinessComparison
@@ -38,9 +52,10 @@ export function cleaningOutcome(world: WorldState, p: LiveSessionCompleted, deps
   if (done && (!lastDone || !c.liveSession.startedAt || c.liveSession.startedAt < lastDone)) return []
   const dirty = comparison.verdict === 'dirty' || !!comparison.currentDirt
   if (dirty && place) {
-    const active = matching.find(t => t.status !== 'closed' && t.status !== 'done_unconfirmed')
-    if (active) return emit([note('Für die gezeigte Stelle ist die Reinigung bereits beauftragt.', 'There is already a cleaning request for the spot you showed.', 'status')])
     const observation = comparison.currentDirt?.observation || comparison.observation
+    const active = matching.find(t => t.status !== 'closed' && t.status !== 'done_unconfirmed') ??
+      tickets.find(t => sameFindingAcrossSources(c, t, comparison.sourceTicketId, area, observation))
+    if (active) return emit([note('Für die gezeigte Stelle ist die Reinigung bereits beauftragt.', 'There is already a cleaning request for the spot you showed.', 'status')])
     const scope = scopeFor('reservation', c)
     const ticketId = deps.ids.next('ticket')
     const job: EventPayload = {
