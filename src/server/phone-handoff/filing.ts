@@ -3,11 +3,14 @@ import {
   asId,
   isoTime,
   type MessageId,
+  type CaseState,
+  type TicketCreated,
   type CaseId,
   type HttpDeps,
   type NewEvent,
   type StaffId,
 } from '@core/contracts'
+import { CALL_INTAKE_RULE, DESK_PLAYBOOK } from '@core/ticket-desk'
 import { compensationRequest } from '@core/compensation-request'
 import { interpretStaffSteps } from '../voice-handover/interpret'
 import { proposalStep, type ProposedStep } from '../voice-handover/proposal'
@@ -74,6 +77,31 @@ export function filePhoneAgreements(
     : []
   return fileAgreedTurns(deps, caseId, staffId, call, turns, true)
 }
+/** The team recorded here is a recommendation. Commissioning starts with a staff transfer in the desk. */
+function deskIntakeTicket(deps: HttpDeps, c: CaseState, call: string, steps: ProposedStep[], guestIssue?: string): TicketCreated {
+  const de = c.language.startsWith('de')
+  const labels = de
+    ? {maintenance:'Haustechnik', cleaning:'Reinigung', local_team:'Team vor Ort'}
+    : {maintenance:'Maintenance', cleaning:'Cleaning', local_team:'Local team'}
+  const problem: string[] = []
+  const teams: string[] = []
+  for (const {action, evidence} of steps) {
+    if (action.kind !== 'task' || action.task === 'guest_update') continue
+    const label = labels[action.task]
+    teams.push(label)
+    problem.push(label + ' · ' + evidence)
+  }
+  if (guestIssue) problem.push((de ? 'Gast: ' : 'Guest: ') + guestIssue)
+  const detail = (guestIssue || steps[0]!.evidence).replace(/\s+/g, ' ').trim()
+  const title = (teams.join(', ') + ' · ' + detail).slice(0, 160)
+  return { type:'ticket.created', ticketId:deps.ids.next('ticket'), caseIds:[c.id],
+    scope:{level:'unit',unitId:c.unitId,buildingId:c.buildingId}, team:'guest_comms',
+    category:c.category ?? 'other', title, guestLabel:title, priority:'normal', needsAccess:true,
+    brief:{problem,tried:[],equipment:[],missingEquipment:[],evidence:[],access:{mode:'unknown'},likelyParts:[]},
+    derivedFrom:{playbookId:DESK_PLAYBOOK,playbookVersion:1,workRuleId:CALL_INTAKE_RULE},
+    dedupeKey:'call-intake/' + call }
+}
+
 export async function fileAgreedTurns(
   deps: HttpDeps,
   caseId: CaseId,
@@ -81,7 +109,7 @@ export async function fileAgreedTurns(
   call: string,
   turns: CallTurn[],
   providerTranscript = false,
-  guards: { sameCall?: () => boolean; mayFile?: () => boolean } = {},
+  guards: { sameCall?: () => boolean; mayFile?: () => boolean; deskIntake?: boolean } = {},
   remainingRetries = 2,
 ): Promise<{ state: 'filed' | 'review'; tickets: string[] }> {
   const w = deps.engine.world(),
@@ -163,7 +191,13 @@ export async function fileAgreedTurns(
   }
   const result: string[] = []
   const events: NewEvent[] = []
-  if (!ambiguous) {
+  if (!ambiguous && guards.deskIntake) {
+    const lastIssue = turns.findLast(turn =>
+      turn.speaker === 'guest' && turn.reliable && turn.text.trim() && !yes.test(turn.text.trim()))
+    const ticket = deskIntakeTicket(deps, c, call, unique, lastIssue ? redact(lastIssue.text).slice(0, 500) : undefined)
+    events.push({actor:{kind:'system',component:'case-phone'},payload:ticket})
+    result.push(ticket.ticketId)
+  } else if (!ambiguous) {
     const actions = createVoiceHandover({ ...deps, redactor: deps.redactor }).followUpEvents
     for (const step of unique) {
       if (step.action.kind !== 'task') continue
@@ -265,8 +299,10 @@ export async function fileAgreedTurns(
         caseId,
         messageId: asId<MessageId>('phone-followup-' + call),
         kind: 'status',
-        text: de
-          ? 'Die vereinbarte Aufgabe für ' +
+        text: guards.deskIntake
+          ? de ? 'Wir haben Ihr Anliegen im Service Desk aufgenommen. Unser Team prüft die Beauftragung und hält Sie auf dem Laufenden.'
+            : 'We have logged your request with the service desk. Our team will review the work and keep you updated.'
+          : de ? 'Die vereinbarte Aufgabe für ' +
             names.join(' und ') +
             ' ist im Auftrag erfasst. Wir halten Sie hier auf dem Laufenden.'
           : 'We have recorded the work agreed with ' +

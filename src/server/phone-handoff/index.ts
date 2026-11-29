@@ -98,6 +98,7 @@ export function createCasePhoneHandoff({
   agentCalling,
   nativeLive,
   operatorFiling = true,
+  deskIntake = false,
   resolveWhatsAppCase,
   provider,
   resolveSender,
@@ -111,6 +112,7 @@ export function createCasePhoneHandoff({
   agentCalling?: boolean
   nativeLive?: LiveInspectionService
   operatorFiling?: boolean
+  deskIntake?: boolean
   nativeCalling?: NativeWhatsAppCallingConfig
   resolveWhatsAppCase?: (phone: string) => CaseState | undefined
   provider?: PhoneProvider
@@ -183,7 +185,7 @@ export function createCasePhoneHandoff({
   }
   let reception: ReturnType<typeof createNativeReception> | undefined
   const browser = createBrowserCalls({
-    deps, db, boundSender: id => boundSender(id) ?? cloudBridge?.sender(id), videoSender: resolveVideoSender, transcribe, operatorFiling,
+    deps, db, boundSender: id => boundSender(id) ?? cloudBridge?.sender(id), videoSender: resolveVideoSender, transcribe, operatorFiling, deskIntake,
     caseReserved: (id: CaseId): boolean => agentRooms.reserved(id) || reception?.busy(id) === true || cloudBridge?.busy(id) === true,
     bridgeActive: (ref: string): boolean => agentRooms.active(ref) || reception?.active(ref) === true || cloudBridge?.active(ref) === true,
   })
