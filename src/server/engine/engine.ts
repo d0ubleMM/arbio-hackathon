@@ -1,6 +1,7 @@
 import { guestRequestedCompensation } from '@core/compensation-request'
 import { guestOwnsCase } from '@core/guest-access'
 import { liveCaseAccessible } from '@core/live-access'
+import { currentCleaningComparison } from '@core/live-cleanliness'
 import { confirmedEntry } from '@core/decision/reactions/plan'
 import { isoTime } from '@core/contracts'
 import { PhotoPreparationBusy } from './io/photo-capacity'
@@ -410,15 +411,22 @@ export function createEngineWithIo(deps: EngineDeps, io: EngineIoWithOptionalPre
       }
       // Camera observations cannot establish that the guest has regained internet access.
       // Restoration is handled by the guest's transcript or their explicit confirmation.
-      const feedback = caseState.playbookId === 'wifi' ? {
+      let feedback = caseState.playbookId === 'wifi' ? {
         ...result,
         selfHelp: (result.selfHelp ?? []).filter(step => step.worked === false &&
           result.transcript?.some(line => line.speaker === 'guest' && stillBroken.test(line.text))),
       } : result
+      const comparison = feedback.cleanlinessComparison
+      if (comparison) {
+        feedback = { ...feedback, cleanlinessComparison: currentCleaningComparison(
+          caseState, session.sessionId, comparison, loop.eventsOfCase(caseId),
+        ) }
+      }
       const events = await guarded(logger, 'decision.absorbLiveResult', () => core.decision.absorbLiveResult(loop.world(), caseId, feedback, mediaIds, coreDeps), {
         caseId,
       })
-      await loop.run(events)
+      // The receipt, ticket and guest response must survive a restart together. A retry observes all of them or none.
+      await loop.run(events, { atomic: result.cleanlinessComparison !== undefined })
     })
   }
 

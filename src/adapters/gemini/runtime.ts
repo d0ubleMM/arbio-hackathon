@@ -17,6 +17,7 @@ export type TaskName =
   | 'cleaning_comparison'
   | 'contractor_message'
   | 'staff_answer'
+  | 'ticket_draft'
   | 'external_message'
   | 'decision'
   | 'decision_topic'

@@ -208,6 +208,9 @@ export interface CaseState {
   humanOffer?: { at: IsoTime; reason: SignalKind | 'agent_choice'; accepted?: boolean }
   liveSession?: {
     status: 'offered' | 'started' | 'completed'
+    startedAt?: IsoTime
+    cleanlinessComparison?: import('./events').LiveSessionCompleted['cleanlinessComparison']
+    comparisonGuestInputCount?: number
     sessionId?: string
     openPoints: string[]
     endReason?: LiveEndReasonCode

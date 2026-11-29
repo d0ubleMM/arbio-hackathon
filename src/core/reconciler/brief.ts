@@ -545,7 +545,7 @@ function windowOf(c: CaseState): TimeWindow | undefined {
   return { from: isoTime(new Date(fromMs)), to: isoTime(new Date(toMs)) }
 }
 
-function accessOf(cases: readonly CaseState[], scope: Scope): CraftsmanBrief['access'] {
+export function accessOf(cases: readonly CaseState[], scope: Scope): CraftsmanBrief['access'] {
   // A building-wide job needs nobody's flat; a flat job takes the access of its own guest.
   const relevant = scope.level === 'building' ? [] : cases
   for (const c of relevant) {

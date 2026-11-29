@@ -324,7 +324,7 @@ const CHECKS: Record<EventType, (ctx: Ctx) => void> = {
 
   'live.session_started': ({ before, next, at }) => {
     const c = next.cases[C1]
-    expect(c.liveSession).toStrictEqual({ status: 'started', sessionId: 'live_1', openPoints: [], missingEvidence: [] })
+    expect(c.liveSession).toStrictEqual({ status: 'started', startedAt: at, sessionId: 'live_1', openPoints: [], missingEvidence: [] })
     expect(c.status).toBe(before.cases[C1].status)
     expect(c.lastGuestActivityAt).toBe(at)
   },
