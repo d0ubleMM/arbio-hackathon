@@ -3,6 +3,7 @@ import { useParams } from 'react-router'
 import { VoiceHandover, type CallComposerSend } from './VoiceHandover'
 type Info = {
   configured: boolean
+  whatsAppCall?: { state: 'ringing' | 'connected' | 'ended' | 'missed'; startedAt: string; updatedAt: string }
   mode?: 'browser' | 'callback'
   callbackId?: string
   confirmed?: boolean
@@ -136,13 +137,30 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
   const deskCall = caseId && <VoiceHandover caseId={caseId} language={language}
     onInsert={onInsert} canInsert={canInsert} returnFormId={returnFormId}
     returnFormRef={returnFormRef} onCallChange={onCallChange} />
-  if (caseId && !info.state) return deskCall
+  const native = info.whatsAppCall
+  const nativeLabels = {
+    ringing: t('Verbindung zum Serviceteam wird aufgebaut', 'Connecting to the service team'),
+    connected: t('Mit dem Serviceteam verbunden', 'Connected to the service team'),
+    ended: t('Gespräch beendet', 'Call ended'),
+    missed: t('Keine bestätigte Verbindung zum Serviceteam', 'No confirmed connection to the service team'),
+  }
+  const nativeStatus = caseId && native && (
+    <section className="case-phone" aria-live="polite">
+      <h3>{t('Eingehender WhatsApp-Anruf', 'Incoming WhatsApp call')}</h3>
+      <p>{nativeLabels[native.state]} · <time dateTime={native.updatedAt}>
+        {new Date(native.updatedAt).toLocaleString(de ? 'de-DE' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' })}
+      </time></p>
+    </section>
+  )
+  if (caseId && !info.state) return <>{nativeStatus}{deskCall}</>
   const state = info.state && labels[info.state]
   const live = info.state === 'waiting' || info.state === 'requested'
   const browser = info.mode === 'browser'
   const phoneFinished = ['filed', 'review', 'unrecorded', 'no_answer', 'failed', 'expired'].includes(info.state ?? '')
   const ownChoice = token ? info.guestConsent : info.staffConsent
   return (
+    <>
+    {nativeStatus}
     <section className="case-phone" aria-live="polite">
       <h3>
         {browser
@@ -252,6 +270,7 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
       )}
       {(!browser || phoneFinished) && deskCall}
     </section>
+    </>
   )
 }
 export function StaffPhone(props: ContactProps & { caseId: string; language: string }) {

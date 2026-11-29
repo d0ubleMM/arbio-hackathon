@@ -333,6 +333,8 @@ export async function performVerification(ctx: IoContext, event: EventEnvelope<V
   const caseState = world.cases[caseId]
   const guest = caseState === undefined ? undefined : guestOf(ctx, caseState.reservationId)
   const fail = (): NewEvent[] => {
+    // A failed replacement must not leave the old code usable from another guest channel.
+    deps.verificationRequests.clear(caseId, purpose)
     const payload: VerificationCompleted = { type: 'verification.completed', caseId, purpose, ok: false, attempts: 0 }
     return [newEvent(EFFECTS_ACTOR, payload, event)]
   }
@@ -346,6 +348,6 @@ export async function performVerification(ctx: IoContext, event: EventEnvelope<V
   const channel = event.payload.channel === 'email' ? 'sms' : event.payload.channel
   const started = await attempt(ctx, 'verification start', { caseId, purpose }, () => deps.channels.verification.start({ toE164: phone, channel, locale: caseState?.language ?? guest.language, brand: BRAND }), undefined)
   if (started === undefined || typeof started.requestId !== 'string' || started.requestId.length === 0) return fail()
-  if (!deps.verificationRequests.save({ caseId, purpose, requestId: started.requestId, createdAt: ctx.now(), recipient: phone, entryConfirmationId: entry?.confirmationId })) return fail()
+  if (!deps.verificationRequests.save({ caseId, purpose, requestId: started.requestId, createdAt: ctx.now(), recipient: phone, requestEventId: event.id, entryConfirmationId: entry?.confirmationId })) return fail()
   return [newEvent(EFFECTS_ACTOR, { type: 'outbound.delivered', effectId }, event)]
 }

@@ -6,6 +6,7 @@ interface PendingRequest {
   attempts: number
   createdAt: IsoTime
   binding?: string
+  requestEventId?: EventId
   entryConfirmationId?: EventId
 }
 
@@ -22,13 +23,13 @@ export function createVerificationRequestStore(): VerificationRequestStore {
 
   return {
     /** A new request for the same case and purpose replaces the old one and starts counting again. */
-    save({ caseId, purpose, requestId, createdAt, recipient, entryConfirmationId }) {
+    save({ caseId, purpose, requestId, createdAt, recipient, requestEventId, entryConfirmationId }) {
       const key = keyOf(caseId, purpose)
       const binding = recipient === undefined ? undefined : bind(recipient)
       for (const [existingKey, request] of pending) {
-        if (request.requestId === requestId) return existingKey === key && request.binding === binding && request.entryConfirmationId === entryConfirmationId
+        if (request.requestId === requestId) return existingKey === key && request.binding === binding && request.requestEventId === requestEventId && request.entryConfirmationId === entryConfirmationId
       }
-      pending.set(key, { requestId, attempts: 0, createdAt, binding, entryConfirmationId })
+      pending.set(key, { requestId, attempts: 0, createdAt, binding, requestEventId, entryConfirmationId })
       return true
     },
 
@@ -40,7 +41,7 @@ export function createVerificationRequestStore(): VerificationRequestStore {
         pending.delete(key)
         return
       }
-      return { requestId: request.requestId, attempts: request.attempts, createdAt: request.createdAt, ...(request.entryConfirmationId && { entryConfirmationId: request.entryConfirmationId }) }
+      return { requestId: request.requestId, attempts: request.attempts, createdAt: request.createdAt, ...(request.requestEventId && { requestEventId: request.requestEventId }), ...(request.entryConfirmationId && { entryConfirmationId: request.entryConfirmationId }) }
     },
 
     /** Returns the new count. Without a pending request there is nothing to count: 0, and nothing is created. */
