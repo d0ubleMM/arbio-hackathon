@@ -231,7 +231,7 @@ it('files WhatsApp directly into the desk, de-duplicates simultaneous deliveries
     { caseIds: [cs!.id], team: 'guest_comms', scope: { level: 'reservation' } },
   ])
   expect(cs?.transcript.filter((t) => t.from === 'guest')).toHaveLength(1)
-  expect(h.sent.filter((s) => s.text.includes('Anliegen'))).toHaveLength(1)
+  expect(h.sent.filter((s) => s.text.includes('Thermostat') && s.text.includes('#invite='))).toHaveLength(1)
   expect(h.channel.senderForCase(cs!.id)).toBe(handset)
   const call = h.incoming('ANRUF')
   await Promise.all([h.callback('inbound', call), h.callback('inbound', call)])
@@ -1032,7 +1032,7 @@ it.each(['open', 'resolved', 'checkout'] as const)('rechecks a legacy outbound c
     const old = 'Live-Kamera öffnen: https://old.example/c/expired-link/case/' + cs.id + '?live=1'
     db.prepare('INSERT INTO outbound(ref,phone,stay,body,caseId,attempt) VALUES(?,?,?,?,?,1)').run('legacy-live-test', handset, h.stay.id, old, cs.id)
     await h.channel.flush()
-    const links = h.sent.filter(s => s.text.includes('#invite='))
+    const links = h.sent.filter(s => s.ref === 'legacy-live-test' && s.text.includes('#invite='))
     expect(links).toHaveLength(status === 'open' ? 1 : 0)
     if (status === 'open') expect(links[0]!.text).toMatch(/^Live-Kamera öffnen: https:\/\/arbio\.test\/live\//)
     expect(db.prepare('SELECT state FROM outbound WHERE ref=?').get('legacy-live-test')?.state).toBe(status === 'open' ? 'submitted' : 'cancelled')
@@ -2674,7 +2674,8 @@ it('delivers a private native call when the desk prepares it after the signed Wh
     const video = 'https://call.whatsapp.com/video/A1234567BcDeFghIJKLmnOp'
     await h.callback('inbound', h.incoming('Ich möchte einen Videochat starten'))
     await h.callback('inbound', h.incoming(video))
-    expect(h.sent.filter((m) => m.text.includes(video))).toHaveLength(1)
+    expect(h.sent.filter((m) => m.text.includes(video))).toHaveLength(0)
+    expect(h.sent.at(-1)?.text).toContain('/live/?lang=de#invite=')
     await h.callback('inbound', h.incoming('Die Heizung bleibt kalt. Mein Link ist ' + video))
     expect(h.engine.eventsOfCase(id).some((e) => JSON.stringify(e.payload).includes('call.whatsapp.com'))).toBe(
       false,
@@ -2682,4 +2683,110 @@ it('delivers a private native call when the desk prepares it after the signed Wh
   } finally {
     await op.close()
   }
+})
+
+const coldApartment = 'in der wohnung ist es kalt die heizung funktioniert nicht'
+const availableLive: LiveInspectionService = {
+  create: vi.fn(async () => { throw new Error('Opening an invitation must not start Gemini') }),
+  attach: () => false,
+  end: async () => {},
+}
+
+it.each([false, true])('offers one immediate video call for the first heating report (native room ready: %s)', async nativeReady => {
+  const link = 'https://call.whatsapp.com/video/TestOnlyHeatingabcdefgh'
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {
+    agentRooms: {
+      offer: () => nativeReady ? 'fixture-room' : undefined,
+      invitation: () => nativeReady ? 'WhatsApp-Videoanruf\n' + link : undefined,
+      waitForLink: () => true,
+      consent: () => false,
+      deliverReady: () => {},
+    },
+  }, true, availableLive)
+  const inbound = h.incoming(coldApartment)
+  await h.callback('inbound', inbound)
+  await h.callback('inbound', inbound)
+  const replies = h.sent.map(row => row.text)
+  expect(replies).toHaveLength(1)
+  expect(replies[0]).toMatch(/Thermostat/)
+  expect(replies[0]).toMatch(/Videoanruf/)
+  expect(replies[0]?.match(/https:\/\/[^\s]+/g)).toHaveLength(1)
+  expect(replies[0]).toContain('/live/?lang=de#invite=')
+  expect(replies[0]).not.toContain('call.whatsapp.com')
+  expect(availableLive.create).not.toHaveBeenCalled()
+  const [cs] = Object.values(h.engine.world().cases)
+  expect(cs?.liveSession?.status).not.toBe('started')
+  expect(cs?.transcript.some(t => t.text === coldApartment)).toBe(true)
+  await h.callback('inbound', h.incoming('Ich möchte lieber im Chat schreiben. Das Thermostat steht auf vier.'))
+  expect(h.sent.filter(row => row.text.includes('https://'))).toHaveLength(1)
+})
+
+it('invites the guest to show a dirty spot in its room with one private camera link', async () => {
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true, availableLive)
+  const turn = h.incoming('Im Bad ist die Dusche dreckig. Auf dem Boden klebt Schmutz.')
+  await h.callback('inbound', turn)
+  await h.callback('inbound', turn)
+  const links = h.sent.filter(r => r.text.includes('#invite='))
+  expect(links).toHaveLength(1)
+  expect(links[0]?.text).toMatch(/Stelle.*Videoanruf/s)
+  expect(links[0]?.text.match(/https:\/\/[^\s]+/g)).toHaveLength(1)
+  const [cs] = Object.values(h.engine.world().cases)
+  expect(cs?.transcript.filter(t => t.relatesTo?.stepId === 'whatsapp_visual_inspection')).toHaveLength(1)
+  expect(availableLive.create).not.toHaveBeenCalled()
+})
+
+it.each([
+  'Die Heizung funktioniert nicht, aber bitte kein Video. Ich möchte nur schreiben.',
+  'Die Heizung funktioniert wieder. Es ist nicht mehr kalt.',
+  'Das Bad ist nicht dreckig, es ist alles sauber.',
+])('respects a declined camera or a resolved complaint: %s', async text => {
+  const h = await service(undefined, { testLanguage: 'de' }, undefined, false, {}, true, availableLive)
+  await h.callback('inbound', h.incoming(text))
+  expect(h.sent.filter(row => row.text.includes('#invite='))).toHaveLength(0)
+})
+
+it('migrates an undelivered native camera invitation to a direct camera reply and preserves voice notes', async () => {
+  const input = {rooms: {
+    offer: () => undefined,
+    invitation: () => 'Privater Anruf\nhttps://call.whatsapp.com/video/OldCameraForUnitTesting',
+    consent: vi.fn(() => false),
+    waitForLink: () => false,
+    deliverReady: () => {},
+  }}
+  const h = await service(undefined, {testLanguage:'de'}, undefined, false, {agentRooms: input.rooms})
+  await h.callback('inbound', h.incoming('Ich habe eine Frage.'))
+  const cs = Object.values(h.engine.world().cases)[0]!
+  const db = new DatabaseSync(join(h.dir, 'whatsapp.sqlite'))
+  try {
+    db.prepare("INSERT INTO outbound (ref,phone,stay,body,caseId,askKey) VALUES(?,?,?,?,?,?)")
+      .run(fingerprint('pending-native-camera'), handset, cs.reservationId, '', cs.id, 'agent-room/old-camera')
+    await h.channel.flush()
+    const camera = h.sent.at(-1)!
+    expect(camera.text).toContain('/live/?lang=de#invite=')
+    expect(camera.text).not.toContain('call.whatsapp.com')
+    expect(db.prepare('SELECT askKey FROM outbound WHERE ref=?').get(camera.ref)?.askKey).toBe('live')
+    await h.callback('inbound', h.incoming('Ja', randomUUID(), {context: {message_uuid: camera.id}}))
+    expect(input.rooms.consent).not.toHaveBeenCalled()
+  } finally { db.close() }
+})
+
+it('opens an explicitly separate WhatsApp issue once while the previous case stays with its operator', async () => {
+  const h = await service(undefined, {testLanguage:'de'}, undefined, false, {}, true, availableLive)
+  await h.callback('inbound', h.incoming('Der Schlüssel ist verloren.'))
+  const linkedCases = () => Object.values(h.engine.world().cases).filter(cs => h.channel.senderForCase(cs.id) === handset)
+  const prior = linkedCases()[0]!
+  await h.staff(prior.id, 'Ich kümmere mich um deinen Schlüssel.')
+  await h.channel.flush()
+  const before = h.engine.eventsOfCase(prior.id).length
+  const newReport = h.incoming('Neues Anliegen: ' + coldApartment)
+  await Promise.all([h.callback('inbound', newReport), h.callback('inbound', newReport)])
+  const cases = linkedCases()
+  expect(cases).toHaveLength(2)
+  const current = cases.find(cs => cs.id !== prior.id)!
+  expect(current.transcript.some(m => m.from === 'guest' && m.text.includes(coldApartment))).toBe(true)
+  expect(h.engine.world().cases[prior.id]?.owner.kind).toBe('staff')
+  expect(h.engine.eventsOfCase(prior.id).slice(before).some(e => e.payload.type === 'guest.message_received')).toBe(false)
+  const links = h.sent.filter(row => row.text.includes('#invite='))
+  expect(links).toHaveLength(1)
+  expect(links[0]?.text).toMatch(/Thermostat/)
 })

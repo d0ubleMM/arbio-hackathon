@@ -199,6 +199,9 @@ export function openWhatsAppStore(path: string) {
         )
         .get(id, seq) as Peer | undefined
     },
+    useGuestCamera(ref: string, askKey: string) {
+      db.prepare("UPDATE outbound SET askKey='live',body='' WHERE ref=? AND askKey=? AND state='queued'").run(ref, askKey)
+    },
     hasReply(key: string) {
       return !!db.prepare('SELECT 1 FROM outbound WHERE ref=?').get(fingerprint(key))
     },

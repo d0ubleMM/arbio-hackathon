@@ -19,6 +19,8 @@ import {
   type TicketId,
 } from '@core/contracts'
 import { guestOwnsCase } from '@core/guest-access'
+import { firstVisualReport, visualCallStep } from '@core/decision/visual-intake'
+import { pick } from '@shared/i18n'
 import { liveCaseAccessible } from '@core/live-access'
 import { DESK_PLAYBOOK, fieldWorkComplete } from '@core/ticket-desk'
 import { compensationRequestTurn, currentCompensationEntry, requestReference } from '@core/compensation-request'
@@ -99,22 +101,10 @@ export function createGuestWhatsApp(
       deps.config.publicBaseUrl,
     ).href
   }
-  function offerCamera(cs: CaseState, phone: string, turnId: string) {
-    if (!deps.config.features.liveInspection || !liveCaseAccessible(cs, directory, deps.clock.now())) return false
-    // A guest request and a decision-engine offer on the same turn share one invitation.
-    const native = hooks.agentRooms?.offer(cs.id,phone,'video')
-    if (native) {
-      if (hooks.agentRooms?.isWaiting?.(cs.id,'video')) return true
-      db.enqueue('agent-invite:'+native+':'+turnId,phone,cs.reservationId,'',cs.id,null,undefined,'agent-room/'+native)
-      return true
-    }
-    if (hooks.agentRooms?.waitForLink(cs.id,phone,'video')) {
-      db.enqueue('live-link:'+cs.id+':'+turnId,phone,cs.reservationId,
-        cs.language.startsWith('de') ? 'Ich bereite den KI-Videoanruf vor. Du bekommst den Anruflink hier in WhatsApp. Wenn du schon einen WhatsApp-Videoanruflink für diesen Fall hast, kannst du ihn mir schicken.' :
-        'We’re setting up your AI video call. Your call link will appear here in WhatsApp. If you already have a WhatsApp video call link for this case, you can send it here.',cs.id)
-      return true
-    }
-    db.enqueue('live-link:' + cs.id + ':' + turnId, phone, cs.reservationId, cameraLabel(cs.language), cs.id, null, undefined, 'live')
+  function offerCamera(cs: CaseState, phone: string, turnId: string, introduction = '') {
+    if (!hooks.video || !deps.config.features.liveInspection || !liveCaseAccessible(cs, directory, deps.clock.now())) return false
+    // The same signed turn and its decision share an outbox row. Only the sender mints the private call link.
+    db.enqueue('live-link:' + cs.id + ':' + turnId, phone, cs.reservationId, introduction, cs.id, null, undefined, 'live')
     return true
   }
   function cameraCases(stay: Reservation, at: number) {
@@ -265,11 +255,12 @@ export function createGuestWhatsApp(
     }
     const at = Math.min(ts, acceptedAt)
     const quoted = !!m.context?.message_uuid
-    const lastPrompt = db.prompt(from, stay.id, at, m.context?.message_uuid)
+    const newIssue = !quoted && !privateCode && /^(?:(?:ein |mein )?neues (?:anliegen|problem)|ich habe (?:noch )?ein anderes problem|(?:a )?new (?:issue|problem)|i have (?:another|a different) (?:issue|problem))\s*[:,–—-]\s*\S/iu.test(original)
+    const lastPrompt = newIssue ? undefined : db.prompt(from, stay.id, at, m.context?.message_uuid)
     const contact = guestContact(original, Boolean(hooks.agentRooms))
     const quotedResend = contact === 'resend' && m.context?.message_uuid &&
       db.cameraOffers(from, stay.id, at, m.context.message_uuid).length > 0
-    const video = contact === 'video' || contact === 'video_link' || !!quotedResend
+    const video = roomLink?.mode === 'video' || contact === 'video' || contact === 'video_link' || !!quotedResend
     if (video) {
       const cases = cameraCases(stay, at)
       const target = cameraRequestCase(cases, peer, at, m.context?.message_uuid, lastPrompt?.caseId)
@@ -297,7 +288,7 @@ export function createGuestWhatsApp(
         .some((e) => e.payload.type === 'guest.message_received' && e.payload.messageId === messageId),
     )
     const prompted = lastPrompt && histories.find(c => c.id === lastPrompt.caseId && c.status !== 'resolved')
-    const active = previous ?? prompted ?? histories.filter((c) => c.status !== 'resolved').sort((a, b) => b.lastSeq - a.lastSeq)[0]
+    const active = previous ?? (newIssue ? undefined : prompted ?? histories.filter((c) => c.status !== 'resolved').sort((a, b) => b.lastSeq - a.lastSeq)[0])
     const caseId = active?.id ?? asId<CaseId>('case-wa-' + reception.slice(0, 30))
     const mediaKind =
       m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video'
@@ -326,7 +317,7 @@ export function createGuestWhatsApp(
         (de ? 'Diese Anrufeinladung ist abgelaufen.' : 'This call invitation has expired.'),peer)
       return
     }
-    if (roomLink || contact === 'ai_call') {
+    if (roomLink?.mode === 'voice' || contact === 'ai_call') {
       if (!hooks.agentRooms) {
         reply(de ? 'Der KI-Anruf ist gerade nicht verfügbar. Schreib uns hier, wobei du Hilfe brauchst.' :
           'The AI call is currently unavailable. Tell us here how we can help.', peer)
@@ -392,13 +383,13 @@ export function createGuestWhatsApp(
     }
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
     const attachmentLabel = mediaKind ? labels[mediaKind] : de ? 'Nachricht' : 'Message'
-    const text = original || [attachmentLabel + ' · WhatsApp', caption].filter(Boolean).join(' — ')
+    const text = original || (video ? (de ? 'Videoanruf angefragt' : 'Video call requested') : [attachmentLabel + ' · WhatsApp', caption].filter(Boolean).join(' — '))
     const human = !!original && classifyGuestTurn(deps.redactor!.forReservation(stay.id)(original)) === 'human_requested'
     const callback = contact === 'callback'
     const call = callback || contact === 'call'
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
-    if (!previous && !publicReport && (original || privateCode) && !human && !call && !video) {
+    if (!newIssue && !previous && !publicReport && (original || privateCode) && !human && !call && !video) {
       const quoted = !!m.context?.message_uuid
       if ((!lastPrompt?.tag || privateCode) && await answerTurn({peer,active,prompt:lastPrompt,capturedRef:m.decisionPrompt,quoted,
         text:original,statedAt:new Date(Math.min(ts,acceptedAt)),messageId,receipt:reception,language,codeProtected:privateCode,link:id=>web(stay.id,id),histories})) return
@@ -551,7 +542,7 @@ export function createGuestWhatsApp(
         }, {atomic:true})
       }
     }
-    if (!original) {
+    if (!original && !video) {
       const result =
         mediaKind && hooks.attach
           ? await hooks.attach(caseId, m, () => {
@@ -617,6 +608,20 @@ export function createGuestWhatsApp(
       const transcript = engine.world().cases[caseId]!.transcript
       const index = transcript.findIndex(entry => entry.id === messageId)
       if (index < 0 || transcript.slice(index + 1).some(entry => entry.from === 'agent' || entry.from === 'staff')) return
+      // A building-service inquiry can already be waiting for staff before the decision engine speaks.
+      // Offer visual help alongside that inquiry without changing ownership or its pending work.
+      const current = engine.world().cases[caseId]!
+      const visual = firstVisualReport(current)
+      if (!human && !call && visual && transcript.at(-1)?.id === messageId && hooks.video &&
+          deps.config.features.liveInspection && liveCaseAccessible(current, directory, deps.clock.now())) {
+        const intro = pick(visual, current.language)
+        const added = await engine.submit([{ actor: { kind: 'agent', component: 'decision' }, payload: {
+          type: 'agent.message_sent', caseId, messageId: asId<MessageId>('wa-visual-' + reception),
+          kind: 'info', text: intro, relatesTo: {stepId: visualCallStep},
+        } }], world => world.cases[caseId]?.lastSeq === current.lastSeq, { atomic: true })
+        if (!added.length) throw Error('Case changed during visual offer')
+        return
+      }
       if (!human && transcript.find(entry => entry.from === 'guest')?.id !== messageId) return
       reply(
         de
@@ -647,6 +652,10 @@ export function createGuestWhatsApp(
     if (!peer || !valid(peer.stay, peer.guest)) return
     const cs = engine.world().cases[p.caseId]
     if (!cs || !guestOwnsCase(cs, directory.getReservation(peer.stay))) return
+    if (p.type === 'agent.message_sent' && p.relatesTo?.stepId === visualCallStep) {
+      const turn = engine.eventsOfCase(cs.id).findLast(x => x.seq < e.seq && x.payload.type === 'guest.message_received')
+      if (turn?.payload.type === 'guest.message_received' && offerCamera(cs, peer.phone, turn.payload.messageId, p.text)) return
+    }
     if (p.type === 'live.session_offered') {
       const turn = engine.eventsOfCase(cs.id).findLast(x => x.seq <= e.seq && x.payload.type === 'guest.message_received')
       offerCamera(cs, peer.phone, turn?.payload.type === 'guest.message_received' ? turn.payload.messageId : e.id)
@@ -746,9 +755,11 @@ export function createGuestWhatsApp(
       await captureEvents()
       db.reopenWindows(now() - day)
       for (;;) {
-        hooks.agentRooms?.deliverReady((id,phone,ref)=>{
-          const cs=engine.world().cases[id]
-          if(cs) db.enqueue('agent-invite:'+ref,phone,cs.reservationId,'',id,null,undefined,'agent-room/'+ref)
+        hooks.agentRooms?.deliverReady((id, phone, ref, mode) => {
+          const cs = engine.world().cases[id]
+          if (!cs) return
+          if (mode === 'video') offerCamera(cs, phone, ref)
+          else db.enqueue('agent-invite:'+ref, phone, cs.reservationId, '', id, null, undefined, 'agent-room/'+ref)
         })
         const rows = db.ready(now())
         if (!rows.length) break
@@ -805,6 +816,12 @@ export function createGuestWhatsApp(
           if (r.askKey?.startsWith('agent-room/')) {
             const invitation = r.caseId && hooks.agentRooms?.invitation(r.caseId,r.phone,r.askKey.slice(11))
             if (!invitation) { db.cancel(r.ref); continue }
+            // Old outboxes may still contain a pending native camera invitation. Its replies must
+            // bind to the browser camera as well, so change the prompt before submitting it.
+            if (whatsAppCallLink(invitation.split('\n').at(-1) ?? '')?.mode === 'video') {
+              db.useGuestCamera(r.ref, r.askKey)
+              continue
+            }
             body = invitation
           } else if (r.askKey === 'live-choice' && p) {
             const stay = directory.getReservation(p.stay)
@@ -819,7 +836,8 @@ export function createGuestWhatsApp(
             }
             const link = hooks.video?.invite(cs, r.phone, r.ref)
             if (!link) { db.cancel(r.ref); continue }
-            body = cameraLabel(cs.language) + link
+            const lead = r.askKey === 'live' && r.body && r.body !== cameraLabel(cs.language) ? r.body + '\n' : ''
+            body = lead + cameraLabel(cs.language) + link
           } else if (r.reason === 'window' && r.caseId) {
             const cs = engine.world().cases[r.caseId]
             if (!cs) { db.cancel(r.ref); continue }

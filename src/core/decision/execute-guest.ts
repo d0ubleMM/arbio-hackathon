@@ -1,3 +1,4 @@
+import { firstVisualOffer, visualCallStep } from './visual-intake'
 import { RESERVED_FACTS } from '@core/contracts'
 import type { MediaPurpose, NewEvent, SignalKind } from '@core/contracts'
 import { pick } from '@shared/i18n'
@@ -26,8 +27,10 @@ export function offerLiveSession(view: CaseView): NewEvent[] {
   const analysed = view.case.media.filter(item => item.analysis !== undefined)
   const latest = analysed[analysed.length - 1]?.analysis
   const unclear = latest?.verdict === 'unclear'
+  const invitation = firstVisualOffer(view)
   return [
-    guestMessage(view, 'question', say(GUEST_TEXT.liveOffer, view.case.language)),
+    invitation ? guestMessage(view, 'offer', say(invitation, view.case.language), { stepId: visualCallStep })
+      : guestMessage(view, 'question', say(GUEST_TEXT.liveOffer, view.case.language)),
     emit({
       type: 'live.session_offered',
       caseId: view.case.id,

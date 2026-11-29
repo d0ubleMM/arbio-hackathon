@@ -21,6 +21,7 @@ import { selfHelpAttempts, stepAttributes } from './selfhelp'
 import { asksForOwnStep } from './wifi-reply'
 import { heatingNotice } from './reactions/heating-notice'
 import { describe } from './describe'
+import { firstVisualOffer } from './visual-intake'
 
 /**
  * THE MENU: every move the agent may make next, deterministic and ordered by preference. Each entry points
@@ -38,6 +39,7 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
     const ongoing = [...resolutionMoves(view), ...compensationMoves(view, playbook, facts), { type: 'wait', on: 'staff' } as const]
     return ongoing.map(action => entry(view, action))
   }
+  if (firstVisualOffer(view)) return [entry(view, { type: 'offer_live_session' })]
   // The guest stands at the backup key box and its code was not delivered yet: the one-time code check and
   // the code come first. Nothing else is offered meanwhile ("open the key box" needs the code, see the
   // playbook: its step waits for access.backup_code_sent).
