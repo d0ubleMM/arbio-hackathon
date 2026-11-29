@@ -6,6 +6,7 @@ import { MediaPreparationError, sanitizePilotMedia } from '../pilot/media-saniti
 import { prepareRepairImport, repairImportMaxBytes } from '../pilot/repair-import'
 import { processRepairVideo } from '../pilot/repair-video'
 import { createUploadValidator } from '../security/upload-validator'
+import { crewAnalysisBudget } from './analysis-budget'
 import { currentCrewVisit, findCrewVisitReceipt, listCrewVisitEvidence, saveCrewVisitEvidence, type CrewVisitEvidenceResult } from './visit-evidence'
 
 const photoMax = 10 * 1024 * 1024
@@ -60,6 +61,7 @@ export async function submitCrewVisitUpload(
   if (receipt) return receipt
   if (beforeMediaId && !listCrewVisitEvidence(deps, scope).some(e => e.mediaId === beforeMediaId && e.kind === 'photo' && e.phase === 'before' && e.subject === subject))
     return {ok:false, reason:'conflict'}
+  if (!crewAnalysisBudget(deps.engine).take(scope.contractorId).ok) throw new MediaPreparationError(429)
   const language = input.language ?? (cs.language.startsWith('de') ? 'de' : 'en')
   let transcript: string | undefined
   let visualSummary: string | undefined

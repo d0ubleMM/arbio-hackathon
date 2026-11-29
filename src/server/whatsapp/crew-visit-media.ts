@@ -114,7 +114,6 @@ export async function crewVisitEvidenceTurn(
         language: 'de',
       },
       authorized,
-      AbortSignal.timeout(90_000),
     )
     if (!authorized() || (!result.ok && result.reason === 'forbidden')) return { text: noVisit }
     if (!result.ok)

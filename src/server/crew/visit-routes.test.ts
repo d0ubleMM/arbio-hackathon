@@ -17,8 +17,8 @@ it('records two authenticated crew photos against the selected visit and compare
   const h = createHarness({env:{DATA_DIR:dir}})
   const compare = vi.fn(async ({reference,current,referencePurpose}:{reference:MediaInput;current:MediaInput;referencePurpose:string}) => {
     expect(referencePurpose).toBe('before_work')
-    expect(await deps.media.read(reference.mediaId)).toEqual(reference.bytes)
-    expect(await deps.media.read(current.mediaId)).toEqual(current.bytes)
+    expect(Buffer.from((await deps.media.read(reference.mediaId))!)).toEqual(Buffer.from(reference.bytes))
+    expect(Buffer.from((await deps.media.read(current.mediaId))!)).toEqual(Buffer.from(current.bytes))
     expect(current.mediaId).not.toBe(reference.mediaId)
     return {sameArea:true,verdict:'unclear' as const,observation:'Different markings visible.'}
   })

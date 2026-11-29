@@ -8,7 +8,7 @@ import { readBody } from '../pilot/media'
 import { prepareRepairImport, repairImportMaxBytes } from '../pilot/repair-import'
 import { processRepairVideo } from '../pilot/repair-video'
 import type { RepairVisualReader } from '../pilot/repair-visual'
-import { createRateLimiter } from '../security/rate-limiter'
+import { crewAnalysisBudget } from './analysis-budget'
 import { crewActionSchema, submitCrewAction, validVisit } from './submit-action'
 import { arrivalCommand, crewArrival, reportArrival } from './arrival'
 import { requiresCompletionVideo } from '../../core/ticket-desk'
@@ -34,7 +34,7 @@ export function registerCrewRoutes(app:Hono<AppEnv>,ctx:RouteContext,visual?:Rep
   const {deps}=ctx
   const videoUploads = new Set<string>()
   const previews = createReportPreviews()
-  const analysisBudget = createRateLimiter({ capacity: 6, refillPerSecond: 1 / 45, clock: { now: () => new Date() } })
+  const analysisBudget = crewAnalysisBudget(deps.engine)
   let database: ReturnType<typeof crewStore> | undefined
   const base = new URL(deps.config.publicBaseUrl)
   const subject = process.env.CREW_PUSH_SUBJECT || (base.protocol === 'https:' ? base.origin : undefined)
