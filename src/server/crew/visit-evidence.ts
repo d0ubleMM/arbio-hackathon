@@ -1,3 +1,4 @@
+import { isCrewReviewRoom, type CrewReviewRoom } from '../../core/contracts/crew-evidence'
 import { createHash } from 'node:crypto'
 import {
   isoTime,
@@ -216,6 +217,7 @@ export interface SaveCrewVisitEvidenceInput {
   fingerprint: string
   phase: CrewEvidencePhase
   subject: string
+  guestReviewRoom?: CrewReviewRoom
   beforeMediaId?: MediaId
   description?: string
   transcript?: string
@@ -291,6 +293,7 @@ export async function saveCrewVisitEvidence(
   if (!current(deps.engine.world())) return { ok: false, reason: 'forbidden' }
   const subject = input.subject.trim()
   if (
+    (input.guestReviewRoom !== undefined && (!isCrewReviewRoom(input.guestReviewRoom) || phase !== 'before' || media.kind !== 'photo')) ||
     !subject ||
     subject.length > 120 ||
     !requestId ||
@@ -360,6 +363,7 @@ export async function saveCrewVisitEvidence(
       ...scope,
       phase,
       subject,
+      ...(input.guestReviewRoom && {guestReviewRoom:input.guestReviewRoom}),
       ...(comparison && { comparison }),
       mediaId: primary.id,
       kind: media.kind,

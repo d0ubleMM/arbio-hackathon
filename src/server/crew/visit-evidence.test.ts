@@ -9,6 +9,7 @@ import { createEngine } from '../engine/create-engine'
 import { inHouseReservation, testDeps } from '../engine/test-support'
 import { createHarness } from '../http/test-support'
 import { createFsMediaStore, createSqliteEventStore } from '../store'
+import { guestReviewPhoto } from './guest-review-photo'
 import { submitCrewAction } from './submit-action'
 import {
   currentCrewVisit,
@@ -30,7 +31,7 @@ const images = [192, 512].map((size) =>
 const allowed = () => true
 const actor = { kind: 'agent', component: 'reconciler' } as const
 
-async function fixture() {
+async function fixture(singleCase = false) {
   const temp = mkdtempSync(join(tmpdir(), 'crew-visit-evidence-'))
   const { deps, clock } = testDeps()
   const mediaDir = join(temp, 'media')
@@ -53,7 +54,8 @@ async function fixture() {
   const stay = inHouseReservation(deps)
   const c1 = await engine.openCase({ reservationId: stay.id, channel: 'web' })
   const c2 = await engine.openCase({ reservationId: stay.id, channel: 'whatsapp' })
-  const contractorId = deps.directory.listContractors({ team: 'maintenance' })[0]!.id
+  const team = singleCase ? 'cleaning' : 'maintenance'
+  const contractorId = deps.directory.listContractors({team})[0]!.id
   const scope = {
     level: 'unit',
     unitId: stay.unitId,
@@ -69,8 +71,8 @@ async function fixture() {
           ticketId,
           caseIds: cases,
           scope,
-          team: 'maintenance',
-          category: 'maintenance',
+          team,
+          category: team,
           title: 'Fixture',
           guestLabel: 'Fixture',
           priority: 'normal',
@@ -92,7 +94,7 @@ async function fixture() {
     ])
     return ticketId
   }
-  const ticketId = await create('test-job', [c1, c2])
+  const ticketId = await create('test-job', singleCase ? [c1] : [c1, c2])
   function input(bytes = images[0]!, caseId = c1): SaveCrewVisitEvidenceInput {
     return {
       scope: currentCrewVisit(http, contractorId, ticketId, caseId)!,
@@ -451,4 +453,23 @@ it('rejects a completion superseded by a window edit or ticket merger even if st
   ])
   expect(review(otherFixture)).toBeUndefined()
   expect(review(f)).toBeUndefined()
+})
+
+it('uses only the released photo of the requested room in the completed single-case visit after restart', async () => {
+  const f = await fixture(true)
+  const read = (area?: 'bathroom' | 'kitchen') => {
+    const world = f.http.engine.world()
+    return guestReviewPhoto(f.http, world.cases[f.c1]!, area, world)
+  }
+  const internal = await saveCrewVisitEvidence(f.http, f.input(), allowed)
+  expect(internal.ok).toBe(true)
+  expect(read()).toBeUndefined()
+  const released = await saveCrewVisitEvidence(f.http, { ...f.input(images[1]), guestReviewRoom: 'bathroom', subject: 'Sink' }, allowed)
+  if (!released.ok) throw Error('missing approved before photo')
+  await finish(f)
+  await f.restart()
+  expect(currentCrewVisit(f.http, f.contractorId, f.ticketId, f.c1)).toBeUndefined()
+  expect(read('bathroom')).toMatchObject({caseId:f.c1, ticketId:f.ticketId, mediaId:released.evidence.mediaId, sha256:released.evidence.sha256,
+    visitId:released.evidence.visitId, contractorId:f.contractorId, room:'bathroom', subject:'Sink'})
+  expect(read('kitchen')).toBeUndefined()
 })
