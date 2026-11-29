@@ -1,3 +1,4 @@
+import { isCrewReviewRoom, type CrewReviewRoom } from '../../core/contracts/crew-evidence'
 import { createHash } from 'node:crypto'
 import { asId, type CrewEvidencePhase, type CrewVisitScope, type HttpDeps, type MediaId } from '@core/contracts'
 import type { CrewVisitProcessing } from '../../core/contracts/crew-visit-processing'
@@ -21,6 +22,7 @@ export interface CrewVisitUpload {
   requestId: string
   phase: CrewEvidencePhase
   subject: string
+  guestReviewRoom?: CrewReviewRoom
   beforeMediaId?: MediaId
   text?: string
   media: Attachment & {kind: 'photo' | 'video'}
@@ -47,6 +49,7 @@ export async function submitCrewVisitUpload(
     currentCrewVisit(deps, scope.contractorId, scope.ticketId, scope.caseId)?.visitId === scope.visitId
   const forbidden = { ok: false, reason: 'forbidden' } as const
   if (!active()) return forbidden
+  if (input.guestReviewRoom !== undefined && (!isCrewReviewRoom(input.guestReviewRoom) || phase !== 'before' || media.kind !== 'photo')) return {ok:false, reason:'invalid'}
   if (!input.subject.trim() || input.subject.length > 120 || !input.requestId || input.requestId.length > 128 ||
     (input.text?.length ?? 0) > 1500 || !['before','progress','after'].includes(phase) ||
     (phase === 'after') !== !!beforeMediaId || (phase === 'after' && media.kind !== 'photo') ||
@@ -57,7 +60,7 @@ export async function submitCrewVisitUpload(
   if (!redact) throw new MediaPreparationError(503)
   const clean = (s: string | undefined, limit: number) => s ? String(redact(s)).trim().slice(0,limit) : undefined
   const subject = clean(input.subject, 120)!
-  const fingerprint = sha(JSON.stringify([phase,input.subject,input.text ?? '',beforeMediaId ?? '',media.kind,media.mime,sha(media.bytes),voice?.mime,voice && sha(voice.bytes)]))
+  const fingerprint = sha(JSON.stringify([phase,input.subject,input.text ?? '',beforeMediaId ?? '',media.kind,media.mime,sha(media.bytes),voice?.mime,voice && sha(voice.bytes),...(input.guestReviewRoom ? [input.guestReviewRoom] : [])]))
   const receipt = findCrewVisitReceipt(deps,{scope,requestId:input.requestId,fingerprint,phase,subject,beforeMediaId})
   if (receipt) return receipt
   if (beforeMediaId && !listCrewVisitEvidence(deps, scope).some(e => e.mediaId === beforeMediaId && e.kind === 'photo' && e.phase === 'before' && e.subject === subject))
@@ -105,7 +108,7 @@ export async function submitCrewVisitUpload(
   }
   if (!active()) return forbidden
   const compare = analysis.compareCleaningPair
-  return saveCrewVisitEvidence(deps,{scope,requestId:input.requestId,fingerprint,phase,subject,beforeMediaId,
+  return saveCrewVisitEvidence(deps,{scope,requestId:input.requestId,fingerprint,phase,subject,beforeMediaId,guestReviewRoom:input.guestReviewRoom,
     description:clean(input.text,1500),transcript,visualSummary,media:prepared,voice:preparedVoice},active,
     compare && deps.engine.world().tickets[scope.ticketId]?.team === 'cleaning' ? async (before,current,stillCurrent) => {
       const result = await compare({reference:{bytes:before.bytes,mime:before.mime,mediaId:before.evidence.mediaId},

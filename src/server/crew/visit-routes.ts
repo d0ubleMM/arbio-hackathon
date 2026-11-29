@@ -1,3 +1,4 @@
+import { isCrewReviewRoom } from '../../core/contracts/crew-evidence'
 import { asId, type CaseId, type Contractor, type HttpDeps, type MediaId, type TicketId, type TicketState } from '@core/contracts'
 import type { Context, Hono } from 'hono'
 import { readBody } from '../pilot/media'
@@ -20,7 +21,7 @@ export function crewVisitChoices(deps: HttpDeps, member: Contractor, ticket: Tic
   })
 }
 
-const fields = new Set(['requestId','caseId','visitId','phase','subject','text','beforeMediaId','photo','video','audio'])
+const fields = new Set(['requestId','caseId','visitId','phase','subject','text','beforeMediaId','guestReviewRoom','photo','video','audio'])
 export function registerCrewVisitUploads(app: Hono<AppEnv>, deps: HttpDeps, contractor: (c: Context<AppEnv>) => Contractor | undefined | null | '', busy: Set<string>) {
   app.post('/api/crew/jobs/:id/visit-media',async c => {
     const member = contractor(c)
@@ -51,9 +52,12 @@ export function registerCrewVisitUploads(app: Hono<AppEnv>, deps: HttpDeps, cont
       if (!caseId || !requestId || !['before','progress','after'].includes(phase) || Boolean(photo) === Boolean(video)) return fail(c,'invalid_request')
       const scope = currentCrewVisit(deps,member.id,ticketId,caseId)
       if (!scope || text('visitId') !== scope.visitId) return conflict(c)
+      const reviewRoom = form.get('guestReviewRoom')
+      if (reviewRoom !== null && !isCrewReviewRoom(reviewRoom)) return fail(c,'invalid_request')
       const file = (photo ?? video) as File
       const load = async (f: File) => ({bytes:new Uint8Array(await f.arrayBuffer()),mime:f.type})
       const result = await submitCrewVisitUpload(deps,{scope,requestId,phase:phase as 'before'|'progress'|'after',subject:text('subject'),text:text('text'),
+        ...(reviewRoom && {guestReviewRoom:reviewRoom}),
         beforeMediaId:text('beforeMediaId') ? asId<MediaId>(text('beforeMediaId')) : undefined,
         media:{...await load(file),kind:photo ? 'photo' : 'video'},voice:voice instanceof File ? await load(voice) : undefined},
         () => !!sessionCurrent(),signal)

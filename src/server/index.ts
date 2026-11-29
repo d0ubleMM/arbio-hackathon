@@ -1,3 +1,4 @@
+import { guestReviewPhoto } from './crew/guest-review-photo'
 import { createCrewVisitAnalysis } from './crew/visit-analysis'
 import { localFrameScreen } from './pilot/realtime-privacy'
 import { checkArrivalDeadlines } from './crew/arrival'
@@ -238,6 +239,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const sink = createLiveSink({
     media, uploadValidator, logger, host: () => engine,
     cleaningComparison: { directory, clock, redactor, perception: adapters.perception,
+      beforeWork: (c, area, world) => engine && guestReviewPhoto({engine, directory, clock}, c, area, world),
       screenFrame: localFrameScreen(process.env.PILOT_VISION_GUARD_BIN?.trim() || resolve('var/pilot-realtime-vision')),
     },
   })

@@ -1,3 +1,4 @@
+import { isCrewReviewRoom, type CrewReviewRoom } from '../../../src/core/contracts/crew-evidence'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { repairImportAccept, repairImportMaxBytes } from '../../../src/shared/repair-import'
 import { usePushToTalk } from '../capture/usePushToTalk'
@@ -66,6 +67,7 @@ function VisitForm({ jobId, scope, cleaning, refresh, close }: {
   const [kind, setKind] = useState<Kind>('photo')
   const [reference, setReference] = useState('')
   const [subject, setSubject] = useState('')
+  const [guestReviewRoom, setGuestReviewRoom] = useState<CrewReviewRoom>()
   const [text, setText] = useState('')
   const [file, setFile] = useState<File>()
   const [voice, setVoice] = useState<Blob>()
@@ -94,12 +96,14 @@ function VisitForm({ jobId, scope, cleaning, refresh, close }: {
     if (next === kind) return
     edited()
     mic.cancel()
+    setGuestReviewRoom(undefined)
     setKind(next)
     setFile(undefined)
     setVoice(undefined)
   }
   function changePhase(next: Phase) {
     edited()
+    setGuestReviewRoom(undefined)
     setPhase(next)
     mic.cancel()
     setFile(undefined)
@@ -120,6 +124,7 @@ function VisitForm({ jobId, scope, cleaning, refresh, close }: {
   }
   function choose(file: File) {
     edited()
+    setGuestReviewRoom(undefined)
     if (kind === 'photo' && !acceptsVisitPhoto(file)) {
       setFile(undefined)
       setError('Wähle ein JPG-, PNG-, HEIC- oder HEIF-Foto.')
@@ -139,6 +144,7 @@ function VisitForm({ jobId, scope, cleaning, refresh, close }: {
     setVoice(undefined)
     setText('')
     setSubject('')
+    setGuestReviewRoom(undefined)
     setReference('')
     setPhase('progress')
     setKind('photo')
@@ -157,6 +163,7 @@ function VisitForm({ jobId, scope, cleaning, refresh, close }: {
     body.set('visitId', scope.visitId)
     body.set('phase', phase)
     body.set('subject', label)
+    if (phase === 'before' && kind === 'photo' && guestReviewRoom) body.set('guestReviewRoom',guestReviewRoom)
     body.set(kind, file)
     if (text.trim()) body.set('text', text.trim())
     if (kind === 'photo' && voice) body.set('audio', voice)
@@ -225,6 +232,17 @@ function VisitForm({ jobId, scope, cleaning, refresh, close }: {
           : <img className="crew-visit-preview" src={preview} alt="Ausgewähltes Einsatzfoto" onError={() => setUnpreviewable(preview)}/>
         : <video className="crew-visit-preview" src={preview} playsInline controls preload="metadata" aria-label="Ausgewähltes Video mit Originalton"/>)}
     </fieldset>
+    {phase === 'before' && photo && file && <label>Vorherfoto für den KI-Vergleich im Videoanruf dieses Gasts freigeben
+      <select value={guestReviewRoom ?? ''} disabled={busy} onChange={event => {
+        edited()
+        setGuestReviewRoom(isCrewReviewRoom(event.target.value) ? event.target.value : undefined)
+      }}>
+        <option value="">Nur im Auftrag verwenden</option>
+        <option value="kitchen">Küche</option><option value="bathroom">Bad</option><option value="bedroom">Schlafzimmer</option>
+        <option value="living_room">Wohnzimmer</option><option value="dining_room">Esszimmer</option>
+        <option value="hallway">Flur</option><option value="balcony">Balkon</option>
+      </select>
+    </label>}
     <label>Beschreibung (optional)
       <textarea rows={2} maxLength={1500} disabled={busy || recording} value={text} onChange={event => { edited(); setText(event.target.value) }}/>
     </label>
