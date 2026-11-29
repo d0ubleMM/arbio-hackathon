@@ -1,4 +1,5 @@
 import type {SpeechToText} from '@core/contracts'
+import type {CrewInterpreter} from './crew-language'
 import {crewTicketRef} from './crew'
 import {crewSpeechReader} from './crew-speech'
 import { Hono } from 'hono'
@@ -10,7 +11,7 @@ import { readJson, readLimited } from '../http/body'
 import { staffGrant } from '../http/guards'
 import type { AppEnv } from '../http/types'
 import { createGuestWhatsApp } from './channel'
-import { createWhatsAppMedia, whatsAppMediaFields } from './media'
+import { createWhatsAppMedia, createWhatsAppMediaReader, whatsAppMediaFields } from './media'
 import { openWhatsAppStore } from './store'
 import { createWhatsAppProvider, digits, type WhatsAppConfig } from './provider'
 
@@ -43,6 +44,7 @@ export function openWhatsApp(
   events: EventStore,
   cfg: WhatsAppConfig,
   opts: {
+    crewInterpret?:CrewInterpreter
     crewMediaRequest?:typeof fetch
     crewSpeechToText?:SpeechToText
     send?: (phone: string, body: string, ref: string) => Promise<string>
@@ -55,7 +57,11 @@ export function openWhatsApp(
   const provider = createWhatsAppProvider(cfg, deps.logger)
   const channel = createGuestWhatsApp(deps, events, db, cfg, opts.send ?? provider.send, {
     ...opts,
-    crewSpeech:opts.crewSpeechToText ? crewSpeechReader(deps,cfg,opts.crewSpeechToText,opts.crewMediaRequest) : undefined,
+    crewTools:{
+      transcribe:opts.crewSpeechToText ? crewSpeechReader(deps,cfg,opts.crewSpeechToText,opts.crewMediaRequest) : undefined,
+      interpret:opts.crewInterpret,
+      readMedia:createWhatsAppMediaReader(deps,cfg,opts.crewMediaRequest),
+    },
     attach: createWhatsAppMedia(deps, cfg),
   })
   const app = new Hono<AppEnv>()

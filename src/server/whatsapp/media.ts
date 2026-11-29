@@ -24,7 +24,7 @@ const maxTransfers = 3
 const retry = { status: 'retry' } as const
 const rejected = { status: 'rejected' } as const
 
-function mediaUrl(value: string, base?: URL): URL | undefined {
+export function mediaUrl(value: string, base?: URL): URL | undefined {
   let url: URL
   try {
     url = new URL(value, base)

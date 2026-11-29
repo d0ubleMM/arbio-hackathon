@@ -28,11 +28,11 @@ import { SendError, type WhatsAppConfig } from './provider'
 
 import { classifyGuestTurn } from '../voice-handover/interpret'
 import { callbackCode, guestContact } from './contact'
-import {createCrewChat,type CrewSpeech} from './crew'
+import {createCrewChat,type CrewTools} from './crew'
 import type {CrewScope} from './crew-state'
 
 type Hooks = {
-  crewSpeech?:CrewSpeech
+  crewTools?:CrewTools
   phone?: (id: CaseId, sender: string, callback?: {requestId:string}) => Promise<string | undefined>
   phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
   attach?: (
@@ -68,7 +68,7 @@ export function createGuestWhatsApp(
   hooks: Hooks = {},
 ) {
   const { directory, engine } = deps
-  const crew=createCrewChat(deps,db,cfg.crewPhones ?? new Map(),hooks.crewSpeech)
+  const crew=createCrewChat(deps,db,cfg.crewPhones ?? new Map(),hooks.crewTools)
   const now = () => +deps.clock.now()
   const decisions = guestAnswers(deps)
   const answerTurn = guestAnswerTurns(deps, db, valid)

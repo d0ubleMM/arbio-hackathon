@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asId } from '@core/contracts'
-import type { CaseId, GuestCaseView, MediaId } from '@core/contracts'
+import type { CaseId, GuestCaseView, MediaId, StaffId } from '@core/contracts'
 import { visibilityApi } from './index'
 import { S01_GUEST_LABEL, S01_WINDOW, s01Until } from './s01-story'
 import type { S01Stage } from './s01-story'
@@ -159,4 +159,19 @@ describe('guest home and media', () => {
   it('throws for a case that does not exist', () => {
     expect(() => visibilityApi.guestCase(new Story().world(), asId<CaseId>('case_404'), viewDeps())).toThrow(/case not found/)
   })
+})
+
+it('uses the newer staff repair check instead of an earlier unanswered self-help instruction', () => {
+  const story = new Story()
+  const caseId = story.openCase(S01, '2026-11-28T09:00:00.000Z', { history: false })
+  const ask = () => visibilityApi.guestCase(story.world(), caseId, viewDeps()).pendingAsk?.kind
+  const attempt = (at: string, n: number) =>
+    story.add(at, { type: 'self_help.attempted', caseId, stepId: 'open_radiator_valve', attempt: n, via: 'chat' })
+  attempt('2026-11-28T09:01:00.000Z', 1)
+  story.add('2026-11-28T09:02:00.000Z', { type: 'case.taken_over', caseId, staffId: asId<StaffId>('crew-coordinator') })
+  expect(ask()).toBe('self_help_result')
+  story.add('2026-11-28T09:30:00.000Z', { type: 'resolution.check_sent', caseId, ticketIds: [] })
+  expect(ask()).toBe('resolution')
+  attempt('2026-11-28T09:40:00.000Z', 2)
+  expect(ask()).toBe('self_help_result')
 })

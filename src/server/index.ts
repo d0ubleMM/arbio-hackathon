@@ -289,7 +289,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     runtime.phone = createCasePhoneHandoff({deps:httpDeps,directory:config.dataDir,config:phoneConfigFromEnv(process.env),
       nativeCalling:wa.nativeCalling, resolveWhatsAppCase:phone => runtime.whatsapp?.caseForIncomingCall(phone),
       resolveSender:(caseId:import('@core/contracts').CaseId) => runtime.whatsapp?.senderForCase(caseId)})
-    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
+    runtime.whatsapp = openWhatsApp(httpDeps,store,wa,{phone:runtime.phone.invite,phoneControls:runtime.phone,crewInterpret:input=>adapters.perception.interpretContractorMessage(input),crewSpeechToText:config.localWhisper || config.gradium ? adapters.speechToText : undefined})
   }
   if (runtime.whatsapp) httpDeps.guestWhatsApp = runtime.whatsapp.guestWhatsApp
   if (settable !== undefined) {
