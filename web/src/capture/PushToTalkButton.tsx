@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { useI18n } from '../app/i18n'
 import { IconMic } from '../app/icons'
 import type { CaptureResult } from './devices'
@@ -11,7 +11,7 @@ interface Props {
   releaseLabel?: string
   /** Render style: a round icon button (composer) or a wide button with text (back office). */
   variant?: 'icon' | 'wide'
-  /** A letter key that also works as push-to-talk while held, e.g. "v". Ignored while typing in a field. */
+  /** A letter key that also starts and stops the recording, e.g. "v" (one press each). Ignored while typing in a field. */
   holdKey?: string
   disabled?: boolean
   children?: ReactNode
@@ -37,63 +37,39 @@ export function shortcutTargetVisible(element: HTMLElement | null): boolean {
 export function PushToTalkButton({ onRecorded, onRecordingStart, label, releaseLabel, variant = 'icon', holdKey, disabled, children, className }: Props) {
   const { t } = useI18n()
   const ptt = usePushToTalk(onRecorded, onRecordingStart)
-  const holding = useRef(false)
   const button = useRef<HTMLButtonElement>(null)
-
-  const cancelHold = useCallback(() => {
-    if (!holding.current) return
-    holding.current = false
-    ptt.cancel()
-  }, [ptt.cancel])
-  useEffect(() => {
-    window.addEventListener('blur', cancelHold)
-    return () => window.removeEventListener('blur', cancelHold)
-  }, [cancelHold])
-
-  useEffect(() => {
-    if (!holdKey || disabled) return
-    const key = holdKey.toLowerCase()
-    const down = (event: globalThis.KeyboardEvent) => {
-      if (event.key.toLowerCase() !== key || event.repeat || event.metaKey || event.ctrlKey || event.altKey || typingInField(event.target)) return
-      if (!shortcutTargetVisible(button.current)) return
-      event.preventDefault()
-      holding.current = true
+  const active = ptt.state === 'opening' || ptt.state === 'recording'
+  const toggle = useCallback(() => {
+    if (disabled) return
+    if (active) ptt.release()
+    else {
+      button.current?.focus({ preventScroll: true })
       void ptt.press()
     }
-    const up = (event: globalThis.KeyboardEvent) => {
-      if (event.key.toLowerCase() !== key || !holding.current) return
-      holding.current = false
-      ptt.release()
-    }
-    window.addEventListener('keydown', down)
-    window.addEventListener('keyup', up)
-    return () => {
-      window.removeEventListener('keydown', down)
-      window.removeEventListener('keyup', up)
-    }
-  }, [holdKey, disabled, ptt.press, ptt.release])
+  }, [disabled, active, ptt.press, ptt.release])
 
-  const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    if (disabled || event.button !== 0) return
-    event.currentTarget.setPointerCapture?.(event.pointerId)
-    holding.current = true
-    void ptt.press()
-  }
-  const onPointerEnd = () => {
-    if (!holding.current) return
-    holding.current = false
-    ptt.release()
-  }
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+  useEffect(() => {
+    if (!active) return
+    window.addEventListener('blur', ptt.cancel)
+    return () => window.removeEventListener('blur', ptt.cancel)
+  }, [active, ptt.cancel])
+
+  useEffect(() => {
+    if ((!holdKey && !active) || disabled) return
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key === 'Escape' && active) {
+        ptt.cancel()
+        return
+      }
+      if (!holdKey || event.key.toLowerCase() !== holdKey.toLowerCase() || typingInField(event.target)) return
+      if (!active && !shortcutTargetVisible(button.current)) return
       event.preventDefault()
-      holding.current = true
-      void ptt.press()
+      toggle()
     }
-  }
-  const onKeyUp = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === ' ' || event.key === 'Enter') onPointerEnd()
-  }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [holdKey, disabled, active, ptt.cancel, toggle])
 
   const recording = ptt.state === 'recording'
   const status =
@@ -109,14 +85,11 @@ export function PushToTalkButton({ onRecorded, onRecordingStart, label, releaseL
         aria-label={variant === 'icon' ? label : undefined}
         aria-pressed={recording}
         disabled={disabled}
-        onPointerDown={onPointerDown}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={cancelHold}
-        onLostPointerCapture={cancelHold}
-        onBlur={cancelHold}
-        onKeyDown={onKeyDown}
-        onKeyUp={onKeyUp}
-        onContextMenu={(event) => event.preventDefault()}
+        onClick={toggle}
+        onBlur={active ? ptt.cancel : undefined}
+        onKeyDown={(event) => {
+          if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+        }}
         style={{ '--level': ptt.level.toFixed(3) } as CSSProperties}
       >
         <span className="ptt__meter" aria-hidden="true" />
