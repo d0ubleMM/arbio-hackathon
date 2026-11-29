@@ -344,8 +344,10 @@ it('keeps the host intent and guest controls off when another call opens during 
   const h=await fixture('whatsapp',false), slow=h.delayCreation()
   const token=h.invite(),attempt=randomUUID(),started=h.start(token,attempt)
   await slow.entered
-  await h.audio!.invite(h.caseId,'+447700900041')
+  const newer = h.audio!.invite(h.caseId,'+447700900041')
+  expect(h.audio!.openVideoAudio.selection(h.caseId)).not.toBeNull()
   slow.resume()
+  await newer
   expect(await (await started).json()).toEqual({ok:true,sessionToken:'fixture-token-room-1'})
   expect(h.create.mock.calls[0]?.[1]?.requestsTeamAudio?.('Ich möchte jetzt mit einem Mitarbeiter sprechen.')).toBe(false)
   expect(await (await h.start(token,attempt)).json()).toEqual({ok:true,sessionToken:'fixture-token-room-1'})
