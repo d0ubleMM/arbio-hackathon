@@ -140,10 +140,17 @@ export function createGuestWhatsApp(
   }
 
   function askKey(ask:GuestCaseView['pendingAsk'],cs:CaseState) {
-    if (ask?.kind === 'resolution') return 'resolution/'+cs.resolution.checkSentAt
+    if (ask?.kind === 'resolution') return 'resolution/'+(ask.checkId ?? cs.resolution.checkSentAt)
     if (ask?.kind === 'plan') return 'plan/'+ask.planId+'/'+ask.version
     if (ask?.kind === 'self_help_result') return 'self-help/'+ask.stepId+'/'+cs.selfHelp.at(-1)?.attempt+'/'+cs.selfHelp.at(-1)?.at
     return undefined
+  }
+  function matchesAsk(key: string, ask: GuestCaseView['pendingAsk'], cs: CaseState): boolean {
+    if (key === askKey(ask, cs)) return true
+    // Outbox rows written by earlier versions used the clock. Honour an unambiguous earlier delivery.
+    if (ask?.kind !== 'resolution' || !ask.checkId || key !== 'resolution/'+cs.resolution.checkSentAt) return false
+    const checks = engine.eventsOfCase(cs.id).filter(e => e.payload.type === 'resolution.check_sent' && e.at === cs.resolution.checkSentAt)
+    return checks.length === 1 && checks[0]?.id === ask.checkId
   }
   function prompt(view: GuestCaseView, cs: CaseState) {
     const ask = view.pendingAsk
@@ -437,7 +444,7 @@ export function createGuestWhatsApp(
         },
       })
       const ask = active && deps.core.visibility.guestCase(engine.world(), caseId, viewDeps(deps)).pendingAsk
-      if (ask && active && lastPrompt?.askKey && lastPrompt.askKey===askKey(ask,active) && prompted?.id === caseId && (yes.test(text) || no.test(text))) {
+      if (ask && active && lastPrompt?.askKey && matchesAsk(lastPrompt.askKey, ask, active) && prompted?.id === caseId && (yes.test(text) || no.test(text))) {
         let effect: EventPayload | undefined
         if (ask.kind === 'self_help_result')
           effect = { type: 'self_help.result', caseId, stepId: ask.stepId, worked: yes.test(text), via: 'guest_report' }
@@ -650,7 +657,7 @@ export function createGuestWhatsApp(
         const source=engine.eventsOfCase(cs.id).findLast(x=>x.seq<=e.seq &&
           (p.kind==='check' ? x.payload.type==='resolution.check_sent' :
            x.payload.type==='self_help.attempted' && x.payload.stepId===p.relatesTo?.stepId))
-        if (source?.payload.type==='resolution.check_sent') key='resolution/'+source.at
+        if (source?.payload.type==='resolution.check_sent') key='resolution/'+(source.payload.ticketIds.length ? source.id : source.at)
         if (source?.payload.type==='self_help.attempted') key='self-help/'+source.payload.stepId+'/'+source.payload.attempt+'/'+source.at
       }
       db.enqueue('event:'+e.id,peer.phone,peer.stay,text,cs.id,claim,p.type==='agent.message_sent'?p.arrivalNotice:undefined,key)
@@ -758,7 +765,7 @@ export function createGuestWhatsApp(
             if (!cs) { db.cancel(r.ref); continue }
             if (r.askKey && !isGuestDecision(r.askKey)) {
               const view = deps.core.visibility.guestCase(engine.world(), cs.id, viewDeps(deps))
-              if (cs.status === 'resolved' || askKey(view.pendingAsk, cs) !== r.askKey) {
+              if (cs.status === 'resolved' || !matchesAsk(r.askKey, view.pendingAsk, cs)) {
                 db.cancel(r.ref)
                 continue
               }

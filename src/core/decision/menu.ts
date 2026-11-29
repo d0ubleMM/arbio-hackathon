@@ -1,3 +1,4 @@
+import { fieldWorkComplete, sameCompletedWork } from '../ticket-desk'
 import { currentCompensationEntry, guestRequestedCompensation } from '../compensation-request'
 import { failedWifiCheck, wifiInfoOnly, reportsWifiFault, WIFI_CHECK, WIFI_FIRST_STEP } from '../wifi'
 import { RESERVED_FACTS, isoTime } from '@core/contracts'
@@ -31,6 +32,11 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   if (view === undefined || !isAgentsTurn(view.case)) return []
   const forced = handoverOnly(view)
   if (forced !== undefined) return [entry(view, { type: 'handover', reason: forced })]
+  // Once the last job is reported, the next decision belongs to the guest, even without a playbook.
+  if (fieldWorkComplete(world, view.case) && !guestUnaware(view.case) && !guestRequestedCompensation(view.case)) {
+    const [move] = resolutionMoves(view)
+    if (move) return [entry(view, move)]
+  }
   const playbook = view.playbook
   if (playbook === null) return noPlaybookMenu(view)
   const facts = effectiveFacts(view)
@@ -56,7 +62,7 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
     const latest = c.transcript.at(-1)
     const step = c.selfHelp.at(-1)
     const report = c.transcript.slice(c.wifiEpisodeMessageIndex ?? 0).findLast(turn => turn.from === 'guest')?.text ?? ''
-    if (c.resolution.reportedWorked === true) return [entry(view, {type:'resolve'})]
+    if (c.resolution.reportedWorked === true && !c.resolution.workCheck && !ticketsOf(view).some(t => t.status === 'done_unconfirmed')) return [entry(view, {type:'resolve'})]
     const remote = ticketsOf(view).filter(t => t.derivedFrom.workRuleId === WIFI_CHECK)
     const checking = remote.some(t => t.status !== 'closed')
     if (!checking && step?.stepId === WIFI_FIRST_STEP && step.worked === undefined &&
@@ -310,15 +316,20 @@ function planMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAct
 
 function resolutionMoves(view: CaseView): AgentAction[] {
   const c = view.case
-  if (c.resolution.reportedWorked === true) return [{ type: 'resolve' }]
   const done = ticketsOf(view).filter(ticket => ticket.status === 'done_unconfirmed')
+  if (done.length) {
+    if (!fieldWorkComplete(view.world, c)) return []
+    if (!sameCompletedWork(view.world, c) || c.resolution.reportedWorked === false) return [{ type: 'check_resolution' }]
+    return c.resolution.reportedWorked ? [{ type: 'resolve' }] : []
+  }
+  if (c.resolution.workCheck) return []
+  if (c.resolution.reportedWorked === true) return [{ type: 'resolve' }]
   const worked = c.selfHelp.filter(attempt => attempt.worked === true)
-  if (done.length === 0 && worked.length === 0) return []
+  if (!worked.length) return []
   const checkSentAt = c.resolution.checkSentAt
   if (checkSentAt === undefined) return [{ type: 'check_resolution' }]
-  if (c.resolution.reportedWorked === undefined) return []
-  const latest = [...done.map(ticket => ticket.updatedAt), ...worked.map(attempt => attempt.at)].sort().at(-1)
-  return latest !== undefined && latest > checkSentAt ? [{ type: 'check_resolution' }] : []
+  return c.resolution.reportedWorked === false && worked.some(attempt => attempt.at > checkSentAt)
+    ? [{ type: 'check_resolution' }] : []
 }
 
 // ---------------------------------------------------------------------------------------------------

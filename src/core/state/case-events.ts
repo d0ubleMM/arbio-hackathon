@@ -353,9 +353,12 @@ export const caseHandlers = {
   })),
 
   // reportedWorked carries no time of its own, so it always means "the answer to the latest check".
-  'resolution.check_sent': onCase((c, _p, at) => {
-    const { reportedWorked: _answerToEarlierCheck, ...resolution } = c.resolution
-    return { ...c, resolution: { ...resolution, checkSentAt: at }, lastAgentActivityAt: at }
+  'resolution.check_sent': onCase((c, p, at, id) => {
+    const { reportedWorked: _previousAnswer, workCheck: _previousWork, ...resolution } = c.resolution
+    const workCheck = p.ticketIds.length
+      ? { id, ticketIds: [...p.ticketIds], guestContactCount: c.guestContactCount }
+      : undefined
+    return { ...c, resolution: { ...resolution, checkSentAt: at, ...optional('workCheck', workCheck) }, lastAgentActivityAt: at }
   }),
 
   'resolution.reported': onCase((c, p, at) => ({

@@ -19,6 +19,7 @@ import type { AppEnv, RouteContext } from './types'
 import { mediaType, readJson, readLimited } from './body'
 import { COST, guestCaseGrant, guestGrant, limit, own, viewDeps } from './guards'
 import { guestOwnsCase } from '@core/guest-access'
+import { hasOpenFieldWork } from '@core/ticket-desk'
 import { liveCaseAccessible } from '@core/live-access'
 import { requestsHumanCall } from '@shared/human-call-intent'
 import { handedToTeam } from '@core/visibility/shared'
@@ -142,6 +143,16 @@ function findingOutcome(answer: FindingAnswer, caseState: CaseState, world: Worl
   return accept({ type: 'finding.confirmed', caseId: caseState.id, mediaId: answer.mediaId, index: answer.index, confirmed: answer.confirmed })
 }
 
+function resolutionAnswerMatches(answer: Extract<Answer, { kind: 'resolution' }>, c: CaseState, world: WorldState, deps: HttpDeps): boolean {
+  if (!answer.checkId && !c.resolution.workCheck && !hasOpenFieldWork(world, c)) return true
+  const ask = deps.core.visibility.guestCase(world, c.id, viewDeps(deps)).pendingAsk
+  if (ask?.kind !== 'resolution' || !ask.checkId) return false
+  if (answer.checkId !== undefined) return answer.checkId === ask.checkId
+  // An older client cannot identify its displayed question. A second check could be a different repair.
+  const checks = deps.engine.eventsOfCase(c.id).filter(event => event.payload.type === 'resolution.check_sent' && event.payload.caseId === c.id)
+  return checks.length === 1 && checks[0]?.id === ask.checkId
+}
+
 /**
  * The event an answer stands for. A guest cannot answer a question that was not asked, accept compensation
  * that was not offered or report on a step that was not suggested.
@@ -164,6 +175,7 @@ function answerOutcome(answer: Answer, caseState: CaseState, world: WorldState, 
       if (!caseState.selfHelp.some((attempt) => attempt.stepId === answer.stepId)) return NOT_ASKED
       return accept({ type: 'self_help.result', caseId, stepId: answer.stepId, worked: answer.worked, via: 'guest_report' })
     case 'resolution':
+      if (!resolutionAnswerMatches(answer, caseState, world, deps)) return NOT_ASKED
       return accept(
         answer.note === undefined || answer.note === ''
           ? { type: 'resolution.reported', caseId, worked: answer.worked }
@@ -273,9 +285,11 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!outcome.ok) return outcome.refusal === 'not_found' ? fail(c, 'not_found') : conflict(c)
     const answer = body.data
     // A withdrawal or a second acceptance can arrive while another command holds the engine.
-    const when = answer.kind === 'compensation' ? (world: WorldState) => {
+    const when = answer.kind === 'compensation' || answer.kind === 'resolution' ? (world: WorldState) => {
       const current = world.cases[grant.caseId]
-      return current !== undefined && answerOutcome(answer, current, world, deps).ok
+      if (!current) return false
+      if (answer.kind === 'resolution' && current.resolution.workCheck?.id !== grant.caseState.resolution.workCheck?.id) return false
+      return answerOutcome(answer, current, world, deps).ok
     } : undefined
     return submitAndView(c, deps, grant.reservationId, grant.caseId, [outcome.payload], when)
   })

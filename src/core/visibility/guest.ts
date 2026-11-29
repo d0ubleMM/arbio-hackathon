@@ -224,7 +224,7 @@ export function guestCase(world: WorldState, caseId: CaseId, deps: ViewDeps): Gu
   const language = c.language
   const now = deps.clock.now()
   const timeZone = timeZoneOf(c.buildingId, deps)
-  const ask = pendingAsk(c, { language, playbook, rules: deps.policyRules })
+  const ask = pendingAsk(c, { world, language, playbook, rules: deps.policyRules })
   const teamState = teamStateOf(c)
   const team = teamState !== undefined
   const plan = planCard(c, playbook)

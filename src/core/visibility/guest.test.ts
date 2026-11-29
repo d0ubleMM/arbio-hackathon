@@ -72,7 +72,7 @@ describe('S01 guest view, stage by stage (Lindenhof Loft 31, boiler F.28)', () =
 
   it('S01 work reported: the guest is asked whether it works, the repair step is done', () => {
     const view = viewAt('check', '2026-11-28T15:50:00.000Z')
-    expect(view.pendingAsk).toEqual({ kind: 'resolution', question: 'Does everything work again?' })
+    expect(view.pendingAsk).toEqual({ kind: 'resolution', checkId: 'event_15', question: 'Does everything work again?' })
     expect(view.headline).toBe('Does everything work again?')
     expect(stepStates(view)).toMatchObject({ understood: 'done', solved: 'current' })
     expect(view.steps.find((s) => s.id.startsWith('ticket:'))?.state).toBe('done')

@@ -1,3 +1,4 @@
+import { sameCompletedWork } from '../ticket-desk'
 import { RESERVED_FACTS } from '@core/contracts'
 import type { MediaPurpose, NewEvent, SignalKind } from '@core/contracts'
 import { pick } from '@shared/i18n'
@@ -71,7 +72,8 @@ export function checkResolution(view: CaseView): NewEvent[] {
 
 /** Only the guest's own "it works" closes the case here. */
 export function resolve(view: CaseView): NewEvent[] {
-  if (view.case.resolution.reportedWorked !== true) return []
+  if (view.case.resolution.reportedWorked !== true ||
+      (view.case.resolution.workCheck && !sameCompletedWork(view.world, view.case))) return []
   return [
     guestMessage(view, 'closing', say(GUEST_TEXT.closing, view.case.language)),
     emit({ type: 'case.resolved', caseId: view.case.id, confirmedBy: 'guest' }),

@@ -41,18 +41,28 @@ export function deskRevision(world: WorldState, ticket: TicketState) {
   return Math.max(0, ...ticket.caseIds.map((id) => world.cases[id]?.lastSeq ?? 0))
 }
 
+function isIntakeTicket(ticket: TicketState): boolean {
+  return ticket.derivedFrom.playbookId === DESK_PLAYBOOK &&
+    ticket.derivedFrom.workRuleId === 'whatsapp_intake' && ticket.team === 'guest_comms'
+}
+
+export function hasOpenFieldWork(world: WorldState, c: CaseState): boolean {
+  return c.ticketIds.some(id => {
+    const ticket = world.tickets[id]
+    return !ticket || (ticket.status !== 'closed' && !isIntakeTicket(ticket))
+  })
+}
+
 export function fieldWorkComplete(world: WorldState, c: CaseState): boolean {
-  const work = c.ticketIds.map((id) => world.tickets[id])
-  return (
-    work.some((t) => t?.status === 'done_unconfirmed') &&
-    work.every(
-      (t) =>
-        t &&
-        (t.status === 'closed' ||
-          t.status === 'done_unconfirmed' ||
-          (t.derivedFrom.playbookId === DESK_PLAYBOOK &&
-            t.derivedFrom.workRuleId === 'whatsapp_intake' &&
-            t.team === 'guest_comms')),
-    )
-  )
+  const work = c.ticketIds.map(id => world.tickets[id])
+  return work.some(t => t?.status === 'done_unconfirmed') &&
+    work.every(t => t && (t.status === 'closed' || t.status === 'done_unconfirmed' || isIntakeTicket(t)))
+}
+
+/** A completion answer covers exactly the jobs that were reported to this guest. */
+export function sameCompletedWork(world: WorldState, c: CaseState): boolean {
+  const check = c.resolution.workCheck
+  if (!check || !fieldWorkComplete(world, c)) return false
+  const done = c.ticketIds.filter(id => world.tickets[id]?.status === 'done_unconfirmed')
+  return done.length === check.ticketIds.length && done.every(id => check.ticketIds.includes(id))
 }

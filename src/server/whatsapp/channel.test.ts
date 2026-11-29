@@ -1465,8 +1465,8 @@ it('asks for clarification before a receipt arrives for a second case instead of
   expect(h.engine.world().tickets[b.ticketIds[0]!]!.arrival?.guests[0]?.answer).toBe('fits')
 })
 
-it('routes a WhatsApp service request through the real dispatch policy and staff approvals into an authenticated crew inbox', async () => {
-  const h = await service(undefined, undefined, undefined, true)
+it.each(['Ja', 'Nein', 'stale'] as const)('routes an agent-led cleaning request through staff approval, crew completion and the signed guest reply %s', async reply => {
+  const h = await service(undefined, undefined, undefined, true, {}, true)
   await h.callback('inbound', h.incoming('Bitte die Reinigung der Wohnung nachholen.'))
   const c = Object.values(h.engine.world().cases)[0]!,
     id = c.ticketIds[0]!
@@ -1515,6 +1515,41 @@ it('routes a WhatsApp service request through the real dispatch policy and staff
   ).toBe(200)
   await h.channel.flush()
   expect(h.sent.filter((s) => s.text.includes('rechnet mit der Ankunft'))).toHaveLength(1)
+
+  expect(h.engine.world().cases[c.id]?.owner.kind).toBe('agent')
+  const action = { requestId: randomUUID(), action: { kind: 'report', outcome: 'done', note: 'Wohnung gereinigt.' } }
+  const bytes = Buffer.from('000000186674797069736f6d0000020069736f6d6d703432', 'hex')
+  const transcode = vi.spyOn(repairImport, 'prepareRepairImport').mockResolvedValue({ bytes, mime: 'video/mp4', durationSeconds: 1 })
+  try {
+    for (let delivery = 0; delivery < 2; delivery++) {
+      const proof = new FormData()
+      proof.set('action', JSON.stringify(action))
+      proof.set('video', new Blob([bytes], { type: 'video/mp4' }), 'work.mp4')
+      expect((await h.app.request('/api/crew/jobs/' + id + '/actions', { method: 'POST', headers: crew, body: proof })).status).toBe(200)
+    }
+  } finally {
+    transcode.mockRestore()
+  }
+  await h.channel.flush()
+  const events = () => h.engine.eventsOfCase(c.id).map(event => event.payload)
+  expect(events().filter(event => event.type === 'ticket.work_reported')).toHaveLength(1)
+  expect(events().filter(event => event.type === 'resolution.check_sent')).toHaveLength(1)
+  expect(h.engine.world().tickets[id]?.status).toBe('done_unconfirmed')
+  const questions = h.sent.filter(message => message.text.includes('(Ja/Nein)'))
+  expect(questions).toHaveLength(1)
+  const quote = { context: { message_uuid: questions[0]!.id } }
+  if (reply === 'stale') {
+    const issue = 'Aus dem Wasserhahn im Bad tropft jetzt Wasser. Dabei brauche ich noch Hilfe.'
+    await h.callback('inbound', h.incoming(issue, randomUUID(), quote))
+    expect(h.engine.world().cases[c.id]?.transcript.some(turn => turn.from === 'guest' && turn.text === issue)).toBe(true)
+  }
+  const answer = h.incoming(reply === 'Nein' ? 'Nein' : 'Ja', randomUUID(), quote)
+  expect((await h.callback('inbound', answer)).status).toBe(200)
+  expect((await h.callback('inbound', answer)).status).toBe(200)
+  expect(events().filter(event => event.type === 'resolution.reported').map(event => event.worked))
+    .toEqual(reply === 'stale' ? [] : [reply === 'Ja'])
+  expect(events().filter(event => event.type === 'case.resolved')).toHaveLength(reply === 'Ja' ? 1 : 0)
+  expect(h.engine.world().tickets[id]?.closedReason === 'guest_confirmed').toBe(reply === 'Ja')
 })
 
 it('does not approve a later plan when the guest quotes an earlier self-help instruction from an outbox backlog', async () => {

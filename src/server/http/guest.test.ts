@@ -1,6 +1,8 @@
 import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { describe, expect, it, vi } from 'vitest'
 import { asId } from '@core/contracts'
+import { ticketCreated } from '@core/state/fixtures'
+import { visibilityApi } from '@core/visibility'
 import type { CaseId, EventPayload, MediaId, NewEvent, PlanId, ReservationId } from '@core/contracts'
 import type { ErrorResponse, GuestCaseView, GuestHomeView, GuestMediaResponse, VerificationPurpose } from '@core/contracts'
 import { MAX_GUEST_MEDIA_PER_CASE, MAX_STREAMS_PER_RESERVATION, MAX_UPLOADS_IN_FLIGHT } from './guest'
@@ -152,6 +154,56 @@ describe('guest routes append the documented events', () => {
     await h.engine.submit([system({ type: 'human.offered', caseId, reason: 'agent_choice' })])
     expect((await h.app.fetch(json('POST', url, { kind: 'human_offer', accepted: true }))).status).toBe(200)
     expect(lastPayload(h)).toEqual({ type: 'human.offer_answered', caseId, accepted: true })
+  })
+
+  it('binds repair answers to the current check and supports the first unambiguous legacy answer', async () => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const url = `/api/g/${h.guestToken('r_now')}/cases/${caseId}/answer`
+    const answer = (worked: boolean, checkId?: string) => h.app.fetch(json('POST', url, { kind: 'resolution', worked, checkId }))
+    const sendCheck = async () => {
+      const [check] = await h.engine.submit([system({ type: 'resolution.check_sent', caseId, ticketIds: [ticketId] })])
+      return check!.id
+    }
+    await h.engine.submit([system(ticketCreated(ticketId, [caseId]))])
+    expect((await answer(true)).status).toBe(409)
+    await h.engine.submit([system({ type: 'ticket.work_reported', ticketId, contractorId: asId('test-contractor'), outcome: 'done',
+      details: {}, sourceMessageId: asId('repair-done'), confidence: 1 })])
+    const first = await sendCheck()
+    expect((await answer(true, 'another-check')).status).toBe(409)
+    expect((await answer(false)).status).toBe(200)
+    expect(lastPayload(h)).toEqual({ type: 'resolution.reported', caseId, worked: false })
+    const second = await sendCheck()
+    expect((await answer(true, first)).status).toBe(409)
+    expect((await answer(true)).status).toBe(409)
+    expect((await answer(true, second)).status).toBe(200)
+    expect((await answer(true, second)).status).toBe(409)
+  })
+
+  it('rechecks an outstanding repair answer if another assignment opens before the write', async () => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const otherId = h.deps.ids.next('ticket')
+    const [, , check] = await h.engine.submit([
+      system(ticketCreated(ticketId, [caseId])),
+      system({ type: 'ticket.work_reported', ticketId, contractorId: asId('test-contractor'), outcome: 'done',
+        details: {}, sourceMessageId: asId('original-repair-done'), confidence: 1 }),
+      system({ type: 'resolution.check_sent', caseId, ticketIds: [ticketId] }),
+    ])
+    const originalSubmit = h.engine.submit.bind(h.engine)
+    const submit = vi.spyOn(h.engine, 'submit').mockImplementationOnce(async (...args) => {
+      await originalSubmit([system(ticketCreated(otherId, [caseId]))])
+      return originalSubmit(...args)
+    })
+    const url = `/api/g/${h.guestToken('r_now')}/cases/${caseId}/answer`
+    const res = await h.app.fetch(json('POST', url, { kind: 'resolution', worked: true, checkId: check!.id }))
+    expect(submit).toHaveBeenCalledOnce()
+    expect(res.status).toBe(409)
+    expect(h.engine.eventsOfCase(caseId).some(e => e.payload.type === 'resolution.reported')).toBe(false)
   })
 
   it('requires both a guest request and a live offer before accepting compensation', async () => {

@@ -1,4 +1,4 @@
-import type { PlanId } from './ids'
+import type { EventId, PlanId } from './ids'
 import type { KnowledgeScope, Money } from './common'
 import type { FactValue } from './facts'
 import type { VerificationPurpose } from './security'
@@ -138,7 +138,7 @@ export interface GuestMediaResponse {
 export type GuestAnswerRequest =
   | { kind: 'fact'; factKey: string; value: FactValue; label: string }
   | { kind: 'self_help_result'; stepId: string; worked: boolean }
-  | { kind: 'resolution'; worked: boolean; note?: string }
+  | { kind: 'resolution'; worked: boolean; note?: string; checkId?: EventId }
   | { kind: 'human_offer'; accepted: boolean }
   | { kind: 'compensation'; ruleId: string; accepted: boolean }
   /** "Ist es das?" for one finding. Appends finding.confirmed. */
