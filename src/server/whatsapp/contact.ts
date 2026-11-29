@@ -39,6 +39,15 @@ const requestVideo = [
   /^(?:can|could) i show (?:you|the team) (?:this|it|(?:the|my) [\p{L}-]+) (?:on (?:the )?camera|on video|by video)$/u,
 ]
 
+/** The private inbox and callback control must recognise the same complete code messages. */
+export function callbackCode(text: string) {
+  const input = text.trim()
+  const legacy = /^(?:rückruf|callback)\s+(\d{1,12})[.! ]*$/iu.exec(input)
+  if (legacy) return { digits: legacy[1]!, legacy: true }
+  const current = /^(?:(?:code|fallcode|case code)\s*[:#]?\s*)?(\d{7})[.! ]*$/iu.exec(input)
+  if (current) return { digits: current[1]!, legacy: false }
+}
+
 export function guestContact(text: string): 'callback' | 'call' | 'video' | 'cancel_callback' | undefined {
   const input = text.normalize('NFKC').trim().toLowerCase().replace(/[’‘]/g, "'")
     .replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim()

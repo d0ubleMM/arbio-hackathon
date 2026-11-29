@@ -27,7 +27,7 @@ import { callbackNotice, fingerprint, type Peer, type WhatsAppStore } from './st
 import { SendError, type WhatsAppConfig } from './provider'
 
 import { classifyGuestTurn } from '../voice-handover/interpret'
-import { guestContact } from './contact'
+import { callbackCode, guestContact } from './contact'
 import {createCrewChat,type CrewSpeech} from './crew'
 import type {CrewScope} from './crew-state'
 
@@ -54,6 +54,9 @@ type Inbound = {
   video?: Attachment
 }
 const day = 86_400_000
+const cameraLabel = (language: string) => language.startsWith('de') ? 'Live-Kamera öffnen: ' : 'Open the live camera: '
+// Before invitations were tagged, the outbox contained the complete generated link.
+const legacyCameraLink = /^(?:Live-Kamera öffnen: |Open the live camera: )https?:\/\/[^\s/]+\/c\/[\w-]+\/case\/([\w-]+)\?live=1$/u
 const yes = /^(?:ja|yes|passt|behoben|fixed|gelöst|geloest|bestätigen|confirm|works)[.! ]*$/iu
 const no = /^(?:nein|no|noch nicht|not fixed|nope)[.! ]*$/iu
 export function createGuestWhatsApp(
@@ -90,8 +93,7 @@ export function createGuestWhatsApp(
   function offerCamera(cs: CaseState, phone: string, turnId: string) {
     if (!deps.config.features.liveInspection || !liveCaseAccessible(cs, directory, deps.clock.now())) return false
     // A guest request and a decision-engine offer on the same turn share one invitation.
-    const label = cs.language.startsWith('de') ? 'Live-Kamera öffnen: ' : 'Open the live camera: '
-    db.enqueue('live-link:' + cs.id + ':' + turnId, phone, cs.reservationId, label, cs.id, null, undefined, 'live')
+    db.enqueue('live-link:' + cs.id + ':' + turnId, phone, cs.reservationId, cameraLabel(cs.language), cs.id, null, undefined, 'live')
     return true
   }
   function askKey(ask:GuestCaseView['pendingAsk'],cs:CaseState) {
@@ -210,14 +212,15 @@ export function createGuestWhatsApp(
         : (directory.getGuest(stay.guestId)?.language ?? 'en'))
     const de = language.startsWith('de')
     const contact = guestContact(original)
-    const legacyPin = /^(?:rückruf|callback)\s+(\d{1,12})[.! ]*$/iu.exec(original)?.[1]
-    const shortPin = /^(?:(?:code|fallcode|case code)\s*[:#]?\s*)?(\d{7})[.! ]*$/iu.exec(original)?.[1]
+    const code = callbackCode(receivedText)
     const quoted = !!m.context?.message_uuid
     const notice = prompted?.id === caseId ? lastPrompt?.callbackNotice : undefined
     const at = Math.min(ts, acceptedAt)
     // Other service messages may follow an invitation. A bare code still belongs to its own
     // delivered invitation. An explicit quote or a current booking verification always takes priority.
-    const standalonePin = !!shortPin && !lastPrompt?.askKey?.startsWith('verification/')
+    const unquotedVerification = !quoted && active && code && !code.legacy &&
+      decisions.question(active)?.key.startsWith('verification/')
+    const standalonePin = !!code && !code.legacy && !lastPrompt?.askKey?.startsWith('verification/') && !unquotedVerification
     const invitation = !quoted && standalonePin && active ? db.callbackInvitation(from,stay.id,caseId,at) : undefined
     const target = quoted ? notice : invitation
     if (standalonePin && !target) {
@@ -225,7 +228,7 @@ export function createGuestWhatsApp(
         'What is the number for? If it is a confirmation code, please reply directly to the corresponding question.',peer,active?.id)
       return
     }
-    const confirmCode = legacyPin ?? (standalonePin ? shortPin : undefined)
+    const confirmCode = code?.legacy || standalonePin ? code?.digits : undefined
     if (confirmCode || contact === 'cancel_callback') {
       if (db.hasReply('reply:' + reception)) return
       const matched = confirmCode && standalonePin ? target?.kind === 'invitation' : !quoted || !!target
@@ -407,9 +410,11 @@ export function createGuestWhatsApp(
       if (turn) {
         await engine.submit([{ actor: {kind: 'guest', reservationId: stay.id}, payload: {type:'human.requested',caseId} }], world => {
           const c = world.cases[caseId]
+          // The guest may send more details during a retry. A handoff or closure fulfils the original request.
           return !!c && c.owner.kind === 'agent' && c.status !== 'handed_over' && c.status !== 'resolved' &&
-            c.transcript.findLast(entry => entry.from === 'guest')?.id === messageId &&
-            !engine.eventsOfCase(caseId).some(e => e.seq >= turn.seq && e.payload.type === 'human.requested')
+            !engine.eventsOfCase(caseId).some(e => e.seq >= turn.seq && (
+              e.payload.type === 'human.requested' || e.payload.type === 'case.handed_over' ||
+              e.payload.type === 'case.taken_over' || e.payload.type === 'case.resolved'))
         }, {atomic:true})
       }
     }
@@ -659,13 +664,15 @@ export function createGuestWhatsApp(
             // On retry regenerate time-sensitive options. Initial sends keep their clarification text.
             if (r.reason === 'window' || r.attempt > 0) body = q.text
           }
-          if (r.askKey === 'live' && r.caseId) {
-            const cs = engine.world().cases[r.caseId]
-            if (!cs || !deps.config.features.liveInspection || !liveCaseAccessible(cs, directory, deps.clock.now())) {
+          const legacyLiveCase = !r.askKey && !r.crewScope ? legacyCameraLink.exec(body)?.[1] : undefined
+          if (r.askKey === 'live' || legacyLiveCase) {
+            const cs = r.caseId && engine.world().cases[r.caseId]
+            if (!cs || (legacyLiveCase && legacyLiveCase !== cs.id) ||
+                !deps.config.features.liveInspection || !liveCaseAccessible(cs, directory, deps.clock.now())) {
               db.cancel(r.ref)
               continue
             }
-            body += web(cs.reservationId, cs.id, true)
+            body = cameraLabel(cs.language) + web(cs.reservationId, cs.id, true)
           } else if (r.reason === 'window' && r.caseId) {
             const cs = engine.world().cases[r.caseId]
             if (!cs) { db.cancel(r.ref); continue }
