@@ -913,15 +913,43 @@ it.each(['Wenn ich irgendwann einen Rückruf brauche, melde ich mich.', 'My part
   },
 )
 
-it('opens the first VIDEO request in the designated handset language and asks for camera access through the same case', async () => {
-  const h = await service(undefined, { testLanguage: 'de' })
-  await h.callback('inbound', h.incoming('VIDEO'))
+it.each([
+  ['de', 'VIDEO'],
+  ['de', 'Ich möchte einen Videochat starten.'],
+  ['de', 'Können wir kurz einen Videoanruf machen?'],
+  ['en', 'Can we start a video call?'],
+  ['en', 'Can I show you the heater on video?'],
+] as const)('offers one booking-scoped camera link for the first %s request "%s" without starting a call', async (language, message) => {
+  const h = await service(undefined, { testLanguage: language })
+  const inbound = h.incoming(message)
+  await h.callback('inbound', inbound)
+  await h.callback('inbound', inbound)
   const [cs] = Object.values(h.engine.world().cases)
-  expect(cs?.language).toBe('de')
-  expect(Object.values(h.engine.world().tickets)[0]?.title).toBe('Live-Kamera angefragt')
-  expect(
-    h.sent.some((s) => s.text.startsWith('Live-Kamera öffnen: ') && s.text.endsWith('/case/' + cs?.id + '?live=1')),
-  ).toBe(true)
+  expect(cs?.language).toBe(language)
+  expect(Object.values(h.engine.world().tickets)[0]?.title).toBe(language === 'de' ? 'Live-Kamera angefragt' : 'Live camera requested')
+  const links = h.sent.filter(s => s.text.includes('?live=1'))
+  expect(links).toHaveLength(1)
+  const url = new URL(links[0]!.text.split(' ').at(-1)!)
+  expect(url.origin).toBe('https://arbio.test')
+  const token = url.pathname.split('/')[2]!
+  expect(h.http.tokens.verifyGuestToken(token)?.reservationId).toBe(h.stay.id)
+  expect(url.pathname).toBe('/c/' + token + '/case/' + cs!.id)
+  expect(h.engine.eventsOfCase(cs!.id).some(e => e.payload.type === 'live.session_started')).toBe(false)
+  expect(h.phone).not.toHaveBeenCalled()
+})
+
+it.each(['Das Display ist nicht lesbar.', 'Ich möchte einen Videochat.'])('delivers a camera offer from the decision engine once for "%s"', async message => {
+  const h = await service(undefined, { testLanguage: 'de' })
+  await h.callback('inbound', h.incoming(message))
+  const cs = Object.values(h.engine.world().cases)[0]!
+  await h.engine.submit([{
+    actor: { kind: 'system', component: 'decision' },
+    payload: { type: 'live.session_offered', caseId: cs.id, reason: 'agent_suggested', openPoints: [] },
+  }])
+  await h.channel.flush()
+  const links = h.sent.filter(s => s.text.endsWith('/case/' + cs.id + '?live=1'))
+  expect(links).toHaveLength(1)
+  expect(links[0]!.phone).toBe(handset)
 })
 
 async function openHeatingVisit(attempt?: Parameters<typeof service>[2],crewPhones?:Map<string,ContractorId>,transport?:Parameters<typeof openWhatsApp>[3]) {

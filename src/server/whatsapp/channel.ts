@@ -18,6 +18,7 @@ import {
   type TicketId,
 } from '@core/contracts'
 import { guestOwnsCase } from '@core/guest-access'
+import { liveCaseAccessible } from '@core/live-access'
 import { DESK_PLAYBOOK, fieldWorkComplete } from '@core/ticket-desk'
 import { compensationRequestTurn, currentCompensationEntry, requestReference } from '@core/compensation-request'
 import { arrivalReply, currentArrivalNotice, reviewVisitDelivery, looksLikeVisitReply } from '../crew/arrival'
@@ -85,6 +86,13 @@ export function createGuestWhatsApp(
       '/c/' + encodeURIComponent(token) + '/case/' + encodeURIComponent(caseId) + (video ? '?live=1' : ''),
       deps.config.publicBaseUrl,
     ).href
+  }
+  function offerCamera(cs: CaseState, phone: string, turnId: string) {
+    if (!deps.config.features.liveInspection || !liveCaseAccessible(cs, directory, deps.clock.now())) return false
+    // A guest request and a decision-engine offer on the same turn share one invitation.
+    const label = cs.language.startsWith('de') ? 'Live-Kamera öffnen: ' : 'Open the live camera: '
+    db.enqueue('live-link:' + cs.id + ':' + turnId, phone, cs.reservationId, label, cs.id, null, undefined, 'live')
+    return true
   }
   function askKey(ask:GuestCaseView['pendingAsk'],cs:CaseState) {
     if (ask?.kind === 'resolution') return 'resolution/'+cs.resolution.checkSentAt
@@ -463,15 +471,10 @@ export function createGuestWhatsApp(
         callback && msg && hooks.phoneControls?.currentCallbackNotice(caseId, from, invitation) ? invitation : undefined,
       )
     } else if (video) {
-      reply(
-        deps.config.features.liveInspection
-          ? (de ? 'Live-Kamera öffnen: ' : 'Open the live camera: ') + web(peer.stay, caseId, true)
-          : de
-            ? 'Die Live-Kamera ist derzeit nicht verfügbar. Dein Anliegen liegt beim Service.'
-            : 'The live camera is unavailable. Your request is with the service team.',
-        peer,
-        caseId,
-      )
+      if (!offerCamera(engine.world().cases[caseId]!, peer.phone, messageId)) {
+        reply(de ? 'Die Live-Kamera ist derzeit nicht verfügbar. Dein Anliegen liegt beim Service.'
+          : 'The live camera is unavailable. Your request is with the service team.', peer, caseId)
+      }
     } else {
       const transcript = engine.world().cases[caseId]!.transcript
       const index = transcript.findIndex(entry => entry.id === messageId)
@@ -506,6 +509,11 @@ export function createGuestWhatsApp(
     if (!peer || !valid(peer.stay, peer.guest)) return
     const cs = engine.world().cases[p.caseId]
     if (!cs || !guestOwnsCase(cs, directory.getReservation(peer.stay))) return
+    if (p.type === 'live.session_offered') {
+      const turn = engine.eventsOfCase(cs.id).findLast(x => x.seq <= e.seq && x.payload.type === 'guest.message_received')
+      offerCamera(cs, peer.phone, turn?.payload.type === 'guest.message_received' ? turn.payload.messageId : e.id)
+      return
+    }
     const decisionEvent = p.type === 'plan.proposed' || p.type === 'plan.confirmed' || p.type === 'plan.correction_requested' ||
       p.type === 'compensation.offered' || p.type === 'compensation.answered' || p.type === 'verification.requested' || p.type === 'verification.completed'
     if (decisionEvent) {
@@ -651,7 +659,14 @@ export function createGuestWhatsApp(
             // On retry regenerate time-sensitive options. Initial sends keep their clarification text.
             if (r.reason === 'window' || r.attempt > 0) body = q.text
           }
-          if (r.reason === 'window' && r.caseId) {
+          if (r.askKey === 'live' && r.caseId) {
+            const cs = engine.world().cases[r.caseId]
+            if (!cs || !deps.config.features.liveInspection || !liveCaseAccessible(cs, directory, deps.clock.now())) {
+              db.cancel(r.ref)
+              continue
+            }
+            body += web(cs.reservationId, cs.id, true)
+          } else if (r.reason === 'window' && r.caseId) {
             const cs = engine.world().cases[r.caseId]
             if (!cs) { db.cancel(r.ref); continue }
             if (r.askKey && !isGuestDecision(r.askKey)) {

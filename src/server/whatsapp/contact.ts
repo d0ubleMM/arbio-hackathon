@@ -30,9 +30,13 @@ const requestCall = [
   /^(?:can i|how (?:do|can) i|i(?:'d like| want) to) (?:call|phone) (?:you|the team|reception|the front desk)$/,
 ]
 const requestVideo = [
-  /^(?:video|kamera|camera|live[- ]?(?:video|check)|videoanruf)$/,
+  /^(?:video|kamera|camera|live[- ]?(?:video|check)|video[- ]?(?:anruf|chat|call)(?: starten)?)$/,
+  /^(?:ich (?:möchte|will|würde gerne?)|(?:können|könnten) wir|lass uns) (?:kurz |bitte )?(?:einen |den )?video[- ]?(?:chat|anruf)(?: (?:starten|machen|beginnen))?$/,
+  /^(?:(?:können|könnten) wir|lass uns) (?:kurz )?(?:videochatten|per video (?:sprechen|telefonieren))$/,
+  /^(?:can (?:we|i)|could (?:we|i)|i(?:'d like| want) to|let's) (?:start|have|join) a (?:quick )?video (?:call|chat)$/,
+  /^(?:can we|could we|let's) video chat$/,
   /^(?:ich (?:will|möchte)|(?:kann|darf) ich) (?:euch |dir )?(?:das |es )?(?:per video|mit der kamera) zeigen$/,
-  /^(?:can|could) i show (?:you|the team) (?:this|it) (?:on (?:the )?camera|on video|by video)$/,
+  /^(?:can|could) i show (?:you|the team) (?:this|it|(?:the|my) [\p{L}-]+) (?:on (?:the )?camera|on video|by video)$/u,
 ]
 
 export function guestContact(text: string): 'callback' | 'call' | 'video' | 'cancel_callback' | undefined {
