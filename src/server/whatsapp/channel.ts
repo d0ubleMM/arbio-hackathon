@@ -338,6 +338,17 @@ export function createGuestWhatsApp(
       reply(response, peer, active?.id, undefined, result === 'confirmed' ? {kind:'confirmation',requestId:messageId} : undefined)
       return
     }
+    if (!previous && prompted && lastPrompt?.askKey?.startsWith('resolution/') && (yes.test(original) || no.test(original))) {
+      const view = deps.core.visibility.guestCase(engine.world(), prompted.id, viewDeps(deps))
+      if (!matchesAsk(lastPrompt.askKey, view.pendingAsk, prompted)) {
+        // A reply to an old visit is not a new concern and must leave the current check answerable.
+        const stale = de ? 'Diese Abschlussfrage ist nicht mehr aktuell.' : 'That completion question is no longer current.'
+        const current = view.pendingAsk?.kind === 'resolution' ? view.pendingAsk : undefined
+        const question = current ? ' ' + current.question + (de ? ' (Ja/Nein)' : ' (Yes/No)') : ''
+        reply(stale + question, peer, prompted.id, askKey(current, prompted))
+        return
+      }
+    }
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
     const attachmentLabel = mediaKind ? labels[mediaKind] : de ? 'Nachricht' : 'Message'
     const text = original || [attachmentLabel + ' · WhatsApp', caption].filter(Boolean).join(' — ')

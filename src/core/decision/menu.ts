@@ -1,5 +1,6 @@
 import { fieldWorkComplete, sameCompletedWork } from '../ticket-desk'
 import { currentCompensationEntry, guestRequestedCompensation } from '../compensation-request'
+import { hasPendingGuestDecision } from '../visibility/guest-asks'
 import { failedWifiCheck, wifiInfoOnly, reportsWifiFault, WIFI_CHECK, WIFI_FIRST_STEP } from '../wifi'
 import { RESERVED_FACTS, isoTime } from '@core/contracts'
 import type {
@@ -32,8 +33,9 @@ export function allowedActions(world: WorldState, caseId: CaseId, deps: CoreDeps
   if (view === undefined || !isAgentsTurn(view.case)) return []
   const forced = handoverOnly(view)
   if (forced !== undefined) return [entry(view, { type: 'handover', reason: forced })]
-  // Once the last job is reported, the next decision belongs to the guest, even without a playbook.
-  if (fieldWorkComplete(world, view.case) && !guestUnaware(view.case) && !guestRequestedCompensation(view.case)) {
+  // A completed visit gets its own confirmation once the guest has answered outstanding offers and consents.
+  if (fieldWorkComplete(world, view.case) && !guestUnaware(view.case)) {
+    if (hasPendingGuestDecision(view.case, { world, language: view.case.language, playbook: view.playbook ?? undefined, rules: deps.policyRules })) return []
     const [move] = resolutionMoves(view)
     if (move) return [entry(view, move)]
   }
@@ -318,7 +320,7 @@ function resolutionMoves(view: CaseView): AgentAction[] {
   const c = view.case
   const done = ticketsOf(view).filter(ticket => ticket.status === 'done_unconfirmed')
   if (done.length) {
-    if (!fieldWorkComplete(view.world, c)) return []
+    if (!fieldWorkComplete(view.world, c) || outstandingCompensation(c)) return []
     if (!sameCompletedWork(view.world, c) || c.resolution.reportedWorked === false) return [{ type: 'check_resolution' }]
     return c.resolution.reportedWorked ? [{ type: 'resolve' }] : []
   }
@@ -335,6 +337,12 @@ function resolutionMoves(view: CaseView): AgentAction[] {
 // ---------------------------------------------------------------------------------------------------
 // 10. Compensation
 // ---------------------------------------------------------------------------------------------------
+
+function outstandingCompensation(c: CaseState): boolean {
+  if (!guestRequestedCompensation(c)) return false
+  const current = c.compensation.filter(item => currentCompensationEntry(c, item))
+  return current.length === 0 || current.some(item => item.status === 'proposed' || item.status === 'approved' || item.status === 'offered')
+}
 
 function compensationMoves(view: CaseView, playbook: Playbook, facts: FactSet): AgentAction[] {
   const reservation = view.reservation

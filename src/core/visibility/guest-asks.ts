@@ -106,13 +106,15 @@ const answerAsk: AskFinder = (c, { language, playbook }) => {
   return { kind: 'answer', factKey, question: question.text, ...(options === undefined ? {} : { options }) }
 }
 
-/** In order of priority. */
+const GUEST_DECISIONS: AskFinder[] = [verificationAsk, planAsk, compensationAsk, humanAsk, liveAsk]
+
+/** An outstanding consent or offer takes precedence over asking whether a repair worked. */
+export function hasPendingGuestDecision(c: CaseState, context: AskContext): boolean {
+  return GUEST_DECISIONS.some(find => find(c, context) !== undefined)
+}
+
 const FINDERS: AskFinder[] = [
-  verificationAsk,
-  planAsk,
-  compensationAsk,
-  humanAsk,
-  liveAsk,
+  ...GUEST_DECISIONS,
   selfHelpAsk,
   resolutionAsk,
   mediaAsk,

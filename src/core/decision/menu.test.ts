@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RESERVED_FACTS, asId } from '@core/contracts'
-import type { AgentAction, CaseHistoryImported, StaffId, TicketId } from '@core/contracts'
+import type { AgentAction, CaseHistoryImported, EventPayload, StaffId, TicketId } from '@core/contracts'
 import { seedReference } from '@data/seed'
 import { allowedActions } from './menu'
 import { execute } from './execute'
@@ -162,16 +162,11 @@ describe('menu at each stage of S01 (Lindenhof Loft 31, Vaillant boiler shows F.
     const deps = makeDeps()
     const builder = s01Imported().facts(S01_FACTS_AT_TEN)
     builder.addAll(execute(builder.world(), CASE_1, { type: 'propose_plan' }, deps))
+    const plan = builder.world().cases[CASE_1]?.plan
+    if (plan === undefined) throw new Error('no plan')
+    builder.add({ type: 'plan.confirmed', caseId: CASE_1, planId: plan.planId, version: plan.version, answers: {} })
     dispatchTicket(builder)
-    builder.add({
-      type: 'ticket.work_reported',
-      ticketId: T1,
-      contractorId: asId('ctr-test'),
-      outcome: 'done',
-      details: { workDone: 'Ignition electrode replaced' },
-      sourceMessageId: asId('msg-x'),
-      confidence: 0.9,
-    })
+    reportDone(builder)
     expect(actions(builder, deps)).toContainEqual({ type: 'check_resolution' })
     builder.addAll(execute(builder.world(), CASE_1, { type: 'check_resolution' }, deps))
     builder.add({ type: 'resolution.reported', caseId: CASE_1, worked: true })
@@ -182,6 +177,63 @@ describe('menu at each stage of S01 (Lindenhof Loft 31, Vaillant boiler shows F.
 })
 
 const T1 = asId<TicketId>('ticket_t1')
+
+function reportDone(builder: WorldBuilder): void {
+  builder.add({
+    type: 'ticket.work_reported', ticketId: T1, contractorId: asId('ctr-test'), outcome: 'done',
+    details: { workDone: 'Ignition electrode replaced' }, sourceMessageId: asId('msg-x'), confidence: 0.9,
+  })
+}
+
+describe('guest decisions when the last field job is finished', () => {
+  const amount = { amountMinor: 2950, currency: 'EUR' } as const
+  const refundRule = 'comp_heating_per_night'
+  const guestDecisions: EventPayload[] = [
+    { type: 'plan.proposed', caseId: CASE_1, planId: asId('separate-plan'), version: 1, understanding: [],
+      steps: [{ id: 'towels', kind: 'dispatch', label: 'Bring fresh towels' }], asks: [], basedOnFacts: [], findingMediaIds: [] },
+    { type: 'verification.requested', caseId: CASE_1, purpose: 'entry_consent', channel: 'sms', effectId: asId('entry-code') },
+    { type: 'human.offered', caseId: CASE_1, reason: 'agent_choice' },
+    { type: 'live.session_offered', caseId: CASE_1, reason: 'guest_requested', openPoints: ['Show the door'] },
+  ]
+
+  it.each(guestDecisions)('preserves the open $type decision even on an unclassified case', decision => {
+    const builder = new WorldBuilder().openCase({ ref: S01 }).guestSays('The heating is broken', S01.reservationId)
+    dispatchTicket(builder)
+    builder.add(decision)
+    reportDone(builder)
+    expect(builder.world().cases[CASE_1]?.status).toBe('open')
+    expect(actions(builder)).toEqual([])
+    if (decision.type === 'plan.proposed') {
+      builder.add({ type: 'plan.confirmed', caseId: CASE_1, planId: decision.planId, version: decision.version, answers: {} })
+      expect(actions(builder)).toEqual([{ type: 'check_resolution' }])
+    }
+  })
+
+  it.each(['accepted', 'declined', 'rejected'] as const)('resumes the repair check after a %s refund without a playbook', status => {
+    const builder = new WorldBuilder().openCase({ ref: S01 }).guestSays('I want a refund.', S01.reservationId)
+    dispatchTicket(builder)
+    if (status === 'rejected') {
+      builder.add({ type: 'compensation.decided', caseId: CASE_1, ruleId: refundRule, approved: false, amount, by: 'policy' })
+      reportDone(builder)
+    } else {
+      builder.add({ type: 'compensation.offered', caseId: CASE_1, ruleId: refundRule, amount })
+      reportDone(builder)
+      expect(actions(builder)).toEqual([])
+      builder.add({ type: 'compensation.answered', caseId: CASE_1, ruleId: refundRule, accepted: status === 'accepted' })
+    }
+    expect(actions(builder)).toEqual([{ type: 'check_resolution' }])
+  })
+
+  it('keeps a fresh actionable refund request on the menu after the repair report', () => {
+    const builder = s01Imported().facts(S01_FACTS_AT_TEN, 'guest_confirmed')
+    dispatchTicket(builder)
+    builder.guestSays('Can I get a refund for last night?', S01.reservationId)
+    reportDone(builder)
+    const menu = actions(builder)
+    expect(menu).toContainEqual({ type: 'propose_compensation', ruleId: refundRule })
+    expect(menu).not.toContainEqual({ type: 'check_resolution' })
+  })
+})
 
 function dispatchTicket(builder: WorldBuilder): void {
   builder.add({
