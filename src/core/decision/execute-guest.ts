@@ -1,3 +1,5 @@
+import { firstVisualOffer, visualCallStep } from './visual-intake'
+import { fieldWorkComplete, sameCompletedWork, selfHelpMayResolve } from '../ticket-desk'
 import { RESERVED_FACTS } from '@core/contracts'
 import type { MediaPurpose, NewEvent, SignalKind } from '@core/contracts'
 import { pick } from '@shared/i18n'
@@ -27,8 +29,10 @@ export function offerLiveSession(view: CaseView): NewEvent[] {
   const analysed = view.case.media.filter(item => item.analysis !== undefined)
   const latest = analysed[analysed.length - 1]?.analysis
   const unclear = latest?.verdict === 'unclear'
+  const invitation = firstVisualOffer(view)
   return [
-    guestMessage(view, 'question', say(GUEST_TEXT.liveOffer, view.case.language)),
+    invitation ? guestMessage(view, 'offer', say(invitation, view.case.language), { stepId: visualCallStep })
+      : guestMessage(view, 'question', say(GUEST_TEXT.liveOffer, view.case.language)),
     emit({
       type: 'live.session_offered',
       caseId: view.case.id,
@@ -64,6 +68,7 @@ export function instructGuest(view: CaseView, stepId: string): { events: NewEven
 
 export function checkResolution(view: CaseView): NewEvent[] {
   const done = ticketsOf(view).filter(ticket => ticket.status === 'done_unconfirmed')
+  if (done.length ? !fieldWorkComplete(view.world, view.case) : !selfHelpMayResolve(view.world, view.case)) return []
   const text = done.length > 0 ? GUEST_TEXT.checkAfterWork : GUEST_TEXT.checkAfterSelfHelp
   return [
     emit({ type: 'resolution.check_sent', caseId: view.case.id, ticketIds: done.map(ticket => ticket.id) }),
@@ -74,6 +79,7 @@ export function checkResolution(view: CaseView): NewEvent[] {
 /** Only the guest's own "it works" closes the case here. */
 export function resolve(view: CaseView): NewEvent[] {
   if (view.case.resolution.reportedWorked !== true) return []
+  if (view.case.resolution.workCheck ? !sameCompletedWork(view.world, view.case) : !selfHelpMayResolve(view.world, view.case)) return []
   return [
     guestMessage(view, 'closing', say(GUEST_TEXT.closing, view.case.language)),
     emit({ type: 'case.resolved', caseId: view.case.id, confirmedBy: 'guest' }),

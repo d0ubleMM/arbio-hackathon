@@ -19,25 +19,65 @@ type View = {
   resumeHeatingVideo?: true
   tasks: unknown[]
 }
-async function fixture(language = 'de') {
+async function fixture(language = 'de', country?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'arbio-heating-chat-'))
   const store = openPilotStore(join(dir, 'cases.sqlite'))
   cleanup.push(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
   const origin = 'http://127.0.0.1:8801', passcode = randomUUID()
-  const { app } = createPilotApp({store, origin, passcode, mediaDir: dir})
+  const { app, reference } = createPilotApp({store, origin, passcode, mediaDir: dir})
   const post = (path: string, data: unknown, headers: Record<string, string> = {}) => app.request(origin + path, {
     method: 'POST', headers: {origin, 'content-type': 'application/json', ...headers}, body: JSON.stringify(data),
   })
   const login = await post('/api/pilot/login', {passcode}, {'x-requested-with': 'backoffice'})
   const staff = {cookie: login.headers.get('set-cookie')!.split(';')[0], 'x-requested-with': 'backoffice'}
-  const desk = await (await app.request(origin + '/api/pilot/desk', {headers: staff})).json() as {reservations: {id: string}[]}
-  const opened = await (await post('/api/pilot/cases', {reservationId: desk.reservations[0].id, language}, staff)).json() as {caseId: CaseId; guestUrl: string}
+  const desk = await (await app.request(origin + '/api/pilot/desk', {headers: staff})).json() as {reservations: {id: string; buildingLabel: string}[]}
+  const stay = country ? desk.reservations.find(r => reference.buildings.some(b => b.name === r.buildingLabel && b.address.country === country)) : desk.reservations[0]
+  if (!stay) throw new Error('Missing pilot reservation for ' + country)
+  const opened = await (await post('/api/pilot/cases', {reservationId: stay.id, language}, staff)).json() as {caseId: CaseId; guestUrl: string}
   const token = new URL(opened.guestUrl).pathname.split('/').at(-2)!
   const base = '/api/pilot/g/' + token + '/cases/' + opened.caseId
   const view = async () => await (await app.request(origin + base + '/pilot')).json() as View
   const say = async (text: string) => expect((await post(base + '/call/turn', {key: randomUUID(), text})).status).toBe(200)
-  return { store, app, base, origin, post, token, view, say, id: opened.caseId }
+  return { store, app, base, origin, post, token, view, say, staff, id: opened.caseId }
 }
+
+it.each([
+  { report: 'es brennt in der wohnung', owned: false, action: /rauchfrei/i },
+  { report: 'Im Flur riecht es nach Gas.', owned: true, action: /von draußen/i },
+  { report: 'Das WLAN ist aus. Die Küche brennt. Ich möchte mit einem Menschen sprechen.', owned: false, action: /rauchfrei/i },
+])('gives immediate safety guidance in the guest chat for "$report" (staff-owned=$owned)', async ({ report, owned, action }) => {
+  const f = await fixture()
+  let callId: string | undefined
+  if (owned) {
+    await f.say('Ich möchte mit einem Menschen sprechen.')
+    callId = f.store.engine.eventsOfCase(f.id).findLast(e => e.payload.type === 'case.handed_over')?.id
+    expect(callId).toBeDefined()
+    expect((await f.post('/api/pilot/cases/' + f.id + '/call/join', { callId }, f.staff)).status).toBe(200)
+  }
+  const body = { key: randomUUID(), text: report, callId }
+  for (let delivery = 0; delivery < 2; delivery++) expect((await f.post(f.base + '/call/turn', body)).status).toBe(200)
+  const view = await f.view()
+  const guest = view.messages.findIndex(m => m.text === report)
+  expect(guest).toBeGreaterThanOrEqual(0)
+  const first = view.messages[guest + 1]
+  expect(first?.from).toBe('assistant')
+  expect(first?.text).toMatch(/\b112\b/)
+  expect(first?.text).toMatch(action)
+  expect(view.handledBy).toBe('team')
+  const events = f.store.engine.eventsOfCase(f.id)
+  expect(events.filter(e => e.payload.type === 'agent.message_sent' && e.payload.kind === 'safety')).toHaveLength(1)
+  expect(events.filter(e => e.payload.type === 'case.handed_over' && e.payload.reason === 'safety')).toHaveLength(1)
+  expect(events.filter(e => e.payload.type === 'case.handed_over')).toHaveLength(owned ? 2 : 1)
+  if (owned) expect(f.store.engine.world().cases[f.id].owner.kind).toBe('staff')
+})
+
+it('uses the Austrian booking for a police emergency reported in English', async () => {
+  const f = await fixture('de', 'AT')
+  await f.say('Someone is attacking me. I need the police.')
+  const response = (await f.view()).messages.at(-1)?.text
+  expect(response).toMatch(/call 133/i)
+  expect(response).toMatch(/police/i)
+})
 
 it('recognizes cold rooms and inflected heating reports without confusing shower or water heater issues', () => {
   for (const report of [original, 'Die Heizungen werden nicht warm.', 'Heizkörper bleiben kalt.', 'Es ist eiskalt im Schlafzimmer.',

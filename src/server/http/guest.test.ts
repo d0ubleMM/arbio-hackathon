@@ -1,6 +1,9 @@
+import { viewDeps } from './guards'
 import { CLEAN_TINY_JPEG as JPEG } from '@adapters/gemini/media-samples'
 import { describe, expect, it, vi } from 'vitest'
 import { asId } from '@core/contracts'
+import { ticketCreated } from '@core/state/fixtures'
+import { visibilityApi } from '@core/visibility'
 import type { CaseId, EventPayload, MediaId, NewEvent, PlanId, ReservationId } from '@core/contracts'
 import type { ErrorResponse, GuestCaseView, GuestHomeView, GuestMediaResponse, VerificationPurpose } from '@core/contracts'
 import { MAX_GUEST_MEDIA_PER_CASE, MAX_STREAMS_PER_RESERVATION, MAX_UPLOADS_IN_FLIGHT } from './guest'
@@ -152,6 +155,135 @@ describe('guest routes append the documented events', () => {
     await h.engine.submit([system({ type: 'human.offered', caseId, reason: 'agent_choice' })])
     expect((await h.app.fetch(json('POST', url, { kind: 'human_offer', accepted: true }))).status).toBe(200)
     expect(lastPayload(h)).toEqual({ type: 'human.offer_answered', caseId, accepted: true })
+  })
+
+  it.each([false, true])('a pending self-help check with an open ticket is answerable only for its Wi-Fi remote check: %s', async remote => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const url = `/api/g/${h.guestToken('r_now')}/cases/${caseId}`
+    await h.engine.submit([
+      system({ type: 'case.classified', caseId, playbookId: 'wifi', category: 'wifi', confidence: 1, model: { provider: 'test', model: 'test' } }),
+      system({ type: 'resolution.check_sent', caseId, ticketIds: [] }),
+      system(ticketCreated(ticketId, [caseId], remote ? { derivedFrom: { playbookId: 'wifi', playbookVersion: 1, workRuleId: 'remote_wifi_diagnosis' } } : {})),
+    ])
+    const view = await bodyOf<GuestCaseView>(await h.app.fetch(json('GET', url)))
+    expect(view.pendingAsk?.kind === 'resolution').toBe(remote)
+    if (remote) {
+      expect((await h.app.fetch(json('POST', url + '/answer', { kind: 'resolution', worked: true }))).status).toBe(200)
+    } else {
+      for (const worked of [true, false]) {
+        expect((await h.app.fetch(json('POST', url + '/answer', { kind: 'resolution', worked }))).status).toBe(409)
+      }
+    }
+    expect(h.engine.eventsOfCase(caseId).some(event => event.payload.type === 'resolution.reported')).toBe(remote)
+  })
+
+  it('keeps mixed text as a new concern and refuses renewal while staff owns the case', async () => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const [, , check] = await h.engine.submit([
+      system(ticketCreated(ticketId, [caseId])),
+      system({ type: 'ticket.work_reported', ticketId, contractorId: asId('crew'), outcome: 'done',
+        details: {}, sourceMessageId: asId('report'), confidence: 1 }),
+      system({ type: 'resolution.check_sent', caseId, ticketIds: [ticketId] }),
+    ])
+    const post = (text: string) => h.app.fetch(json('POST', '/api/g/' + h.guestToken('r_now') + '/cases/' + caseId + '/messages',
+      { text, checkId: check!.id }))
+    expect((await post('Ja, funktioniert wieder, aber der Wasserhahn tropft.')).status).toBe(200)
+    expect(h.engine.eventsOfCase(caseId).some(e => e.payload.type === 'resolution.reported')).toBe(false)
+    expect((await post('Ja, funktioniert wieder.')).status).toBe(409)
+    await h.engine.submit([system({ type: 'case.taken_over', caseId, staffId: asId('operator') })])
+    const blocked = await post('Abschlussfrage erneut stellen')
+    expect(blocked.status).toBe(409)
+    expect(await blocked.json()).toMatchObject({ error: { code: 'completion_unavailable' } })
+    expect(h.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'resolution.check_sent')).toHaveLength(1)
+  })
+
+  it('records a late typed rejection against a local work check even if a new assignment opens during submission', async () => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const otherCase = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const [, , old, remote] = await h.engine.submit([
+      system(ticketCreated(ticketId, [caseId])),
+      system({ type: 'ticket.work_reported', ticketId, contractorId: asId('crew'), outcome: 'done',
+        details: {}, sourceMessageId: asId('report'), confidence: 1 }),
+      system({ type: 'resolution.check_sent', caseId, ticketIds: [ticketId] }),
+      system({ type: 'resolution.check_sent', caseId: otherCase, ticketIds: [ticketId] }),
+    ])
+    const post = (checkId: string) => h.app.fetch(json('POST', '/api/g/' + h.guestToken('r_now') + '/cases/' + caseId + '/messages',
+      { text: 'Nein, funktioniert immer noch nicht.', checkId }))
+    for (const foreign of [remote!.id, 'unknown-check']) expect((await post(foreign)).status).toBe(409)
+    const rawSubmit = h.engine.submit.bind(h.engine)
+    const second = h.deps.ids.next('ticket')
+    vi.spyOn(h.engine, 'submit').mockImplementationOnce(async (...args) => {
+      await rawSubmit([system(ticketCreated(second, [caseId]))])
+      return rawSubmit(...args)
+    })
+    expect((await post(old!.id)).status).toBe(200)
+    const events = h.engine.eventsOfCase(caseId)
+    expect(events.filter(e => e.payload.type === 'resolution.reported')).toEqual([])
+    expect(events.filter(e => e.payload.type === 'guest.message_received' && e.payload.supersededWorkCheck).map(e => e.payload))
+      .toMatchObject([{ text: 'Nein, funktioniert immer noch nicht.', supersededWorkCheck: 'resolution/' + old!.id }])
+    const staff = visibilityApi.staffCase(h.engine.world(), caseId, events, viewDeps(h.deps))
+    expect(staff.messages.filter(item => item.earlierWorkCheckFeedback)).toMatchObject([{ text: 'Nein, funktioniert immer noch nicht.' }])
+    expect(h.engine.world().tickets[ticketId]?.status).toBe('done_unconfirmed')
+    expect(h.engine.world().tickets[second]?.status).toBe('open')
+  })
+
+  it('binds repair answers to the current check and supports the first unambiguous legacy answer', async () => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const url = `/api/g/${h.guestToken('r_now')}/cases/${caseId}/answer`
+    const answer = (worked: boolean, checkId?: string) => h.app.fetch(json('POST', url, { kind: 'resolution', worked, checkId }))
+    const sendCheck = async () => {
+      const [check] = await h.engine.submit([system({ type: 'resolution.check_sent', caseId, ticketIds: [ticketId] })])
+      return check!.id
+    }
+    await h.engine.submit([system(ticketCreated(ticketId, [caseId]))])
+    expect((await answer(true)).status).toBe(409)
+    await h.engine.submit([system({ type: 'ticket.work_reported', ticketId, contractorId: asId('test-contractor'), outcome: 'done',
+      details: {}, sourceMessageId: asId('repair-done'), confidence: 1 })])
+    const first = await sendCheck()
+    expect((await answer(true, 'another-check')).status).toBe(409)
+    expect((await answer(false)).status).toBe(200)
+    expect(lastPayload(h)).toEqual({ type: 'resolution.reported', caseId, worked: false })
+    const second = await sendCheck()
+    expect((await answer(true, first)).status).toBe(409)
+    expect((await answer(true)).status).toBe(409)
+    expect((await answer(true, second)).status).toBe(200)
+    expect((await answer(true, second)).status).toBe(409)
+  })
+
+  it('rechecks an outstanding repair answer if another assignment opens before the write', async () => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const otherId = h.deps.ids.next('ticket')
+    const [, , check] = await h.engine.submit([
+      system(ticketCreated(ticketId, [caseId])),
+      system({ type: 'ticket.work_reported', ticketId, contractorId: asId('test-contractor'), outcome: 'done',
+        details: {}, sourceMessageId: asId('original-repair-done'), confidence: 1 }),
+      system({ type: 'resolution.check_sent', caseId, ticketIds: [ticketId] }),
+    ])
+    const originalSubmit = h.engine.submit.bind(h.engine)
+    const submit = vi.spyOn(h.engine, 'submit').mockImplementationOnce(async (...args) => {
+      await originalSubmit([system(ticketCreated(otherId, [caseId]))])
+      return originalSubmit(...args)
+    })
+    const url = `/api/g/${h.guestToken('r_now')}/cases/${caseId}/answer`
+    const res = await h.app.fetch(json('POST', url, { kind: 'resolution', worked: true, checkId: check!.id }))
+    expect(submit).toHaveBeenCalledOnce()
+    expect(res.status).toBe(409)
+    expect(h.engine.eventsOfCase(caseId).some(e => e.payload.type === 'resolution.reported')).toBe(false)
   })
 
   it('requires both a guest request and a live offer before accepting compensation', async () => {

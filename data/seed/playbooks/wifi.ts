@@ -125,11 +125,19 @@ export const wifiPlaybook: Playbook = {
       key: RESTORED,
       type: 'boolean',
       description:
-        'true if the internet works properly again ("it is back"). false if it still does not after what was tried, or the guest says so explicitly. Do not set from the first report alone.',
+        'true if the internet works properly again ("it is back"). false if it still does not after what was tried, or the guest explicitly says so. An opening message can report recovery. Do not infer a failed attempt from an initial outage.',
       source: 'guest',
       askGuest: { en: 'Is the internet working now?', de: 'Funktioniert das Internet jetzt?' },
       summary: { en: 'Internet works again: {{value}}', de: 'Internet funktioniert wieder: {{value}}' },
       requiredFor: ['plan'],
+    },
+    {
+      key: 'wifi.recovery_only',
+      type: 'boolean',
+      description:
+        'For the latest guest message: true only if they personally confirm the connection is working again and the whole message is a resolution report. Thanks and saying no more help is needed are compatible. False if they mention any remaining fault, new problem, request or question alongside recovery. Leave unset for other messages.',
+      source: 'guest',
+      requiredFor: [],
     },
     {
       key: ROUTER_MODEL,

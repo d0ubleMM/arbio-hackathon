@@ -40,6 +40,10 @@ describe('equipment accessible during the guest heating call', () => {
       expect(instructions).toContain('only the room thermostat or a radiator')
       expect(instructions).not.toContain('the pressure reading')
     }
+    const phone = systemInstruction(b, true, true)
+    expect(phone).toContain('audio-only call')
+    expect(phone).toContain('what the room thermostat shows')
+    expect(phone).not.toContain('For a camera check')
     const tools = JSON.stringify(functionDeclarations(b))
     expect(tools).toContain('room_heating_control')
     expect(tools).not.toMatch(/boiler_display|pressure_gauge|boiler_type_plate|reset_boiler_once/)
@@ -61,6 +65,7 @@ describe('equipment accessible during the guest heating call', () => {
   it('keeps the private S01 boiler, including an available single reset and its own evidence', () => {
     const b = providerBrief('unit', true)
     expect(b.knownFacts.filter(f => f.key === 'heating.scope')).toEqual([{ key: 'heating.scope', value: 'unit' }])
+    expect(systemInstruction(b, true, true)).not.toContain('centrally operated heating system')
     expect(b.knownFacts).toContainEqual({ key: 'heating.error_code', value: 'F.28' })
     expect(b.wantedEvidence.map(e => e.id)).toEqual(expect.arrayContaining(['boiler_display', 'pressure_gauge', 'boiler_type_plate']))
     expect(b.openPoints).toContain('Zeig das Typenschild der Therme.')
