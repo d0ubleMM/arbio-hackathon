@@ -153,7 +153,7 @@ function DeskForm({mode,select,cases,callQuestions,refresh,now,caseHref,readOnly
   const shown = typeof mode === 'object' ? (ticket && (ticket.revision ?? 0) > (liveRevision ?? 0) ? ticket : mode) : undefined
   const title = mode === 'new' ? l('Ticket anlegen','New ticket') : mode === 'guest' ? l('Gast einladen','Invite a guest')
     : mode === 'archive' ? l('Geschlossene Tickets','Closed tickets') : shown?.title ?? mode.title
-  return <TicketDrawer title={title} label={shown ? l('Ticketdetails','Ticket details') : undefined} busy={busy} onDismiss={() => select(null)}>
+  return <TicketDrawer title={title} label={shown ? l('Ticketdetails','Ticket details') : undefined} busy={busy} allowVoice={Boolean(shown && !readOnly)} onDismiss={() => select(null)}>
       {!readOnly && <ContactCallReturn />}
       {shown && !readOnly && callQuestions?.filter(q => q.ticketId === shown.ticketId).map(q =>
         <Link key={q.questionId} className="btn btn--secondary" to={'/staff?question=' + encodeURIComponent(q.questionId)}>{staffQuestionText(q, lang)}</Link>)}
