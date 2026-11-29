@@ -6,6 +6,7 @@
 | --- | --- |
 | Main session | TypeScript contracts, case engine, data, adapters, server, web app and scenario tests. Coordinate changes to shared contracts here. |
 | Repository infrastructure (this handoff) | Private GitHub repository, collaborator access, GitHub Actions and checks that keep local configuration and runtime data out of Git. Files owned here are `.github/workflows/checks.yml`, `tests/infrastructure/repository.test.ts` and this handoff. |
+| Desk ticket artwork | The compact next-action summary and ticket illustrations in the staff Desk. The feature owns `src/server/ticket-artwork/`, `src/shared/ticket-artwork.ts`, the browser regression and the ticket artwork components. Coordinate the additive staff ticket projection with the main session. |
 | Live inspection session | The separate `live/` project. |
 | Gradium guest voice | Guest playback in `src/adapters/gradium/guest-*` and `local-stt.ts`, authenticated Hono routes in `src/server/voice/`, and `GuestVoicePlayback` in `web/src/voice/`. The main session owns the shared provider entry point and additional streaming adapters. Mount the guest routes with the same reservation redactor used by the case engine. |
 | Voice call handover | `src/server/voice-handover/`, `web/src/voice/`, `scripts/voice-handover-demo.ts`. Human-led guest call, authenticated speaker turns, private live coaching, reviewed post-call work and targeted staff questions; routes mounted by the existing guest voice router. |

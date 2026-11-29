@@ -124,6 +124,7 @@ events, new bookings, stay changes and job updates. Modules built before that mu
 | HTTP, config, composition root | `src/server/http/`, `src/server/config.ts`, `src/server/index.ts` | done, in review | — | integration next |
 | Replayer endpoints and snapshot import | `src/server/sim/` | done | — | integration next |
 | Web client | `web/` (except `web/src/voice/`, `web/src/pilot/`) | done, reviewed | 41 green | connect to the real server; real-phone capture test |
+| Desk ticket artwork | `integration/ticket-artwork-release` at `d42fcdc`, based on PR #58 at `6d44ded` | implemented, independent review pending | Both type checks, web build, 191 focused tests and mounted Chromium passed | Live Gemini verification remains pending. See [the handoff](PILOT-HANDOFF.md#desk-ticket-artwork-and-decision-summary). |
 
 Built by the other sessions, outside this table: live video inspection (`live/`, 43 tests), day replayer
 (`sim/`, 33 tests), guest voice playback and voice handover (Codex: `src/server/voice/`,
