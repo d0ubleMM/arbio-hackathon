@@ -1,3 +1,4 @@
+import { isConversationTurn } from '../guest-turns'
 import type { AllowedAction, CaseId, CoreDeps, DecisionContext, FactValue, Redactor, TranscriptEntry, WorldState } from '@core/contracts'
 import { viewOf } from './case-view'
 import { effectiveFacts, isKnownValue } from './facts'
@@ -46,7 +47,7 @@ export function buildContext(
       .map(assertion => ({ key: assertion.key, value: redactValue(assertion.value, redact), provenance: assertion.provenance })),
     missingFacts: [...new Set(missing)],
     signals: [...new Set(c.signals.map(signal => signal.kind))],
-    recentTranscript: c.transcript.slice(-TRANSCRIPT_WINDOW).map(entry => ({ from: speaker(entry.from), text: redact(entry.text), at: entry.at })),
+    recentTranscript: c.transcript.filter(isConversationTurn).slice(-TRANSCRIPT_WINDOW).map(entry => ({ from: speaker(entry.from), text: redact(entry.text), at: entry.at })),
     allowed: menu ?? allowedActions(world, caseId, deps),
   }
 }

@@ -72,6 +72,46 @@ test('Web and linked WhatsApp calls require consent before starting the case pro
   } finally { await manager.close() }
 })
 
+test('only a host-enabled handoff follows an immediate guest request from Gemini or typed chat', async () => {
+  for (const mode of ['spoken', 'typed', 'ordinary'] as const) {
+    let callbacks!: Parameters<OpenConversation>[1]
+    const { manager, sink } = makeManager({
+      openConversation: (_brief, c) => {
+        callbacks = c
+        queueMicrotask(c.ready)
+        return { audio() {}, frame() {}, endAudio() {}, event() {}, close() {} }
+      },
+    })
+    try {
+      const request = 'Ich möchte jetzt mit einem Mitarbeiter sprechen.'
+      const matcher = (text: string) => text === request || text === 'I want to speak to a person.'
+      const { sessionToken } = await manager.create(drippingTapBrief(), {
+        requestsTeamAudio: mode === 'ordinary' ? undefined : matcher,
+      })
+      const guest = new FakeSocket()
+      assert.equal(manager.attach(sessionToken, guest), true)
+      guest.deliver({
+        type: 'hello',
+        sessionToken,
+        consent: { recording: false, geminiLive: true },
+        capabilities: { microphone: true, camera: true },
+      })
+      callbacks.transcript('assistant', request)
+      callbacks.transcript('guest', 'Ich möchte nicht mit einem Mitarbeiter sprechen.')
+      assert.ok(!guest.json().some((m) => m.type === 'ended'))
+      if (mode === 'typed') guest.deliver({ type: 'text', text: 'I want to speak to a person.' })
+      else callbacks.transcript('guest', request)
+      if (mode === 'ordinary') {
+        assert.ok(!guest.json().some((m) => m.type === 'ended'))
+        guest.deliver({ type: 'end' })
+      }
+      assert.equal((await sink.done).endReason, mode === 'ordinary' ? 'guest_ended' : 'needs_human')
+    } finally {
+      await manager.close()
+    }
+  }
+})
+
 test('a configured case call uses the native Gemini audio model without a second speech provider', () => {
   const defaults = configFromEnv({GEMINI_API_KEY:'fixture'})
   assert.equal(defaults.realtime?.model, 'gemini-3.8-live')
@@ -131,4 +171,126 @@ test('the provider receives the marked image before a pointing prompt and stale 
   assert.equal((await guest.waitFor('highlight')).frameTs, 202)
   guest.deliver({type:'camera',on:false})
   assert.equal(await highlight(), false)
+})
+
+test('telephone profile uses direct duplex PCM with a configured room, an audio-only provider prompt and no visual evidence', {timeout:6000}, async t => {
+  const { once } = await import('node:events')
+  const { WebSocket, WebSocketServer } = await import('ws')
+  const { geminiConversation } = await import('../src/brain/conversation.ts')
+  const { FakeRoom } = await import('../dev/fake-room.ts')
+  const upstream = new WebSocketServer({host:'127.0.0.1',port:0})
+  await once(upstream,'listening')
+  t.after(() => upstream.close())
+  const addr = upstream.address()
+  assert.ok(addr && typeof addr === 'object')
+  const room = new FakeRoom()
+  const openConversation = geminiConversation({apiKey:'fixture',model:'fixture'}, () => new WebSocket('ws://127.0.0.1:'+addr.port))
+  const {manager,sink} = makeManager({room,openConversation})
+  t.after(() => manager.close())
+  const connected = once(upstream,'connection')
+  const {sessionToken,sessionId} = await manager.create(drippingTapBrief(),{audioOnly:true})
+  const guest = new FakeSocket()
+  assert.ok(manager.attach(sessionToken,guest))
+  guest.deliver({type:'hello',sessionToken,consent:{recording:true,geminiLive:true},capabilities:{microphone:true,camera:true}})
+  guest.deliver({type:'audio_format',encoding:'pcm16',sampleRate:16000,channels:1})
+  const [provider] = await connected as [import('ws').WebSocket]
+  const packet = async () => JSON.parse(String((await once(provider,'message'))[0]))
+  const setup = (await packet()).setup
+  assert.match(setup.systemInstruction.parts[0].text,/audio-only call/i)
+  const names = setup.tools.flatMap((group:{functionDeclarations:{name:string}[]}) => group.functionDeclarations.map(f=>f.name))
+  assert.ok(names.includes('finish'))
+  assert.ok(!names.some((n:string) => /camera|still|clip|highlight|guide/.test(n)))
+  provider.send(JSON.stringify({setupComplete:{}}))
+  const opening = await packet()
+  assert.match(opening.clientContent.turns[0].parts[0].text, /incoming telephone call/i)
+  assert.doesNotMatch(opening.clientContent.turns[0].parts[0].text, /camera|recording consent|wanted evidence/i)
+  guest.deliver({type:'camera',on:true})
+  guest.deliver({type:'frame',width:80,height:80,ts:1,jpegBase64:TINY_JPEG_B64})
+  guest.deliver(new Uint8Array([1,0,2,0]))
+  assert.deepEqual((await packet()).realtimeInput.audio,{mimeType:'audio/pcm;rate=16000',data:'AQACAA=='})
+  const flushed = guest.waitFor('audio_flush')
+  provider.send(JSON.stringify({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:'AwAEAA=='}}]}}}))
+  provider.send(JSON.stringify({serverContent:{interrupted:true}}))
+  await flushed
+  assert.ok(guest.sent.some(data => data instanceof Uint8Array && Buffer.from(data).toString('base64')==='AwAEAA=='))
+  const caption = guest.waitFor('caption')
+  provider.send(JSON.stringify({serverContent:{inputTranscription:{text:'The tap is still dripping.',finished:true}}}))
+  assert.deepEqual(await caption,{type:'caption',speaker:'guest',text:'The tap is still dripping.',final:true})
+  provider.send(JSON.stringify({toolCall:{functionCalls:[{id:'picture',name:'capture_still',args:{label:'test'}}]}}))
+  assert.equal((await packet()).toolResponse.functionResponses[0].response.accepted,false)
+  const state = manager.status(sessionId)
+  assert.equal(state?.consent,false)
+  assert.equal(state?.cameraOn,false)
+  assert.deepEqual(room.calls,[])
+  assert.ok(!guest.json().some(m=>m.type==='room' || m.type==='capture'))
+  await manager.end(sessionId,'guest_ended')
+  const result = await sink.done
+  assert.deepEqual(result.stills,[])
+  assert.deepEqual(result.clips,[])
+  assert.deepEqual(result.transcript,[])
+  assert.deepEqual(result.missingEvidence,[])
+  assert.deepEqual(sink.media,[])
+})
+
+test('a silent scene change waits for speech and cue cooldown and uses the newest frame once', async t => {
+  const { EventEmitter } = await import('node:events')
+  const { WebSocket } = await import('ws')
+  const { geminiConversation } = await import('../src/brain/conversation.ts')
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const cues: number[] = []
+  const provider = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN, bufferedAmount: 0, close() {},
+    send(raw: string) {
+      const prompt = JSON.parse(raw).clientContent?.turns?.[0].parts[0].text ?? ''
+      const cue = /^Look at frame (\d+)/.exec(prompt)
+      if (cue) cues.push(Number(cue[1]))
+    },
+  })
+  const openConversation = geminiConversation({ apiKey: 'unused', model: 'fixture' }, () => provider as unknown as InstanceType<typeof WebSocket>)
+  const { manager } = makeManager({ openConversation })
+  t.after(() => manager.close())
+  const { sessionToken } = await manager.create(drippingTapBrief())
+  const guest = new FakeSocket()
+  manager.attach(sessionToken, guest)
+  guest.deliver({ type:'hello', sessionToken, consent:{recording:false, geminiLive:true}, capabilities:{microphone:true, camera:true} })
+  provider.emit('open')
+  const message = (data: unknown) => provider.emit('message', JSON.stringify(data))
+  message({ setupComplete: {} })
+  guest.deliver({ type: 'camera', on: true })
+  const frame = (sceneChanged: boolean) => guest.deliver({
+    type:'frame', width:80, height:80, ts:Date.now(), jpegBase64:TINY_JPEG_B64, sceneChanged,
+  })
+  message({ serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]}} })
+  frame(true)
+  t.mock.timers.tick(1000)
+  frame(false)
+  assert.deepEqual(cues, [])
+  message({ serverContent:{turnComplete:true} })
+  t.mock.timers.tick(700)
+  assert.deepEqual(cues, [2])
+
+  t.mock.timers.tick(1000)
+  frame(true)
+  t.mock.timers.tick(2500)
+  message({ serverContent:{inputTranscription:{text:'one question'}} })
+  frame(false)
+  t.mock.timers.tick(1000)
+  assert.deepEqual(cues, [2])
+  t.mock.timers.tick(1000)
+  assert.deepEqual(cues, [2, 4])
+
+  message({ serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]}} })
+  frame(true)
+  t.mock.timers.tick(5500)
+  message({ serverContent:{turnComplete:true} })
+  t.mock.timers.tick(800)
+  assert.deepEqual(cues, [2, 4])
+  frame(false)
+  t.mock.timers.tick(800)
+  assert.deepEqual(cues, [2, 4, 6])
+
+  frame(true)
+  guest.deliver({type:'camera', on:false})
+  t.mock.timers.tick(5000)
+  assert.deepEqual(cues, [2, 4, 6])
 })

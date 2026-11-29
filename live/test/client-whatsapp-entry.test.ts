@@ -111,3 +111,46 @@ test('a popup given a copy of an authorized tab gets its own invitation attempt'
   assert.notEqual(attempts[0], attempts[1])
   assert.equal(open('/live/', undefined, false, true).access.available, false)
 })
+
+test('only the admitted tab can resume a transfer and only a local phone grant can be opened', async () => {
+  const { open } = tab()
+  const token = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa.' + 'b'.repeat(43)
+  let calls = 0,
+    sentAttempt: string | undefined
+  const exchange: Exchange = async (path, opts) => {
+    const { invite, attempt } = JSON.parse(String(opts.body))
+    assert.equal(invite, first)
+    sentAttempt ??= attempt
+    assert.equal(attempt, sentAttempt)
+    if (path.endsWith('/start')) return Response.json({ ok: true, sessionToken: 'camera', teamAudio: true })
+    assert.equal(path, '/api/guest-video/whatsapp/team')
+    assert.equal(opts.redirect, 'error')
+    assert.equal(opts.referrerPolicy, 'no-referrer')
+    return ++calls === 1 ? new Response(null, { status: 202 }) : Response.json({ ok: true, token })
+  }
+  const { access } = open('/live/#invite=' + first, exchange)
+  assert.equal(access.beginTransfer(), false)
+  await access.start(signal())
+  assert.equal(access.beginTransfer(), true)
+  assert.equal(await access.teamPath(signal()), null)
+  const reloaded = open('/live/', exchange).access
+  assert.equal(reloaded.transferring, true)
+  assert.equal(await reloaded.teamPath(signal()), '/phone/' + token)
+  await assert.rejects(
+    open('/live/', async () =>
+      Response.json({ ok: true, token: 'https://example.invalid/' }),
+    ).access.teamPath(signal()),
+    /teamUnavailable/,
+  )
+  let returnGrant!: (value: Response) => void
+  const pending = open(
+    '/live/',
+    async () =>
+      new Promise<Response>((resolve) => {
+        returnGrant = resolve
+      }),
+  ).access.teamPath(signal())
+  open('/live/#invite=' + second)
+  returnGrant(Response.json({ ok: true, token }))
+  await assert.rejects(pending, /teamUnavailable/)
+})

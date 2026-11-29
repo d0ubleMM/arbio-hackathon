@@ -177,16 +177,16 @@ test('vonage room: participants from the stream listing, roles from the layout c
   const off = room.onParticipants(roomId, (p) => seen.push(p))
   assert.deepEqual(seen[0], { guests: 0, staff: 0 }, 'called once at once')
   vonage.setStreams(vonage.lastSession, [{ id: 'g', name: 'audio', layoutClassList: ['guest'] }])
-  await sleep(120)
+  await t.waitFor(() => assert.deepEqual(seen.at(-1), { guests: 1, staff: 0 }), { timeout: 3000 })
   vonage.setStreams(vonage.lastSession, [
     { id: 'g', name: 'audio', layoutClassList: ['guest'] },
     { id: 's', name: 'Lena', layoutClassList: ['staff'] },
     { id: 's-cam', name: 'camera', layoutClassList: ['staff'] },
     { id: 'a', name: '', layoutClassList: ['assistant'] },
   ])
-  await sleep(120)
+  await t.waitFor(() => assert.deepEqual(seen.at(-1), { guests: 1, staff: 1 }), { timeout: 3000 })
   vonage.setStreams(vonage.lastSession, [{ id: 'g', name: 'audio', layoutClassList: ['guest'] }])
-  await sleep(120)
+  await t.waitFor(() => assert.deepEqual(seen.at(-1), { guests: 1, staff: 0 }), { timeout: 3000 })
   off()
   assert.deepEqual(seen, [
     { guests: 0, staff: 0 },

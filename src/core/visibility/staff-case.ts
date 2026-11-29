@@ -36,6 +36,7 @@ import { timelineEntry } from './timeline'
 /** Whether a stored event concerns this case (the caller may pass more than the case's own events). */
 function touchesCase(event: EventEnvelope, c: CaseState, world: WorldState): boolean {
   const p: EventPayload = event.payload
+  if (p.type === 'contractor.message_received' && p.visitEvidence) return p.visitEvidence.caseId === c.id
   const tickets = new Set<string>(c.ticketIds)
   const questions = new Set<string>(c.questionIds)
   if ('caseId' in p && p.caseId === c.id) return true
@@ -98,12 +99,15 @@ function staffAuthors(events: readonly EventEnvelope[]): Map<string, StaffId> {
 
 function messages(c: CaseState, events: readonly EventEnvelope[], deps: ViewDeps): StaffCaseView['messages'] {
   const authors = staffAuthors(events)
+  const feedback = new Set(events.flatMap(({ payload }) =>
+    payload.type === 'guest.message_received' && payload.supersededWorkCheck ? [payload.messageId] : []))
   return c.transcript.map((entry) => {
     const author = authors.get(entry.id)
     const sentBy = entry.sentBy ?? (author === undefined ? undefined : staffName(deps.directory, author))
     return {
       id: entry.id,
       from: entry.from,
+      ...(feedback.has(entry.id) && { earlierWorkCheckFeedback: true }),
       ...(sentBy === undefined ? {} : { sentBy }),
       ...(entry.historical === true ? { historical: true } : {}),
       text: entry.text,

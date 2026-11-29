@@ -18,7 +18,7 @@ export interface GuestCaseActions {
   answer: (request: GuestAnswerRequest) => Promise<boolean>
   confirmPlan: (answers: Record<string, string>) => Promise<boolean>
   correctPlan: (text: string) => Promise<boolean>
-  message: (text: string) => Promise<boolean>
+  message: (text: string, checkId?: string) => Promise<boolean | 'stale_completion'>
   upload: (capture: CaptureResult) => Promise<ApiError | null>
   human: () => Promise<boolean>
   verificationStart: (purpose: VerificationPurpose) => Promise<boolean>
@@ -146,7 +146,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
     return false
   }
 
-  const run = useCallback(async (call: () => Promise<ApiResult<GuestCaseView>>): Promise<boolean> => {
+  const run = useCallback(async (call: () => Promise<ApiResult<GuestCaseView>>, onError?: (error: ApiError) => void): Promise<boolean> => {
     const from = scopeRef.current
     setBusy(true)
     setActionError(null)
@@ -159,6 +159,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
       return true
     }
     setActionError(result.error)
+    onError?.(result.error)
     return false
   }, [setView])
 
@@ -187,9 +188,12 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
       if (!plan) return false
       return run(() => api.guestPlanCorrect(token, caseId, { planId: plan.planId, version: plan.version, text }))
     },
-    message: async (text) => {
+    message: async (text, checkId) => {
       if (fixture) return false
-      return run(() => api.guestMessage(token, caseId, { text }))
+      let stale = false
+      const sent = await run(() => api.guestMessage(token, caseId, { text, ...(checkId && { checkId }) }),
+        error => { stale = error.code === 'completion_changed' })
+      return stale ? 'stale_completion' : sent
     },
     upload: async (capture) => {
       if (fixture) {

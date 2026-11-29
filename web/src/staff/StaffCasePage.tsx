@@ -500,6 +500,7 @@ function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, dr
           <li key={message.id} className={['transcript__item', `from-${message.from}`, message.historical && 'is-earlier'].filter(Boolean).join(' ')}>
             <p className="transcript__meta">
               <span>{message.sentBy ?? t(`case.from.${message.from}`)}</span>
+              {message.earlierWorkCheckFeedback && <span className="quiet">{t('case.earlierWorkCheck')}</span>}
               {message.historical && <span className="transcript__earlier">{lang === 'de' ? 'Früherer Kontakt' : 'Earlier contact'}</span>}
               <time className="num quiet">{formatWhen(message.at, now, lang)}</time>
             </p>
@@ -535,9 +536,10 @@ function CaseConversation({ view, lang, busy, example, onTakeover, onMessage, dr
       {!example && view.staffControl === 'other' && <p className="quiet" role="status">{t('case.handledElsewhere')}</p>}
       {callError && <div>
         <p role="alert">{lang === 'de' ? 'Die Nachricht kann bereits angekommen sein. Prüfe den Verlauf. Du kannst den Versand erneut versuchen oder den lokalen Entwurf verwerfen.' : 'The message may already have arrived. Check the conversation, then retry or discard the local draft.'}</p>
-        <button type="button" className="btn btn--secondary" disabled={sending} onClick={() => {
+        <button type="button" className="btn btn--secondary" disabled={sending} onClick={async () => {
           const turn = pending.current
-          if (turn) turn.target.discard(turn.key)
+          if (turn && !await turn.target.discard(turn.key)) return
+          if (pending.current !== turn) return
           pending.current = null
           setCallError(false)
           setDraft('')

@@ -45,6 +45,7 @@ import type { LiveInspectionResult, LiveSessionBrief } from './live'
  */
 
 export interface CoreDeps {
+  guestLiveVideoAvailable?: boolean
   guestHelpPhone?: string
   directory: Directory
   playbooks: PlaybookSet
@@ -285,7 +286,11 @@ export interface Engine {
   isLiveSessionActive?(caseId: CaseId, sessionId: string): boolean
   startLiveSession(input: {
     caseId: CaseId
+    /** Native telephone reception uses duplex audio without camera, room or evidence recording. */
+    audioOnly?: true
     onlyIfIdle?: boolean
+    /** The authenticated entry can continue into a case-bound team audio room. */
+    requestsTeamAudio?: (guestText: string) => boolean
     /** Admission only, e.g. whether the invitation is still in time to start a session. */
     shouldStart?: () => boolean
     /** Save the caller's redemption receipt synchronously before releasing newly issued credentials. */

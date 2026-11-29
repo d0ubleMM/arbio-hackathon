@@ -4,6 +4,7 @@
  */
 export * from './ids'
 export * from './arrival'
+export * from './crew-evidence'
 export * from './common'
 export * from './security'
 export * from './reference'

@@ -1,3 +1,8 @@
+import type { LiveInspectionService } from '@core/contracts'
+import { liveCaseAccessible } from '@core/live-access'
+import { createNativeReception } from './native-reception'
+import { startNativeHuman } from './native-human'
+import { startNativeGemini } from './native-gemini'
 import { guestOwnsCase } from '@core/guest-access'
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
@@ -89,21 +94,25 @@ export function createCasePhoneHandoff({
   config,
   nativeCalling,
   agentCalling,
+  nativeLive,
   operatorFiling,
   resolveWhatsAppCase,
   provider,
   resolveSender,
+  resolveVideoSender,
   transcribe,
 }: {
   deps: HttpDeps
   directory: string
   config?: PhoneConfig
   agentCalling?: boolean
+  nativeLive?: LiveInspectionService
   operatorFiling?: boolean
   nativeCalling?: NativeWhatsAppCallingConfig
   resolveWhatsAppCase?: (phone: string) => CaseState | undefined
   provider?: PhoneProvider
   resolveSender?: (caseId: CaseId) => string | undefined
+  resolveVideoSender?: (caseId: CaseId) => string | undefined
   transcribe?: (bytes: Uint8Array, mime: string, language: string) => Promise<string>
 }) {
   const app = new Hono<AppEnv>()
@@ -162,18 +171,41 @@ export function createCasePhoneHandoff({
       resolveSender ? (resolveSender(caseId) ?? '') : (deps.directory.getGuest(r.guestId)?.phoneE164 ?? ''),
     )
   }
+  let reception: ReturnType<typeof createNativeReception> | undefined
   const browser = createBrowserCalls({
-    deps, db, boundSender, transcribe, operatorFiling,
-    bridgeActive: (ref: string): boolean => agentRooms.active(ref),
-    caseReserved: (id: CaseId): boolean => agentRooms.reserved(id),
+    deps, db, boundSender, videoSender: resolveVideoSender, transcribe, operatorFiling,
+    caseReserved: (id: CaseId): boolean => agentRooms.reserved(id) || reception?.busy(id) === true,
+    bridgeActive: (ref: string): boolean => agentRooms.active(ref) || reception?.active(ref) === true,
   })
   app.route('/', browser.app)
-  const agentRooms = createAgentRooms(deps,db,boundSender,browser,agentCalling)
+  const agentRooms = createAgentRooms(deps, db, boundSender, {
+    ...browser,
+    canStartBridge: (id, ref) => !reception?.busy(id) && browser.canStartBridge(id, ref),
+  }, agentCalling)
   app.route('/',agentRooms.app)
   const transport = provider ?? (config && phoneProvider(config, deps))
   const now = () => deps.clock.now().valueOf()
+  if (nativeLive && nativeCalling && resolveWhatsAppCase) {
+    reception = createNativeReception({
+      origin: nativeCalling.origin, number: nativeCalling.number,
+      startAgent: ({ call, media, active, handoff, end }) => startNativeGemini({
+        caseId: call.caseId, engine: deps.engine, service: nativeLive, media, active, onHandoff: handoff, onEnd: end,
+      }),
+      startHuman: ({ call, ...input }) => startNativeHuman({ ...input, caseId: call.caseId, sender: call.sender, browser }),
+      setNotes: (ref, granted) => browser.setGuestConsent(ref, granted),
+      alert: (call, reason) => browser.requestReception(call.caseId, reason, () => call.permitted(true))
+        .catch(() => deps.logger.error('whatsapp.call_handover_unavailable')),
+    })
+  }
   const incoming = nativeCalling && resolveWhatsAppCase && createWhatsAppIncoming({
     db, config: nativeCalling, resolveCase: resolveWhatsAppCase, resolveSender, now,
+    agentBusy: reception && (id => reception?.busy(id) === true || agentRooms.reserved(id) || !browser.canStartBridge(id)),
+    agentOffer: reception && ((binding, retry) => {
+      const entitled = () => liveCaseAccessible(own(deps.engine.world().cases, binding.caseId), deps.directory, deps.clock.now())
+      return reception?.offer({
+        ...binding, permitted: finishing => entitled() && binding.permitted(finishing),
+      }, retry)
+    }),
   })
   const row = (id: string) => cast(db?.prepare('SELECT * FROM phone_calls WHERE id=?').get(id))
   const latest = (caseId: string) =>
@@ -182,6 +214,16 @@ export function createCasePhoneHandoff({
         ?.prepare('SELECT * FROM phone_calls WHERE case_id=? ORDER BY started DESC,rowid DESC LIMIT 1')
         .get(caseId),
     )
+  // A delayed first exchange must respect a newer selection, even when the clock did not tick.
+  function audioSelection(id: CaseId): string | null {
+    const web = browser.videoSelection(id), phone = latest(id)
+    return web || phone ? JSON.stringify([web, phone?.id ?? null]) : null
+  }
+  function pendingPhone(id: CaseId) {
+    const call = latest(id)
+    return !!call && !terminal.has(call.state) &&
+      (call.expires > now() || (!!call.guest_leg && ['ringing', 'connected', 'processing'].includes(call.state)))
+  }
   const mac = (role: string, value: string) =>
     createHmac('sha256', config!.signature)
       .update(role + '/' + value)
@@ -232,7 +274,8 @@ export function createCasePhoneHandoff({
       !sender ||
       sender === config.desk ||
       sender === config.number ||
-      sender !== boundSender(caseId)
+      sender !== boundSender(caseId) ||
+      (browser.hasVideo(caseId, true) && !browser.canStartBridge(caseId))
     )
       return
     db.exec('BEGIN IMMEDIATE')
@@ -259,6 +302,7 @@ export function createCasePhoneHandoff({
           'INSERT INTO phone_calls(id,case_id,sender,expires,state,started,callback) VALUES(?,?,?,?,?,?,?)',
         ).run(id, caseId, guestId(sender), now() + 30 * 60000, 'requested', now(), Number(!!callback))
         active = row(id)!
+        if (browser.hasVideo(caseId, true)) browser.retireUnopenedInvite(caseId)
       }
       if (receipt)
         db.prepare('INSERT OR IGNORE INTO phone_callback_receipts VALUES(?,?)').run(receipt, active.id)
@@ -525,10 +569,12 @@ export function createCasePhoneHandoff({
     const agentRoomAvailable = agentRooms.available(cs.id)
     const agentCallWaiting = agentRoomAvailable && agentRooms.waiting(cs.id).length > 0
     const browserInfo=browser.staffView(cs.id,asId<StaffId>(auth.sessionRef??auth.staffId))
-    if (!config || !db || !deps.redactor || browser.isNativeBridge(cs.id))
+    if (!config || !db || !deps.redactor || browser.isNativeBridge(cs.id) || browser.hasVideo(cs.id, true))
       return c.json({ ...browserInfo, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     const call = latest(cs.id)
-    if (!call && 'state' in browserInfo && browserInfo.state === 'operator_review')
+    const videoStarted = browser.videoStartedAt(cs.id)
+    if ('state' in browserInfo && ((!call && browserInfo.state === 'operator_review') ||
+        (videoStarted !== undefined && (!call || videoStarted > call.started))))
       return c.json({ ...browserInfo, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     if (!call) return c.json({ configured: true, whatsAppCall, agentRoomAvailable, agentCallWaiting })
     const actor = asId<StaffId>(auth.sessionRef ?? auth.staffId)
@@ -697,9 +743,21 @@ export function createCasePhoneHandoff({
       }
     }
     const handled = incoming.event(data)
+    if (handled && typeof data.uuid === 'string' && typeof data.status === 'string') {
+      if (data.status === 'completed' || failed.has(data.status)) {
+        reception?.ended(data.uuid, data.status === 'completed' && data.disconnected_by === 'user')
+      }
+    }
     if (!handled && (incoming.legKnown(data.uuid) || (nativeEndpoint && data.status === 'completed')))
       deps.logger.warn('whatsapp.call_event_unmatched', { route: 'application' })
     return c.body(null, 204)
+  })
+  app.post(providerBase + '/whatsapp/:guestLeg/agent/:action', async (c) => {
+    if (!nativeCalling || !reception) return c.body(null, 404)
+    const raw = Buffer.from(await c.req.arrayBuffer())
+    if (!validWebhook(c.req.header('authorization'),raw, nativeCalling, now())) return c.body(null, 401)
+    const actions = await reception.control(c.req.param('guestLeg') ?? '', c.req.param('action') ?? '', await read(c))
+    return actions ? c.json(actions) : c.body(null, 410)
   })
   app.post(providerBase + '/whatsapp/:guestLeg/connection', async (c) => {
     if (!incoming || !nativeCalling) return c.body(null, 404)
@@ -1099,7 +1157,15 @@ export function createCasePhoneHandoff({
   return {
     app,
     agentRooms,
-    isNativeBridge: (id:CaseId) => browser.isNativeBridge(id) || agentRooms.reserved(id),
+    nativeReception: reception,
+    isNativeBridge: (id: CaseId) => browser.isNativeBridge(id) || browser.hasVideo(id, true) || agentRooms.reserved(id) || reception?.busy(id) === true,
+    openVideoAudio: {
+      available: (id: CaseId) => browser.videoAvailable(id) && !pendingPhone(id),
+      selection: audioSelection,
+      open: (id: CaseId, ref: string, selection: string | null, authorized: () => boolean) =>
+        browser.openVideo(id, ref, () => authorized() && !pendingPhone(id) &&
+          (browser.isVideoRoom(id, ref) || audioSelection(id) === selection)),
+    },
     invite,
     callbackControl,
     currentCallbackNotice,
@@ -1107,6 +1173,7 @@ export function createCasePhoneHandoff({
     async close() {
       if (timer) clearInterval(timer)
       await processing
+      await reception?.close()
       agentRooms.close()
       await browser.close()
       db?.close()

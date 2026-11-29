@@ -4,7 +4,7 @@ import {crewTicketRef} from './crew'
 import {crewSpeechReader} from './crew-speech'
 import { Hono } from 'hono'
 import { openVideoInvites } from './video-invites'
-import { guestVideo, guestVideoStart } from './guest-video'
+import { guestVideo, guestVideoStart, type VideoTeamAudio } from './guest-video'
 import { guestOwnsCase } from '@core/guest-access'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -50,6 +50,7 @@ export function openWhatsApp(
     crewInterpret?:CrewInterpreter
     crewMediaRequest?:typeof fetch
     crewSpeechToText?:SpeechToText
+    videoTeamAudio?: VideoTeamAudio
     send?: (phone: string, body: string, ref: string) => Promise<string>
     phone?: (id: CaseId, number: string, callback?: {requestId:string}) => Promise<string | undefined>
     phoneControls?: Pick<ReturnType<typeof import('../phone-handoff').createCasePhoneHandoff>, 'callbackControl' | 'currentCallbackNotice'>
@@ -73,7 +74,7 @@ export function openWhatsApp(
   })
   const app = new Hono<AppEnv>()
   let closing = false
-  app.route('/', guestVideoStart(deps, invites, binding => !closing && video.valid(binding)))
+  app.route('/', guestVideoStart(deps, invites, binding => !closing && video.valid(binding), opts.videoTeamAudio))
   let timer: ReturnType<typeof setInterval> | undefined
   const wake = () => {
     if (!timer) return
@@ -155,6 +156,7 @@ export function openWhatsApp(
     app,
     start,
     flush: channel.flush,
+    videoSender: video.sender,
     guestWhatsApp: {
       available: guestAvailable,
       videoEntry(id: ReservationId, caseId: CaseId) {
@@ -167,6 +169,7 @@ export function openWhatsApp(
       },
     },
     caseForIncomingCall(phone: string) {
+      if (closing) return
       const peer = db.peer(phone)
       if (!peer || cfg.crewPhones?.has(phone)) return
       const stay = deps.directory.getReservation(peer.stay)
@@ -183,6 +186,7 @@ export function openWhatsApp(
         'https://wa.me/'+cfg.whatsappNumber+'?text='+encodeURIComponent('AUFTRAG #'+crewTicketRef(ticket)) : undefined
     },
     senderForCase(id: CaseId) {
+      if (closing) return
       const p = db.destination(id, Number.MAX_SAFE_INTEGER)
       return p && !cfg.crewPhones?.has(p.phone) &&
         channel.valid(p.stay, p.guest) &&

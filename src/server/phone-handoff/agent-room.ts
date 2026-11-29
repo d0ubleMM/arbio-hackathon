@@ -200,18 +200,25 @@ export function createAgentRooms(
       .all(id, binding(id) ?? '', Date.now())
       .map((row) => row.mode)
   }
-  function deliverReady(enqueue: (id: CaseId, phone: string, ref: string) => void) {
+  function deliverReady(enqueue: (id: CaseId, phone: string, ref: string, mode: Mode) => void) {
+    // A pending camera request from an earlier desk can now open the direct guest camera immediately.
+    const videos = db.prepare("SELECT case_id,binding,expires FROM whatsapp_agent_requests WHERE mode='video' AND expires>? LIMIT 32").all(Date.now())
+    for (const request of videos) {
+      const id = asId<CaseId>(String(request.case_id)), phone = sender(id)
+      if (phone && request.binding === binding(id, phone)) enqueue(id, phone, 'video-' + request.expires, 'video')
+      db.prepare("DELETE FROM whatsapp_agent_requests WHERE case_id=? AND mode='video' AND binding=?").run(id, request.binding)
+    }
     const matches = db
       .prepare(
         `SELECT r.id,r.case_id,r.mode,r.binding FROM whatsapp_agent_requests q JOIN whatsapp_agent_rooms r
-      ON q.case_id=r.case_id AND q.mode=r.mode AND q.binding=r.binding WHERE q.expires>? AND r.expires>? AND r.phase='ready' LIMIT 32`,
+      ON q.case_id=r.case_id AND q.mode=r.mode AND q.binding=r.binding WHERE q.mode='voice' AND q.expires>? AND r.expires>? AND r.phase='ready' LIMIT 32`,
       )
       .all(Date.now(), Date.now())
     for (const m of matches) {
       const id = asId<CaseId>(String(m.case_id)),
         phone = sender(id)
       const ref = phone && offer(id, phone, m.mode as Mode)
-      if (ref && phone) enqueue(id, phone, ref)
+      if (ref && phone) enqueue(id, phone, ref, 'voice')
       db.prepare('DELETE FROM whatsapp_agent_requests WHERE case_id=? AND mode=? AND binding=?').run(
         id,
         m.mode,

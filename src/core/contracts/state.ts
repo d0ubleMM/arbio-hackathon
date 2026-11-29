@@ -1,4 +1,5 @@
 import type { VisitArrival } from './arrival'
+import type { CrewVisitEvidence } from './crew-evidence'
 import type {
   BuildingId,
   CaseId,
@@ -86,7 +87,7 @@ export interface TranscriptEntry {
   kind?: AgentMessageKind
   via?: 'chat' | 'voice' | 'video_narration' | 'plan_correction' | 'live_session'
   mediaIds: MediaId[]
-  relatesTo?: { factKey?: string; stepId?: string; ticketId?: TicketId; planId?: PlanId; mediaPurpose?: MediaPurpose }
+  relatesTo?: { factKey?: string; stepId?: string; ticketId?: TicketId; planId?: PlanId; mediaPurpose?: MediaPurpose; workCheckKey?: string }
 }
 
 export interface PlanState {
@@ -215,13 +216,20 @@ export interface CaseState {
   handover?: { reason: HandoverReason; summary: string[]; at: IsoTime }
   resolution: {
     checkSentAt?: IsoTime
+    workCheck?: {
+      id: EventId
+      jobs: { ticketId: TicketId; reportCount: number }[]
+      guestInputCount: number
+    }
     reportedWorked?: boolean
     resolvedAt?: IsoTime
     confirmedBy?: 'guest' | 'staff' | 'timeout'
     reopenCount: number
   }
-  /** Number of guest.message_received events. Input for the repeat-contact signal. */
+  /** Number of guest messages about the case. Work-check controls are recorded separately in the transcript. */
   guestContactCount: number
+  /** Number of substantive guest inputs when the latest guest decision was requested. Rebuilt on replay. */
+  guestInputsAtDecision?: number
   lastDecision?: { decisionId: DecisionId; chosen: AgentAction; executed: boolean; at: IsoTime }
   openedAt: IsoTime
   lastGuestActivityAt: IsoTime
@@ -252,6 +260,8 @@ export type TicketStatus =
  *   ticket.merged -> every merged ticket becomes closed with mergedInto set; the survivor keeps its status.
  */
 export interface TicketState {
+  /** Private crew observations, scoped to a case and a single assignment/visit incarnation. */
+  visitEvidence?: CrewVisitEvidence[]
   arrival?: VisitArrival
   deskProgress?: 'working' | 'blocked' | 'queued'
   deskPriority?: TicketPriority

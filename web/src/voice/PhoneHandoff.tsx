@@ -5,7 +5,7 @@ type Info = {
   agentRoomAvailable?: boolean
   agentCallWaiting?: boolean
   configured: boolean
-  whatsAppCall?: { state: 'ringing' | 'connected' | 'ended' | 'missed'; startedAt: string; updatedAt: string }
+  whatsAppCall?: { agentReception?: boolean; state: 'ringing' | 'connected' | 'ended' | 'missed'; startedAt: string; updatedAt: string }
   mode?: 'browser' | 'callback'
   callbackId?: string
   confirmed?: boolean
@@ -142,10 +142,10 @@ function Contact({ caseId, token, language = 'en', onInsert, canInsert, returnFo
     returnFormRef={returnFormRef} onCallChange={onCallChange} />
   const native = info.whatsAppCall
   const nativeLabels = {
-    ringing: t('Verbindung zum Serviceteam wird aufgebaut', 'Connecting to the service team'),
-    connected: t('Mit dem Serviceteam verbunden', 'Connected to the service team'),
+    ringing: native?.agentReception ? t('Verbindung wird aufgebaut', 'Connecting the call') : t('Verbindung zum Serviceteam wird aufgebaut', 'Connecting to the service team'),
+    connected: native?.agentReception ? t('WhatsApp-Anruf verbunden', 'WhatsApp call connected') : t('Mit dem Serviceteam verbunden', 'Connected to the service team'),
     ended: t('Gespräch beendet', 'Call ended'),
-    missed: t('Keine bestätigte Verbindung zum Serviceteam', 'No confirmed connection to the service team'),
+    missed: native?.agentReception ? t('WhatsApp-Anruf nicht angenommen', 'WhatsApp call unanswered') : t('Keine bestätigte Verbindung zum Serviceteam', 'No confirmed connection to the service team'),
   }
   const nativeStatus = <>{caseId && info.agentRoomAvailable && <p><a href={'/staff/case/'+encodeURIComponent(caseId)+'/whatsapp-call'} target="_blank" rel="noopener noreferrer">{info.agentCallWaiting ? t('Gast wartet auf den WhatsApp-Anruf','Guest is waiting for a WhatsApp call') : t('WhatsApp-Anruf mit KI öffnen','Open WhatsApp AI call desk')}</a></p>}{caseId && native && (
     <section className="case-phone" aria-live="polite">
