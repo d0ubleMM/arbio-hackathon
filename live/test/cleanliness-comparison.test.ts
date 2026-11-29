@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
+import { on, once } from 'node:events'
 import { test, type TestContext } from 'node:test'
 import { WebSocket, WebSocketServer } from 'ws'
 import { drippingTapBrief } from '../dev/sample-brief.ts'
@@ -155,47 +155,224 @@ test('an unmatched reference stays unclear; the host alone may resolve a ticket-
   assert.equal(hostCalls, 2)
 })
 
-for (const [category, approved] of [['heating', false], ['heating', true], ['cleanliness', true]] as const) {
-  test(category + ' case requests only its approved completed visit when available: ' + approved, {timeout:6000}, async t => {
-    const upstream = new WebSocketServer({host:'127.0.0.1',port:0})
-    await once(upstream,'listening')
-    t.after(() => upstream.close())
-    const address = upstream.address()
-    assert.ok(address && typeof address === 'object')
-    const openConversation = geminiConversation({apiKey:'fixture',model:'fixture'}, () => new WebSocket('ws://127.0.0.1:'+address.port))
-    const {manager,sink} = makeManager({openConversation})
-    t.after(() => manager.close())
-    const brief = {...cleaningBrief(), category, wantedFacts:[]}
-    let calls = 0
-    sink.canReviewCompletedWork = (caseRef, id) => approved && caseRef===brief.caseRef && id === sessionId
-    sink.compareCleanliness = async input => {
-      calls++
-      assert.equal(input.referenceMediaId, undefined)
-      return {verdict:'dirty',sameArea:true,observation:'A visible stain.',referencePurpose:'before_work',referenceMediaId:'job-photo',sourceTicketId:'job'}
-    }
-    const connected = once(upstream,'connection')
-    const {sessionId,sessionToken} = await manager.create(brief)
-    const guest = new FakeSocket()
-    assert.equal(manager.attach(sessionToken,guest),true)
-    guest.deliver({type:'hello',sessionToken,consent:{recording:false,geminiLive:true},capabilities:{microphone:true,camera:true}})
-    const [provider] = await connected as [WebSocket]
-    const packet = async () => JSON.parse(String((await once(provider,'message'))[0]))
-    const {setup} = await packet()
-    assert.equal(JSON.stringify(setup.tools).includes('compare_cleanliness'),approved)
-    assert.doesNotMatch(JSON.stringify(setup),/Badezimmer|private source|approved-media/)
-    provider.send(JSON.stringify({setupComplete:{}}))
-    await packet()
-    guest.deliver({type:'camera',on:true})
-    guest.deliver({type:'frame',width:80,height:60,ts:1,jpegBase64:jpeg(1),sceneChanged:true})
+function signal() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+async function openVisitCall(t: TestContext, category: string, approved = true) {
+  const upstream = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  await once(upstream, 'listening')
+  t.after(() => upstream.close())
+  const address = upstream.address()
+  assert.ok(address && typeof address === 'object')
+  const openConversation = geminiConversation({ apiKey: 'fixture', model: 'fixture' }, () => new WebSocket('ws://127.0.0.1:' + address.port))
+  const { manager, sink } = makeManager({ openConversation })
+  t.after(() => manager.close())
+  const brief = { ...cleaningBrief(), category, wantedFacts: [] }
+  const { sessionId, sessionToken } = await manager.create(brief)
+  sink.canReviewCompletedWork = (caseRef, id) => approved && caseRef === brief.caseRef && id === sessionId
+  const connected = once(upstream, 'connection')
+  const guest = new FakeSocket()
+  assert.equal(manager.attach(sessionToken, guest), true)
+  guest.deliver({ type: 'hello', sessionToken, consent: { recording: false, geminiLive: true }, capabilities: { microphone: true, camera: true } })
+  const [provider] = await connected as [WebSocket]
+  const packets = on(provider, 'message')
+  const packet = async () => {
+    const next = await packets.next()
+    assert.ok(!next.done)
+    return JSON.parse(String(next.value[0]))
+  }
+  const { setup } = await packet()
+  provider.send(JSON.stringify({ setupComplete: {} }))
+  await packet() // Opening context.
+  guest.deliver({ type: 'camera', on: true })
+  let sequence = 0
+  async function frame(n: number) {
+    guest.deliver({ type: 'frame', width: 80, height: 60, ts: n, jpegBase64: jpeg(n), sceneChanged: true })
     let message = await packet()
     while (!message.realtimeInput?.video) message = await packet()
-    provider.send(JSON.stringify({toolCall:{functionCalls:[{name:'compare_cleanliness',args:{},id:'review'}]}}))
-    message = await packet()
-    while (!message.toolResponse) message = await packet()
-    assert.equal(message.toolResponse.functionResponses[0].response.accepted,approved)
-    assert.equal(calls,approved ? 1 : 0)
-    guest.deliver({type:'end'})
-    const result = await sink.done
-    assert.equal(result.cleanlinessComparison?.sourceTicketId,approved ? 'job' : undefined)
+    assert.equal(message.realtimeInput.video.data, jpeg(n))
+  }
+  async function changedScenePrompt() {
+    let message = await packet()
+    while (!message.clientContent) message = await packet()
+    return String(message.clientContent.turns[0].parts[0].text)
+  }
+  function sendTool(name: string, args: object) {
+    const id = String(++sequence)
+    provider.send(JSON.stringify({ toolCall: { functionCalls: [{ name, args, id }] } }))
+    return id
+  }
+  type ToolResult = { accepted?: boolean; verdict?: string; ended?: string }
+  const replies = new Map<string, ToolResult>()
+  async function toolReply(id: string): Promise<ToolResult> {
+    const reply = async () => {
+      while (!replies.has(id)) {
+        const message = await packet()
+        const response = message.toolResponse?.functionResponses[0]
+        if (response) replies.set(response.id, response.response)
+      }
+      const answer = replies.get(id)!
+      replies.delete(id)
+      return answer
+    }
+    // An accepted finish closes the provider socket and emits the guest's end reason.
+    return Promise.race([reply(), sink.done.then(result => ({ ended: result.endReason }))])
+  }
+  const tool = (name: string, args: object) => toolReply(sendTool(name, args))
+  const finish = (reason: 'complete' | 'needs_human') => tool('finish', { reason, summary: ['Review of the reported surface.'] })
+  return { sink, setup, provider, guest, frame, changedScenePrompt, sendTool, toolReply, tool, finish }
+}
+
+for (const [category, approved] of [['heating', false], ['heating', true], ['cleanliness', true]] as const) {
+  test(category + ' case requests only its approved completed visit when available: ' + approved, { timeout: 6000 }, async t => {
+    const call = await openVisitCall(t, category, approved)
+    let comparisons = 0
+    call.sink.compareCleanliness = async input => {
+      comparisons++
+      assert.equal(input.referenceMediaId, undefined)
+      return { verdict: 'dirty', sameArea: true, observation: 'A visible stain.', referencePurpose: 'before_work', referenceMediaId: 'job-photo', sourceTicketId: 'job' }
+    }
+    assert.equal(JSON.stringify(call.setup.tools).includes('compare_cleanliness'), approved)
+    assert.doesNotMatch(JSON.stringify(call.setup), /Badezimmer|private source|approved-media/)
+    await call.frame(1)
+    assert.equal((await call.tool('compare_cleanliness', {})).accepted, approved)
+    assert.equal(comparisons, approved ? 1 : 0)
+    call.guest.deliver({ type: 'end' })
+    assert.equal((await call.sink.done).cleanlinessComparison?.sourceTicketId, approved ? 'job' : undefined)
   })
 }
+
+test('completed cleaning runs one comparison on a fresh view and relays its observation without a model tool request', { timeout: 6000 }, async t => {
+  const call = await openVisitCall(t, 'cleanliness')
+  const observation = 'An der Spülenkante ist ein Fleck sichtbar.'
+  let comparisons = 0
+  call.sink.compareCleanliness = async input => {
+    comparisons++
+    assert.equal(input.referenceMediaId, undefined)
+    assert.equal(Buffer.from(input.jpeg).toString('base64'), jpeg(1))
+    return { verdict: 'dirty', sameArea: true, observation, referencePurpose: 'before_work', referenceMediaId: 'private-job-photo', sourceTicketId: 'private-job' }
+  }
+  await call.frame(1)
+  const prompt = await call.changedScenePrompt()
+  assert.match(prompt, /compare_cleanliness/)
+  assert.ok(prompt.includes(observation))
+  assert.match(prompt, /dirty/)
+  assert.doesNotMatch(prompt, /private-job/)
+  assert.equal(comparisons, 1)
+  // Deterministic provider response to the app's observation, through the real native playback path.
+  call.provider.send(JSON.stringify({ serverContent: {
+    outputTranscription: { text: observation, finished: true },
+    modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AwAEAA==' } }] }, turnComplete: true,
+  } }))
+  const caption = await call.guest.waitFor('caption', msg => msg.speaker === 'assistant')
+  assert.equal(caption.text, observation)
+  assert.ok(call.guest.sent.some(item => item instanceof Uint8Array && Buffer.from(item).toString('base64') === 'AwAEAA=='))
+  // If the provider subsequently calls the tool for the same scene, reuse the result.
+  assert.equal((await call.tool('compare_cleanliness', {})).verdict, 'dirty')
+  assert.equal(comparisons, 1)
+})
+
+for (const verdict of ['clean', 'dirty'] as const) {
+  test('completed cleaning can finish after a verified ' + verdict + ' result on the second view', { timeout: 6000 }, async t => {
+    const call = await openVisitCall(t, 'cleanliness')
+    let comparisons = 0
+    call.sink.compareCleanliness = async input => {
+      comparisons++
+      assert.equal(Buffer.from(input.jpeg).toString('base64'), jpeg(comparisons))
+      if (comparisons === 1) return { verdict: 'unclear', sameArea: false, observation: 'The sink rim is out of view.' }
+      return { verdict, sameArea: true, observation: verdict === 'clean' ? 'The sink rim is clear.' : 'Stains remain on the sink rim.',
+        referencePurpose: 'before_work', referenceMediaId: 'job-photo', sourceTicketId: 'job' }
+    }
+    await call.frame(1)
+    assert.equal((await call.finish('complete')).accepted, false)
+    assert.equal((await call.tool('compare_cleanliness', {})).verdict, 'unclear')
+    assert.equal((await call.finish('complete')).accepted, false)
+    assert.equal(call.sink.results.length, 0)
+    await call.frame(2)
+    assert.equal((await call.tool('compare_cleanliness', {})).verdict, verdict)
+    assert.equal((await call.finish('complete')).ended, 'complete')
+    const result = await call.sink.done
+    assert.equal(result.cleanlinessComparison?.verdict, verdict)
+    assert.equal(result.cleanlinessComparison?.sourceTicketId, 'job')
+  })
+}
+
+test('a new cleaning view waits for an older comparison and receives its own verdict', { timeout: 6000 }, async t => {
+  const call = await openVisitCall(t, 'cleanliness')
+  const firstStarted = signal()
+  const finishFirst = signal()
+  const analyzed: string[] = []
+  call.sink.compareCleanliness = async input => {
+    const image = Buffer.from(input.jpeg).toString('base64')
+    analyzed.push(image)
+    if (image === jpeg(1)) {
+      firstStarted.resolve()
+      await finishFirst.promise
+      assert.equal(input.active(), false)
+    }
+    return { verdict: image === jpeg(1) ? 'dirty' : 'clean', sameArea: true, observation: 'The sink rim is visible.',
+      referencePurpose: 'before_work', referenceMediaId: 'job-photo', sourceTicketId: 'job' }
+  }
+  try {
+    await call.frame(1)
+    const first = call.sendTool('compare_cleanliness', {})
+    await firstStarted.promise
+    await call.frame(2)
+    const second = call.sendTool('compare_cleanliness', {})
+    // This response proves the provider's second request reached the server while the first comparison was pending.
+    assert.equal((await call.finish('complete')).accepted, false)
+    assert.deepEqual(analyzed, [jpeg(1)])
+    finishFirst.resolve()
+    assert.equal((await call.toolReply(first)).accepted, false)
+    assert.equal((await call.toolReply(second)).verdict, 'clean')
+    assert.deepEqual(analyzed, [jpeg(1), jpeg(2)])
+    assert.equal((await call.finish('complete')).ended, 'complete')
+    assert.equal((await call.sink.done).cleanlinessComparison?.verdict, 'clean')
+  } finally { finishFirst.resolve() }
+})
+
+test('an unclear completed-cleaning review can transfer to a human', { timeout: 6000 }, async t => {
+  const call = await openVisitCall(t, 'cleanliness')
+  call.sink.compareCleanliness = async () => ({ verdict: 'unclear', sameArea: false, observation: 'The image does not show the reported sink.' })
+  await call.frame(1)
+  assert.equal((await call.tool('compare_cleanliness', {})).verdict, 'unclear')
+  assert.equal((await call.finish('needs_human')).ended, 'needs_human')
+  assert.equal((await call.sink.done).cleanlinessComparison?.verdict, 'unclear')
+})
+
+test('a guest requesting a human during a comparison can transfer before it returns', { timeout: 6000 }, async t => {
+  const call = await openVisitCall(t, 'cleanliness')
+  const entered = signal()
+  const held = signal()
+  call.sink.compareCleanliness = async () => {
+    entered.resolve()
+    await held.promise
+    return { verdict: 'dirty', sameArea: true, observation: 'Stain on the sink.', referencePurpose: 'before_work', referenceMediaId: 'job-photo', sourceTicketId: 'job' }
+  }
+  try {
+    await call.frame(1)
+    call.sendTool('compare_cleanliness', {})
+    await entered.promise
+    assert.equal((await call.finish('needs_human')).ended, 'needs_human')
+    assert.equal((await call.sink.done).cleanlinessComparison, undefined)
+  } finally { held.resolve() }
+})
+
+test('a guest can end a completed-cleaning review before comparing', { timeout: 6000 }, async t => {
+  const call = await openVisitCall(t, 'cleanliness')
+  await call.frame(1)
+  call.guest.deliver({ type: 'end' })
+  const result = await call.sink.done
+  assert.equal(result.endReason, 'guest_ended')
+  assert.equal(result.cleanlinessComparison, undefined)
+})
+
+test('a heating repair with an approved before-work photo can finish its technical diagnosis', { timeout: 6000 }, async t => {
+  const call = await openVisitCall(t, 'heating')
+  await call.frame(1)
+  assert.equal((await call.finish('complete')).ended, 'complete')
+  assert.equal((await call.sink.done).cleanlinessComparison, undefined)
+})

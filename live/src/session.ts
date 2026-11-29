@@ -732,7 +732,9 @@ export class LiveSession {
         const decision = checkToolCall(raw, scope)
         if (this.deps.audioOnly && decision.ok && !audioPhoneTool(decision.call.tool)) return false
         if (!decision.ok || decision.call.tool === 'say') return false
-        if (this.cleaning.busy && decision.call.tool === 'finish') return false
+        if (decision.call.tool === 'finish' && decision.call.reason === 'complete' &&
+          (this.cleaning.busy || (!this.deps.audioOnly && reviewWork && this.brief.category === 'cleanliness' &&
+            !this.cleaning.verifiedVisitSince(this.cleaningSceneChangedAt)))) return false
         if (this.brief.category === 'cleanliness' && decision.call.tool === 'report_fact' && decision.call.key === 'cleanliness.media_verdict') return false
         // Only walk the validated, bounded tool shape. Mask identifying content in labels, observations,
         // summaries and lists of facts before the action can update either the screen or the case.
@@ -1459,6 +1461,7 @@ export class LiveSession {
 
   private cancelVisualTurn(): void {
     this.visualEpoch++
+    this.cleaningSceneChangedAt = performance.now()
     this.changedViewPending = false
     if (this.visualTimer) clearTimeout(this.visualTimer)
     this.visualTimer = null
