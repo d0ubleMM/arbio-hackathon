@@ -1602,7 +1602,7 @@ it('keeps substantive feedback quoting a checkout prompt on its original WhatsAp
 })
 
 it.each([false, true])('keeps the mixed repair and withdrawal on its WhatsApp case even if the quoted prompt is stale (%s)', async stale => {
-  const h = await service(undefined, { testLanguage: 'en' })
+  const h = await service(undefined, { testLanguage: 'en' }, undefined, false, {}, true)
   await h.callback('inbound', h.incoming('The tap is leaking.'))
   const original = Object.values(h.engine.world().cases)[0]!
   const actor = { kind: 'system', component: 'fixture' } as const
