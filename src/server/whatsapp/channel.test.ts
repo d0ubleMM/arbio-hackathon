@@ -2017,7 +2017,7 @@ it('takes a native WhatsApp call on the paired guest case while the web team and
     testPhone: undefined,
     testStay: undefined,
     nativeCalling: cfg,
-  })
+  }, undefined, false, { browserAssistant: true }, false, availableLive)
   const deskConfig = await h.app.request('/api/staff/whatsapp', { headers: h.headers })
   expect(await deskConfig.json()).toMatchObject({ sandbox: false, inboundCalling: 'configured' })
   const phone = createCasePhoneHandoff({
@@ -2055,6 +2055,10 @@ it('takes a native WhatsApp call on the paired guest case while the web team and
   await h.callback('inbound', h.incoming(new URL(url).searchParams.get('text')!))
   await h.callback('inbound', h.incoming('Hallo, die Heizung bleibt kalt.'))
   const cs = Object.values(h.engine.world().cases)[0]!
+  const beforeVoiceRequest = h.sent.length
+  await h.callback('inbound', h.incoming('Can I call you?'))
+  expect(h.sent.slice(beforeVoiceRequest)).toHaveLength(1)
+  expect(h.sent.at(-1)?.text).toMatch(/Hörer|phone at the top/i)
   expect(h.channel.caseForIncomingCall(handset)?.id).toBe(cs.id)
   const leg = newCall()
   const unsigned = await app.request(answerPath, { method: 'POST', body: JSON.stringify(leg) })
