@@ -139,7 +139,7 @@ export function openWhatsAppStore(path: string) {
         const ok =
           !!r &&
           (!r.used || r.used === phone) &&
-          (!r.selfService || !db.prepare('SELECT 1 FROM peers WHERE stay=? AND phone<>?').get(r.stay,phone)) &&
+          (!r.selfService || !db.prepare('SELECT 1 FROM peers WHERE stay=? AND guest=? AND phone<>?').get(r.stay,r.guest,phone)) &&
           valid(r.stay as ReservationId, String(r.guest)) &&
           (!r.used || (peer(phone)?.stay === r.stay && peer(phone)?.guest === r.guest))
         if (ok) {
