@@ -100,7 +100,8 @@ export function openWhatsApp(
   app.get('/api/staff/whatsapp', (c) => {
     const grant = staffGrant(c, deps, { mutating: false })
     if (!grant.ok) return grant.response
-    return c.json({ number: cfg.whatsappNumber, sandbox: cfg.sandbox, deliveries: db.status(), issues: db.issues() })
+    const inboundCalling = cfg.sandbox ? 'sandbox' : cfg.nativeCalling ? 'configured' : 'off'
+    return c.json({ number: cfg.whatsappNumber, sandbox: cfg.sandbox, inboundCalling, deliveries: db.status(), issues: db.issues() })
   })
   app.post('/api/staff/whatsapp/invite', async (c) => {
     const grant = staffGrant(c, deps, { mutating: true })
