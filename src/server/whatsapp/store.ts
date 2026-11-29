@@ -202,6 +202,14 @@ export function openWhatsAppStore(path: string) {
     hasReply(key: string) {
       return !!db.prepare('SELECT 1 FROM outbound WHERE ref=?').get(fingerprint(key))
     },
+    cameraOffers(phone: string, stay: ReservationId, at: number, provider?: string): CaseId[] {
+      // A lost delivery can be re-requested. Exclude offers submitted after this inbound message.
+      const rows = db.prepare(`SELECT caseId FROM outbound WHERE phone=? AND stay=? AND askKey='live'
+        AND caseId IS NOT NULL AND submittedAt<=? AND state<>'cancelled'
+        AND (reason IS NULL OR reason<>'handset_changed') AND (? IS NULL OR provider=?)
+        GROUP BY caseId ORDER BY MAX(submittedAt) DESC, MAX(rowid) DESC`).all(phone, stay, at, provider ?? null, provider ?? null)
+      return rows.map(row => String(row.caseId) as CaseId)
+    },
     callbackInvitation(phone: string, stay: ReservationId, caseId: CaseId, at: number): CallbackNotice | undefined {
       const sent = db.prepare(`SELECT pinRequest FROM outbound WHERE phone=? AND stay=? AND caseId=? AND pinRequest IS NOT NULL
         AND state IN ('submitted','delivered','read') AND submittedAt<=? AND submittedAt>? ORDER BY rowid DESC LIMIT 1`)
