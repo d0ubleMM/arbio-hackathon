@@ -183,6 +183,14 @@ export interface ContactCallView {
 
 export interface StaffCaseRow {
   caseId: CaseId
+  /** Present once this case has a resident-facing conversation, even without a ticket. */
+  chat?: {
+    guestName: string
+    at: IsoTime
+    from: StaffCaseView['messages'][number]['from']
+    preview: string
+    hasAttachment: boolean
+  }
   unitLabel: string
   buildingName: string
   category: string | null

@@ -17,6 +17,7 @@ import { pick } from '@shared/i18n'
 import { STAFF_LANGUAGE } from './labels'
 import {
   buildingNameOf,
+  caseGuestName,
   takenOverByStaff,
   humanize,
   lookup,
@@ -195,15 +196,13 @@ function caseMedia(c: CaseState, events: EventEnvelope[]): StaffCaseView['media'
 export function staffCase(world: WorldState, caseId: CaseId, events: EventEnvelope[], deps: ViewDeps): StaffCaseView {
   const c = requireCase(world, caseId)
   const own = [...events].filter((e) => touchesCase(e, c, world)).sort((a, b) => a.seq - b.seq)
-  const reservation = deps.directory.getReservation(c.reservationId)
-  const guest = reservation === undefined ? undefined : deps.directory.getGuest(reservation.guestId)
   return {
     caseId: c.id,
     unitId: c.unitId,
     buildingId: c.buildingId,
     unitLabel: unitLabelOf(deps.directory, c.unitId),
     buildingName: buildingNameOf(deps.directory, c.buildingId),
-    guestName: guest?.displayName ?? '',
+    guestName: caseGuestName(c, deps.directory),
     language: c.language,
     status: c.status,
     category: c.category,

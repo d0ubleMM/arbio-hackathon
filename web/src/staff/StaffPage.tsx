@@ -39,7 +39,7 @@ export function StaffPage({ demo, children }: { demo: string | null; children: (
   const published = useRef(0)
   const [publishCalls] = useState(() => (next: Calls) => {
     published.current = Date.now()
-    setCalls(next)
+    setCalls(current => current.length === 0 && next.length === 0 ? current : next)
   })
   useEffect(() => {
     document.title = 'Arbio · Back Office'

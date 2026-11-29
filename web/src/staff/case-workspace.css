@@ -43,6 +43,7 @@
 }
 
 .workspace-back:hover { color: var(--ink); }
+#conv-title { scroll-margin-top: 20px; }
 .inbox-workspace > .banner { margin-bottom: 12px; }
 .inbox-layout {
   display: grid;
@@ -281,6 +282,7 @@
   }
 }
 @media (max-width: 800px) {
+  #conv-title { scroll-margin-top: 76px; }
   .inbox-workspace { --inbox-sticky-top: 64px; }
 }
 @container (min-width: 1090px) {
