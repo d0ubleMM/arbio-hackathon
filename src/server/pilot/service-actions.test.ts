@@ -66,6 +66,22 @@ async function fixture(mode: 'vonage' | 'demo' = 'vonage', policyRules?: PolicyR
   return { app, store, caseId, staff, staffId, headers, guest, qid, post, offer, guestView, verification, phone, token, advance }
 }
 
+it('lets authorized staff complete a review of an unclear spoken checkout response', async () => {
+  const f = await fixture()
+  const questionId = f.store.ids.next('question')
+  const stayCase = f.store.engine.world().cases[f.caseId]!
+  await f.store.engine.submit([{ actor: { kind: 'system', component: 'checkout-review' }, payload: {
+    type: 'question.asked', questionId, caseIds: [f.caseId], kind: 'other', subject: { kind: 'free' },
+    text: 'Please check the follow-up reply.', why: 'Spoken reply needs staff review.', team: 'guest_experience',
+    urgency: 'now', scopeHint: { level: 'unit', unitId: stayCase.unitId, buildingId: stayCase.buildingId },
+    bundleKey: 'service/review/' + f.caseId + '/awaiting_response',
+  } }])
+  const path = f.staff + '/service/questions/' + questionId
+  expect((await f.post(path, { action: 'done' })).status).toBe(401)
+  expect((await f.post(path, { action: 'done' }, f.headers)).status).toBe(200)
+  expect(f.store.engine.world().questions[questionId]?.answer?.value).toBe('done')
+})
+
 it('uses the configured voucher ceiling for the same staff delivery and guest view', async () => {
   const f = await fixture('vonage', { ...seedPolicyRules, money: { ...seedPolicyRules.money,
     serviceRecoveryVoucher: { currency: 'EUR', amountMinor: 100 },
