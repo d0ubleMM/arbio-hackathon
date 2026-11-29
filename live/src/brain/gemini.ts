@@ -106,14 +106,13 @@ export function describeEvent(ev: BrainEvent): string {
 /** Only the outstanding part of the case brief is needed when the camera image changes. */
 export function cameraCheck(ctx: BrainContext): string {
   const { brief } = ctx
-  const lastStepId = ctx.instructedSteps.at(-1)
-  const step = brief.selfHelp.find(candidate => candidate.id === lastStepId)
-  if (step?.successCheck && !ctx.stepResults.some(result => result.stepId === step.id)) {
+  const step = brief.selfHelp.find(candidate => candidate.id === ctx.activeStepId)
+  if (step?.successCheck) {
     return 'The guest is trying a step. Watch for this result: ' + step.successCheck +
       ' Wait until you have observed enough to judge it. A single image cannot establish an elapsed duration.'
   }
 
-  const evidence = brief.wantedEvidence.find(item => item.required && !ctx.capturedEvidence.includes(item.id))
+  const evidence = ctx.recordingConsent && brief.wantedEvidence.find(item => item.required && !ctx.capturedEvidence.includes(item.id))
   const fact = brief.wantedFacts.find(item => !ctx.facts.some(recorded =>
     recorded.key === item.key && recorded.value !== null && recorded.confidence >= 0.6))
   const focus = []

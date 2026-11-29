@@ -7,7 +7,14 @@ import { drippingTapBrief } from '../dev/sample-brief.ts'
 import { geminiConversation } from '../src/brain/conversation.ts'
 import { FakeSocket, makeManager, TINY_JPEG_B64 } from './helpers.ts'
 
-for (const scenario of ['step in progress', 'open evidence and fact', 'step and first fact answered', 'camera switched off'] as const) {
+for (const scenario of [
+  'step in progress',
+  'open evidence and fact',
+  'step and first fact answered',
+  'same step instructed again',
+  'recording declined',
+  'camera switched off',
+] as const) {
   test('camera observation on the case call: ' + scenario, { timeout: 6000 }, async () => {
     const upstream = new WebSocketServer({ host: '127.0.0.1', port: 0 })
     await once(upstream, 'listening')
@@ -15,7 +22,7 @@ for (const scenario of ['step in progress', 'open evidence and fact', 'step and 
     assert.ok(address && typeof address === 'object')
     const openConversation = geminiConversation({ apiKey: 'unused', model: 'fixture' },
       () => new WebSocket('ws://127.0.0.1:' + address.port))
-    const { manager } = makeManager({ openConversation })
+    const { manager, sink } = makeManager({ openConversation })
     const brief = drippingTapBrief('de')
     const successCheck = 'Zehn Sekunden lang fällt kein Tropfen aus dem Auslauf.'
     brief.selfHelp[0]!.successCheck = successCheck
@@ -33,7 +40,7 @@ for (const scenario of ['step in progress', 'open evidence and fact', 'step and 
       const guest = new FakeSocket()
       assert.ok(manager.attach(sessionToken, guest))
       guest.deliver({
-        type: 'hello', sessionToken, consent: { recording: true, geminiLive: true },
+        type: 'hello', sessionToken, consent: { recording: scenario !== 'recording declined', geminiLive: true },
         capabilities: { microphone: true, camera: true },
       })
       const [provider] = await connected as [WebSocket]
@@ -57,18 +64,25 @@ for (const scenario of ['step in progress', 'open evidence and fact', 'step and 
         received.emit('observation', text)
       })
       await guest.waitFor('state', event => event.state.phase === 'listening')
+      let toolCount = 0
       async function callTool(name: string, args: Record<string, unknown>) {
-        const acknowledged = once(received, name)
-        provider.send(JSON.stringify({ toolCall: { functionCalls: [{ id: name, name, args }] } }))
+        const id = name + '-' + ++toolCount
+        const acknowledged = once(received, id)
+        provider.send(JSON.stringify({ toolCall: { functionCalls: [{ id, name, args }] } }))
         assert.deepEqual(await acknowledged, [true])
       }
-      if (scenario === 'step in progress' || scenario === 'step and first fact answered') {
+      if (['step in progress', 'step and first fact answered', 'same step instructed again'].includes(scenario)) {
         await callTool('instruct_step', { stepId: 'close_fully' })
         await guest.waitFor('instruction', event => event.stepId === 'close_fully')
       }
-      if (scenario === 'step and first fact answered') {
+      if (scenario === 'step and first fact answered' || scenario === 'same step instructed again') {
         await callTool('report_step_result', { stepId: 'close_fully', worked: 'no', observation: 'Es tropft weiter.' })
-        await callTool('report_fact', { key: 'still_dripping', value: 'true', confidence: 0.95 })
+        if (scenario === 'same step instructed again') {
+          await callTool('instruct_step', { stepId: 'close_fully' })
+          assert.equal(guest.json().filter(e => e.type === 'instruction' && e.stepId === 'close_fully').length, 2)
+        } else {
+          await callTool('report_fact', { key: 'still_dripping', value: 'true', confidence: 0.95 })
+        }
       }
       const frame = { type: 'frame', width: 80, height: 80, ts: 101, jpegBase64: TINY_JPEG_B64 } as const
       guest.deliver({ type: 'camera', on: true })
@@ -81,10 +95,16 @@ for (const scenario of ['step in progress', 'open evidence and fact', 'step and 
         assert.deepEqual(prompts, [])
       } else {
         const [text] = await observation as [string]
-        if (scenario === 'step in progress') {
+        if (scenario === 'step in progress' || scenario === 'same step instructed again') {
           assert.ok(text.includes(successCheck), text)
         } else {
-          assert.match(text, /tap_closeup|Nahaufnahme von Griff und Auslauf/)
+          const photo = /tap_closeup|Nahaufnahme von Griff und Auslauf/
+          if (scenario === 'recording declined') {
+            assert.doesNotMatch(text, photo)
+            assert.deepEqual(sink.media, [])
+          } else {
+            assert.match(text, photo)
+          }
           assert.match(text, /water_on_floor|Steht Wasser auf dem Boden/)
           if (scenario === 'step and first fact answered') {
             assert.ok(!text.includes(successCheck), text)

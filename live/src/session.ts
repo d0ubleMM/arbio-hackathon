@@ -972,6 +972,7 @@ export class LiveSession {
       brief: this.brief,
       state: { ...this.state },
       facts: [...this.facts].map(([key, v]) => ({ key, ...v })),
+      activeStepId: this.lastInstruction?.stepId,
       instructedSteps: [...this.instructed],
       stepResults: [...this.stepResults].map(([stepId, v]) => ({ stepId, ...v })),
       capturedEvidence: [...this.evidenceDone],
