@@ -1,9 +1,11 @@
+import { completionReply, requestsWorkCheckRenewal } from '@core/guest-turns'
 import { currentCompensationEntry, guestPlanSteps, guestRequestedCompensation } from '../../core/compensation-request'
 import type { Context, Hono } from 'hono'
 import type {
   Actor,
   CaseId,
   CaseState,
+  EventId,
   EventPayload,
   GuestCaseView,
   GuestVideoEntry,
@@ -96,8 +98,24 @@ function callRequestRevision(deps: HttpDeps, world: WorldState, caseId: CaseId):
   if (call.phase === 'assistant' && latestReview(history)?.status !== 'review') return call.phaseRevision
 }
 
-async function submitGuestText(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, text: string) {
+async function submitGuestText(c: Context<AppEnv>, deps: HttpDeps, reservationId: ReservationId, caseId: CaseId, text: string, checkId?: EventId) {
   const message: EventPayload = { type: 'guest.message_received', caseId, messageId: deps.ids.next('message'), text, via: 'chat', mediaIds: [] }
+  if (requestsWorkCheckRenewal(text)) {
+    const view = caseView(deps, deps.engine.world(), caseId)
+    if (view.handledBy === 'team') return fail(c, 'completion_unavailable')
+    if (!view.renewWorkCheckText && view.pendingAsk?.kind !== 'resolution') return fail(c, 'completion_unavailable')
+    const result = await submitAndView(c, deps, reservationId, caseId, [message])
+    if (!result.ok) return result
+    return caseView(deps, deps.engine.world(), caseId).pendingAsk?.kind === 'resolution' ? result : fail(c, 'completion_unavailable')
+  }
+  const worked = completionReply(text)
+  if (checkId && worked !== undefined) {
+    const matches = (world: WorldState) => {
+      const current = world.cases[caseId]
+      return !!current && resolutionAnswerMatches({ kind: 'resolution', checkId, worked }, current, world, deps)
+    }
+    return submitAndView(c, deps, reservationId, caseId, [message, { type: 'resolution.reported', caseId, worked }], matches)
+  }
   const revision = requestsHumanCall(text) ? callRequestRevision(deps, deps.engine.world(), caseId) : undefined
   if (revision !== undefined) {
     const stillEligible = (world: WorldState) => callRequestRevision(deps, world, caseId) === revision
@@ -274,7 +292,7 @@ function registerCaseRoutes(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!grant.ok) return grant.response
     const body = await readJson(c, schema.guestMessage)
     if (!body.ok) return body.response
-    return submitGuestText(c, deps, grant.reservationId, grant.caseId, body.data.text)
+    return submitGuestText(c, deps, grant.reservationId, grant.caseId, body.data.text, body.data.checkId)
   })
 
   on(app, 'guestAnswer', async (c) => {

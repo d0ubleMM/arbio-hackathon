@@ -118,7 +118,8 @@ export function hasPendingGuestDecision(c: CaseState, context: AskContext): bool
 
 export function renewWorkCheckText(c: CaseState, context: AskContext): string | undefined {
   const check = c.resolution.workCheck
-  if (!check || c.status === 'resolved' || c.resolution.reportedWorked !== undefined ||
+  if (!check || c.status === 'resolved' || handedToTeam(c) || c.wantsHuman || c.humanOffer?.accepted ||
+      context.playbook?.safety.alwaysHuman || context.rules.alwaysHumanCategories.some(category => category === (c.category ?? context.playbook?.category)) || c.resolution.reportedWorked !== undefined ||
       check.guestInputCount === guestInputCount(c) || !sameCompletedWork(context.world, c)) return undefined
   if (outstandingCompensation(c) || c.liveSession?.status === 'started') return undefined
   // Guests can return to the finished visit from an optional photo or the general "what is the problem?" prompt.

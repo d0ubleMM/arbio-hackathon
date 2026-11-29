@@ -133,7 +133,7 @@ describe('Arbio situations through the HTTP layer', () => {
           outcome: 'done', details: {}, sourceMessageId: asId('work-note'), confidence: 1 } },
       ])
       const view = async () => (await app.fetch(request('GET', path))).json() as Promise<GuestCaseView>
-      const send = (text: string) => app.fetch(request('POST', path + '/messages', { body: { text } }))
+      const send = (text: string, checkId?: string) => app.fetch(request('POST', path + '/messages', { body: { text, checkId } }))
       const answer = (checkId: string) => app.fetch(request('POST', path + '/answer', { body: { kind: 'resolution', checkId, worked: true } }))
       const original = (await view()).pendingAsk
       if (original?.kind !== 'resolution' || !original.checkId) throw new Error('missing initial work check')
@@ -145,6 +145,7 @@ describe('Arbio situations through the HTTP layer', () => {
       expect(interrupted.pendingAsk?.kind).not.toBe('resolution')
       expect(interrupted.renewWorkCheckText).toBe(interruption === 'photo' ? 'Abschlussfrage erneut stellen' : 'Ask the completion question again')
       expect((await answer(original.checkId)).status).toBe(409)
+      expect((await send('Ja, funktioniert wieder.', original.checkId)).status).toBe(409)
       expect((await send(interrupted.renewWorkCheckText!)).status).toBe(200)
       const renewed = await view()
       const current = renewed.pendingAsk
@@ -157,7 +158,12 @@ describe('Arbio situations through the HTTP layer', () => {
       expect((await send(interrupted.renewWorkCheckText!)).status).toBe(200)
       expect((await view()).pendingAsk).toEqual(current)
       expect((await answer(original.checkId)).status).toBe(409)
-      expect((await answer(current.checkId)).status).toBe(200)
+      const confirmed = interruption === 'photo' ? await send('Ja, funktioniert wieder.', current.checkId) : await answer(current.checkId)
+      expect(confirmed.status).toBe(200)
+      if (interruption === 'photo') expect(engine.world().cases[caseId].transcript.at(-2)?.text).toBe('Ja, funktioniert wieder.')
+      const staleRequest = await send(interrupted.renewWorkCheckText!)
+      expect(staleRequest.status).toBe(409)
+      expect(await staleRequest.json()).toMatchObject({ error: { code: 'completion_unavailable' } })
       expect((await view()).resolved).toBe(true)
     } finally {
       await engine.stop()

@@ -1,5 +1,6 @@
 import { isConversationTurn, isGuestTurn, workCheckReference } from '../../guest-turns'
-import { viewOf } from '../case-view'
+import { guestUnaware, viewOf } from '../case-view'
+import { handoverOnly } from '../menu'
 import { selfHelpMayResolve } from '../../ticket-desk'
 import { keyBoxUnavailable } from '../execute-office'
 import { checkResolution, instructGuest } from '../execute-guest'
@@ -171,7 +172,7 @@ function dispatch(world: WorldState, event: EventEnvelope, deps: CoreDeps): NewE
       if (payload.arrivalReply || payload.supersededWorkCheck) return []
       if (workCheckReference(world.cases[payload.caseId], payload)) {
         const view = viewOf(world, payload.caseId, deps)
-        if (view && renewWorkCheckText(view.case, { world, language: view.case.language, playbook: view.playbook ?? undefined, rules: deps.policyRules })) {
+        if (view && agentMaySpeak(view.case) && !guestUnaware(view.case) && !handoverOnly(view) && renewWorkCheckText(view.case, { world, language: view.case.language, playbook: view.playbook ?? undefined, rules: deps.policyRules })) {
           return checkResolution(view).map(result => ({ ...result, causedBy: event.id }))
         }
         return []

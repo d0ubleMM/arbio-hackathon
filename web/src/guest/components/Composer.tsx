@@ -8,7 +8,8 @@ import { videoRequestCopy, type LiveState } from '../logic'
 interface Props {
   busy: boolean
   placeholder?: string
-  onSend: (text: string) => Promise<boolean>
+  checkId?: string
+  onSend: (text: string, checkId?: string) => Promise<boolean>
   onVoice: (result: CaptureResult) => void
   onPhoto: () => void
   onVideo: () => void
@@ -22,9 +23,10 @@ interface Props {
  * Text, microphone (hold to talk) and a media button at the bottom of the guest page. The media button opens a
  * small menu: photo, short video, show it live (video call), and where the voice message is.
  */
-export function Composer({ busy, placeholder, onSend, onVoice, onPhoto, onVideo, onLive, liveState, maxVideoSeconds }: Props) {
+export function Composer({ busy, placeholder, checkId, onSend, onVoice, onPhoto, onVideo, onLive, liveState, maxVideoSeconds }: Props) {
   const { t } = useI18n()
   const [text, setText] = useState('')
+  const draftCheck = useRef<string | undefined>(undefined)
   const [menu, setMenu] = useState(false)
   const menuId = useId()
   const dockRef = useRef<HTMLDivElement>(null)
@@ -53,7 +55,7 @@ export function Composer({ busy, placeholder, onSend, onVoice, onPhoto, onVideo,
     event?.preventDefault()
     const value = text.trim()
     if (!value || busy) return
-    if (await onSend(value)) setText('')
+    if (await onSend(value, draftCheck.current)) setText('')
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -121,7 +123,10 @@ export function Composer({ busy, placeholder, onSend, onVoice, onPhoto, onVideo,
           rows={1}
           value={text}
           placeholder={placeholder ?? t('guest.composerPlaceholder')}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            if (!text.trim()) draftCheck.current = checkId
+            setText(event.target.value)
+          }}
           onKeyDown={onKeyDown}
           maxLength={2000}
           enterKeyHint="send"

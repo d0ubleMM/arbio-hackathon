@@ -110,7 +110,7 @@ export type RouteName = keyof typeof ROUTES
 
 /** Error body for every non-2xx JSON response. message is safe to show; it never contains internals. */
 export interface ErrorResponse {
-  error: { code: 'not_found' | 'unauthorized' | 'forbidden' | 'invalid_request' | 'rate_limited' | 'too_large' | 'unavailable' | 'internal'; message: string }
+  error: { code: 'not_found' | 'unauthorized' | 'forbidden' | 'invalid_request' | 'completion_unavailable' | 'rate_limited' | 'too_large' | 'unavailable' | 'internal'; message: string }
 }
 
 export interface OkResponse {
@@ -127,6 +127,8 @@ export interface GuestOpenCaseRequest {
 
 export interface GuestMessageRequest {
   text: string
+  /** Work check visible when the guest began writing this message. */
+  checkId?: string
 }
 
 export interface GuestMediaResponse {

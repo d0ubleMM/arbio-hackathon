@@ -1,3 +1,4 @@
+import { completionReply, requestsWorkCheckRenewal, WORK_CHECK_UNAVAILABLE } from '@core/guest-turns'
 import { guestAnswers, isGuestDecision } from './guest-answers'
 import { guestAnswerTurns, mayContainGuestCode, publicPartOfCodeMessage } from './guest-answer-turn'
 import { guestCodeSpool } from './guest-code-spool'
@@ -280,7 +281,8 @@ export function createGuestWhatsApp(
         .eventsOfCase(c.id)
         .some((e) => e.payload.type === 'guest.message_received' && e.payload.messageId === messageId),
     )
-    const prompted = lastPrompt && histories.find(c => c.id === lastPrompt.caseId && c.status !== 'resolved')
+    const promptCase = lastPrompt && histories.find(c => c.id === lastPrompt.caseId)
+    const prompted = promptCase?.status === 'resolved' ? undefined : promptCase
     const active = previous ?? prompted ?? histories.filter((c) => c.status !== 'resolved').sort((a, b) => b.lastSeq - a.lastSeq)[0]
     const caseId = active?.id ?? asId<CaseId>('case-wa-' + reception.slice(0, 30))
     const mediaKind =
@@ -338,18 +340,39 @@ export function createGuestWhatsApp(
       reply(response, peer, active?.id, undefined, result === 'confirmed' ? {kind:'confirmation',requestId:messageId} : undefined)
       return
     }
+    if (!mediaKind && requestsWorkCheckRenewal(original)) {
+      if (previous) return
+      const target = quoted ? promptCase : active
+      const unavailable = () => reply(de ? WORK_CHECK_UNAVAILABLE.de : WORK_CHECK_UNAVAILABLE.en, peer, target?.id)
+      if (!target?.resolution.workCheck || target.status === 'resolved') { unavailable(); return }
+      const view = deps.core.visibility.guestCase(engine.world(), target.id, viewDeps(deps))
+      if (view.handledBy === 'team') { unavailable(); return }
+      if (view.pendingAsk?.kind === 'resolution') {
+        reply(view.pendingAsk.question + (de ? ' (Ja/Nein)' : ' (Yes/No)'), peer, target.id, askKey(view.pendingAsk, target))
+        return
+      }
+      if (!view.renewWorkCheckText) { unavailable(); return }
+      const written = await engine.submit([{ actor: { kind: 'guest', reservationId: stay.id }, payload: {
+        type: 'guest.message_received', caseId: target.id, messageId, text: original, via: 'chat', mediaIds: [],
+      } }], world => world.cases[target.id]?.lastSeq === target.lastSeq)
+      if (!written.length) throw Error('Case changed during completion renewal')
+      if (deps.core.visibility.guestCase(engine.world(), target.id, viewDeps(deps)).pendingAsk?.kind !== 'resolution') unavailable()
+      return
+    }
+    const completionAnswer = lastPrompt?.askKey?.startsWith('resolution/')
+      ? completionReply(original) ?? (yes.test(original) ? true : no.test(original) ? false : undefined) : undefined
     const savedFeedback = previous?.transcript.find(turn => turn.id === messageId)?.relatesTo?.workCheckKey
-    if ((!previous || savedFeedback) && prompted && lastPrompt?.askKey?.startsWith('resolution/') && (yes.test(original) || no.test(original))) {
-      const view = deps.core.visibility.guestCase(engine.world(), prompted.id, viewDeps(deps))
-      if (savedFeedback || !matchesAsk(lastPrompt.askKey, view.pendingAsk, prompted)) {
+    if ((!previous || savedFeedback) && promptCase && lastPrompt?.askKey && completionAnswer !== undefined) {
+      const view = deps.core.visibility.guestCase(engine.world(), promptCase.id, viewDeps(deps))
+      if (savedFeedback || !matchesAsk(lastPrompt.askKey, view.pendingAsk, promptCase)) {
         const current = view.pendingAsk?.kind === 'resolution' ? view.pendingAsk : undefined
-        const negativeFeedback = !current && no.test(original)
+        const negativeFeedback = !current && completionAnswer === false
         if (negativeFeedback && !savedFeedback) {
           // Keep the guest's own words and the question they answered, without applying them to a later decision.
           const stored = await engine.submit([{ actor: { kind: 'guest', reservationId: stay.id }, payload: {
-            type: 'guest.message_received', caseId: prompted.id, messageId, text: original, via: 'chat', mediaIds: [],
+            type: 'guest.message_received', caseId: promptCase.id, messageId, text: original, via: 'chat', mediaIds: [],
             supersededWorkCheck: lastPrompt.askKey,
-          } }], world => world.cases[prompted.id]?.lastSeq === prompted.lastSeq)
+          } }], world => world.cases[promptCase.id]?.lastSeq === promptCase.lastSeq)
           if (!stored.length) throw Error('Case changed during completion feedback')
         }
         const stale = negativeFeedback
@@ -360,7 +383,7 @@ export function createGuestWhatsApp(
         else if (view.renewWorkCheckText) body += de
           ? ' Wenn du den Abschluss erneut prüfen möchtest, schreibe „' + view.renewWorkCheckText + '“.'
           : ' To review completion again, reply “' + view.renewWorkCheckText + '”.'
-        reply(body, peer, prompted.id, askKey(current, prompted))
+        reply(body, peer, promptCase.id, askKey(current, promptCase))
         return
       }
     }
@@ -470,11 +493,11 @@ export function createGuestWhatsApp(
         },
       })
       const ask = active && deps.core.visibility.guestCase(engine.world(), caseId, viewDeps(deps)).pendingAsk
-      if (ask && active && lastPrompt?.askKey && matchesAsk(lastPrompt.askKey, ask, active) && prompted?.id === caseId && (yes.test(text) || no.test(text))) {
+      if (ask && active && lastPrompt?.askKey && matchesAsk(lastPrompt.askKey, ask, active) && prompted?.id === caseId && (completionAnswer !== undefined || yes.test(text) || no.test(text))) {
         let effect: EventPayload | undefined
         if (ask.kind === 'self_help_result')
           effect = { type: 'self_help.result', caseId, stepId: ask.stepId, worked: yes.test(text), via: 'guest_report' }
-        if (ask.kind === 'resolution') effect = { type: 'resolution.reported', caseId, worked: yes.test(text) }
+        if (ask.kind === 'resolution' && completionAnswer !== undefined) effect = { type: 'resolution.reported', caseId, worked: completionAnswer }
         if (effect) events.push({ actor: guest, payload: effect })
         if (
           effect?.type === 'resolution.reported' &&

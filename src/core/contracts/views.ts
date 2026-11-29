@@ -271,6 +271,7 @@ export interface StaffCaseView {
   messages: {
     id: MessageId
     from: 'guest' | 'agent' | 'staff' | 'automation'
+    earlierWorkCheckFeedback?: boolean
     sentBy?: string
     historical?: boolean
     text: string

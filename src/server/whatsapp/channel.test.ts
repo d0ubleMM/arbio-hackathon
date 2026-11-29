@@ -1470,6 +1470,8 @@ it.each([
   ['Nein', [false]],
   ['stale', []],
   ['late negative', []],
+  ['staff renewal', []],
+  ['typed confirmation', [true]],
   ['renew after interruption', [true]],
   ['second visit', [false, true]],
 ] as const)('routes an agent-led cleaning request through staff approval, crew completion and the signed guest reply %s', async (reply, expectedAnswers) => {
@@ -1543,7 +1545,7 @@ it.each([
   const questions = h.sent.filter(message => message.text.includes('(Ja/Nein)'))
   expect(questions).toHaveLength(1)
   const quote = { context: { message_uuid: questions[0]!.id } }
-  if (reply === 'stale' || reply === 'late negative') {
+  if (reply === 'stale' || reply === 'late negative' || reply === 'staff renewal') {
     const issue = 'Aus dem Wasserhahn im Bad tropft jetzt Wasser. Dabei brauche ich noch Hilfe.'
     await h.callback('inbound', h.incoming(issue, randomUUID(), quote))
     expect(h.engine.world().cases[c.id]?.transcript.some(turn => turn.from === 'guest' && turn.text === issue)).toBe(true)
@@ -1556,6 +1558,15 @@ it.each([
     } }])
     expect(guestView().pendingAsk).toMatchObject({ kind: 'answer', factKey: 'water.leak_location' })
   }
+  if (reply === 'staff renewal') {
+    const staffId = asId<StaffId>('staff-test')
+    await h.engine.submit([{ actor: { kind: 'staff', staffId }, payload: { type: 'case.taken_over', caseId: c.id, staffId } }])
+    expect(guestView().handledBy).toBe('team')
+    expect(guestView().renewWorkCheckText).toBeUndefined()
+    await h.callback('inbound', h.incoming('Abschlussfrage erneut stellen', randomUUID(), quote))
+    expect(h.sent.at(-1)?.text).toContain('keine neue Abschlussfrage verfügbar')
+    expect(events().filter(event => event.type === 'resolution.check_sent')).toHaveLength(1)
+  }
   if (reply === 'second visit') {
     const firstCheck = h.engine.world().cases[c.id]?.resolution.workCheck?.id
     expect(firstCheck).toBeTruthy()
@@ -1565,7 +1576,7 @@ it.each([
     const currentCheck = h.engine.world().cases[c.id]?.resolution.workCheck?.id
     expect(currentCheck).toBeTruthy()
     expect(currentCheck).not.toBe(firstCheck)
-    const staleYes = h.incoming('Ja', randomUUID(), quote)
+    const staleYes = h.incoming('Ja, funktioniert wieder.', randomUUID(), quote)
     await h.callback('inbound', staleYes)
     await h.callback('inbound', staleYes)
     const refreshed = h.sent.filter(message => message.text.includes('Abschlussfrage ist nicht mehr aktuell'))
@@ -1590,7 +1601,7 @@ it.each([
     expect(events().filter(event => event.type === 'case.resolved')).toHaveLength(0)
     quote.context.message_uuid = h.sent.filter(message => message.text.includes('(Ja/Nein)')).at(-1)!.id
   }
-  const answer = h.incoming(reply === 'Nein' || reply === 'late negative' ? 'Nein' : 'Ja', randomUUID(), quote)
+  const answer = h.incoming(reply === 'Nein' || reply === 'late negative' ? 'Nein' : reply === 'typed confirmation' ? 'Ja, funktioniert wieder.' : 'Ja', randomUUID(), quote)
   expect((await h.callback('inbound', answer)).status).toBe(200)
   expect((await h.callback('inbound', answer)).status).toBe(200)
   expect(events().filter(event => event.type === 'resolution.reported').map(event => event.worked))
@@ -1602,10 +1613,18 @@ it.each([
     expect(h.sent.filter(message => message.text.includes('beim Team vermerkt'))).toHaveLength(1)
     expect(guestView().pendingAsk).toMatchObject({ kind: 'answer', factKey: 'water.leak_location' })
     expect(guestView().renewWorkCheckText).toBeUndefined()
+    const staff = visibilityApi.staffCase(h.engine.world(), c.id, h.engine.eventsOfCase(c.id), viewDeps(h.http))
+    expect(staff.messages.filter(message => message.earlierWorkCheckFeedback)).toMatchObject([{text:'Nein'}])
+    expect(staff.timeline.some(line => line.text.includes('earlier completion check'))).toBe(true)
   }
   const closed = expectedAnswers.at(-1) === true
   expect(events().filter(event => event.type === 'case.resolved')).toHaveLength(closed ? 1 : 0)
   expect(h.engine.world().tickets[id]?.closedReason === 'guest_confirmed').toBe(closed)
+  if (reply === 'late negative') {
+    await h.engine.submit([{ actor: { kind: 'system', component: 'historic-import' },
+      payload: { type: 'case.resolved', caseId: c.id, confirmedBy: 'timeout' } }])
+    expect(h.engine.world().tickets[id]?.status).toBe('done_unconfirmed')
+  }
 })
 
 it('does not approve a later plan when the guest quotes an earlier self-help instruction from an outbox backlog', async () => {

@@ -228,13 +228,14 @@ function GuestCaseScreen({ token, data, place }: { token: string; data: GuestCas
         )}
         {renewal && <div>
           <button type="button" className="btn btn--secondary" disabled={data.busy} onClick={() => void actions.message(renewal)}>{renewal}</button>
-          {data.actionError && !view.pendingAsk && <p className="field-hint is-urgent" role="alert">{errorText(t, data.actionError)}</p>}
         </div>}
+        {data.actionError && !view.pendingAsk && !callFailed && <p className="field-hint is-urgent" role="alert">{errorText(t, data.actionError)}</p>}
         {!data.demo && view.releases?.map(item => <ReleasedCode key={JSON.stringify([token,view.caseId,item.id])} token={token} caseId={view.caseId} item={item} />)}
         <Conversation messages={view.messages} now={now} />
       </main>
       <div className="composer-dock">
         <Composer
+          checkId={view.pendingAsk?.kind === 'resolution' ? view.pendingAsk.checkId : undefined}
           busy={data.busy}
           onSend={actions.message}
           onVoice={(result) => void actions.upload(result)}

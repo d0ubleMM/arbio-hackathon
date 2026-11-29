@@ -154,7 +154,7 @@ const LEVEL_TWO_REASON: Record<SignalKind, HandoverReason> = {
 }
 
 /** The reason a person has to take over now, if there is one. */
-function handoverOnly(view: CaseView): HandoverReason | undefined {
+export function handoverOnly(view: CaseView): HandoverReason | undefined {
   const c = view.case
   const playbook = view.playbook
   const emergency = playbook?.safety.emergency === true

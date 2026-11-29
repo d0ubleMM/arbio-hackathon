@@ -179,6 +179,29 @@ describe('guest routes append the documented events', () => {
     expect(h.engine.eventsOfCase(caseId).some(event => event.payload.type === 'resolution.reported')).toBe(remote)
   })
 
+  it('keeps mixed text as a new concern and refuses renewal while staff owns the case', async () => {
+    const h = createHarness()
+    h.deps.core.visibility = visibilityApi
+    const caseId = await openCase(h)
+    const ticketId = h.deps.ids.next('ticket')
+    const [, , check] = await h.engine.submit([
+      system(ticketCreated(ticketId, [caseId])),
+      system({ type: 'ticket.work_reported', ticketId, contractorId: asId('crew'), outcome: 'done',
+        details: {}, sourceMessageId: asId('report'), confidence: 1 }),
+      system({ type: 'resolution.check_sent', caseId, ticketIds: [ticketId] }),
+    ])
+    const post = (text: string) => h.app.fetch(json('POST', '/api/g/' + h.guestToken('r_now') + '/cases/' + caseId + '/messages',
+      { text, checkId: check!.id }))
+    expect((await post('Ja, funktioniert wieder, aber der Wasserhahn tropft.')).status).toBe(200)
+    expect(h.engine.eventsOfCase(caseId).some(e => e.payload.type === 'resolution.reported')).toBe(false)
+    expect((await post('Ja, funktioniert wieder.')).status).toBe(409)
+    await h.engine.submit([system({ type: 'case.taken_over', caseId, staffId: asId('operator') })])
+    const blocked = await post('Abschlussfrage erneut stellen')
+    expect(blocked.status).toBe(409)
+    expect(await blocked.json()).toMatchObject({ error: { code: 'completion_unavailable' } })
+    expect(h.engine.eventsOfCase(caseId).filter(e => e.payload.type === 'resolution.check_sent')).toHaveLength(1)
+  })
+
   it('binds repair answers to the current check and supports the first unambiguous legacy answer', async () => {
     const h = createHarness()
     h.deps.core.visibility = visibilityApi

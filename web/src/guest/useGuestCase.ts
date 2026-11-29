@@ -18,7 +18,7 @@ export interface GuestCaseActions {
   answer: (request: GuestAnswerRequest) => Promise<boolean>
   confirmPlan: (answers: Record<string, string>) => Promise<boolean>
   correctPlan: (text: string) => Promise<boolean>
-  message: (text: string) => Promise<boolean>
+  message: (text: string, checkId?: string) => Promise<boolean>
   upload: (capture: CaptureResult) => Promise<ApiError | null>
   human: () => Promise<boolean>
   verificationStart: (purpose: VerificationPurpose) => Promise<boolean>
@@ -195,7 +195,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
       if (!plan) return false
       return run(() => api.guestPlanCorrect(token, caseId, { planId: plan.planId, version: plan.version, text }))
     },
-    message: async (text) => {
+    message: async (text, checkId) => {
       if (fixture) {
         const at = new Date(Date.parse(fixture.now) + 30_000).toISOString()
         setState((current) => {
@@ -204,7 +204,7 @@ export function useGuestCase(token: string, caseId: string, demoName: string | n
         })
         return demoStep('message', 900)
       }
-      return run(() => api.guestMessage(token, caseId, { text }))
+      return run(() => api.guestMessage(token, caseId, { text, ...(checkId && { checkId }) }))
     },
     upload: async (capture) => {
       if (fixture) {

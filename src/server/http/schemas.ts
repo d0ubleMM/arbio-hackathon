@@ -83,7 +83,7 @@ export const guestOpenCase = z.strictObject({
   language: languageTag.optional(),
 })
 
-export const guestMessage = z.strictObject({ text: text(4000) })
+export const guestMessage = z.strictObject({ text: text(4000), checkId: id<EventId>().optional() })
 
 export const guestAnswer = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('fact'), factKey: z.string().regex(KEY), value: factValue, label: text(300) }),
