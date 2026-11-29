@@ -31,9 +31,13 @@ test('legacy live turns use 16 kHz PCM in the local recognizer after silence', a
     return 'Das Wasser ist kalt.'
   })
   const session = port.open({ language: 'de' }, handlers)
+  assert.equal(session.isSpeaking?.(), false)
   for (let x = 0; x < 20; x++) session.push(voice)
+  assert.equal(session.isSpeaking?.(), true)
   for (let x = 0; x < 33; x++) session.push(quiet)
+  assert.equal(session.isSpeaking?.(), true)
   await setImmediate()
+  assert.equal(session.isSpeaking?.(), false)
   assert.deepEqual(events, ['start', 'Das Wasser ist kalt.'])
   session.close()
 })
