@@ -281,6 +281,8 @@ export interface Engine {
   isLiveSessionActive?(caseId: CaseId, sessionId: string): boolean
   startLiveSession(input: {
     caseId: CaseId
+    /** Native telephone reception uses duplex audio without camera, room or evidence recording. */
+    audioOnly?: true
     onlyIfIdle?: boolean
     /** Admission only, e.g. whether the invitation is still in time to start a session. */
     shouldStart?: () => boolean
