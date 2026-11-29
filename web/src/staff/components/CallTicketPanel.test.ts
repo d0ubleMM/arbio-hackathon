@@ -52,6 +52,13 @@ describe('panel "Ticket aus dem Gespräch"', () => {
     expect(button(html, 'Entwurf aus dem Gespräch')).not.toContain('disabled')
   })
 
+  it('keeps an unapplied instruction visible when another operator has filed the call', () => {
+    const html = render({ ...drafted, notice: 'filed', instruction: 'Termin mit dem Gast abstimmen' }, { paused: true, approved: true })
+    expect(words(html)).toContain('Termin mit dem Gast abstimmen')
+    expect(button(html, 'Ticket anlegen')).toContain('disabled')
+    expect(button(html, 'Bisherigen Entwurf verwerfen')).not.toContain('disabled')
+  })
+
   it('gives every field its own label', () => {
     const html = render(drafted)
     const idsOf = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]!)

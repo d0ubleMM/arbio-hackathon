@@ -150,6 +150,30 @@ describe('ticket by hand (plan step 1)', () => {
     expect(store.getState().requestId).not.toBe(requestId)
   })
 
+  it('preserves the local draft when another operator approved the call first', async () => {
+    const net = fakeFetch({ status: 200, body: { ticketId: 'desk-cleaning', alreadyFiled: true } })
+    const { store, ready, onCreated } = makeStore(net)
+    store.bindConversation('room-1')
+    await ready()
+    store.edit('title', 'Ventil prüfen')
+    store.edit('brief', 'Die Haustechnik soll das Heizungsventil prüfen.')
+    store.edit('team', 'maintenance')
+    store.setInstruction('Termin mit dem Gast abstimmen')
+    const { form, touched, instruction, requestId } = store.getState()
+
+    await store.create()
+    expect(onCreated).toHaveBeenCalledOnce()
+    expect(store.getState()).toMatchObject({ form, touched, instruction, requestId, notice: 'filed', busy: null })
+    store.edit('title', 'Andere Aufgabe')
+    await store.create()
+    expect(net.calls).toHaveLength(1)
+    expect(store.getState().form).toEqual(form)
+    store.bindConversation('room-2')
+    expect(store.getState().conversation?.ref).toBe('room-1')
+    store.bindConversation('room-2', true)
+    expect(store.getState()).toMatchObject({ conversation: { ref: 'room-2' }, form: emptyForm(), notice: null })
+  })
+
   it('sends one request for a double click and is locked while it saves', async () => {
     const net = fakeFetch({ status: 200, body: { ticketId: 'desk-1' } })
     const { store } = await filled(net)

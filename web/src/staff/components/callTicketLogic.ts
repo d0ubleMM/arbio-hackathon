@@ -341,7 +341,7 @@ export function createCallTicketStore(options: StoreOptions) {
   }
   /** Starts a step unless another one runs; the check and the flag are synchronous, so a double click is one request. */
   const begin = (step: Step) => {
-    if (state.busy) return false
+    if (state.busy || state.notice === 'filed') return false
     set({ busy: step, error: null, notice: null, outcome: null })
     return true
   }
@@ -428,7 +428,7 @@ export function createCallTicketStore(options: StoreOptions) {
     edit<K extends Field>(field: K, value: FormState[K]) {
       // While a draft, a revision or the ticket is on its way the form is locked: the answer is merged against
       // the form that was sent, so an edit made meanwhile would be lost or undone.
-      if (state.busy || state.awaitingReceipt) return
+      if (state.busy || state.awaitingReceipt || state.notice === 'filed') return
       if (state.form[field] === value) return
       const form = normalizeForm({ ...state.form, [field]: value })
       const held = { ...state.held }
@@ -518,10 +518,16 @@ export function createCallTicketStore(options: StoreOptions) {
       const source = options.independent ? { kind: 'manual' } : { kind: 'conversation', ref: state.conversation?.ref ?? null }
       const reply = await postJson(options.fetch, '/api/staff/ticket-desk', { ...createBody(state.form, options.caseId, state.requestId), source })
       if (reply.status === 200 && isRecord(reply.body) && typeof reply.body.ticketId === 'string') {
-        set({
-          awaitingReceipt:false, busy: null, notice: isRecord(reply.body) && reply.body.alreadyFiled === true ? 'filed' : 'created', form: emptyForm(), touched: [], changed: [], held: {}, previous: null, heard: [], basis: null, note: '',
-          instruction: '', requestId: options.uuid(), draftMark: null, draftSettling: false, outcome: null,
-        })
+        if (reply.body.alreadyFiled === true) {
+          // This receipt belongs to a different submission. Its fields may differ from the draft on screen.
+          set({ awaitingReceipt: false, busy: null, notice: 'filed' })
+        } else {
+          set({
+            awaitingReceipt: false, busy: null, notice: 'created', form: emptyForm(), touched: [], changed: [], held: {},
+            previous: null, heard: [], basis: null, note: '', instruction: '', requestId: options.uuid(),
+            draftMark: null, draftSettling: false, outcome: null,
+          })
+        }
         options.onCreated()
         return
       }
