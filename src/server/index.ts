@@ -360,7 +360,7 @@ function demoHelpers(runtime: Runtime, simDeps: SimDeps): NonNullable<HttpDeps['
  * contains createVoiceCallRoutes; mounting that again would split the call state in two.
  */
 function voiceMounts(runtime: Runtime): { path: string; app: HttpApp }[] {
-  const voice = createGuestVoiceRoutes(runtime.httpDeps, runtime.redactor)
+  const voice = createGuestVoiceRoutes(runtime.httpDeps, runtime.redactor, undefined, runtime.phone?.isNativeBridge)
   return [
     '/api/g/:token/cases/:caseId/messages/:messageId/speech',
     '/api/g/:token/cases/:caseId/call',

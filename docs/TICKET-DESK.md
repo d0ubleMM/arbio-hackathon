@@ -78,7 +78,7 @@ The guest describes the issue in WhatsApp, then asks “Ich möchte die KI anruf
 3. If the guest asks for a person or the AI flags an urgent handover, the case appears at the desk for a colleague. The operator can also select **Mitarbeiter dazuholen**. A colleague opens the phone card in the case, chooses their transcription preference, and joins with their own microphone. The guest hears a handover announcement and can speak with the colleague on the same WhatsApp call. The assistant stops speaking and receiving camera frames.
 4. For notes, the guest replies directly to the call invitation with **Ja** or **Yes**, and the colleague independently enables transcription. A quoted **Nein** or **No** withdraws the guest’s permission. Install the local speech recognizer described above. The case records each consented speaker separately. At hangup, an agreed task creates or reuses the appropriate ticket. An ambiguous confirmation, withdrawn consent or interrupted handover goes to the desk for review.
 
-This operator-assisted route works with WhatsApp call links. The Mac must stay in the call with the return tab shared. Keep private call links within the booking chat and its staff desk.
+This operator-assisted route works with WhatsApp call links. The Mac must stay in the call with the return tab shared. Watch the WhatsApp participant list and end the bridge immediately when the guest leaves or another WhatsApp participant appears. Keep private call links within the booking chat and its staff desk.
 
 ### Guest-requested phone callback
 

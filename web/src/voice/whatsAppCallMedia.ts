@@ -44,7 +44,7 @@ export function whatsAppCallMedia(o: Options) {
     notes = false,
     connected = false,
     failedTurn = false,
-    epoch = 0
+    revision: string | undefined
   let queue: Promise<void> = Promise.resolve(),
     pending = 0
   let transfer: Promise<void> | undefined,
@@ -52,22 +52,27 @@ export function whatsAppCallMedia(o: Options) {
     stopping = false
   const headers = { 'x-bridge-attempt': o.attempt, 'x-requested-with': 'backoffice' }
   const segments = new VoiceSegments((blob) => {
-    if (!notes || !connected || sig.aborted) return
+    if (!notes || !revision || !connected || sig.aborted) return
     if (pending >= 8) {
       failedTurn = true
       return
     }
     pending++
     const id = crypto.randomUUID(),
-      issued = epoch
+      issued = revision
     queue = queue
       .then(async () => {
-        if (!notes || epoch !== issued || sig.aborted) return
+        if (!notes || revision !== issued || sig.aborted) return
         for (let i = 0; i < 2; i++) {
           try {
             const r = await fetch(o.base + '/guest/turn', {
               method: 'POST',
-              headers: { ...headers, 'content-type': 'audio/wav', 'x-turn-id': id },
+              headers: {
+                ...headers,
+                'content-type': 'audio/wav',
+                'x-turn-id': id,
+                'x-transcription-revision': issued,
+              },
               body: blob,
               signal: AbortSignal.any([sig, AbortSignal.timeout(12000)]),
             })
@@ -178,11 +183,9 @@ export function whatsAppCallMedia(o: Options) {
           release()
           return
         }
-        if (notes && !data.notes) {
-          epoch++
-          segments.discard()
-        }
-        notes = data.notes === true
+        if (revision !== data.consentRevision || !data.notes) segments.discard()
+        revision = data.consentRevision
+        notes = data.notes === true && typeof revision === 'string'
       }
       let checking = false
       timer = setInterval(() => {
@@ -208,7 +211,6 @@ export function whatsAppCallMedia(o: Options) {
         flushRemoteTurns: flushTurns,
         onAccessLost: () => release(),
         onState: (s) => {
-          if (!connected && s === 'connected') o.output('flush')
           connected = s === 'connected'
           if (!connected) segments.discard()
           if (connected)
@@ -229,6 +231,11 @@ export function whatsAppCallMedia(o: Options) {
     try {
       await transfer
     } catch (e) {
+      clearInterval(timer)
+      relay?.close()
+      remote?.disconnect()
+      segments.discard()
+      if (!sig.aborted) phase = 'transfer'
       transfer = undefined
       o.status('Übergabe unterbrochen. Du kannst sie erneut verbinden.')
       throw e

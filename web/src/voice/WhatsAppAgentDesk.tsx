@@ -285,7 +285,8 @@ export default function WhatsAppAgentDesk() {
           </p>
           <p>
             Öffne den Tontab und schalte dort den Ton ein. Teile diesen Tab im WhatsApp-Anruf mit Tab-Ton. Lass
-            das Mac-Mikrofon im WhatsApp-Tab stumm.
+            das Mac-Mikrofon im WhatsApp-Tab stumm. Beende die Verbindung hier sofort, wenn der Gast geht oder
+            eine weitere Person in den WhatsApp-Tab kommt.
           </p>
           <button
             onClick={() => {

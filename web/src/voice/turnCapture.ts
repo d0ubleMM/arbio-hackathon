@@ -86,11 +86,12 @@ export interface CallMicrophone {
 
 /** Call from a user gesture. The caller owns the microphone and both peer and transcript use this same stream. */
 export async function openCallMicrophone(
-  onTurn: (blob: Blob) => void,
+  onTurn: (blob: Blob, consentRevision?: string) => void,
   onLost: () => void,
   onSpeechStarted?: () => void,
   captureAllowed = () => true,
   openingSignal?: AbortSignal,
+  consentRevision?: () => string | undefined,
 ): Promise<CallMicrophone> {
   openingSignal?.throwIfAborted()
   const context = new AudioContext({ sampleRate: RATE })
@@ -113,7 +114,16 @@ export async function openCallMicrophone(
     await context.audioWorklet.addModule(new URL('./turnCapture.worklet.js?no-inline', import.meta.url).href)
     openingSignal?.throwIfAborted()
     if (context.sampleRate !== RATE) throw new Error('Microphone sample rate unavailable')
-    const segments = new VoiceSegments(onTurn, context.sampleRate, onSpeechStarted)
+    let revision = consentRevision?.()
+    const segments = new VoiceSegments(blob => onTurn(blob, revision), context.sampleRate, onSpeechStarted)
+    function mayCapture() {
+      const current = consentRevision?.()
+      if (current !== revision) {
+        segments.discard()
+        revision = current
+      }
+      return captureAllowed()
+    }
     source = context.createMediaStreamSource(stream)
     node = new AudioWorkletNode(context, 'arbio-call-microphone')
     const silent = context.createGain()
@@ -126,7 +136,7 @@ export async function openCallMicrophone(
     worklet.port.onmessage = event => {
       if (event.data === 'flushed') done?.()
       else if (accepting && event.data instanceof Float32Array) {
-        if (captureAllowed()) segments.push(event.data)
+        if (mayCapture()) segments.push(event.data)
         else segments.discard()
       }
     }
@@ -155,7 +165,7 @@ export async function openCallMicrophone(
               done = () => { clearTimeout(timer); resolve() }
               worklet.port.postMessage('flush')
             })
-            if (captureAllowed()) segments.flush()
+            if (mayCapture()) segments.flush()
             else segments.discard()
           }
           accepting = false

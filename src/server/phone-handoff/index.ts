@@ -1090,6 +1090,7 @@ export function createCasePhoneHandoff({
   return {
     app,
     agentRooms,
+    isNativeBridge: browser.isNativeBridge,
     invite,
     callbackControl,
     currentCallbackNotice,

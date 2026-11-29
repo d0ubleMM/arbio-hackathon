@@ -31,7 +31,7 @@ export interface VoiceHandoverProps {
   onPhaseChange?: (phase: Phase) => void
 }
 interface CallView {
-  audio?: { transcription: boolean; transport: 'direct' | 'turn' | 'https' | null }
+  audio?: { transcription: boolean; consentRevision?: string; transport: 'direct' | 'turn' | 'https' | null }
   iceServers?: RTCIceServer[]
   phase: Phase
   teamCallOnHold?: true
@@ -49,7 +49,7 @@ interface CallView {
     steps: { kind: 'task' | 'clarify'; team?: string; title: string; evidence: string }[]
   }
 }
-interface Turn { ownerId?: string; key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean; composer?: 'sending' | 'retry' }
+interface Turn { consentRevision?: string; ownerId?: string; key: string; body: string | Blob; callId?: string; questionId?: string; delivered?: boolean; composer?: 'sending' | 'retry' }
 class TranscriptionDisabled extends Error {}
 
 const strings = {
@@ -282,6 +282,7 @@ function CallControls({
         if (turn.composer === 'retry') return false
         const headers = new Headers()
         headers.set('x-turn-id', turn.key)
+        if (turn.consentRevision) headers.set('x-transcription-revision', turn.consentRevision)
         if (turn.callId) headers.set('x-call-id', turn.callId)
         if (turn.questionId) headers.set('x-question-id', turn.questionId)
         if (turn.ownerId) headers.set('x-call-owner', turn.ownerId)
@@ -318,12 +319,13 @@ function CallControls({
     return inFlight.current
   }
 
-  function enqueue(body: string | Blob, options: { questionId?: string; ownerId?: string; key?: string; composer?: 'sending' } = {}): Turn | false {
+  function enqueue(body: string | Blob, options: { questionId?: string; ownerId?: string; key?: string; composer?: 'sending'; consentRevision?: string } = {}): Turn | false {
     const { questionId, ownerId, key = crypto.randomUUID(), composer } = options
     const previous = pending.current.find(turn => turn.key === key)
     if (previous) return previous
     if (!active.current || !captureEnabled.current || pending.current.length >= 6) return false
-    const turn: Turn = { body, key, callId: latest.current?.callId, ownerId, questionId, composer }
+    const consentRevision = body instanceof Blob ? options.consentRevision : latest.current?.audio?.consentRevision
+    const turn: Turn = { body, key, consentRevision, callId: latest.current?.callId, ownerId, questionId, composer }
     pending.current.push(turn)
     setCount(pending.current.length)
     if (pending.current.length === 6) {
@@ -434,12 +436,12 @@ function CallControls({
     const captureCurrent = () => audioCaptureEnabled.current && stillCurrent() && (!requirePeer || peerConnected.current)
     setOpening(true); setMicError(false); setQueuePaused(false)
     try {
-      const device = await openCallMicrophone(blob => {
-        if (captureCurrent()) enqueue(blob, { ownerId: requirePeer ? seat?.ownerId : undefined })
+      const device = await openCallMicrophone((blob, consentRevision) => {
+        if (captureCurrent()) enqueue(blob, { consentRevision, ownerId: requirePeer ? seat?.ownerId : undefined })
       }, () => {
         if (!active.current || attempt !== micGeneration.current) return
         setMicError(true); void stopMic()
-      }, undefined, captureCurrent, controller.signal)
+      }, undefined, captureCurrent, controller.signal, () => latest.current?.audio?.consentRevision)
       if (!active.current || attempt !== micGeneration.current || !stillCurrent()) { await device.stop(false); return }
       mic.current = device; setStream(device.stream)
     } catch {

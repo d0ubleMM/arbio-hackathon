@@ -46,6 +46,10 @@ type Hooks = {
     stillPaired: () => boolean,
   ) => Promise<{ status: 'attached' | 'retry' | 'rejected' }>
 }
+// Keep private call credentials out of incident reports, captions and message spools.
+function hideCallLinks(text: string) {
+  return text.replace(/(?:https?:\/\/)?call\.whatsapp\.com\/(?:voice|video)\/[A-Za-z0-9_-]+(?:[?/#][^\s<>]*)?/gi, '[WhatsApp]')
+}
 type Attachment = { url: string; caption?: string }
 type Inbound = {
   from: string
@@ -100,7 +104,7 @@ export function createGuestWhatsApp(
     // A guest request and a decision-engine offer on the same turn share one invitation.
     const native = hooks.agentRooms?.offer(cs.id,phone,'video')
     if (native) {
-      db.enqueue('agent-invite:'+native,phone,cs.reservationId,'',cs.id,null,undefined,'agent-room/'+native)
+      db.enqueue('agent-invite:'+native+':'+turnId,phone,cs.reservationId,'',cs.id,null,undefined,'agent-room/'+native)
       return true
     }
     if (hooks.agentRooms?.waitForLink(cs.id,phone,'video')) {
@@ -178,14 +182,17 @@ export function createGuestWhatsApp(
     const received = now()
     const seen = paired && db.prompt(m.from,paired.stay,Math.min(at,received),m.context?.message_uuid)
     const awaitingCode = seen?.askKey?.startsWith('verification/') || (!!m.context?.message_uuid && !seen)
-    const privateText = !crewScope && m.message_type === 'text' && m.text && (whatsAppCallLink(m.text) || mayContainGuestCode(m.text,awaitingCode))
+    const callLink = !crewScope && m.text && whatsAppCallLink(m.text)
+    const safeText = callLink ? m.text : m.text && hideCallLinks(m.text)
+    const privateText = !crewScope && m.message_type === 'text' && safeText && (callLink || mayContainGuestCode(safeText,awaitingCode))
     const attachmentKind = m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video' ? m.message_type : undefined
     const attachment = attachmentKind && m[attachmentKind]
-    const safeAttachment = !crewScope && attachmentKind && attachment?.caption && mayContainGuestCode(attachment.caption,awaitingCode)
-      ? {[attachmentKind]: {...attachment,caption:publicPartOfCodeMessage(attachment.caption)}} : {}
+    const caption = attachment?.caption && hideCallLinks(attachment.caption)
+    const safeAttachment = attachmentKind && attachment?.caption
+      ? {[attachmentKind]: {...attachment,caption:!crewScope && caption && mayContainGuestCode(caption,awaitingCode) ? publicPartOfCodeMessage(caption) : caption}} : {}
     db.accept(
       ref,
-      JSON.stringify({ ...m, ...safeAttachment, ...(privateText ? {text: undefined, sealedCode: codeSpool.seal(m.text!,ref)} : {}),
+      JSON.stringify({ ...m, text:safeText, ...safeAttachment, ...(privateText ? {text: undefined, sealedCode: codeSpool.seal(safeText!,ref)} : {}),
         decisionPrompt: seen?.delivered ? seen.ref : null, ...(crewScope ? {crewScope} : {}), ...(paired ? { acceptedStay: paired.stay, acceptedGuest: paired.guest } : {}) }),
       received,
     )
@@ -201,9 +208,10 @@ export function createGuestWhatsApp(
     const messageId = asId<MessageId>('wa-' + reception.slice(0, 40))
     const reply = (s: string, p?: Peer, cs?: CaseId, key?:string, notice?:CallbackNotice) =>
       db.enqueue('reply:' + reception, from, p?.stay ?? '', s, cs ?? null,null,undefined,key,notice)
-    const receivedText = m.message_type === 'text' ? ((m.sealedCode ? codeSpool.open(m.sealedCode,reception) : m.text)?.trim() ?? '') : ''
+    const rawText = m.message_type === 'text' ? ((m.sealedCode ? codeSpool.open(m.sealedCode,reception) : m.text)?.trim() ?? '') : ''
     // Pending rows can predate the encrypted inbox. Apply the same disclosure rules on replay.
-    const roomLink = whatsAppCallLink(receivedText)
+    const roomLink = whatsAppCallLink(rawText)
+    const receivedText = roomLink ? rawText : hideCallLinks(rawText)
     const privateCode = !roomLink && (!!m.sealedCode || mayContainGuestCode(receivedText))
     const publicReport = privateCode ? publicPartOfCodeMessage(receivedText) : undefined
     const original = roomLink ? '' : (publicReport ?? receivedText)
@@ -294,7 +302,7 @@ export function createGuestWhatsApp(
       m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video'
         ? m.message_type
         : undefined
-    const caption = mediaKind ? m[mediaKind]?.caption?.trim() : undefined
+    const caption = mediaKind && m[mediaKind]?.caption ? hideCallLinks(m[mediaKind]!.caption!.trim()) : undefined
     const preference = cfg.sandbox && from === cfg.testPhone && stay.id === cfg.testStay ? cfg.testLanguage : undefined
     const language =
       active?.language ??
@@ -305,17 +313,22 @@ export function createGuestWhatsApp(
     const de = language.startsWith('de')
     const roomPrompt = lastPrompt?.askKey?.startsWith('agent-room/') && m.context?.message_uuid && lastPrompt.delivered
     if (roomPrompt && /^(ja|nein|yes|no)[.! ]*$/iu.test(receivedText)) {
-      const accepted = !!prompted && hooks.agentRooms?.consent(prompted.id,from,lastPrompt.askKey!.slice(11),/^(ja|yes)/iu.test(receivedText))
+      const accepted = !!prompted && hooks.agentRooms?.consent(prompted.id,from,lastPrompt.askKey!.slice(11),/^(ja|yes)/iu.test(receivedText), ts)
       reply(accepted ? (de ? 'Deine Auswahl zur Mitschrift ist gespeichert.' : 'Your transcription choice has been saved.') :
         (de ? 'Diese Anrufeinladung ist abgelaufen.' : 'This call invitation has expired.'),peer)
       return
     }
     if (roomLink || contact === 'ai_call') {
+      if (!hooks.agentRooms) {
+        reply(de ? 'Der KI-Anruf ist gerade nicht verfügbar. Schreib uns hier, wobei du Hilfe brauchst.' :
+          'The AI call is currently unavailable. Tell us here how we can help.', peer)
+        return
+      }
       const open = histories.filter(c=>c.status!=='resolved' && Date.parse(c.openedAt)<=at)
       const target = quoted ? prompted : open.length===1 ? open[0] : undefined
       if (target) {
         const ref=hooks.agentRooms?.offer(target.id,from,roomLink?.mode??'voice',roomLink?.url)
-        if (ref) { db.enqueue('agent-invite:'+ref,from,peer.stay,'',target.id,null,undefined,'agent-room/'+ref); return }
+        if (ref) { db.enqueue('agent-invite:'+ref+':'+reception,from,peer.stay,'',target.id,null,undefined,'agent-room/'+ref); return }
         if (!roomLink && hooks.agentRooms?.waitForLink(target.id,from,'voice')){
           reply(de ? 'Ich bereite den KI-Anruf vor. Du bekommst den WhatsApp-Anruflink hier.' : 'We’re setting up your AI call. Your WhatsApp call link will appear here.',peer,target.id)
           return

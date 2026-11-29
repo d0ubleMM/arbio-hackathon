@@ -14,7 +14,8 @@ export default function WhatsAppCallOutput() {
     let next = 0,
       last = Date.now()
     const nodes = new Set<AudioBufferSourceNode>()
-    let generation = 0
+    let generation = 0,
+      handoffBuffer = 0
     const play = (b: AudioBuffer) => {
       const n = ctx.createBufferSource()
       n.buffer = b
@@ -33,6 +34,7 @@ export default function WhatsAppCallOutput() {
       for (const n of nodes) n.stop()
       nodes.clear()
       next = 0
+      handoffBuffer = 0
     }
     const post = (type: string) => peer.postMessage({ type, key }, location.origin)
     const receive = (e: MessageEvent) => {
@@ -54,7 +56,10 @@ export default function WhatsAppCallOutput() {
           .then((r) => r.arrayBuffer())
           .then((a) => ctx.decodeAudioData(a))
           .then((buffer) => {
-            if (generation === id && ctx.state === 'running') play(buffer)
+            if (generation === id && ctx.state === 'running') {
+              handoffBuffer = buffer.duration
+              play(buffer)
+            }
           })
           .catch(() => {})
         return
@@ -71,7 +76,11 @@ export default function WhatsAppCallOutput() {
         ctx.state !== 'running'
       )
         return
-      if (next - ctx.currentTime > 1.5) flush()
+      const queued = next - ctx.currentTime
+      // Room audio includes silent frames while staff join. Keep the short prompt and the first reply audible.
+      if (handoffBuffer && queued > 0.1 && data.every((sample) => Math.abs(sample) < 0.0001)) return
+      if (queued < 0.1) handoffBuffer = 0
+      if (queued > 1.5 + handoffBuffer) flush()
       const b = ctx.createBuffer(1, data.length, rate)
       b.getChannelData(0).set(data)
       play(b)

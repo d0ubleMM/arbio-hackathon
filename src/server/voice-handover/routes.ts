@@ -28,6 +28,7 @@ interface Options {
   finishCall?: (caseId:CaseId,owner:StaffId,callId:string)=>Promise<void>
   captureAllowed?: (caseId:CaseId, staffId?:StaffId)=>boolean
   captureRevision?: (caseId:CaseId)=>string | undefined
+  separateCall?: (caseId:CaseId)=>boolean
   ticketActor?: Actor
   callPresence?: Parameters<typeof createVoiceHandover>[0]['callPresence']
   submitStaffCall?: Parameters<typeof createVoiceHandover>[0]['submitStaffCall']
@@ -73,6 +74,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
     if (!auth.active()) throw new CallAccessExpired()
     const audio = {
       transcription: Boolean(transcribe && (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))),
+      ...(options.captureRevision && { consentRevision: options.captureRevision(auth.caseId) }),
       transport: options.audioTransport ?? (options.ice ? 'turn' : relay ? 'https' : null),
     }
     const state = calls.view(auth.caseId, role, auth.staffId)
@@ -108,7 +110,7 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         if (req.method !== 'GET' && req.header('x-requested-with') !== 'backoffice') return ctx.body(null, 403)
         if (!deps.engine.world().cases[caseId]) return ctx.body(null, 404)
         ctx.set('callAuth', { caseId, participant: grant.owner, staffId: grant.owner, staffAccount: grant.account,
-          active: () => staffGrant(token)?.owner === grant.owner })
+          active: () => !options.separateCall?.(caseId) && staffGrant(token)?.owner === grant.owner })
       } else {
         const token = req.param('token')!
         const access = deps.tokens.verifyGuestToken(token)
@@ -116,7 +118,12 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
         const owns = () => guestOwnsCase(deps.engine.world().cases[caseId],deps.directory.getReservation(access.reservationId))
         if (!owns()) return ctx.body(null, 404)
         ctx.set('callAuth', { caseId, participant: access.reservationId,
-          active: () => owns() && deps.tokens.verifyGuestToken(token)?.reservationId === access.reservationId })
+          active: () => !options.separateCall?.(caseId) && owns() && deps.tokens.verifyGuestToken(token)?.reservationId === access.reservationId })
+      }
+      if (options.separateCall?.(caseId)) {
+        if (req.method !== 'GET' || !req.path.endsWith('/call')) return ctx.body(null, 409)
+        return ctx.json({ phase: callLifecycle(deps.engine.eventsOfCase(caseId)).phase, teamCallOnHold: true,
+          audio: { transcription: false, transport: null } })
       }
       await next()
     })
@@ -185,6 +192,8 @@ export function createVoiceCallRoutes(deps: CallDeps, redactor: Redactor, option
       const auth = ctx.get('callAuth')
       const phaseRevision = current(auth).phaseRevision
       const consent = options.captureRevision?.(auth.caseId)
+      if (consent && ctx.req.header('x-transcription-revision') !== consent)
+        return ctx.json({ error: 'transcription_disabled' }, 403)
       const canCapture = () => consent === options.captureRevision?.(auth.caseId) &&
         (!options.captureAllowed || options.captureAllowed(auth.caseId, auth.staffId))
       const mime = ctx.req.header('content-type')?.split(';')[0].trim().toLowerCase() ?? ''

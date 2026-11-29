@@ -33,6 +33,7 @@ type Row = {
   live_id: LiveSessionId | null
   live_token: string | null
   phase: 'ready' | 'starting' | 'agent' | 'handover' | 'ended'
+  guest_notes_at: number
   guest_notes: number
   call_id: string | null
 }
@@ -58,6 +59,9 @@ export function createAgentRooms(
     CREATE INDEX IF NOT EXISTS whatsapp_agent_case ON whatsapp_agent_rooms(case_id, mode, expires);
     CREATE TABLE IF NOT EXISTS whatsapp_agent_requests(case_id TEXT NOT NULL,mode TEXT NOT NULL,binding TEXT NOT NULL,
       expires INTEGER NOT NULL, PRIMARY KEY(case_id,mode));`)
+  const fields = db.prepare('PRAGMA table_info(whatsapp_agent_rooms)').all()
+  if (!fields.some((field) => field.name === 'guest_notes_at'))
+    db.exec('ALTER TABLE whatsapp_agent_rooms ADD COLUMN guest_notes_at INTEGER NOT NULL DEFAULT 0')
   // Persist replay receipts across restarts, but never resume another tab's live media session.
   db.prepare(
     "UPDATE whatsapp_agent_rooms SET phase='ended',link='',live_token=NULL WHERE phase IN ('starting','agent','handover')",
@@ -217,12 +221,25 @@ export function createAgentRooms(
       row.link
     )
   }
-  function consent(id: CaseId, phone: string, ref: string, yes: boolean) {
+  function consent(id: CaseId, phone: string, ref: string, yes: boolean, sentAt: number) {
     const row = get(ref)
     if (!row || !row.requested || row.case_id !== id || !binding(id, phone)) return false
-    db.prepare('UPDATE whatsapp_agent_rooms SET guest_notes=? WHERE id=?').run(Number(yes), ref)
-    // An active room can lose permission immediately. The staff consent remains independent.
-    browser.setGuestConsent(ref, yes)
+    if (!Number.isSafeInteger(sentAt) || sentAt <= 0) return false
+    // Out-of-order signed webhooks retain the newest decision. At equal timestamps a refusal wins.
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const change = db
+        .prepare(
+          `UPDATE whatsapp_agent_rooms SET guest_notes=?,guest_notes_at=?
+        WHERE id=? AND (guest_notes_at<? OR (guest_notes_at=? AND (guest_notes=1 OR ?=0)))`,
+        )
+        .run(Number(yes), sentAt, ref, sentAt, sentAt, Number(yes))
+      if (change.changes) browser.setGuestConsent(ref, yes)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
     return true
   }
   const app = new Hono<AppEnv>()
@@ -388,14 +405,22 @@ export function createAgentRooms(
     db.prepare("UPDATE whatsapp_agent_rooms SET phase='handover',live_token=NULL WHERE id=?").run(row.id)
     const phone = sender(row.case_id)
     if (!phone) return c.body(null, 410)
-    const session = await browser.openSession(row.case_id, phone, row.id)
-    const after = get(row.id)
-    if (!after || !session || after.phase !== 'handover') return c.body(null, 409)
-    db.prepare('UPDATE whatsapp_agent_rooms SET call_id=? WHERE id=?').run(session.callId, row.id)
-    db.prepare('UPDATE phone_web_sessions SET guest_ok=COALESCE(guest_ok,?) WHERE id=?').run(
-      after.guest_notes,
-      row.id,
-    )
+    const stillHere = () => {
+      const current = get(row.id)
+      return (
+        active(row.id) &&
+        current?.phase === 'handover' &&
+        current.attempt === body.data.attempt &&
+        current.owner === (auth.sessionRef ?? auth.staffId) &&
+        !c.req.raw.signal.aborted
+      )
+    }
+    const session = await browser.openSession(row.case_id, phone, row.id, stillHere)
+    if (!session || !stillHere()) return c.body(null, 409)
+    const first = db
+      .prepare('UPDATE whatsapp_agent_rooms SET call_id=? WHERE id=? AND call_id IS NULL')
+      .run(session.callId, row.id)
+    if (first.changes) browser.setGuestConsent(row.id, get(row.id)!.guest_notes === 1)
     return c.json({ callId: session.callId })
   })
   // The operator can relay live guest audio, never submit an invented guest text turn or grant guest consent.
@@ -445,7 +470,11 @@ export function createAgentRooms(
       const state = (await response.json()) as { notes: boolean; mine?: boolean; state: string }
       if (state.state !== 'waiting')
         db.prepare("UPDATE whatsapp_agent_rooms SET phase='ended',link='' WHERE id=?").run(row.id)
-      return c.json({ notes: state.notes && browser.captureGranted(row.case_id), state: state.state })
+      return c.json({
+        notes: state.notes && browser.captureGranted(row.case_id),
+        consentRevision: browser.captureRevision(row.case_id),
+        state: state.state,
+      })
     }
     if (action === 'end' && !response.ok && !browser.captureGranted(row.case_id)) {
       await browser.disconnectBridge(row.id)
