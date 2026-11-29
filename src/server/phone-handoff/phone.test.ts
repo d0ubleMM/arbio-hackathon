@@ -302,6 +302,10 @@ it('files a confirmed typed desk turn once while ordinary case messages stay out
     const turn = () => f.post(phoneCall + '/call/turn', update, f.staff)
     await f.parse(f.post(guest + '/consent', {transcription:false}))
     expect((await turn()).status).toBe(403)
+    const guestTurnBeforeConsent = await f.post(guest + '/call/turn', {callId, key:randomUUID(), text:'Yes, please.'})
+    expect(guestTurnBeforeConsent.status).toBe(403)
+    expect(f.deps.engine.eventsOfCase(f.id).some(e => e.payload.type === 'guest.message_received' &&
+      e.payload.messageId.startsWith('call-web-'))).toBe(false)
     expect((await f.mainApp.fetch(json('POST', staff + '/messages', {text:'I will send maintenance.'}, f.staff))).status).toBe(200)
     await f.parse(f.post(guest + '/consent', {transcription:true}))
     // This case message was sent beside the call; only the explicitly routed turn is call evidence.
@@ -344,15 +348,13 @@ it.each(['room', 'ordinary chat', 'previous room', 'different reservation'] as c
       )
       if (source === 'ordinary chat') {
         const booking = f.deps.tokens.issueGuestToken(reservationId).token
-        expect(
-          (
-            await f.mainApp.fetch(
-              json('POST', '/api/g/' + booking + '/cases/' + f.id + '/messages', {
-                text: 'Yes, please.',
-              }),
-            )
-          ).status,
-        ).toBe(200)
+        const ordinary = json('POST', '/api/g/' + booking + '/cases/' + f.id + '/messages', { text: 'Yes, please.' })
+        ordinary.headers.set('Idempotency-Key', randomUUID())
+        expect((await f.mainApp.fetch(ordinary)).status).toBe(200)
+        const saved = f.deps.engine.eventsOfCase(f.id).findLast(e => e.payload.type === 'guest.message_received')
+        expect(saved?.payload).toMatchObject({
+          via: 'chat', text: 'Yes, please.', messageId: expect.not.stringMatching(/^call-web-/),
+        })
       } else {
         // JSON turns from the call coordinator retain the room's server-generated ID and use via: 'chat'.
         const room = source === 'previous room' ? randomUUID() : token.split('.')[0]
