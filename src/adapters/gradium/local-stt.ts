@@ -76,7 +76,7 @@ function runWhisper(
   const lang = languageHint?.toLowerCase().split('-')[0]
   const language = !options.detectLanguage && lang && /^[a-z]{2,3}$/.test(lang) ? lang : 'auto'
   return new Promise((resolve, reject) => {
-    const child = execFile(config.executable ?? 'whisper-cli', [
+    const child = execFile(config.executable?.trim() || 'whisper-cli', [
       // A regular output basename keeps the stdout segment callback active on piped input.
       // Output files are disabled by leaving all output-format switches unset.
       '-m', config.modelPath, '-l', language, ...(options.detectLanguage ? [] : ['-np']), '-nt', '-of', 'speech', '-f', '-',

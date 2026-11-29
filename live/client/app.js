@@ -388,8 +388,10 @@ async function commitGesture(event, allowFrozen) {
   if (event.source === 'hand' && store.get().highlight) store.set({ highlight: null })
   committedMark = { ...event, at: performance.now(), duration: 1500 }
   const frozenEl = allowFrozen ? $('frozen') : null
-  const snap = await camera.captureMarkedFrame(event, drawGestureMark, frozenEl)
-  if (!snap || !conn || !camera?.on) return
+  const source = camera
+  const socket = conn
+  const snap = await source.captureMarkedFrame(event, drawGestureMark, frozenEl)
+  if (!snap || camera !== source || conn !== socket || !source.usable) return
   conn.sendJson({
     type: 'point',
     mode: event.mode,
