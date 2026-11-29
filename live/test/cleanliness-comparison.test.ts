@@ -154,3 +154,48 @@ test('an unmatched reference stays unclear; the host alone may resolve a ticket-
   assert.doesNotMatch(JSON.stringify(response), /ticket-source|cleaning-job/)
   assert.equal(hostCalls, 2)
 })
+
+for (const approved of [false, true]) {
+  test('technical case offers a camera comparison only for the approved completed visit: ' + approved, {timeout:6000}, async t => {
+    const upstream = new WebSocketServer({host:'127.0.0.1',port:0})
+    await once(upstream,'listening')
+    t.after(() => upstream.close())
+    const address = upstream.address()
+    assert.ok(address && typeof address === 'object')
+    const openConversation = geminiConversation({apiKey:'fixture',model:'fixture'}, () => new WebSocket('ws://127.0.0.1:'+address.port))
+    const {manager,sink} = makeManager({openConversation})
+    t.after(() => manager.close())
+    const brief = {...cleaningBrief(), category:'heating', wantedFacts:[]}
+    let calls = 0
+    sink.canReviewCompletedWork = (caseRef, id) => approved && caseRef===brief.caseRef && id === sessionId
+    sink.compareCleanliness = async input => {
+      calls++
+      assert.equal(input.referenceMediaId, undefined)
+      return {verdict:'dirty',sameArea:true,observation:'A visible stain.',referencePurpose:'before_work',referenceMediaId:'job-photo',sourceTicketId:'job'}
+    }
+    const connected = once(upstream,'connection')
+    const {sessionId,sessionToken} = await manager.create(brief)
+    const guest = new FakeSocket()
+    assert.equal(manager.attach(sessionToken,guest),true)
+    guest.deliver({type:'hello',sessionToken,consent:{recording:false,geminiLive:true},capabilities:{microphone:true,camera:true}})
+    const [provider] = await connected as [WebSocket]
+    const packet = async () => JSON.parse(String((await once(provider,'message'))[0]))
+    const {setup} = await packet()
+    assert.equal(JSON.stringify(setup.tools).includes('compare_cleanliness'),approved)
+    assert.doesNotMatch(JSON.stringify(setup),/Badezimmer|private source|approved-media/)
+    provider.send(JSON.stringify({setupComplete:{}}))
+    await packet()
+    guest.deliver({type:'camera',on:true})
+    guest.deliver({type:'frame',width:80,height:60,ts:1,jpegBase64:jpeg(1),sceneChanged:true})
+    let message = await packet()
+    while (!message.realtimeInput?.video) message = await packet()
+    provider.send(JSON.stringify({toolCall:{functionCalls:[{name:'compare_cleanliness',args:{},id:'review'}]}}))
+    message = await packet()
+    while (!message.toolResponse) message = await packet()
+    assert.equal(message.toolResponse.functionResponses[0].response.accepted,approved)
+    assert.equal(calls,approved ? 1 : 0)
+    guest.deliver({type:'end'})
+    const result = await sink.done
+    assert.equal(result.cleanlinessComparison?.sourceTicketId,approved ? 'job' : undefined)
+  })
+}

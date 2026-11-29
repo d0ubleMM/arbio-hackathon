@@ -32,6 +32,7 @@ export class CleanlinessComparison {
 
   async compare(input: {
     brief: LiveSessionBrief
+    reviewWork?: boolean
     sessionId: string
     slot?: number
     frame: { jpegBase64: string; at: number } | null
@@ -41,10 +42,10 @@ export class CleanlinessComparison {
     redact: (text: string) => string
   }): Promise<ComparisonReply> {
     const { brief, frame, slot, sink, active } = input
-    if (brief.category !== 'cleanliness' || !active()) return ask('Pause until the guest enables the camera for this call.')
+    if ((brief.category !== 'cleanliness' && !input.reviewWork) || !active()) return ask('Pause until the guest enables the camera for this call.')
     if (this.busy) return ask('Wait for the current comparison.')
     if (this.attempts >= MAX_COMPARISONS) return ask('Explain what remains uncertain and offer the team a look. Do not retry.')
-    const references = comparisonReferences(brief)
+    const references = input.reviewWork ? [] : comparisonReferences(brief)
     const reference = slot === undefined ? undefined : references[slot - 1]
     const de = brief.language.startsWith('de')
     const widerView = de ? 'Zeig bitte die ganze Fläche und einen festen Punkt daneben aus demselben Blickwinkel bei gutem Licht.' :
@@ -66,7 +67,8 @@ export class CleanlinessComparison {
         checked = await sink.compareCleanliness({ caseRef: brief.caseRef, sessionId: input.sessionId, ...(reference && { referenceMediaId: reference.mediaRef }), jpeg, active })
       }
       if (!active()) return ask('The camera view or access changed. Discard this result.')
-      if ((!reference && checked.referenceMediaId && checked.referencePurpose !== 'before_work') ||
+      if ((input.reviewWork && checked.verdict !== 'unclear' && (checked.referencePurpose !== 'before_work' || !checked.sourceTicketId)) ||
+          (!reference && checked.referenceMediaId && checked.referencePurpose !== 'before_work') ||
           (reference && checked.referenceMediaId && checked.referenceMediaId !== reference.mediaRef) ||
           (checked.verdict !== 'unclear' && (!checked.sameArea || !checked.referenceMediaId || !checked.referencePurpose))) {
         checked = { verdict: 'unclear', sameArea: false, observation: de ? 'Die Stelle ließ sich auf dem Vergleichsbild nicht sicher zuordnen.' : 'The same area could not be verified against its reference.', nextView: widerView }

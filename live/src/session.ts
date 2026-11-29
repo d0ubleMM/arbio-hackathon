@@ -685,7 +685,9 @@ export class LiveSession {
     let roomOutput = new Resampler(NATIVE_AUDIO_RATE, ROOM_RATE)
     let conversation: Conversation
     const current = () => this.conversation === conversation && !!this.socket && !this.listenOnly && !this.ended && this.checkAccess()
+    const reviewWork = this.brief.category !== 'cleanliness' && this.deps.sink.canReviewCompletedWork?.(this.brief.caseRef, this.id) === true
     const callbacks: Parameters<OpenConversation>[1] = {
+      reviewWork,
       context: () => this.brainContext(),
       cameraOn: () => this.state.cameraOn,
       active: current,
@@ -713,7 +715,7 @@ export class LiveSession {
         const epoch = this.visualEpoch
         const active = () => current() && this.state.cameraOn && this.visualEpoch === epoch && !this.finishing &&
           (!frame || frame.at >= this.cleaningSceneChangedAt)
-        return this.cleaning.compare({ brief: this.brief, sessionId: this.id, slot, frame,
+        return this.cleaning.compare({ brief: this.brief, reviewWork, sessionId: this.id, slot, frame,
           now: performance.now(), active, sink: this.deps.sink, redact: text => this.redactGuest(text) })
       },
       tool: async (raw, frameTs) => {
