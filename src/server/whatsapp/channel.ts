@@ -25,6 +25,7 @@ import { viewDeps } from '../http/guards'
 import { callbackNotice, fingerprint, type Peer, type WhatsAppStore } from './store'
 import { SendError, type WhatsAppConfig } from './provider'
 
+import { classifyGuestTurn } from '../voice-handover/interpret'
 import {createCrewChat,type CrewSpeech} from './crew'
 import type {CrewScope} from './crew-state'
 
@@ -113,7 +114,7 @@ export function createGuestWhatsApp(
     const ref = fingerprint(m.from + '|' + m.message_uuid)
     const received = now()
     const seen = paired && db.prompt(m.from,paired.stay,Math.min(at,received),m.context?.message_uuid)
-    const awaitingCode = seen?.askKey?.startsWith('verification/')
+    const awaitingCode = seen?.askKey?.startsWith('verification/') || (!!m.context?.message_uuid && !seen)
     const privateText = !crewScope && m.message_type === 'text' && m.text && mayContainGuestCode(m.text,awaitingCode)
     const attachmentKind = m.message_type === 'image' || m.message_type === 'audio' || m.message_type === 'video' ? m.message_type : undefined
     const attachment = attachmentKind && m[attachmentKind]
@@ -236,17 +237,18 @@ export function createGuestWhatsApp(
     const labels = { image: de ? 'Foto' : 'Photo', audio: de ? 'Sprachnachricht' : 'Voice note', video: 'Video' }
     const attachmentLabel = mediaKind ? labels[mediaKind] : de ? 'Nachricht' : 'Message'
     const text = original || [attachmentLabel + ' · WhatsApp', caption].filter(Boolean).join(' — ')
+    const human = !!original && classifyGuestTurn(deps.redactor!.forReservation(stay.id)(original)) === 'human_requested'
     const callback = callbackRequest.test(original),
       call = callback || callRequest.test(original),
       video = videoRequest.test(original)
     if (previous && engine.eventsOfCase(previous.id).some(e => e.payload.type === 'guest.message_received' &&
       e.payload.messageId === messageId && e.payload.arrivalReply)) return
-    if (!previous && !publicReport && (original || m.sealedCode) && !call && !video) {
+    if (!previous && !publicReport && (original || m.sealedCode) && !human && !call && !video) {
       const quoted = !!m.context?.message_uuid
       if ((!lastPrompt?.tag || m.sealedCode) && await answerTurn({peer,active,prompt:lastPrompt,capturedRef:m.decisionPrompt,quoted,
         text:original,statedAt:new Date(Math.min(ts,acceptedAt)),messageId,receipt:reception,language,codeProtected:!!m.sealedCode,link:id=>web(stay.id,id),histories})) return
     }
-    if (!previous && active && original && !call && !video) {
+    if (!previous && active && original && !human && !call && !video) {
       if(lastPrompt?.ambiguous && !m.context?.message_uuid && looksLikeVisitReply(original)) {
         reply(de ? 'Damit wir den richtigen Einsatz aktualisieren: Bitte antworte über die WhatsApp-Antwortfunktion direkt auf die Nachricht mit der Zeitangabe.' :
           'To update the right visit, please use WhatsApp Reply on the message that contains the arrival time.',peer)
@@ -369,7 +371,6 @@ export function createGuestWhatsApp(
           )
         }
       }
-      if (call) events.push({ actor: guest, payload: { type: 'human.requested', caseId } })
       db.chat(caseId, peer, engine.world().seq)
       const written = await engine.submit(
         events,
@@ -379,6 +380,19 @@ export function createGuestWhatsApp(
       if (!written.length) throw Error('Case changed during WhatsApp intake')
     }
     if (db.hasReply('reply:' + reception)) return
+    if (call || human) {
+      // The normal perception/decision turn may already have handed off. Explicit requests also work if
+      // perception was unavailable. A retried inbox row must never request a second takeover.
+      const requests = engine.eventsOfCase(caseId)
+      const turn = requests.find(e => e.payload.type === 'guest.message_received' && e.payload.messageId === messageId)
+      if (turn && !requests.some(e => e.seq >= turn.seq && e.payload.type === 'human.requested')) {
+        await engine.submit([{ actor: {kind: 'guest', reservationId: stay.id}, payload: {type:'human.requested',caseId} }], world => {
+          const c = world.cases[caseId]
+          return !!c && c.owner.kind === 'agent' && c.status !== 'handed_over' && c.status !== 'resolved' &&
+            c.transcript.findLast(entry => entry.from === 'guest')?.id === messageId
+        })
+      }
+    }
     if (!original) {
       const result =
         mediaKind && hooks.attach

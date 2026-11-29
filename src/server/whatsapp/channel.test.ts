@@ -428,6 +428,20 @@ async function whatsappPlanScenario() {
   return {h,cs,planId,base,windows,propose,latest,reply,events}
 }
 
+it('hands a quoted WhatsApp plan to reception without confirming or changing it', async () => {
+  const s = await whatsappPlanScenario()
+  await s.propose(1)
+  const question = s.latest('Darf die Technik')
+  const id = randomUUID()
+  await s.reply('Ich will mit einem Menschen sprechen.',question,id)
+  await s.reply('Ich will mit einem Menschen sprechen.',question,id)
+  const events = s.events()
+  expect(events.filter(e=>e.type==='human.requested')).toHaveLength(1)
+  expect(events.filter(e=>e.type==='plan.confirmed' || e.type==='plan.correction_requested')).toHaveLength(0)
+  expect(s.h.engine.world().cases[s.cs.id]?.plan?.status).toBe('proposed')
+  expect(s.h.phone).not.toHaveBeenCalled()
+})
+
 it('collects typed WhatsApp access and window choices and accepts only the delivered final review', async () => {
   const s = await whatsappPlanScenario()
   await s.propose(1)
