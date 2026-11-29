@@ -175,6 +175,8 @@ export interface EngineDeps {
 }
 
 export interface HttpDeps {
+  /** Local transcription and decoding passed startup readiness checks. */
+  localSpeechAvailable?: boolean
   /** Read only: calls on open cases that wait for the team or run with someone from it. Never changes call state. */
   phoneCallsWaiting?: () => import('./views').StaffCallSignal[]
   phoneTicketFiling?: (caseId: CaseId, generation: string | null, since: number) => import('./views').CallTicketFiling | undefined

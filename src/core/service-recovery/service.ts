@@ -6,7 +6,7 @@ import type {
 import { isoTime } from '../contracts/ids'
 import { policyApi } from '../policy'
 import { SERVICE_VOUCHER } from '../contracts/service-recovery'
-import { reportedIssue } from './state'
+import { reportedIssue, serviceBookingAllows } from './state'
 
 export interface ServiceDeps {
   ids: IdGenerator
@@ -36,6 +36,20 @@ function hasQuestion(world: WorldState, c: CaseState, key: string): boolean {
   return c.questionIds.some(id => world.questions[id]?.bundleKey === key)
 }
 
+function voucherAmount(c: CaseState, amount: Money): string {
+  return new Intl.NumberFormat(c.language.startsWith('de') ? 'de-DE' : 'en-GB', { style: 'currency', currency: amount.currency }).format(amount.amountMinor / 100)
+}
+
+function presentVoucher(c: CaseState, deps: ServiceDeps, amount: Money): NewEvent[] {
+  const display = voucherAmount(c, amount)
+  return [
+    { actor, payload: { type: 'compensation.offered', caseId: c.id, ruleId: SERVICE_VOUCHER, amount } },
+    message(c, deps, localized(c, 'Als Wiedergutmachung bieten wir dir einen Gutschein über ' + display + ' an.',
+      'We would like to offer you a ' + display + ' voucher to make up for the inconvenience.'),
+      { kind: 'offer', relatesTo: { compensationRuleId: SERVICE_VOUCHER } }),
+  ]
+}
+
 function handleNegativeVoice(world: WorldState, c: CaseState, stay: Reservation, deps: ServiceDeps): NewEvent[] {
   if (!c.serviceRecovery || !reportedIssue(c) || !c.category) return []
   const events: NewEvent[] = []
@@ -52,6 +66,17 @@ function handleNegativeVoice(world: WorldState, c: CaseState, stay: Reservation,
   const limit = deps.policyRules.money.serviceRecoveryVoucher
   if (!limit || !Number.isSafeInteger(limit.amountMinor) || limit.amountMinor <= 0) return events
   const entry = c.compensation.find(item => item.ruleId === SERVICE_VOUCHER)
+  const deliveryKey = 'service/deliver-voucher/' + c.id
+  if (entry?.status === 'approved' && entry.amount) {
+    const delivery = c.questionIds.map(id => world.questions[id]).find(q => q?.bundleKey === deliveryKey && q.caseIds.length === 1)
+    const answer = delivery?.status === 'answered' ? delivery.answer : undefined
+    const allowed = serviceBookingAllows(c, stay) && entry.amount.amountMinor > 0 && entry.amount.amountMinor <= limit.amountMinor
+    if (answer?.decision === 'reject' || answer?.decision === 'approve' && !allowed) {
+      events.push({ actor, payload: { type: 'compensation.decided', caseId: c.id, ruleId: SERVICE_VOUCHER,
+        amount: entry.amount, approved: false, by: answer.staffId } })
+    } else if (answer?.decision === 'approve') events.push(...presentVoucher(c, deps, entry.amount))
+    return events
+  }
   if (entry && entry.status !== 'proposed') return events
   const key = 'service/voucher/' + c.id
   const approval = c.questionIds.map(id => world.questions[id]).find(q =>
@@ -72,7 +97,7 @@ function handleNegativeVoice(world: WorldState, c: CaseState, stay: Reservation,
   if (verdict.outcome === 'deny' || verdict.outcome === 'needs_guest_verification') return events
   const granted = verdict.clippedTo ?? amount
   if (granted.amountMinor <= 0) return events
-  const display = new Intl.NumberFormat(c.language.startsWith('de') ? 'de-DE' : 'en-GB', { style: 'currency', currency: granted.currency }).format(granted.amountMinor / 100)
+  const display = voucherAmount(c, granted)
   if (!entry) events.push({ actor, payload: { type: 'compensation.proposed', caseId: c.id, ruleId: SERVICE_VOUCHER, kind: 'voucher', requested: amount, policy: verdict } })
   const approver = verdict.approverTeam ?? deps.policyRules.money.approvalTeam
   if (verdict.outcome === 'needs_staff_approval' && (!answer?.decision || approval?.team !== approver)) {
@@ -85,15 +110,14 @@ function handleNegativeVoice(world: WorldState, c: CaseState, stay: Reservation,
   }
   events.push({ actor, payload: { type: 'compensation.decided', caseId: c.id, ruleId: SERVICE_VOUCHER, amount: granted, approved: true, by: answer?.staffId ?? 'policy' } })
   if (personalService) {
-    events.push(question(c, deps, 'service/deliver-voucher/' + c.id, localized(c,
-      'Bitte biete dem Gast den freigegebenen Servicegutschein über ' + display + ' an.',
-      'Please offer the guest the approved service recovery voucher of ' + display + '.')))
-  } else {
-    events.push({ actor, payload: { type: 'compensation.offered', caseId: c.id, ruleId: SERVICE_VOUCHER, amount: granted } },
-      message(c, deps, localized(c, 'Als Wiedergutmachung bieten wir dir einen Gutschein über ' + display + ' an.',
-        'We would like to offer you a ' + display + ' voucher to make up for the inconvenience.'),
-        { kind: 'offer', relatesTo: { compensationRuleId: SERVICE_VOUCHER } }))
-  }
+    events.push(question(c, deps, deliveryKey, localized(c,
+      'Soll der freigegebene Servicegutschein über ' + display + ' dem Gast angeboten werden?',
+      'Send the guest the approved service recovery voucher offer of ' + display + '?'),
+      { kind: 'approval', options: [
+        localized(c, 'Gutschein anbieten', 'Send voucher offer'),
+        localized(c, 'Ablehnen', 'Decline'),
+      ] }))
+  } else events.push(...presentVoucher(c, deps, granted))
   return events
 }
 
@@ -123,7 +147,14 @@ function followUp(world: WorldState, c: CaseState, stay: Reservation, deps: Serv
   }
   const reply = follow.reply
   if (!reply) return []
-  if (reply === 'decline') return [say({ phase: 'complete', ...(follow.rating && { rating: follow.rating }) }, 'Danke für deine Rückmeldung.', 'Thank you for letting us know.')]
+  if (reply === 'decline' || reply === 'opt_out') return [say({ phase: 'complete', ...(follow.rating && { rating: follow.rating }) }, 'Danke für deine Rückmeldung.', 'Thank you for letting us know.')]
+  if (reply === 'needs_review') {
+    const key = 'service/review/' + c.id + '/' + follow.phase
+    if (hasQuestion(world, c, key)) return []
+    return [question(c, deps, key, localized(c,
+      'Bitte prüfe die Sprachnachricht zur Nachbetreuung und kläre die Rückmeldung mit dem Gast.',
+      'Please review the spoken checkout reply and follow up with the guest.'), { team: 'guest_comms' })]
+  }
   if (reply === 'satisfied') return [say({ phase: 'awaiting_rating' },
     'Wie bewertest du unseren Kundenservice von 1 (schlecht) bis 5 (sehr gut)?',
     'How would you rate our customer service from 1 (poor) to 5 (excellent)?')]
@@ -161,8 +192,11 @@ export function dueServiceWork(world: WorldState, deps: ServiceDeps, eligible?: 
     const inRecoveryWindow = deps.clock.now().getTime() <= Date.parse(stay.checkOut) + 24 * hour
     const events = inRecoveryWindow ? handleNegativeVoice(world, c, stay, deps) : []
     if (events.length) return events
-    const next = followUp(world, c, stay, deps)
-    if (next.length) return next
+    const withdrawn = Object.values(world.cases).some(item => item.serviceContactWithdrawn && item.unitId === stay.unitId && guestOwnsCase(item, stay))
+    if (!withdrawn || c.serviceFollowUp?.reply === 'opt_out') {
+      const next = followUp(world, c, stay, deps)
+      if (next.length) return next
+    }
   }
   return []
 }

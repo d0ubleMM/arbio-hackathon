@@ -238,6 +238,12 @@ function mentionsOnlyRemedy(clause: string, remedy?: ReplacementRemedy): boolean
   return !FACILITY_EXTRA.test(other)
 }
 
+/** A complimentary remedy only covers the associated service, even in a mixed reply. */
+const FREE_REMEDIES = new RegExp(
+  `${L}free\\s+(?:(?:extra\\s+)?cleaning|(?:mobile\\s+)?hotspot)${R}`,
+  'giu',
+)
+
 /** Commercial offer / pitch wording for Tier A hotel extras, stay-time offers, and priced pitches. */
 const OFFER_PITCH = new RegExp(
   [
@@ -443,7 +449,10 @@ function clauseOffersPaidExtra(raw: string, remedy?: ReplacementRemedy): boolean
   if (f.hasAnyExtra && (f.hasPrice || f.hasPaidCharge) && !pureRefund) return true
 
   // Rule 3: Inherently commercial hotel extra or stay-time extra pitched to the guest (unless complimentary).
-  if ((f.hasHotelExtra || f.hasStayTimeExtra) && f.hasPitch && !f.hasComplimentary) return true
+  if ((f.hasHotelExtra || f.hasStayTimeExtra) && f.hasPitch && !f.hasComplimentary) {
+    const remaining = clause.replace(FREE_REMEDIES, ' ')
+    if (HOTEL_EXTRA.test(remaining) || STAY_TIME_EXTRA.test(remaining)) return true
+  }
 
   // Rule 4: Facility extra (parking/garage/etc.) paired with an explicit booking/rental pitch (unless complimentary).
   if (f.hasFacilityExtra && f.hasFacilityBookingPitch && !f.hasComplimentary && !mentionsOnlyRemedy(clause, remedy)) return true

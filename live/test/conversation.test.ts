@@ -192,14 +192,24 @@ test('telephone profile keeps duplex PCM on the bridge and shares local words wi
   const room = new FakeRoom()
   const callerWords = 'The tap is still dripping.'
   const replyWords = 'I can help with the tap.'
+  const fallbackWords = 'Please show me the exact fitting.'
+  let spoken = replyWords
+  const synthesized: string[] = []
   let localAudio: Uint8Array | undefined
   let voice!: VoiceInHandlers
   const openConversation = geminiConversation({apiKey:'fixture',model:'fixture'}, () => new WebSocket('ws://127.0.0.1:'+addr.port),
     async pcm => {
       assert.equal(pcm.toString('base64'), 'AwAEAA==')
-      return replyWords
+      return spoken
     })
-  const {manager,sink} = makeManager({room,openConversation, voiceIn: { name: 'fixture', open(_ctx, handlers) {
+  const {manager,sink} = makeManager({room,openConversation, voiceOut: {
+    name: 'fixture-tts', sampleRate: 24_000,
+    speak(text, _opts, send) {
+      synthesized.push(text)
+      send(Buffer.from([5, 0, 6, 0]))
+      return { done: Promise.resolve(), cancel() {} }
+    },
+  }, voiceIn: { name: 'fixture', open(_ctx, handlers) {
     voice = handlers
     return { push(pcm) { localAudio = pcm }, endTurn() {}, close() {} }
   } }})
@@ -248,6 +258,17 @@ test('telephone profile keeps duplex PCM on the bridge and shares local words wi
   }}))
   await guest.waitFor('caption', msg => msg.speaker === 'assistant')
   assert.ok(guest.sent.some(data => data instanceof Uint8Array && Buffer.from(data).toString('base64') === 'AwAEAA=='))
+  spoken = 'We can offer you another night for €50.'
+  provider.send(JSON.stringify({serverContent:{
+    outputTranscription: { text: fallbackWords, finished: true },
+    modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AwAEAA==' } }] },
+    turnComplete: true,
+  }}))
+  await guest.waitFor('caption', msg => msg.text === fallbackWords)
+  assert.deepEqual(synthesized, [fallbackWords])
+  assert.ok(guest.sent.some(data => data instanceof Uint8Array && Buffer.from(data).toString('base64') === 'BQAGAA=='))
+  assert.equal(guest.sent.filter(data => data instanceof Uint8Array && Buffer.from(data).toString('base64') === 'AwAEAA==').length, 1)
+  assert.ok(!guest.json().some(message => message.type === 'ended'))
   provider.send(JSON.stringify({toolCall:{functionCalls:[{id:'picture',name:'capture_still',args:{label:'test'}}]}}))
   assert.equal((await packet()).toolResponse.functionResponses[0].response.accepted,false)
   const state = manager.status(sessionId)

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { isServiceVoucherApproval } from '../../core/contracts/service-recovery'
+import { isServiceVoucherApproval, isServiceVoucherDelivery } from '../../core/contracts/service-recovery'
 import type { Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { asId, isoTime } from '@core/contracts'
@@ -270,6 +270,7 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
       if (!body.ok) return body.response
       return c.json(await deps.engine.interpretStaffAnswer({ questionId, text: body.data.text }))
     }
+    if (deps.localSpeechAvailable === false) return fail(c, 'speech_unavailable')
     const body = await readLimited(c.req.raw, Math.min(MAX_DICTATION_BYTES, deps.policyRules.media.maxUploadBytes))
     if (!body.ok) return fail(c, body.reason === 'too_large' ? 'too_large' : 'invalid_request')
     const checked = deps.uploadValidator.validate({ bytes: body.bytes, declaredMime: contentType, kind: 'audio' })
@@ -301,7 +302,7 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
       ? c.json<OkResponse>({ ok: true }) : conflict(c)
   }))
 
-  on(app, 'staffQuestionAnswer', staffOnly(deps, async (c, staffId) => {
+  on(app, 'staffQuestionAnswer', staffOnly(deps, async (c, staffId, owner) => {
     const questionId = schema.parseId(schema.ids.question, c.req.param('questionId'))
     const question = own(deps.engine.world().questions, questionId)
     if (questionId === undefined || question === undefined) return fail(c, 'not_found')
@@ -309,6 +310,8 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
     if (!body.ok) return body.response
     if (question.status !== 'open') return conflict(c)
     if (!body.data.decision && isServiceVoucherApproval(question.subject)) return fail(c, 'invalid_request')
+    if (isServiceVoucherDelivery(question) && (!body.data.decision || body.data.amount ||
+        body.data.store.as !== 'none' || body.data.store.scope.level !== 'case')) return fail(c, 'invalid_request')
     if (!scopeFits(deps, body.data.store.scope)) return fail(c, 'invalid_request')
     const { value, decision, amount, ...rest } = body.data
     const payload: EventPayload = {
@@ -324,7 +327,11 @@ function registerQuestions(app: Hono<AppEnv>, ctx: RouteContext): void {
       const current = own(latest.questions, questionId)
       if (current?.status !== 'open') return false
       const now = deps.clock.now().getTime()
-      return canAnswerQuote(current, payload, now, awaitsQuote(latest, current, deps.directory, now))
+      if (!canAnswerQuote(current, payload, now, awaitsQuote(latest, current, deps.directory, now))) return false
+      if (!isServiceVoucherDelivery(current)) return true
+      const caseOwner = own(latest.cases, current.caseIds[0])?.owner
+      return caseOwner !== undefined && (caseOwner.kind !== 'staff' || caseOwner.staffId === owner ||
+        caseOwner.staffId === staffId || deps.tokens.hasActiveStaffSession?.(caseOwner.staffId) === false)
     })
   }))
 }

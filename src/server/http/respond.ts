@@ -21,6 +21,7 @@ const MESSAGES: Record<ErrorCode, { en: string; de: string }> = {
   invalid_request: { en: 'Something in this request is not right. Please try again.', de: 'Etwas an dieser Anfrage stimmt nicht. Bitte versuch es noch einmal.' },
   rate_limited: { en: 'Too many requests. Please wait a moment.', de: 'Zu viele Anfragen. Bitte warte einen Moment.' },
   too_large: { en: 'This file is too large.', de: 'Diese Datei ist zu groß.' },
+  speech_unavailable: { en: 'Voice transcription is unavailable. Please type your message.', de: 'Spracherkennung ist gerade nicht verfügbar. Bitte schreibe deine Nachricht.' },
   unavailable: { en: 'This is not available right now. Please try again later.', de: 'Das ist gerade nicht verfügbar. Bitte versuch es später noch einmal.' },
   internal: { en: 'Something went wrong on our side. Please try again.', de: 'Bei uns ist etwas schiefgelaufen. Bitte versuch es noch einmal.' },
 }
@@ -34,6 +35,7 @@ const STATUS: Record<ErrorCode, ContentfulStatusCode> = {
   completion_changed: 409,
   rate_limited: 429,
   too_large: 413,
+  speech_unavailable: 503,
   unavailable: 503,
   internal: 500,
 }

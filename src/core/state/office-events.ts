@@ -1,4 +1,4 @@
-import { isServiceVoucherApproval } from '../contracts/service-recovery'
+import { isServiceVoucherApproval, isServiceVoucherDelivery } from '../contracts/service-recovery'
 import type {
   CaseState,
   EffectId,
@@ -99,7 +99,8 @@ export const officeHandlers = {
   'question.quote_requested': (world) => world,
 
   'question.answered': (world, p, at) =>
-    closeQuestion(world, p.questionId, (open) => !p.decision && isServiceVoucherApproval(open.subject) ? open : ({
+    closeQuestion(world, p.questionId, (open) => (!p.decision && isServiceVoucherApproval(open.subject) ||
+      isServiceVoucherDelivery(open) && (!p.decision && p.value !== 'offer' || p.store.as !== 'none' || p.store.scope.level !== 'case')) ? open : ({
       ...open,
       status: 'answered',
       answer: {

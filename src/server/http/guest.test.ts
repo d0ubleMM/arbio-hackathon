@@ -27,6 +27,23 @@ async function askForCode(h: Harness, caseId: CaseId, purpose: VerificationPurpo
   await h.engine.submit([{ actor: { kind: 'agent', component: 'decision' }, payload: { type: 'verification.requested', caseId, purpose, channel: 'sms', effectId: asId(`fx_${purpose}`) } }])
 }
 
+it('reports unavailable local voice before storing a guest recording and accepts typed intake', async () => {
+  const h = createHarness()
+  h.deps.localSpeechAvailable = false
+  const id = await openCase(h)
+  const path = '/api/g/' + h.guestToken('r_now') + '/cases/' + id
+  const before = h.engine.events.length
+  const voice = await h.app.fetch(new Request('http://localhost' + path + '/media', { method: 'POST',
+    headers: { 'content-type': 'audio/wav', 'x-media-kind': 'audio', 'x-captured-live': '1' },
+    body: new Uint8Array([1, 2, 3, 4]),
+  }))
+  expect(voice.status).toBe(503)
+  expect(await voice.json()).toMatchObject({ error: { code: 'speech_unavailable' } })
+  expect(h.engine.events).toHaveLength(before)
+  const typed = await h.app.fetch(json('POST', path + '/messages', { text: 'The tap is dripping.' }))
+  expect(typed.ok).toBe(true)
+})
+
 describe('guest token and scoping', () => {
   it('refuses an unknown token', async () => {
     const h = createHarness()

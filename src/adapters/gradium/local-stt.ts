@@ -1,9 +1,27 @@
 import { execFile } from 'node:child_process'
+import { accessSync, constants, statSync } from 'node:fs'
+import { delimiter, join, sep } from 'node:path'
 
 export interface LocalWhisperConfig {
   /** Local whisper.cpp model file selected by the operator. */
   modelPath: string
   executable?: string
+}
+
+function readableFile(path: string, mode: number): boolean {
+  try {
+    accessSync(path, mode)
+    return statSync(path).isFile()
+  } catch { return false }
+}
+
+export function canExecuteLocally(file: string): boolean {
+  const paths = file.includes(sep) ? [file] : (process.env.PATH ?? '').split(delimiter).filter(Boolean).map(dir => join(dir, file))
+  return paths.some(path => readableFile(path, constants.X_OK))
+}
+
+export function localSpeechReady(config?: LocalWhisperConfig): config is LocalWhisperConfig {
+  return !!config && readableFile(config.modelPath, constants.R_OK) && canExecuteLocally(config.executable?.trim() || 'whisper-cli')
 }
 
 export interface LocalSpeechResult {

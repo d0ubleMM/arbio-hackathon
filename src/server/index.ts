@@ -1,4 +1,5 @@
 import { encodeWav } from '../adapters/gradium/audio'
+import { canExecuteLocally, localSpeechReady } from '../adapters/gradium/local-stt'
 import { guestReviewPhoto } from './crew/guest-review-photo'
 import { createCrewVisitAnalysis } from './crew/visit-analysis'
 import { localFrameScreen } from './pilot/realtime-privacy'
@@ -155,7 +156,7 @@ async function videoRoom(logger: Logger): Promise<VonageVideoRoom | undefined> {
 async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveSessionSink }): Promise<LiveSetup | undefined> {
   if (!input.config.features.liveInspection) return undefined
   const module: LivePackage = await import('../../live/src/index.ts')
-  const liveConfig = module.configFromEnv(process.env)
+  const liveConfig = { ...module.configFromEnv(process.env), localWhisper: input.config.localWhisper }
   if (process.env.ARBIO_TICKET_DESK==='1' && !liveConfig.realtime && (liveConfig.brain!=='gemini' || liveConfig.voice!=='gradium')) {
     input.config.features.liveInspection=false
     input.logger.warn('start.live_unavailable',{reason:'visual_model_or_voice_unconfigured'})
@@ -164,16 +165,18 @@ async function liveSetup(input: { config: AppConfig; logger: Logger; sink: LiveS
   const room = await videoRoom(input.logger)
   const logger = liveLogger(input.logger)
   const service = module.createLiveInspection({ sink: input.sink, config: liveConfig, logger,
-    recognizeEmotion: (pcm, language) => recognizeVoiceEmotion(encodeWav(pcm, 16_000), localVoiceEmotion, language), ...(room === undefined ? {} : { room }) })
+    recognizeEmotion: liveConfig.localWhisper ? (pcm, language) => recognizeVoiceEmotion(encodeWav(pcm, 16_000), localVoiceEmotion, language) : undefined,
+    ...(room === undefined ? {} : { room }) })
   // The consent page names what the session really does: continuous room recording only when it is switched on,
   // and the retention period the session was configured with.
   // A continuous room recording is only named when a room exists to record it.
   const recordRoom = room !== undefined && liveConfig.recordRoom
   const retentionDays = liveConfig.retentionDays
-  const assets = module.createLiveAssets({ geminiLive: !!liveConfig.realtime, vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
+  const assets = module.createLiveAssets({ geminiLive: !!liveConfig.realtime,
+    localSpeechUnavailable: liveConfig.brain !== 'mock' && !liveConfig.localWhisper, vonageJoiner: room !== undefined, recordRoom, retentionDays, logger })
   input.logger.info('start.live', { room: room === undefined ? 'none' : 'vonage', recordRoom, retentionDays })
   return { module, service, assets, retentionDays, ...(room && {room}),
-    ...(liveConfig.realtime && liveConfig.localWhisper && { nativeVoice: service }), geminiCaller:!!liveConfig.realtime && !room }
+    ...(liveConfig.realtime && liveConfig.localWhisper && liveConfig.gradium && { nativeVoice: service }), geminiCaller:!!liveConfig.realtime && !room }
 }
 
 interface Runtime {
@@ -239,6 +242,12 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   const playbooks = playbookApi.parse(seedPlaybooks)
   const core = coreModules()
 
+  if (!localSpeechReady(config.localWhisper)) {
+    logger.warn('start.local_speech_unavailable', { reason: config.localWhisper ? 'model_or_cli_unusable' : 'model_unconfigured' })
+    config.localWhisper = undefined
+  }
+  const localSpeechAvailable = config.localWhisper !== undefined && canExecuteLocally('ffmpeg')
+  if (config.localWhisper && !localSpeechAvailable) logger.warn('start.local_recorded_speech_unavailable', { reason: 'ffmpeg_unusable' })
   const adapters = selectAdapters(config, { logger, clock },{ ticketDesk:!config.demoMode && process.env.ARBIO_TICKET_DESK === '1' })
   logAdapters(adapters, logger)
   // Main currently imports Arbio's fictional seed. Real Verify must never use a seed phone or
@@ -277,9 +286,9 @@ async function build(): Promise<Runtime & { generated: string[] }> {
       perception: adapters.perception,
       decision: adapters.decision,
       speechToText: adapters.speechToText,
-      localSpeechToText: adapters.localSpeechToText,
+      localSpeechToText: localSpeechAvailable ? adapters.localSpeechToText : undefined,
       textToSpeech: adapters.textToSpeech,
-      voiceEmotion: localVoiceEmotion,
+      voiceEmotion: localSpeechAvailable ? localVoiceEmotion : undefined,
     },
     channels: { contractor: adapters.contractor, verification: adapters.verification },
     sinks: { analytics: adapters.analyticsSink },
@@ -299,7 +308,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
   engine = created
 
   const httpDeps: Omit<HttpDeps, 'mount'> = {
-    redactor, secrets,
+    redactor, secrets, localSpeechAvailable,
     crewVisitAnalysis: createCrewVisitAnalysis(process.env.CREW_REPAIR_VISUAL_ENABLED !== '0' ? config.gemini : undefined,
       {logger,clock},localFrameScreen(process.env.PILOT_VISION_GUARD_BIN?.trim() || resolve('var/pilot-realtime-vision')),
       config.localWhisper || config.gradium ? adapters.speechToText : undefined),
@@ -369,6 +378,7 @@ async function build(): Promise<Runtime & { generated: string[] }> {
     httpDeps.guestWhatsApp = {
       available: stay => primary.available(stay) || vonage?.available(stay) === true,
       invite: stay => primary.invite(stay) ?? vonage?.invite(stay),
+      pendingCallback: vonage?.pendingCallback,
       videoEntry: vonage?.videoEntry,
     }
   }
