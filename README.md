@@ -1,12 +1,34 @@
 # Arbio guest service
 
+**BIG BERLIN HACK 2026 · Arbio track.** Guests in furnished apartments run into problems: no heating, locked out, Wi-Fi down, a leaking tap. This system solves what it can without a person, hands the rest to a human with everything they need, and keeps every ticket up to date by itself.
+
+**Live demo:** [arbio.datagi.de/staff](https://arbio.datagi.de/staff) (back office, passcode on request) · [arbio.datagi.de/crew](https://arbio.datagi.de/crew) (partner portal for maintenance and cleaning). Guest links open from a case in the back office.
+
+## Three layers
+
+**1. Solved without a person.** The guest writes or speaks in the web chat (booking link) or in WhatsApp. The case engine reads the message, picks the next step from a policy-checked menu and guides the guest: self-help steps, Wi-Fi help, status updates, a guided camera call where the assistant looks at the device with the guest. A guest locked out during the stay gets the key box code only after a one-time SMS code to the phone number of the booking.
+
+**2. Help for the person who takes over.** When a human is needed, the case lands in the **Service Desk**: open questions the assistant cannot answer, answered by tap or voice; the case with summary, facts and history; a call with the guest in the browser or over WhatsApp. After the call the desk drafts the next ticket from the conversation, the operator changes it by hand or in words, and nothing is created without their confirmation. Waiting calls have their own **Anrufe** folder with "Jetzt beitreten".
+
+**3. Tickets that update themselves.** Tickets live on an event-sourced case ledger. Technicians and cleaners work in the partner portal: they record a narrated repair video as proof, which the model reads, upload the invoice, which is compared with the report and the approved fee, or say what they could not do. The guest is told what happened right away.
+
+## How it is built
+
+- TypeScript (strict) on Node.js 24+, Hono server, React 19 + Vite web client, `node:sqlite` event store. One server serves guest pages, back office and partner portal.
+- Event-sourced core: contracts, state fold, decision menu with policy checks, reconciler, audience-specific views (guest, staff, crew), proactive issue detection.
+- Gemini for interpretation, decisions, ticket drafts and the live camera call; Gradium and local whisper.cpp for speech; Vonage for WhatsApp messages, SMS verification and calls.
+- Privacy by default: personal data is redacted before any model call, recordings need consent from both sides, retention is swept, guest links and crew links are scoped tokens.
+- About 7,500 automated tests (`npx vitest run`), plus web, live-call and simulator suites.
+
+## Run it
+
 A guest can report an apartment problem by voice or text, bring a person into the call and follow the work through to confirmation. The operator sees the conversation, relevant booking information and suggested next steps. After a human-led call, the operator reviews the plan before the assistant sends work to cleaning or maintenance.
 
-## WhatsApp ticket desk
+### WhatsApp ticket desk
 
 Run `npm run build:web` and `npm run tickets` to open the persistent service desk on port 8827. Guests can report a problem in WhatsApp. Sending `VIDEO` returns a private invitation for guided camera help on their phone. The guest taps Start and chooses when to share the camera. For an audio call, send `ANRUF`. Operators and crews work on the same cases and tickets. The setup guide covers the sender, secure webhooks, consent and a handset test. [Ticket desk setup](docs/TICKET-DESK.md)
 
-## Standalone field workspace
+### Standalone field workspace
 
 With Node.js 24 or later, run the following from the repository root.
 
