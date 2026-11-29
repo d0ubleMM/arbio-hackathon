@@ -1,11 +1,13 @@
+import { isConfirmed } from '../contracts/facts.ts'
+import type { ReplacementRemedy } from '../contracts/common.ts'
 import type { CaseId, CaseState, NewEvent, WorldState } from '../contracts'
 import { guardIssueReply, offersPaidExtra } from './paid-offers'
 import { reportedIssue, reportsProblem } from './state'
 
-export function issueResponse(language: string, rejectedText?: string): string {
+export function issueResponse(language: string, rejectedText?: string, remedy?: ReplacementRemedy): string {
   if (rejectedText) {
-    const sanitized = guardIssueReply(rejectedText, language)
-    if (sanitized.blocked && sanitized.preservedUsefulSpeech && !offersPaidExtra(sanitized.text)) return sanitized.text
+    const sanitized = guardIssueReply(rejectedText, language, remedy)
+    if (sanitized.blocked && sanitized.preservedUsefulSpeech && !offersPaidExtra(sanitized.text, remedy)) return sanitized.text
   }
   return language.startsWith('de')
     ? 'Lass uns bei deinem gemeldeten Problem bleiben. Was ist aktuell noch offen?'
@@ -14,16 +16,18 @@ export function issueResponse(language: string, rejectedText?: string): string {
 
 type IssueContext = Pick<CaseState, 'category' | 'source' | 'guestContactCount' | 'facts' | 'language' | 'reservationId'>
 
-/** A replacement for a failed booked service is a remedy in the matching incident. */
-function replacementOffer(text: string, category: CaseState['category']): boolean {
-  const offer = text.trim().toLowerCase().replace(/[.!]$/u, '')
-  if (category === 'double_booking') return /^(?:we can offer you (?:a|an alternative|another) hotel room|wir können (?:dir|ihnen) ein (?:anderes )?hotelzimmer anbieten)$/u.test(offer)
-  if (category === 'parking') return /^(?:we can offer you (?:another|an alternative|a replacement) parking (?:space|spot)|wir können (?:dir|ihnen) einen (?:anderen parkplatz|ersatzparkplatz) anbieten)$/u.test(offer)
-  return false
-}
-
-export function commercialIssueOffer(text: string, category: CaseState['category']): boolean {
-  return !replacementOffer(text, category) && offersPaidExtra(text)
+/** Only booking and staff evidence can authorize offering an equivalent replacement. */
+export function confirmedReplacement(c: Pick<CaseState, 'category' | 'facts'> | undefined): ReplacementRemedy | undefined {
+  if (!c) return
+  const official = (key: string) => {
+    const assertion = c.facts[key]
+    return assertion?.value === true && (assertion.provenance === 'staff_stated' || assertion.provenance === 'system')
+  }
+  if (c.category === 'double_booking' && official('double_booking.replacement_held')) return 'accommodation'
+  if (c.category !== 'parking' || !official('parking.booked')) return
+  const access = c.facts['parking.topic']
+  const unused = c.facts['parking.could_not_use']
+  if ((isConfirmed(access) && access.value === 'garage_access') || (isConfirmed(unused) && unused.value === true)) return 'parking'
 }
 
 function handlesIssue(c: IssueContext): boolean {
@@ -78,8 +82,9 @@ export function guardIssueOffers(world: WorldState, events: NewEvent[]): NewEven
     if (!current || (!problems.has(caseId) && !handlesIssue(current))) return event
     const rejectedText = p.type === 'agent.message_sent' ? p.text
       : p.type === 'outbound.requested' && p.content.kind === 'text' ? p.content.text : undefined
-    if (rejectedText && replacementOffer(rejectedText, current.category)) return event
-    const text = issueResponse(current.language, rejectedText)
+    const remedy = confirmedReplacement(current)
+    if (rejectedText && !offersPaidExtra(rejectedText, remedy)) return event
+    const text = issueResponse(current.language, rejectedText, remedy)
     if (p.type === 'agent.message_sent') return { ...event, payload: { ...p, text, kind: 'status' } }
     if (p.type === 'outbound.requested') return { ...event, payload: { ...p, content: { kind: 'text', text } } }
     return { ...event, payload: { type: 'case.handed_over', caseId, reason: 'policy_block', summary: [text] } }

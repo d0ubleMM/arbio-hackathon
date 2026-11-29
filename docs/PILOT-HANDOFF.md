@@ -632,4 +632,6 @@ A guest- or staff-confirmed repair schedules one checkout check-in per stay, fro
 
 The models were evaluated on held-out speakers reading acted clips. They abstain on unsupported languages, uncertain estimates and turns longer than 9.5 seconds. The German model also abstains on fear and happiness. The English model reached its handover threshold on 25 of 77 non-distress German clips when deliberately used with the wrong language. The [model documentation](../src/adapters/voice-emotion/README.md) records source and license notices, operating points and repeatable checks. Spontaneous speech, noisy physical microphones and real provider and handset delivery require separate field validation.
 
+Commercial offers remain blocked during issue handling. An existing replacement hold or verified booking evidence can identify an equivalent remedy. The caption and audio checks still screen for prices, acquisitions and mixed-in extras.
+
 Independent review of the release-base integration is pending. Review focus includes the boundary between checkout and repair prompts, native phone and camera consent, local transcription and playback, approval and verification of the voucher, and current booking ownership across WhatsApp and Pilot.

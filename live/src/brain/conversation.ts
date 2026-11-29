@@ -1,4 +1,5 @@
 import WebSocket from 'ws'
+import type { ReplacementRemedy } from '../../../src/core/contracts/common.ts'
 import { checkReply, type HearReply } from './checked-reply.ts'
 import { z } from 'zod'
 import type { BrainContext, BrainEvent, LiveConfig, LiveSessionBrief } from '../types.ts'
@@ -15,6 +16,7 @@ export interface Conversation {
 interface Callbacks {
   /** The host has a guest-reviewable before-work photo on this specific completed visit. */
   reviewWork?: boolean
+  replacementRemedy?(): ReplacementRemedy | undefined
   context(): BrainContext
   redact(text: string): string
   cameraOn(): boolean
@@ -167,7 +169,11 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       if (++queued > 4) return fail()
       pending = pending.then(async () => {
         if (closed || !cb.active() || signal.aborted) return
-        const result = await checkReply(raw, copy, brief.language, cb.redact, hear, signal)
+        const remedy = cb.replacementRemedy?.()
+        let result = await checkReply(raw, copy, brief.language, cb.redact, hear, signal, remedy)
+        if (closed || !cb.active() || signal.aborted) return
+        const latest = cb.replacementRemedy?.()
+        if (latest !== remedy) result = await checkReply(raw, [], brief.language, cb.redact, undefined, signal, latest)
         if (closed || !cb.active() || signal.aborted) return
         if (result.text) cb.transcript('assistant', result.text)
         if (result.play) for (const part of copy) cb.audio(part)
