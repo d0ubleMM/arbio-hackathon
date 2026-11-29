@@ -102,7 +102,7 @@ export async function submitCrewVisitUpload(
     const clip = await prepareRepairImport(Buffer.from(media.bytes),media.mime,signal)
     if (!active()) return forbidden
     prepared = {kind:'video',...clip}
-    const result = await processRepairVideo({...clip,language,signal,visual:analysis.video,mayAnalyzeFrame:active,
+    const result = await processRepairVideo({...clip,language,workPhase:phase,signal,visual:analysis.video,mayAnalyzeFrame:active,
       onTranscript: text => { transcript = clean(text,8000) }})
     visualSummary = clean(result.visual?.observations.map(o => Math.round(o.atSeconds) + 's · ' + o.label).join('\n'),8000)
   }
