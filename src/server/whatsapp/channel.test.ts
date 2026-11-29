@@ -2120,6 +2120,18 @@ it('offers replyable jobs and applies natural text only to the quoted assignment
   await h.crewSend('in 20 bis 30 Minuten')
   expect(h.engine.world().tickets[second]?.arrival?.plan.kind).toBe('window')
   expect(h.engine.world().tickets[h.id]?.arrival).toBeUndefined()
+  await h.engine.submit([{ actor, payload: { type: 'ticket.closed', ticketId: second, reason: 'staff_closed' } }])
+  await h.crewSend('Ich übernehme diesen Einsatz.')
+  expect(h.engine.world().tickets[h.id]?.status).toBe('dispatched')
+  const remaining = h.sent.filter((m) => m.phone === tradesPhone).at(-1)!
+  expect(remaining.text).toContain(crewTicketRef(h.id))
+  await h.callback(
+    'inbound',
+    h.crewIncoming('Ich übernehme diesen Einsatz.', randomUUID(), { context: { message_uuid: remaining.id } }),
+  )
+  expect(h.engine.world().tickets[h.id]?.status).toBe('accepted')
+  await h.crewSend('Wie ist der Stand?')
+  expect(h.sent.filter((m) => m.phone === tradesPhone).at(-1)?.text).toContain('angenommen')
 })
 
 it('keeps qualified offers out of the assignment and an unfinished repair out of guest closure', async () => {

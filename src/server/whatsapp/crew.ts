@@ -189,7 +189,7 @@ export function createCrewChat(
     if (now() >= at + 86_400_000 || db.hasReply(key)) return
     const text = m.message_type === 'text' ? (m.text?.trim() ?? '') : ''
     const all = jobs(deps.engine.world(), s.member)
-    const listJobs = () => {
+    const listJobs = (choose = false) => {
       if (!all.length) return reply('Dir ist aktuell kein offener Auftrag zugewiesen.')
       const scoped = all
         .map((job) => ({ job, scope: scopeFor(job, s.member, now()) }))
@@ -197,7 +197,8 @@ export function createCrewChat(
       if (scoped.length === 1) {
         const { job, scope } = scoped[0]!
         const summary = 'Dein Auftrag #' + ref(job) + ' · ' + scrub(job, job.title) + ' · ' + states[job.status] + '.'
-        return reply(acceptsUpdates(job) ? summary + ' ' + help : summary, scope)
+        const guidance = choose ? 'Wenn du diesen Auftrag meinst, antworte direkt auf diese Nachricht.' : help
+        return reply(acceptsUpdates(job) ? summary + ' ' + guidance : summary, { ...scope, jobCard: true })
       }
       reply('Du hast mehrere Aufträge. Antworte direkt auf die Nachricht zu dem Einsatz, den du meinst.', {
         ...base,
@@ -236,10 +237,11 @@ export function createCrewChat(
       )
     )
       return reply('Deine Rückmeldung ist bereits im Auftrag gespeichert.')
-    if (!t || !current())
-      return !s.ticket && !m.context?.message_uuid && !selectCommand.test(text) && all.length > 1
-        ? listJobs()
-        : reply(stale)
+    if (!t || !current()) {
+      if (s.ticket || m.context?.message_uuid || selectCommand.test(text)) return reply(stale)
+      const canChoose = all.length > 1 || (all[0] && scopeFor(all[0], s.member, at).ticket)
+      return canChoose ? listJobs(true) : reply(stale)
+    }
     const selecting = selectCommand.test(text)
     if (selecting || (s.jobCard && m.context?.message_uuid))
       db.crew.select(m.from, s.member, t.id, s.assignment!, at, roster(all))
