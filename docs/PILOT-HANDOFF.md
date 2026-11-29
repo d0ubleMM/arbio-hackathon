@@ -597,3 +597,20 @@ The follow-up keeps the previous operator's work available while a new invitatio
 The design owner should coordinate the changes to `web/src/staff/components/CallTicketPanel.tsx` and `web/src/staff/components/callTicketLogic.ts` when integrating #20. The phone-test release and the candidate have separate verification records in #46 and #47.
 
 Each operator conversation now has one primary approval shared by signed-in staff. Two tabs approving simultaneously receive the same ticket ID. The staff case shows that ticket after refresh and restart. Additional work uses the separate manual action. After a lost manual-create response the form retries the original submission before a further edit can create another job. The case poll ignores a slower previous response and a snapshot with a lower event sequence. The design integration also touches `web/src/staff/useStaff.ts` for this ordering.
+
+### Independent call-ticket review after the design merge
+
+The redesigned desk and call-ticket changes shipped together on main commit `0df90d019fdcb5e4a6c15f7531d8677a3635326f`. Its tree matches the independently tested head `da661bb`. The normal operator path passed on the built case page at 390 CSS pixels. Staff drafted from both consented speakers, edited across a case refresh and submitted. The same primary title and ID survived reload. Starting an additional ticket opened an empty form and produced a different ID. [Accepted change and verification](https://github.com/d0ubleMM/arbio-hackathon/pull/47)
+
+**Different edits in two tabs.** Two authenticated colleagues opened the same operator conversation. The first submitted a cleaning ticket. Before the next case refresh reached the second tab, the second colleague submitted a different title, brief and team from the original form. Both HTTP responses were 200 with the same primary ID. SQLite contained one cleaning ticket. The second tab cleared its unsaved maintenance text. The remaining UI issue concerns preserving and identifying those unsubmitted edits. A separate job can already be created through the explicit additional-ticket action.
+
+**Telephone callback while ringing.** A signed synthetic callback and the authenticated desk routes exercised the carrier workflow with temporary SQLite stores. After the staff member claimed the callback, the panel allowed a primary ticket under the case handover ID. After both parties consented and the desk PIN was verified, the carrier receipt used the phone call ID. Four variants finished as follows.
+
+| Panel action before desk PIN verification | Later agreement in the call | Result after the transcript |
+| --- | --- | --- |
+| File the same cleaning instruction | Send cleaning | One cleaning ticket. The receipt contains its original ID. |
+| File a differently worded cleaning instruction | Send cleaning | One cleaning ticket. The transcript is marked for review. |
+| File a maintenance instruction | Send cleaning | Two jobs in different teams. The call receipt contains the cleaning ID. |
+| Leave the panel alone | Send cleaning | One cleaning ticket. The receipt contains its ID. |
+
+The callback checks establish when the panel can be used before the call connects. Both same-team runs ended with one job. The two-team run had distinct work. These results used simulated telephony and synthetic media.
