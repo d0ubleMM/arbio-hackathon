@@ -37,9 +37,12 @@ export function audioPhoneTool(name: string): boolean {
 const endpoint = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 const blob = z.object({ mimeType: z.string(), data: z.string().max(512 * 1024) })
 const transcription = z.object({ text: z.string().max(8192).optional(), finished: z.boolean().optional() })
+const spokenText = (value: string) => value.replace(/<no speech>|\{pause\}|<!--[^]*?-->/gi, '').trim()
 const incoming = z.object({
   setupComplete: z.object({}).optional(),
   error: z.unknown().optional(),
+  voiceActivity: z.object({voiceActivityType:z.string().optional(), type:z.string().optional()}).optional(),
+  voiceActivityDetectionSignal: z.object({vadSignalType:z.string().optional()}).optional(),
   serverContent: z.object({
     interrupted: z.boolean().optional(), turnComplete: z.boolean().optional(),
     inputTranscription: transcription.optional(), outputTranscription: transcription.optional(),
@@ -68,10 +71,13 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
   return (brief, cb, audioOnly) => {
     const socket = connect(config.apiKey)
     const reviewWork = !audioOnly && cb.reviewWork === true
+    // The configured 3.1 Live preview only supports synchronous function calls.
+    const silentWait = !audioOnly && /^(?:models\/)?gemini-3\.8-live(?:$|[-.])/.test(config.model)
     const cleaning = !audioOnly && brief.category === 'cleanliness'
     const cleaningFollowUp = cleaning && reviewWork
     if (brief.category === 'cleanliness') brief = { ...brief, wantedFacts: brief.wantedFacts.filter(f => f.key !== 'cleanliness.media_verdict') }
-    const declarations = functionDeclarations(brief).filter(d => audioOnly ? audioPhoneTool(d.name) : d.name !== 'say' && d.name !== 'wait').map(d => d.name === 'highlight' ? highlight : d)
+    const declarations = functionDeclarations(brief).filter(d => audioOnly ? audioPhoneTool(d.name) : d.name !== 'say' && (d.name !== 'wait' || silentWait))
+      .map(d => d.name === 'highlight' ? highlight : d.name === 'wait' ? {...d, behavior:'NON_BLOCKING'} : d)
     const references = reviewWork ? [] : comparisonReferences(brief)
     if ((cleaning || reviewWork) && cb.compareCleanliness) declarations.push({
       name: 'compare_cleanliness',
@@ -119,13 +125,19 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     let pendingFrame: { jpeg: string; ts: number; receivedAt: number; observedAt: number; point?: string; changed: boolean } | undefined
     let frameId = 0
     let frameTs: number | undefined
+    let transmittedImage: string | undefined
     let holdFrameUntil = 0
     let frameTimer: ReturnType<typeof setTimeout> | undefined
     let observeTimer: ReturnType<typeof setTimeout> | undefined
     let receivedFrameAt = -Infinity
     let needsObservation = false
+    let firstObservation = true
     let lastCue = -Infinity
+    let replyPending = false
+    let replacedReply = false
+    let interruptedTurn = false
     let modelSpeaking = false
+    let guestSpeaking = false
     let guestSpokeAt = -Infinity
     function clearCamera() {
       clearTimeout(frameTimer)
@@ -137,7 +149,10 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       followUp = undefined
       lastSceneImage = undefined
       needsObservation = false
+      firstObservation = true
+      lastCue = -Infinity
       frameTs = undefined
+      transmittedImage = undefined
       holdFrameUntil = 0
     }
     const transcripts = { guest: '', assistant: '' }
@@ -160,16 +175,20 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       if (socket.bufferedAmount > 512 * 1024) return fail()
       try { socket.send(JSON.stringify(data), err => { if (err) fail() }) } catch { fail() }
     }
-    function turn(text: string) {
-      write({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true } })
+    function turn(text: string, image?: string) {
+      const parts = image ? [{text}, {inlineData:{mimeType:'image/jpeg',data:image}}] : [{text}]
+      replacedReply ||= replyPending || modelSpeaking
+      replyPending = true
+      write({ clientContent: { turns: [{ role: 'user', parts }], turnComplete: true } })
     }
     function flush(speaker: keyof typeof transcripts) {
-      const text = transcripts[speaker].trim()
+      const text = spokenText(transcripts[speaker])
       transcripts[speaker] = ''
       if (text) cb.transcript(speaker, text)
     }
     socket.on('open', () => write({ setup: {
       model: 'models/' + config.model.replace(/^models\//, ''), generationConfig: { responseModalities: ['AUDIO'] },
+      ...(!audioOnly && {realtimeInputConfig:{turnCoverage:silentWait ? 'TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO' : 'TURN_INCLUDES_ALL_INPUT'}}),
       systemInstruction: { parts: [{ text: instructions.join('\n') }] },
       inputAudioTranscription: {}, outputAudioTranscription: {}, tools: [{ functionDeclarations: declarations }],
     } }))
@@ -187,8 +206,21 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
         }
         if (!ready) return
         const data = message.serverContent
-        if (data?.interrupted) { modelSpeaking = false; transcripts.assistant = ''; cb.interrupt() }
-        if (data?.inputTranscription?.text) guestSpokeAt = Date.now()
+        if (data?.interrupted) { interruptedTurn = true; modelSpeaking = false; transcripts.assistant = ''; cb.interrupt() }
+        if (data?.turnComplete) {
+          // A guest can explicitly interrupt one request with another. The interrupted turn
+          // has its own completion, before the reply to that newer request has played.
+          replyPending = interruptedTurn && replacedReply
+          interruptedTurn = false
+          replacedReply = false
+        }
+        const activity = message.voiceActivity?.voiceActivityType ?? message.voiceActivity?.type ?? message.voiceActivityDetectionSignal?.vadSignalType
+        if (activity === 'ACTIVITY_START' || activity === 'VAD_SIGNAL_TYPE_SOS') guestSpeaking = true
+        if (activity === 'ACTIVITY_END' || activity === 'VAD_SIGNAL_TYPE_EOS') {
+          guestSpeaking = false
+          guestSpokeAt = Date.now()
+        }
+        if (data?.inputTranscription?.text && spokenText(data.inputTranscription.text)) guestSpokeAt = Date.now()
         for (const [speaker, part] of [['guest', data?.inputTranscription], ['assistant', data?.outputTranscription]] as const) {
           if (!part || (speaker === 'assistant' && data?.interrupted)) continue
           transcripts[speaker] += part.text ?? ''
@@ -204,6 +236,10 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
         }
         if (data?.turnComplete) { modelSpeaking = false; flush('guest'); flush('assistant'); cb.turnComplete?.() }
         for (const call of message.toolCall?.functionCalls ?? []) {
+          if (call.name === 'wait' && allowed.has('wait') && !Object.keys(call.args ?? {}).length) {
+            write({toolResponse:{functionResponses:[{id:call.id, name:call.name, response:{observing:true}, scheduling:'SILENT'}]}})
+            continue
+          }
           if (++pendingTools > 16) return fail()
           const args = call.args ?? {}
           const reply = (response: object) => write({ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response }] } })
@@ -231,13 +267,15 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
     socket.on('close', fail)
     function observeChangedScene() {
       observeTimer = undefined
-      if (closed || !cb.active() || !cb.cameraOn() || frameTs === undefined) return
+      if (closed || !cb.active() || !cb.cameraOn() || frameTs === undefined || !transmittedImage) return
       const now = Date.now()
       // A stable camera sends heartbeats. Resume on the next frame if the feed stalled during speech.
-      if (pendingFrame || now - receivedFrameAt >= 4000) return
+      // While the phone is moving, a newer preview may always be queued behind the 1 Hz upload.
+      // Inspect the newest transmitted frame. A deliberate pointing gesture still takes priority.
+      if (pendingFrame?.point || now - receivedFrameAt >= 4000) return
       // Compare the stable view even while a speaker is talking. Only the spoken feedback waits for a turn.
       const comparison = cleaningFollowUp && cb.compareCleanliness ? compareVisit(false) : undefined
-      const delay = Math.max(lastCue + 4000 - now, guestSpokeAt + 2000 - now, modelSpeaking || pendingTools ? 700 : 0)
+      const delay = Math.max(lastCue + 4000 - now, guestSpokeAt + 2000 - now, modelSpeaking || guestSpeaking || pendingTools || replyPending ? 700 : 0)
       if (delay > 0) {
         observeTimer = setTimeout(observeChangedScene, delay)
         return
@@ -248,7 +286,7 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
         // If Gemini requested the tool itself it gets its ordinary tool response, not a second spoken turn.
         void comparison.result.then(result => {
           if (followUp !== comparison || comparison.requested || comparison.announced || !cb.cameraOn()) return
-          if (modelSpeaking || pendingTools || Date.now() - guestSpokeAt < 2000) {
+          if (modelSpeaking || guestSpeaking || pendingTools || replyPending || Date.now() - guestSpokeAt < 2000) {
             needsObservation = true
             if (!observeTimer) observeTimer = setTimeout(observeChangedScene, 700)
             return
@@ -261,8 +299,12 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       const focus = cleaning
         ? 'If the guest shows the reported surface, call compare_cleanliness. Wait for the result before describing it.'
         : cameraCheck(cb.context())
-      turn(['Look at frame ' + frameId + '. Respond briefly only if something relevant to the case has visibly changed.', focus]
-        .filter(Boolean).join(' '))
+      const cue = firstObservation
+        ? 'The guest has turned the camera on and is showing you the problem. Speak now: name the visible device, reading or indicator relevant to the chat. If it is missing or unreadable, give one specific framing adjustment.'
+        : 'The guest is moving the camera or showing you a change. Compare this view with your last observation. Speak up now if a reading, indicator, action or result changed: state the new value or briefly correct the next step. Do this even if a previous question is unanswered. If the view is unchanged or you already gave this guidance, ' + (silentWait ? 'call wait silently.' : 'stay silent.')
+      firstObservation = false
+      // Tie the cue to the exact pixels it refers to, even when realtime video is decoded later.
+      turn(['Look at frame ' + frameId + '.', cue, focus].filter(Boolean).join(' '), transmittedImage)
     }
     function transmitFrame() {
       frameTimer = undefined
@@ -271,12 +313,13 @@ export function geminiConversation(config: NonNullable<LiveConfig['realtime']>, 
       if (!next || closed || !ready || !cb.active() || !cb.cameraOn()) return
       lastFrame = Date.now()
       frameId++
+      needsObservation ||= frameTs === undefined || next.changed
       frameTs = next.ts
+      transmittedImage = next.jpeg
       if (cleaningFollowUp && !comparisonFrame) needsObservation = true
       // A marked frame can be a frozen preview and carries a drawn overlay. Compare the next live, unmarked image.
       if (cleaning || reviewWork) comparisonFrame = next.point ? null : { jpegBase64: next.jpeg, at: next.observedAt }
       receivedFrameAt = next.receivedAt
-      needsObservation ||= next.changed
       write({ realtimeInput: { video: { mimeType: 'image/jpeg', data: next.jpeg } } })
       if (next.point) {
         clearTimeout(observeTimer)

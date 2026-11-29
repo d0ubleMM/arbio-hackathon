@@ -247,15 +247,24 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
   const { geminiConversation } = await import('../src/brain/conversation.ts')
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
   const cues: number[] = []
+  const visualPrompts: string[] = []
+  let silentAck = false
   const provider = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN, bufferedAmount: 0, close() {},
     send(raw: string) {
-      const prompt = JSON.parse(raw).clientContent?.turns?.[0].parts[0].text ?? ''
+      const message = JSON.parse(raw)
+      const parts = message.clientContent?.turns?.[0].parts
+      const prompt = parts?.[0].text ?? ''
       const cue = /^Look at frame (\d+)/.exec(prompt)
-      if (cue) cues.push(Number(cue[1]))
+      if (cue) {
+        cues.push(Number(cue[1]))
+        visualPrompts.push(prompt)
+        assert.deepEqual(parts[1].inlineData,{mimeType:'image/jpeg',data:TINY_JPEG_B64})
+      }
+      if (message.toolResponse?.functionResponses[0]?.scheduling === 'SILENT') silentAck = true
     },
   })
-  const openConversation = geminiConversation({ apiKey: 'unused', model: 'fixture' }, () => provider as unknown as InstanceType<typeof WebSocket>)
+  const openConversation = geminiConversation({ apiKey: 'unused', model: 'gemini-3.8-live' }, () => provider as unknown as InstanceType<typeof WebSocket>)
   const { manager } = makeManager({ openConversation })
   t.after(() => manager.close())
   const { sessionToken } = await manager.create(drippingTapBrief())
@@ -269,14 +278,16 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
   const frame = (sceneChanged: boolean) => guest.deliver({
     type:'frame', width:80, height:80, ts:Date.now(), jpegBase64:TINY_JPEG_B64, sceneChanged,
   })
-  message({ serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]}} })
   frame(true)
   t.mock.timers.tick(1000)
   frame(false)
+  // A pending greeting must keep its turn even before the first PCM packet arrives.
   assert.deepEqual(cues, [])
+  message({ serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000', data:'AQI='}}]}} })
   message({ serverContent:{turnComplete:true} })
   t.mock.timers.tick(700)
   assert.deepEqual(cues, [2])
+  message({ serverContent:{turnComplete:true} })
 
   t.mock.timers.tick(1000)
   frame(true)
@@ -300,6 +311,37 @@ test('a silent scene change waits for speech and cue cooldown and uses the newes
 
   frame(true)
   guest.deliver({type:'camera', on:false})
+  // Switching the camera off interrupts the outstanding observation with its own turn.
+  message({serverContent:{interrupted:true}})
+  message({serverContent:{turnComplete:true}})
   t.mock.timers.tick(5000)
   assert.deepEqual(cues, [2, 4, 6])
+
+  // Camera motion can keep a fresh preview queued continuously. Respect speech even before
+  // transcription arrives, and keep the last change while a slow visual reply is in flight.
+  guest.deliver({type:'camera', on:true})
+  message({voiceActivity:{voiceActivityType:'ACTIVITY_START'}})
+  frame(false)
+  const move = (ticks: number) => {
+    for (let n=0; n<ticks; n++) { t.mock.timers.tick(250); frame(true) }
+  }
+  move(24)
+  assert.equal(cues.length,3)
+  message({voiceActivity:{voiceActivityType:'ACTIVITY_END'}})
+  move(12)
+  assert.equal(cues.length,3)
+  message({serverContent:{turnComplete:true}})
+  move(4)
+  assert.equal(cues.length,4)
+  assert.match(visualPrompts.at(-1)!,/turned the camera on/)
+  move(64)
+  assert.equal(cues.length,4)
+  message({toolCall:{functionCalls:[{id:'quiet-1',name:'wait',args:{}}]}})
+  assert.equal(silentAck,true)
+  move(6)
+  assert.equal(cues.length,4)
+  message({serverContent:{turnComplete:true}})
+  move(6)
+  assert.equal(cues.length,5)
+  assert.match(visualPrompts.at(-1)!,/new value/)
 })

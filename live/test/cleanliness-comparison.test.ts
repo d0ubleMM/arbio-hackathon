@@ -187,6 +187,7 @@ async function openVisitCall(t: TestContext, category: string, approved = true) 
   const { setup } = await packet()
   provider.send(JSON.stringify({ setupComplete: {} }))
   await packet() // Opening context.
+  provider.send(JSON.stringify({ serverContent: { turnComplete: true } }))
   guest.deliver({ type: 'camera', on: true })
   let sequence = 0
   async function frame(n: number) {
@@ -292,6 +293,7 @@ test('pointing during a completed cleaning compares the next unmarked preview ev
     ts: Date.now(), jpegBase64: nextUnmarked, sceneChanged: false }), 1400)
   t.after(() => clearInterval(heartbeat))
   assert.match(await call.changedScenePrompt(), /highlight/i)
+  call.provider.send(JSON.stringify({ serverContent: { turnComplete: true } }))
   assert.ok((await call.changedScenePrompt()).includes(observation))
   assert.deepEqual(compared, [nextUnmarked])
   assert.equal((await call.finish('complete')).ended, 'complete')
